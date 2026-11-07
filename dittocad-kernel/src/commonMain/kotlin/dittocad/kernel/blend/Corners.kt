@@ -8,6 +8,8 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.TorusSection
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -16,7 +18,9 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /** A face's turn at a vertex: the use of an edge arriving there and the use leaving. */
 internal class Turn(val face: Face, val arriving: Coedge, val leaving: Coedge)
@@ -31,10 +35,11 @@ internal class Joint(
 )
 
 /** The corner of a blend at a vertex where three planar faces meet, built in closed form from the sweeps' contact lines and surfaces. */
-internal class Corners(private val sweeps: Map<Edge, Sweep>, private val name: String, private val tolerance: Tolerance) {
+internal class Corners(private val sweeps: Map<Edge, Sweep>, private val arcs: Map<Edge, Rim>, val name: String, val tolerance: Tolerance) {
     fun joint(vertex: Vertex, turns: List<Turn>): Joint {
         val edges = turns.flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct()
         val faces = turns.map(Turn::face)
+        if (edges.any { it in arcs }) return junction(vertex, turns, edges, faces)
         requireBuildable(vertex, edges, faces)
         val blended = edges.filter { it in sweeps }.map(sweeps::getValue)
         val between = { a: Face, b: Face ->
@@ -42,7 +47,11 @@ internal class Corners(private val sweeps: Map<Edge, Sweep>, private val name: S
         }
         return when (blended.size) {
             1 -> if (faces.size == CORNER_FACES) end(vertex, blended.single(), faces, between) else fan(vertex, blended.single(), turns)
-            2 -> mitre(vertex, blended[0], blended[1], between)
+            2 -> if (blended[0].convex == blended[1].convex) {
+                mitre(vertex, blended[0], blended[1], between)
+            } else {
+                wrapJoint(vertex, blended[0], blended[1], between)
+            }
             else -> corner(vertex, blended, faces)
         }
     }
@@ -54,14 +63,15 @@ internal class Corners(private val sweeps: Map<Edge, Sweep>, private val name: S
         if (faces.size != edges.size || faces.size < CORNER_FACES) {
             notBuilt("a blend reaching a vertex whose faces do not fan round it once", vertex, names)
         }
-        if (faces.size > CORNER_FACES && edges.count { it in sweeps } > 1) {
-            notBuilt("two or more blends meeting at a vertex where ${faces.size} faces meet", vertex, names)
+        if (faces.size > CORNER_FACES && edges.count { it in sweeps } in 2 until faces.size) {
+            notBuilt("some but not all of the edges blended at a vertex where ${faces.size} faces meet", vertex, names)
         }
         if (faces.any { it.surface !is Plane } || edges.any { it.curve !is Line }) {
             notBuilt("a blend reaching a vertex with curved faces or edges", vertex, names)
         }
-        if (edges.mapNotNull(sweeps::get).map(Sweep::convex).distinct().size > 1) {
-            notBuilt("convex and concave blends meeting at a vertex", vertex, names)
+        val blended = edges.mapNotNull(sweeps::get)
+        if (blended.map(Sweep::convex).distinct().size > 1 && blended.size > 2) {
+            notBuilt("three or more blends of both kinds meeting at a vertex", vertex, names)
         }
     }
 
@@ -156,6 +166,10 @@ internal class Corners(private val sweeps: Map<Edge, Sweep>, private val name: S
     /** Three fillets end on great circles of the ball touching all three faces, whose patch between them fills the corner. */
     private fun ball(vertex: Vertex, blended: List<Sweep>, faces: List<Face>, radius: Double): Joint {
         val centre = meet(checkNotNull(blended[0].axis), checkNotNull(blended[1].axis), tolerance)
+        if (blended.any { offAxis(centre, checkNotNull(it.axis)) > tolerance.linear }) {
+            val names = faces.map(Face::name)
+            notBuilt("fillets round a vertex of ${faces.size} faces whose balls do not meet at one point (a set-back patch)", vertex, names)
+        }
         val side = if (blended.first().convex) 1.0 else -1.0
         val touch = faces.associateWith { Vertex(centre + outwardNormal(it) * (side * radius)) }
         val arcs = blended.associate { sweep ->
@@ -176,6 +190,9 @@ internal class Corners(private val sweeps: Map<Edge, Sweep>, private val name: S
     /** Three chamfers: each face's two contact lines cross, and the chamfers' planes meet at one point above the corner. */
     private fun apex(vertex: Vertex, blended: List<Sweep>, faces: List<Face>): Joint {
         val top = Vertex(meet(blended[0].surface as Plane, blended[1].surface as Plane, blended[2].surface as Plane))
+        if (blended.any { abs((it.surface as Plane).signedDistance(top.position)) > tolerance.linear }) {
+            notBuilt("chamfers round a vertex of ${faces.size} faces whose planes do not meet at one point", vertex, faces.map(Face::name))
+        }
         val crossings = faces.associateWith { face ->
             val (first, second) = blended.filter { it.forward === face || it.backward === face }
             Vertex(meet(first.contact(face), second.contact(face), tolerance))
@@ -191,6 +208,37 @@ internal class Corners(private val sweeps: Map<Edge, Sweep>, private val name: S
     }
 
     private fun fan(vertex: Vertex, sweep: Sweep, turns: List<Turn>): Joint = fanEnd(vertex, sweep, turns, tolerance)
+
+    /** A blended arc meeting another blend smoothly beside a wall tangent to its face: both sweep one section through the vertex. */
+    private fun junction(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>): Joint {
+        val names = faces.map(Face::name)
+        val blended = edges.filter { it in sweeps || it in arcs }
+        val arc = arcs.getValue(blended.first { it in arcs })
+        val partner = blended.singleOrNull { it !== arc.edge } ?: notBuilt("blends on circular arcs that end at corners", vertex, names)
+        val partnerFaces = turns.filter { it.arriving.edge === partner || it.leaving.edge === partner }.map(Turn::face)
+        val side = partnerFaces.singleOrNull { it !== arc.plane } ?: notBuilt("blends on circular arcs that end at corners", vertex, names)
+        val tangent = { edge: Edge -> edge.curve.derivative(edge.parameterOf(vertex.position)).normalized() }
+        val smooth = (tangent(arc.edge) cross tangent(partner)).length <= tolerance.angular &&
+            (side.normalAt(vertex.position) - arc.wall.normalAt(vertex.position)).length <= tolerance.angular
+        if (faces.size != CORNER_FACES || side === arc.wall || !smooth) {
+            notBuilt("blends on circular arcs that end at corners", vertex, names)
+        }
+        val g = edges.single { it !== arc.edge && it !== partner }
+        val angle = (arc.edge.curve as Circle).parameter(vertex.position)
+        val onPlane = Vertex(arc.planeCircle.point(angle))
+        val onWall = Vertex(arc.wallCircle.point(angle))
+        val section = arc.sectionAt(onPlane, onWall, vertex.position)
+        return Joint(
+            ends = mapOf(g to onWall),
+            contacts = mapOf(
+                (arc.edge to arc.plane) to onPlane,
+                (arc.edge to arc.wall) to onWall,
+                (partner to arc.plane) to onPlane,
+                (partner to side) to onWall,
+            ),
+            blendEnds = mapOf(arc.edge to listOf(section), partner to listOf(section)),
+        )
+    }
 
     private fun cornerName(faces: List<Face>) = FaceName(faces.map { it.name.value }.sorted().joinToString("|", "$name[", "]"))
 
@@ -263,3 +311,82 @@ private fun surfaceCrossing(sweep: Sweep, line: Line, vertex: Vertex, tolerance:
 }
 
 private const val REACH_IN_SETBACKS = 1000.0
+
+/**
+ * A convex and a concave fillet sharing face `s`, where the other face `y` of one of them (the wrapper) is square to the
+ * other (the core) and to `s`: the wrapper's ball rolls on over the core's cylinder, so its path bends round the core's
+ * axis in a circle twice the radius out, sweeping a torus patch that the core's other face `x` cuts in a [TorusSection].
+ */
+internal fun Corners.wrapJoint(vertex: Vertex, a: Sweep, b: Sweep, between: (Face, Face) -> Edge): Joint {
+    val s = if (a.forward === b.forward || a.forward === b.backward) a.forward else a.backward
+    val square = { wrapper: Sweep, core: Sweep ->
+        val wall = outwardNormal(wrapper.other(s))
+        (wall cross core.direction).length <= tolerance.angular && abs(wall dot outwardNormal(s)) <= tolerance.angular
+    }
+    val (convex, concave) = if (a.convex) a to b else b to a
+    val (core, wrapper) = listOf(convex to concave, concave to convex).firstOrNull { (core, wrapper) -> square(wrapper, core) }
+        ?: fail(
+            FailureKind.UNSUPPORTED_GEOMETRY,
+            "convex and concave blends meeting at a vertex whose faces are not square to each other are not built yet",
+            listOf(vertex.position),
+            listOf(a.forward.name, a.backward.name, b.other(s).name),
+        )
+    val radius = (core.section as? Section.Round)?.radius ?: fail(
+        FailureKind.UNSUPPORTED_GEOMETRY,
+        "convex and concave chamfers meeting at a vertex are not built yet",
+        listOf(vertex.position),
+    )
+    val (x, y) = core.other(s) to wrapper.other(s)
+    val g = between(x, y)
+    val inward = if (core.convex) 1.0 else -1.0
+    val up = outwardNormal(y) * (if (wrapper.convex) -1.0 else 1.0)
+    val toS = outwardNormal(s) * inward
+    val toX = outwardNormal(x) * inward
+    val centre = crossing(checkNotNull(core.axis), Plane(Frame.fromZ(planeOf(y).frame.origin + up * radius, up)), tolerance)
+    val start = Vertex(meet(core.contact(s), wrapper.contact(s), tolerance))
+    val junction = centre + toS * (2 * radius)
+    val onWall = Vertex(junction - up * radius)
+    val node = Vertex(centre + toX * radius)
+    val wallCentre = centre - up * radius
+    val foot = Vertex(circleCrossing(g, vertex, wallCentre, 2 * radius))
+    val middle = (toS + toX).normalized()
+    val torus = Torus(Frame.fromZ(centre, up, -middle), 2 * radius, radius, PI / 4)
+    val equator = along(Circle(Frame.fromZ(centre, up), radius), start, node, centre + middle * radius)
+    val junctionCircle = Circle(Frame.fromZ(junction, wrapper.direction), radius)
+    val junctionArc = along(junctionCircle, start, onWall, junction - (toS + up).normalized() * radius)
+    val wallMiddle = ((onWall.position - wallCentre).normalized() + (foot.position - wallCentre).normalized()).normalized()
+    val wallArc = along(Circle(Frame.fromZ(wallCentre, up), 2 * radius), onWall, foot, wallCentre + wallMiddle * (2 * radius))
+    val across = (up cross toX).let { if ((it dot toS) > 0.0) it else -it }
+    val cut = Edge(TorusSection(centre, up, toX, across, 2 * radius, radius), PI, 3 * PI / 2, node, foot)
+    val forward = wrapper.convex
+    val patch = Face(
+        torus,
+        forward,
+        listOf(closedLoop(listOf(junctionArc, wallArc, cut, equator), torus, forward)),
+        FaceName(listOf(s, x, y).map { it.name.value }.sorted().joinToString("|", "$name[", "]")),
+    )
+    return Joint(
+        ends = mapOf(g to foot),
+        contacts = mapOf((core.edge to s) to start, (core.edge to x) to node, (wrapper.edge to s) to start, (wrapper.edge to y) to onWall),
+        links = mapOf(x to listOf(cut), y to listOf(wallArc)),
+        blendEnds = mapOf(core.edge to listOf(equator), wrapper.edge to listOf(junctionArc)),
+        corners = listOf(patch),
+    )
+}
+
+/** Where straight [edge], leaving [vertex], meets the circle of [radius] about [centre] in a plane through it, beyond the vertex. */
+private fun circleCrossing(edge: Edge, vertex: Vertex, centre: Vec3, radius: Double): Vec3 {
+    val from = vertex.position
+    val away = if (edge.startVertex === vertex) lineOf(edge).direction else -lineOf(edge).direction
+    val offset = from - centre
+    val half = offset dot away
+    val reach = sqrt(maxOf(0.0, half * half - (offset dot offset) + radius * radius))
+    val ahead = listOf(-half - reach, -half + reach).filter { it > 0.0 }.minOrNull() ?: (-half + reach)
+    return from + away * ahead
+}
+
+/** How far [point] lies from [line]. */
+private fun offAxis(point: Vec3, line: Line): Double {
+    val offset = point - line.origin
+    return (offset - line.direction * (offset dot line.direction)).length
+}

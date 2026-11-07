@@ -11,6 +11,7 @@ import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.topology.Body
@@ -73,19 +74,28 @@ private class BlendBuild(
     private val chosen = edges.distinct().ifEmpty {
         fail(FailureKind.INVALID_INPUT, "no edge to blend", remedy = "select at least one edge")
     }
-    private val rims: Map<Edge, Rim> = chosen.filter { it.isClosed && it.curve is Circle }.associateWith(::rim)
+    private val rims: Map<Edge, Rim> = chosen.filter { it.curve is Circle }.associateWith(::rim)
+    private val arcs = rims.filterKeys { !it.isClosed }
     private val sweeps: Map<Edge, Sweep> = chosen.filterNot { it in rims }.associateWith(::sweep)
     private val turns = body.faces.flatMap { face ->
         face.loops.flatMap { loop ->
             loop.coedges.mapIndexed { index, use -> Turn(face, use, loop.coedges[(index + 1) % loop.coedges.size]) }
         }
     }.groupBy { it.arriving.endVertex }
-    private val joints: Map<Vertex, Joint> = sweeps.keys.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().let { vertices ->
-        val corners = Corners(sweeps, name, tolerance)
+    private val joints: Map<Vertex, Joint> = (sweeps.keys + arcs.keys).flatMap {
+        listOf(it.startVertex, it.endVertex)
+    }.distinct().let { vertices ->
+        val corners = Corners(sweeps, arcs, name, tolerance)
         vertices.associateWith { corners.joint(it, turns.getValue(it)) }
     }
     private val contactEdges = sweeps.values.flatMap { sweep ->
         listOf(sweep.forward, sweep.backward).map { face -> (sweep.edge to face) to contactEdge(sweep, face) }
+    }.toMap() + arcs.values.flatMap { arc ->
+        listOf(arc.plane to arc.planeCircle, arc.wall to arc.wallCircle).map { (face, circle) ->
+            val from = joints.getValue(arc.edge.startVertex).contacts.getValue(arc.edge to face)
+            val to = joints.getValue(arc.edge.endVertex).contacts.getValue(arc.edge to face)
+            (arc.edge to face) to Edge(circle, arc.edge.start, arc.edge.end, from, to)
+        }
     }.toMap()
     private val reEnded = joints.values.flatMap { it.ends.keys }.distinct().associateWith(::reEnd)
 
@@ -93,7 +103,10 @@ private class BlendBuild(
         requireRoom()
         val faces = body.faces.map(::rebuilt)
         faces.filter { it.surface is Plane && touched(it) }.forEach(::requireSimple)
-        val swept = named(sweeps.values.map(::sweptFace) + rims.values.map(Rim::face))
+        val closed = rims.values.filter { it.edge.isClosed }.map(Rim::face)
+        val straight = sweeps.values.map { sweptFace(it.edge, it.forward, it.backward, it.surface, it.surfaceForward) }
+        val round = arcs.values.map { sweptFace(it.edge, it.plane, it.wall, it.surface, it.surfaceForward) }
+        val swept = named(straight + round + closed)
         val blended = Body(faces + swept + joints.values.flatMap(Joint::corners))
         val findings = BodyCheck.findings(blended, tolerance)
         if (findings.isNotEmpty()) {
@@ -200,7 +213,7 @@ private class BlendBuild(
         val loops = face.loops.map { loop ->
             Loop(
                 loop.coedges.flatMap { use ->
-                    val blended = contactEdges[use.edge to face] ?: rims[use.edge]?.contactOn(face)
+                    val blended = contactEdges[use.edge to face] ?: rims[use.edge]?.takeIf { it.edge.isClosed }?.contactOn(face)
                     val replaced = Coedge(blended ?: reEnded[use.edge] ?: use.edge, use.forward)
                     listOf(replaced) + walk(replaced.endVertex, joints[use.endVertex]?.links?.get(face).orEmpty())
                 },
@@ -209,14 +222,14 @@ private class BlendBuild(
         return Face(face.surface, face.forward, loops, face.name, face.origins)
     }
 
-    /** The face [sweep]'s section sweeps: between its two contact lines and the ends the joints give it. */
-    private fun sweptFace(sweep: Sweep): Face {
-        val boundary = listOf(contactEdges.getValue(sweep.edge to sweep.forward), contactEdges.getValue(sweep.edge to sweep.backward)) +
-            joints.getValue(sweep.edge.startVertex).blendEnds.getValue(sweep.edge) +
-            joints.getValue(sweep.edge.endVertex).blendEnds.getValue(sweep.edge)
-        val loop = closedLoop(boundary, sweep.surface, sweep.surfaceForward)
-        val faces = listOf(sweep.forward.name.value, sweep.backward.name.value).sorted()
-        return Face(sweep.surface, sweep.surfaceForward, listOf(loop), FaceName(faces.joinToString("|", "$name[", "]")))
+    /** The face a blend sweeps along [edge] between [one] and [other]: its two contact edges and the ends the joints give it. */
+    private fun sweptFace(edge: Edge, one: Face, other: Face, surface: Surface, forward: Boolean): Face {
+        val boundary = listOf(contactEdges.getValue(edge to one), contactEdges.getValue(edge to other)) +
+            joints.getValue(edge.startVertex).blendEnds.getValue(edge) +
+            joints.getValue(edge.endVertex).blendEnds.getValue(edge)
+        val loop = closedLoop(boundary, surface, forward)
+        val faces = listOf(one.name.value, other.name.value).sorted()
+        return Face(surface, forward, listOf(loop), FaceName(faces.joinToString("|", "$name[", "]")))
     }
 
     /** Swept faces that would share a name, as the pieces of a split edge, get an index ordered by position. */

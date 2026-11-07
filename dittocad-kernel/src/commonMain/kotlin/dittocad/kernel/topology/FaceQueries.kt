@@ -7,6 +7,7 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Scan
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.TorusSection
 import dittocad.kernel.geometry.monotoneRoot
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Vec2
@@ -93,7 +94,7 @@ internal fun Loop.parameterPolyline(surface: Surface): List<Vec2> {
 
 private fun Curve.polylineSteps(span: Double): Int = when (this) {
     is Line -> 1
-    is Circle, is Ellipse -> max(MIN_ARC_STEPS, ceil(abs(span) / (PI / ARC_STEPS_PER_HALF_TURN)).toInt())
+    is Circle, is Ellipse, is TorusSection -> max(MIN_ARC_STEPS, ceil(abs(span) / (PI / ARC_STEPS_PER_HALF_TURN)).toInt())
 }
 
 private const val MIN_ARC_STEPS = 4

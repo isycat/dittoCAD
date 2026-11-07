@@ -41,7 +41,7 @@ fun curveSurfaceContact(curve: Curve, start: Double, end: Double, surface: Surfa
         is Sphere -> when (curve) {
             is Line -> lineSphereRoots(curve, surface, tolerance)
             is Circle -> circleSphereRoots(curve, surface)
-            is Ellipse -> null
+            is Ellipse, is TorusSection -> null
         }
         is Torus, is Cone -> null
     } ?: numericRoots(curve, start, end, surface, tolerance)
@@ -55,7 +55,7 @@ private fun withinSpan(roots: List<Double>, curve: Curve, start: Double, end: Do
     return moved.filter { it >= start - slack && it <= end + slack }.map { it.coerceIn(start, end) }
 }
 
-private fun planeRoots(curve: Curve, plane: Plane): List<Double> {
+private fun planeRoots(curve: Curve, plane: Plane): List<Double>? {
     val normal = plane.frame.z
     val height = plane.signedDistance(curveCentre(curve))
     return when (curve) {
@@ -75,6 +75,8 @@ private fun planeRoots(curve: Curve, plane: Plane): List<Double> {
             curve.minor * (curve.frame.y dot normal),
             height,
         )
+
+        is TorusSection -> null
     }
 }
 
@@ -82,6 +84,7 @@ private fun curveCentre(curve: Curve): Vec3 = when (curve) {
     is Line -> curve.origin
     is Circle -> curve.frame.origin
     is Ellipse -> curve.frame.origin
+    is TorusSection -> curve.origin
 }
 
 /** Solutions of `a cos t + b sin t + c = 0`; a tangency within rounding gives one root. */

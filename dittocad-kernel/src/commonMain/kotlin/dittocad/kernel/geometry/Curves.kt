@@ -9,6 +9,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 const val TWO_PI: Double = 2.0 * PI
 
@@ -126,4 +127,56 @@ private fun harmonicExtremes(a: Double, b: Double): List<Double> {
     if (a == 0.0 && b == 0.0) return emptyList()
     val first = wrapped(atan2(b, a), 0.0, PI)
     return listOf(first, first + PI)
+}
+
+/**
+ * Where a plane along a torus's axis, touching it on its inner equator, cuts it: an arc from the touching point at t = π,
+ * t the tube's angle, with [up] along the axis, [toward] the plane and [along] the plane's direction across the axis.
+ */
+data class TorusSection(val origin: Vec3, val up: Vec3, val toward: Vec3, val along: Vec3, val major: Double, val minor: Double) : Curve {
+    override val period: Double? get() = null
+
+    private fun spread(t: Double) = 2.0 * minor * (2.0 * major - minor + minor * cos(t))
+
+    private fun across(t: Double) = -cos(t / 2) * sqrt(spread(t))
+
+    override fun point(t: Double): Vec3 = origin + up * (minor * sin(t)) + toward * (major - minor) + along * across(t)
+
+    override fun derivative(t: Double): Vec3 {
+        val root = sqrt(spread(t))
+        return up * (minor * cos(t)) + along * (sin(t / 2) * root / 2 + cos(t / 2) * minor * minor * sin(t) / root)
+    }
+
+    override fun parameter(p: Vec3): Double {
+        val offset = p - origin
+        val height = offset dot up
+        return wrapped(atan2(height, (offset - up * height).length - major), PI / 2, TWO_PI)
+    }
+
+    override fun transformed(transform: Transform) = TorusSection(
+        transform.point(origin),
+        transform.direction(up),
+        transform.direction(toward),
+        transform.direction(along),
+        major,
+        minor,
+    )
+
+    override fun extremes(axis: Vec3): List<Double> {
+        val rate = { t: Double -> derivative(t) dot axis }
+        val knots = List(EXTREME_SAMPLES + 1) { PI / 2 + TWO_PI * it / EXTREME_SAMPLES }
+        return knots.zipWithNext().filter { (a, b) -> rate(a) * rate(b) < 0.0 }.map { (a, b) -> monotoneRoot(rate, a, b) }
+    }
+
+    override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other is TorusSection &&
+        origin.distanceTo(other.origin) <= tolerance.linear &&
+        abs(major - other.major) <= tolerance.linear &&
+        abs(minor - other.minor) <= tolerance.linear &&
+        (up - other.up).length <= tolerance.angular &&
+        (toward - other.toward).length <= tolerance.angular &&
+        (along - other.along).length <= tolerance.angular
+
+    private companion object {
+        const val EXTREME_SAMPLES = 64
+    }
 }

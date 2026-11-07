@@ -82,13 +82,30 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, private val s
         else -> convex
     }
 
+    /** Where the blend touches the plane and the wall, and the path of a fillet's ball between them. */
+    val planeCircle = Circle(Frame(centre, circle.frame.x, circle.frame.y), radius + outward * setback)
+    val wallCircle = Circle(Frame(centre + axis * (up * setback), circle.frame.x, circle.frame.y), radius)
+    private val ballCircle = Circle(Frame(centre + axis * (up * setback), circle.frame.x, circle.frame.y), radius + outward * setback)
+
+    /** The face across the edge from [face]. */
+    fun other(face: Face): Face = if (face === plane) wall else plane
+
+    /** The blend's section where the plane through the axis at [onPlane] cuts it, from there to [onWall], facing [near]. */
+    fun sectionAt(onPlane: Vertex, onWall: Vertex, near: Vec3): Edge = when (section) {
+        is Section.Flat -> segment(onPlane, onWall)
+        is Section.Round -> {
+            val angle = circle.parameter(onPlane.position)
+            along(Circle(Frame.fromZ(ballCircle.point(angle), circle.derivative(angle)), setback), onPlane, onWall, near)
+        }
+    }
+
     private fun contact(at: Circle): Edge {
         val vertex = Vertex(at.point(edge.start))
         return Edge(at, edge.start, edge.end, vertex, vertex)
     }
 
-    val onPlane: Edge = contact(Circle(Frame(centre, circle.frame.x, circle.frame.y), radius + outward * setback))
-    val onWall: Edge = contact(Circle(Frame(centre + axis * (up * setback), circle.frame.x, circle.frame.y), radius))
+    val onPlane: Edge by lazy { contact(planeCircle) }
+    val onWall: Edge by lazy { contact(wallCircle) }
 
     /** The contact circle that replaces the edge on [face]. */
     fun contactOn(face: Face): Edge? = when {
@@ -97,23 +114,27 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, private val s
         else -> null
     }
 
-    val face: Face = Face(
-        surface,
-        surfaceForward,
-        listOf(Loop(listOf(Coedge(onPlane, !onPlaneUse.second.forward))), Loop(listOf(Coedge(onWall, !onWallUse.second.forward)))),
-        FaceName(listOf(plane.name.value, wall.name.value).sorted().joinToString("|", "$name[", "]")),
-    )
+    val face: Face by lazy {
+        Face(
+            surface,
+            surfaceForward,
+            listOf(Loop(listOf(Coedge(onPlane, !onPlaneUse.second.forward))), Loop(listOf(Coedge(onWall, !onWallUse.second.forward)))),
+            FaceName(listOf(plane.name.value, wall.name.value).sorted().joinToString("|", "$name[", "]")),
+        )
+    }
 
     /**
      * The largest setback that leaves both faces a width: the plane's room across to its other edges, the wall's along the
      * axis, halved towards an edge that [moving] also blends, and inside the circle no more than its radius.
      */
     fun limit(moving: Set<Edge>): Double {
-        val across = plane.edges.filter { it !== edge }.map { other ->
+        val ends = setOf(edge.startVertex, edge.endVertex)
+        val beside = { other: Edge -> other !== edge && (edge.isClosed || (other.startVertex !in ends && other.endVertex !in ends)) }
+        val across = plane.edges.filter { edge.isClosed && it !== edge }.map { other ->
             val (near, far) = distances(other)
             (if (outward > 0.0) near - radius else radius - far) / (if (other in moving) 2.0 else 1.0)
         }
-        val along = wall.edges.filter { it !== edge }.map { other ->
+        val along = wall.edges.filter(beside).map { other ->
             other.heights().min() / (if (other in moving) 2.0 else 1.0)
         }
         return (across + along + listOfNotNull(radius.takeIf { outward < 0.0 })).minOrNull() ?: Double.MAX_VALUE

@@ -13,6 +13,7 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.TorusSection
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -50,6 +51,7 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
             is Line -> null
             is Circle -> curve.radius
             is Ellipse -> curve.major
+            is TorusSection -> curve.minor
         }
         val steps = if (radius == null) 1 else max(1, ceil((edge.end - edge.start) / turnFor(radius)).toInt())
         return List(steps + 1) { edge.start + (edge.end - edge.start) * it / steps }

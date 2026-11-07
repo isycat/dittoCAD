@@ -27,6 +27,7 @@ import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.transformed
 import kotlin.math.PI
 import kotlin.math.acos
+import kotlin.math.asin
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
@@ -249,13 +250,7 @@ class BlendCorpusTest {
     /** A square pyramid built by four cuts: a lateral edge filleted ends at the apex, where four faces meet, cut by the two far faces. */
     @Test
     fun aBlendEndsAtAVertexWhereFourFacesMeet() {
-        val cuts = listOf(
-            Transform.rotation(Vec3.X, PI / 4),
-            Transform.rotation(Vec3.Y, -PI / 4),
-            Transform.translation(Vec3(0.0, 20.0, 0.0)) after Transform.rotation(Vec3.X, -PI / 4),
-            Transform.translation(Vec3(20.0, 0.0, 0.0)) after Transform.rotation(Vec3.Y, PI / 4),
-        ).mapIndexed { index, placement -> box(100.0, 100.0, 100.0, Vec3(-50.0, -50.0, 0.0), "c$index").transformed(placement) }
-        val pyramid = cuts.fold(block(20.0, 20.0, 15.0)) { body, cut -> Booleans.subtract(body, cut).orThrow() }
+        val pyramid = pyramid()
         assertNear(20.0 * 20.0 * 10.0 / 3, checkedProperties(pyramid).volume, what = "the pyramid")
         val lateral = edge(pyramid, "c0.bottom", "c1.bottom").single()
         val apex = listOf(lateral.startVertex, lateral.endVertex).maxBy { it.position.z }
@@ -268,6 +263,31 @@ class BlendCorpusTest {
             checkedProperties(filleted).volume,
             what = "the fillet against its swept section cut away",
         )
+    }
+
+    /** A square pyramid on a 20 mm base, 10 mm high, its faces at 45°, cut from a block by four planes through its apex. */
+    private fun pyramid(): Body = listOf(
+        Transform.rotation(Vec3.X, PI / 4),
+        Transform.rotation(Vec3.Y, -PI / 4),
+        Transform.translation(Vec3(0.0, 20.0, 0.0)) after Transform.rotation(Vec3.X, -PI / 4),
+        Transform.translation(Vec3(20.0, 0.0, 0.0)) after Transform.rotation(Vec3.Y, PI / 4),
+    ).mapIndexed { index, placement -> box(100.0, 100.0, 100.0, Vec3(-50.0, -50.0, 0.0), "c$index").transformed(placement) }
+        .fold(block(20.0, 20.0, 15.0)) { body, cut -> Booleans.subtract(body, cut).orThrow() }
+
+    /** Every edge of the pyramid filleted is its inner pyramid grown by the radius, so its volume and area are Steiner's. */
+    @Test
+    fun aPyramidRoundedAllOverMeetsInAFourSidedBallAtItsApex() {
+        val body = pyramid()
+        val sides = (0..3).map { "c$it.bottom" }
+        val edges = sides.indices.flatMap { edge(body, sides[it], sides[(it + 1) % 4]) + edge(body, "box.bottom", sides[it]) }
+        assertEquals(8, edges.size)
+        val r = 1.5
+        val a = 10 - r - r * sqrt(2.0)
+        val skin = (4 + 4 * sqrt(2.0)) * a * a
+        val ridges = 3 * PI * a + 2 * sqrt(3.0) * PI / 3 * a
+        val volume = 4.0 / 3 * a * a * a + skin * r + ridges * r * r + 4 * PI / 3 * r * r * r
+        val area = skin + 2 * ridges * r + 4 * PI * r * r
+        assertSolid(Blends.fillet(body, edges, r, "f").orThrow(), volume, area, faces = 5 + 8 + 5)
     }
 
     /** The section a fillet of radius [r] takes from [edge], swept past both its ends: what the fillet removes, cut by the body. */
@@ -403,6 +423,23 @@ class BlendCorpusTest {
         checkedProperties(Blends.fillet(disc, both, 2.499, "f").orThrow())
     }
 
+    /** A box with its upright edges filleted, then its whole top: straight sweeps and quarter tori meeting smoothly. */
+    @Test
+    fun aRoundedBoxsTopIsFilletedAcrossTheEarlierFillets() {
+        val (r1, r2) = 5.0 to 2.0
+        val body = block()
+        val uprights = (0..3).flatMap { edge(body, "box.side$it", "box.side${(it + 1) % 4}") }
+        val rounded = Blends.fillet(body, uprights, r1, "v").orThrow()
+        val top = checkNotNull(rounded.faceNamed(FaceName("box.top"))).edges
+        assertEquals(8, top.size)
+        val straight = 2 * (40.0 - 2 * r1) + 2 * (30.0 - 2 * r1)
+        val corners = 4 * PI / 2 * (r1 - sectionCentroid(r2))
+        val before = 24000.0 - 4 * filletSection(r1, PI / 2) * 20.0
+        val result = Blends.fillet(rounded, top, r2, "t").orThrow()
+        assertNear(before - filletSection(r2, PI / 2) * (straight + corners), checkedProperties(result).volume)
+        assertEquals(4, result.faces.count { it.surface is Torus }, "a quarter torus round each upright fillet")
+    }
+
     @Test
     fun aRimCutAtASlantIsNotBuiltYet() {
         val slanted = Booleans.subtract(
@@ -413,10 +450,41 @@ class BlendCorpusTest {
         assertNotBuiltYet(Blends.fillet(slanted, edge(slanted, "cylinder.side0", "cut.bottom"), 1.0, "f"), "slant")
     }
 
+    /** A step's concave fillet climbs over its lip's convex one in a torus; at w across, a disc of 2r − √(r² − w²). */
     @Test
-    fun convexAndConcaveBlendsMeetingAtAVertexAreNotBuiltYet() {
+    fun aConcaveFilletWrapsAConvexOneInATorus() {
+        val r = 2.0
         val stepped = Booleans.union(block(), box(20.0, 30.0, 10.0, Vec3(0.0, 0.0, 20.0), "step")).orThrow()
         val meeting = edge(stepped, "box.top", "step.side1") + edge(stepped, "box.top", "box.side0")
-        assertNotBuiltYet(Blends.fillet(stepped, meeting, 2.0, "f"), "convex and concave")
+        val reach = { rho: Double -> r / 2 * sqrt(rho * rho - r * r) + rho * rho / 2 * asin(r / rho) }
+        val corner = simpson(0.0, PI / 2) { theta -> (reach(r * (2 - sin(theta))) - r * r) * r * sin(theta) }
+        val section = filletSection(r, PI / 2)
+        val result = Blends.fillet(stepped, meeting, r, "f").orThrow()
+        assertNear(30000.0 - section * (20.0 - r) + section * (30.0 - r) + corner, checkedProperties(result).volume)
+        assertTrue(result.faces.any { it.surface is Torus }, "the corner is a torus patch")
+        val mesh = Tessellator().mesh(result).orThrow()
+        val meshVolume = mesh.faces.sumOf { face ->
+            (face.triangles.indices step 3).sumOf { t ->
+                val (p, q, w) = (0..2).map { face.positions[face.triangles[t + it]] }
+                (p dot (q cross w)) / 6
+            }
+        }
+        assertTrue(kotlin.math.abs(meshVolume / checkedProperties(result).volume - 1) < 2e-3, "mesh volume $meshVolume")
+        val all = meeting + edge(stepped, "step.side1", "box.side0")
+        assertNotBuiltYet(Blends.fillet(stepped, all, r, "f"), "both kinds")
+    }
+
+    private fun simpson(from: Double, to: Double, f: (Double) -> Double): Double {
+        val steps = 4000
+        val h = (to - from) / steps
+        return (0..steps).sumOf { i ->
+            f(from + h * i) * if (i == 0 || i == steps) {
+                1.0
+            } else if (i % 2 == 1) {
+                4.0
+            } else {
+                2.0
+            }
+        } * h / 3
     }
 }
