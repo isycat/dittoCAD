@@ -1,0 +1,117 @@
+package dittocad.kernel.exact
+
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import kotlin.math.abs
+
+/**
+ * Sign-exact geometric predicates on double coordinates. Each evaluates in floating point first and falls back to
+ * exact expansion arithmetic only when the rounding bound cannot decide the sign, so the answer is always correct.
+ */
+object Predicates {
+    private const val EPSILON = 1.1102230246251565e-16 // 2^-53
+    private const val ORIENT2D_BOUND = (3.0 + 16.0 * EPSILON) * EPSILON
+    private const val ORIENT3D_BOUND = (7.0 + 56.0 * EPSILON) * EPSILON
+    private const val IN_CIRCLE_BOUND = (10.0 + 96.0 * EPSILON) * EPSILON
+
+    /** Positive when [a], [b], [c] turn counterclockwise, negative when clockwise, zero when collinear. */
+    fun orient2d(a: Vec2, b: Vec2, c: Vec2): Int {
+        val left = (a.x - c.x) * (b.y - c.y)
+        val right = (a.y - c.y) * (b.x - c.x)
+        val determinant = left - right
+        val bound = ORIENT2D_BOUND * (abs(left) + abs(right))
+        return if (abs(determinant) > bound) signOf(determinant) else exactOrient2d(a, b, c)
+    }
+
+    /** Positive when [d] lies below the plane of [a], [b], [c] seen counterclockwise from above. */
+    fun orient3d(a: Vec3, b: Vec3, c: Vec3, d: Vec3): Int {
+        val ad = a - d
+        val bd = b - d
+        val cd = c - d
+        val bdxCdy = bd.x * cd.y
+        val cdxBdy = cd.x * bd.y
+        val cdxAdy = cd.x * ad.y
+        val adxCdy = ad.x * cd.y
+        val adxBdy = ad.x * bd.y
+        val bdxAdy = bd.x * ad.y
+        val determinant = ad.z * (bdxCdy - cdxBdy) + bd.z * (cdxAdy - adxCdy) + cd.z * (adxBdy - bdxAdy)
+        val permanent = (abs(bdxCdy) + abs(cdxBdy)) *
+            abs(ad.z) +
+            (abs(cdxAdy) + abs(adxCdy)) *
+            abs(bd.z) +
+            (abs(adxBdy) + abs(bdxAdy)) *
+            abs(cd.z)
+        val bound = ORIENT3D_BOUND * permanent
+        return if (abs(determinant) > bound) signOf(determinant) else exactOrient3d(a, b, c, d)
+    }
+
+    /** Positive when [d] lies inside the circle through counterclockwise [a], [b], [c]. */
+    fun inCircle(a: Vec2, b: Vec2, c: Vec2, d: Vec2): Int {
+        val ad = a - d
+        val bd = b - d
+        val cd = c - d
+        val bdxCdy = bd.x * cd.y
+        val cdxBdy = cd.x * bd.y
+        val aLift = ad.x * ad.x + ad.y * ad.y
+        val cdxAdy = cd.x * ad.y
+        val adxCdy = ad.x * cd.y
+        val bLift = bd.x * bd.x + bd.y * bd.y
+        val adxBdy = ad.x * bd.y
+        val bdxAdy = bd.x * ad.y
+        val cLift = cd.x * cd.x + cd.y * cd.y
+        val determinant = aLift * (bdxCdy - cdxBdy) + bLift * (cdxAdy - adxCdy) + cLift * (adxBdy - bdxAdy)
+        val permanent = (abs(bdxCdy) + abs(cdxBdy)) *
+            aLift +
+            (abs(cdxAdy) + abs(adxCdy)) *
+            bLift +
+            (abs(adxBdy) + abs(bdxAdy)) *
+            cLift
+        val bound = IN_CIRCLE_BOUND * permanent
+        return if (abs(determinant) > bound) signOf(determinant) else exactInCircle(a, b, c, d)
+    }
+
+    private fun signOf(value: Double): Int = if (value > 0.0) {
+        1
+    } else if (value < 0.0) {
+        -1
+    } else {
+        0
+    }
+
+    private fun exactOrient2d(a: Vec2, b: Vec2, c: Vec2): Int = (
+        Expansion.product(a.x, b.y) -
+            Expansion.product(a.x, c.y) -
+            Expansion.product(c.x, b.y) -
+            Expansion.product(a.y, b.x) +
+            Expansion.product(a.y, c.x) +
+            Expansion.product(c.y, b.x)
+        ).sign
+
+    private fun determinant3(a: Vec3, b: Vec3, c: Vec3): Expansion =
+        (Expansion.product(b.y, c.z) - Expansion.product(c.y, b.z)) *
+            a.x +
+            (Expansion.product(c.y, a.z) - Expansion.product(a.y, c.z)) *
+            b.x +
+            (Expansion.product(a.y, b.z) - Expansion.product(b.y, a.z)) *
+            c.x
+
+    private fun exactOrient3d(a: Vec3, b: Vec3, c: Vec3, d: Vec3): Int =
+        (determinant3(a, b, c) - determinant3(a, b, d) + determinant3(a, c, d) - determinant3(b, c, d)).sign
+
+    private fun lifted(p: Vec2): Expansion = Expansion.product(p.x, p.x) + Expansion.product(p.y, p.y)
+
+    /** The determinant of the rows (x, y, lift) of three points, with the lifts held exactly. */
+    private fun liftedDeterminant(a: Vec2, b: Vec2, c: Vec2): Expansion = lifted(a) *
+        (Expansion.product(b.x, c.y) - Expansion.product(c.x, b.y)) +
+        lifted(b) *
+        (Expansion.product(c.x, a.y) - Expansion.product(a.x, c.y)) +
+        lifted(c) *
+        (Expansion.product(a.x, b.y) - Expansion.product(b.x, a.y))
+
+    private fun exactInCircle(a: Vec2, b: Vec2, c: Vec2, d: Vec2): Int = (
+        liftedDeterminant(a, b, c) -
+            liftedDeterminant(a, b, d) +
+            liftedDeterminant(a, c, d) -
+            liftedDeterminant(b, c, d)
+        ).sign
+}

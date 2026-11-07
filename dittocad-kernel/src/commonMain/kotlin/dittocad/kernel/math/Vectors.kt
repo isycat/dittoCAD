@@ -1,0 +1,73 @@
+package dittocad.kernel.math
+
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.sqrt
+
+/** A point or direction on a surface's parameter plane, or on a sketch plane in millimetres. */
+data class Vec2(val x: Double, val y: Double) {
+    operator fun plus(other: Vec2) = Vec2(x + other.x, y + other.y)
+
+    operator fun minus(other: Vec2) = Vec2(x - other.x, y - other.y)
+
+    operator fun times(scale: Double) = Vec2(x * scale, y * scale)
+
+    infix fun dot(other: Vec2): Double = x * other.x + y * other.y
+
+    /** The z component of the three-dimensional cross product. */
+    infix fun cross(other: Vec2): Double = x * other.y - y * other.x
+
+    val length: Double get() = sqrt(this dot this)
+
+    fun distanceTo(other: Vec2): Double = (this - other).length
+}
+
+/** A point or direction in model space, in millimetres. */
+data class Vec3(val x: Double, val y: Double, val z: Double) {
+    operator fun plus(other: Vec3) = Vec3(x + other.x, y + other.y, z + other.z)
+
+    operator fun minus(other: Vec3) = Vec3(x - other.x, y - other.y, z - other.z)
+
+    operator fun times(scale: Double) = Vec3(x * scale, y * scale, z * scale)
+
+    operator fun div(scale: Double) = Vec3(x / scale, y / scale, z / scale)
+
+    operator fun unaryMinus() = Vec3(-x, -y, -z)
+
+    infix fun dot(other: Vec3): Double = x * other.x + y * other.y + z * other.z
+
+    infix fun cross(other: Vec3) = Vec3(
+        y * other.z - z * other.y,
+        z * other.x - x * other.z,
+        x * other.y - y * other.x,
+    )
+
+    val length: Double get() = sqrt(this dot this)
+
+    fun distanceTo(other: Vec3): Double = (this - other).length
+
+    fun normalized(): Vec3 {
+        val length = length
+        require(length > 0.0) { "a zero vector has no direction" }
+        return this / length
+    }
+
+    /** A unit vector square to this one, chosen from the axis this one leans on least. */
+    fun anyPerpendicular(): Vec3 {
+        val axis = when {
+            abs(x) <= abs(y) && abs(x) <= abs(z) -> X
+            abs(y) <= abs(z) -> Y
+            else -> Z
+        }
+        return (this cross axis).normalized()
+    }
+
+    val largestComponent: Double get() = max(abs(x), max(abs(y), abs(z)))
+
+    companion object {
+        val ZERO = Vec3(0.0, 0.0, 0.0)
+        val X = Vec3(1.0, 0.0, 0.0)
+        val Y = Vec3(0.0, 1.0, 0.0)
+        val Z = Vec3(0.0, 0.0, 1.0)
+    }
+}

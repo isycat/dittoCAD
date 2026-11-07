@@ -1,0 +1,118 @@
+package dittocad.kernel.math
+
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+/** A right-handed orthonormal coordinate system. */
+data class Frame(val origin: Vec3, val x: Vec3, val y: Vec3) {
+    val z: Vec3 get() = x cross y
+
+    fun toWorld(local: Vec3): Vec3 = origin + x * local.x + y * local.y + z * local.z
+
+    fun toLocal(world: Vec3): Vec3 {
+        val offset = world - origin
+        return Vec3(offset dot x, offset dot y, offset dot z)
+    }
+
+    fun transformed(transform: Transform) =
+        Frame(transform.point(origin), transform.direction(x), transform.direction(y))
+
+    companion object {
+        val WORLD = Frame(Vec3.ZERO, Vec3.X, Vec3.Y)
+
+        /** A frame at [origin] with [z] as its third axis and [x] as near its first as squareness allows. */
+        fun fromZ(origin: Vec3, z: Vec3, x: Vec3 = z.anyPerpendicular()): Frame {
+            val unitZ = z.normalized()
+            val unitX = (x - unitZ * (x dot unitZ)).normalized()
+            return Frame(origin, unitX, unitZ cross unitX)
+        }
+    }
+}
+
+/** A rigid motion: a rotation given by its matrix rows, then a translation. */
+data class Transform(val row0: Vec3, val row1: Vec3, val row2: Vec3, val translation: Vec3) {
+    fun direction(v: Vec3) = Vec3(row0 dot v, row1 dot v, row2 dot v)
+
+    fun point(p: Vec3): Vec3 = direction(p) + translation
+
+    /** The motion that applies [first], then this one. */
+    fun after(first: Transform): Transform {
+        val columns = listOf(first.columnX, first.columnY, first.columnZ).map(::direction)
+        return Transform(
+            Vec3(columns[0].x, columns[1].x, columns[2].x),
+            Vec3(columns[0].y, columns[1].y, columns[2].y),
+            Vec3(columns[0].z, columns[1].z, columns[2].z),
+            point(first.translation),
+        )
+    }
+
+    fun inverse(): Transform {
+        val rotation = Transform(columnX, columnY, columnZ, Vec3.ZERO)
+        return rotation.copy(translation = -rotation.direction(translation))
+    }
+
+    private val columnX get() = Vec3(row0.x, row1.x, row2.x)
+    private val columnY get() = Vec3(row0.y, row1.y, row2.y)
+    private val columnZ get() = Vec3(row0.z, row1.z, row2.z)
+
+    companion object {
+        val IDENTITY = Transform(Vec3.X, Vec3.Y, Vec3.Z, Vec3.ZERO)
+
+        fun translation(offset: Vec3) = IDENTITY.copy(translation = offset)
+
+        /** Rotation by [angle] radians, right-handed about the line through [point] along [axis]. */
+        fun rotation(axis: Vec3, angle: Double, point: Vec3 = Vec3.ZERO): Transform {
+            val u = axis.normalized()
+            val c = cos(angle)
+            val s = sin(angle)
+            val t = 1.0 - c
+            val about = Transform(
+                Vec3(t * u.x * u.x + c, t * u.x * u.y - s * u.z, t * u.x * u.z + s * u.y),
+                Vec3(t * u.x * u.y + s * u.z, t * u.y * u.y + c, t * u.y * u.z - s * u.x),
+                Vec3(t * u.x * u.z - s * u.y, t * u.y * u.z + s * u.x, t * u.z * u.z + c),
+                Vec3.ZERO,
+            )
+            return about.copy(translation = point - about.direction(point))
+        }
+    }
+}
+
+/** An axis-aligned box. */
+data class Aabb(val min: Vec3, val max: Vec3) {
+    fun overlaps(other: Aabb, margin: Double = 0.0): Boolean = min.x <= other.max.x + margin &&
+        other.min.x <= max.x + margin &&
+        min.y <= other.max.y + margin &&
+        other.min.y <= max.y + margin &&
+        min.z <= other.max.z + margin &&
+        other.min.z <= max.z + margin
+
+    fun contains(p: Vec3, margin: Double = 0.0): Boolean = p.x >= min.x - margin &&
+        p.x <= max.x + margin &&
+        p.y >= min.y - margin &&
+        p.y <= max.y + margin &&
+        p.z >= min.z - margin &&
+        p.z <= max.z + margin
+
+    fun including(p: Vec3) = Aabb(
+        Vec3(min(min.x, p.x), min(min.y, p.y), min(min.z, p.z)),
+        Vec3(max(max.x, p.x), max(max.y, p.y), max(max.z, p.z)),
+    )
+
+    fun union(other: Aabb): Aabb = including(other.min).including(other.max)
+
+    val size: Vec3 get() = max - min
+
+    val center: Vec3 get() = (min + max) * 0.5
+
+    companion object {
+        fun of(points: Iterable<Vec3>): Aabb {
+            val iterator = points.iterator()
+            val first = iterator.next()
+            var box = Aabb(first, first)
+            while (iterator.hasNext()) box = box.including(iterator.next())
+            return box
+        }
+    }
+}

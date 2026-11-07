@@ -1,0 +1,246 @@
+package dittocad.kernel.geometry
+
+import dittocad.kernel.math.Vec3
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.sqrt
+
+/** Where a bounded curve meets a surface: isolated [parameters] sorted ascending, or the whole span lying on it. */
+data class CurveContact(val parameters: List<Double>, val liesOnSurface: Boolean) {
+    companion object {
+        val NONE = CurveContact(emptyList(), false)
+        val LIES_ON = CurveContact(emptyList(), true)
+    }
+}
+
+private const val SPAN_SAMPLES = 8
+private const val ROOT_SAMPLES_PER_TURN = 48
+private const val ROOT_STEPS = 80
+private const val EXTREME_STEPS = 60
+private const val GOLDEN = 0.6180339887498949
+
+/** The contact of [curve] between [start] and [end] with [surface]. */
+fun curveSurfaceContact(
+    curve: Curve,
+    start: Double,
+    end: Double,
+    surface: Surface,
+    tolerance: Tolerance,
+): CurveContact {
+    val onSurface = (0..SPAN_SAMPLES).all { index ->
+        val t = start + (end - start) * index / SPAN_SAMPLES
+        abs(surface.signedDistance(curve.point(t))) <= tolerance.linear
+    }
+    if (onSurface) return CurveContact.LIES_ON
+    val roots = when (surface) {
+        is Plane -> planeRoots(curve, surface)
+        is Cylinder -> when {
+            curve is Line -> lineCylinderRoots(curve, surface, tolerance)
+            curve is Circle && (curve.frame.z cross surface.frame.z).length <= tolerance.angular ->
+                squareCircleCylinderRoots(curve, surface, tolerance)
+            else -> null
+        }
+    } ?: numericRoots(curve, start, end, surface, tolerance)
+    return CurveContact(withinSpan(roots, curve, start, end, tolerance).sorted(), false)
+}
+
+private fun withinSpan(
+    roots: List<Double>,
+    curve: Curve,
+    start: Double,
+    end: Double,
+    tolerance: Tolerance,
+): List<Double> {
+    val slack = tolerance.linear / max(curve.derivative(start).length, tolerance.linear)
+    val period = curve.period
+    val moved = if (period == null) roots else roots.map { wrapped(it, start - slack, period) }
+    return moved.filter { it >= start - slack && it <= end + slack }.map { it.coerceIn(start, end) }
+}
+
+private fun planeRoots(curve: Curve, plane: Plane): List<Double> {
+    val normal = plane.frame.z
+    val height = plane.signedDistance(curveCentre(curve))
+    return when (curve) {
+        is Line -> {
+            val rate = curve.direction dot normal
+            if (rate == 0.0) emptyList() else listOf(-height / rate)
+        }
+
+        is Circle -> harmonicRoots(
+            curve.radius * (curve.frame.x dot normal),
+            curve.radius * (curve.frame.y dot normal),
+            height,
+        )
+
+        is Ellipse -> harmonicRoots(
+            curve.major * (curve.frame.x dot normal),
+            curve.minor * (curve.frame.y dot normal),
+            height,
+        )
+    }
+}
+
+private fun curveCentre(curve: Curve): Vec3 = when (curve) {
+    is Line -> curve.origin
+    is Circle -> curve.frame.origin
+    is Ellipse -> curve.frame.origin
+}
+
+/** Solutions of `a cos t + b sin t + c = 0`; a tangency within rounding gives one root. */
+private fun harmonicRoots(a: Double, b: Double, c: Double): List<Double> {
+    val amplitude = hypot(a, b)
+    if (amplitude == 0.0) return emptyList()
+    val ratio = -c / amplitude
+    if (abs(ratio) > 1.0 + HARMONIC_SLACK) return emptyList()
+    val phase = atan2(b, a)
+    val offset = acos(ratio.coerceIn(-1.0, 1.0))
+    return if (offset < TANGENT_ROOT || offset > kotlin.math.PI - TANGENT_ROOT) {
+        listOf(phase + offset)
+    } else {
+        listOf(phase - offset, phase + offset)
+    }
+}
+
+private const val HARMONIC_SLACK = 1e-12
+private const val TANGENT_ROOT = 1e-7
+
+private fun lineCylinderRoots(line: Line, cylinder: Cylinder, tolerance: Tolerance): List<Double> {
+    val axis = cylinder.frame.z
+    val offset = line.origin - cylinder.frame.origin
+    val direction = line.direction - axis * (line.direction dot axis)
+    val across = offset - axis * (offset dot axis)
+    val rate = direction dot direction
+    if (rate <= tolerance.angular * tolerance.angular) return emptyList()
+    val nearest = -(across dot direction) / rate
+    val closest = (across + direction * nearest).length
+    val gap = closest - cylinder.radius
+    return when {
+        gap > tolerance.linear -> emptyList()
+        gap >= -tolerance.linear -> listOf(nearest)
+        else -> {
+            val half = sqrt((cylinder.radius * cylinder.radius - closest * closest) / rate)
+            listOf(nearest - half, nearest + half)
+        }
+    }
+}
+
+/**
+ * Where a circle in a plane square to a cylinder's axis meets it: the meeting of two circles in that plane, solved in
+ * closed form. A tangency gives the one point on the line of centres; root finding would place it only to about the
+ * square root of the rounding error, and two such estimates of one point can land further apart than the tolerance.
+ */
+private fun squareCircleCylinderRoots(circle: Circle, cylinder: Cylinder, tolerance: Tolerance): List<Double> {
+    val axis = cylinder.frame.z
+    val offset = cylinder.frame.origin - circle.frame.origin
+    val toCentre = offset - axis * (offset dot axis)
+    val apart = toCentre.length
+    val r1 = circle.radius
+    val r2 = cylinder.radius
+    val external = apart - (r1 + r2)
+    val internal = apart - abs(r1 - r2)
+    return when {
+        apart <= tolerance.linear -> emptyList()
+        external > tolerance.linear || internal < -tolerance.linear -> emptyList()
+        abs(external) <= tolerance.linear -> listOf(circle.parameter(circle.frame.origin + toCentre * (r1 / apart)))
+        abs(internal) <= tolerance.linear -> {
+            val side = if (r1 >= r2) 1.0 else -1.0
+            listOf(circle.parameter(circle.frame.origin + toCentre * (side * r1 / apart)))
+        }
+        else -> {
+            val along = (apart * apart + r1 * r1 - r2 * r2) / (2.0 * apart)
+            val half = sqrt(maxOf(0.0, r1 * r1 - along * along))
+            val unit = toCentre / apart
+            val sideways = circle.frame.z cross unit
+            val foot = circle.frame.origin + unit * along
+            listOf(circle.parameter(foot + sideways * half), circle.parameter(foot - sideways * half))
+        }
+    }
+}
+
+/** Roots of the signed distance along a smooth curve, tangencies included, by bracketing between sampled extremes. */
+private fun numericRoots(
+    curve: Curve,
+    start: Double,
+    end: Double,
+    surface: Surface,
+    tolerance: Tolerance,
+): List<Double> {
+    val distance = { t: Double -> surface.signedDistance(curve.point(t)) }
+    val turns = max((end - start) / TWO_PI, 1.0 / ROOT_SAMPLES_PER_TURN)
+    val steps = (turns * ROOT_SAMPLES_PER_TURN).toInt() + 1
+    val knots = List(steps + 1) { start + (end - start) * it / steps }
+    val breaks = knots.toMutableList()
+    for (index in 1 until steps) {
+        val (before, here, after) = Triple(
+            distance(knots[index - 1]),
+            distance(knots[index]),
+            distance(knots[index + 1]),
+        )
+        val turns = (here - before) * (after - here) < 0.0
+        if (turns) breaks += extreme(distance, knots[index - 1], knots[index + 1], here > before)
+    }
+    val sorted = breaks.sorted()
+    val roots = ArrayList<Double>()
+    for (index in 0 until sorted.size - 1) {
+        val (a, b) = sorted[index] to sorted[index + 1]
+        val (fa, fb) = distance(a) to distance(b)
+        when {
+            abs(fa) <= tolerance.linear -> roots += a
+            fa * fb < 0.0 -> roots += monotoneRoot(distance, a, b)
+        }
+    }
+    if (abs(distance(sorted.last())) <= tolerance.linear) roots += sorted.last()
+    return deduplicated(roots, curve, tolerance)
+}
+
+private fun deduplicated(roots: List<Double>, curve: Curve, tolerance: Tolerance): List<Double> {
+    val distinct = ArrayList<Double>()
+    for (root in roots.sorted()) {
+        val previous = distinct.lastOrNull()
+        if (previous == null || curve.point(previous).distanceTo(curve.point(root)) > tolerance.linear) distinct += root
+    }
+    return distinct
+}
+
+private fun extreme(f: (Double) -> Double, from: Double, to: Double, maximum: Boolean): Double {
+    var a = from
+    var b = to
+    val sign = if (maximum) 1.0 else -1.0
+    repeat(EXTREME_STEPS) {
+        val left = b - (b - a) * GOLDEN
+        val right = a + (b - a) * GOLDEN
+        if (sign * f(left) < sign * f(right)) a = left else b = right
+    }
+    return (a + b) / 2
+}
+
+/** The root of [f] between [from] and [to], where [f] changes sign, by the Illinois method. */
+fun monotoneRoot(f: (Double) -> Double, from: Double, to: Double): Double {
+    var a = from
+    var b = to
+    var fa = f(a)
+    var fb = f(b)
+    var steps = 0
+    while (steps < ROOT_STEPS && !settled(a, b, fa, fb)) {
+        val next = (a * fb - b * fa) / (fb - fa)
+        val fNext = f(next)
+        if (fNext * fb < 0.0) {
+            a = b
+            fa = fb
+        } else {
+            fa /= 2
+        }
+        b = next
+        fb = fNext
+        steps++
+    }
+    return if (fa == 0.0) a else b
+}
+
+private fun settled(a: Double, b: Double, fa: Double, fb: Double): Boolean =
+    fa == 0.0 || fb == 0.0 || abs(b - a) <= ROOT_PRECISION * (1.0 + abs(a) + abs(b))
+
+private const val ROOT_PRECISION = 1e-15

@@ -1,0 +1,264 @@
+package dittocad.kernel.mesh
+
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.exact.Predicates
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.wrapped
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.round
+
+/** Triangles of one face in model space; triangles wind counterclockwise about the outward normal. */
+class FaceMesh(val face: Face, val positions: List<Vec3>, val normals: List<Vec3>, val triangles: IntArray)
+
+/** The points along one edge, shared by the meshes of both faces it bounds. */
+class EdgePolyline(val edge: Edge, val points: List<Vec3>)
+
+class BodyMesh(val faces: List<FaceMesh>, val edges: List<EdgePolyline>)
+
+/**
+ * Display meshes within [chordTolerance] millimetres of the exact faces. Edges are divided once and shared, so the
+ * meshes of neighbouring faces meet without cracks; curved faces are refined until every triangle is within tolerance.
+ */
+class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn: Double = PI / DEFAULT_TURN_DIVISOR) {
+    private val divisions = HashMap<Edge, List<Double>>()
+
+    fun mesh(body: Body): Outcome<BodyMesh> = outcomeOf {
+        val faces = body.faces.map(::meshFace)
+        BodyMesh(faces, body.edges.map { edge -> EdgePolyline(edge, parameters(edge).map(edge.curve::point)) })
+    }
+
+    private fun parameters(edge: Edge): List<Double> = divisions.getOrPut(edge) {
+        val radius = when (val curve = edge.curve) {
+            is Line -> null
+            is Circle -> curve.radius
+            is Ellipse -> curve.major
+        }
+        val steps = if (radius == null) 1 else max(1, ceil((edge.end - edge.start) / turnFor(radius)).toInt())
+        List(steps + 1) { edge.start + (edge.end - edge.start) * it / steps }
+    }
+
+    private fun turnFor(radius: Double): Double =
+        if (chordTolerance >= radius) maxTurn else minOf(maxTurn, 2.0 * acos(1.0 - chordTolerance / radius))
+
+    private fun meshFace(face: Face): FaceMesh {
+        val chart = Chart.of(face)
+        val loops = face.loops.map { loop -> chart.unwrap(loop.coedges.flatMap(::coedgePoints)) }
+        val polygons = chart.polygons(loops, face)
+        val triangulation = Triangulation(polygons.flatten())
+        for (polygon in polygons) {
+            val indices = polygon.map(triangulation::insert)
+            for (i in indices.indices) triangulation.constrain(indices[i], indices[(i + 1) % indices.size])
+        }
+        triangulation.removeWhere { centroid -> !insidePolygons(centroid, polygons) }
+        if (chart.curved) refine(triangulation, chart)
+        val used = triangulation.faces
+        val remap = HashMap<Int, Int>()
+        val positions = ArrayList<Vec3>()
+        val normals = ArrayList<Vec3>()
+        val indices = IntArray(used.size * TRIANGLE)
+        used.forEachIndexed { t, triangle ->
+            val ordered = if (face.forward) triangle else intArrayOf(triangle[0], triangle[2], triangle[1])
+            ordered.forEachIndexed { corner, point ->
+                indices[t * TRIANGLE + corner] = remap.getOrPut(point) {
+                    val position = chart.point(triangulation.points[point])
+                    positions += position
+                    normals += face.normalAt(position)
+                    positions.size - 1
+                }
+            }
+        }
+        return FaceMesh(face, positions, normals, indices)
+    }
+
+    private fun coedgePoints(coedge: Coedge): List<Vec3> {
+        val along = parameters(coedge.edge).map(coedge.edge.curve::point).toMutableList()
+        along[0] = coedge.edge.startVertex.position
+        along[along.size - 1] = coedge.edge.endVertex.position
+        val ordered = if (coedge.forward) along else along.asReversed()
+        return ordered.dropLast(1)
+    }
+
+    /** Inserts points where triangles stray from the surface, never on the boundary. */
+    private fun refine(triangulation: Triangulation, chart: Chart) {
+        repeat(MAX_REFINEMENTS) {
+            val worst = triangulation.faces.asSequence()
+                .map { triangle -> triangle to straying(triangle, triangulation, chart) }
+                .filter { it.second > chordTolerance }
+                .maxByOrNull { it.second } ?: return
+            val (a, b, c) = worst.first.map(triangulation.points::get)
+            if (triangulation.insert(Vec2((a.x + b.x + c.x) / TRIANGLE, (a.y + b.y + c.y) / TRIANGLE)) < 0) return
+        }
+    }
+
+    private fun straying(triangle: IntArray, triangulation: Triangulation, chart: Chart): Double {
+        val corners = triangle.map(triangulation.points::get)
+        val centre = Vec2(corners.sumOf { it.x } / TRIANGLE, corners.sumOf { it.y } / TRIANGLE)
+        val flat = corners.map(chart::point).reduce(Vec3::plus) / TRIANGLE.toDouble()
+        return chart.point(centre).distanceTo(flat)
+    }
+
+    private companion object {
+        const val DEFAULT_TURN_DIVISOR = 12.0
+        const val TRIANGLE = 3
+        const val MAX_REFINEMENTS = 20_000
+    }
+}
+
+/** Even-odd containment of [p] in the union of [polygons]. */
+private fun insidePolygons(p: Vec2, polygons: List<List<Vec2>>): Boolean {
+    var inside = false
+    for (polygon in polygons) {
+        for (i in polygon.indices) {
+            val a = polygon[i]
+            val b = polygon[(i + 1) % polygon.size]
+            if ((a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y)) inside = !inside
+        }
+    }
+    return inside
+}
+
+/** A face's parameter plane scaled to millimetres, where its loops become polygons to triangulate. */
+private class Chart(val face: Face, val scaleU: Double, val period: Double?) {
+    val curved: Boolean get() = period != null
+
+    fun uv(p: Vec3): Vec2 {
+        val uv = face.surface.parameters(p)
+        return Vec2(uv.x * scaleU, uv.y)
+    }
+
+    fun point(chart: Vec2): Vec3 = face.surface.point(Vec2(chart.x / scaleU, chart.y))
+
+    /** A loop's points in chart coordinates, u continuous across the periodic seam. */
+    fun unwrap(points: List<Vec3>): List<Vec2> {
+        val unwrapped = ArrayList<Vec2>()
+        for (p in points) {
+            val raw = uv(p)
+            val previous = unwrapped.lastOrNull()
+            unwrapped +=
+                if (period != null &&
+                    previous != null
+                ) {
+                    Vec2(wrapped(raw.x, previous.x - period / 2, period), raw.y)
+                } else {
+                    raw
+                }
+        }
+        return unwrapped
+    }
+
+    private fun turns(loop: List<Vec2>): Int {
+        if (period == null) return 0
+        val closing = wrapped(loop.first().x, loop.last().x - period / 2, period)
+        return round((closing - loop.first().x) / period).toInt()
+    }
+
+    /** The loops as closed polygons; two rings around a periodic surface become one polygon joined by a cut. */
+    fun polygons(loops: List<List<Vec2>>, face: Face): List<List<Vec2>> {
+        val rings = loops.filter { turns(it) != 0 }
+        val patches = loops.filter { turns(it) == 0 }
+        if (rings.isEmpty()) return aligned(patches)
+        if (rings.size != 2 || period == null) {
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "a face with ${rings.size} rings cannot be meshed yet",
+                faces = listOf(face.name),
+            )
+        }
+        val (a, b) = rings.map { if (turns(it) > 0) it else it.asReversed() }
+        return joined(a, b, patches, period, face)
+    }
+
+    /** Moves every loop to the period that starts at [from], so loops on one face share coordinates. */
+    private fun aligned(
+        loops: List<List<Vec2>>,
+        from: Double? = loops.firstOrNull()?.minOf { it.x },
+    ): List<List<Vec2>> {
+        if (period == null || from == null) return loops
+        return loops.map { loop ->
+            val shift = wrapped(loop.first().x, from, period) - loop.first().x
+            loop.map { Vec2(it.x + shift, it.y) }
+        }
+    }
+
+    /** The band between rings [a] and [b], cut open into one polygon, followed by [patches] moved into its period. */
+    private fun joined(
+        a: List<Vec2>,
+        b: List<Vec2>,
+        patches: List<List<Vec2>>,
+        period: Double,
+        face: Face,
+    ): List<List<Vec2>> {
+        for (start in a.indices) {
+            val p = a[start]
+            val holes = aligned(patches, p.x)
+            val (q, bStart) = b.withIndex()
+                .map { (index, point) -> Vec2(wrapped(point.x, p.x - period / 2, period), point.y) to index }
+                .minBy { abs(it.first.x - p.x) }
+            val ringA = (a.indices).map {
+                a[(start + it) % a.size].let { point -> Vec2(wrapped(point.x, p.x, period), point.y) }
+            }
+            val ringB = (b.indices).map {
+                b[(bStart + it) % b.size].let { point -> Vec2(wrapped(point.x, q.x, period), point.y) }
+            }
+            val endA = Vec2(p.x + period, p.y)
+            val endB = Vec2(q.x + period, q.y)
+            val cuts = listOf(p to q, endA to endB)
+            val obstacles = holes + listOf(ringA + endA, ringB + endB)
+            if (cuts.none { (from, to) -> crossesAny(from, to, obstacles) }) {
+                return listOf(ringA + endA + endB + ringB.drop(1).asReversed() + q) + holes
+            }
+        }
+        fail(
+            FailureKind.UNSUPPORTED_GEOMETRY,
+            "no cut joins the two rings of the face without crossing a hole",
+            faces = listOf(face.name),
+        )
+    }
+
+    /** Whether the cut from [from] to [to] meets any segment of [polylines] other than those ending where it ends. */
+    private fun crossesAny(from: Vec2, to: Vec2, polylines: List<List<Vec2>>): Boolean {
+        val ends = listOf(from, to)
+        return polylines.any { line ->
+            (line + line.first()).zipWithNext().any { (c, d) -> c !in ends && d !in ends && meet(from, to, c, d) }
+        }
+    }
+
+    /** Whether two closed segments share a point, touching included. */
+    private fun meet(a: Vec2, b: Vec2, c: Vec2, d: Vec2): Boolean {
+        val abc = Predicates.orient2d(a, b, c)
+        val abd = Predicates.orient2d(a, b, d)
+        val cda = Predicates.orient2d(c, d, a)
+        val cdb = Predicates.orient2d(c, d, b)
+        if (abc * abd < 0 && cda * cdb < 0) return true
+        val onFirst = listOf(abc to c, abd to d).any { (side, p) -> side == 0 && between(a, b, p) }
+        return onFirst || listOf(cda to a, cdb to b).any { (side, p) -> side == 0 && between(c, d, p) }
+    }
+
+    /** Whether [p], collinear with the segment from [a] to [b], lies on it. */
+    private fun between(a: Vec2, b: Vec2, p: Vec2): Boolean =
+        p.x >= minOf(a.x, b.x) && p.x <= maxOf(a.x, b.x) && p.y >= minOf(a.y, b.y) && p.y <= maxOf(a.y, b.y)
+
+    companion object {
+        fun of(face: Face): Chart = when (val surface = face.surface) {
+            is Plane -> Chart(face, 1.0, null)
+            is Cylinder -> Chart(face, surface.radius, surface.radius * surface.periodU)
+        }
+    }
+}

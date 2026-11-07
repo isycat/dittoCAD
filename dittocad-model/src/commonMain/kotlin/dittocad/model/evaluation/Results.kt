@@ -1,0 +1,103 @@
+package dittocad.model.evaluation
+
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.FaceName
+import dittocad.model.code.Span
+import dittocad.model.document.BodyId
+import dittocad.model.document.FeatureId
+import dittocad.model.units.Quantity
+
+/** Why a body is or is not a target of an operation. */
+enum class TargetReason(val included: Boolean) {
+    /** The operation's volume overlaps the body. */
+    OVERLAPS(true),
+
+    /** The body is listed as a target. */
+    LISTED(true),
+
+    /** The body is kept as a target by an explicit include, whatever the geometry. */
+    FORCED_IN(true),
+
+    /** An explicit exclude keeps the body out, whatever the geometry. */
+    EXCLUDED(false),
+
+    /** The operation lists its targets and this body is not among them. */
+    NOT_LISTED(false),
+
+    /** The body's bounds do not meet the operation's volume. */
+    APART(false),
+
+    /** A join's volume shares a face with the body without overlapping it, as a boss standing on a plate. */
+    SHARES_FACE(true),
+
+    /** The body meets the operation's volume without sharing any of it, or for a join, any face either. */
+    TOUCHES_ONLY(false),
+}
+
+/** One body considered as a target, with the decision and the evidence for it. */
+data class TargetDecision(val body: BodyId, val reason: TargetReason, val overlapVolume: Double? = null) {
+    val included: Boolean get() = reason.included
+}
+
+/** Every body an operation considered when it applied, in body order. */
+data class TargetResolution(val decisions: List<TargetDecision>) {
+    val targets: List<BodyId> get() = decisions.filter { it.included }.map { it.body }
+}
+
+/**
+ * A problem found while evaluating: what failed in [message], which feature or parameter, where in model space and on
+ * which faces, where in a program's source, and what change would fix it where that is known.
+ */
+data class Problem(
+    val message: String,
+    val feature: FeatureId? = null,
+    val parameter: String? = null,
+    val at: List<Vec3> = emptyList(),
+    val faces: List<FaceName> = emptyList(),
+    val source: Span? = null,
+    val remedy: String? = null,
+)
+
+/** What evaluating one feature did. */
+sealed interface FeatureOutcome {
+    data class Done(
+        val created: List<BodyId> = emptyList(),
+        val modified: List<BodyId> = emptyList(),
+        val removed: List<BodyId> = emptyList(),
+        val targets: TargetResolution? = null,
+    ) : FeatureOutcome
+
+    data class Failed(val problem: Problem) : FeatureOutcome
+
+    data object Suppressed : FeatureOutcome
+}
+
+/** A change in an operation's targets between two evaluations, to show the user what an upstream edit did. */
+data class TargetChange(val feature: FeatureId, val gained: List<BodyId>, val lost: List<BodyId>)
+
+/** Parameter values: the document's own, and those programs declare, by the feature whose program declares them. */
+data class ParameterValues(
+    val document: Map<String, Quantity>,
+    val declaredByCode: Map<FeatureId, Map<String, Quantity>>,
+)
+
+/** The evaluated model. */
+class Evaluation(
+    /** Features in the order they applied: derived from dependencies, effects and priority. */
+    val order: List<FeatureId>,
+    val bodies: Map<BodyId, Body>,
+    val parameters: ParameterValues,
+    val outcomes: Map<FeatureId, FeatureOutcome>,
+    /** The volume each cutting or joining feature sweeps, kept as part of the feature. */
+    val tools: Map<FeatureId, Body>,
+    val problems: List<Problem>,
+) {
+    fun targetsOf(feature: FeatureId): TargetResolution? = (outcomes[feature] as? FeatureOutcome.Done)?.targets
+
+    fun targetChangesSince(previous: Evaluation): List<TargetChange> = outcomes.keys.sorted().mapNotNull { feature ->
+        val now = targetsOf(feature)?.targets.orEmpty()
+        val before = previous.targetsOf(feature)?.targets.orEmpty()
+        if (now == before) null else TargetChange(feature, now - before.toSet(), before - now.toSet())
+    }
+}

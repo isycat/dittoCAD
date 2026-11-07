@@ -1,0 +1,156 @@
+package dittocad.kernel.topology
+
+import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.wrapped
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Vec3
+
+/**
+ * The identity of a face across evaluations. A base name says what made the face; a piece of a split face adds what
+ * bounds it, so an unrelated edit neither renames the face nor gives its name to another face.
+ */
+data class FaceName(val value: String) : Comparable<FaceName> {
+    override fun compareTo(other: FaceName): Int = value.compareTo(other.value)
+
+    override fun toString(): String = value
+}
+
+/** Where a point lies relative to a face or a solid. */
+enum class Containment { INSIDE, BOUNDARY, OUTSIDE }
+
+/** A corner of the model. Vertices are compared by identity: two at one position are two until unified. */
+class Vertex(val position: Vec3) {
+    override fun toString(): String = "Vertex(${position.x}, ${position.y}, ${position.z})"
+}
+
+/**
+ * A bounded piece of [curve] from parameter [start] to [end], with [start] below [end]. A closed edge has one vertex,
+ * so its two ends are the same object.
+ */
+class Edge(val curve: Curve, val start: Double, val end: Double, val startVertex: Vertex, val endVertex: Vertex) {
+    val isClosed: Boolean get() = startVertex === endVertex
+
+    val midpoint: Vec3 get() = curve.point((start + end) / 2)
+
+    /** Tight bounds, from the edge's ends and the curve's axis extremes within its span. */
+    val bounds: Aabb by lazy {
+        val extremes = listOf(Vec3.X, Vec3.Y, Vec3.Z).flatMap { axis -> withinSpan(curve.extremes(axis)) }
+        Aabb.of(listOf(startVertex.position, endVertex.position) + extremes.map(curve::point))
+    }
+
+    /** The parameters among [values], moved by whole periods, that lie strictly within this edge's span. */
+    fun withinSpan(values: List<Double>): List<Double> {
+        val period = curve.period ?: return values.filter { it > start && it < end }
+        return values.map { wrapped(it, start, period) }.filter { it > start && it < end }.sorted()
+    }
+
+    /** The parameter of the point of this edge nearest [p]. */
+    fun parameterOf(p: Vec3): Double {
+        val raw = curve.parameter(p)
+        val period = curve.period ?: return raw.coerceIn(start, end)
+        val within = wrapped(raw, start, period)
+        if (within <= end) return within
+        val toEnd = within - end
+        val toStart = start + period - within
+        return if (toEnd < toStart) end else start
+    }
+
+    fun distanceTo(p: Vec3): Double = curve.point(parameterOf(p)).distanceTo(p)
+
+    /** Points along the edge at [count] equal parameter steps, ends included. */
+    fun samples(count: Int): List<Vec3> = List(count + 1) { index ->
+        when (index) {
+            0 -> startVertex.position
+            count -> endVertex.position
+            else -> curve.point(start + (end - start) * index / count)
+        }
+    }
+
+    override fun toString(): String = "Edge(${startVertex.position} -> ${endVertex.position}, $curve)"
+}
+
+/** One use of an edge by a loop, along the edge when [forward]. */
+data class Coedge(val edge: Edge, val forward: Boolean) {
+    val startVertex: Vertex get() = if (forward) edge.startVertex else edge.endVertex
+    val endVertex: Vertex get() = if (forward) edge.endVertex else edge.startVertex
+
+    /** The curve parameter this use starts from. */
+    val startParameter: Double get() = if (forward) edge.start else edge.end
+
+    /** The curve parameter this use ends at. */
+    val endParameter: Double get() = if (forward) edge.end else edge.start
+
+    fun reversed() = Coedge(edge, !forward)
+}
+
+/** A closed boundary of a face, with the face's interior to its left seen against the face's outward normal. */
+data class Loop(val coedges: List<Coedge>) {
+    fun reversed() = Loop(coedges.asReversed().map(Coedge::reversed))
+}
+
+/**
+ * A bounded region of [surface]. The outward normal is the surface's natural normal when [forward], else its opposite.
+ * [origins] holds every name this face answers to, [name] among them: merged faces keep all of theirs.
+ */
+class Face(
+    val surface: Surface,
+    val forward: Boolean,
+    val loops: List<Loop>,
+    val name: FaceName,
+    val origins: Set<FaceName> = setOf(name),
+) {
+    val edges: List<Edge> get() = loops.flatMap { loop -> loop.coedges.map(Coedge::edge) }.distinct()
+
+    val bounds: Aabb by lazy { edges.map(Edge::bounds).reduce(Aabb::union) }
+
+    /** The outward unit normal at [p], a point on the face. */
+    fun normalAt(p: Vec3): Vec3 {
+        val natural = surface.normal(surface.parameters(p))
+        return if (forward) natural else -natural
+    }
+
+    override fun toString(): String = "Face($name, $surface, forward=$forward, loops=${loops.size})"
+}
+
+/** A solid: closed oriented faces, in one or more connected shells. An empty body is a valid result of a Boolean. */
+class Body(val faces: List<Face>) {
+    val edges: List<Edge> by lazy { faces.flatMap(Face::edges).distinct() }
+
+    val vertices: List<Vertex> by lazy {
+        edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
+    }
+
+    val isEmpty: Boolean get() = faces.isEmpty()
+
+    val bounds: Aabb by lazy { faces.map(Face::bounds).reduce(Aabb::union) }
+
+    /** Faces grouped by connection through shared edges. */
+    val shells: List<List<Face>> by lazy {
+        val facesOfEdge = HashMap<Edge, MutableList<Face>>()
+        for (face in faces) face.edges.forEach { facesOfEdge.getOrPut(it) { ArrayList() }.add(face) }
+        val seen = HashSet<Face>()
+        faces.mapNotNull { seed ->
+            if (seed in seen) return@mapNotNull null
+            val shell = ArrayList<Face>()
+            val pending = ArrayDeque(listOf(seed))
+            seen += seed
+            while (pending.isNotEmpty()) {
+                val face = pending.removeFirst()
+                shell += face
+                for (edge in face.edges) {
+                    for (neighbour in facesOfEdge.getValue(edge)) {
+                        if (seen.add(neighbour)) pending += neighbour
+                    }
+                }
+            }
+            shell
+        }
+    }
+
+    fun faceNamed(name: FaceName): Face? = faces.firstOrNull { name in it.origins }
+
+    companion object {
+        val EMPTY = Body(emptyList())
+    }
+}

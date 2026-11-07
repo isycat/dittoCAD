@@ -1,0 +1,101 @@
+package dittocad.kernel.check
+
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.FaceName
+import kotlin.math.abs
+
+/** A defect the structural check found, with where it is. */
+data class Finding(val message: String, val at: Vec3? = null, val faces: List<FaceName> = emptyList())
+
+/** Structural and geometric checks every solid must pass. An empty list means the body is a valid closed solid. */
+object BodyCheck {
+    fun findings(body: Body, tolerance: Tolerance = Tolerance.DEFAULT): List<Finding> {
+        if (body.isEmpty) return emptyList()
+        return closedLoops(body) +
+            edgeUses(body, tolerance) +
+            geometry(body, tolerance) +
+            euler(body) +
+            orientation(body)
+    }
+
+    private fun closedLoops(body: Body): List<Finding> = body.faces.flatMap { face ->
+        face.loops.flatMap { loop ->
+            loop.coedges.indices.mapNotNull { index ->
+                val here = loop.coedges[index]
+                val next = loop.coedges[(index + 1) % loop.coedges.size]
+                if (here.endVertex === next.startVertex) {
+                    null
+                } else {
+                    Finding("a loop of ${face.name} does not close", here.endVertex.position, listOf(face.name))
+                }
+            }
+        }
+    }
+
+    /** Every edge is used exactly twice, once in each direction: the surface is closed and consistently oriented. */
+    private fun edgeUses(body: Body, tolerance: Tolerance): List<Finding> {
+        val uses = HashMap<Edge, MutableList<Pair<FaceName, Boolean>>>()
+        for (face in body.faces) {
+            for (loop in face.loops) {
+                loop.coedges.forEach {
+                    uses.getOrPut(it.edge) { ArrayList() } +=
+                        face.name to it.forward
+                }
+            }
+        }
+        return uses.mapNotNull { (edge, users) ->
+            val directions = users.map { it.second }
+            when {
+                users.size != 2 -> Finding("an edge has ${users.size} uses", edge.midpoint, users.map { it.first })
+                directions[0] == directions[1] -> Finding(
+                    "an edge is used twice in one direction",
+                    edge.midpoint,
+                    users.map {
+                        it.first
+                    },
+                )
+                edge.startVertex.position.distanceTo(edge.curve.point(edge.start)) > tolerance.linear ->
+                    Finding("an edge's start vertex is off its curve", edge.startVertex.position)
+
+                edge.endVertex.position.distanceTo(edge.curve.point(edge.end)) > tolerance.linear ->
+                    Finding("an edge's end vertex is off its curve", edge.endVertex.position)
+
+                else -> null
+            }
+        }
+    }
+
+    private fun geometry(body: Body, tolerance: Tolerance): List<Finding> = body.faces.flatMap { face ->
+        face.edges.mapNotNull { edge ->
+            val gap = abs(face.surface.signedDistance(edge.midpoint))
+            if (gap <=
+                tolerance.linear
+            ) {
+                null
+            } else {
+                Finding("an edge lies $gap mm off ${face.name}", edge.midpoint, listOf(face.name))
+            }
+        }
+    }
+
+    /** The Euler–Poincaré relation, `V - E + F - (L - F) = 2 (1 - G)`, gives a whole non-negative genus for every shell. */
+    private fun euler(body: Body): List<Finding> = body.shells.mapNotNull { shell ->
+        val edges = shell.flatMap { it.edges }.distinct()
+        val vertices = edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
+        val loops = shell.sumOf { it.loops.size }
+        val characteristic = vertices.size - edges.size + shell.size - (loops - shell.size)
+        if (characteristic % 2 == 0 && characteristic <= 2) {
+            null
+        } else {
+            Finding("a shell's Euler characteristic is $characteristic", shell.first().edges.first().midpoint)
+        }
+    }
+
+    private fun orientation(body: Body): List<Finding> {
+        val volume = MassProperties.of(body).volume
+        return if (volume > 0.0) emptyList() else listOf(Finding("the body encloses a volume of $volume mm³"))
+    }
+}
