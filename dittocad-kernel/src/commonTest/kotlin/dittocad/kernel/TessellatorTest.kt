@@ -38,9 +38,7 @@ class TessellatorTest {
             for (owner in owners) {
                 for (point in polyline.points) {
                     assertTrue(
-                        owner.positions.any {
-                            it.distanceTo(point) < 1e-9
-                        },
+                        owner.positions.any { it.distanceTo(point) < 1e-9 },
                         "${owner.face.name} lacks an edge point $point",
                     )
                 }

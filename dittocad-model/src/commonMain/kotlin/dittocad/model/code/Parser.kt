@@ -37,8 +37,7 @@ private class Lexer(private val source: String) {
         at = if (newline < 0) source.length else newline
     }
 
-    private fun startsNumber(): Boolean =
-        source[at].isDigit() || (source[at] == '.' && at + 1 < source.length && source[at + 1].isDigit())
+    private fun startsNumber(): Boolean = source[at].isDigit() || (source[at] == '.' && at + 1 < source.length && source[at + 1].isDigit())
 
     private fun symbol() {
         val symbol = SYMBOLS.firstOrNull { source.startsWith(it, at) }
@@ -72,27 +71,6 @@ private class Lexer(private val source: String) {
         val sign = if (from + 1 < source.length && source[from + 1] in "+-") from + 2 else from + 1
         return if (sign < source.length && source[sign].isDigit()) digitsEnd(sign) else from
     }
-}
-
-/** A parse that reports its diagnostic as a value. */
-sealed interface Parse<out T> {
-    data class Parsed<T>(val value: T) : Parse<T>
-
-    data class Rejected(val diagnostic: CodeDiagnostic) : Parse<Nothing>
-
-    fun valueOrNull(): T? = (this as? Parsed)?.value
-}
-
-fun tryParseProgram(source: String): Parse<Program> = try {
-    Parse.Parsed(parseProgram(source))
-} catch (failure: CodeException) {
-    Parse.Rejected(failure.diagnostic)
-}
-
-fun tryParseExpression(source: String): Parse<Expr> = try {
-    Parse.Parsed(parseExpression(source))
-} catch (failure: CodeException) {
-    Parse.Rejected(failure.diagnostic)
 }
 
 /** Parses a program: declarations of parameters, values, functions and bodies, one after another. */
@@ -136,9 +114,7 @@ private class Parser(private val source: String) {
 
     fun wholeExpression(): Expr {
         val expression = expression()
-        if (current.kind !=
-            TokenKind.END
-        ) {
+        if (current.kind != TokenKind.END) {
             codeError("unexpected ${describe(current)} after the expression", current.span)
         }
         return expression

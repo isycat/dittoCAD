@@ -4,10 +4,13 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** An unbounded analytic surface with a natural normal. Faces bound one and say which side is out. */
 sealed interface Surface {
@@ -50,10 +53,14 @@ sealed interface Surface {
 class Scan(
     private val planePoint: Vec3,
     private val planeNormal: Vec3,
-    private val along: Vec3,
     private val side: Vec3?,
+    private val heightOf: (Vec3) -> Double,
     private val surfacePoint: (Double) -> Vec3,
 ) {
+    /** A path whose height is the distance along [along]. */
+    constructor(planePoint: Vec3, planeNormal: Vec3, along: Vec3, side: Vec3?, surfacePoint: (Double) -> Vec3) :
+        this(planePoint, planeNormal, side, { p: Vec3 -> (p - planePoint) dot along }, surfacePoint)
+
     /** The signed distance of [p] from the plane. Curves crossing the path change its sign. */
     fun offset(p: Vec3): Double = (p - planePoint) dot planeNormal
 
@@ -62,7 +69,7 @@ class Scan(
     /** Whether [p], on the plane, lies on the path rather than across the surface from it. */
     fun accepts(p: Vec3): Boolean = side == null || ((p - planePoint) dot side) > 0.0
 
-    fun height(p: Vec3): Double = (p - planePoint) dot along
+    fun height(p: Vec3): Double = heightOf(p)
 
     fun pointAt(height: Double): Vec3 = surfacePoint(height)
 }
@@ -137,6 +144,138 @@ data class Cylinder(val frame: Frame, val radius: Double) : Surface {
 
     override fun coincidesWith(other: Surface, tolerance: Tolerance, at: Vec3): Boolean = other is Cylinder &&
         abs(radius - other.radius) <= tolerance.linear &&
+        (frame.z cross other.frame.z).length <= tolerance.angular &&
+        abs(other.signedDistance(at)) <= tolerance.linear &&
+        abs(signedDistance(at)) <= tolerance.linear
+}
+
+/** A sphere about [frame]'s origin, u the longitude about z and v the latitude; its faces keep away from the poles on z. */
+data class Sphere(val frame: Frame, val radius: Double) : Surface {
+    override val periodU: Double get() = TWO_PI
+
+    private fun around(u: Double): Vec3 = frame.x * cos(u) + frame.y * sin(u)
+
+    private fun circumferential(u: Double): Vec3 = frame.y * cos(u) - frame.x * sin(u)
+
+    private fun radial(uv: Vec2): Vec3 = around(uv.x) * cos(uv.y) + frame.z * sin(uv.y)
+
+    override fun point(uv: Vec2): Vec3 = frame.origin + radial(uv) * radius
+
+    override fun normal(uv: Vec2): Vec3 = radial(uv)
+
+    override fun parameters(p: Vec3): Vec2 {
+        val offset = p - frame.origin
+        val across = hypot(offset dot frame.x, offset dot frame.y)
+        return Vec2(wrapped(atan2(offset dot frame.y, offset dot frame.x), 0.0, TWO_PI), atan2(offset dot frame.z, across))
+    }
+
+    override fun signedDistance(p: Vec3): Double = p.distanceTo(frame.origin) - radius
+
+    override fun uRate(uv: Vec2, tangent: Vec3): Double = (tangent dot circumferential(uv.x)) / (radius * cos(uv.y))
+
+    override fun derivatives(uv: Vec2): Pair<Vec3, Vec3> =
+        circumferential(uv.x) * (radius * cos(uv.y)) to (frame.z * cos(uv.y) - around(uv.x) * sin(uv.y)) * radius
+
+    /** The meridian at longitude [level], from pole to pole, measured by height along the z axis. */
+    override fun scan(level: Double): Scan = Scan(frame.origin, frame.z cross around(level), frame.z, around(level)) { height ->
+        val sine = (height / radius).coerceIn(-1.0, 1.0)
+        frame.origin + around(level) * (radius * sqrt(1.0 - sine * sine)) + frame.z * (radius * sine)
+    }
+
+    override fun scanLevel(uv: Vec2): Double = uv.x
+
+    override fun transformed(transform: Transform) = Sphere(frame.transformed(transform), radius)
+
+    override fun coincidesWith(other: Surface, tolerance: Tolerance, at: Vec3): Boolean = other is Sphere &&
+        abs(radius - other.radius) <= tolerance.linear &&
+        frame.origin.distanceTo(other.frame.origin) <= tolerance.linear
+}
+
+/** A torus about [frame]'s z axis: u the angle about the axis, v the angle round the tube from outward, wrapping at [seam]. */
+data class Torus(val frame: Frame, val major: Double, val minor: Double, val seam: Double = -PI) : Surface {
+    override val periodU: Double get() = TWO_PI
+
+    private fun around(u: Double): Vec3 = frame.x * cos(u) + frame.y * sin(u)
+
+    private fun circumferential(u: Double): Vec3 = frame.y * cos(u) - frame.x * sin(u)
+
+    private fun tube(uv: Vec2): Vec3 = around(uv.x) * cos(uv.y) + frame.z * sin(uv.y)
+
+    override fun point(uv: Vec2): Vec3 = frame.origin + around(uv.x) * major + tube(uv) * minor
+
+    override fun normal(uv: Vec2): Vec3 = tube(uv)
+
+    override fun parameters(p: Vec3): Vec2 {
+        val offset = p - frame.origin
+        val across = hypot(offset dot frame.x, offset dot frame.y) - major
+        val v = wrapped(atan2(offset dot frame.z, across), seam, TWO_PI)
+        return Vec2(wrapped(atan2(offset dot frame.y, offset dot frame.x), 0.0, TWO_PI), v)
+    }
+
+    override fun signedDistance(p: Vec3): Double {
+        val offset = p - frame.origin
+        return hypot(hypot(offset dot frame.x, offset dot frame.y) - major, offset dot frame.z) - minor
+    }
+
+    override fun uRate(uv: Vec2, tangent: Vec3): Double = (tangent dot circumferential(uv.x)) / (major + minor * cos(uv.y))
+
+    override fun derivatives(uv: Vec2): Pair<Vec3, Vec3> =
+        circumferential(uv.x) * (major + minor * cos(uv.y)) to (frame.z * cos(uv.y) - around(uv.x) * sin(uv.y)) * minor
+
+    /** The tube's circle at angle [level], measured by its angle from the seam. */
+    override fun scan(level: Double): Scan =
+        Scan(frame.origin, frame.z cross around(level), around(level), { parameters(it).y }) { v -> point(Vec2(level, v)) }
+
+    override fun scanLevel(uv: Vec2): Double = uv.x
+
+    override fun transformed(transform: Transform) = Torus(frame.transformed(transform), major, minor, seam)
+
+    override fun coincidesWith(other: Surface, tolerance: Tolerance, at: Vec3): Boolean = other is Torus &&
+        abs(major - other.major) <= tolerance.linear &&
+        abs(minor - other.minor) <= tolerance.linear &&
+        frame.origin.distanceTo(other.frame.origin) <= tolerance.linear &&
+        (frame.z cross other.frame.z).length <= tolerance.angular
+}
+
+/** A cone about [frame]'s z axis, of [radius] in its xy plane, growing by [slope] per unit of height; u the angle, v the height. */
+data class Cone(val frame: Frame, val radius: Double, val slope: Double) : Surface {
+    override val periodU: Double get() = TWO_PI
+
+    private fun around(u: Double): Vec3 = frame.x * cos(u) + frame.y * sin(u)
+
+    private fun circumferential(u: Double): Vec3 = frame.y * cos(u) - frame.x * sin(u)
+
+    private fun at(v: Double): Double = radius + slope * v
+
+    override fun point(uv: Vec2): Vec3 = frame.origin + around(uv.x) * at(uv.y) + frame.z * uv.y
+
+    override fun normal(uv: Vec2): Vec3 = (around(uv.x) - frame.z * slope).normalized()
+
+    override fun parameters(p: Vec3): Vec2 {
+        val offset = p - frame.origin
+        val across = hypot(offset dot frame.x, offset dot frame.y)
+        val height = ((offset dot frame.z) + slope * (across - radius)) / (1.0 + slope * slope)
+        return Vec2(wrapped(atan2(offset dot frame.y, offset dot frame.x), 0.0, TWO_PI), height)
+    }
+
+    override fun signedDistance(p: Vec3): Double {
+        val offset = p - frame.origin
+        return (hypot(offset dot frame.x, offset dot frame.y) - at(offset dot frame.z)) / sqrt(1.0 + slope * slope)
+    }
+
+    override fun uRate(uv: Vec2, tangent: Vec3): Double = (tangent dot circumferential(uv.x)) / at(uv.y)
+
+    override fun derivatives(uv: Vec2): Pair<Vec3, Vec3> = circumferential(uv.x) * at(uv.y) to around(uv.x) * slope + frame.z
+
+    override fun scan(level: Double): Scan =
+        Scan(frame.origin, frame.z cross around(level), frame.z, around(level)) { height -> point(Vec2(level, height)) }
+
+    override fun scanLevel(uv: Vec2): Double = uv.x
+
+    override fun transformed(transform: Transform) = Cone(frame.transformed(transform), radius, slope)
+
+    override fun coincidesWith(other: Surface, tolerance: Tolerance, at: Vec3): Boolean = other is Cone &&
+        abs(slope - other.slope) <= tolerance.angular &&
         (frame.z cross other.frame.z).length <= tolerance.angular &&
         abs(other.signedDistance(at)) <= tolerance.linear &&
         abs(signedDistance(at)) <= tolerance.linear

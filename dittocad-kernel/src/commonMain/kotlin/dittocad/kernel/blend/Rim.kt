@@ -1,0 +1,140 @@
+package dittocad.kernel.blend
+
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Vertex
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+
+/** A blended circle where a plane square to a cylinder's axis meets it: a fillet sweeps a torus round the axis, a chamfer a cone. */
+internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, private val section: Section, name: String, tolerance: Tolerance) {
+    private val circle = edge.curve as Circle
+    private val onPlaneUse = uses.single { it.first.surface is Plane }
+    private val onWallUse = uses.single { it.first.surface is Cylinder }
+    val plane: Face = onPlaneUse.first
+    val wall: Face = onWallUse.first
+    private val centre = circle.frame.origin
+    private val axis = circle.frame.z
+    private val point = circle.point(edge.start)
+    private val radial = (point - centre).normalized()
+
+    init {
+        val cylinder = wall.surface as Cylinder
+        val square = (outwardNormal(plane) cross axis).length <= tolerance.angular &&
+            (cylinder.frame.z cross axis).length <= tolerance.angular &&
+            abs(cylinder.signedDistance(centre) + cylinder.radius) <= tolerance.linear
+        if (!square) {
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "blends on circular edges where a plane meets a cylinder at a slant are not built yet: they sweep a pipe round an ellipse",
+                listOf(point),
+                listOf(plane.name, wall.name),
+            )
+        }
+    }
+
+    private fun travel(use: Coedge): Vec3 = circle.derivative(edge.start).normalized() * (if (use.forward) 1.0 else -1.0)
+
+    private val intoPlane = outwardNormal(plane) cross travel(onPlaneUse.second)
+    private val intoWall = wall.normalAt(point) cross travel(onWallUse.second)
+
+    /** Whether the plane's face lies outside the circle (1) or inside it (-1). */
+    private val outward = if ((intoPlane dot radial) > 0.0) 1.0 else -1.0
+
+    /** Whether the wall runs up the axis from the circle (1) or down it (-1). */
+    private val up = if ((intoWall dot axis) > 0.0) 1.0 else -1.0
+
+    val convex: Boolean = (intoPlane dot wall.normalAt(point)) < 0.0
+
+    private val radius = circle.radius
+    private val setback = section.size
+
+    /** The blend's surface: for a fillet the torus its ball's centre circle sweeps, its seam opposite the blend; for a chamfer the cone. */
+    val surface: Surface = when (section) {
+        is Section.Round -> Torus(
+            Frame(centre + axis * (up * setback), circle.frame.x, circle.frame.y),
+            radius + outward * setback,
+            setback,
+            atan2(-up, -outward) - PI,
+        )
+        is Section.Flat -> Cone(Frame(centre, circle.frame.x, circle.frame.y), radius + outward * setback, -outward / up)
+    }
+
+    /** Whether the blend face's outward normal is its surface's natural one: away from a convex fillet's tube or the removed edge. */
+    val surfaceForward: Boolean = when (val shape = surface) {
+        is Cone -> (shape.signedDistance(point) > 0.0) == convex
+        else -> convex
+    }
+
+    private fun contact(at: Circle): Edge {
+        val vertex = Vertex(at.point(edge.start))
+        return Edge(at, edge.start, edge.end, vertex, vertex)
+    }
+
+    val onPlane: Edge = contact(Circle(Frame(centre, circle.frame.x, circle.frame.y), radius + outward * setback))
+    val onWall: Edge = contact(Circle(Frame(centre + axis * (up * setback), circle.frame.x, circle.frame.y), radius))
+
+    /** The contact circle that replaces the edge on [face]. */
+    fun contactOn(face: Face): Edge? = when {
+        face === plane -> onPlane
+        face === wall -> onWall
+        else -> null
+    }
+
+    val face: Face = Face(
+        surface,
+        surfaceForward,
+        listOf(Loop(listOf(Coedge(onPlane, !onPlaneUse.second.forward))), Loop(listOf(Coedge(onWall, !onWallUse.second.forward)))),
+        FaceName(listOf(plane.name.value, wall.name.value).sorted().joinToString("|", "$name[", "]")),
+    )
+
+    /**
+     * The largest setback that leaves both faces a width: the plane's room across to its other edges, the wall's along the
+     * axis, halved towards an edge that [moving] also blends, and inside the circle no more than its radius.
+     */
+    fun limit(moving: Set<Edge>): Double {
+        val across = plane.edges.filter { it !== edge }.map { other ->
+            val (near, far) = distances(other)
+            (if (outward > 0.0) near - radius else radius - far) / (if (other in moving) 2.0 else 1.0)
+        }
+        val along = wall.edges.filter { it !== edge }.map { other ->
+            other.heights().min() / (if (other in moving) 2.0 else 1.0)
+        }
+        return (across + along + listOfNotNull(radius.takeIf { outward < 0.0 })).minOrNull() ?: Double.MAX_VALUE
+    }
+
+    /** The nearest and farthest distances of [other], in the plane, from the circle's centre. */
+    private fun distances(other: Edge): Pair<Double, Double> = when (val curve = other.curve) {
+        is Line -> other.distanceTo(centre) to listOf(other.startVertex, other.endVertex).maxOf { it.position.distanceTo(centre) }
+        is Circle -> {
+            val apart = curve.frame.origin.distanceTo(centre)
+            abs(apart - curve.radius) to apart + curve.radius
+        }
+        else -> other.samples(SAMPLES).map { it.distanceTo(centre) }.let { it.min() to it.max() }
+    }
+
+    /** How far up the wall from the circle [this] edge's points lie, at its ends and its extremes along the axis. */
+    private fun Edge.heights(): List<Double> =
+        (listOf(startVertex.position, endVertex.position) + withinSpan(curve.extremes(axis)).map(curve::point))
+            .map { (it - centre) dot axis * up }
+
+    private companion object {
+        const val SAMPLES = 64
+    }
+}

@@ -4,15 +4,17 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.sin
 
 const val TWO_PI: Double = 2.0 * PI
 
 /** Wraps [value] into the period starting at [from]. */
 fun wrapped(value: Double, from: Double, period: Double): Double {
-    val turns = kotlin.math.floor((value - from) / period)
+    val turns = floor((value - from) / period)
     return value - turns * period
 }
 
@@ -74,7 +76,7 @@ data class Circle(val frame: Frame, val radius: Double) : Curve {
     override fun extremes(axis: Vec3): List<Double> = harmonicExtremes(frame.x dot axis, frame.y dot axis)
 
     override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other is Circle &&
-        kotlin.math.abs(radius - other.radius) <= tolerance.linear &&
+        abs(radius - other.radius) <= tolerance.linear &&
         frame.origin.distanceTo(other.frame.origin) <= tolerance.linear &&
         (frame.z cross other.frame.z).length <= tolerance.angular
 }
@@ -108,8 +110,8 @@ data class Ellipse(val frame: Frame, val major: Double, val minor: Double) : Cur
     )
 
     override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other is Ellipse &&
-        kotlin.math.abs(major - other.major) <= tolerance.linear &&
-        kotlin.math.abs(minor - other.minor) <= tolerance.linear &&
+        abs(major - other.major) <= tolerance.linear &&
+        abs(minor - other.minor) <= tolerance.linear &&
         frame.origin.distanceTo(other.frame.origin) <= tolerance.linear &&
         (frame.z cross other.frame.z).length <= tolerance.angular &&
         (frame.x cross other.frame.x).length <= tolerance.angular

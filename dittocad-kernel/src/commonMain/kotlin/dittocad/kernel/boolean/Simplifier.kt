@@ -21,8 +21,7 @@ internal class Simplifier(private val tolerance: Tolerance) {
     private fun mergeFaces(faces: List<Face>): List<Face> {
         val groups = UnionFind(faces.size)
         val index = faces.withIndex().associate { (i, face) -> face to i }
-        for ((edge, users) in usesOf(faces)) {
-            if (users.size != 2) continue
+        usesOf(faces).filterValues { it.size == 2 }.forEach { (edge, users) ->
             val (a, b) = users.map { it.first }
             if (a !== b && sameSide(a, b, edge)) groups.union(index.getValue(a), index.getValue(b))
         }
@@ -46,21 +45,15 @@ internal class Simplifier(private val tolerance: Tolerance) {
         }
     }
 
-    private fun joinEdges(faces: List<Face>): List<Face> {
-        var current = faces
-        while (true) {
-            current = joinOnce(current) ?: return current
-        }
-    }
+    private fun joinEdges(faces: List<Face>): List<Face> = generateSequence(faces, ::joinOnce).last()
 
     /** Joins the edges at one vertex where two edges of one curve meet, or returns null when there is none. */
     private fun joinOnce(faces: List<Face>): List<Face>? {
         val uses = usesOf(faces)
-        val edgesAt = HashMap<Vertex, MutableSet<Edge>>()
-        for (edge in uses.keys) {
-            edgesAt.getOrPut(edge.startVertex) { LinkedHashSet() } += edge
-            edgesAt.getOrPut(edge.endVertex) { LinkedHashSet() } += edge
-        }
+        val edgesAt = uses.keys
+            .flatMap { edge -> listOf(edge.startVertex to edge, edge.endVertex to edge) }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, edges) -> edges.toSet() }
         val vertex = edgesAt.entries.firstOrNull { (_, edges) -> joinable(edges, uses) }?.key ?: return null
         return replaceThrough(faces, vertex)
     }
@@ -75,26 +68,24 @@ internal class Simplifier(private val tolerance: Tolerance) {
     }
 
     private fun replaceThrough(faces: List<Face>, vertex: Vertex): List<Face> {
-        var joined: Edge? = null
+        val (loop, at) = faces.asSequence().flatMap { it.loops }.firstNotNullOf { loop -> loop.junctionAt(vertex)?.let { loop to it } }
+        val edge = joinedEdge(loop.coedges[at], loop.coedges[(at + 1) % loop.coedges.size])
         return faces.map { face ->
-            val loops = face.loops.map { loop ->
-                val coedges = loop.coedges
-                val at = coedges.indexOfFirst { it.endVertex === vertex }
-                if (at < 0) return@map loop
-                val first = coedges[at]
-                val second = coedges[(at + 1) % coedges.size]
-                val edge = joined ?: joinedEdge(first, second).also { joined = it }
-                val alongEdge = travel(first) dot edge.curve.derivative(edge.parameterOf(first.startVertex.position))
-                val use = Coedge(edge, alongEdge > 0.0)
-                val rest = (coedges.indices).filter { it != at && it != (at + 1) % coedges.size }
-                val start = (at + 2) % coedges.size
-                val ordered =
-                    listOf(use) + rest.sortedBy { (it - start + coedges.size) % coedges.size }.map(coedges::get)
-                Loop(ordered)
-            }
-            Face(face.surface, face.forward, loops, face.name, face.origins)
+            Face(face.surface, face.forward, face.loops.map { rejoined(it, vertex, edge) }, face.name, face.origins)
         }
     }
+
+    /** [loop] with the two uses meeting at [vertex] replaced by one use of [edge]. */
+    private fun rejoined(loop: Loop, vertex: Vertex, edge: Edge): Loop {
+        val coedges = loop.coedges
+        val at = loop.junctionAt(vertex) ?: return loop
+        val first = coedges[at]
+        val use = Coedge(edge, travel(first) dot edge.curve.derivative(edge.parameterOf(first.startVertex.position)) > 0.0)
+        return Loop(listOf(use) + (2 until coedges.size).map { coedges[(at + it) % coedges.size] })
+    }
+
+    /** The index of the use that ends at [vertex]; the use after it carries on through the vertex. */
+    private fun Loop.junctionAt(vertex: Vertex): Int? = coedges.indexOfFirst { it.endVertex === vertex }.takeIf { it >= 0 }
 
     /** One edge running from where [first] starts to where [second] ends, along [first]. */
     private fun joinedEdge(first: Coedge, second: Coedge): Edge {
@@ -128,13 +119,8 @@ internal class Simplifier(private val tolerance: Tolerance) {
     }
 }
 
-internal fun usesOf(faces: List<Face>): Map<Edge, List<Pair<Face, Coedge>>> {
-    val uses = LinkedHashMap<Edge, MutableList<Pair<Face, Coedge>>>()
-    for (face in faces) {
-        for (loop in face.loops) loop.coedges.forEach { uses.getOrPut(it.edge) { ArrayList() } += face to it }
-    }
-    return uses
-}
+internal fun usesOf(faces: List<Face>): Map<Edge, List<Pair<Face, Coedge>>> =
+    faces.flatMap { face -> face.loops.flatMap { loop -> loop.coedges.map { face to it } } }.groupBy { it.second.edge }
 
 internal class UnionFind(size: Int) {
     private val parent = IntArray(size) { it }

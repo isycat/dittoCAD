@@ -1,50 +1,52 @@
 package dittocad.kernel.blend
 
-import dittocad.kernel.boolean.Booleans
-import dittocad.kernel.construct.Profile
-import dittocad.kernel.construct.ProfileLoop
-import dittocad.kernel.construct.Segment
-import dittocad.kernel.construct.Solids
+import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.exact.Predicates
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
-import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
-import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
-import kotlin.math.abs
-import kotlin.math.acos
-import kotlin.math.sin
-import kotlin.math.tan
+import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Vertex
+import kotlin.math.ceil
 
-/**
- * Chamfers and fillets on straight edges between planar faces, by removing the exact volume each edge's blend takes
- * away. The tools of all edges are made from the body before any is removed, so where blended edges meet, the corner
- * is what both tools leave. What is not supported yet is refused with the reason, never approximated.
- */
+/** Chamfers and fillets on any straight edges between planar faces, swept along the edges as they are now, built from exact pieces. */
 object Blends {
-    fun chamfer(
-        body: Body,
-        edges: List<Edge>,
-        distance: Double,
-        name: String,
-        tolerance: Tolerance = Tolerance.DEFAULT,
-    ): Outcome<Body> = outcomeOf { apply(body, edges, name, tolerance) { corner -> chamferSection(corner, distance) } }
+    fun chamfer(body: Body, edges: List<Edge>, distance: Double, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
+        outcomeOf {
+            if (distance <= 0.0) {
+                fail(
+                    FailureKind.INVALID_INPUT,
+                    "a chamfer of no distance removes nothing",
+                    remedy = "use a positive distance",
+                )
+            }
+            BlendBuild(body, edges, Section.Flat(distance), name, tolerance).result()
+        }
 
-    fun fillet(
-        body: Body,
-        edges: List<Edge>,
-        radius: Double,
-        name: String,
-        tolerance: Tolerance = Tolerance.DEFAULT,
-    ): Outcome<Body> = outcomeOf { apply(body, edges, name, tolerance) { corner -> filletSection(corner, radius) } }
+    fun fillet(body: Body, edges: List<Edge>, radius: Double, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
+        outcomeOf {
+            if (radius <= 0.0) {
+                fail(
+                    FailureKind.INVALID_INPUT,
+                    "a fillet of no radius removes nothing",
+                    remedy = "use a positive radius",
+                )
+            }
+            BlendBuild(body, edges, Section.Round(radius), name, tolerance).result()
+        }
 
     /** The edges between faces descended from [a] and from [b]: every piece of the edge the two faces had when named. */
     fun edgesBetween(body: Body, a: FaceName, b: FaceName): List<Edge> {
@@ -55,130 +57,235 @@ object Blends {
                 ((a in faces[0].origins && b in faces[1].origins) || (b in faces[0].origins && a in faces[1].origins))
         }
     }
+}
 
-    private fun apply(
-        body: Body,
-        edges: List<Edge>,
-        name: String,
-        tolerance: Tolerance,
-        section: (Corner) -> Profile,
-    ): Body {
-        if (edges.isEmpty()) fail(FailureKind.INVALID_INPUT, "no edge to blend", remedy = "select at least one edge")
-        val tools = edges.mapIndexed { index, edge ->
-            val corner = corner(body, edge, tolerance)
-            val length = edge.end - edge.start
-            when (val tool = Solids.extrude(section(corner), corner.frame, length, "$name.e$index", tolerance)) {
-                is Outcome.Done -> tool.value
-                is Outcome.Failed -> throw dittocad.kernel.diagnostics.FailureException(tool.failure)
-            }
-        }
-        return tools.fold(body) { current, tool ->
-            when (val cut = Booleans.subtract(current, tool, tolerance)) {
-                is Outcome.Done -> cut.value
-                is Outcome.Failed -> throw dittocad.kernel.diagnostics.FailureException(cut.failure)
-            }
-        }
+/** One blend of [edges] on [body]. */
+private class BlendBuild(
+    private val body: Body,
+    edges: List<Edge>,
+    private val section: Section,
+    private val name: String,
+    private val tolerance: Tolerance,
+) {
+    private val uses = body.faces
+        .flatMap { face -> face.loops.flatMap { loop -> loop.coedges.map { face to it } } }
+        .groupBy { it.second.edge }
+    private val chosen = edges.distinct().ifEmpty {
+        fail(FailureKind.INVALID_INPUT, "no edge to blend", remedy = "select at least one edge")
     }
+    private val rims: Map<Edge, Rim> = chosen.filter { it.isClosed && it.curve is Circle }.associateWith(::rim)
+    private val sweeps: Map<Edge, Sweep> = chosen.filterNot { it in rims }.associateWith(::sweep)
+    private val turns = body.faces.flatMap { face ->
+        face.loops.flatMap { loop ->
+            loop.coedges.mapIndexed { index, use -> Turn(face, use, loop.coedges[(index + 1) % loop.coedges.size]) }
+        }
+    }.groupBy { it.arriving.endVertex }
+    private val joints: Map<Vertex, Joint> = sweeps.keys.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().let { vertices ->
+        val corners = Corners(sweeps, name, tolerance)
+        vertices.associateWith { corners.joint(it, turns.getValue(it)) }
+    }
+    private val contactEdges = sweeps.values.flatMap { sweep ->
+        listOf(sweep.forward, sweep.backward).map { face -> (sweep.edge to face) to contactEdge(sweep, face) }
+    }.toMap()
+    private val reEnded = joints.values.flatMap { it.ends.keys }.distinct().associateWith(::reEnd)
 
-    /** Where two planar faces meet along a straight edge: a frame along the edge and the directions into each face. */
-    private class Corner(val frame: Frame, val intoA: Vec2, val intoB: Vec2, val angle: Double)
-
-    private fun corner(body: Body, edge: Edge, tolerance: Tolerance): Corner {
-        val faces = body.faces.filter { edge in it.edges }
-        val at = listOf(edge.midpoint)
-        if (edge.curve !is Line) fail(FailureKind.UNSUPPORTED_GEOMETRY, "only straight edges can be blended yet", at)
-        if (faces.size != 2 || faces.any { it.surface !is Plane }) {
+    fun result(): Body {
+        requireRoom()
+        val faces = body.faces.map(::rebuilt)
+        faces.filter { it.surface is Plane && touched(it) }.forEach(::requireSimple)
+        val swept = named(sweeps.values.map(::sweptFace) + rims.values.map(Rim::face))
+        val blended = Body(faces + swept + joints.values.flatMap(Joint::corners))
+        val findings = BodyCheck.findings(blended, tolerance)
+        if (findings.isNotEmpty()) {
             fail(
-                FailureKind.UNSUPPORTED_GEOMETRY,
-                "only edges between two planar faces can be blended yet",
-                at,
-                faces.map(Face::name),
+                FailureKind.INVALID_RESULT,
+                "the blend produced an invalid solid: ${findings.joinToString("; ") { it.message }}",
+                findings.mapNotNull { it.at },
+                findings.flatMap { it.faces },
             )
         }
-        val (a, b) = faces
-        val along = (edge.curve as Line).direction
-        val intoA = into(a, edge)
-        val intoB = into(b, edge)
-        if ((intoA dot b.normalAt(edge.midpoint)) >= -tolerance.angular) {
-            fail(
-                FailureKind.UNSUPPORTED_GEOMETRY,
-                "the edge is concave; blending it adds material, which is not supported yet",
-                at,
-                faces.map(Face::name),
-            )
-        }
-        requireSquareEnds(body, edge, along, faces)
-        val frame = Frame(edge.startVertex.position, intoA, along cross intoA)
-        val angle = acos((intoA dot intoB).coerceIn(-1.0, 1.0))
-        return Corner(frame, Vec2(1.0, 0.0), Vec2(intoB dot frame.x, intoB dot frame.y), angle)
+        return blended
     }
 
-    /** The direction square to the edge, in [face]'s plane, pointing into the face. */
-    private fun into(face: Face, edge: Edge): Vec3 {
-        val use = face.loops.flatMap { it.coedges }.first { it.edge === edge }
-        val travel = if (use.forward) edge.curve.derivative(edge.start) else -edge.curve.derivative(edge.end)
-        return (face.normalAt(edge.midpoint) cross travel).normalized()
-    }
-
-    /** The blend's ends are flat cuts square to the edge, so the faces the edge ends on must be square to it as well. */
-    private fun requireSquareEnds(body: Body, edge: Edge, along: Vec3, faces: List<Face>) {
-        for (end in listOf(edge.startVertex, edge.endVertex)) {
-            val ending = body.faces.filter { face ->
-                face !in faces &&
-                    face.edges.any { it.startVertex === end || it.endVertex === end }
-            }
-            val slanted = ending.filter { abs(abs(it.normalAt(end.position) dot along) - 1.0) > SQUARE }
-            if (slanted.isNotEmpty()) {
-                fail(
-                    FailureKind.UNSUPPORTED_GEOMETRY,
-                    "the edge ends on a face that is not square to it; blend ends there are not supported yet",
-                    listOf(end.position),
-                    slanted.map(Face::name),
-                )
-            }
-        }
-    }
-
-    private fun chamferSection(corner: Corner, distance: Double): Profile {
-        if (distance <=
-            0.0
-        ) {
+    /** The two uses of [edge], one each way, by the faces either side of it. */
+    private fun usersOf(edge: Edge): List<Pair<Face, Coedge>> {
+        val users = uses[edge] ?: fail(FailureKind.INVALID_INPUT, "an edge to blend is not an edge of the body", listOf(edge.midpoint))
+        if (users.size != 2 || users.count { it.second.forward } != 1) {
             fail(
                 FailureKind.INVALID_INPUT,
-                "a chamfer of $distance mm removes nothing",
-                remedy = "use a positive distance",
+                "an edge to blend is not shared by exactly two faces",
+                listOf(edge.midpoint),
+                users.map { it.first.name },
             )
         }
-        return Profile.polygon(listOf(Vec2(0.0, 0.0), corner.intoA * distance, corner.intoB * distance))
+        return users
     }
 
-    /** The section a rolling ball of [radius] leaves: from the corner to the two tangent lines and the arc between them. */
-    private fun filletSection(corner: Corner, radius: Double): Profile {
-        if (radius <=
-            0.0
-        ) {
+    private fun sweep(edge: Edge): Sweep {
+        val users = usersOf(edge)
+        val forward = users.single { it.second.forward }.first
+        val backward = users.single { !it.second.forward }.first
+        if (edge.curve !is Line || forward.surface !is Plane || backward.surface !is Plane) curvedNotBuilt(edge, users)
+        return Sweep(edge, forward, backward, section, tolerance)
+    }
+
+    private fun rim(edge: Edge): Rim {
+        val users = usersOf(edge)
+        val surfaces = users.map { it.first.surface }
+        if (surfaces.count { it is Plane } != 1 || surfaces.count { it is Cylinder } != 1) {
             fail(
-                FailureKind.INVALID_INPUT,
-                "a fillet of radius $radius mm removes nothing",
-                remedy = "use a positive radius",
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "blends on edges between two curved faces are not built yet: they sweep a pipe along the curve",
+                listOf(edge.midpoint),
+                users.map { it.first.name },
             )
         }
-        val tangent = radius / tan(corner.angle / 2)
-        val centre = (corner.intoA + corner.intoB) * (radius / sin(corner.angle))
-        val onA = corner.intoA * tangent
-        val onB = corner.intoB * tangent
-        val counterclockwise = ((onA - centre) cross (onB - centre)) > 0.0
-        return Profile(
-            ProfileLoop.Path(
-                Vec2(0.0, 0.0),
-                listOf(
-                    Segment.LineTo(onA),
-                    Segment.ArcTo(onB, centre, counterclockwise),
-                    Segment.LineTo(Vec2(0.0, 0.0)),
-                ),
-            ),
+        return Rim(edge, users, section, name, tolerance)
+    }
+
+    private fun curvedNotBuilt(edge: Edge, users: List<Pair<Face, Coedge>>): Nothing = fail(
+        FailureKind.UNSUPPORTED_GEOMETRY,
+        when {
+            users.none { it.first.surface is Plane } ->
+                "blends on edges between two curved faces are not built yet: they sweep a pipe along the curve"
+            edge.curve is Ellipse ->
+                "blends on edges where a plane meets a cylinder at a slant are not built yet: they sweep a pipe round an ellipse"
+            edge.curve is Circle ->
+                "blends on circular edges that end at corners are not built yet: their ends meet the next faces on a torus"
+            else -> "blends on straight edges beside a curved face are not built yet: their corners meet that face on a cylinder"
+        },
+        listOf(edge.midpoint),
+        users.map { it.first.name },
+    )
+
+    /** Whether the blend changes [face]'s boundary. */
+    private fun touched(face: Face): Boolean = face.loops.any { loop -> loop.coedges.any { it.endVertex in joints || it.edge in rims } }
+
+    /** The contact line of [sweep] on [face], between where the joints at the edge's two ends stop it. */
+    private fun contactEdge(sweep: Sweep, face: Face): Edge {
+        val from = joints.getValue(sweep.edge.startVertex).contacts.getValue(sweep.edge to face)
+        val to = joints.getValue(sweep.edge.endVertex).contacts.getValue(sweep.edge to face)
+        val line = sweep.contact(face)
+        return Edge(line, line.parameter(from.position), line.parameter(to.position), from, to)
+    }
+
+    /** An unblended edge with its ends moved to where the joints at them put them. */
+    private fun reEnd(edge: Edge): Edge {
+        val from = joints[edge.startVertex]?.ends?.get(edge) ?: edge.startVertex
+        val to = joints[edge.endVertex]?.ends?.get(edge) ?: edge.endVertex
+        return Edge(edge.curve, edge.curve.parameter(from.position), edge.curve.parameter(to.position), from, to)
+    }
+
+    /** Every shortened edge keeps a length; lengths fall linearly with the blend's size, so the largest size that fits is exact. */
+    private fun requireRoom() {
+        val spans = contactEdges.map { (key, edge) -> key.first to edge } + reEnded.toList()
+        val crowded = spans.filter { (_, now) -> now.end - now.start <= tolerance.linear }
+        val rimLimits = rims.values.associateWith { it.limit(chosen.toSet()) }
+        val crowdedRims = rimLimits.filterValues { it - section.size <= tolerance.linear }.keys
+        if (crowded.isEmpty() && crowdedRims.isEmpty()) return
+        val largest = spans.map { (was, now) -> (was.end - was.start) to (now.end - now.start) }
+            .filter { (was, now) -> was > now }
+            .map { (was, now) -> section.size * was / (was - now) } + rimLimits.values
+        fail(
+            FailureKind.INVALID_INPUT,
+            "the ${section.noun} is too large for these edges: the blend runs past ${crowded.size + crowdedRims.size} edges beside it",
+            crowded.map { it.first.midpoint } + crowdedRims.map { it.edge.midpoint },
+            remedy = fitting(largest.min())?.let { "use a ${section.noun} of at most $it mm" } ?: "use a smaller ${section.noun}",
         )
     }
 
-    private const val SQUARE = 1e-9
+    /** [face] with each blended edge replaced by its contact line, each edge ended where the joints put it, and the links between. */
+    private fun rebuilt(face: Face): Face {
+        if (!touched(face)) return face
+        val loops = face.loops.map { loop ->
+            Loop(
+                loop.coedges.flatMap { use ->
+                    val blended = contactEdges[use.edge to face] ?: rims[use.edge]?.contactOn(face)
+                    val replaced = Coedge(blended ?: reEnded[use.edge] ?: use.edge, use.forward)
+                    listOf(replaced) + walk(replaced.endVertex, joints[use.endVertex]?.links?.get(face).orEmpty())
+                },
+            )
+        }
+        return Face(face.surface, face.forward, loops, face.name, face.origins)
+    }
+
+    /** The face [sweep]'s section sweeps: between its two contact lines and the ends the joints give it. */
+    private fun sweptFace(sweep: Sweep): Face {
+        val boundary = listOf(contactEdges.getValue(sweep.edge to sweep.forward), contactEdges.getValue(sweep.edge to sweep.backward)) +
+            joints.getValue(sweep.edge.startVertex).blendEnds.getValue(sweep.edge) +
+            joints.getValue(sweep.edge.endVertex).blendEnds.getValue(sweep.edge)
+        val loop = closedLoop(boundary, sweep.surface, sweep.surfaceForward)
+        val faces = listOf(sweep.forward.name.value, sweep.backward.name.value).sorted()
+        return Face(sweep.surface, sweep.surfaceForward, listOf(loop), FaceName(faces.joinToString("|", "$name[", "]")))
+    }
+
+    /** Swept faces that would share a name, as the pieces of a split edge, get an index ordered by position. */
+    private fun named(faces: List<Face>): List<Face> = faces.groupBy { it.name }.flatMap { (base, same) ->
+        if (same.size == 1) {
+            same
+        } else {
+            same.sortedWith(compareBy({ it.bounds.min.x }, { it.bounds.min.y }, { it.bounds.min.z }))
+                .mapIndexed { index, face -> Face(face.surface, face.forward, face.loops, FaceName("$base#$index")) }
+        }
+    }
+
+    /** A rebuilt planar face must not cross itself, as a contact line running into another part of a non-convex face would. */
+    private fun requireSimple(face: Face) {
+        val plane = face.surface as Plane
+        val rings = face.loops.map { loop -> loop.coedges.flatMap { use -> drawn(use, plane) } }
+        val segments = rings.flatMapIndexed { ring, points ->
+            points.indices.map { index -> Triple(ring, index, points[index] to points[(index + 1) % points.size]) }
+        }
+        val crossing = segments.withIndex().any { (i, first) ->
+            segments.drop(i + 1).any { second -> !adjacent(first, second, rings) && crosses(first.third, second.third) }
+        }
+        if (crossing) {
+            fail(
+                FailureKind.INVALID_INPUT,
+                "the ${section.noun} does not fit on ${face.name}: the blend's edge there runs into another part of the face's boundary",
+                listOf(face.edges.first().midpoint),
+                listOf(face.name),
+                remedy = "use a smaller ${section.noun}",
+            )
+        }
+    }
+
+    private fun drawn(use: Coedge, plane: Plane): List<Vec2> {
+        val edge = use.edge
+        val steps = if (edge.curve is Line) 1 else ARC_STEPS
+        val parameters = (0 until steps).map { step ->
+            val fraction = step.toDouble() / steps
+            if (use.forward) edge.start + (edge.end - edge.start) * fraction else edge.end - (edge.end - edge.start) * fraction
+        }
+        return parameters.map { plane.parameters(edge.curve.point(it)) }
+    }
+
+    private fun adjacent(a: Triple<Int, Int, Pair<Vec2, Vec2>>, b: Triple<Int, Int, Pair<Vec2, Vec2>>, rings: List<List<Vec2>>): Boolean {
+        if (a.first != b.first) return false
+        val size = rings[a.first].size
+        return (a.second + 1) % size == b.second || (b.second + 1) % size == a.second
+    }
+
+    private fun crosses(a: Pair<Vec2, Vec2>, b: Pair<Vec2, Vec2>): Boolean {
+        val (p, q) = a
+        val (r, s) = b
+        return Predicates.orient2d(p, q, r) * Predicates.orient2d(p, q, s) < 0 &&
+            Predicates.orient2d(r, s, p) * Predicates.orient2d(r, s, q) < 0
+    }
+
+    private companion object {
+        const val ARC_STEPS = 24
+    }
 }
+
+/** The largest whole number of micrometres below [limit], in millimetres, or null when there is none: a size that fits typed back. */
+private fun fitting(limit: Double): String? {
+    val micrometres = ceil(limit * MICROMETRES_PER_MILLIMETRE - HALF).toLong() - 1
+    if (micrometres <= 0) return null
+    val fraction = (micrometres % MICROMETRES_PER_MILLIMETRE.toLong()).toString().padStart(FRACTION_DIGITS, '0').trimEnd('0')
+    return "${micrometres / MICROMETRES_PER_MILLIMETRE.toLong()}" + if (fraction.isEmpty()) "" else ".$fraction"
+}
+
+private const val MICROMETRES_PER_MILLIMETRE = 1000.0
+private const val FRACTION_DIGITS = 3
+private const val HALF = 0.5

@@ -12,8 +12,7 @@ internal class VertexTable(private val tolerance: Tolerance) {
     private val cells = HashMap<Triple<Long, Long, Long>, MutableList<Vertex>>()
     private val cellSize = tolerance.linear * CELLS_PER_TOLERANCE
 
-    private fun cellOf(p: Vec3) =
-        Triple(floor(p.x / cellSize).toLong(), floor(p.y / cellSize).toLong(), floor(p.z / cellSize).toLong())
+    private fun cellOf(p: Vec3) = Triple(floor(p.x / cellSize).toLong(), floor(p.y / cellSize).toLong(), floor(p.z / cellSize).toLong())
 
     fun find(p: Vec3): Vertex? {
         val (x, y, z) = cellOf(p)

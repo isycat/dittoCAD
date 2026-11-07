@@ -19,7 +19,8 @@ private val Feature.effect: Effect
         }
     }
 
-private val Feature.scope: TargetScope?
+/** The bodies a cut or join chooses among; null for features that only make bodies. */
+internal val Feature.scope: TargetScope?
     get() = when (val operation = (definition as? FeatureDefinition.Extrude)?.operation) {
         is ExtrudeOperation.Cut -> operation.targets
         is ExtrudeOperation.Join -> operation.targets
@@ -36,17 +37,12 @@ internal fun Feature.dependencies(): Set<FeatureId> = scope?.include?.map { it.c
  * whose effects commute.
  */
 internal fun evaluationOrder(features: List<Feature>): Pair<List<FeatureId>, List<FeatureId>> {
-    val active = features.filterNot { it.suppressed }.associateBy { it.id }
-    val waiting = active.mapValues { (_, feature) -> feature.dependencies().filter { it in active }.toMutableSet() }
-    val order = ArrayList<FeatureId>()
+    val active = features.filterNot { it.suppressed }
+    val ids = active.map { it.id }.toSet()
+    val needs = active.associate { feature -> feature.id to feature.dependencies().filter { it in ids } }
     val precedence = compareBy<Feature>({ it.priority }, { it.effect }, { it.id })
-    val ready = waiting.filterValues { it.isEmpty() }.keys.map(active::getValue).toMutableList()
-    while (ready.isNotEmpty()) {
-        val next = ready.minWith(precedence).also { ready.remove(it) }
-        order += next.id
-        for ((id, needs) in waiting) {
-            if (needs.remove(next.id) && needs.isEmpty()) ready += active.getValue(id)
-        }
-    }
-    return order to active.keys.filterNot { it in order }.sorted()
+    val order = generateSequence(emptySet<FeatureId>()) { placed ->
+        active.filter { it.id !in placed && needs.getValue(it.id).all(placed::contains) }.minWithOrNull(precedence)?.let { placed + it.id }
+    }.last()
+    return order.toList() to ids.filterNot { it in order }.sorted()
 }

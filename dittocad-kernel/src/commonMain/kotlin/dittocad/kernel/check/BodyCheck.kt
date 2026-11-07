@@ -37,26 +37,14 @@ object BodyCheck {
 
     /** Every edge is used exactly twice, once in each direction: the surface is closed and consistently oriented. */
     private fun edgeUses(body: Body, tolerance: Tolerance): List<Finding> {
-        val uses = HashMap<Edge, MutableList<Pair<FaceName, Boolean>>>()
-        for (face in body.faces) {
-            for (loop in face.loops) {
-                loop.coedges.forEach {
-                    uses.getOrPut(it.edge) { ArrayList() } +=
-                        face.name to it.forward
-                }
-            }
-        }
+        val uses = body.faces
+            .flatMap { face -> face.loops.flatMap { loop -> loop.coedges.map { it.edge to (face.name to it.forward) } } }
+            .groupBy({ it.first }, { it.second })
         return uses.mapNotNull { (edge, users) ->
             val directions = users.map { it.second }
             when {
                 users.size != 2 -> Finding("an edge has ${users.size} uses", edge.midpoint, users.map { it.first })
-                directions[0] == directions[1] -> Finding(
-                    "an edge is used twice in one direction",
-                    edge.midpoint,
-                    users.map {
-                        it.first
-                    },
-                )
+                directions[0] == directions[1] -> Finding("an edge is used twice in one direction", edge.midpoint, users.map { it.first })
                 edge.startVertex.position.distanceTo(edge.curve.point(edge.start)) > tolerance.linear ->
                     Finding("an edge's start vertex is off its curve", edge.startVertex.position)
 
@@ -71,13 +59,7 @@ object BodyCheck {
     private fun geometry(body: Body, tolerance: Tolerance): List<Finding> = body.faces.flatMap { face ->
         face.edges.mapNotNull { edge ->
             val gap = abs(face.surface.signedDistance(edge.midpoint))
-            if (gap <=
-                tolerance.linear
-            ) {
-                null
-            } else {
-                Finding("an edge lies $gap mm off ${face.name}", edge.midpoint, listOf(face.name))
-            }
+            Finding("an edge lies $gap mm off ${face.name}", edge.midpoint, listOf(face.name)).takeIf { gap > tolerance.linear }
         }
     }
 

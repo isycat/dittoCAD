@@ -28,9 +28,7 @@ object Conversions {
                 "a cut or join acts on bodies other features make; a program builds its own bodies",
             )
         }
-        if (definition.plane !=
-            SketchPlane.XY
-        ) {
+        if (definition.plane != SketchPlane.XY) {
             return Conversion.NotConvertible("only extrusions on the XY plane have a code form yet")
         }
         if (definition.distance.trimStart().startsWith("-")) {
@@ -64,18 +62,14 @@ object Conversions {
     }
 
     private fun extrusionOf(program: Program, body: BodyDeclaration): Conversion {
-        val parameters = program.statements.filterIsInstance<ParamDeclaration>().map {
-            Parameter(it.name, text(program, it.value))
-        }
+        val parameters = program.statements.filterIsInstance<ParamDeclaration>().map { Parameter(it.name, text(program, it.value)) }
         val call =
             body.value as? Call
                 ?: return Conversion.NotConvertible("the body is not built by one call", body.value.span)
         val moved = call.callee == "move"
         val solid = if (moved) call.arguments.firstOrNull()?.value as? Call else call
         val origin = if (moved) {
-            call.arguments.drop(1).map {
-                text(program, it.value)
-            }
+            call.arguments.drop(1).map { text(program, it.value) }
         } else {
             listOf("0 mm", "0 mm", "0 mm")
         }
@@ -100,8 +94,7 @@ object Conversions {
             )
     }
 
-    private fun text(program: Program, expression: Expr) =
-        program.source.substring(expression.span.start, expression.span.end)
+    private fun text(program: Program, expression: Expr) = program.source.substring(expression.span.start, expression.span.end)
 
     private fun identifier(name: String): String {
         val cleaned = name.replace(Regex("[^A-Za-z0-9_]"), "_")

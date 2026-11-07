@@ -77,10 +77,7 @@ sealed interface FeatureOutcome {
 data class TargetChange(val feature: FeatureId, val gained: List<BodyId>, val lost: List<BodyId>)
 
 /** Parameter values: the document's own, and those programs declare, by the feature whose program declares them. */
-data class ParameterValues(
-    val document: Map<String, Quantity>,
-    val declaredByCode: Map<FeatureId, Map<String, Quantity>>,
-)
+data class ParameterValues(val document: Map<String, Quantity>, val declaredByCode: Map<FeatureId, Map<String, Quantity>>)
 
 /** The evaluated model. */
 class Evaluation(

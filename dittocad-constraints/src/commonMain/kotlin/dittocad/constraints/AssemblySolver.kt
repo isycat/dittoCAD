@@ -38,11 +38,7 @@ sealed interface Placement {
     ) : Placement
 
     /** No placement satisfies the relations; [conflicting] is a smallest set of them that cannot hold together. */
-    data class Conflict(
-        override val placements: Map<PartId, Transform>,
-        val conflicting: List<Relation>,
-        val residual: Double,
-    ) : Placement
+    data class Conflict(override val placements: Map<PartId, Transform>, val conflicting: List<Relation>, val residual: Double) : Placement
 }
 
 /**
@@ -64,19 +60,12 @@ class AssemblySolver(private val tolerance: Double = 1e-9) {
      * holds every relation exactly; a limit the motion would pass stops it at the limit.
      */
     fun drag(assembly: Assembly, part: PartId, grabbed: Vec3, target: Vec3): Placement {
-        val goal = Goal(part, grabbed, target)
-        var placements = relax(assembly, assembly.placements, listOf(goal), RELAXED_WEIGHT).placements
-        placements = relax(assembly, placements, emptyList()).placements
-        val stops = assembly.limits.mapNotNull { limit -> stopFor(limit, placements) }
-        if (stops.isNotEmpty()) {
-            val stopped = assembly.copy(relations = assembly.relations + stops)
-            placements =
-                relax(
-                    stopped,
-                    relax(stopped, assembly.placements, listOf(goal), RELAXED_WEIGHT).placements,
-                    emptyList(),
-                ).placements
-        }
+        val goals = listOf(Goal(part, grabbed, target))
+        fun pulled(within: Assembly) =
+            relax(within, relax(within, assembly.placements, goals, RELAXED_WEIGHT).placements, emptyList()).placements
+        val unstopped = pulled(assembly)
+        val stops = assembly.limits.mapNotNull { stopFor(it, unstopped) }
+        val placements = if (stops.isEmpty()) unstopped else pulled(assembly.copy(relations = assembly.relations + stops))
         return place(assembly.copy(placements = placements))
     }
 
@@ -103,43 +92,32 @@ class AssemblySolver(private val tolerance: Double = 1e-9) {
 
     private class Relaxed(val placements: Map<PartId, Transform>, val residual: Double)
 
-    private fun relax(
-        assembly: Assembly,
-        start: Map<PartId, Transform>,
-        goals: List<Goal>,
-        goalWeight: Double = 1.0,
-    ): Relaxed {
+    private fun relax(assembly: Assembly, start: Map<PartId, Transform>, goals: List<Goal>, goalWeight: Double = 1.0): Relaxed {
         val free = start.keys.filterNot { it in assembly.grounded }.sortedBy { it.value }
-        var placements = start
-        var damping = INITIAL_DAMPING
-        var current = residuals(assembly, placements, goals, goalWeight)
-        repeat(MAX_ITERATIONS) {
-            val settled = goals.isEmpty() && norm(current.relations) <= tolerance
-            if (settled) return Relaxed(placements, norm(current.relations))
-            val jacobian = jacobian(assembly, placements, free, goals, goalWeight)
-            val step = dampedStep(jacobian, current.all, damping)
-            if (norm(step) < STEP_FLOOR) return Relaxed(placements, norm(current.relations))
-            val trial = moved(placements, free, step)
-            val next = residuals(assembly, trial, goals, goalWeight)
-            if (norm(next.all) < norm(current.all)) {
-                placements = trial
-                current = next
-                damping = maxOf(damping / DAMPING_DOWN, MIN_DAMPING)
+
+        // One damped step: taken when it lowers the residual, retried with more damping when not; null once settled.
+        fun next(at: Iterate): Iterate? {
+            if (goals.isEmpty() && norm(at.residuals.relations) <= tolerance) return null
+            val step = dampedStep(jacobian(assembly, at.placements, free, goals, goalWeight), at.residuals.all, at.damping)
+            if (norm(step) < STEP_FLOOR) return null
+            val trial = moved(at.placements, free, step)
+            val residuals = residuals(assembly, trial, goals, goalWeight)
+            return if (norm(residuals.all) < norm(at.residuals.all)) {
+                Iterate(trial, residuals, maxOf(at.damping / DAMPING_DOWN, MIN_DAMPING))
             } else {
-                damping *= DAMPING_UP
+                at.copy(damping = at.damping * DAMPING_UP)
             }
         }
-        return Relaxed(placements, norm(current.relations))
+        val first = Iterate(start, residuals(assembly, start, goals, goalWeight), INITIAL_DAMPING)
+        val last = generateSequence(first, ::next).take(MAX_ITERATIONS + 1).last()
+        return Relaxed(last.placements, norm(last.residuals.relations))
     }
+
+    private data class Iterate(val placements: Map<PartId, Transform>, val residuals: Residuals, val damping: Double)
 
     private class Residuals(val relations: DoubleArray, val all: DoubleArray)
 
-    private fun residuals(
-        assembly: Assembly,
-        placements: Map<PartId, Transform>,
-        goals: List<Goal>,
-        goalWeight: Double,
-    ): Residuals {
+    private fun residuals(assembly: Assembly, placements: Map<PartId, Transform>, goals: List<Goal>, goalWeight: Double): Residuals {
         val relations = assembly.relations.flatMap { residualsOf(it, placements) }.toDoubleArray()
         val goalTerms = goals.flatMap { goal ->
             val reached = placements.getValue(goal.part).point(goal.grabbed) - goal.target
@@ -155,41 +133,34 @@ class AssemblySolver(private val tolerance: Double = 1e-9) {
         goals: List<Goal>,
         goalWeight: Double,
     ): Matrix {
-        val base = residuals(assembly, placements, goals, goalWeight).all
-        val matrix = Matrix(base.size, free.size * VARIABLES_PER_PART)
-        for (column in 0 until matrix.columns) {
-            val plus = DoubleArray(matrix.columns).also { it[column] = DIFFERENCE }
-            val minus = DoubleArray(matrix.columns).also { it[column] = -DIFFERENCE }
-            val forward = residuals(assembly, moved(placements, free, plus), goals, goalWeight).all
-            val backward = residuals(assembly, moved(placements, free, minus), goals, goalWeight).all
-            for (row in base.indices) matrix[row, column] = (forward[row] - backward[row]) / (2 * DIFFERENCE)
+        val variables = free.size * VARIABLES_PER_PART
+        fun residualsMovedBy(column: Int, by: Double) =
+            residuals(assembly, moved(placements, free, DoubleArray(variables) { if (it == column) by else 0.0 }), goals, goalWeight).all
+        val columns = (0 until variables).map { column ->
+            val forward = residualsMovedBy(column, DIFFERENCE)
+            val backward = residualsMovedBy(column, -DIFFERENCE)
+            DoubleArray(forward.size) { (forward[it] - backward[it]) / (2 * DIFFERENCE) }
         }
-        return matrix
+        val rows = columns.firstOrNull()?.size ?: residuals(assembly, placements, goals, goalWeight).all.size
+        return Matrix(rows, variables) { row, column -> columns[column][row] }
     }
 
     /** Applies a small rotation about each free part's origin and a translation, three of each per part. */
-    private fun moved(
-        placements: Map<PartId, Transform>,
-        free: List<PartId>,
-        step: DoubleArray,
-    ): Map<PartId, Transform> {
-        val result = placements.toMutableMap()
-        free.forEachIndexed { index, part ->
-            val at = index * VARIABLES_PER_PART
-            val spin = Vec3(step[at], step[at + 1], step[at + 2])
-            val shift = Vec3(step[at + 3], step[at + 4], step[at + 5])
+    private fun moved(placements: Map<PartId, Transform>, free: List<PartId>, step: DoubleArray): Map<PartId, Transform> =
+        placements + free.mapIndexed { index, part ->
+            val (spin, shift) = step.partMotion(index)
             val transform = placements.getValue(part)
-            val rotated = if (spin ==
-                Vec3.ZERO
-            ) {
-                transform
-            } else {
-                Transform.rotation(spin, spin.length, transform.translation).after(transform)
-            }
-            result[part] = Transform.translation(shift).after(rotated)
+            val rotated = if (spin == Vec3.ZERO) transform else Transform.rotation(spin, spin.length, transform.translation) after transform
+            part to (Transform.translation(shift) after rotated)
         }
-        return result
+
+    /** The rotation vector and the translation these variables give the free part at [index]. */
+    private fun DoubleArray.partMotion(index: Int): Pair<Vec3, Vec3> {
+        val at = index * VARIABLES_PER_PART
+        return vectorAt(at) to vectorAt(at + AXES)
     }
+
+    private fun DoubleArray.vectorAt(at: Int) = Vec3(this[at], this[at + 1], this[at + 2])
 
     private fun residualsOf(relation: Relation, placements: Map<PartId, Transform>): List<Double> {
         fun at(reference: Reference) = placements.getValue(reference.part)
@@ -241,30 +212,19 @@ class AssemblySolver(private val tolerance: Double = 1e-9) {
         val jacobian = jacobian(assembly, placements, free, emptyList(), 1.0)
         val independent = independentRows(jacobian).toSet()
         val freedom = jacobian.columns - independent.size
-        var row = 0
-        val redundant = assembly.relations.filter { relation ->
-            val rows = residualsOf(relation, placements).size
-            val adds = (row until row + rows).any { it in independent }
-            row += rows
-            !adds
+        val firstRows = assembly.relations.runningFold(0) { row, relation -> row + residualsOf(relation, placements).size }
+        val redundant = assembly.relations.filterIndexed { index, _ ->
+            (firstRows[index] until firstRows[index + 1]).none { it in independent }
         }
-        val motions = nullSpace(jacobian).groupBy { vector ->
-            free[
-                vector.indices.maxBy { abs(vector[it]) } /
-                    VARIABLES_PER_PART,
-            ]
-        }
-            .mapValues { (part, vectors) ->
-                vectors.map { motionOf(it, free.indexOf(part), placements.getValue(part)) }
-            }
+        val motions = nullSpace(jacobian)
+            .groupBy { vector -> free[vector.indices.maxBy { abs(vector[it]) } / VARIABLES_PER_PART] }
+            .mapValues { (part, vectors) -> vectors.map { motionOf(it, free.indexOf(part), placements.getValue(part)) } }
         return Placement.Solved(placements, freedom, motions, redundant)
     }
 
     /** The motion a null-space direction gives one part: a translation, or a rotation about a line. */
     private fun motionOf(vector: DoubleArray, index: Int, placement: Transform): Motion {
-        val at = index * VARIABLES_PER_PART
-        val spin = Vec3(vector[at], vector[at + 1], vector[at + 2])
-        val shift = Vec3(vector[at + 3], vector[at + 4], vector[at + 5])
+        val (spin, shift) = vector.partMotion(index)
         if (spin.length < MOTION_TOLERANCE) return Motion.Translation(shift.normalized())
         val axis = spin.normalized()
         val point = placement.translation + (spin cross shift) / (spin dot spin)
@@ -272,21 +232,14 @@ class AssemblySolver(private val tolerance: Double = 1e-9) {
     }
 
     /** A smallest set of relations that cannot all hold: remove each one in turn and keep it only if dropping it resolves the conflict. */
-    private fun conflictingSet(assembly: Assembly): List<Relation> {
-        var kept = assembly.relations
-        for (relation in assembly.relations) {
-            val without = kept - relation
-            if (relax(assembly.copy(relations = without), assembly.placements, emptyList()).residual >
-                tolerance
-            ) {
-                kept = without
-            }
-        }
-        return kept
+    private fun conflictingSet(assembly: Assembly): List<Relation> = assembly.relations.fold(assembly.relations) { kept, relation ->
+        val without = kept - relation
+        if (relax(assembly.copy(relations = without), assembly.placements, emptyList()).residual > tolerance) without else kept
     }
 
     private companion object {
-        const val VARIABLES_PER_PART = 6
+        const val AXES = 3
+        const val VARIABLES_PER_PART = 2 * AXES
         const val MAX_ITERATIONS = 200
         const val INITIAL_DAMPING = 1e-3
         const val MIN_DAMPING = 1e-12

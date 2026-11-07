@@ -1,5 +1,8 @@
 import io.gitlab.arturbosch.detekt.Detekt
 import io.gitlab.arturbosch.detekt.extensions.DetektExtension
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+import org.jetbrains.kotlin.gradle.targets.wasm.d8.D8EnvSpec
+import org.jetbrains.kotlin.gradle.targets.wasm.d8.D8Plugin
 import org.jlleitschuh.gradle.ktlint.KtlintExtension
 
 plugins {
@@ -11,11 +14,20 @@ plugins {
     alias(libs.plugins.detekt) apply false
 }
 
-/** Every module's headless tests: no graphics card, no window, fast enough to run on each change. */
+/** Every module's headless tests on the JVM: no graphics card, no window, fast enough to run on each change. */
 val unitTests by tasks.registering {
     group = "verification"
-    description = "Runs every module's unit tests."
+    description = "Runs every module's unit tests on the JVM."
 }
+
+/** The common tests again, compiled to Wasm and run in V8, Chrome's JavaScript engine, on its own: no Node, npm or Yarn. */
+val wasmTests by tasks.registering {
+    group = "verification"
+    description = "Runs the common modules' tests in Wasm on V8."
+}
+
+/** Tools Kotlin downloads for the build, kept in its own folder rather than the machine's Gradle home, as cardSTUDIO does. */
+val tools = layout.buildDirectory.dir("tools")
 
 /** ktlint and detekt across the build. */
 val lint by tasks.registering {
@@ -59,7 +71,11 @@ subprojects {
         }
     }
 
+    @OptIn(ExperimentalWasmDsl::class)
+    plugins.withType<D8Plugin> { the<D8EnvSpec>().installationDirectory.set(tools.map { it.dir("d8") }) }
+
     unitTests { dependsOn(tasks.withType<Test>().matching { it.name == "test" || it.name == "jvmTest" }) }
+    wasmTests { dependsOn(tasks.matching { it.name == "wasmJsD8Test" }) }
     lint {
         dependsOn(tasks.matching { it.name == "ktlintCheck" })
         dependsOn(tasks.matching { it.name == "detekt" })

@@ -20,8 +20,7 @@ enum class BooleanKind { UNION, SUBTRACTION, INTERSECTION }
 
 /** Booleans of two solids. The target keeps its face names; faces the tool adds keep the tool's. */
 object Booleans {
-    fun union(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT) =
-        apply(BooleanKind.UNION, target, tool, tolerance)
+    fun union(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT) = apply(BooleanKind.UNION, target, tool, tolerance)
 
     fun subtract(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT) =
         apply(BooleanKind.SUBTRACTION, target, tool, tolerance)
@@ -39,7 +38,7 @@ private enum class Side { INSIDE, OUTSIDE, SHARED_SAME, SHARED_OPPOSITE }
 private class BooleanOperation(val kind: BooleanKind, val target: Body, val tool: Body, val tolerance: Tolerance) {
     fun run(): Body {
         if (target.isEmpty || tool.isEmpty || !target.bounds.overlaps(tool.bounds, tolerance.linear)) return disjoint()
-        val arrangement = Arrangement(target, tool, tolerance).build()
+        val arrangement = Arrangement(target, tool, tolerance)
         val fromTarget = target.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }
             .filter { (piece, _) -> keepsTargetFace(side(piece, tool)) }
         val fromTool = tool.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }
@@ -65,9 +64,7 @@ private class BooleanOperation(val kind: BooleanKind, val target: Body, val tool
     private fun withParentNames(pieces: List<Pair<Face, FaceName>>): List<Face> {
         val survivors = pieces.groupingBy { it.second }.eachCount()
         return pieces.map { (piece, parent) ->
-            if (survivors.getValue(parent) == 1 &&
-                piece.name != parent
-            ) {
+            if (survivors.getValue(parent) == 1 && piece.name != parent) {
                 Face(piece.surface, piece.forward, piece.loops, parent, piece.origins)
             } else {
                 piece
@@ -98,13 +95,11 @@ private class BooleanOperation(val kind: BooleanKind, val target: Body, val tool
 
     /** Classifies a split face by a point of its interior, against the other operand. */
     private fun side(face: Face, other: Body): Side {
-        for (point in face.interiorPoints().take(SAMPLE_LIMIT)) {
-            sideAt(face, point, other)?.let { return it }
-        }
-        fail(
+        val samples = face.interiorPoints().take(SAMPLE_LIMIT)
+        return samples.firstNotNullOfOrNull { sideAt(face, it, other) } ?: fail(
             FailureKind.UNCLASSIFIABLE_REGION,
             "no interior point of ${face.name} could be classified without touching the other solid's boundary",
-            at = face.interiorPoints().take(1),
+            at = samples.take(1),
             faces = listOf(face.name),
         )
     }

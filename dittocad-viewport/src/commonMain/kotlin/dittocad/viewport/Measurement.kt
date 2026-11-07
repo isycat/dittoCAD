@@ -1,10 +1,13 @@
 package dittocad.viewport
 
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
@@ -15,6 +18,8 @@ import dittocad.kernel.topology.locate
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
+import kotlin.math.atan
+import kotlin.math.round
 
 /** A fact about the selection, drawn next to [anchor] in the viewport rather than in a status bar. */
 data class Measurement(val label: String, val value: String, val anchor: Vec3)
@@ -63,6 +68,26 @@ fun inspect(key: FaceKey): List<Measurement> {
             common,
         ) +
             axisAngles("axis", surface.frame.z, anchor)
+        is Sphere -> listOf(
+            Measurement("sphere", key.face.name.value, anchor),
+            Measurement("radius", "${round3(surface.radius)} mm", anchor),
+            Measurement("diameter", "${round3(2 * surface.radius)} mm", anchor),
+            Measurement("centre", text(surface.frame.origin), anchor),
+            common,
+        )
+        is Torus -> listOf(
+            Measurement("torus", key.face.name.value, anchor),
+            Measurement("radius", "${round3(surface.minor)} mm", anchor),
+            Measurement("radius to the axis", "${round3(surface.major)} mm", anchor),
+            Measurement("axis", text(surface.frame.z), anchor),
+            common,
+        )
+        is Cone -> listOf(
+            Measurement("cone", key.face.name.value, anchor),
+            Measurement("half angle", "${round3(atan(abs(surface.slope)) * DEGREES)}°", anchor),
+            Measurement("axis", text(surface.frame.z), anchor),
+            common,
+        )
     }
 }
 
@@ -109,18 +134,10 @@ private fun closestOnTriangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3): Vec3 {
     val area = normal dot normal
     if (area > 0.0) {
         val projected = p - normal * (((p - a) dot normal) / area)
-        val inside = listOf(a to b, b to c, c to a).all { (from, to) ->
-            (
-                ((to - from) cross (projected - from)) dot
-                    normal
-                ) >=
-                0.0
-        }
+        val inside = listOf(a to b, b to c, c to a).all { (from, to) -> ((to - from) cross (projected - from)) dot normal >= 0.0 }
         if (inside) return projected
     }
-    return listOf(closestOnSegment(p, a, b), closestOnSegment(p, b, c), closestOnSegment(p, c, a)).minBy {
-        it.distanceTo(p)
-    }
+    return listOf(closestOnSegment(p, a, b), closestOnSegment(p, b, c), closestOnSegment(p, c, a)).minBy { it.distanceTo(p) }
 }
 
 private fun closestOnSegment(p: Vec3, a: Vec3, b: Vec3): Vec3 {
@@ -131,7 +148,7 @@ private fun closestOnSegment(p: Vec3, a: Vec3, b: Vec3): Vec3 {
 }
 
 private fun round3(value: Double): String {
-    val rounded = kotlin.math.round(value * THOUSAND) / THOUSAND
+    val rounded = round(value * THOUSAND) / THOUSAND
     val text = rounded.toString()
     return if (text.endsWith(".0")) text.dropLast(2) else text
 }

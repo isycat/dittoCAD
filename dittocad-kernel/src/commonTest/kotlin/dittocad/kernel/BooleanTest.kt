@@ -60,10 +60,7 @@ class BooleanTest {
         ).orThrow()
         assertTrue(
             listOf("box.top", "box.bottom", "drill.side0").all { name ->
-                drilled.faces.any {
-                    it.name.value ==
-                        name
-                }
+                drilled.faces.any { it.name.value == name }
             },
         )
         val slotted = Booleans.subtract(

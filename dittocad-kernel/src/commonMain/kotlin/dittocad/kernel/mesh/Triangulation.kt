@@ -35,9 +35,7 @@ internal class Triangulation(initial: List<Vec2>) {
     fun insert(p: Vec2): Int {
         val existing = points.indexOfFirst { it == p }
         if (existing >= 0) return existing
-        val container = triangles.indices.firstOrNull { index ->
-            triangles[index]?.let { contains(it, p) } == true
-        } ?: return -1
+        val container = triangles.indices.firstOrNull { index -> triangles[index]?.let { contains(it, p) } == true } ?: return -1
         val index = points.size
         points += p
         val cavity = cavity(container, p)
@@ -111,8 +109,7 @@ internal class Triangulation(initial: List<Vec2>) {
         .flatMap { byEdge[it].orEmpty() }
         .filter { it != index && triangles[it] != null }
 
-    private fun inCircumcircle(t: IntArray, p: Vec2) =
-        Predicates.inCircle(points[t[0]], points[t[1]], points[t[2]], p) > 0
+    private fun inCircumcircle(t: IntArray, p: Vec2) = Predicates.inCircle(points[t[0]], points[t[1]], points[t[2]], p) > 0
 
     private fun liesWithin(p: Vec2, a: Int, b: Int): Boolean {
         val pa = points[a]
@@ -156,9 +153,7 @@ internal class Triangulation(initial: List<Vec2>) {
     }
 
     private fun addTriangle(a: Int, b: Int, c: Int) {
-        val triangle = if (Predicates.orient2d(points[a], points[b], points[c]) >=
-            0
-        ) {
+        val triangle = if (Predicates.orient2d(points[a], points[b], points[c]) >= 0) {
             intArrayOf(a, b, c)
         } else {
             intArrayOf(a, c, b)

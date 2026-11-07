@@ -7,13 +7,7 @@ import dittocad.model.units.format
  * A number written in a program that a visual control can show and change. Editing it rewrites only those digits,
  * so the program keeps its structure, names, comments and formatting.
  */
-data class Control(
-    val id: String,
-    val label: String,
-    val value: Quantity,
-    val numberSpan: Span,
-    val literal: NumberLiteral,
-)
+data class Control(val id: String, val label: String, val value: Quantity, val numberSpan: Span, val literal: NumberLiteral)
 
 /** Every literal number of [program], in source order: a parameter declared as a plain literal is named after itself. */
 fun controlsOf(program: Program): List<Control> = program.statements.flatMap { statement ->

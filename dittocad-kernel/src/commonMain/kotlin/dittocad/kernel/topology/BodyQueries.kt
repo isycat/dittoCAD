@@ -29,24 +29,16 @@ fun Body.locate(p: Vec3, tolerance: Tolerance): Containment {
             face.locate(p, tolerance) != Containment.OUTSIDE
     }
     if (onBoundary) return Containment.BOUNDARY
-    for (direction in RAY_DIRECTIONS) {
-        val crossings = rayCrossings(p, direction, tolerance) ?: continue
-        return if (crossings % 2 == 1) Containment.INSIDE else Containment.OUTSIDE
-    }
-    fail(
-        FailureKind.UNCLASSIFIABLE_REGION,
-        "every test ray from the point touches an edge or a surface tangentially",
-        at = listOf(p),
-    )
+    val crossings = RAY_DIRECTIONS.firstNotNullOfOrNull { rayCrossings(p, it, tolerance) }
+        ?: fail(FailureKind.UNCLASSIFIABLE_REGION, "every test ray from the point grazes an edge or a surface", at = listOf(p))
+    return if (crossings % 2 == 1) Containment.INSIDE else Containment.OUTSIDE
 }
 
 /** How many faces the ray from [p] passes through, or null when it grazes an edge or a surface and proves nothing. */
 private fun Body.rayCrossings(p: Vec3, direction: Vec3, tolerance: Tolerance): Int? {
     val reach = bounds.size.length + p.distanceTo(bounds.center) + 1.0
     val ray = Line(p, direction)
-    var count = 0
-    for (face in faces) count += face.rayHits(ray, reach, tolerance) ?: return null
-    return count
+    return faces.sumOf { face -> face.rayHits(ray, reach, tolerance) ?: return null }
 }
 
 /** How many times [ray] passes through this face's interior, or null when it touches the boundary or grazes. */

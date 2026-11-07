@@ -23,23 +23,24 @@ import kotlin.math.round
  * along an edge counts exactly as one moved infinitesimally to its positive side.
  */
 internal fun Edge.crossings(scan: Scan): List<Double> {
-    val breaks = withinSpan(curve.extremes(scan.normal))
-    val parameters = listOf(start) + breaks + end
-    val heights = ArrayList<Double>()
-    for (index in 0 until parameters.size - 1) {
-        val from = parameters[index]
-        val to = parameters[index + 1]
-        val fromOffset = scan.offset(if (index == 0) startVertex.position else curve.point(from))
-        val toOffset = scan.offset(if (index == parameters.size - 2) endVertex.position else curve.point(to))
-        if ((fromOffset <= 0.0) == (toOffset <= 0.0)) continue
-        val hit = curve.point(rootOn(scan, from, to))
-        if (scan.accepts(hit)) heights += scan.height(hit)
+    val parameters = listOf(start) + withinSpan(curve.extremes(scan.normal)) + end
+    val offsets = parameters.mapIndexed { index, t ->
+        scan.offset(
+            when (index) {
+                0 -> startVertex.position
+                parameters.lastIndex -> endVertex.position
+                else -> curve.point(t)
+            },
+        )
     }
-    return heights
+    return (0 until parameters.lastIndex)
+        .filter { (offsets[it] <= 0.0) != (offsets[it + 1] <= 0.0) }
+        .map { curve.point(rootOn(scan, parameters[it], parameters[it + 1])) }
+        .filter(scan::accepts)
+        .map(scan::height)
 }
 
-private fun Edge.rootOn(scan: Scan, from: Double, to: Double): Double =
-    monotoneRoot({ t -> scan.offset(curve.point(t)) }, from, to)
+private fun Edge.rootOn(scan: Scan, from: Double, to: Double): Double = monotoneRoot({ t -> scan.offset(curve.point(t)) }, from, to)
 
 /** Whether [p], near this face's surface, lies inside the face, on its boundary or outside it. */
 fun Face.locate(p: Vec3, tolerance: Tolerance): Containment {
@@ -53,18 +54,15 @@ fun Face.locate(p: Vec3, tolerance: Tolerance): Containment {
 
 /** Points of the face's interior, the best separated from its boundary first. */
 internal fun Face.interiorPoints(): List<Vec3> {
-    val range = scanRange()
-    val levels = List(SCAN_LEVELS) { index -> range.first + (range.second - range.first) * LEVEL_ORDER[index] }
-    val candidates = ArrayList<Pair<Double, Vec3>>()
-    for (level in levels) {
-        val scan = surface.scan(level)
-        val heights = edges.flatMap { it.crossings(scan) }.sorted()
-        for (index in 0 until heights.size - 1 step 2) {
-            val width = heights[index + 1] - heights[index]
-            if (width > 0.0) candidates += width to scan.pointAt((heights[index] + heights[index + 1]) / 2)
-        }
-    }
-    return candidates.sortedByDescending { it.first }.map { it.second }
+    val (low, high) = scanRange()
+    return LEVEL_ORDER.flatMap { fraction ->
+        val scan = surface.scan(low + (high - low) * fraction)
+        edges.flatMap { it.crossings(scan) }
+            .sorted()
+            .chunked(2)
+            .filter { it.size == 2 && it[1] > it[0] }
+            .map { (from, to) -> (to - from) to scan.pointAt((from + to) / 2) }
+    }.sortedByDescending { it.first }.map { it.second }
 }
 
 private fun Face.scanRange(): Pair<Double, Double> {
@@ -78,30 +76,19 @@ private fun Face.scanRange(): Pair<Double, Double> {
 
 /** Scan levels as fractions of the face's extent, spread so that the first few already sample the whole range. */
 private val LEVEL_ORDER = listOf(0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875, 0.0625, 0.3125, 0.6875, 0.9375)
-private val SCAN_LEVELS = LEVEL_ORDER.size
 
 /** The loop as points in surface parameters, with u running continuously where it is periodic. */
 internal fun Loop.parameterPolyline(surface: Surface): List<Vec2> {
-    val period = surface.periodU
-    val points = ArrayList<Vec2>()
-    for (coedge in coedges) {
-        val steps = coedge.edge.curve.polylineSteps(coedge.endParameter - coedge.startParameter)
-        for (index in 0 until steps) {
-            val t = coedge.startParameter + (coedge.endParameter - coedge.startParameter) * index / steps
-            val uv = surface.parameters(coedge.edge.curve.point(t))
-            val previous = points.lastOrNull()
-            points += if (period != null && previous != null) {
-                Vec2(wrapped(uv.x, previous.x - period / 2.0, period), uv.y)
-            } else {
-                uv
-            }
-        }
+    val samples = coedges.flatMap { coedge ->
+        val span = coedge.endParameter - coedge.startParameter
+        val steps = coedge.edge.curve.polylineSteps(span)
+        (0 until steps).map { surface.parameters(coedge.edge.curve.point(coedge.startParameter + span * it / steps)) }
     }
-    val first = points.first()
+    val period = surface.periodU ?: return samples + samples.first()
     val closing = surface.parameters(coedges.first().startVertex.position)
-    val last = points.last()
-    points += if (period != null) Vec2(wrapped(closing.x, last.x - period / 2.0, period), closing.y) else first
-    return points
+    return (samples.drop(1) + closing).runningFold(samples.first()) { previous, uv ->
+        Vec2(wrapped(uv.x, previous.x - period / 2.0, period), uv.y)
+    }
 }
 
 private fun Curve.polylineSteps(span: Double): Int = when (this) {
@@ -113,12 +100,7 @@ private const val MIN_ARC_STEPS = 4
 private const val ARC_STEPS_PER_HALF_TURN = 16
 
 /** The number of turns this loop makes around a periodic surface: zero for a loop that can shrink to a point. */
-internal fun List<Vec2>.windings(period: Double?): Int =
-    if (period == null) 0 else round((last().x - first().x) / period).toInt()
+internal fun List<Vec2>.windings(period: Double?): Int = if (period == null) 0 else round((last().x - first().x) / period).toInt()
 
 /** The signed area enclosed in parameter space, positive counterclockwise. */
-internal fun List<Vec2>.signedArea(): Double {
-    var twice = 0.0
-    for (index in 0 until size - 1) twice += this[index] cross this[index + 1]
-    return twice / 2
-}
+internal fun List<Vec2>.signedArea(): Double = zipWithNext { a, b -> a cross b }.sum() / 2

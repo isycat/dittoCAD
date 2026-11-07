@@ -1,9 +1,10 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.math.Vec2
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.sin
 
 /** One piece of a profile loop, ending at [end]; it starts where the previous piece ended. */
 sealed interface Segment {
@@ -31,27 +32,22 @@ sealed interface ProfileLoop {
         override val isCounterclockwise: Boolean get() = signedArea() > 0.0
 
         /** The enclosed area, positive counterclockwise, arcs included exactly. */
-        fun signedArea(): Double {
-            var area = 0.0
-            var from = start
-            for (segment in segments) {
-                area += (from cross segment.end) / 2
-                if (segment is Segment.ArcTo) area += arcBulge(from, segment)
-                from = segment.end
-            }
-            return area
+        fun signedArea(): Double = pieces.sumOf { (from, segment) ->
+            (from cross segment.end) / 2 + if (segment is Segment.ArcTo) arcBulge(from, segment) else 0.0
         }
 
-        override fun reversed(): Path {
-            val points = listOf(start) + segments.map(Segment::end)
-            val pieces = segments.indices.reversed().map { index ->
-                when (val segment = segments[index]) {
-                    is Segment.LineTo -> Segment.LineTo(points[index])
-                    is Segment.ArcTo -> Segment.ArcTo(points[index], segment.centre, !segment.counterclockwise)
+        /** Each piece with the point it starts from. */
+        internal val pieces: List<Pair<Vec2, Segment>> get() = (listOf(start) + segments.map(Segment::end)).zip(segments)
+
+        override fun reversed(): Path = Path(
+            segments.last().end,
+            pieces.asReversed().map { (from, segment) ->
+                when (segment) {
+                    is Segment.LineTo -> Segment.LineTo(from)
+                    is Segment.ArcTo -> Segment.ArcTo(from, segment.centre, !segment.counterclockwise)
                 }
-            }
-            return Path(points.last(), pieces)
-        }
+            },
+        )
     }
 
     /** A full circle, counterclockwise when [counterclockwise]. */
@@ -64,22 +60,19 @@ sealed interface ProfileLoop {
 
 /** The angle an arc turns from [from], signed counterclockwise positive. */
 internal fun Segment.ArcTo.sweep(from: Vec2): Double {
-    val a0 = atan2(from.y - centre.y, from.x - centre.x)
-    val a1 = atan2(end.y - centre.y, end.x - centre.x)
-    var turn = a1 - a0
-    if (counterclockwise) {
-        while (turn <= 0.0) turn += 2.0 * PI
+    val turn = atan2(end.y - centre.y, end.x - centre.x) - atan2(from.y - centre.y, from.x - centre.x)
+    return if (counterclockwise) {
+        generateSequence(turn) { it + TWO_PI }.first { it > 0.0 }
     } else {
-        while (turn >= 0.0) turn -= 2.0 * PI
+        generateSequence(turn) { it - TWO_PI }.first { it < 0.0 }
     }
-    return turn
 }
 
 /** The area between an arc and its chord, signed as the arc turns. */
 private fun arcBulge(from: Vec2, arc: Segment.ArcTo): Double {
     val radius = from.distanceTo(arc.centre)
     val sweep = arc.sweep(from)
-    return radius * radius * (sweep - kotlin.math.sin(sweep)) / 2
+    return radius * radius * (sweep - sin(sweep)) / 2
 }
 
 /** A planar region: one outer loop and the holes in it. Orientation is normalised: outer counterclockwise, holes not. */
@@ -121,16 +114,9 @@ data class Profile(val outer: ProfileLoop, val holes: List<ProfileLoop> = emptyL
 }
 
 /** Whether every piece of the path has length, so it can bound a face. */
-internal fun ProfileLoop.Path.hasDegeneratePiece(resolution: Double): Boolean {
-    var from = start
-    for (segment in segments) {
-        val degenerate = when (segment) {
-            is Segment.LineTo -> from.distanceTo(segment.end) <= resolution
-            is Segment.ArcTo -> abs(from.distanceTo(segment.centre) - segment.end.distanceTo(segment.centre)) >
-                resolution
-        }
-        if (degenerate) return true
-        from = segment.end
+internal fun ProfileLoop.Path.hasDegeneratePiece(resolution: Double): Boolean = pieces.any { (from, segment) ->
+    when (segment) {
+        is Segment.LineTo -> from.distanceTo(segment.end) <= resolution
+        is Segment.ArcTo -> abs(from.distanceTo(segment.centre) - segment.end.distanceTo(segment.centre)) > resolution
     }
-    return false
 }

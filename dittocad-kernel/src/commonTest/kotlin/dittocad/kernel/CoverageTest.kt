@@ -66,9 +66,7 @@ class CoverageTest {
         val flipped = Face(first.surface, !first.forward, first.loops.map(Loop::reversed), first.name)
         val inverted = Body(listOf(flipped) + whole.faces.drop(1))
         assertTrue(
-            BodyCheck.findings(inverted).any {
-                "twice in one direction" in it.message
-            },
+            BodyCheck.findings(inverted).any { "twice in one direction" in it.message },
             "${BodyCheck.findings(inverted)}",
         )
     }

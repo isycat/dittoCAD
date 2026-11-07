@@ -19,81 +19,63 @@ data class MassProperties(val volume: Double, val area: Double, val centroid: Ve
          * and converges spectrally for the trigonometric ones of curved surfaces.
          */
         fun of(body: Body): MassProperties {
-            var volume = 0.0
-            var area = 0.0
-            var moment = Vec3.ZERO
-            for (face in body.faces) {
-                val sense = if (face.forward) 1.0 else -1.0
-                volume -= face.boundaryIntegral { uv -> face.volumeIntegrand(uv) }
-                area -= sense * face.boundaryIntegral { uv -> face.areaElement(uv) }
-                moment -= Vec3(
-                    face.boundaryIntegral { uv -> face.momentIntegrand(uv).x },
-                    face.boundaryIntegral { uv -> face.momentIntegrand(uv).y },
-                    face.boundaryIntegral { uv -> face.momentIntegrand(uv).z },
-                )
-            }
-            val centroid = if (volume == 0.0) Vec3.ZERO else moment / volume
-            return MassProperties(volume, area, centroid)
+            val total = body.faces.fold(Integrals.ZERO) { sum, face -> sum + face.boundaryIntegral() }
+            val centroid = if (total.volume == 0.0) Vec3.ZERO else total.moment / total.volume
+            return MassProperties(-total.volume, -total.area, centroid)
         }
     }
 }
 
-private fun Face.areaElement(uv: Vec2): Double {
-    val (du, dv) = surface.derivatives(uv)
-    return (du cross dv).length
+/** The integrals one point, piece or face contributes: volume, area and the first moment `∫ p dV`. */
+private data class Integrals(val volume: Double, val area: Double, val moment: Vec3) {
+    operator fun plus(other: Integrals) = Integrals(volume + other.volume, area + other.area, moment + other.moment)
+
+    operator fun times(factor: Double) = Integrals(volume * factor, area * factor, moment * factor)
+
+    companion object {
+        val ZERO = Integrals(0.0, 0.0, Vec3.ZERO)
+    }
 }
 
-/** The divergence theorem with the field `p / 3`, whose divergence is one. */
-private fun Face.volumeIntegrand(uv: Vec2): Double {
-    val (du, dv) = surface.derivatives(uv)
-    return (surface.point(uv) dot (du cross dv)) / SPACE_DIMENSIONS
-}
-
-private const val SPACE_DIMENSIONS = 3.0
-
-/** The divergence theorem with the fields `x² / 2`, `y² / 2` and `z² / 2`, one per component of `∫ p dV`. */
-private fun Face.momentIntegrand(uv: Vec2): Vec3 {
+/** The divergence theorem with the fields `p / 3` for volume and `x² / 2`, `y² / 2`, `z² / 2` for the moment. */
+private fun Face.integrands(uv: Vec2): Integrals {
     val (du, dv) = surface.derivatives(uv)
     val element = du cross dv
     val p = surface.point(uv)
-    return Vec3(p.x * p.x * element.x, p.y * p.y * element.y, p.z * p.z * element.z) / 2.0
+    return Integrals(
+        volume = (p dot element) / SPACE_DIMENSIONS,
+        area = if (forward) element.length else -element.length,
+        moment = Vec3(p.x * p.x * element.x, p.y * p.y * element.y, p.z * p.z * element.z) / 2.0,
+    )
 }
 
 /** `∮ H(u, v) du` around every loop, with `H(u, v) = ∫ g(u, s) ds` from `s = 0` to `v`, in the loops' stored direction. */
-private fun Face.boundaryIntegral(integrand: (Vec2) -> Double): Double = loops.sumOf { loop ->
-    loop.coedges.sumOf { coedge -> coedgeIntegral(coedge, integrand) }
-}
+private fun Face.boundaryIntegral(): Integrals = loops
+    .flatMap { it.coedges }
+    .fold(Integrals.ZERO) { sum, coedge -> sum + coedgeIntegral(coedge) }
 
-private fun Face.coedgeIntegral(coedge: Coedge, integrand: (Vec2) -> Double): Double {
+private fun Face.coedgeIntegral(coedge: Coedge): Integrals {
     val curve = coedge.edge.curve
     val from = coedge.startParameter
-    val to = coedge.endParameter
-    val pieces = max(1, ceil(abs(to - from) / (if (curve.period == null) Double.MAX_VALUE else PI / 4.0)).toInt())
-    var total = 0.0
-    for (piece in 0 until pieces) {
-        val a = from + (to - from) * piece / pieces
-        val b = from + (to - from) * (piece + 1) / pieces
-        total += gauss(a, b, OUTER_NODES) { t ->
-            val p = curve.point(t)
-            val uv = surface.parameters(p)
+    val span = coedge.endParameter - from
+    val pieces = curve.period?.let { max(1, ceil(abs(span) / MAX_PIECE_ANGLE).toInt()) } ?: 1
+    return (0 until pieces).fold(Integrals.ZERO) { sum, piece ->
+        sum + gauss(from + span * piece / pieces, from + span * (piece + 1) / pieces, SIXTEEN_POINT) { t ->
+            val uv = surface.parameters(curve.point(t))
             val du = surface.uRate(uv, curve.derivative(t))
-            if (du == 0.0) 0.0 else du * gauss(0.0, uv.y, INNER_NODES) { v -> integrand(Vec2(uv.x, v)) }
+            if (du == 0.0) Integrals.ZERO else gauss(0.0, uv.y, EIGHT_POINT) { v -> integrands(Vec2(uv.x, v)) } * du
         }
     }
-    return total
 }
 
-private const val OUTER_NODES = 16
-private const val INNER_NODES = 8
+private const val SPACE_DIMENSIONS = 3.0
+private const val MAX_PIECE_ANGLE = PI / 4.0
 
-/** The integral of [f] from [a] to [b] by Gauss–Legendre quadrature with [nodes] points. */
-private fun gauss(a: Double, b: Double, nodes: Int, f: (Double) -> Double): Double {
-    val rule = if (nodes == INNER_NODES) EIGHT_POINT else SIXTEEN_POINT
+/** The integral of [f] from [a] to [b] by the symmetric Gauss–Legendre [rule]. */
+private fun gauss(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: (Double) -> Integrals): Integrals {
     val half = (b - a) * 0.5
     val mid = (a + b) * 0.5
-    var sum = 0.0
-    for ((x, w) in rule) sum += w * (f(mid + half * x) + f(mid - half * x))
-    return sum * half
+    return rule.fold(Integrals.ZERO) { sum, (x, w) -> sum + (f(mid + half * x) + f(mid - half * x)) * w } * half
 }
 
 /** Nodes and weights of the 8-point rule, positive half. */

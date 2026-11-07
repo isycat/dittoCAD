@@ -14,6 +14,7 @@ import dittocad.model.units.Quantity
 import dittocad.model.units.format
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -97,21 +98,15 @@ class Interpreter(
         val parameters = LinkedHashMap<String, Quantity>()
         val bodies = LinkedHashMap<String, Body>()
         val failure = try {
-            for (statement in program.statements) {
-                if (statement.name in
-                    inputs
-                ) {
-                    codeError("'${statement.name}' is already a model parameter", statement.nameSpan)
-                }
+            program.statements.forEach { statement ->
+                if (statement.name in inputs) codeError("'${statement.name}' is already a model parameter", statement.nameSpan)
                 declaration = statement.name
                 primitives = 0
                 when (statement) {
                     is FunctionDeclaration -> functions[statement.name] = statement
-                    is ParamDeclaration -> parameters[statement.name] =
-                        quantity(define(statement, statement.value), statement.value)
+                    is ParamDeclaration -> parameters[statement.name] = quantity(define(statement, statement.value), statement.value)
                     is LetDeclaration -> define(statement, statement.value)
-                    is BodyDeclaration -> bodies[statement.name] =
-                        solid(define(statement, statement.value), statement.value)
+                    is BodyDeclaration -> bodies[statement.name] = solid(define(statement, statement.value), statement.value)
                 }
             }
             null
@@ -149,9 +144,7 @@ class Interpreter(
             ?: globals[expression.name]?.second?.let { "(${expression.name}:$it)" }
             ?: inputs[expression.name]?.let { "(${expression.name}=$it)" }
             ?: expression.name
-        is Call -> "${expression.callee}${functions[expression.callee]?.let {
-            "{${it.span}:${it.body.span}}"
-        }.orEmpty()}(" +
+        is Call -> "${expression.callee}${functions[expression.callee]?.let { "{${it.span}:${it.body.span}}" }.orEmpty()}(" +
             expression.arguments.joinToString(",") { "${it.name.orEmpty()}:${keyText(it.value, locals)}" } +
             ")"
         is Binary -> "(${keyText(expression.left, locals)}${expression.operator}${keyText(expression.right, locals)})"
@@ -208,9 +201,7 @@ class Interpreter(
     private fun repeat(expression: ForEach, locals: Map<String, Value>): Value {
         val from = wholeNumber(eval(expression.from, locals), expression.from)
         val until = wholeNumber(eval(expression.until, locals), expression.until)
-        if (until - from >
-            MAX_ITEMS
-        ) {
+        if (until - from > MAX_ITEMS) {
             codeError("a loop of ${until - from} steps is longer than $MAX_ITEMS", expression.span)
         }
         return Value.Items(
@@ -225,7 +216,7 @@ class Interpreter(
 
     private fun wholeNumber(value: Value, at: Expr): Int {
         val quantity = quantity(value, at)
-        if (quantity.dimension != Dimension.NONE || quantity.value != kotlin.math.floor(quantity.value)) {
+        if (quantity.dimension != Dimension.NONE || quantity.value != floor(quantity.value)) {
             codeError("expected a whole number but got $quantity", at.span)
         }
         return quantity.value.toInt()
@@ -307,11 +298,7 @@ class Interpreter(
     }
 
     /** A built-in call's argument values, found by parameter name whether passed by position or by name. */
-    private inner class Arguments(
-        val call: Call,
-        private val signature: List<String>,
-        private val values: List<Value>,
-    ) {
+    private inner class Arguments(val call: Call, private val signature: List<String>, private val values: List<Value>) {
         init {
             if (signature.lastOrNull() != VARIADIC && values.size != signature.size) {
                 codeError(

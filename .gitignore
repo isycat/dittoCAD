@@ -9,9 +9,6 @@ build/
 *.iml
 local.properties
 
-# Compose web / WebAssembly tooling.
-node_modules/
-
 # Rust components.
 target/
 

@@ -1,0 +1,265 @@
+package dittocad.kernel.blend
+
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.curveSurfaceContact
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Vertex
+import kotlin.math.abs
+
+/** A face's turn at a vertex: the use of an edge arriving there and the use leaving. */
+internal class Turn(val face: Face, val arriving: Coedge, val leaving: Coedge)
+
+/** What blending does at a vertex: new ends of edges, where contact lines end, what faces and blend faces follow, and corner faces. */
+internal class Joint(
+    val ends: Map<Edge, Vertex> = emptyMap(),
+    val contacts: Map<Pair<Edge, Face>, Vertex>,
+    val links: Map<Face, List<Edge>> = emptyMap(),
+    val blendEnds: Map<Edge, List<Edge>>,
+    val corners: List<Face> = emptyList(),
+)
+
+/** The corner of a blend at a vertex where three planar faces meet, built in closed form from the sweeps' contact lines and surfaces. */
+internal class Corners(private val sweeps: Map<Edge, Sweep>, private val name: String, private val tolerance: Tolerance) {
+    fun joint(vertex: Vertex, turns: List<Turn>): Joint {
+        val edges = turns.flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct()
+        val faces = turns.map(Turn::face)
+        requireBuildable(vertex, edges, faces)
+        val blended = edges.filter { it in sweeps }.map(sweeps::getValue)
+        val between = { a: Face, b: Face ->
+            edges.single { edge -> turns.count { it.touches(edge) && (it.face === a || it.face === b) } == 2 }
+        }
+        return when (blended.size) {
+            1 -> if (faces.size == CORNER_FACES) end(vertex, blended.single(), faces, between) else fan(vertex, blended.single(), turns)
+            2 -> mitre(vertex, blended[0], blended[1], between)
+            else -> corner(vertex, blended, faces)
+        }
+    }
+
+    private fun Turn.touches(edge: Edge) = arriving.edge === edge || leaving.edge === edge
+
+    private fun requireBuildable(vertex: Vertex, edges: List<Edge>, faces: List<Face>) {
+        val names = faces.map(Face::name)
+        if (faces.size != edges.size || faces.size < CORNER_FACES) {
+            notBuilt("a blend reaching a vertex whose faces do not fan round it once", vertex, names)
+        }
+        if (faces.size > CORNER_FACES && edges.count { it in sweeps } > 1) {
+            notBuilt("two or more blends meeting at a vertex where ${faces.size} faces meet", vertex, names)
+        }
+        if (faces.any { it.surface !is Plane } || edges.any { it.curve !is Line }) {
+            notBuilt("a blend reaching a vertex with curved faces or edges", vertex, names)
+        }
+        if (edges.mapNotNull(sweeps::get).map(Sweep::convex).distinct().size > 1) {
+            notBuilt("convex and concave blends meeting at a vertex", vertex, names)
+        }
+    }
+
+    private fun notBuilt(what: String, vertex: Vertex, faces: List<FaceName>): Nothing =
+        fail(FailureKind.UNSUPPORTED_GEOMETRY, "$what is not built yet", listOf(vertex.position), faces)
+
+    /** One blended edge: its blend runs on to the third face and ends where that face's plane cuts it. */
+    private fun end(vertex: Vertex, sweep: Sweep, faces: List<Face>, between: (Face, Face) -> Edge): Joint {
+        val (x, y) = sweep.forward to sweep.backward
+        val z = faces.single { it !== x && it !== y }
+        val (onX, onY) = between(x, z) to between(y, z)
+        val endX = Vertex(meet(sweep.contact(x), lineOf(onX), tolerance))
+        val endY = Vertex(meet(sweep.contact(y), lineOf(onY), tolerance))
+        val cap = along(section(sweep.surface, planeOf(z), tolerance), endX, endY, vertex.position)
+        return Joint(
+            ends = mapOf(onX to endX, onY to endY),
+            contacts = mapOf((sweep.edge to x) to endX, (sweep.edge to y) to endY),
+            links = mapOf(z to listOf(cap)),
+            blendEnds = mapOf(sweep.edge to listOf(cap)),
+        )
+    }
+
+    /** Two blends sharing face `s` meet in a seam down to edge `g`; where they reach `g` unevenly, the farther one cuts face `x`. */
+    private fun mitre(vertex: Vertex, a: Sweep, b: Sweep, between: (Face, Face) -> Edge): Joint {
+        val s = if (a.forward === b.forward || a.forward === b.backward) a.forward else a.backward
+        val (x, y) = a.other(s) to b.other(s)
+        val g = between(x, y)
+        val start = Vertex(meet(a.contact(s), b.contact(s), tolerance))
+        val away = if (g.startVertex === vertex) lineOf(g).direction else -lineOf(g).direction
+        val onX = meet(a.contact(x), lineOf(g), tolerance)
+        val onY = meet(b.contact(y), lineOf(g), tolerance)
+        val reachX = (onX - vertex.position) dot away
+        val reachY = (onY - vertex.position) dot away
+        val seam = seam(a, b, vertex)
+        return when {
+            abs(reachX - reachY) <= tolerance.linear -> {
+                val foot = Vertex(onX)
+                val edge = along(seam, start, foot, vertex.position)
+                Joint(
+                    ends = mapOf(g to foot),
+                    contacts = mapOf((a.edge to s) to start, (b.edge to s) to start, (a.edge to x) to foot, (b.edge to y) to foot),
+                    blendEnds = mapOf(a.edge to listOf(edge), b.edge to listOf(edge)),
+                )
+            }
+            reachX < reachY -> overrun(vertex, Mitre(a, b, s, g, start, seam), onY)
+            else -> overrun(vertex, Mitre(b, a, s, g, start, seam), onX)
+        }
+    }
+
+    /** A mitre seen from the blend whose contact line on its other face `x` reaches the third edge `g` first. */
+    private class Mitre(val near: Sweep, val far: Sweep, val s: Face, val g: Edge, val start: Vertex, val seam: Curve) {
+        val x: Face get() = near.other(s)
+        val y: Face get() = far.other(s)
+    }
+
+    private fun overrun(vertex: Vertex, mitre: Mitre, farFoot: Vec3): Joint = with(mitre) {
+        val meeting = Vertex(crossing(near.contact(x), dividing(near, far, vertex), tolerance))
+        val foot = Vertex(farFoot)
+        val seamEdge = along(seam, start, meeting, vertex.position)
+        val cut = along(section(far.surface, planeOf(x), tolerance), meeting, foot, vertex.position)
+        Joint(
+            ends = mapOf(g to foot),
+            contacts = mapOf((near.edge to s) to start, (far.edge to s) to start, (near.edge to x) to meeting, (far.edge to y) to foot),
+            links = mapOf(x to listOf(cut)),
+            blendEnds = mapOf(near.edge to listOf(seamEdge), far.edge to listOf(seamEdge, cut)),
+        )
+    }
+
+    /** The curve two meeting blends share: for fillets the ellipse in the plane dividing them, for chamfers their planes' line. */
+    private fun seam(a: Sweep, b: Sweep, vertex: Vertex): Curve = when (a.section) {
+        is Section.Round -> section(a.surface, mitrePlane(a, b, vertex), tolerance)
+        is Section.Flat -> section(a.surface, b.surface as Plane, tolerance)
+    }
+
+    /** The plane in which [near]'s contact lines meet the seam. */
+    private fun dividing(near: Sweep, far: Sweep, vertex: Vertex): Plane = when (near.section) {
+        is Section.Round -> mitrePlane(near, far, vertex)
+        is Section.Flat -> far.surface as Plane
+    }
+
+    /** The plane through the meeting of two fillets' axes in which they mirror each other: one radius, one side of a shared face. */
+    private fun mitrePlane(a: Sweep, b: Sweep, vertex: Vertex): Plane {
+        val meeting = meet(checkNotNull(a.axis), checkNotNull(b.axis), tolerance)
+        return Plane(Frame.fromZ(meeting, a.towards(vertex) - b.towards(vertex)))
+    }
+
+    private fun corner(vertex: Vertex, blended: List<Sweep>, faces: List<Face>): Joint = when (val section = blended.first().section) {
+        is Section.Round -> ball(vertex, blended, faces, section.radius)
+        is Section.Flat -> apex(vertex, blended, faces)
+    }
+
+    /** Three fillets end on great circles of the ball touching all three faces, whose patch between them fills the corner. */
+    private fun ball(vertex: Vertex, blended: List<Sweep>, faces: List<Face>, radius: Double): Joint {
+        val centre = meet(checkNotNull(blended[0].axis), checkNotNull(blended[1].axis), tolerance)
+        val side = if (blended.first().convex) 1.0 else -1.0
+        val touch = faces.associateWith { Vertex(centre + outwardNormal(it) * (side * radius)) }
+        val arcs = blended.associate { sweep ->
+            val greatCircle = Circle(Frame.fromZ(centre, sweep.direction), radius)
+            sweep.edge to along(greatCircle, touch.getValue(sweep.forward), touch.getValue(sweep.backward), vertex.position)
+        }
+        val middle = (touch.values.map(Vertex::position).reduce(Vec3::plus) / touch.size.toDouble() - centre).normalized()
+        val sphere = Sphere(Frame.fromZ(centre, middle.anyPerpendicular(), -middle), radius)
+        val forward = blended.first().convex
+        val patch = Face(sphere, forward, listOf(closedLoop(arcs.values.toList(), sphere, forward)), cornerName(faces))
+        return Joint(contacts = contactsAt(blended, touch), blendEnds = arcs.mapValues { listOf(it.value) }, corners = listOf(patch))
+    }
+
+    /** Both contact lines of each blended edge end at the point given for their face. */
+    private fun contactsAt(blended: List<Sweep>, points: Map<Face, Vertex>): Map<Pair<Edge, Face>, Vertex> =
+        blended.flatMap { sweep -> listOf(sweep.forward, sweep.backward).map { (sweep.edge to it) to points.getValue(it) } }.toMap()
+
+    /** Three chamfers: each face's two contact lines cross, and the chamfers' planes meet at one point above the corner. */
+    private fun apex(vertex: Vertex, blended: List<Sweep>, faces: List<Face>): Joint {
+        val top = Vertex(meet(blended[0].surface as Plane, blended[1].surface as Plane, blended[2].surface as Plane))
+        val crossings = faces.associateWith { face ->
+            val (first, second) = blended.filter { it.forward === face || it.backward === face }
+            Vertex(meet(first.contact(face), second.contact(face), tolerance))
+        }
+        val ridges = crossings.mapValues { (_, crossing) -> segment(crossing, top) }
+        if (vertex.position.distanceTo(top.position) <= tolerance.linear) {
+            fail(FailureKind.INVALID_RESULT, "three chamfers meet at their corner's own vertex", listOf(vertex.position))
+        }
+        return Joint(
+            contacts = contactsAt(blended, crossings),
+            blendEnds = blended.associate { it.edge to listOf(ridges.getValue(it.forward), ridges.getValue(it.backward)) },
+        )
+    }
+
+    private fun fan(vertex: Vertex, sweep: Sweep, turns: List<Turn>): Joint = fanEnd(vertex, sweep, turns, tolerance)
+
+    private fun cornerName(faces: List<Face>) = FaceName(faces.map { it.name.value }.sorted().joinToString("|", "$name[", "]"))
+
+    private companion object {
+        const val CORNER_FACES = 3
+    }
+}
+
+/**
+ * One blend reaching a vertex where more faces meet than its own two: past the vertex its surface is cut by each further
+ * face in turn round the vertex, from the face beside one of its own to the face beside the other, each cut ending where
+ * the surface crosses the edge to the next face.
+ */
+private fun fanEnd(vertex: Vertex, sweep: Sweep, turns: List<Turn>, tolerance: Tolerance): Joint {
+    val beyond = { face: Face, edge: Edge ->
+        turns.single { it.face !== face && (it.arriving.edge === edge || it.leaving.edge === edge) }.face
+    }
+    val leaving = { face: Face, from: Edge ->
+        turns.single { it.face === face }.let { if (it.arriving.edge === from) it.leaving.edge else it.arriving.edge }
+    }
+    val start = leaving(sweep.forward, sweep.edge)
+    val fan = generateSequence(beyond(sweep.forward, start) to start) { (face, entered) ->
+        val next = leaving(face, entered)
+        beyond(face, next).takeIf { it !== sweep.backward }?.let { it to next }
+    }.toList()
+    val crossings = fan.zipWithNext { (_, _), (_, between) -> between }
+    val ends = listOf(start) + crossings + leaving(fan.last().first, fan.last().second)
+    val points = ends.mapIndexed { index, edge ->
+        when (index) {
+            0 -> Vertex(meet(sweep.contact(sweep.forward), lineOf(edge), tolerance))
+            ends.lastIndex -> Vertex(meet(sweep.contact(sweep.backward), lineOf(edge), tolerance))
+            else -> Vertex(surfaceCrossing(sweep, lineOf(edge), vertex, tolerance))
+        }
+    }
+    val positions = points.map { sweep.across(it.position) }
+    if (positions.zipWithNext().any { (a, b) -> b <= a }) {
+        fail(
+            FailureKind.UNSUPPORTED_GEOMETRY,
+            "a blend end that passes a face where ${fan.size + 2} faces meet is not built yet",
+            listOf(vertex.position),
+            fan.map { it.first.name },
+        )
+    }
+    val cuts = fan.mapIndexed { index, (face, _) ->
+        face to along(section(sweep.surface, planeOf(face), tolerance), points[index], points[index + 1], vertex.position)
+    }
+    return Joint(
+        ends = ends.zip(points).toMap(),
+        contacts = mapOf((sweep.edge to sweep.forward) to points.first(), (sweep.edge to sweep.backward) to points.last()),
+        links = cuts.associate { (face, cut) -> face to listOf(cut) },
+        blendEnds = mapOf(sweep.edge to cuts.map { it.second }),
+    )
+}
+
+/** Where [line], an edge through [vertex], crosses the blend's swept face: for a fillet the cylinder's crossing on the blend's side. */
+private fun surfaceCrossing(sweep: Sweep, line: Line, vertex: Vertex, tolerance: Tolerance): Vec3 = when (val surface = sweep.surface) {
+    is Plane -> crossing(line, surface, tolerance)
+    else -> {
+        val near = line.parameter(vertex.position)
+        val reach = sweep.setback * REACH_IN_SETBACKS
+        curveSurfaceContact(line, near - reach, near + reach, surface, tolerance).parameters.map(line::point)
+            .filter { sweep.across(it) in 0.0..1.0 }
+            .minByOrNull { it.distanceTo(vertex.position) }
+            ?: fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "a blend end that misses an edge at its corner is not built yet",
+                listOf(vertex.position),
+            )
+    }
+}
+
+private const val REACH_IN_SETBACKS = 1000.0

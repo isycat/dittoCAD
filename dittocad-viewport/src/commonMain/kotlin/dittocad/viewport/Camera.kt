@@ -43,8 +43,7 @@ data class Camera(
         return Ray(eye, direction.normalized())
     }
 
-    fun orbited(dYaw: Double, dPitch: Double) =
-        copy(yaw = yaw + dYaw, pitch = (pitch + dPitch).coerceIn(-MAX_PITCH, MAX_PITCH))
+    fun orbited(dYaw: Double, dPitch: Double) = copy(yaw = yaw + dYaw, pitch = (pitch + dPitch).coerceIn(-MAX_PITCH, MAX_PITCH))
 
     companion object {
         const val DEFAULT_FIELD_OF_VIEW = 0.7

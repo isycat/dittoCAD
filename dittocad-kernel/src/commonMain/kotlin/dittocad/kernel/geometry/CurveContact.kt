@@ -1,6 +1,7 @@
 package dittocad.kernel.geometry
 
 import dittocad.kernel.math.Vec3
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.atan2
@@ -23,13 +24,7 @@ private const val EXTREME_STEPS = 60
 private const val GOLDEN = 0.6180339887498949
 
 /** The contact of [curve] between [start] and [end] with [surface]. */
-fun curveSurfaceContact(
-    curve: Curve,
-    start: Double,
-    end: Double,
-    surface: Surface,
-    tolerance: Tolerance,
-): CurveContact {
+fun curveSurfaceContact(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): CurveContact {
     val onSurface = (0..SPAN_SAMPLES).all { index ->
         val t = start + (end - start) * index / SPAN_SAMPLES
         abs(surface.signedDistance(curve.point(t))) <= tolerance.linear
@@ -43,17 +38,17 @@ fun curveSurfaceContact(
                 squareCircleCylinderRoots(curve, surface, tolerance)
             else -> null
         }
+        is Sphere -> when (curve) {
+            is Line -> lineSphereRoots(curve, surface, tolerance)
+            is Circle -> circleSphereRoots(curve, surface)
+            is Ellipse -> null
+        }
+        is Torus, is Cone -> null
     } ?: numericRoots(curve, start, end, surface, tolerance)
     return CurveContact(withinSpan(roots, curve, start, end, tolerance).sorted(), false)
 }
 
-private fun withinSpan(
-    roots: List<Double>,
-    curve: Curve,
-    start: Double,
-    end: Double,
-    tolerance: Tolerance,
-): List<Double> {
+private fun withinSpan(roots: List<Double>, curve: Curve, start: Double, end: Double, tolerance: Tolerance): List<Double> {
     val slack = tolerance.linear / max(curve.derivative(start).length, tolerance.linear)
     val period = curve.period
     val moved = if (period == null) roots else roots.map { wrapped(it, start - slack, period) }
@@ -97,7 +92,7 @@ private fun harmonicRoots(a: Double, b: Double, c: Double): List<Double> {
     if (abs(ratio) > 1.0 + HARMONIC_SLACK) return emptyList()
     val phase = atan2(b, a)
     val offset = acos(ratio.coerceIn(-1.0, 1.0))
-    return if (offset < TANGENT_ROOT || offset > kotlin.math.PI - TANGENT_ROOT) {
+    return if (offset < TANGENT_ROOT || offset > PI - TANGENT_ROOT) {
         listOf(phase + offset)
     } else {
         listOf(phase - offset, phase + offset)
@@ -125,6 +120,32 @@ private fun lineCylinderRoots(line: Line, cylinder: Cylinder, tolerance: Toleran
             listOf(nearest - half, nearest + half)
         }
     }
+}
+
+/** Where a line meets a sphere, in closed form; a line touching it gives one root. */
+private fun lineSphereRoots(line: Line, sphere: Sphere, tolerance: Tolerance): List<Double> {
+    val offset = line.origin - sphere.frame.origin
+    val nearest = -(offset dot line.direction)
+    val closest = (offset + line.direction * nearest).length
+    val gap = closest - sphere.radius
+    return when {
+        gap > tolerance.linear -> emptyList()
+        gap >= -tolerance.linear -> listOf(nearest)
+        else -> {
+            val half = sqrt(sphere.radius * sphere.radius - closest * closest)
+            listOf(nearest - half, nearest + half)
+        }
+    }
+}
+
+/** Where a circle meets a sphere: the squared distance from the centre along the circle is harmonic in its angle. */
+private fun circleSphereRoots(circle: Circle, sphere: Sphere): List<Double> {
+    val offset = circle.frame.origin - sphere.frame.origin
+    return harmonicRoots(
+        2.0 * circle.radius * (circle.frame.x dot offset),
+        2.0 * circle.radius * (circle.frame.y dot offset),
+        (offset dot offset) + circle.radius * circle.radius - sphere.radius * sphere.radius,
+    )
 }
 
 /**
@@ -161,49 +182,31 @@ private fun squareCircleCylinderRoots(circle: Circle, cylinder: Cylinder, tolera
 }
 
 /** Roots of the signed distance along a smooth curve, tangencies included, by bracketing between sampled extremes. */
-private fun numericRoots(
-    curve: Curve,
-    start: Double,
-    end: Double,
-    surface: Surface,
-    tolerance: Tolerance,
-): List<Double> {
+private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): List<Double> {
     val distance = { t: Double -> surface.signedDistance(curve.point(t)) }
     val turns = max((end - start) / TWO_PI, 1.0 / ROOT_SAMPLES_PER_TURN)
     val steps = (turns * ROOT_SAMPLES_PER_TURN).toInt() + 1
     val knots = List(steps + 1) { start + (end - start) * it / steps }
-    val breaks = knots.toMutableList()
-    for (index in 1 until steps) {
-        val (before, here, after) = Triple(
-            distance(knots[index - 1]),
-            distance(knots[index]),
-            distance(knots[index + 1]),
-        )
-        val turns = (here - before) * (after - here) < 0.0
-        if (turns) breaks += extreme(distance, knots[index - 1], knots[index + 1], here > before)
-    }
-    val sorted = breaks.sorted()
-    val roots = ArrayList<Double>()
-    for (index in 0 until sorted.size - 1) {
-        val (a, b) = sorted[index] to sorted[index + 1]
-        val (fa, fb) = distance(a) to distance(b)
+    val values = knots.map(distance)
+    val extremes = (1 until steps)
+        .filter { (values[it] - values[it - 1]) * (values[it + 1] - values[it]) < 0.0 }
+        .map { extreme(distance, knots[it - 1], knots[it + 1], values[it] > values[it - 1]) }
+    val breaks = (knots + extremes).sorted()
+    val roots = breaks.zipWithNext().mapNotNull { (a, b) ->
+        val fa = distance(a)
         when {
-            abs(fa) <= tolerance.linear -> roots += a
-            fa * fb < 0.0 -> roots += monotoneRoot(distance, a, b)
+            abs(fa) <= tolerance.linear -> a
+            fa * distance(b) < 0.0 -> monotoneRoot(distance, a, b)
+            else -> null
         }
-    }
-    if (abs(distance(sorted.last())) <= tolerance.linear) roots += sorted.last()
+    } + listOfNotNull(breaks.last().takeIf { abs(distance(it)) <= tolerance.linear })
     return deduplicated(roots, curve, tolerance)
 }
 
-private fun deduplicated(roots: List<Double>, curve: Curve, tolerance: Tolerance): List<Double> {
-    val distinct = ArrayList<Double>()
-    for (root in roots.sorted()) {
-        val previous = distinct.lastOrNull()
-        if (previous == null || curve.point(previous).distanceTo(curve.point(root)) > tolerance.linear) distinct += root
+private fun deduplicated(roots: List<Double>, curve: Curve, tolerance: Tolerance): List<Double> =
+    roots.sorted().fold(emptyList()) { kept, root ->
+        if (kept.isNotEmpty() && curve.point(kept.last()).distanceTo(curve.point(root)) <= tolerance.linear) kept else kept + root
     }
-    return distinct
-}
 
 private fun extreme(f: (Double) -> Double, from: Double, to: Double, maximum: Boolean): Double {
     var a = from

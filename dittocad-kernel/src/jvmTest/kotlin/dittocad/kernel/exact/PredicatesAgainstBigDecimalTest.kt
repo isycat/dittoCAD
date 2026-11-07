@@ -3,6 +3,9 @@ package dittocad.kernel.exact
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import java.math.BigDecimal
+import kotlin.math.cos
+import kotlin.math.sign
+import kotlin.math.sin
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -96,7 +99,7 @@ class PredicatesAgainstBigDecimalTest {
             val center = Vec2(random.nextDouble(-1.0, 1.0), random.nextDouble(-1.0, 1.0))
             val radius = random.nextDouble(0.1, 2.0)
             val angles = List(4) { random.nextDouble(0.0, 2.0 * Math.PI) }.sorted()
-            val (a, b, c, d) = angles.map { center + Vec2(kotlin.math.cos(it), kotlin.math.sin(it)) * radius }
+            val (a, b, c, d) = angles.map { center + Vec2(cos(it), sin(it)) * radius }
             assertEquals(inCircleReference(a, b, c, d), Predicates.inCircle(a, b, c, d), "$a $b $c $d")
         }
     }
@@ -111,7 +114,7 @@ class PredicatesAgainstBigDecimalTest {
             val naive = (b.x - p.x) * (c.y - p.y) - (b.y - p.y) * (c.x - p.x)
             val truth = orient2dReference(p, b, c)
             assertEquals(truth, Predicates.orient2d(p, b, c))
-            kotlin.math.sign(naive).toInt() != truth
+            sign(naive).toInt() != truth
         }
         assertTrue(wrong > 0, "these inputs no longer exercise the exact path")
         assertEquals(0, Predicates.orient2d(a, b, c))

@@ -60,7 +60,7 @@ private fun kernelTimings(): List<Timing> {
             Booleans.union(box(10.0, 10.0, 10.0), box(10.0, 10.0, 10.0, Vec3(5.0, 5.0, 5.0))).orThrow()
         },
         time("$GRID_CASES grid box pairs: union, intersection, subtraction", warmups = 2, runs = 5) {
-            for ((a, b) in pairs) {
+            pairs.forEach { (a, b) ->
                 Booleans.union(a, b).orThrow()
                 Booleans.intersect(a, b).orThrow()
                 Booleans.subtract(a, b).orThrow()
@@ -72,37 +72,31 @@ private fun kernelTimings(): List<Timing> {
 
 /** Two blocks and one hole through both, as the scenario test checks. */
 private fun scenario(hole: String): Document {
-    var document = Document().withParameter("hole", hole)
     val block = ProfileDefinition.Rectangle("40 mm", "40 mm")
-    document = document.adding("left", FeatureDefinition.Extrude(block, "20 mm")).first
-    document =
-        document.adding(
-            "right",
-            FeatureDefinition.Extrude(block, "20 mm", origin = listOf("50 mm", "0 mm", "0 mm")),
-        ).first
     val cut = FeatureDefinition.Extrude(
         ProfileDefinition.Circle("hole"),
         "-30 mm",
         origin = listOf("45 mm", "20 mm", "25 mm"),
         operation = ExtrudeOperation.Cut(),
     )
-    return document.adding("hole", cut).first
+    return Document()
+        .withParameter("hole", hole)
+        .adding("left", FeatureDefinition.Extrude(block, "20 mm")).first
+        .adding("right", FeatureDefinition.Extrude(block, "20 mm", origin = listOf("50 mm", "0 mm", "0 mm"))).first
+        .adding("hole", cut).first
 }
 
 private fun modelTimings(): List<Timing> {
     val warm = Evaluator().also { it.evaluate(scenario("6 mm")) }
-    var step = 0
+    val holes = generateSequence(1) { it + 1 }.map { "${6.0 + it * STEP} mm" }.iterator()
     return listOf(
         time("evaluate two blocks and a hole, cold") { Evaluator().evaluate(scenario("6 mm")) },
-        time("re-evaluate after changing the hole: the cut alone recomputes") {
-            warm.evaluate(scenario("${6.0 + ++step * STEP} mm"))
-        },
+        time("re-evaluate after changing the hole: the cut alone recomputes") { warm.evaluate(scenario(holes.next())) },
     )
 }
 
 private fun viewportTimings(): List<Timing> {
-    val scene =
-        Scene(listOf(SceneBody("plate", drilled, Tessellator(CHORD).mesh(drilled).orThrow(), Rgb(150, 160, 175))))
+    val scene = Scene(listOf(SceneBody("plate", drilled, Tessellator(CHORD).mesh(drilled).orThrow(), Rgb(150, 160, 175))))
     val camera = Camera.framing(drilled.bounds)
     return listOf(
         time("render 1440 x 900 frame on the CPU", warmups = 3, runs = 10) {
@@ -114,19 +108,13 @@ private fun viewportTimings(): List<Timing> {
 private fun solverTimings(): List<Timing> {
     val base = PartId("base")
     val lid = PartId("lid")
-    val tilted = Transform.translation(Vec3(3.0, -2.0, 14.0)).after(Transform.rotation(Vec3(1.0, 1.0, 0.0), 0.2))
+    val tilted = Transform.translation(Vec3(3.0, -2.0, 14.0)) after Transform.rotation(Vec3(1.0, 1.0, 0.0), 0.2)
     val hinge = Assembly(
         mapOf(base to Transform.IDENTITY, lid to tilted),
         setOf(base),
         listOf(
-            Relation.Mate(
-                Reference.PlaneFace(base, Vec3(0.0, 0.0, 10.0), Vec3.Z),
-                Reference.PlaneFace(lid, Vec3.ZERO, -Vec3.Z),
-            ),
-            Relation.Concentric(
-                Reference.Axis(base, Vec3(5.0, 5.0, 0.0), Vec3.Z),
-                Reference.Axis(lid, Vec3(5.0, 5.0, 0.0), Vec3.Z),
-            ),
+            Relation.Mate(Reference.PlaneFace(base, Vec3(0.0, 0.0, 10.0), Vec3.Z), Reference.PlaneFace(lid, Vec3.ZERO, -Vec3.Z)),
+            Relation.Concentric(Reference.Axis(base, Vec3(5.0, 5.0, 0.0), Vec3.Z), Reference.Axis(lid, Vec3(5.0, 5.0, 0.0), Vec3.Z)),
         ),
     )
     return listOf(time("place a hinged lid (6 unknowns)") { AssemblySolver().place(hinge) })
@@ -138,17 +126,10 @@ fun main(args: Array<String>) {
     val report = buildString {
         appendLine("| Operation | Runs | Median ms | Best ms |")
         appendLine("|---|---:|---:|---:|")
-        for (t in timings) {
-            appendLine(
-                "| ${t.name} | ${t.runs} | ${"%.3f".format(t.medianMillis)} | ${"%.3f".format(t.bestMillis)} |",
-            )
-        }
+        timings.forEach { appendLine("| ${it.name} | ${it.runs} | ${"%.3f".format(it.medianMillis)} | ${"%.3f".format(it.bestMillis)} |") }
         appendLine()
-        appendLine(
-            "JVM ${System.getProperty(
-                "java.version",
-            )}, ${Runtime.getRuntime().availableProcessors()} logical processors, single thread.",
-        )
+        val processors = Runtime.getRuntime().availableProcessors()
+        appendLine("JVM ${System.getProperty("java.version")}, $processors logical processors, single thread.")
     }
     print(report)
     args.firstOrNull()?.let { File(it).apply { parentFile.mkdirs() }.writeText(report) }

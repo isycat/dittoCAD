@@ -7,14 +7,14 @@ insert_final_newline = true
 trim_trailing_whitespace = true
 indent_style = space
 indent_size = 4
-max_line_length = 120
 
 [*.{kt,kts}]
+max_line_length = 140
+# IntelliJ IDEA's Kotlin style, as cardSTUDIO uses, rather than ktlint_official.
 ktlint_code_style = intellij_idea
-ktlint_experimental = enabled
+# Composables are named like types (the Compose convention).
 ktlint_function_naming_ignore_when_annotated_with = Composable
-ktlint_standard_function-expression-body = enabled
-# Its fix moves a when-branch's trailing comment onto the next branch.
+# Its fix moves a when-branch's trailing comment onto the next branch, changing what the comment describes.
 ktlint_standard_blank-line-between-when-conditions = disabled
 
 [*.bat]

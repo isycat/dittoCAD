@@ -13,12 +13,15 @@ dependencies {
     implementation(project(":dittocad-viewport"))
     implementation(project(":dittocad-constraints"))
     implementation(libs.compose.foundation)
+    implementation(libs.compose.material3)
+    implementation(libs.compose.lib)
     implementation(libs.kotlinx.coroutines.swing)
     runtimeOnly(libs.skiko.windows)
     runtimeOnly(libs.skiko.linux)
     runtimeOnly(libs.skiko.macos.x64)
     runtimeOnly(libs.skiko.macos.arm64)
     testImplementation(kotlin("test"))
+    testImplementation(libs.compose.ui.test)
 }
 
 application {

@@ -17,6 +17,8 @@ import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.TargetReason
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -73,7 +75,7 @@ class CutterScenarioTest {
     private fun cutBlockVolume(hole: Double, gap: Double): Double {
         val half = gap / 2
         if (half >= hole) return 32000.0
-        val segment = hole * hole * kotlin.math.acos(half / hole) - half * kotlin.math.sqrt(hole * hole - half * half)
+        val segment = hole * hole * acos(half / hole) - half * sqrt(hole * hole - half * half)
         return 32000.0 - segment * 20.0
     }
 
@@ -163,7 +165,7 @@ class CutterScenarioTest {
         val evaluation = Evaluator().evaluate(listed)
         val outcome = evaluation.outcomes.getValue(cut)
         assertTrue(outcome is FeatureOutcome.Failed && "F2" in outcome.problem.message, "outcome: $outcome")
-        assertTrue((outcome as FeatureOutcome.Failed).problem.remedy != null)
+        assertTrue(outcome.problem.remedy != null)
     }
 
     private fun assertNear(expected: Double, actual: Double, what: String = "") {

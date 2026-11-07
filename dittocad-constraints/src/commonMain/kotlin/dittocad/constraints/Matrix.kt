@@ -4,8 +4,8 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 /** A dense matrix stored by rows. Sizes here are tens of rows and columns, so dense storage is the simple choice. */
-internal class Matrix(val rows: Int, val columns: Int) {
-    private val values = DoubleArray(rows * columns)
+internal class Matrix(val rows: Int, val columns: Int, entry: (row: Int, column: Int) -> Double = { _, _ -> 0.0 }) {
+    private val values = DoubleArray(rows * columns) { entry(it / columns, it % columns) }
 
     operator fun get(row: Int, column: Int): Double = values[row * columns + column]
 
@@ -19,16 +19,12 @@ internal class Matrix(val rows: Int, val columns: Int) {
 /** Solves `(Jᵀ J + λ I) x = -Jᵀ r` for a Levenberg–Marquardt step, by Gaussian elimination with partial pivoting. */
 internal fun dampedStep(jacobian: Matrix, residuals: DoubleArray, damping: Double): DoubleArray {
     val n = jacobian.columns
-    val normal = Matrix(n, n + 1)
-    for (i in 0 until n) {
-        for (j in 0 until n) {
-            var sum = 0.0
-            for (k in 0 until jacobian.rows) sum += jacobian[k, i] * jacobian[k, j]
-            normal[i, j] = sum + if (i == j) damping else 0.0
+    val terms = 0 until jacobian.rows
+    val normal = Matrix(n, n + 1) { i, j ->
+        when (j) {
+            n -> -terms.sumOf { jacobian[it, i] * residuals[it] }
+            else -> terms.sumOf { jacobian[it, i] * jacobian[it, j] } + if (i == j) damping else 0.0
         }
-        var rhs = 0.0
-        for (k in 0 until jacobian.rows) rhs -= jacobian[k, i] * residuals[k]
-        normal[i, n] = rhs
     }
     return solveAugmented(normal)
 }
@@ -102,16 +98,11 @@ internal fun nullSpace(matrix: Matrix): List<DoubleArray> {
 }
 
 private fun subtractProjection(vector: DoubleArray, unit: DoubleArray) {
-    var dot = 0.0
-    for (i in vector.indices) dot += vector[i] * unit[i]
+    val dot = vector.indices.sumOf { vector[it] * unit[it] }
     for (i in vector.indices) vector[i] -= dot * unit[i]
 }
 
-internal fun norm(vector: DoubleArray): Double {
-    var sum = 0.0
-    for (value in vector) sum += value * value
-    return sqrt(sum)
-}
+internal fun norm(vector: DoubleArray): Double = sqrt(vector.sumOf { it * it })
 
 private const val SINGULAR = 1e-14
 private const val RANK_TOLERANCE = 1e-7

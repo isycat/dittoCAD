@@ -2,6 +2,7 @@ package dittocad.model.units
 
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.round
 
 /** The physical dimension of a quantity, as powers of length and angle. */
 data class Dimension(val length: Int, val angle: Int) {
@@ -94,7 +95,7 @@ data class Quantity(val value: Double, val dimension: Dimension) {
 
 /** A number written without trailing zeros, so 10.0 reads as 10 and 2.5 as 2.5. */
 fun format(value: Double): String {
-    val rounded = kotlin.math.round(value * DISPLAY_SCALE) / DISPLAY_SCALE
+    val rounded = round(value * DISPLAY_SCALE) / DISPLAY_SCALE
     val text = rounded.toString()
     return if (text.endsWith(".0")) text.dropLast(2) else text
 }

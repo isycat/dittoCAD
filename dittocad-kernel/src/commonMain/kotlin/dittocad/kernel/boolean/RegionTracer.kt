@@ -25,11 +25,7 @@ import kotlin.math.atan2
  * Splits a region of [surface] into the faces its edges bound. [boundary] are the region's own boundary uses, each with
  * the region on its left; [interior] edges cut through it and are used from both sides. Returns each face's loops.
  */
-internal class RegionTracer(
-    private val surface: Surface,
-    private val forward: Boolean,
-    private val tolerance: Tolerance,
-) {
+internal class RegionTracer(private val surface: Surface, private val forward: Boolean, private val tolerance: Tolerance) {
     fun trace(boundary: List<Coedge>, interior: Collection<Edge>): List<List<Loop>> {
         val boundaryEdges = boundary.map(Coedge::edge).toHashSet()
         val cuts = withoutDanglingEdges(boundary, interior.filterNot { it in boundaryEdges }.distinct())
@@ -38,62 +34,42 @@ internal class RegionTracer(
     }
 
     /** Interior edges with a free end separate nothing: repeatedly drop those meeting no other edge at an end. */
-    private fun withoutDanglingEdges(boundary: List<Coedge>, interior: List<Edge>): List<Edge> {
-        var cuts = interior
-        while (true) {
-            val degree = HashMap<Vertex, Int>()
-            for (edge in boundary.map(Coedge::edge) + cuts) {
-                degree[edge.startVertex] = (degree[edge.startVertex] ?: 0) + 1
-                degree[edge.endVertex] = (degree[edge.endVertex] ?: 0) + 1
-            }
-            val kept = cuts.filter { degree.getValue(it.startVertex) > 1 && degree.getValue(it.endVertex) > 1 }
-            if (kept.size == cuts.size) return cuts
-            cuts = kept
-        }
+    private tailrec fun withoutDanglingEdges(boundary: List<Coedge>, cuts: List<Edge>): List<Edge> {
+        val degree = (boundary.map(Coedge::edge) + cuts).flatMap { listOf(it.startVertex, it.endVertex) }.groupingBy { it }.eachCount()
+        val kept = cuts.filter { degree.getValue(it.startVertex) > 1 && degree.getValue(it.endVertex) > 1 }
+        return if (kept.size == cuts.size) cuts else withoutDanglingEdges(boundary, kept)
     }
 
+    /** The loops the uses close into, each use in exactly one, found from the uses in order. */
     private fun walk(uses: List<Coedge>): List<Loop> {
         val inUse = uses.toHashSet()
-        val fan = HashMap<Vertex, List<Coedge>>()
-        val allDirections = uses.flatMap { listOf(it, it.reversed()) }.distinct()
-        for ((vertex, leaving) in allDirections.groupBy(Coedge::startVertex)) {
-            fan[vertex] =
-                sortedCounterclockwise(leaving)
-        }
-        val visited = HashSet<Coedge>()
-        val loops = ArrayList<Loop>()
-        for (start in uses) {
-            if (start in visited) continue
-            val coedges = ArrayList<Coedge>()
-            var current = start
-            do {
-                if (!visited.add(current) || coedges.size > uses.size) {
-                    fail(
-                        FailureKind.OPEN_BOUNDARY,
-                        "a split face's boundary does not close",
-                        at = listOf(current.endVertex.position),
-                    )
-                }
-                coedges += current
-                current = nextUse(current, fan.getValue(current.endVertex), inUse)
-            } while (current != start)
-            loops += Loop(coedges)
-        }
-        return loops
+        val fans = uses.flatMap { listOf(it, it.reversed()) }
+            .distinct()
+            .groupBy(Coedge::startVertex)
+            .mapValues { (_, leaving) -> sortedCounterclockwise(leaving) }
+        val next = uses.associateWith { nextUse(it, fans.getValue(it.endVertex), inUse) }
+        return generateSequence(uses.toSet() to emptyList<Loop>()) { (unvisited, loops) ->
+            unvisited.firstOrNull()?.let { start ->
+                val loop = loopFrom(start, next, unvisited)
+                unvisited - loop.coedges.toSet() to loops + loop
+            }
+        }.last().second
+    }
+
+    /** The loop [next] closes from [start]; every use on it must be one no other loop took. */
+    private fun loopFrom(start: Coedge, next: Map<Coedge, Coedge>, unvisited: Set<Coedge>): Loop {
+        val following = generateSequence(next.getValue(start)) { next.getValue(it) }.take(unvisited.size).takeWhile { it != start }
+        val coedges = listOf(start) + following
+        val stray = coedges.firstOrNull { it !in unvisited } ?: coedges.last().takeIf { next.getValue(it) != start }
+        if (stray != null) fail(FailureKind.OPEN_BOUNDARY, "a split face's boundary does not close", at = listOf(stray.endVertex.position))
+        return Loop(coedges)
     }
 
     /** The use leaving where [arriving] ends that keeps the region on the left: the first clockwise from coming back. */
     private fun nextUse(arriving: Coedge, fan: List<Coedge>, inUse: Set<Coedge>): Coedge {
         val back = fan.indexOf(arriving.reversed())
-        for (step in 1..fan.size) {
-            val candidate = fan[(back - step + fan.size * 2) % fan.size]
-            if (candidate in inUse) return candidate
-        }
-        fail(
-            FailureKind.OPEN_BOUNDARY,
-            "no edge continues a split face's boundary",
-            at = listOf(arriving.endVertex.position),
-        )
+        return (1..fan.size).asSequence().map { fan[(back - it).mod(fan.size)] }.firstOrNull { it in inUse }
+            ?: fail(FailureKind.OPEN_BOUNDARY, "no edge continues a split face's boundary", at = listOf(arriving.endVertex.position))
     }
 
     /**
@@ -102,10 +78,7 @@ internal class RegionTracer(
      * order at the vertex itself, tangent uses included; a fixed distance keeps vertex placement error out of the order.
      */
     private fun sortedCounterclockwise(leaving: List<Coedge>): List<Coedge> {
-        val reach = maxOf(
-            leaving.minOf { it.edge.bounds.size.length } * REACH,
-            tolerance.linear * MIN_REACH_IN_TOLERANCES,
-        )
+        val reach = maxOf(leaving.minOf { it.edge.bounds.size.length } * REACH, tolerance.linear * MIN_REACH_IN_TOLERANCES)
         return leaving.sortedBy { use -> wrapped(chordAngle(use, reach), 0.0, TWO_PI) }
     }
 
@@ -125,28 +98,27 @@ internal class RegionTracer(
 
     private class Traced(val loop: Loop, val windings: Int, val area: Double)
 
+    /** Loops grouped into faces: each band of rings or outer loop, with the holes whose innermost region it is. */
     private fun group(loops: List<Loop>): List<List<Loop>> {
         val sign = if (forward) 1 else -1
         val traced = loops.map { loop ->
             val polyline = loop.parameterPolyline(surface)
             Traced(loop, polyline.windings(surface.periodU) * sign, parameterArea(polyline) * sign)
         }
-        val rings = traced.filter { it.windings != 0 }
-        val outers = traced.filter { it.windings == 0 && it.area > 0.0 }
-        val holes = traced.filter { it.windings == 0 && it.area <= 0.0 }
-        val regions = (pairRings(rings) + outers.map { listOf(it) }).map { it.toMutableList() }
-        for (hole in holes) {
-            val home = regions
-                .filter { region -> holeLiesIn(hole.loop, region.map(Traced::loop)) }
-                .minByOrNull { region -> region.sumOf(Traced::area) }
+        val (rings, contractible) = traced.partition { it.windings != 0 }
+        val (outers, holes) = contractible.partition { it.area > 0.0 }
+        val regions = pairRings(rings) + outers.map { listOf(it) }
+        val homes = holes.groupBy { hole ->
+            regions.indices
+                .filter { holeLiesIn(hole.loop, regions[it].map(Traced::loop)) }
+                .minByOrNull { regions[it].sumOf(Traced::area) }
                 ?: fail(
                     FailureKind.OPEN_BOUNDARY,
                     "a hole of a split face lies in no region",
                     at = listOf(hole.loop.coedges.first().startVertex.position),
                 )
-            home += hole
         }
-        return regions.map { region -> region.map(Traced::loop) }
+        return regions.mapIndexed { index, region -> (region + homes[index].orEmpty()).map(Traced::loop) }
     }
 
     /** Rings around a periodic surface, paired from the bottom: each lower boundary with the upper one above it. */
@@ -155,9 +127,7 @@ internal class RegionTracer(
         val scan = surface.scan(0.0)
         // One edge used from both sides gives two rings at one height: the band below ends before the band above starts.
         val ordered = rings.sortedWith(
-            compareBy<Traced>({ ring ->
-                ring.loop.coedges.flatMap { it.edge.crossings(scan) }.minOrNull() ?: 0.0
-            }, { it.windings }),
+            compareBy({ ring -> ring.loop.coedges.flatMap { it.edge.crossings(scan) }.minOrNull() ?: 0.0 }, { it.windings }),
         )
         if (ordered.size % 2 != 0) {
             fail(
@@ -178,16 +148,12 @@ internal class RegionTracer(
         }
     }
 
+    /** Whether [hole] lies in the face [region] bounds, judged at the first of its edges not on that face's boundary. */
     private fun holeLiesIn(hole: Loop, region: List<Loop>): Boolean {
         val probe = Face(surface, forward, region, PROBE_NAME)
-        for (coedge in hole.coedges) {
-            when (probe.locate(coedge.edge.midpoint, tolerance)) {
-                Containment.INSIDE -> return true
-                Containment.OUTSIDE -> return false
-                Containment.BOUNDARY -> continue
-            }
-        }
-        return false
+        return hole.coedges.asSequence()
+            .map { probe.locate(it.edge.midpoint, tolerance) }
+            .firstOrNull { it != Containment.BOUNDARY } == Containment.INSIDE
     }
 
     private companion object {
@@ -199,12 +165,4 @@ internal class RegionTracer(
 }
 
 /** `-∮ v du`, the region's area in parameter space for contractible loops and a pair of rings alike. */
-private fun parameterArea(polyline: List<Vec2>): Double {
-    var area = 0.0
-    for (index in 0 until polyline.size - 1) {
-        val a = polyline[index]
-        val b = polyline[index + 1]
-        area -= (a.y + b.y) * (b.x - a.x) / 2
-    }
-    return area
-}
+private fun parameterArea(polyline: List<Vec2>): Double = -polyline.zipWithNext { a, b -> (a.y + b.y) * (b.x - a.x) / 2 }.sum()

@@ -20,13 +20,7 @@ class RenderedFrame(val width: Int, val height: Int, val colors: IntArray, val i
  * runs everywhere the model does, headless included, and is what a GPU renderer's output is compared with.
  */
 class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor: Rgb = EDGES) {
-    fun render(
-        scene: Scene,
-        camera: Camera,
-        width: Int,
-        height: Int,
-        highlighted: Set<FaceKey> = emptySet(),
-    ): RenderedFrame {
+    fun render(scene: Scene, camera: Camera, width: Int, height: Int, highlighted: Set<FaceKey> = emptySet()): RenderedFrame {
         val pixels = width * height
         val frame =
             RenderedFrame(
@@ -112,9 +106,7 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
                 val x = (a.pixel.x + (b.pixel.x - a.pixel.x) * t).toInt()
                 val y = (a.pixel.y + (b.pixel.y - a.pixel.y) * t).toInt()
                 val inside = x in 0 until frame.width && y in 0 until frame.height
-                if (inside &&
-                    1.0 / ((1 - t) / a.depth + t / b.depth) <= frame.depth[y * frame.width + x] * (1 + EDGE_BIAS)
-                ) {
+                if (inside && 1.0 / ((1 - t) / a.depth + t / b.depth) <= frame.depth[y * frame.width + x] * (1 + EDGE_BIAS)) {
                     frame.colors[y * frame.width + x] = edgeColor.argb()
                 }
             }

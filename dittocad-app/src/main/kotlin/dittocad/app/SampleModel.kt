@@ -10,18 +10,16 @@ import dittocad.model.document.ProfileDefinition
  * cuts both because its volume overlaps both.
  */
 object SampleModel {
+    const val TITLE = "sample model"
+
     const val BLOCK_SOURCE = "param size = 40 mm\nbody block = move(box(size, size, 20 mm), 70 mm, 0 mm, 0 mm)\n"
 
-    fun document(): Document {
-        var document = Document()
-            .withParameter("thickness", "20 mm")
-            .withParameter("hole", "8 mm")
-        document = document.adding(
-            "plate",
-            FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness"),
-        ).first
-        document = document.adding("block", FeatureDefinition.Code(BLOCK_SOURCE)).first
-        document = document.adding(
+    fun document(): Document = Document()
+        .withParameter("thickness", "20 mm")
+        .withParameter("hole", "8 mm")
+        .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness")).first
+        .adding("block", FeatureDefinition.Code(BLOCK_SOURCE)).first
+        .adding(
             "through hole",
             FeatureDefinition.Extrude(
                 ProfileDefinition.Circle("hole"),
@@ -30,6 +28,4 @@ object SampleModel {
                 operation = ExtrudeOperation.Cut(),
             ),
         ).first
-        return document
-    }
 }

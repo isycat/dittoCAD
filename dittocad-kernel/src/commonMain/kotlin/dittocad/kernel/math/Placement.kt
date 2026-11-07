@@ -16,8 +16,7 @@ data class Frame(val origin: Vec3, val x: Vec3, val y: Vec3) {
         return Vec3(offset dot x, offset dot y, offset dot z)
     }
 
-    fun transformed(transform: Transform) =
-        Frame(transform.point(origin), transform.direction(x), transform.direction(y))
+    fun transformed(transform: Transform) = Frame(transform.point(origin), transform.direction(x), transform.direction(y))
 
     companion object {
         val WORLD = Frame(Vec3.ZERO, Vec3.X, Vec3.Y)
@@ -38,7 +37,7 @@ data class Transform(val row0: Vec3, val row1: Vec3, val row2: Vec3, val transla
     fun point(p: Vec3): Vec3 = direction(p) + translation
 
     /** The motion that applies [first], then this one. */
-    fun after(first: Transform): Transform {
+    infix fun after(first: Transform): Transform {
         val columns = listOf(first.columnX, first.columnY, first.columnZ).map(::direction)
         return Transform(
             Vec3(columns[0].x, columns[1].x, columns[2].x),
@@ -108,11 +107,8 @@ data class Aabb(val min: Vec3, val max: Vec3) {
 
     companion object {
         fun of(points: Iterable<Vec3>): Aabb {
-            val iterator = points.iterator()
-            val first = iterator.next()
-            var box = Aabb(first, first)
-            while (iterator.hasNext()) box = box.including(iterator.next())
-            return box
+            val first = points.first()
+            return points.fold(Aabb(first, first), Aabb::including)
         }
     }
 }

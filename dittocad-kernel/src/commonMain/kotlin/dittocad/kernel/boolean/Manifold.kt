@@ -18,14 +18,12 @@ import kotlin.math.atan2
 internal fun separateAtSharedEdges(faces: List<Face>): List<Face> {
     val crowded = usesOf(faces).filterValues { it.size > 2 }
     if (crowded.isEmpty()) return faces
-    val replacement = HashMap<Pair<Face, Coedge>, Coedge>()
-    for ((edge, uses) in crowded) {
-        for ((first, second) in pairAround(edge, uses)) {
+    val replacement = crowded.flatMap { (edge, uses) ->
+        pairAround(edge, uses).flatMap { pair ->
             val copy = Edge(edge.curve, edge.start, edge.end, edge.startVertex, edge.endVertex)
-            replacement[first] = Coedge(copy, first.second.forward)
-            replacement[second] = Coedge(copy, second.second.forward)
+            pair.toList().map { use -> use to Coedge(copy, use.second.forward) }
         }
-    }
+    }.toMap()
     return faces.map { face ->
         val loops = face.loops.map { loop -> Loop(loop.coedges.map { replacement[face to it] ?: it }) }
         Face(face.surface, face.forward, loops, face.name, face.origins)
@@ -80,27 +78,24 @@ private fun nonManifold(edge: Edge, uses: List<Pair<Face, Coedge>>): Nothing = f
 internal fun separateShellVertices(body: Body): Body {
     val shells = body.shells
     if (shells.size < 2) return body
-    val owner = HashMap<Vertex, Int>()
-    val faces = shells.flatMapIndexed { index, shell ->
-        val vertices = shell.flatMap(Face::edges).flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
-        val renamed = vertices.filter { vertex ->
-            owner.getOrPut(vertex) { index } != index
-        }.associateWith { Vertex(it.position) }
-        if (renamed.isEmpty()) shell else rebuilt(shell, renamed)
-    }
-    return Body(faces)
+    val vertices = shells.map { shell -> shell.flatMap(Face::edges).flatMap { listOf(it.startVertex, it.endVertex) }.distinct() }
+    val owner = vertices.flatMapIndexed { index, used -> used.map { it to index } }.distinctBy { it.first }.toMap()
+    return Body(
+        shells.flatMapIndexed { index, shell ->
+            val renamed = vertices[index].filter { owner.getValue(it) != index }.associateWith { Vertex(it.position) }
+            if (renamed.isEmpty()) shell else rebuilt(shell, renamed)
+        },
+    )
 }
 
 private fun rebuilt(shell: List<Face>, renamed: Map<Vertex, Vertex>): List<Face> {
-    val edges = HashMap<Edge, Edge>()
-    fun moved(edge: Edge): Edge = edges.getOrPut(edge) {
+    val moved = shell.flatMap(Face::edges).distinct().associateWith { edge ->
         val start = renamed[edge.startVertex] ?: edge.startVertex
         val end = renamed[edge.endVertex] ?: edge.endVertex
-        val unchanged = start === edge.startVertex && end === edge.endVertex
-        if (unchanged) edge else Edge(edge.curve, edge.start, edge.end, start, end)
+        if (start === edge.startVertex && end === edge.endVertex) edge else Edge(edge.curve, edge.start, edge.end, start, end)
     }
     return shell.map { face ->
-        val loops = face.loops.map { loop -> Loop(loop.coedges.map { Coedge(moved(it.edge), it.forward) }) }
+        val loops = face.loops.map { loop -> Loop(loop.coedges.map { Coedge(moved.getValue(it.edge), it.forward) }) }
         Face(face.surface, face.forward, loops, face.name, face.origins)
     }
 }

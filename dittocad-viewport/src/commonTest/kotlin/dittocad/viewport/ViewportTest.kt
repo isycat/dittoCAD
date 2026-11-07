@@ -8,6 +8,7 @@ import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -88,7 +89,7 @@ class ViewportTest {
         val rod = Solids.cylinder(5.0, 10.0, "rod", Frame.WORLD).orThrow()
         val block = Solids.box(Vec3(10.0, 10.0, 10.0), "block", Frame(Vec3(9.0, 4.0, 0.0), Vec3.X, Vec3.Y)).orThrow()
         val exact = Vec3(9.0, 4.0, 0.0).let { corner ->
-            kotlin.math.sqrt(corner.x * corner.x + corner.y * corner.y) -
+            sqrt(corner.x * corner.x + corner.y * corner.y) -
                 5.0
         }
         val (distance, _, _) = meshClearance(

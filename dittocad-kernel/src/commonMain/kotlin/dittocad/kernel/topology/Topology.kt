@@ -127,25 +127,15 @@ class Body(val faces: List<Face>) {
 
     /** Faces grouped by connection through shared edges. */
     val shells: List<List<Face>> by lazy {
-        val facesOfEdge = HashMap<Edge, MutableList<Face>>()
-        for (face in faces) face.edges.forEach { facesOfEdge.getOrPut(it) { ArrayList() }.add(face) }
-        val seen = HashSet<Face>()
-        faces.mapNotNull { seed ->
-            if (seed in seen) return@mapNotNull null
-            val shell = ArrayList<Face>()
-            val pending = ArrayDeque(listOf(seed))
-            seen += seed
-            while (pending.isNotEmpty()) {
-                val face = pending.removeFirst()
-                shell += face
-                for (edge in face.edges) {
-                    for (neighbour in facesOfEdge.getValue(edge)) {
-                        if (seen.add(neighbour)) pending += neighbour
-                    }
-                }
+        val facesOfEdge = faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
+        faces.fold(emptyList<List<Face>>() to emptySet<Face>()) { (shells, seen), seed ->
+            if (seed in seen) {
+                shells to seen
+            } else {
+                val shell = reachable(seed) { face -> face.edges.flatMap(facesOfEdge::getValue) }
+                shells + listOf(shell) to seen + shell
             }
-            shell
-        }
+        }.first
     }
 
     fun faceNamed(name: FaceName): Face? = faces.firstOrNull { name in it.origins }
@@ -154,3 +144,9 @@ class Body(val faces: List<Face>) {
         val EMPTY = Body(emptyList())
     }
 }
+
+/** [seed] and everything reachable from it through [neighbours], breadth first. */
+internal fun <T> reachable(seed: T, neighbours: (T) -> List<T>): List<T> =
+    generateSequence(listOf(seed) to setOf(seed)) { (frontier, seen) ->
+        frontier.flatMap(neighbours).filterNot { it in seen }.distinct().takeIf { it.isNotEmpty() }?.let { it to seen + it }
+    }.flatMap { it.first }.toList()

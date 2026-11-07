@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,17 +21,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -45,6 +46,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ui.TabbedTitleBar
+import com.isycat.compose.ui.TitleBarDefaults
+import com.isycat.compose.ui.TitleBarSearch
+import com.isycat.compose.ui.TitleBarTab
+import com.isycat.compose.ui.TitleBarWindow
 import dittocad.model.document.ExtrudeOperation
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -57,92 +63,90 @@ import dittocad.viewport.inspect
 import dittocad.viewport.meshClearance
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.roundToInt
+import java.awt.event.KeyEvent as AwtKeyEvent
 
-/** The main window's content: features, the viewport with facts drawn by the selection, and the selected feature. */
+const val APP_NAME = "dittoCAD"
+
+/**
+ * The window's content: the tabbed title bar (the window's own on Windows, given [window]), the features in the order
+ * they evaluate, the viewport with facts beside the selection, and the selected feature.
+ */
 @Composable
-fun App(session: Session) {
-    val tick = remember { mutableStateOf(0) }
+fun App(session: Session, window: TitleBarWindow? = null) {
     var selected by remember { mutableStateOf(session.document.features.last().id) }
-    val refresh: () -> Unit = { tick.value += 1 }
-    Column(
-        Modifier.fillMaxSize().background(Theme.window).onPreviewKeyEvent { event ->
-            val handled = event.type == KeyEventType.KeyDown && session.runKeys(keysOf(event))
-            if (handled) refresh()
-            handled
-        },
-    ) {
-        TitleBar()
-        Row(Modifier.weight(1f).fillMaxWidth()) {
-            FeatureList(session, tick, selected) { selected = it }
-            Viewport(session, tick, Modifier.weight(1f).fillMaxHeight())
-            FeaturePanel(session, tick, selected, refresh)
+    MaterialTheme(colorScheme = Theme.material) {
+        Column(Modifier.fillMaxSize().background(Theme.window).onPreviewKeyEvent { handleKey(session, it) }) {
+            DocumentBar(session, window)
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                FeatureList(session, selected) { selected = it }
+                Viewport(session, Modifier.weight(1f).fillMaxHeight())
+                FeaturePanel(session, selected)
+            }
+            ProblemsBar(session)
         }
-        ProblemsBar(session, tick)
+        if (session.commandBoxOpen) CommandBox(session)
     }
-    tick.value
-    if (session.commandBoxOpen) CommandBox(session, refresh)
 }
 
+/** Runs the command a key press is bound to, and says whether one ran. */
+fun handleKey(session: Session, event: KeyEvent): Boolean = event.type == KeyEventType.KeyDown && session.runKeys(keysOf(event))
+
 /** A key press as the keymap writes it: modifiers, then the key's name, as `Ctrl+Space`. */
-private fun keysOf(event: androidx.compose.ui.input.key.KeyEvent): String = buildString {
+private fun keysOf(event: KeyEvent): String = buildString {
     if (event.isCtrlPressed) append("Ctrl+")
     if (event.isShiftPressed) append("Shift+")
     if (event.isAltPressed) append("Alt+")
-    append(java.awt.event.KeyEvent.getKeyText(event.key.nativeKeyCode))
+    append(AwtKeyEvent.getKeyText(event.key.nativeKeyCode))
 }
 
+/** One tab for the open document, and the command search, which opens the command box as its key does. */
 @Composable
-private fun TitleBar() {
-    Row(
-        Modifier.fillMaxWidth().height(36.dp).background(Theme.panel).padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BasicText("dittoCAD", style = Theme.body.copy(color = Theme.accent))
-        Spacer(Modifier.width(16.dp))
-        Box(Modifier.background(Theme.raised, RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 4.dp)) {
-            BasicText("sample model", style = Theme.body)
-        }
-        Spacer(Modifier.weight(1f))
-        BasicText("Ctrl+Space: commands", style = Theme.small)
-    }
+private fun DocumentBar(session: Session, window: TitleBarWindow?) {
+    TabbedTitleBar(
+        tabs = listOf(TitleBarTab(session.title, tooltip = session.title, key = session.title)),
+        selectedTabIndex = 0,
+        onTabSelected = {},
+        title = APP_NAME,
+        window = window,
+        search = TitleBarSearch(
+            onClick = { session.runCommand(Commands.COMMAND_BOX) },
+            placeholder = "Commands",
+            shortcut = session.keymap.keysFor(Commands.COMMAND_BOX),
+            hidden = session.commandBoxOpen,
+        ),
+        colors = TitleBarDefaults.colors(selectedTab = Theme.panel),
+    )
 }
 
 @Composable
 private fun SectionTitle(text: String) =
     BasicText(text.uppercase(), style = Theme.heading, modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
 
+private fun kindOf(definition: FeatureDefinition): String = when (definition) {
+    is FeatureDefinition.Code -> "code"
+    is FeatureDefinition.Extrude -> when (definition.operation) {
+        ExtrudeOperation.NewBody -> "extrude"
+        is ExtrudeOperation.Cut -> "cut"
+        is ExtrudeOperation.Join -> "join"
+    }
+}
+
 @Composable
-private fun FeatureList(session: Session, tick: MutableState<Int>, selected: FeatureId, onSelect: (FeatureId) -> Unit) {
-    tick.value
+private fun FeatureList(session: Session, selected: FeatureId, onSelect: (FeatureId) -> Unit) {
     Column(Modifier.width(250.dp).fillMaxHeight().background(Theme.panel).padding(horizontal = 12.dp)) {
         SectionTitle("Features, in evaluation order")
-        for (id in session.evaluation.order) {
+        session.evaluation.order.forEach { id ->
             val feature = session.document.feature(id)
-            val outcome = session.evaluation.outcomes[id]
-            val failed = outcome is FeatureOutcome.Failed
-            val kind = when (val definition = feature.definition) {
-                is FeatureDefinition.Code -> "code"
-                is FeatureDefinition.Extrude -> when (definition.operation) {
-                    ExtrudeOperation.NewBody -> "extrude"
-                    is ExtrudeOperation.Cut -> "cut"
-                    is ExtrudeOperation.Join -> "join"
-                }
-            }
+            val failed = session.evaluation.outcomes[id] is FeatureOutcome.Failed
+            val shape = RoundedCornerShape(6.dp)
             val background = if (id == selected) Theme.raised else Theme.panel
-            Column(
-                Modifier.fillMaxWidth().background(background, RoundedCornerShape(6.dp)).clickable {
-                    onSelect(id)
-                }.padding(8.dp),
-            ) {
-                BasicText(
-                    "${feature.name}  ·  $kind",
-                    style = Theme.body.copy(color = if (failed) Theme.bad else Theme.text),
-                )
-                val targets = session.evaluation.targetsOf(id)?.targets
-                if (targets !=
-                    null
-                ) {
+            Column(Modifier.fillMaxWidth().background(background, shape).clickable { onSelect(id) }.padding(8.dp)) {
+                val color = if (failed) Theme.bad else Theme.text
+                BasicText("${feature.name}  ·  ${kindOf(feature.definition)}", style = Theme.body.copy(color = color))
+                session.evaluation.targetsOf(id)?.targets?.let { targets ->
                     BasicText("cuts ${targets.joinToString().ifEmpty { "nothing" }}", style = Theme.small)
                 }
                 if (feature.priority != 0) BasicText("priority ${feature.priority}", style = Theme.small)
@@ -152,67 +156,51 @@ private fun FeatureList(session: Session, tick: MutableState<Int>, selected: Fea
 }
 
 @Composable
-private fun Viewport(session: Session, tick: MutableState<Int>, modifier: Modifier) {
-    val version = tick.value
+private fun Viewport(session: Session, modifier: Modifier) {
     BoxWithConstraints(modifier.background(Theme.window)) {
         val density = LocalDensity.current
         val width = with(density) { maxWidth.toPx() }.roundToInt().coerceAtLeast(1)
         val height = with(density) { maxHeight.toPx() }.roundToInt().coerceAtLeast(1)
-        val frame = remember(version, width, height, session.camera, session.selection) {
-            Rasterizer().render(session.scene, session.camera, width, height, session.selection.toSet())
+        val scene = session.scene
+        val camera = session.camera
+        val selection = session.selection
+        val frame = remember(scene, camera, selection, width, height) {
+            Rasterizer().render(scene, camera, width, height, selection.toSet())
         }
-        Image(
-            bitmap = bitmapOf(frame),
-            contentDescription = "model view",
-            modifier = Modifier.fillMaxSize()
-                .pointerInput(version) {
-                    detectTapGestures { at ->
-                        session.select(session.scene.keyOf(frame.idAt(at.x.roundToInt(), at.y.roundToInt())))
-                        tick.value++
-                    }
-                }
-                .pointerInput(version) {
-                    detectDragGestures { _, drag ->
-                        session.camera = session.camera.orbited(-drag.x * ORBIT_RATE, drag.y * ORBIT_RATE)
-                        tick.value++
-                    }
-                },
-        )
+        val picking = Modifier.pointerInput(frame) {
+            detectTapGestures { at -> session.select(scene.keyOf(frame.idAt(at.x.roundToInt(), at.y.roundToInt()))) }
+        }
+        val orbiting = Modifier.pointerInput(Unit) {
+            detectDragGestures { _, drag -> session.camera = session.camera.orbited(-drag.x * ORBIT_RATE, drag.y * ORBIT_RATE) }
+        }
+        Image(bitmapOf(frame), contentDescription = "model view", modifier = Modifier.fillMaxSize().then(picking).then(orbiting))
         Overlays(session, frame)
     }
+}
+
+/** What the selection shows: a face's facts, or the clearance between two bodies. */
+private fun factsAbout(session: Session): List<Measurement> {
+    val selection = session.selection
+    if (selection.size == 1) return inspect(selection.single())
+    val bodies = selection.map { key -> session.scene.bodies.first { it.id == key.body } }.distinct()
+    if (selection.size != 2 || bodies.size != 2) return emptyList()
+    val (distance, from, to) = meshClearance(bodies[0].mesh, bodies[1].mesh)
+    return listOf(Measurement("clearance (mesh, ±0.02 mm)", "${"%.3f".format(distance)} mm", (from + to) / 2.0))
 }
 
 /** Facts about the selection, drawn next to the geometry they describe. */
 @Composable
 private fun Overlays(session: Session, frame: RenderedFrame) {
-    val density = LocalDensity.current
-    val selection = session.selection
-    val facts: List<Measurement> = when (selection.size) {
-        1 -> inspect(selection.single())
-        2 -> {
-            val bodies = selection.map { key -> session.scene.bodies.first { it.id == key.body } }.distinct()
-            if (bodies.size == 2) {
-                val (distance, from, to) = meshClearance(bodies[0].mesh, bodies[1].mesh)
-                listOf(Measurement("clearance (mesh, ±0.02 mm)", "${"%.3f".format(distance)} mm", (from + to) / 2.0))
-            } else {
-                emptyList()
-            }
-        }
-        else -> emptyList()
-    }
+    val facts = factsAbout(session)
     val anchor = facts.firstOrNull()?.anchor ?: return
     val pixel = session.camera.project(anchor, frame.width, frame.height)?.pixel ?: return
-    val offset = with(density) { IntOffset((pixel.x + TAG_GAP).roundToInt(), (pixel.y - TAG_GAP).roundToInt()) }
+    val offset = IntOffset((pixel.x + TAG_GAP).roundToInt(), (pixel.y - TAG_GAP).roundToInt())
+    val shape = RoundedCornerShape(6.dp)
     Column(
-        Modifier.offset {
-            offset
-        }.background(
-            Theme.tag,
-            RoundedCornerShape(6.dp),
-        ).border(1.dp, Theme.line, RoundedCornerShape(6.dp)).padding(8.dp),
+        Modifier.offset { offset }.background(Theme.tag, shape).border(1.dp, Theme.line, shape).padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        for (fact in facts) {
+        facts.forEach { fact ->
             Row {
                 BasicText("${fact.label}  ", style = Theme.small)
                 BasicText(fact.value, style = Theme.body)
@@ -222,21 +210,17 @@ private fun Overlays(session: Session, frame: RenderedFrame) {
 }
 
 @Composable
-private fun FeaturePanel(session: Session, tick: MutableState<Int>, selected: FeatureId, refresh: () -> Unit) {
-    tick.value
+private fun FeaturePanel(session: Session, selected: FeatureId) {
     val feature = session.document.feature(selected)
     Column(Modifier.width(330.dp).fillMaxHeight().background(Theme.panel).padding(horizontal = 12.dp)) {
         SectionTitle("Parameters")
-        for (parameter in session.document.parameters) {
-            ExpressionRow(parameter.name, parameter.expression) {
-                session.setParameter(parameter.name, it)
-                refresh()
-            }
+        session.document.parameters.forEach { parameter ->
+            ExpressionRow(parameter.name, parameter.expression) { session.setParameter(parameter.name, it) }
         }
         SectionTitle(feature.name)
         when (val definition = feature.definition) {
-            is FeatureDefinition.Code -> CodeEditor(session, selected, definition.source, refresh)
-            is FeatureDefinition.Extrude -> Targets(session, selected, definition, refresh)
+            is FeatureDefinition.Code -> CodeEditor(session, selected, definition.source)
+            is FeatureDefinition.Extrude -> Targets(session, selected, definition)
         }
     }
 }
@@ -244,6 +228,11 @@ private fun FeaturePanel(session: Session, tick: MutableState<Int>, selected: Fe
 @Composable
 private fun ExpressionRow(label: String, value: String, onCommit: (String) -> Unit) {
     var text by remember(value) { mutableStateOf(value) }
+    val commitsOnEnter = Modifier.onPreviewKeyEvent { event ->
+        val commit = event.type == KeyEventType.KeyDown && event.key == Key.Enter
+        if (commit) onCommit(text)
+        commit
+    }
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         BasicText(label, style = Theme.body, modifier = Modifier.width(110.dp))
         BasicTextField(
@@ -252,169 +241,100 @@ private fun ExpressionRow(label: String, value: String, onCommit: (String) -> Un
             textStyle = Theme.code,
             cursorBrush = SolidColor(Theme.accent),
             singleLine = true,
-            modifier = Modifier.weight(1f).background(Theme.raised, RoundedCornerShape(4.dp)).padding(6.dp)
-                .onPreviewKeyEvent { event ->
-                    val commit = event.type == KeyEventType.KeyDown && event.key == Key.Enter
-                    if (commit) onCommit(text)
-                    commit
-                },
+            modifier = Modifier.weight(1f).background(Theme.raised, RoundedCornerShape(4.dp)).padding(6.dp).then(commitsOnEnter),
         )
     }
 }
 
 @Composable
-private fun CodeEditor(session: Session, feature: FeatureId, source: String, refresh: () -> Unit) {
+private fun CodeEditor(session: Session, feature: FeatureId, source: String) {
     var text by remember(source) { mutableStateOf(source) }
-    BasicTextField(
-        text,
-        onValueChange = { text = it },
-        textStyle = Theme.code,
-        cursorBrush = SolidColor(Theme.accent),
-        modifier = Modifier.fillMaxWidth().height(
-            110.dp,
-        ).background(Theme.raised, RoundedCornerShape(4.dp)).padding(8.dp),
-    )
+    val field = Modifier.fillMaxWidth().height(110.dp).background(Theme.raised, RoundedCornerShape(4.dp)).padding(8.dp)
+    BasicTextField(text, onValueChange = { text = it }, textStyle = Theme.code, cursorBrush = SolidColor(Theme.accent), modifier = field)
     Row(Modifier.padding(vertical = 6.dp)) {
-        Box(
-            Modifier.background(Theme.accent, RoundedCornerShape(4.dp)).clickable {
-                session.setCode(feature, text)
-                refresh()
-            }.padding(horizontal = 10.dp, vertical = 4.dp),
-        ) {
+        val button = Modifier.background(Theme.accent, RoundedCornerShape(4.dp)).clickable { session.setCode(feature, text) }
+        Box(button.padding(horizontal = 10.dp, vertical = 4.dp)) {
             BasicText("Run", style = Theme.body.copy(color = Theme.window))
         }
     }
     SectionTitle("Controls from the code")
-    for (control in session.controls(feature)) {
+    session.controls(feature).forEach { control ->
         ExpressionRow(control.label, control.value.toString()) { written ->
-            written.removeSuffix("mm").trim().toDoubleOrNull()?.let {
-                session.setControl(feature, control.id, Quantity.length(it))
-                refresh()
-            }
+            written.removeSuffix("mm").trim().toDoubleOrNull()?.let { session.setControl(feature, control.id, Quantity.length(it)) }
         }
     }
 }
 
 @Composable
-private fun Targets(session: Session, feature: FeatureId, definition: FeatureDefinition.Extrude, refresh: () -> Unit) {
-    val resolution = session.evaluation.targetsOf(feature) ?: run {
-        BasicText(
-            if (definition.operation ==
-                ExtrudeOperation.NewBody
-            ) {
-                "makes a new body"
-            } else {
-                "not evaluated"
-            },
-            style = Theme.small,
-        )
+private fun Targets(session: Session, feature: FeatureId, definition: FeatureDefinition.Extrude) {
+    val resolution = session.evaluation.targetsOf(feature)
+    if (resolution == null) {
+        val makesBody = definition.operation == ExtrudeOperation.NewBody
+        BasicText(if (makesBody) "makes a new body" else "not evaluated", style = Theme.small)
         return
     }
+    val cut = definition.operation as? ExtrudeOperation.Cut
     BasicText("Targets, found from the geometry", style = Theme.small)
-    for (decision in resolution.decisions) {
+    resolution.decisions.forEach { decision ->
         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            BasicText(
-                decision.body.value,
-                style = Theme.body.copy(color = if (decision.included) Theme.good else Theme.muted),
-                modifier = Modifier.width(110.dp),
-            )
-            BasicText(
-                decision.reason.name.lowercase().replace('_', ' '),
-                style = Theme.small,
-                modifier = Modifier.weight(1f),
-            )
-            if (definition.operation is ExtrudeOperation.Cut) {
-                val excluded = decision.body in (definition.operation as ExtrudeOperation.Cut).targets.exclude
-                BasicText(
-                    if (excluded) "include" else "exclude",
-                    style = Theme.small.copy(color = Theme.accent),
-                    modifier = Modifier.clickable {
-                        session.toggleExclude(feature, decision.body)
-                        refresh()
-                    },
-                )
+            val color = if (decision.included) Theme.good else Theme.muted
+            BasicText(decision.body.value, style = Theme.body.copy(color = color), modifier = Modifier.width(110.dp))
+            val reason = decision.reason.name.lowercase().replace('_', ' ')
+            BasicText(reason, style = Theme.small, modifier = Modifier.weight(1f))
+            if (cut != null) {
+                val toggle = Modifier.clickable { session.toggleExclude(feature, decision.body) }
+                val label = if (decision.body in cut.targets.exclude) "include" else "exclude"
+                BasicText(label, style = Theme.small.copy(color = Theme.accent), modifier = toggle)
             }
         }
     }
 }
 
 @Composable
-private fun ProblemsBar(session: Session, tick: MutableState<Int>) {
-    tick.value
+private fun ProblemsBar(session: Session) {
     val problems = session.evaluation.problems
-    Row(
-        Modifier.fillMaxWidth().height(28.dp).background(Theme.panel).padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val text =
-            problems.firstOrNull()?.let { "${it.feature ?: it.parameter}: ${it.message}" }
-                ?: "Model evaluated without problems"
+    val bar = Modifier.fillMaxWidth().height(28.dp).background(Theme.panel).padding(horizontal = 12.dp)
+    Row(bar, verticalAlignment = Alignment.CenterVertically) {
+        val text = problems.firstOrNull()?.let { "${it.feature ?: it.parameter}: ${it.message}" } ?: "Model evaluated without problems"
         BasicText(text, style = Theme.small.copy(color = if (problems.isEmpty()) Theme.muted else Theme.bad))
     }
 }
 
 @Composable
-private fun CommandBox(session: Session, refresh: () -> Unit) {
+private fun CommandBox(session: Session) {
     var query by remember { mutableStateOf("") }
-    val commands = session.commands
-    val titles = rank(query, commands.filter { it.available(session) }.map { it.title })
+    val available = session.commands.filter { it.available(session) }
+    val titles = rank(query, available.map { it.title })
+    val shape = RoundedCornerShape(8.dp)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Column(
-            Modifier.padding(
-                top = 80.dp,
-            ).width(
-                460.dp,
-            ).background(
-                Theme.raised,
-                RoundedCornerShape(8.dp),
-            ).border(1.dp, Theme.line, RoundedCornerShape(8.dp)).padding(10.dp),
-        ) {
+        Column(Modifier.padding(top = 80.dp).width(460.dp).background(Theme.raised, shape).border(1.dp, Theme.line, shape).padding(10.dp)) {
+            val field = Modifier.fillMaxWidth().padding(6.dp)
             BasicTextField(
                 query,
-                onValueChange = {
-                    query = it
-                },
+                onValueChange = { query = it },
                 textStyle = Theme.body,
-                cursorBrush = SolidColor(
-                    Theme.accent,
-                ),
-                modifier = Modifier.fillMaxWidth().padding(6.dp),
+                cursorBrush = SolidColor(Theme.accent),
+                modifier = field,
             )
-            for (title in titles.take(COMMAND_ROWS)) {
-                BasicText(
-                    title,
-                    style = Theme.body,
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        session.commandBoxOpen = false
-                        commands.first { it.title == title }.run(session)
-                        refresh()
-                    }.padding(6.dp),
-                )
+            titles.take(COMMAND_ROWS).forEach { title ->
+                val runs = Modifier.fillMaxWidth().clickable {
+                    session.commandBoxOpen = false
+                    available.first { it.title == title }.run(session)
+                }
+                BasicText(title, style = Theme.body, modifier = runs.padding(6.dp))
             }
         }
     }
 }
 
-/** The frame's pixels as an image Compose can draw: skia's N32 layout here is blue, green, red, alpha. */
-private fun bitmapOf(frame: RenderedFrame) = run {
-    val bytes = ByteArray(frame.width * frame.height * BYTES_PER_PIXEL)
-    for ((index, argb) in frame.colors.withIndex()) {
-        for ((channel, shift) in N32_SHIFTS.withIndex()) {
-            bytes[index * BYTES_PER_PIXEL + channel] = (argb ushr shift and CHANNEL).toByte()
-        }
-    }
-    Image.makeRaster(
-        ImageInfo.makeN32Premul(frame.width, frame.height),
-        bytes,
-        frame.width * BYTES_PER_PIXEL,
-    ).toComposeImageBitmap()
+/** The frame as an image Compose can draw: ARGB ints stored little-endian are skia's N32 layout, blue, green, red, alpha. */
+private fun bitmapOf(frame: RenderedFrame): ImageBitmap {
+    val bytes = ByteBuffer.allocate(frame.colors.size * Int.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+    bytes.asIntBuffer().put(frame.colors)
+    return Image.makeRaster(ImageInfo.makeN32Premul(frame.width, frame.height), bytes.array(), frame.width * Int.SIZE_BYTES)
+        .toComposeImageBitmap()
 }
 
 private const val ORBIT_RATE = 0.008
 private const val TAG_GAP = 14.0
 private const val COMMAND_ROWS = 8
-private const val BYTES_PER_PIXEL = 4
-private const val CHANNEL = 0xFF
-
-/** Where blue, green, red and alpha sit in an ARGB int, in the order skia's N32 layout stores them. */
-private val N32_SHIFTS = listOf(0, 8, 16, 24)

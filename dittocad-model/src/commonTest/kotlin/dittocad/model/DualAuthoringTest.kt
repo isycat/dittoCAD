@@ -46,14 +46,12 @@ class DualAuthoringTest {
         return withCode.adding("drill", cut).first
     }
 
-    private fun sourceOf(document: Document) =
-        (document.feature(FeatureId("F1")).definition as FeatureDefinition.Code).source
+    private fun sourceOf(document: Document) = (document.feature(FeatureId("F1")).definition as FeatureDefinition.Code).source
 
     private fun withSource(document: Document, source: String) =
         document.updating(FeatureId("F1")) { it.copy(definition = FeatureDefinition.Code(source)) }
 
-    private fun volume(document: Document) =
-        MassProperties.of(Evaluator().evaluate(document).bodies.getValue(BodyId("F1/block"))).volume
+    private fun volume(document: Document) = MassProperties.of(Evaluator().evaluate(document).bodies.getValue(BodyId("F1/block"))).volume
 
     @Test
     fun aVisualCutAppliesToACodeBodyAndFollowsCodeEdits() {
@@ -91,9 +89,7 @@ class DualAuthoringTest {
         val controls = controlsOf(parseProgram(looped))
         assertEquals(
             listOf("pitch", "comb#0", "comb#1", "comb#2", "comb#3", "comb#4", "comb#5", "comb#6"),
-            controls.map {
-                it.id
-            },
+            controls.map { it.id },
         )
         assertEquals("comb box.width", controls[3].label)
         val document = document(looped).updating(FeatureId("F2")) { feature ->
@@ -158,7 +154,7 @@ class DualAuthoringTest {
     fun aRunawayProgramStopsWithADiagnostic() {
         val source = "fun f(n) = f(n + 1)\nlet x = f(0)"
         val result = Interpreter("F1", maxSteps = 10_000).run(parseProgram(source))
-        assertTrue(result.diagnostic!!.message.contains("deeper than") || result.diagnostic!!.message.contains("steps"))
+        assertEquals("calls nest deeper than 256", result.diagnostic?.message)
     }
 
     private fun assertNear(expected: Double, actual: Double, what: String = "") {

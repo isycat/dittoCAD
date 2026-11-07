@@ -15,14 +15,14 @@ class SessionTest {
 
     @Test
     fun theSampleHoleCutsTheVisualPlateAndTheCodeBlock() {
-        val session = Session(SampleModel.document())
+        val session = Session(SampleModel.document(), SampleModel.TITLE)
         assertTrue(session.evaluation.problems.isEmpty(), "${session.evaluation.problems}")
         assertEquals(listOf(BodyId("F1"), BodyId("F2/block")), session.evaluation.targetsOf(cut)!!.targets)
     }
 
     @Test
     fun editsThroughControlsAndExcludesKeepTheSelectionAndTheTargetsConsistent() {
-        val session = Session(SampleModel.document())
+        val session = Session(SampleModel.document(), SampleModel.TITLE)
         selectHoleWall(session)
         val wall = session.selection.single().face.name
         session.setControl(FeatureId("F2"), "size", Quantity.length(50.0))
@@ -53,7 +53,7 @@ class SessionTest {
 
     @Test
     fun keysRunWhateverTheKeymapBindsThemTo() {
-        val session = Session(SampleModel.document())
+        val session = Session(SampleModel.document(), SampleModel.TITLE)
         assertTrue(session.runKeys("Ctrl+Space"))
         assertTrue(session.commandBoxOpen)
         selectHoleWall(session)
@@ -66,9 +66,7 @@ class SessionTest {
         assertTrue(session.commandBoxOpen, "Ctrl+Space no longer opens the command box once rebound")
         assertEquals(
             dittocad.viewport.Camera.framing(
-                session.scene.bodies.map {
-                    it.body.bounds
-                }.reduce { a, b -> a.union(b) },
+                session.scene.bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) },
             ),
             session.camera,
         )
@@ -76,7 +74,7 @@ class SessionTest {
 
     @Test
     fun theWindowContentRendersOffScreen() {
-        val session = Session(SampleModel.document())
+        val session = Session(SampleModel.document(), SampleModel.TITLE)
         selectHoleWall(session)
         val file = File(System.getProperty("java.io.tmpdir"), "dittocad-snapshot-test.png")
         writeSnapshot(session, file, width = 1200, height = 760)

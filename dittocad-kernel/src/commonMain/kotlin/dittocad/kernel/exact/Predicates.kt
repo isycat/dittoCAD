@@ -87,13 +87,12 @@ object Predicates {
             Expansion.product(c.y, b.x)
         ).sign
 
-    private fun determinant3(a: Vec3, b: Vec3, c: Vec3): Expansion =
-        (Expansion.product(b.y, c.z) - Expansion.product(c.y, b.z)) *
-            a.x +
-            (Expansion.product(c.y, a.z) - Expansion.product(a.y, c.z)) *
-            b.x +
-            (Expansion.product(a.y, b.z) - Expansion.product(b.y, a.z)) *
-            c.x
+    private fun determinant3(a: Vec3, b: Vec3, c: Vec3): Expansion = (Expansion.product(b.y, c.z) - Expansion.product(c.y, b.z)) *
+        a.x +
+        (Expansion.product(c.y, a.z) - Expansion.product(a.y, c.z)) *
+        b.x +
+        (Expansion.product(a.y, b.z) - Expansion.product(b.y, a.z)) *
+        c.x
 
     private fun exactOrient3d(a: Vec3, b: Vec3, c: Vec3, d: Vec3): Int =
         (determinant3(a, b, c) - determinant3(a, b, d) + determinant3(a, c, d) - determinant3(b, c, d)).sign

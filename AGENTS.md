@@ -1,0 +1,64 @@
+# Working on dittoCAD
+
+These rules apply to every change, by people and agents alike. The manifesto
+([docs/dittoCAD-MANIFESTO.md](docs/dittoCAD-MANIFESTO.md)) defines what dittoCAD is; the plan
+([docs/implementation-plan.md](docs/implementation-plan.md)) records what is proven, what is an experiment and what is
+still an assumption. Review each change against both before committing.
+
+## Code
+
+- Concise, idiomatic, functional Kotlin. Expressions over statements: `map`, `fold`, `sumOf`, `firstOrNull`, `takeIf`
+  and `?:` over loops with `var` and `break`; immutable values; small pure functions; `=` bodies for single
+  expressions; operators (`in`, `[]`, `+`) over `contains`, `get`, `add`; `isEmpty()` over `size == 0`; no needless
+  `this.`.
+- Mutable state lives only where a benchmark shows the need (exact arithmetic, linear algebra, root finding,
+  triangulation, spatial indexes, rasterising) or where the state is the algorithm (a parser's cursor, an
+  interpreter's step count, a cache with a stated bound), confined to one run and behind an immutable result. Nothing
+  long-lived grows without a bound.
+- Types carry meaning: enums, sealed interfaces and value classes over strings, booleans and bare numbers. No magic
+  strings or numbers; a value used in more than one place has one name.
+- State arrives through constructors: no two-phase init, no exposed mutable fields, no blocks of repeated assignments.
+- Generic code stays generic. A special case in shared code is a missing capability in the model: add the capability.
+- Production-grade from the first commit: no hacks, no placeholders, no TODO stubs, no dead code, no silenced
+  failures. An operation that cannot finish returns a `Failure` that names the reason and the elements involved; it
+  never falls back to a guess.
+- What the manifesto requires is never declined as out of scope. Until it is built it is a gap, listed in the plan.
+- No floating-point artifact ever reaches a user. A value a user defines is stored as defined, exactly; an
+  approximation may be cached beside it, but replacing the definition with a number happens only when the user asks.
+  Geometric decisions are exact, never a tolerance guess. Every number a user sees goes through the one formatter. The
+  plan's *Numbers* section says how, and where the slice does not comply yet.
+- Comments: none by default; one line at most, in the present tense, for what the code cannot say (where a tolerance
+  comes from, an order that matters). No history, no narration, no figurative wording.
+- Kernel, model, constraints and viewport are common code (`commonMain`) and build for the JVM and Wasm. Platform code
+  is the exception and says why.
+- No incumbent geometry kernel underneath. A library joins only after its licence is recorded in
+  [docs/assets-review.md](docs/assets-review.md).
+
+## Tests
+
+- Every claim in the plan's Proven column has a test that executes it; a claim without one moves to Experimental.
+- Tests run the real code path and check results (volumes, names, orders, pixels), not implementation details.
+- No regression is acceptable: before a commit, re-run everything the change can affect.
+- Every check is headless or off-screen: no windows, no mouse or keyboard driving.
+
+## Build
+
+- Versions, libraries and components come from card-studio (Compose apps: Kotlin, Compose, Material 3, compose-lib)
+  and moonshine (engine) unless a measurement says otherwise, and the plan records that measurement.
+- Gradle provisions everything; nothing comes from PATH. Tools it downloads go in the build's folder (`build/tools`),
+  not the machine's Gradle home.
+- Nothing in the build uses Node, npm or Yarn. The Wasm tests run in V8, Chrome's JavaScript engine, on its own.
+- ktlint and detekt with card-studio's settings; no `@Suppress`, no baselines.
+- One obvious command per job, listed in the README; a failure names its cause.
+
+## Git
+
+- Work lands on `dev`, one commit per verified piece of work, each building and passing its tests. A commit holds a
+  whole change: corrections and extensions fold into the change they belong to.
+- Conventional Commits, imperative, subject under about 60 characters.
+- Push only when the owner asks.
+
+## Reports
+
+- Plain technical language. State a result, a cause or a timing only after a test or a measurement shows it; say
+  "untested" otherwise.

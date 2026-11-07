@@ -27,8 +27,7 @@ value class BodyId(val value: String) : Comparable<BodyId> {
     override fun toString(): String = value
 
     companion object {
-        fun of(feature: FeatureId, declared: String? = null): BodyId =
-            BodyId(declared?.let { "${feature.value}/$it" } ?: feature.value)
+        fun of(feature: FeatureId, declared: String? = null): BodyId = BodyId(declared?.let { "${feature.value}/$it" } ?: feature.value)
     }
 }
 

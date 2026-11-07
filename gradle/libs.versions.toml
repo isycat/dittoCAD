@@ -1,8 +1,9 @@
 [versions]
-kotlin = "2.3.10"
+kotlin = "2.4.21"
 kotlinx-serialization = "1.9.0"
 kotlinx-coroutines = "1.10.2"
 compose = "1.12.2"
+material3 = "1.9.0"
 skiko = "0.150.2"
 ktlintGradle = "14.2.0"
 ktlint = "1.8.0"
@@ -12,7 +13,10 @@ detekt = "1.23.8"
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "kotlinx-coroutines" }
 compose-foundation = { module = "org.jetbrains.compose.foundation:foundation-desktop", version.ref = "compose" }
-compose-ui-test = { module = "org.jetbrains.compose.ui:ui-test-junit4-desktop", version.ref = "compose" }
+compose-ui-test = { module = "org.jetbrains.compose.ui:ui-test-desktop", version.ref = "compose" }
+compose-material3 = { module = "org.jetbrains.compose.material3:material3-desktop", version.ref = "material3" }
+# The owner's component library, built from the compose-lib submodule (settings.gradle.kts substitutes it).
+compose-lib = { module = "com.github.isycat:compose-lib", version = "v1.0.2" }
 skiko-windows = { module = "org.jetbrains.skiko:skiko-awt-runtime-windows-x64", version.ref = "skiko" }
 skiko-linux = { module = "org.jetbrains.skiko:skiko-awt-runtime-linux-x64", version.ref = "skiko" }
 skiko-macos-x64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-macos-x64", version.ref = "skiko" }

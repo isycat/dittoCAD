@@ -7,6 +7,9 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -32,7 +35,7 @@ class AssemblySolverTest {
     private fun hinged(vararg extra: Relation) = Assembly(
         placements = mapOf(
             base to Transform.IDENTITY,
-            lid to Transform.translation(Vec3(3.0, -2.0, 14.0)).after(Transform.rotation(Vec3(1.0, 1.0, 0.0), 0.2)),
+            lid to (Transform.translation(Vec3(3.0, -2.0, 14.0)) after Transform.rotation(Vec3(1.0, 1.0, 0.0), 0.2)),
         ),
         grounded = setOf(base),
         relations = listOf(Relation.Mate(baseTop, lidBottom), Relation.Concentric(basePin, lidHole)) + extra,
@@ -56,9 +59,7 @@ class AssemblySolverTest {
         assertTrue(abs(abs(motion.direction dot Vec3.Z) - 1.0) < 1e-6, "it turns about the pin's direction: $motion")
         assertTrue(
             abs(
-                (motion.point - Vec3(5.0, 5.0, 0.0)).let {
-                    Vec3(it.x, it.y, 0.0)
-                }.length,
+                (motion.point - Vec3(5.0, 5.0, 0.0)).let { Vec3(it.x, it.y, 0.0) }.length,
             ) < 1e-5,
             "about the pin's line: $motion",
         )
@@ -69,7 +70,7 @@ class AssemblySolverTest {
         val placed = assertIs<Placement.Solved>(solver.place(hinged(Relation.Angle(baseEdge, lidEdge, PI / 6))))
         assertEquals(0, placed.freedom)
         val direction = placed.placements.getValue(lid).direction(Vec3.X)
-        assertTrue(abs((direction dot Vec3.X) - kotlin.math.cos(PI / 6)) < 1e-9)
+        assertTrue(abs((direction dot Vec3.X) - cos(PI / 6)) < 1e-9)
     }
 
     @Test
@@ -129,18 +130,18 @@ class AssemblySolverTest {
                     lid,
                     corner,
                     Vec3(
-                        5.0 + 15.0 * kotlin.math.cos(0.3),
-                        5.0 + 15.0 * kotlin.math.sin(0.3),
+                        5.0 + 15.0 * cos(0.3),
+                        5.0 + 15.0 * sin(0.3),
                         10.0,
                     ),
                 ),
             )
         val turned = small.placements.getValue(lid)
         assertNear(Vec3(5.0, 5.0, 10.0), turned.point(Vec3(5.0, 5.0, 0.0)), "the hole stays on the pin")
-        assertTrue(abs(kotlin.math.atan2(turned.direction(Vec3.X).y, turned.direction(Vec3.X).x) - 0.3) < 1e-4)
+        assertTrue(abs(atan2(turned.direction(Vec3.X).y, turned.direction(Vec3.X).x) - 0.3) < 1e-4)
         val far = assertIs<Placement.Solved>(solver.drag(assembly, lid, corner, Vec3(5.0, 20.0, 10.0)))
         val stopped = far.placements.getValue(lid).direction(Vec3.X)
-        assertTrue(abs(kotlin.math.atan2(stopped.y, stopped.x) - PI / 4) < 1e-6, "it stops at 45 degrees: $stopped")
+        assertTrue(abs(atan2(stopped.y, stopped.x) - PI / 4) < 1e-6, "it stops at 45 degrees: $stopped")
     }
 
     @Test

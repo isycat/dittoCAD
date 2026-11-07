@@ -1,7 +1,10 @@
 package dittocad.constraints
 
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Face
@@ -23,8 +26,7 @@ sealed interface Reference {
 
     /** A line: a cylinder's axis, a straight edge. */
     data class Axis(override val part: PartId, val origin: Vec3, val direction: Vec3) : Reference {
-        fun placed(placement: Transform) =
-            copy(origin = placement.point(origin), direction = placement.direction(direction))
+        fun placed(placement: Transform) = copy(origin = placement.point(origin), direction = placement.direction(direction))
     }
 
     /** A planar face, its normal pointing out of the part. */
@@ -33,12 +35,15 @@ sealed interface Reference {
     }
 
     companion object {
-        /** The reference a selected face offers: a planar face its plane, a cylindrical face its axis. */
+        /** The reference a selected face offers: a planar face its plane, a cylindrical face its axis, a spherical face its centre. */
         fun of(part: PartId, face: Face): Reference {
             val sample = face.edges.first().midpoint
             return when (val surface = face.surface) {
                 is Plane -> PlaneFace(part, surface.frame.origin, face.normalAt(sample))
                 is Cylinder -> Axis(part, surface.frame.origin, surface.frame.z)
+                is Sphere -> Point(part, surface.frame.origin)
+                is Torus -> Axis(part, surface.frame.origin, surface.frame.z)
+                is Cone -> Axis(part, surface.frame.origin, surface.frame.z)
             }
         }
     }
@@ -79,10 +84,4 @@ sealed interface Relation {
 }
 
 /** A limit on the angle between two axes while parts move, as a hinge's stops. */
-data class AngleLimit(
-    val a: Reference.Axis,
-    val b: Reference.Axis,
-    val minimum: Double,
-    val maximum: Double,
-    val about: Vec3,
-)
+data class AngleLimit(val a: Reference.Axis, val b: Reference.Axis, val minimum: Double, val maximum: Double, val about: Vec3)

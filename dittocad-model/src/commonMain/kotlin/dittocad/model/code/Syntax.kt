@@ -15,6 +15,22 @@ class CodeException(val diagnostic: CodeDiagnostic) : RuntimeException(diagnosti
 
 internal fun codeError(message: String, span: Span): Nothing = throw CodeException(CodeDiagnostic(message, span))
 
+/** Code read or run, or the diagnostic that stopped it. */
+sealed interface Checked<out T> {
+    data class Accepted<T>(val value: T) : Checked<T>
+
+    data class Rejected(val diagnostic: CodeDiagnostic) : Checked<Nothing>
+
+    fun valueOrNull(): T? = (this as? Accepted)?.value
+}
+
+/** Runs [block], turning the diagnostic of a [CodeException] into a value. */
+inline fun <T> checked(block: () -> T): Checked<T> = try {
+    Checked.Accepted(block())
+} catch (failure: CodeException) {
+    Checked.Rejected(failure.diagnostic)
+}
+
 sealed interface Expr {
     val span: Span
 }
@@ -35,8 +51,7 @@ data class Negation(val operand: Expr, override val span: Span) : Expr
 data class ListLiteral(val items: List<Expr>, override val span: Span) : Expr
 
 /** `for i in from until to { body }`: the list of [body] for each whole number from [from] below [until]. */
-data class ForEach(val variable: String, val from: Expr, val until: Expr, val body: Expr, override val span: Span) :
-    Expr
+data class ForEach(val variable: String, val from: Expr, val until: Expr, val body: Expr, override val span: Span) : Expr
 
 sealed interface Statement {
     val name: String
@@ -45,27 +60,12 @@ sealed interface Statement {
 }
 
 /** A named value the model exposes as a parameter: visual controls and other features can read and set it. */
-data class ParamDeclaration(
-    override val name: String,
-    val value: Expr,
-    override val nameSpan: Span,
-    override val span: Span,
-) : Statement
+data class ParamDeclaration(override val name: String, val value: Expr, override val nameSpan: Span, override val span: Span) : Statement
 
-data class LetDeclaration(
-    override val name: String,
-    val value: Expr,
-    override val nameSpan: Span,
-    override val span: Span,
-) : Statement
+data class LetDeclaration(override val name: String, val value: Expr, override val nameSpan: Span, override val span: Span) : Statement
 
 /** A solid the program contributes to the model as a body of its own. */
-data class BodyDeclaration(
-    override val name: String,
-    val value: Expr,
-    override val nameSpan: Span,
-    override val span: Span,
-) : Statement
+data class BodyDeclaration(override val name: String, val value: Expr, override val nameSpan: Span, override val span: Span) : Statement
 
 data class FunctionDeclaration(
     override val name: String,
