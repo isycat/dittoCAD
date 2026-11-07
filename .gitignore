@@ -1,0 +1,30 @@
+# Local agent instructions.
+CLAUDE.md
+
+# Build outputs and local state.
+.gradle/
+build/
+.kotlin/
+.idea/
+*.iml
+local.properties
+
+# Compose web / WebAssembly tooling.
+node_modules/
+
+# Rust components.
+target/
+
+# JVM crash and profiler output.
+hs_err_pid*.log
+replay_pid*.log
+*.hprof
+*.jfr
+
+# Re-include what a global excludes file may hide, so every clone tracks the same files.
+!.gitignore
+!.gitattributes
+!.github/
+!lib/
+!dist/
+!out/
