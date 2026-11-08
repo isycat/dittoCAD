@@ -25,9 +25,11 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.transformed
+import dittocad.numbers.floatingPointArtifacts
 import kotlin.math.PI
 import kotlin.math.acos
 import kotlin.math.asin
+import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
@@ -53,6 +55,7 @@ class BlendCorpusTest {
         val failed = assertIs<Outcome.Failed>(outcome, "this case now works: give it its answer among the cases above")
         assertEquals(FailureKind.UNSUPPORTED_GEOMETRY, failed.failure.kind, failed.failure.message)
         assertTrue(what in failed.failure.message && "not built yet" in failed.failure.message, failed.failure.message)
+        assertEquals(emptyList(), floatingPointArtifacts(failed.failure.message), failed.failure.message)
     }
 
     /** The section a fillet of radius [r] takes from a wedge of angle [wedge]: the kite to the ball's centre less its sector. */
@@ -440,14 +443,15 @@ class BlendCorpusTest {
         assertEquals(4, result.faces.count { it.surface is Torus }, "a quarter torus round each upright fillet")
     }
 
+    /** A chamfer along an open curved edge, the half of a tee's junction, which ends at corners. */
     @Test
-    fun aRimCutAtASlantIsNotBuiltYet() {
-        val slanted = Booleans.subtract(
-            cylinder(10.0, 20.0),
-            box(40.0, 40.0, 20.0, Vec3(-20.0, -20.0, 0.0), "cut")
-                .transformed(Transform.translation(Vec3(0.0, 0.0, 15.0)) after Transform.rotation(Vec3.X, 0.4)),
+    fun aChamferOnAnOpenCurvedEdgeIsNotBuiltYet() {
+        val tee = Booleans.union(
+            cylinder(10.0, 40.0, Frame(Vec3(0.0, 0.0, -20.0), Vec3.X, Vec3.Y), "a"),
+            cylinder(4.0, 25.0, Frame.fromZ(Vec3.ZERO, Vec3.X, Vec3.Y), "b"),
         ).orThrow()
-        assertNotBuiltYet(Blends.fillet(slanted, edge(slanted, "cylinder.side0", "cut.bottom"), 1.0, "f"), "slant")
+        val half = Booleans.subtract(tee, box(100.0, 50.0, 100.0, Vec3(-50.0, -50.0, -50.0), "cut")).orThrow()
+        assertNotBuiltYet(Blends.chamfer(half, edge(half, "a.side0", "b.side0"), 1.0, "c"), "chamfers on curved edges")
     }
 
     /** A step's concave fillet climbs over its lip's convex one in a torus; at w across, a disc of 2r − √(r² − w²). */
@@ -472,6 +476,240 @@ class BlendCorpusTest {
         assertTrue(kotlin.math.abs(meshVolume / checkedProperties(result).volume - 1) < 2e-3, "mesh volume $meshVolume")
         val all = meeting + edge(stepped, "step.side1", "box.side0")
         assertNotBuiltYet(Blends.fillet(stepped, all, r, "f"), "both kinds")
+    }
+
+    /** A step whose riser is turned about the vertical: the concave fillet's ball can no longer climb the convex one on a circle. */
+    @Test
+    fun convexAndConcaveFilletsMeetingWhereTheirFacesAreNotSquareAreNotBuiltYet() {
+        val riser = Solids.extrude(
+            Profile.polygon(listOf(Vec2(0.0, 0.0), Vec2(20.0, 0.0), Vec2(25.0, 30.0), Vec2(0.0, 30.0))),
+            Frame.WORLD,
+            10.0,
+            "step",
+        )
+            .orThrow()
+            .transformed(Transform.translation(Vec3(0.0, 0.0, 20.0)))
+        val stepped = Booleans.union(block(), riser).orThrow()
+        val meeting = edge(stepped, "box.top", "step.side1") + edge(stepped, "box.top", "box.side0")
+        assertNotBuiltYet(Blends.fillet(stepped, meeting, 2.0, "f"), "not square")
+    }
+
+    /** Two of the pyramid's lateral edges filleted meet in a mitre at its apex, the fourth face cutting both past the seam. */
+    @Test
+    fun twoOfFourEdgesFilletedAtAVertexMeetInAMitreTheFourthFaceCuts() {
+        val body = pyramid()
+        val (first, second) = edge(body, "c0.bottom", "c1.bottom").single() to edge(body, "c1.bottom", "c2.bottom").single()
+        val r = 1.5
+        val filleted = Blends.fillet(body, listOf(first, second), r, "f").orThrow()
+        val removed = Booleans.subtract(
+            Booleans.subtract(body, sweptSection(body, first, r)).orThrow(),
+            sweptSection(body, second, r),
+        ).orThrow()
+        assertNear(
+            checkedProperties(removed).volume,
+            checkedProperties(filleted).volume,
+            what = "the fillets against their swept sections cut away",
+        )
+    }
+
+    @Test
+    fun threeOfFourEdgesFilletedAtAVertexAreNotBuiltYet() {
+        val body = pyramid()
+        val three = (0..2).flatMap { edge(body, "c$it.bottom", "c${it + 1}.bottom") }
+        assertNotBuiltYet(Blends.fillet(body, three, 1.0, "f"), "some but not all")
+    }
+
+    /** A pyramid whose four faces slope unevenly to an apex at (10, 15, 15), so fillets at its apex have balls meeting at no one point. */
+    private fun unevenPyramid(): Body = listOf(
+        Transform.rotation(Vec3.X, kotlin.math.atan(1.0)),
+        Transform.rotation(Vec3.Y, -kotlin.math.atan(1.5)),
+        Transform.translation(Vec3(0.0, 20.0, 0.0)) after Transform.rotation(Vec3.X, -kotlin.math.atan(3.0)),
+        Transform.translation(Vec3(20.0, 0.0, 0.0)) after Transform.rotation(Vec3.Y, kotlin.math.atan(1.5)),
+    ).mapIndexed { index, placement -> box(100.0, 100.0, 100.0, Vec3(-50.0, -50.0, 0.0), "c$index").transformed(placement) }
+        .fold(block(20.0, 20.0, 20.0)) { body, cut -> Booleans.subtract(body, cut).orThrow() }
+
+    /**
+     * Every edge of the uneven pyramid filleted: the ball rolls round its apex over two corners of the cap the moved-in
+     * planes leave, with a strip between the faces across the cap. The result is the inner pyramid grown by the radius,
+     * whose volume and area Steiner's formula gives from the inner pyramid's own: V + rA + r²ΣLθ/2 + 4πr³/3.
+     */
+    @Test
+    fun anUnevenPyramidRoundedAllOverRollsTheBallRoundItsApex() {
+        val body = unevenPyramid()
+        val sides = (0..3).map { "c$it.bottom" }
+        val edges = sides.indices.flatMap { edge(body, sides[it], sides[(it + 1) % 4]) + edge(body, "box.bottom", sides[it]) }
+        assertEquals(8, edges.size)
+        val r = 1.0
+        val inner = Polytope(
+            listOf(
+                Vec3(0.0, -1.0, 1.0) to 0.0,
+                Vec3(-1.5, 0.0, 1.0) to 0.0,
+                Vec3(0.0, 3.0, 1.0) to 60.0,
+                Vec3(1.5, 0.0, 1.0) to 30.0,
+                Vec3(0.0, 0.0, -1.0) to 0.0,
+            )
+                .map { (n, d) -> n.normalized() to d / n.length - r },
+        )
+        val volume = inner.volume + r * inner.area + r * r * inner.ridges / 2 + 4 * PI * r * r * r / 3
+        val area = inner.area + r * inner.ridges + 4 * PI * r * r
+        val rounded = Blends.fillet(body, edges, r, "f").orThrow()
+        assertSolid(rounded, volume, area)
+        assertEquals(
+            6,
+            rounded.faces.count {
+                it.surface is dittocad.kernel.geometry.Sphere
+            },
+            "two ball patches at the apex, one at each base corner",
+        )
+        assertTrue(
+            rounded.faces.any {
+                it.name.value in setOf("f[c0.bottom|c2.bottom]", "f[c1.bottom|c3.bottom]")
+            },
+            "a strip across the cap",
+        )
+    }
+
+    /** A convex polytope `n·p ≤ d` from its planes: its corners, faces, volume, area, and the sum over edges of length times turn. */
+    private class Polytope(planes: List<Pair<Vec3, Double>>) {
+        private val corners: List<Pair<Vec3, Set<Int>>> = planes.indices.flatMap { i ->
+            (i + 1 until planes.size).flatMap { j -> (j + 1 until planes.size).map { k -> listOf(i, j, k) } }
+        }.mapNotNull { (i, j, k) ->
+            val (a, b, c) = listOf(planes[i], planes[j], planes[k])
+            val det = a.first dot (b.first cross c.first)
+            if (kotlin.math.abs(det) <
+                1e-12
+            ) {
+                null
+            } else {
+                (
+                    (b.first cross c.first) * a.second + (c.first cross a.first) * b.second +
+                        (a.first cross b.first) * c.second
+                    ) /
+                    det
+            }
+        }.filter { p -> planes.all { (n, d) -> (n dot p) <= d + 1e-9 } }
+            .fold(emptyList<Vec3>()) { kept, p -> if (kept.any { it.distanceTo(p) < 1e-9 }) kept else kept + p }
+            .map { p -> p to planes.indices.filter { kotlin.math.abs((planes[it].first dot p) - planes[it].second) < 1e-9 }.toSet() }
+
+        private val faceAreas: List<Pair<Double, Double>> = planes.indices.map { i ->
+            val on = corners.filter { i in it.second }.map { it.first }
+            val centre = on.reduce(Vec3::plus) / on.size.toDouble()
+            val n = planes[i].first
+            val u = n.anyPerpendicular()
+            val v = n cross u
+            val ring = on.sortedBy { kotlin.math.atan2((it - centre) dot v, (it - centre) dot u) }
+            val area = (ring.indices.sumOf { (ring[it] - centre) cross (ring[(it + 1) % ring.size] - centre) dot n }) / 2
+            area to planes[i].second
+        }
+
+        val area: Double = faceAreas.sumOf { it.first }
+        val volume: Double = faceAreas.sumOf { (a, d) -> a * d } / 3
+        val ridges: Double = planes.indices.sumOf { i ->
+            (i + 1 until planes.size).sumOf { j ->
+                val shared = corners.filter { i in it.second && j in it.second }.map { it.first }
+                if (shared.size ==
+                    2
+                ) {
+                    shared[0].distanceTo(shared[1]) * kotlin.math.acos((planes[i].first dot planes[j].first).coerceIn(-1.0, 1.0))
+                } else {
+                    0.0
+                }
+            }
+        }
+    }
+
+    /**
+     * A circular segment's arc and chord top edges both filleted meet at its corners in a seam where both balls' paths,
+     * moved out towards their walls, cross. Over the top each point loses r − √(r² − m²), m the larger of how far it lies
+     * beyond the arc's path circle and beyond the chord's path line: split where each is the larger, those integrate in
+     * one variable each.
+     */
+    @Test
+    fun anArcFilletMeetingAStraightOneAtACornerMeetsItInASeam() {
+        val (radius, chord, height, r) = listOf(10.0, 4.0, 6.0, 1.5)
+        val half = sqrt(radius * radius - chord * chord)
+        val profile = Profile(
+            ProfileLoop.Path(
+                Vec2(chord, -half),
+                listOf(Segment.ArcTo(Vec2(chord, half), Vec2(0.0, 0.0), counterclockwise = true), Segment.LineTo(Vec2(chord, -half))),
+            ),
+        )
+        val segment = Solids.extrude(profile, Frame.WORLD, height, "seg").orThrow()
+        val both = edge(segment, "seg.top", "seg.side0") + edge(segment, "seg.top", "seg.side1")
+        val filleted = Blends.fillet(segment, both, r, "f").orThrow()
+        val angle = acos(chord / radius)
+        val before = height * radius * radius * (2 * angle - sin(2 * angle)) / 2
+        val arcSide = simpson(0.0, PI / 2) { phi ->
+            val rho = radius - r + r * sin(phi)
+            (r - r * cos(phi)) * 2 * acos((chord + radius - rho) / rho) * rho * r * cos(phi)
+        }
+        val chordSide = simpson(0.0, PI / 2) { phi ->
+            val x = chord + r - r * sin(phi)
+            (r - r * cos(phi)) * 2 * sqrt((chord + radius - x) * (chord + radius - x) - x * x) * r * cos(phi)
+        }
+        assertNear(
+            before - arcSide - chordSide,
+            checkedProperties(filleted).volume,
+            what = "an arc's fillet and a chord's meeting in seams",
+        )
+    }
+
+    /**
+     * A lens, two discs of radius R whose centres lie D apart, filleted along both its top arcs: they meet at its corners in
+     * seams. A point at distance ρ from one centre lies beyond that arc's path by ρ − (R − r), and that arc is the deeper
+     * one where the other centre is no nearer than ρ by the law of cosines: an angle of 2 acos((ρ² + D² − ρ²)/(2ρD)) = 2
+     * acos(D / 2ρ) round each centre.
+     */
+    @Test
+    fun twoArcFilletsMeetingAtACornerMeetInASeam() {
+        val (radius, apart, height, r) = listOf(10.0, 12.0, 5.0, 1.5)
+        val half = sqrt(radius * radius - apart * apart / 4)
+        val profile = Profile(
+            ProfileLoop.Path(
+                Vec2(apart / 2, -half),
+                listOf(
+                    Segment.ArcTo(Vec2(apart / 2, half), Vec2(0.0, 0.0), counterclockwise = true),
+                    Segment.ArcTo(Vec2(apart / 2, -half), Vec2(apart, 0.0), counterclockwise = true),
+                ),
+            ),
+        )
+        val lens = Solids.extrude(profile, Frame.WORLD, height, "lens").orThrow()
+        val both = edge(lens, "lens.top", "lens.side0") + edge(lens, "lens.top", "lens.side1")
+        val filleted = Blends.fillet(lens, both, r, "f").orThrow()
+        val angle = acos(apart / (2 * radius))
+        val before = height * radius * radius * (2 * angle - sin(2 * angle))
+        val perArc = simpson(0.0, PI / 2) { phi ->
+            val rho = radius - r + r * sin(phi)
+            (r - r * cos(phi)) * 2 * acos(apart / (2 * rho)) * rho * r * cos(phi)
+        }
+        assertNear(before - 2 * perArc, checkedProperties(filleted).volume, what = "two arcs' fillets meeting in seams")
+    }
+
+    /** A box's upright filleted, then only the quarter circle it leaves on the top: that arc runs on smoothly into straight edges. */
+    @Test
+    fun aFilletAcrossAnEarlierFilletEndingAtASmoothJoinIsNotBuiltYet() {
+        val body = block()
+        val rounded = Blends.fillet(body, edge(body, "box.side0", "box.side1"), 5.0, "v").orThrow()
+        val arc = rounded.faceNamed(FaceName("box.top"))!!.edges.filter { it.curve !is Line }
+        assertEquals(1, arc.size)
+        assertNotBuiltYet(Blends.fillet(rounded, arc, 2.0, "t"), "runs on smoothly")
+    }
+
+    /** Two box edges meeting at a corner, each with a radius that changes along it. */
+    @Test
+    fun filletsOfVaryingRadiusMeetingAtACornerAreNotBuiltYet() {
+        val body = block()
+        val two = edge(body, "box.top", "box.side0") + edge(body, "box.top", "box.side1")
+        assertNotBuiltYet(Blends.filletVarying(body, two, 2.0, 4.0, "f"), "of varying radius meeting another blend")
+    }
+
+    @Test
+    fun aFilletOfVaryingRadiusOnARimIsNotBuiltYet() {
+        val disc = cylinder(10.0, 5.0)
+        assertNotBuiltYet(
+            Blends.filletVarying(disc, edge(disc, "cylinder.top", "cylinder.side0"), 1.0, 2.0, "f"),
+            "varying radius on curved edges",
+        )
     }
 
     private fun simpson(from: Double, to: Double, f: (Double) -> Double): Double {

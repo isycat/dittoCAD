@@ -147,6 +147,15 @@ data class TorusSection(val origin: Vec3, val up: Vec3, val toward: Vec3, val al
         return up * (minor * cos(t)) + along * (sin(t / 2) * root / 2 + cos(t / 2) * minor * minor * sin(t) / root)
     }
 
+    /** The second derivative, differentiating [derivative] term by term. */
+    internal fun secondDerivative(t: Double): Vec3 {
+        val root = sqrt(spread(t))
+        val squared = minor * minor
+        val across = cos(t / 2) * root / QUARTER_TURNS - sin(t / 2) * squared * sin(t) / root +
+            cos(t / 2) * squared * cos(t) / root + cos(t / 2) * squared * squared * sin(t) * sin(t) / (root * root * root)
+        return up * (-minor * sin(t)) + along * across
+    }
+
     override fun parameter(p: Vec3): Double {
         val offset = p - origin
         val height = offset dot up
@@ -178,5 +187,6 @@ data class TorusSection(val origin: Vec3, val up: Vec3, val toward: Vec3, val al
 
     private companion object {
         const val EXTREME_SAMPLES = 64
+        const val QUARTER_TURNS = 4.0
     }
 }

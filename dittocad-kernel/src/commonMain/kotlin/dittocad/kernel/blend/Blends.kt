@@ -12,7 +12,9 @@ import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
@@ -21,6 +23,9 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.numbers.Notation
+import dittocad.numbers.Rational
+import dittocad.numbers.Real
 import kotlin.math.ceil
 
 /** Chamfers and fillets on any straight edges between planar faces, swept along the edges as they are now, built from exact pieces. */
@@ -49,6 +54,28 @@ object Blends {
             BlendBuild(body, edges, Section.Round(radius), name, tolerance).result()
         }
 
+    /**
+     * Fillets whose radius runs linearly along each edge, from [from] at its start vertex to [to] at its end; on a
+     * straight edge between planes the balls sweep a cone.
+     */
+    fun filletVarying(
+        body: Body,
+        edges: List<Edge>,
+        from: Double,
+        to: Double,
+        name: String,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+    ): Outcome<Body> = outcomeOf {
+        if (from <= 0.0 || to <= 0.0) {
+            fail(
+                FailureKind.INVALID_INPUT,
+                "a fillet of no radius at an end removes nothing there",
+                remedy = "use positive radii",
+            )
+        }
+        BlendBuild(body, edges, Section.Round(from, to), name, tolerance).result()
+    }
+
     /** The edges between faces descended from [a] and from [b]: every piece of the edge the two faces had when named. */
     fun edgesBetween(body: Body, a: FaceName, b: FaceName): List<Edge> {
         val users = body.faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
@@ -74,18 +101,28 @@ private class BlendBuild(
     private val chosen = edges.distinct().ifEmpty {
         fail(FailureKind.INVALID_INPUT, "no edge to blend", remedy = "select at least one edge")
     }
-    private val rims: Map<Edge, Rim> = chosen.filter { it.curve is Circle }.associateWith(::rim)
+    private val varying: Map<Edge, VaryingSweep> = chosen.filter {
+        (section as? Section.Round)?.varies == true
+    }.associateWith(::varyingSweep)
+    private val curved = chosen.filter { it !in varying && !Rim.fits(it, usersOf(it), tolerance) && !straightBetweenPlanes(it) }
+    private val bands: Map<Edge, ChamferBand> = curved.filter { section is Section.Flat && it.isClosed }
+        .associateWith { ChamferBand(it, usersOf(it), section.size, name) }
+    private val balls: Map<Edge, RollingBall> = curved.filter {
+        it !in bands
+    }.associateWith { RollingBall(it, usersOf(it), section, name, tolerance) }
+    private val openBalls = balls.filterKeys { !it.isClosed }
+    private val rims: Map<Edge, Rim> = chosen.filter { it.curve is Circle && it !in curved && it !in varying }.associateWith(::rim)
     private val arcs = rims.filterKeys { !it.isClosed }
-    private val sweeps: Map<Edge, Sweep> = chosen.filterNot { it in rims }.associateWith(::sweep)
+    private val sweeps: Map<Edge, Sweep> = chosen.filterNot { it in rims || it in curved || it in varying }.associateWith(::sweep)
     private val turns = body.faces.flatMap { face ->
         face.loops.flatMap { loop ->
             loop.coedges.mapIndexed { index, use -> Turn(face, use, loop.coedges[(index + 1) % loop.coedges.size]) }
         }
     }.groupBy { it.arriving.endVertex }
-    private val joints: Map<Vertex, Joint> = (sweeps.keys + arcs.keys).flatMap {
+    private val joints: Map<Vertex, Joint> = (sweeps.keys + arcs.keys + openBalls.keys + varying.keys).flatMap {
         listOf(it.startVertex, it.endVertex)
     }.distinct().let { vertices ->
-        val corners = Corners(sweeps, arcs, name, tolerance)
+        val corners = Corners(sweeps, arcs, openBalls, varying, name, tolerance)
         vertices.associateWith { corners.joint(it, turns.getValue(it)) }
     }
     private val contactEdges = sweeps.values.flatMap { sweep ->
@@ -94,19 +131,38 @@ private class BlendBuild(
         listOf(arc.plane to arc.planeCircle, arc.wall to arc.wallCircle).map { (face, circle) ->
             val from = joints.getValue(arc.edge.startVertex).contacts.getValue(arc.edge to face)
             val to = joints.getValue(arc.edge.endVertex).contacts.getValue(arc.edge to face)
-            (arc.edge to face) to Edge(circle, arc.edge.start, arc.edge.end, from, to)
+            val start = circle.parameter(from.position)
+            (arc.edge to face) to Edge(circle, start, start + wrapped(circle.parameter(to.position) - start, 0.0, TWO_PI), from, to)
+        }
+    }.toMap() + openBalls.values.flatMap { ball ->
+        listOf(ball.first, ball.second).map { face ->
+            val from = joints.getValue(ball.edge.startVertex).contacts.getValue(ball.edge to face)
+            val to = joints.getValue(ball.edge.endVertex).contacts.getValue(ball.edge to face)
+            (ball.edge to face) to along(ball.contactOn(face), from, to, ball.edge.midpoint)
+        }
+    }.toMap() + varying.values.flatMap { cone ->
+        listOf(cone.forward, cone.backward).map { face ->
+            val from = joints.getValue(cone.edge.startVertex).contacts.getValue(cone.edge to face)
+            val to = joints.getValue(cone.edge.endVertex).contacts.getValue(cone.edge to face)
+            val line = cone.contact(face)
+            (cone.edge to face) to Edge(line, line.parameter(from.position), line.parameter(to.position), from, to)
         }
     }.toMap()
     private val reEnded = joints.values.flatMap { it.ends.keys }.distinct().associateWith(::reEnd)
 
     fun result(): Body {
         requireRoom()
+        balls.values.forEach(RollingBall::requireRoom)
         val faces = body.faces.map(::rebuilt)
         faces.filter { it.surface is Plane && touched(it) }.forEach(::requireSimple)
-        val closed = rims.values.filter { it.edge.isClosed }.map(Rim::face)
+        val closed =
+            rims.values.filter { it.edge.isClosed }.map(Rim::face) + balls.values.filter { it.edge.isClosed }.map(RollingBall::band) +
+                bands.values.map(ChamferBand::band)
         val straight = sweeps.values.map { sweptFace(it.edge, it.forward, it.backward, it.surface, it.surfaceForward) }
         val round = arcs.values.map { sweptFace(it.edge, it.plane, it.wall, it.surface, it.surfaceForward) }
-        val swept = named(straight + round + closed)
+        val rolled = openBalls.values.map { sweptFace(it.edge, it.first, it.second, it.surface, it.surfaceForward) }
+        val conical = varying.values.map { sweptFace(it.edge, it.forward, it.backward, it.surface, it.surfaceForward) }
+        val swept = named(straight + round + rolled + conical + closed)
         val blended = Body(faces + swept + joints.values.flatMap(Joint::corners))
         val findings = BodyCheck.findings(blended, tolerance)
         if (findings.isNotEmpty()) {
@@ -142,6 +198,28 @@ private class BlendBuild(
         return Sweep(edge, forward, backward, section, tolerance)
     }
 
+    private fun varyingSweep(edge: Edge): VaryingSweep {
+        val users = usersOf(edge)
+        if (!straightBetweenPlanes(edge)) {
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "fillets of varying radius on curved edges or beside curved faces are not built yet",
+                listOf(edge.midpoint),
+                users.map { it.first.name },
+            )
+        }
+        val round = section as Section.Round
+        return VaryingSweep(
+            edge,
+            users.single {
+                it.second.forward
+            }.first,
+            users.single { !it.second.forward }.first,
+            round.radius,
+            round.endRadius,
+        )
+    }
+
     private fun rim(edge: Edge): Rim {
         val users = usersOf(edge)
         val surfaces = users.map { it.first.surface }
@@ -171,8 +249,16 @@ private class BlendBuild(
         users.map { it.first.name },
     )
 
+    /** Whether a contact edge runs from where the blend starts to where it ends, the way the blended edge runs. */
+    private fun runsAlongEdge(contact: Edge?, edge: Edge, face: Face): Boolean =
+        contact == null || contact.startVertex === joints[edge.startVertex]?.contacts?.get(edge to face) || contact.isClosed
+
+    /** Whether [edge] is straight between two planar faces, the case a straight sweep builds. */
+    private fun straightBetweenPlanes(edge: Edge): Boolean = edge.curve is Line && usersOf(edge).all { it.first.surface is Plane }
+
     /** Whether the blend changes [face]'s boundary. */
-    private fun touched(face: Face): Boolean = face.loops.any { loop -> loop.coedges.any { it.endVertex in joints || it.edge in rims } }
+    private fun touched(face: Face): Boolean =
+        face.loops.any { loop -> loop.coedges.any { it.endVertex in joints || it.edge in rims || it.edge in curved } }
 
     /** The contact line of [sweep] on [face], between where the joints at the edge's two ends stop it. */
     private fun contactEdge(sweep: Sweep, face: Face): Edge {
@@ -191,7 +277,8 @@ private class BlendBuild(
 
     /** Every shortened edge keeps a length; lengths fall linearly with the blend's size, so the largest size that fits is exact. */
     private fun requireRoom() {
-        val spans = contactEdges.map { (key, edge) -> key.first to edge } + reEnded.toList()
+        val spans = contactEdges.filterKeys { it.first !in openBalls && it.first !in varying }.map { (key, edge) -> key.first to edge } +
+            reEnded.toList()
         val crowded = spans.filter { (_, now) -> now.end - now.start <= tolerance.linear }
         val rimLimits = rims.values.associateWith { it.limit(chosen.toSet()) }
         val crowdedRims = rimLimits.filterValues { it - section.size <= tolerance.linear }.keys
@@ -203,7 +290,7 @@ private class BlendBuild(
             FailureKind.INVALID_INPUT,
             "the ${section.noun} is too large for these edges: the blend runs past ${crowded.size + crowdedRims.size} edges beside it",
             crowded.map { it.first.midpoint } + crowdedRims.map { it.edge.midpoint },
-            remedy = fitting(largest.min())?.let { "use a ${section.noun} of at most $it mm" } ?: "use a smaller ${section.noun}",
+            remedy = fitting(largest.min())?.let { "use a ${section.noun} of at most $it" } ?: "use a smaller ${section.noun}",
         )
     }
 
@@ -214,7 +301,9 @@ private class BlendBuild(
             Loop(
                 loop.coedges.flatMap { use ->
                     val blended = contactEdges[use.edge to face] ?: rims[use.edge]?.takeIf { it.edge.isClosed }?.contactOn(face)
-                    val replaced = Coedge(blended ?: reEnded[use.edge] ?: use.edge, use.forward)
+                    val replaced =
+                        balls[use.edge]?.takeIf { use.edge.isClosed }?.closedContactUse(face) ?: bands[use.edge]?.contactUse(face)
+                            ?: Coedge(blended ?: reEnded[use.edge] ?: use.edge, use.forward == runsAlongEdge(blended, use.edge, face))
                     listOf(replaced) + walk(replaced.endVertex, joints[use.endVertex]?.links?.get(face).orEmpty())
                 },
             )
@@ -291,14 +380,11 @@ private class BlendBuild(
     }
 }
 
-/** The largest whole number of micrometres below [limit], in millimetres, or null when there is none: a size that fits typed back. */
+/** The largest whole number of micrometres below [limit], as a length, or null when there is none: a size that fits typed back. */
 private fun fitting(limit: Double): String? {
     val micrometres = ceil(limit * MICROMETRES_PER_MILLIMETRE - HALF).toLong() - 1
-    if (micrometres <= 0) return null
-    val fraction = (micrometres % MICROMETRES_PER_MILLIMETRE.toLong()).toString().padStart(FRACTION_DIGITS, '0').trimEnd('0')
-    return "${micrometres / MICROMETRES_PER_MILLIMETRE.toLong()}" + if (fraction.isEmpty()) "" else ".$fraction"
+    return if (micrometres <= 0) null else Notation.DEFAULT.length(Real.of(Rational.of(micrometres, MICROMETRES_PER_MILLIMETRE.toLong())))
 }
 
 private const val MICROMETRES_PER_MILLIMETRE = 1000.0
-private const val FRACTION_DIGITS = 3
 private const val HALF = 0.5

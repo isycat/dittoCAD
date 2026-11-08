@@ -1,0 +1,149 @@
+package dittocad.viewport
+
+import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.Tessellator
+import dittocad.kernel.topology.Body
+import kotlin.math.PI
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * The painter's order against the reference rasterizer's depth buffer: painting the triangles back to front with no
+ * depth test must show, at every pixel, the face the depth buffer shows, but within a pixel of where faces meet.
+ */
+class PaintingTest {
+    private val plate: Body = Booleans.subtract(
+        Solids.box(Vec3(60.0, 40.0, 20.0), "plate").orThrow(),
+        Solids.cylinder(6.0, 40.0, "drill", Frame(Vec3(30.0, 20.0, -10.0), Vec3.X, Vec3.Y)).orThrow(),
+    ).orThrow()
+
+    private val boss: Body = Booleans.union(
+        Solids.box(Vec3(60.0, 40.0, 8.0), "base").orThrow(),
+        Solids.cylinder(10.0, 30.0, "boss", Frame(Vec3(30.0, 20.0, 0.0), Vec3.X, Vec3.Y)).orThrow(),
+    ).orThrow()
+
+    private val block: Body = Solids.box(Vec3(30.0, 30.0, 30.0), "block").orThrow()
+    private val rod: Body = Solids.cylinder(8.0, 60.0, "rod", Frame(Vec3(15.0, 15.0, -15.0), Vec3.X, Vec3.Y)).orThrow()
+
+    private fun scene(vararg bodies: Pair<String, Body>) = Scene(
+        bodies.map { (id, body) -> SceneBody(id, body, Tessellator(0.05).mesh(body).orThrow(), Rgb(150, 160, 175)) },
+    )
+
+    private val width = 200
+    private val height = 150
+
+    private fun cameras(scene: Scene): List<Camera> {
+        val bounds = scene.bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) }
+        return listOf(
+            Camera.framing(bounds),
+            Camera.framing(bounds, yaw = 2.2, pitch = -0.6),
+            Camera.framing(bounds, yaw = 0.3, pitch = 1.2),
+            Camera.framing(bounds, yaw = -PI / 2, pitch = 0.02),
+            Camera.framing(bounds).let { it.copy(distance = it.distance * 0.45) },
+        )
+    }
+
+    @Test
+    fun aPlateWithAHolePaintsAsTheDepthBufferShowsIt() = agrees(scene("plate" to plate))
+
+    @Test
+    fun aBossOnABasePaintsAsTheDepthBufferShowsIt() = agrees(scene("boss" to boss))
+
+    @Test
+    fun twoBodiesThroughEachOtherPaintAsTheDepthBufferShowsThem() = agrees(scene("block" to block, "rod" to rod))
+
+    private fun agrees(scene: Scene) {
+        val painter = Painter(DepthOrder.of(scene))
+        cameras(scene).forEach { camera ->
+            val reference = Rasterizer().render(scene, camera, width, height)
+            val painted = paintIds(painter.paint(camera, width, height, Look(emptyList(), Rgb(0, 0, 0), 1.0)))
+            val compared = pixels(step = 1).count { (x, y) -> reference.idAt(x, y) != 0 || painted[y * width + x] != 0 }
+            assertTrue(compared > 500, "the scene covers too little of the image from $camera: $compared pixels")
+            pixels(step = 1).forEach { (x, y) ->
+                val actual = painted[y * width + x]
+                assertTrue(
+                    actual == reference.idAt(x, y) || onBoundary(reference, x, y),
+                    "$camera: pixel ($x, $y) shows face $actual where the depth buffer shows ${reference.idAt(x, y)}",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun pickingFindsTheFaceTheDepthBufferShowsButAtBoundaries() {
+        val scene = scene("block" to block, "rod" to rod)
+        val picking = Picking(scene)
+        cameras(scene).forEach { camera ->
+            val reference = Rasterizer().render(scene, camera, width, height)
+            pixels(step = 3).forEach { (x, y) ->
+                val picked = picking.faceAt(camera.ray(x + 0.5, y + 0.5, width, height))
+                assertTrue(
+                    picked == scene.keyOf(reference.idAt(x, y)) || onBoundary(reference, x, y),
+                    "$camera: pixel ($x, $y) picks $picked where the depth buffer shows ${scene.keyOf(reference.idAt(x, y))}",
+                )
+            }
+        }
+    }
+
+    /** Every [step]th pixel of the image but its border, row by row. */
+    private fun pixels(step: Int): List<Pair<Int, Int>> =
+        (1 until height - 1 step step).flatMap { y -> (1 until width - 1 step step).map { x -> x to y } }
+
+    /** Whether pixel ([x], [y]) is within a pixel of a place where [frame] changes face. */
+    private fun onBoundary(frame: RenderedFrame, x: Int, y: Int): Boolean =
+        (-1..1).flatMap { dy -> (-1..1).map { dx -> frame.idAt(x + dx, y + dy) } }.toSet().size > 1
+
+    @Test
+    fun aCameraInsideABodyPaintsOnlyWhatIsInFrontOfIt() {
+        val scene = scene("block" to block)
+        val inside = Camera(Vec3(15.0, 15.0, 15.0), 5.0, 0.4, 0.3)
+        val painted = Painter(DepthOrder.of(scene)).paint(inside, width, height, Look(emptyList(), Rgb(0, 0, 0), 1.0))
+        assertTrue(painted.faces.isNotEmpty(), "the walls around the eye are painted")
+        assertTrue(painted.positions.all { it.isFinite() }, "nothing behind the eye is projected")
+        assertEquals(painted.positions.size, painted.colors.size * 2)
+        assertEquals(painted.colors.size, painted.faces.size * 3)
+    }
+
+    @Test
+    fun theEdgesArePaintedOverTheFacesTheyBound() {
+        val scene = scene("block" to block)
+        val camera = Camera.framing(block.bounds)
+        val painted = Painter(DepthOrder.of(scene)).paint(camera, width, height, Look(emptyList(), Rgb(0, 0, 0), 1.0))
+        val strokes = painted.faces.count { it == 0 }
+        // Three faces of a box are seen, bounded by nine visible edges; each edge is at least one stroke.
+        assertTrue(strokes >= 9 * 4, "edges painted: ${strokes / 4} strokes")
+        val lastFace = painted.faces.indexOfLast { it != 0 }
+        val firstStroke = painted.faces.indexOfFirst { it == 0 }
+        assertTrue(firstStroke in 0..lastFace, "strokes are painted among the faces, each over the faces behind it")
+    }
+
+    /** Fills each face triangle of [painted] in order, with no depth test, as the GPU paints it. */
+    private fun paintIds(painted: Painted): IntArray {
+        val ids = IntArray(width * height)
+        painted.faces.forEachIndexed { t, face ->
+            val xs = DoubleArray(3) { painted.positions[(t * 3 + it) * 2].toDouble() }
+            val ys = DoubleArray(3) { painted.positions[(t * 3 + it) * 2 + 1].toDouble() }
+            if (face != 0) fill(ids, xs, ys, face)
+        }
+        return ids
+    }
+
+    private fun fill(ids: IntArray, xs: DoubleArray, ys: DoubleArray, face: Int) {
+        val area = (xs[1] - xs[0]) * (ys[2] - ys[0]) - (ys[1] - ys[0]) * (xs[2] - xs[0])
+        if (area == 0.0) return
+        val columns = max(0, xs.min().toInt())..min(width - 1, xs.max().toInt() + 1)
+        val rows = max(0, ys.min().toInt())..min(height - 1, ys.max().toInt() + 1)
+        rows.forEach { y -> columns.filter { x -> inside(xs, ys, area, x + 0.5, y + 0.5) }.forEach { x -> ids[y * width + x] = face } }
+    }
+
+    private fun inside(xs: DoubleArray, ys: DoubleArray, area: Double, px: Double, py: Double): Boolean = (0 until 3).all { k ->
+        val next = (k + 1) % 3
+        ((xs[next] - xs[k]) * (py - ys[k]) - (ys[next] - ys[k]) * (px - xs[k])) * area >= 0.0
+    }
+}

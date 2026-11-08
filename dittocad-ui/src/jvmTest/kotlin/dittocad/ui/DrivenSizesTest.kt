@@ -31,34 +31,34 @@ class DrivenSizesTest {
 
     @Test
     fun aRectangleSweptUpShowsItsWidthHeightAndDistanceAlongItsEdges() {
-        val sizes = drivenSizes(sample.document.feature(FeatureId("F1")), values, below).associateBy { it.field }
-        assertEquals(Annotation.Span(Vec3.ZERO, Vec3(70.0, 0.0, 0.0), -Vec3.Y, "70 mm"), sizes.getValue(SizeField.WIDTH).annotation)
-        assertEquals(Annotation.Span(Vec3.ZERO, Vec3(0.0, 40.0, 0.0), -Vec3.X, "40 mm"), sizes.getValue(SizeField.HEIGHT).annotation)
+        val sizes = drivenSizes(sample.document.feature(FeatureId("F1")), values, below).associateBy { it.label }
+        assertEquals(Annotation.Span(Vec3.ZERO, Vec3(70.0, 0.0, 0.0), -Vec3.Y, "70 mm"), sizes.getValue(SizeField.WIDTH.label).annotation)
+        assertEquals(Annotation.Span(Vec3.ZERO, Vec3(0.0, 40.0, 0.0), -Vec3.X, "40 mm"), sizes.getValue(SizeField.HEIGHT.label).annotation)
         assertEquals(
             Annotation.Span(Vec3(70.0, 0.0, 0.0), Vec3(70.0, 0.0, 20.0), Vec3.X, "thickness = 20 mm"),
-            sizes.getValue(SizeField.DISTANCE).annotation,
+            sizes.getValue(SizeField.DISTANCE.label).annotation,
             "a size an expression drives says which",
         )
-        assertEquals("thickness", sizes.getValue(SizeField.DISTANCE).expression)
-        val fromAbove = drivenSizes(sample.document.feature(FeatureId("F1")), values, above).associateBy { it.field }
+        assertEquals("thickness", sizes.getValue(SizeField.DISTANCE.label).expression)
+        val fromAbove = drivenSizes(sample.document.feature(FeatureId("F1")), values, above).associateBy { it.label }
         assertEquals(
             Annotation.Span(Vec3(0.0, 0.0, 20.0), Vec3(70.0, 0.0, 20.0), -Vec3.Y, "70 mm"),
-            fromAbove.getValue(SizeField.WIDTH).annotation,
+            fromAbove.getValue(SizeField.WIDTH.label).annotation,
             "seen from above, the profile's sizes are on the top",
         )
-        assertEquals(sizes.getValue(SizeField.DISTANCE).annotation, fromAbove.getValue(SizeField.DISTANCE).annotation)
+        assertEquals(sizes.getValue(SizeField.DISTANCE.label).annotation, fromAbove.getValue(SizeField.DISTANCE.label).annotation)
     }
 
     @Test
     fun aCircleSweptDownShowsItsRadiusAtItsCentreAndItsDistanceDownItsSide() {
-        val sizes = drivenSizes(sample.document.feature(FeatureId("F3")), values, above).associateBy { it.field }
+        val sizes = drivenSizes(sample.document.feature(FeatureId("F3")), values, above).associateBy { it.label }
         assertEquals(
             Annotation.Radius(Vec3(70.0, 20.0, 30.0), Vec3(78.0, 20.0, 30.0), "hole = 8 mm"),
-            sizes.getValue(SizeField.RADIUS).annotation,
+            sizes.getValue(SizeField.RADIUS.label).annotation,
         )
         assertEquals(
             Annotation.Span(Vec3(78.0, 20.0, 30.0), Vec3(78.0, 20.0, -10.0), Vec3.X, "-40 mm"),
-            sizes.getValue(SizeField.DISTANCE).annotation,
+            sizes.getValue(SizeField.DISTANCE.label).annotation,
         )
     }
 
@@ -79,7 +79,7 @@ class DrivenSizesTest {
         assertEquals(ProfileDefinition.Rectangle("thickness * 4", "40 mm"), profile)
         onNodeWithTag(SIZE_EDITOR).assertDoesNotExist()
         onNodeWithTag("$DRIVEN_SIZE:Distance").performClick()
-        onModel("Distance").performTextReplacement("5")
+        onModel("Distance").performTextReplacement("30 deg")
         onModel("Distance").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         onNodeWithTag(SIZE_EDITOR).assertExists()
@@ -89,7 +89,16 @@ class DrivenSizesTest {
         assertEquals(
             "thickness",
             (sample.document.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).distance,
-            "a plain number is not a length",
+            "an angle is not a length",
+        )
+        onNodeWithTag("$DRIVEN_SIZE:Distance").performClick()
+        onModel("Distance").performTextReplacement("25")
+        onModel("Distance").performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        assertEquals(
+            "25 mm",
+            (sample.document.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).distance,
+            "a bare number is a length in millimetres, kept with its unit written out",
         )
     }
 }

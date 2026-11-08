@@ -1,5 +1,8 @@
 package dittocad.bench
 
+import dittocad.code.ControlId
+import dittocad.code.ControlValue
+import dittocad.code.kotlin.KotlinScripts
 import dittocad.constraints.Assembly
 import dittocad.constraints.AssemblySolver
 import dittocad.constraints.PartId
@@ -12,31 +15,22 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.transformed
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeOperation
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
 import dittocad.viewport.Camera
+import dittocad.viewport.DepthOrder
+import dittocad.viewport.Look
+import dittocad.viewport.Painter
 import dittocad.viewport.Rasterizer
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 import java.io.File
 import kotlin.random.Random
-
-/** One timed operation: the median and the fastest of its runs, after warm-up runs the JIT compiles on. */
-private class Timing(val name: String, val runs: Int, val medianMillis: Double, val bestMillis: Double)
-
-private fun time(name: String, warmups: Int = 10, runs: Int = 30, block: () -> Unit): Timing {
-    repeat(warmups) { block() }
-    val samples = List(runs) {
-        val start = System.nanoTime()
-        block()
-        (System.nanoTime() - start) / NANOS_PER_MILLI
-    }.sorted()
-    return Timing(name, runs, samples[runs / 2], samples.first())
-}
 
 private fun box(x: Double, y: Double, z: Double, at: Vec3 = Vec3.ZERO, name: String = "box"): Body =
     Solids.box(Vec3(x, y, z), name, Frame(at, Vec3.X, Vec3.Y)).orThrow()
@@ -95,12 +89,84 @@ private fun modelTimings(): List<Timing> {
     )
 }
 
+private const val BLOCK_SCRIPT = "val size = param(\"size\", 40.mm)\nbody(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
+
+private const val COMB_SCRIPT = "val pitch = param(\"pitch\", 12.mm)\n" +
+    "body(\"comb\", union((0 until 4).map { i -> box(8.mm, 30.mm, 10.mm).move(pitch * i, 0.mm, 0.mm) }))\n"
+
+/** The app's sample: a plate drawn in the window, a block written as a script, one hole through both. */
+private fun sample(block: String): Document = Document()
+    .withParameter("thickness", "20 mm")
+    .withParameter("hole", "8 mm")
+    .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness")).first
+    .adding("block", FeatureDefinition.Code(block)).first
+    .adding(
+        "through hole",
+        FeatureDefinition.Extrude(
+            ProfileDefinition.Circle("hole"),
+            "-40 mm",
+            origin = listOf("70 mm", "20 mm", "30 mm"),
+            operation = ExtrudeOperation.Cut(),
+        ),
+    ).first
+
+/** The first script run in the process: the interpreter's and the modelling API's code loaded and run cold. */
+private fun coldScriptTiming(): Timing = once("run the sample block script, first in the process") {
+    KotlinScripts().run(BLOCK_SCRIPT, emptyMap())
+}
+
+private fun scriptTimings(): List<Timing> {
+    val scripts = KotlinScripts()
+    val evaluator = Evaluator(scripts = scripts).also { it.evaluate(sample(BLOCK_SCRIPT)) }
+    val sizes = generateSequence(41) { it + 1 }.map { "$it" }.iterator()
+    val edited = generateSequence(41) { it + 1 }.map { size -> BLOCK_SCRIPT.replace("40.mm", "$size.mm") }.iterator()
+    val unchanged = sample(BLOCK_SCRIPT).also { evaluator.evaluate(it) }
+    return listOf(
+        time("run the sample block script") { scripts.run(BLOCK_SCRIPT, emptyMap()) },
+        time("run the comb script (a loop of four teeth)") { scripts.run(COMB_SCRIPT, emptyMap()) },
+        time("re-evaluate the sample after editing its script: the script runs, the block and the cut rebuild") {
+            evaluator.evaluate(sample(edited.next()))
+        },
+        time("re-evaluate the sample after a control edit, the rewrite included") {
+            val value = checkNotNull(ControlValue.parse("${sizes.next()} mm"))
+            val source = checkNotNull(scripts.withControl(BLOCK_SCRIPT, ControlId("size"), value).valueOrNull())
+            evaluator.evaluate(sample(source))
+        },
+        time("re-evaluate the sample with its script unchanged") { evaluator.evaluate(unchanged) },
+    )
+}
+
 private fun viewportTimings(): List<Timing> {
-    val scene = Scene(listOf(SceneBody("plate", drilled, Tessellator(CHORD).mesh(drilled).orThrow(), Rgb(150, 160, 175))))
+    val mesh = Tessellator(CHORD).mesh(drilled).orThrow()
+    val scene = Scene(listOf(SceneBody("plate", drilled, mesh, Rgb(150, 160, 175))))
     val camera = Camera.framing(drilled.bounds)
+    // A grid of drilled plates, each its own body, for a scene of some size.
+    val grid = Scene(
+        List(GRID_PLATES * GRID_PLATES) { index ->
+            val at = Vec3((index % GRID_PLATES) * GRID_PITCH, (index / GRID_PLATES) * GRID_PITCH, 0.0)
+            val moved = drilled.transformed(Transform.translation(at))
+            SceneBody("plate$index", moved, Tessellator(CHORD).mesh(moved).orThrow(), Rgb(150, 160, 175))
+        },
+    )
+    val gridCamera = Camera.framing(grid.bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) })
+    val look = Look(emptyList(), Rgb(14, 15, 18), 1.1)
+    val order = DepthOrder.of(scene)
+    val gridOrder = DepthOrder.of(grid)
+    val painter = Painter(order)
+    val gridPainter = Painter(gridOrder)
     return listOf(
         time("render 1440 x 900 frame on the CPU", warmups = 3, runs = 10) {
             Rasterizer().render(scene, camera, FRAME_WIDTH, FRAME_HEIGHT)
+        },
+        time("order the drilled plate for painting (${order.triangleCount} triangles)") { DepthOrder.of(scene) },
+        time("paint a 1440 x 900 view of the drilled plate for the GPU", warmups = 20, runs = 200) {
+            painter.paint(camera, FRAME_WIDTH, FRAME_HEIGHT, look)
+        },
+        time("order $GRID_PLATES x $GRID_PLATES drilled plates (${gridOrder.triangleCount} triangles)", warmups = 2, runs = 5) {
+            DepthOrder.of(grid)
+        },
+        time("paint a 1440 x 900 view of $GRID_PLATES x $GRID_PLATES drilled plates for the GPU", warmups = 10, runs = 50) {
+            gridPainter.paint(gridCamera, FRAME_WIDTH, FRAME_HEIGHT, look)
         },
     )
 }
@@ -122,7 +188,8 @@ private fun solverTimings(): List<Timing> {
 
 /** Times the slice's operations and prints a table; the first argument, if any, is a file to write it to as well. */
 fun main(args: Array<String>) {
-    val timings = kernelTimings() + modelTimings() + viewportTimings() + solverTimings()
+    val cold = coldScriptTiming()
+    val timings = kernelTimings() + modelTimings() + listOf(cold) + scriptTimings() + viewportTimings() + solverTimings() + numberTimings()
     val report = buildString {
         appendLine("| Operation | Runs | Median ms | Best ms |")
         appendLine("|---|---:|---:|---:|")
@@ -135,10 +202,11 @@ fun main(args: Array<String>) {
     args.firstOrNull()?.let { File(it).apply { parentFile.mkdirs() }.writeText(report) }
 }
 
-private const val NANOS_PER_MILLI = 1e6
 private const val STEP = 1e-3
 private const val GRID = 5.0
 private const val GRID_CASES = 100
 private const val CHORD = 0.02
 private const val FRAME_WIDTH = 1440
 private const val FRAME_HEIGHT = 900
+private const val GRID_PLATES = 5
+private const val GRID_PITCH = 80.0

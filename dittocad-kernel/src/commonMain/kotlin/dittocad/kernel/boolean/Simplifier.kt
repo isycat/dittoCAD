@@ -1,7 +1,6 @@
 package dittocad.kernel.boolean
 
 import dittocad.kernel.geometry.Line
-import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.topology.Coedge
@@ -100,11 +99,13 @@ internal class Simplifier(private val tolerance: Tolerance) {
         val m = curve.parameter(second.startVertex.position)
         val b = curve.parameter(end.position)
         val closed = start === end
+        val period = curve.period
+        val turn = { angle: Double -> period?.let { positiveTurn(angle, it) } ?: angle }
         return if (first.forward) {
-            val span = if (closed) TWO_PI else positiveTurn(m - a) + positiveTurn(b - m)
+            val span = if (closed) checkNotNull(period) else turn(m - a) + turn(b - m)
             Edge(curve, a, a + span, start, if (closed) start else end)
         } else {
-            val span = if (closed) TWO_PI else positiveTurn(m - b) + positiveTurn(a - m)
+            val span = if (closed) checkNotNull(period) else turn(m - b) + turn(a - m)
             Edge(curve, b, b + span, if (closed) start else end, start)
         }
     }
@@ -113,9 +114,9 @@ internal class Simplifier(private val tolerance: Tolerance) {
     private fun travel(use: Coedge) =
         if (use.forward) use.edge.curve.derivative(use.edge.start) else -use.edge.curve.derivative(use.edge.end)
 
-    private fun positiveTurn(angle: Double): Double {
-        val turn = wrapped(angle, 0.0, TWO_PI)
-        return if (turn == 0.0) TWO_PI else turn
+    private fun positiveTurn(angle: Double, period: Double): Double {
+        val turn = wrapped(angle, 0.0, period)
+        return if (turn == 0.0) period else turn
     }
 }
 

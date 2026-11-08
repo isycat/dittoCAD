@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -158,7 +160,14 @@ private fun ColumnScope.PartScreen(workspace: Workspace, session: Session) {
                 PanelFor(panel, workspace, session)
             }
         }
-        EditingPath(session, workspace.keymap.keysFor(Commands.BACK), Modifier.align(Alignment.TopCenter).padding(top = PANEL_GAP))
+        val top = Modifier.align(Alignment.TopCenter).padding(top = PANEL_GAP)
+        if (session.view.sketch.feature !=
+            null
+        ) {
+            SketchBar(workspace, session, top)
+        } else {
+            EditingPath(session, workspace.keymap.keysFor(Commands.BACK), top)
+        }
         StatusLine(session, Modifier.align(Alignment.BottomStart))
         menuAt?.let { at -> ContextMenu(workspace, at) { menuAt = null } }
     }
@@ -190,7 +199,7 @@ private fun EditingPath(session: Session, keys: String?, modifier: Modifier) {
         modifier = modifier.testTag(EDITING_PATH),
     ) {
         Row(Modifier.padding(start = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Crumb(session.title, current = false) { session.view.enter(null) }
+            Crumb(PART, current = false) { session.view.enter(null) }
             path.forEach { id ->
                 Icon(
                     Icons.AutoMirrored.Outlined.KeyboardArrowRight,
@@ -200,7 +209,7 @@ private fun EditingPath(session: Session, keys: String?, modifier: Modifier) {
                 )
                 Crumb(document.element(id).name, current = id == editing) { session.view.enter(id) }
             }
-            val up = document.element(editing).parent?.let { document.element(it).name } ?: session.title
+            val up = document.element(editing).parent?.let { document.element(it).name } ?: PART
             PanelButton(Icons.Outlined.Close, "Back to $up" + keys?.let { " ($it)" }.orEmpty()) {
                 session.view.enter(document.element(editing).parent)
             }
@@ -221,6 +230,59 @@ private fun Crumb(text: String, current: Boolean, onClick: () -> Unit) {
     )
 }
 
+/**
+ * The open sketch's tools at the top of the viewport: its name, each drawing tool with its keys, the one drawing lit,
+ * how defined the sketch is, and the ways out: sweeping it, or finishing.
+ */
+@Composable
+private fun SketchBar(workspace: Workspace, session: Session, modifier: Modifier) {
+    val mode = session.view.sketch
+    val feature = mode.feature ?: return
+    val solved = session.evaluation.sketches[feature]
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = colors.surfaceContainerHigh,
+        shadowElevation = BAR_SHADOW,
+        modifier = modifier.testTag(SKETCH_BAR),
+    ) {
+        Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                session.document.feature(feature).name,
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+            SketchTool.entries.forEach { tool ->
+                val keys = workspace.keymap.keysFor(SketchCommands.toolCommand(tool))?.let { " ($it)" }.orEmpty()
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = if (mode.tool ==
+                        tool
+                    ) {
+                        colors.secondaryContainer
+                    } else {
+                        Color.Transparent
+                    },
+                ) {
+                    PanelButton(SketchCommands.toolIcon(tool), tool.title + keys) { mode.use(tool) }
+                }
+            }
+            val state = when {
+                solved == null -> "not solved"
+                solved.conflicting.isNotEmpty() -> "conflict"
+                solved.freedom.count == 0 -> "fully defined"
+                else -> "${solved.freedom.count} free"
+            }
+            Caption(state, Modifier.padding(horizontal = 10.dp))
+            TextButton(onClick = { session.extrudeSketch(feature) }) { Text("Extrude") }
+            TextButton(onClick = { mode.open(null) }) { Text("Finish") }
+        }
+    }
+}
+
+/** Marks the open sketch's tools. */
+const val SKETCH_BAR = "sketch-bar"
+
 /** Marks where editing in place is, at the top of the viewport. */
 const val EDITING_PATH = "editing-path"
 
@@ -228,15 +290,8 @@ const val EDITING_PATH = "editing-path"
 private fun ColumnScope.PanelFor(panel: Panel, workspace: Workspace, session: Session) {
     val share = Modifier.weight(1f, fill = false)
     when (panel) {
-        Panel.ELEMENTS -> FloatingPanel(
-            panel,
-            workspace.panels,
-            share,
-            title =
-            session.view.editing?.let { session.document.element(it).name } ?: session.title,
-        ) {
-            ElementsContent(session)
-        }
+        // Titled by what it shows: the part's name is on its tab, and where editing in place is, in the path above.
+        Panel.ELEMENTS -> FloatingPanel(panel, workspace.panels, share) { ElementsContent(session) }
         Panel.INSPECTOR -> FloatingPanel(panel, workspace.panels, share, title = inspectorTitle(session, session.view.selection)) {
             InspectorContent(session)
         }
@@ -255,12 +310,16 @@ private fun StatusLine(session: Session, modifier: Modifier) {
         modifier.fillMaxWidth().height(STATUS_HEIGHT).padding(horizontal = 16.dp).testTag(STATUS_LINE),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(STATUS_DOT).background(if (problems.isEmpty()) Included else colors.error, CircleShape))
-        val first = problems.firstOrNull()
-        val state = if (first == null) {
-            "Evaluated in ${duration(session.evaluationTime)}"
+        if (session.evaluating) {
+            CircularProgressIndicator(Modifier.size(STATUS_SPINNER), strokeWidth = 1.5.dp, color = colors.primary)
         } else {
-            "${problems.size} ${if (problems.size == 1) "problem" else "problems"}: ${first.message}"
+            Box(Modifier.size(STATUS_DOT).background(if (problems.isEmpty()) Included else colors.error, CircleShape))
+        }
+        val first = problems.firstOrNull()
+        val state = when {
+            session.evaluating -> "Evaluating; the last result is shown until it is done"
+            first == null -> "Evaluated in ${duration(session.evaluationTime)}"
+            else -> "${problems.size} ${if (problems.size == 1) "problem" else "problems"}: ${first.message}"
         }
         Text(
             state,
@@ -290,10 +349,22 @@ private fun SelectionActions(workspace: Workspace, session: Session, size: IntSi
     val actions = workspace.commands.filter { it.forSelection && it.available(workspace) }
     if (actions.isEmpty() || size.width == 0) return
     val camera = session.view.camera
-    val points = highlightedFaces(session, session.view.selection).flatMap { key ->
-        session.view.shown.bodies.firstOrNull { it.id == key.body }?.mesh?.faces?.firstOrNull { it.face == key.face }?.positions.orEmpty()
-    }.mapNotNull { camera.project(it, size.width, size.height)?.pixel }
+    val picked = if (session.view.sketch.feature != null) {
+        pickedPlaces(session)
+    } else {
+        highlightedFaces(session, session.view.selection).flatMap { key ->
+            session.view.shown.bodies.firstOrNull {
+                it.id == key.body
+            }?.mesh?.faces?.firstOrNull { it.face == key.face }?.positions.orEmpty()
+        }
+    }
     val density = LocalDensity.current
+    // The bar stays clear of the selection's drag handles too, foot to tip.
+    val arrow = with(density) { HANDLE_REACH.toPx() }
+    val handles = handlesShown(session)?.second.orEmpty().mapNotNull { onScreen(it, camera, size.width, size.height) }.flatMap {
+        listOf(it.at, it.at + it.along * arrow).map { point -> dittocad.kernel.math.Vec2(point.x.toDouble(), point.y.toDouble()) }
+    }
+    val points = picked.mapNotNull { camera.project(it, size.width, size.height)?.pixel } + handles
     val gap = with(density) { BAR_GAP.toPx() }
     var bar by remember { mutableStateOf(IntSize.Zero) }
     val anchor = if (points.isEmpty()) {
@@ -493,6 +564,7 @@ private val DIALOG_WIDTH = 460.dp
 private val DIALOG_SHADOW = 12.dp
 private const val SCRIM = 0.45f
 private val STATUS_DOT = 8.dp
+private val STATUS_SPINNER = 10.dp
 private val BAR_GAP = 14.dp
 private val BAR_SHADOW = 6.dp
 private val PATH_ARROW = 18.dp

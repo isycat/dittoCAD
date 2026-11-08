@@ -1,0 +1,51 @@
+package dittocad.ui
+
+import java.awt.EventQueue
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+
+/**
+ * The engine's thread on the desktop (docs/threads.md): evaluations run there one at a time, so the window never
+ * waits on the kernel. The UI thread waits up to [patience] for a result, so an edit that evaluates within a frame
+ * shows its result in that frame; a slower result is handed to the UI thread by [deliver] when it comes. A run started
+ * later supersedes the earlier ones: one not yet started is skipped, and the result of one under way is dropped.
+ */
+class EngineThread(private val deliver: (() -> Unit) -> Unit = { EventQueue.invokeLater(it) }, private val patience: Duration = PATIENCE) :
+    Evaluations {
+    private val engine = Executors.newSingleThreadExecutor { Thread(it, "dittoCAD engine").apply { isDaemon = true } }
+    private val latest = AtomicLong()
+
+    override fun <T : Any> run(work: () -> T, done: (T) -> Unit) {
+        val ticket = latest.incrementAndGet()
+        val result = CompletableFuture.supplyAsync({ if (latest.get() == ticket) work() else null }, engine)
+        try {
+            result.get(patience.inWholeMicroseconds, TimeUnit.MICROSECONDS)
+        } catch (_: TimeoutException) {
+            // Slower than a frame: handed over when it comes, below.
+        }
+        if (result.isDone) {
+            result.join()?.let(done)
+            return
+        }
+        // What a later run superseded is never handed over, its failure included: the later run stands for it.
+        result.whenComplete { value, failure ->
+            if (latest.get() == ticket && (value != null || failure != null)) {
+                deliver {
+                    // A failure in the engine is the UI thread's to raise, as it would be had the work run there.
+                    if (failure != null) throw failure.cause ?: failure
+                    if (latest.get() == ticket) value?.let(done)
+                }
+            }
+        }
+    }
+
+    private companion object {
+        // A little under a frame at 60 Hz: an edit that evaluates in this time shows its result in the same frame.
+        val PATIENCE = 12.milliseconds
+    }
+}

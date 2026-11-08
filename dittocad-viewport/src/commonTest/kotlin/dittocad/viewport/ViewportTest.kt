@@ -1,5 +1,6 @@
 package dittocad.viewport
 
+import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
@@ -7,6 +8,9 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
+import dittocad.numbers.LengthUnit
+import dittocad.numbers.Notation
+import dittocad.numbers.floatingPointArtifacts
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -82,10 +86,31 @@ class ViewportTest {
     }
 
     @Test
-    fun sizesAreWrittenToTheMicrometreWithoutExponentsOrStrayDigits() {
-        val values = listOf(0.1 + 0.2, 1e7, 2286.9026, -0.0004, -1.5, 12.0)
-        assertEquals(listOf("0.3", "10000000", "2286.903", "0", "-1.5", "12"), values.map(::decimal))
+    fun everySizeOnTheModelIsWrittenWithoutFloatingPointArtifacts() {
+        val block = Solids.box(Vec3(40.1, 30.3, 20.7), "box", Frame(Vec3(100.1, 0.2, 0.3), Vec3.X, Vec3.Y)).orThrow()
+        val top = (0..3).flatMap { Blends.edgesBetween(block, FaceName("box.top"), FaceName("box.side$it")) }
+        val rounded = Blends.fillet(block, top, 2.7, "round").orThrow()
+        val rod = Solids.cylinder(0.35, 12.7, "rod", Frame(Vec3(-50.0, 0.1, 0.0), Vec3(0.6, 0.8, 0.0), Vec3.Z)).orThrow()
+        val texts = listOf("plate" to plate, "rounded" to rounded, "rod" to rod).flatMap { (id, body) ->
+            body.faces.flatMap { face ->
+                listOf(Vec3(0.0, 0.0, -1.0), Vec3(1.0, 1.0, -1.0), Vec3(-0.3, 0.7, 0.2)).flatMap { view ->
+                    annotate(FaceKey(id, face), view).map { it.text } + annotate(FaceKey(id, face), view, notation = inches).map { it.text }
+                }
+            }
+        } + clearance(0.1 + 0.2, Vec3.ZERO, Vec3.X, 0.02).text
+        assertTrue(texts.size > 30, "${texts.size} sizes")
+        texts.forEach { assertEquals(emptyList(), floatingPointArtifacts(it), it) }
+        assertTrue("0.3 mm ± 0.02 mm" in texts && "Ø 0.7 mm" in texts && "30.3 mm" in texts, texts.toString())
     }
+
+    @Test
+    fun sizesAreWrittenInTheUnitsAsked() {
+        val top = plate.faces.single { it.name == FaceName("plate.top") }
+        val shown = annotate(FaceKey("plate", top), Vec3(0.0, 0.0, -1.0), notation = inches).map { it.text }.sorted()
+        assertEquals(listOf("1.575 in", "2.362 in", "3.545 in²", "Ø 0.472 in"), shown)
+    }
+
+    private val inches = Notation(lengthUnit = LengthUnit.INCH)
 
     @Test
     fun theClearanceBetweenTwoBlocksIsMeasuredBetweenTheirNearestPoints() {

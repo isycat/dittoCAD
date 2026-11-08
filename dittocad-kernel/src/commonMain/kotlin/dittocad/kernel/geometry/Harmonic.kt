@@ -1,0 +1,76 @@
+package dittocad.kernel.geometry
+
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** A trigonometric polynomial of degree two: `c0 + c1 cos θ + s1 sin θ + c2 cos 2θ + s2 sin 2θ`. */
+internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Double = 0.0, val c2: Double = 0.0, val s2: Double = 0.0) {
+    operator fun invoke(theta: Double): Double = c0 + c1 * cos(theta) + s1 * sin(theta) + c2 * cos(2 * theta) + s2 * sin(2 * theta)
+
+    fun rate(theta: Double): Double = -c1 * sin(theta) + s1 * cos(theta) - 2 * c2 * sin(2 * theta) + 2 * s2 * cos(2 * theta)
+
+    /** The second derivative. */
+    fun bendAt(theta: Double): Double = -c1 * cos(theta) - s1 * sin(theta) - SECOND_BEND * (c2 * cos(2 * theta) + s2 * sin(2 * theta))
+
+    operator fun plus(other: Harmonic) = Harmonic(c0 + other.c0, c1 + other.c1, s1 + other.s1, c2 + other.c2, s2 + other.s2)
+
+    operator fun minus(other: Harmonic) = this + other * -1.0
+
+    operator fun times(scale: Double) = Harmonic(c0 * scale, c1 * scale, s1 * scale, c2 * scale, s2 * scale)
+
+    /** The product of two harmonics of degree one, by the double-angle identities. */
+    infix fun product(other: Harmonic): Harmonic {
+        require(c2 == 0.0 && s2 == 0.0 && other.c2 == 0.0 && other.s2 == 0.0) { "only harmonics of degree one multiply here" }
+        return Harmonic(
+            c0 * other.c0 + (c1 * other.c1 + s1 * other.s1) / 2,
+            c0 * other.c1 + other.c0 * c1,
+            c0 * other.s1 + other.c0 * s1,
+            (c1 * other.c1 - s1 * other.s1) / 2,
+            (c1 * other.s1 + s1 * other.c1) / 2,
+        )
+    }
+
+    /** A bound on the second derivative's size. */
+    private val bend: Double get() = abs(c1) + abs(s1) + SECOND_BEND * (abs(c2) + abs(s2))
+
+    /** The rounding error an evaluation can carry. */
+    private val noise: Double get() = (abs(c0) + abs(c1) + abs(s1) + abs(c2) + abs(s2)) * ROUNDING
+
+    /**
+     * The zeros within one turn from zero, isolated by halving: a span whose midpoint value exceeds what the slope and
+     * the second derivative's bound allow over its half-width holds none, a span whose slope cannot reach zero holds
+     * at most one, found where the sign changes. A span narrower than [ROOT_WIDTH] that is neither is a double zero.
+     */
+    fun zeros(): List<Zero> = (0 until START_SPANS).flatMap { zerosIn(TWO_PI * it / START_SPANS, TWO_PI * (it + 1) / START_SPANS) }
+        .fold(emptyList()) { kept, zero -> if (kept.isNotEmpty() && zero.at - kept.last().at <= MERGE) kept else kept + zero }
+
+    private fun zerosIn(from: Double, to: Double): List<Zero> {
+        val middle = (from + to) / 2
+        val half = (to - from) / 2
+        val value = this(middle)
+        val slope = rate(middle)
+        return when {
+            abs(value) > abs(slope) * half + bend * half * half / 2 + noise -> emptyList()
+            abs(slope) > bend * half + noise -> {
+                val (atFrom, atTo) = this(from) to this(to)
+                if ((atFrom <= 0.0) != (atTo <= 0.0)) listOf(Zero(monotoneRoot(::invoke, from, to), double = false)) else emptyList()
+            }
+            half < ROOT_WIDTH -> listOf(Zero(middle, double = true))
+            else -> zerosIn(from, middle) + zerosIn(middle, to)
+        }
+    }
+
+    /** A zero at angle [at]; a [double] zero touches zero rather than crossing it. */
+    data class Zero(val at: Double, val double: Boolean)
+
+    private companion object {
+        const val START_SPANS = 16
+        const val ROUNDING = 8e-16
+        const val ROOT_WIDTH = 1e-12
+        const val MERGE = 4e-12
+
+        /** cos 2θ and sin 2θ have second derivatives four times their size. */
+        const val SECOND_BEND = 4.0
+    }
+}

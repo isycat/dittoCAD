@@ -4,10 +4,10 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.SurfaceIntersection
-import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.intersect
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
@@ -16,6 +16,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.extent
 import dittocad.kernel.topology.locate
 import kotlin.math.abs
 
@@ -35,7 +36,7 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
         .mapValues { (_, stops) -> stops.toMap() }
     private val pieces = (target.edges + tool.edges).associateWith(::cutIntoPieces)
     private val cuts = target.faces.flatMap { face ->
-        tool.faces.filter { face.bounds.overlaps(it.bounds, tolerance.linear) }.flatMap { imprint(face, it) }
+        tool.faces.filter { face.extent.overlaps(it.extent, tolerance.linear) }.flatMap { imprint(face, it) }
     }
     private val interiors = cuts.groupBy({ it.face }, { it.edge }).mapValues { (_, edges) -> edges.toSet() }
     private val cutters = cuts.groupBy({ it.face to it.edge }, { it.by }).mapValues { (_, names) -> names.toSet() }
@@ -79,7 +80,7 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
     }
 
     private fun crossings(edges: Body, faces: Body): List<Split> = edges.edges.flatMap { edge ->
-        faces.faces.filter { edge.bounds.overlaps(it.bounds, tolerance.linear) }.flatMap { crossings(edge, it) }
+        faces.faces.filter { edge.bounds.overlaps(it.extent, tolerance.linear) }.flatMap { crossings(edge, it) }
     }
 
     /** Where [edge] meets [face]: the edge splits there, and so does any edge of the face it meets on the boundary. */
@@ -115,8 +116,11 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
         .distinct()
 
     private fun imprint(face: Face, other: Face): List<Cut> {
-        val meeting =
-            if (coincident(face, other, tolerance)) SurfaceIntersection.Coincident else intersect(face.surface, other.surface, tolerance)
+        val meeting = if (coincident(face, other, tolerance)) {
+            SurfaceIntersection.Coincident
+        } else {
+            intersect(face.surface, other.surface, tolerance, overlap(face.extent, other.extent))
+        }
         return when (meeting) {
             SurfaceIntersection.Coincident -> overlap(face, other) + overlap(other, face)
             is SurfaceIntersection.Unsupported -> fail(
@@ -156,7 +160,7 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
         val probe = curve.point(0.0)
         if (face.locate(probe, tolerance) != Containment.INSIDE || other.locate(probe, tolerance) != Containment.INSIDE) return emptyList()
         val vertex = vertices.at(probe)
-        val edge = registry.obtain(curve, 0.0, TWO_PI, vertex, vertex)
+        val edge = registry.obtain(curve, 0.0, checkNotNull(curve.period), vertex, vertex)
         return listOf(Cut(face, edge, other.name), Cut(other, edge, face.name))
     }
 
@@ -174,6 +178,17 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
         )
     }
 }
+
+/** Where two boxes overlap, grown a little so a curve on the overlap's face is wholly inside it. */
+private fun overlap(a: Aabb, b: Aabb): Aabb {
+    val low = Vec3(maxOf(a.min.x, b.min.x), maxOf(a.min.y, b.min.y), maxOf(a.min.z, b.min.z))
+    val high = Vec3(minOf(a.max.x, b.max.x), minOf(a.max.y, b.max.y), minOf(a.max.z, b.max.z))
+    val margin = (high - low).length * OVERLAP_MARGIN + OVERLAP_FLOOR
+    return Aabb(low - Vec3(margin, margin, margin), high + Vec3(margin, margin, margin))
+}
+
+private const val OVERLAP_MARGIN = 0.01
+private const val OVERLAP_FLOOR = 1e-3
 
 /** Whether two faces lie on one surface over both their extents. */
 internal fun coincident(a: Face, b: Face, tolerance: Tolerance): Boolean {

@@ -1,0 +1,103 @@
+package dittocad.constraints
+
+import dittocad.kernel.math.Vec2
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+/** Sketches solved from where they were drawn, with what they leave free, what they repeat and what they cannot hold. */
+class SketchSolverTest {
+    private val solver = SketchSolver()
+
+    // The origin, which stays put, and a rectangle drawn roughly around 40 by 20.
+    private val drawn = listOf(Vec2(0.0, 0.0), Vec2(0.5, 0.3), Vec2(39.0, 1.0), Vec2(41.0, 19.0), Vec2(-1.0, 21.0))
+    private val shape = listOf(
+        SketchRelation.Coincident(0, 1),
+        SketchRelation.Horizontal(1, 2),
+        SketchRelation.Horizontal(3, 4),
+        SketchRelation.Vertical(2, 3),
+        SketchRelation.Vertical(4, 1),
+    )
+    private val width = SketchRelation.HorizontalDistance(1, 2, 40.0)
+    private val height = SketchRelation.VerticalDistance(2, 3, 20.0)
+
+    private fun rectangle(vararg more: SketchRelation) = SketchSystem(drawn, emptyList(), setOf(0), shape + width + height + more)
+
+    @Test
+    fun aRectangleWithItsCornerAtTheOriginAndBothSizesIsFullyDefined() {
+        val solved = assertIs<SketchSolution.Solved>(solver.solve(rectangle()))
+        val expected = listOf(Vec2(0.0, 0.0), Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(40.0, 20.0), Vec2(0.0, 20.0))
+        expected.zip(solved.points).forEach { (want, got) -> assertNear(want, got) }
+        assertEquals(0, solved.freedom)
+        assertEquals(emptySet(), solved.freePoints)
+        assertEquals(emptyList(), solved.redundant)
+    }
+
+    @Test
+    fun withoutItsWidthTheRightSideCanStillMoveAcross() {
+        val solved = assertIs<SketchSolution.Solved>(solver.solve(SketchSystem(drawn, emptyList(), setOf(0), shape + height)))
+        assertEquals(1, solved.freedom)
+        assertEquals(setOf(2, 3), solved.freePoints)
+        assertNear(Vec2(40.0, 0.0), solved.points[2], "the free side settles midway between where its corners were drawn")
+    }
+
+    @Test
+    fun aSizeTheOthersAlreadyGiveIsRedundantAndOneThatContradictsThemConflicts() {
+        val repeated = assertIs<SketchSolution.Solved>(solver.solve(rectangle(SketchRelation.HorizontalDistance(4, 3, 40.0))))
+        assertEquals(listOf(shape.size + 2), repeated.redundant, "the second width holds, and adds nothing")
+        val conflict = assertIs<SketchSolution.Conflict>(solver.solve(rectangle(SketchRelation.HorizontalDistance(4, 3, 30.0))))
+        assertTrue(shape.size in conflict.conflicting && shape.size + 2 in conflict.conflicting, "both widths: ${conflict.conflicting}")
+        assertTrue(conflict.residual > 1.0)
+    }
+
+    @Test
+    fun aCircleTangentToALineSitsOnTheSideItWasDrawnOn() {
+        val points = listOf(Vec2(0.0, 0.0), Vec2(50.0, 0.0), Vec2(20.0, 12.0))
+        val system = SketchSystem(
+            points,
+            listOf(5.0),
+            setOf(0, 1),
+            listOf(
+                SketchRelation.Tangent(0, 1, 2, 0, left = true),
+                SketchRelation.Radius(0, 10.0),
+                SketchRelation.HorizontalDistance(0, 2, 20.0),
+            ),
+        )
+        val solved = assertIs<SketchSolution.Solved>(solver.solve(system))
+        assertNear(Vec2(20.0, 10.0), solved.points[2])
+        assertEquals(0, solved.freedom)
+    }
+
+    @Test
+    fun anArcsEndsStayOnItsCircleAndPerpendicularLinesMeetSquare() {
+        val points = listOf(Vec2(0.0, 0.0), Vec2(10.0, 1.0), Vec2(-1.0, 9.0), Vec2(9.0, 9.0))
+        val system = SketchSystem(
+            points,
+            listOf(9.0),
+            setOf(0),
+            listOf(
+                SketchRelation.OnCircle(1, 0, 0),
+                SketchRelation.OnCircle(2, 0, 0),
+                SketchRelation.Perpendicular(0, 1, 0, 2),
+                SketchRelation.Radius(0, 10.0),
+                SketchRelation.Parallel(0, 1, 2, 3),
+            ),
+        )
+        val solved = assertIs<SketchSolution.Solved>(solver.solve(system))
+        val (centre, start, end) = solved.points
+        assertNear(10.0, start.distanceTo(centre))
+        assertNear(10.0, end.distanceTo(centre))
+        assertNear(0.0, (start - centre) dot (end - centre))
+        assertNear(0.0, (start - centre) cross (solved.points[3] - end))
+    }
+
+    private fun assertNear(expected: Vec2, actual: Vec2, what: String = "") {
+        assertTrue(expected.distanceTo(actual) < 1e-7, "$what: expected $expected, got $actual")
+    }
+
+    private fun assertNear(expected: Double, actual: Double) {
+        assertTrue(abs(expected - actual) < 1e-7, "expected $expected, got $actual")
+    }
+}

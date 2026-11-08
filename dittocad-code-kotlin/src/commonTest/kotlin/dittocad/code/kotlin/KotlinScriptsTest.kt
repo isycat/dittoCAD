@@ -1,0 +1,125 @@
+package dittocad.code.kotlin
+
+import com.sunnychung.lib.multiplatform.kotlite.model.ExecutionLimits
+import dittocad.code.ControlId
+import dittocad.code.ControlValue
+import dittocad.code.Decimal
+import dittocad.code.Expression
+import dittocad.code.Profile
+import dittocad.code.Solid
+import dittocad.code.units.Quantity
+import dittocad.code.units.Unit
+import dittocad.numbers.floatingPointArtifacts
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/** Kotlin scripts read exactly as written, refused where they go wrong, with the place in the source. */
+class KotlinScriptsTest {
+    private val scripts = KotlinScripts()
+
+    private fun spanned(source: String, diagnostic: dittocad.code.Diagnostic) = diagnostic.span.of(source)
+
+    @Test
+    fun literalsAreTheNumbersAsWrittenNotBinaryApproximations() {
+        val source = "body(\"plate\", box(0.1.mm, 2.5.mm, 1.mm))"
+        val script = accepted(scripts.run(source, emptyMap()))
+        val box = script.declarations.bodies.single().solid as Solid.Extrusion
+        val width = (box.profile as Profile.Rectangle).width as Expression.Literal
+        assertEquals(Decimal.of("0.1"), width.number)
+        assertEquals(Unit.MILLIMETRE, width.unit)
+        assertEquals(listOf("0.1 mm", "2.5 mm", "1 mm"), script.controls.map { it.value.toString() })
+        assertEquals(
+            "body(\"plate\", box(0.3.mm, 2.5.mm, 1.mm))",
+            accepted(scripts.withControl(source, script.controls.first().id, assertNotNull(ControlValue.parse("0.3 mm")))),
+        )
+    }
+
+    @Test
+    fun aControlTakesTheValueAsTypedWithItsUnitAndSign() {
+        val source = "body(\"b\", box(20.mm, 20.mm, 20.mm).move(-5.mm, 0.mm, 0.mm))"
+        val controls = accepted(scripts.run(source, emptyMap())).controls
+        assertEquals("-5 mm", controls[3].value.toString())
+        val inches = accepted(scripts.withControl(source, controls[0].id, assertNotNull(ControlValue.parse("1 in"))))
+        assertEquals("body(\"b\", box(1.inch, 20.mm, 20.mm).move(-5.mm, 0.mm, 0.mm))", inches)
+        val positive = accepted(scripts.withControl(source, controls[3].id, assertNotNull(ControlValue.parse("2 mm"))))
+        assertEquals("body(\"b\", box(20.mm, 20.mm, 20.mm).move(2.mm, 0.mm, 0.mm))", positive)
+        val refused = rejectedText(scripts.withControl(source, controls[0].id, assertNotNull(ControlValue.parse("3 deg"))))
+        assertEquals("control 'b#0' holds a length, not an angle", refused)
+    }
+
+    @Test
+    fun aNumberTheScriptComputedInBinaryCannotBecomeALength() {
+        val source = "val k = 0.1 + 0.2\nbody(\"b\", box(k.mm, 1.mm, 1.mm))"
+        val diagnostic = rejected(scripts.run(source, emptyMap()))
+        assertTrue(diagnostic.message.startsWith("this number is binary floating point, computed by the script"), diagnostic.message)
+        assertEquals(emptyList(), floatingPointArtifacts(diagnostic.message), "the message shows no binary artifact")
+        assertTrue(spanned(source, diagnostic) in "k.mm", "at ${diagnostic.span}")
+    }
+
+    @Test
+    fun typeErrorsSayWhereTheyAre() {
+        val source = "body(\"b\", box(10.mm, 10.deg, 5.mm))"
+        val diagnostic = rejected(scripts.run(source, emptyMap()))
+        assertTrue("box" in diagnostic.message, diagnostic.message)
+        assertTrue(diagnostic.span.start >= source.indexOf("box"), "at ${diagnostic.span}")
+    }
+
+    @Test
+    fun aScriptReadsTheModelsParametersByName() {
+        val source = "body(\"b\", box(w, w, w / 2))"
+        val script = accepted(scripts.run(source, mapOf("w" to Quantity.length(10.0))))
+        val box = script.declarations.bodies.single().solid as Solid.Extrusion
+        assertEquals(Expression.Name("w"), (box.profile as Profile.Rectangle).width)
+        assertEquals(setOf("body", "box", "w"), scripts.readNames(source))
+    }
+
+    @Test
+    fun aRunawayLoopStopsAtTheStepLimitAndSaysWhere() {
+        val source = "var i = 0\nwhile (true) { i++ }"
+        val diagnostic = rejected(KotlinScripts(ExecutionLimits(steps = 10_000)).run(source, emptyMap()))
+        assertEquals("the script ran for more than 10000 steps", diagnostic.message)
+        assertTrue(diagnostic.span.start >= source.indexOf("while"), "at ${diagnostic.span}")
+    }
+
+    @Test
+    fun endlessRecursionStopsAtTheCallDepthLimit() {
+        val diagnostic = rejected(scripts.run("fun f(n: Int): Int = f(n + 1)\nval x = f(0)", emptyMap()))
+        assertEquals("calls nest deeper than 100", diagnostic.message)
+    }
+
+    @Test
+    fun scriptsReachOnlyTheModellingApi() {
+        listOf("println(\"hello\")", "val f = java.io.File(\"x\")", "val t = kotlin.random.Random.nextInt()").forEach { source ->
+            rejected(scripts.run(source, emptyMap()))
+        }
+    }
+
+    @Test
+    fun aParameterAScriptDeclaresCannotShadowTheModels() {
+        val source = "val w = param(\"w\", 5.mm)"
+        assertEquals("'w' is already a model parameter", rejected(scripts.run(source, mapOf("w" to Quantity.length(1.0)))).message)
+    }
+
+    @Test
+    fun scriptsWrittenFromStructuresReadBackToTheSameStructures() {
+        val source = "val size = param(\"size\", 40.mm)\nbody(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm).rotateZ(-15.deg))\n"
+        val declarations = accepted(scripts.run(source, emptyMap())).declarations
+        assertEquals(source, scripts.write(declarations))
+        val again = accepted(scripts.run(scripts.write(declarations), emptyMap())).declarations
+        assertEquals(declarations.bodies.map { it.solid }, again.bodies.map { it.solid })
+    }
+
+    @Test
+    fun controlsAreLabelledByTheDeclarationAndTheRoleTheirLiteralPlays() {
+        val source = "val size = param(\"size\", 40.mm)\nbody(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
+        val controls = accepted(scripts.run(source, emptyMap())).controls
+        assertEquals(listOf("size", "block#0", "block#1", "block#2", "block#3"), controls.map { it.id.value })
+        assertEquals(listOf("size", "block box.height", "block move.x", "block move.y", "block move.z"), controls.map { it.label })
+        assertEquals(ControlId("size"), controls.first().id)
+    }
+
+    private fun rejectedText(checked: dittocad.code.Checked<String>) =
+        (checked as dittocad.code.Checked.Rejected).diagnostics.single().message
+}

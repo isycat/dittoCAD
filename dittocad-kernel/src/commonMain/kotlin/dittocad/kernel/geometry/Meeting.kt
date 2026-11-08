@@ -1,0 +1,125 @@
+package dittocad.kernel.geometry
+
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
+
+/** How far, in radians, a branch's tangent may turn over one piece of its trace. */
+internal const val PIECE_BEND = 0.1
+
+/** An arc whose tangent turns by at most [PIECE_BEND] is at most this much longer than its chord. */
+internal const val ARC_PER_CHORD = 1.05
+
+/** The gradient of the surface's signed distance at [p]: the unit normal at the nearest point. */
+internal fun Surface.gradient(p: Vec3): Vec3 = normal(parameters(p))
+
+/** Where two surfaces meet: what every branch of their curve asks of both at once. */
+internal class Meeting(val first: Surface, val second: Surface) {
+    /** The sine of the angle at which the surfaces cross at [p]. */
+    fun crossingSine(p: Vec3): Double = (first.gradient(p) cross second.gradient(p)).length
+
+    /** The unit tangent of the curve at [p], in the sense of [along]. */
+    fun tangentAt(p: Vec3, along: Vec3): Vec3 =
+        (first.gradient(p) cross second.gradient(p)).normalized().let { if ((it dot along) < 0.0) -it else it }
+
+    /** The unit tangents at [points], each in the sense the points run, judged by its neighbours. */
+    fun tangents(points: List<Vec3>, closed: Boolean): List<Vec3> = points.indices.map { index ->
+        val before = points[if (index == 0) (if (closed) points.lastIndex else 0) else index - 1]
+        val after = points[if (index == points.lastIndex) (if (closed) 0 else index) else index + 1]
+        tangentAt(points[index], after - before)
+    }
+
+    /**
+     * A proven bound on the curvature of the curve between its points [p] and [q], or null where the surfaces cannot
+     * be shown to cross all along it or the piece may bend by more than [PIECE_BEND]. The curvature vector lies across
+     * the curve, its share along each surface's normal that surface's normal curvature, so it is at most the sum of the
+     * surfaces' curvatures over the sine of their crossing angle; that sine changes no faster than the normals turn.
+     */
+    fun pieceCurvature(p: Vec3, q: Vec3): Double? {
+        val chord = p.distanceTo(q)
+        val middle = (p + q) * HALF
+        val bending = first.curvatureBound(middle, chord) + second.curvatureBound(middle, chord)
+        val crossing = minOf(crossingSine(p), crossingSine(q)) - bending * chord * ARC_PER_CHORD
+        return (bending / crossing).takeIf { crossing > 0.0 && it * chord * ARC_PER_CHORD <= PIECE_BEND }
+    }
+
+    /**
+     * The curve's point in the plane through [near] square to [direction], or null where Newton's method does not
+     * settle. Both signed distances and the plane's are linear to first order, so it converges quadratically wherever
+     * the surfaces cross.
+     */
+    fun projection(near: Vec3, direction: Vec3): Vec3? = settled(near) { p ->
+        val na = first.gradient(p)
+        val nb = second.gradient(p)
+        val across = nb cross direction
+        (across * first.signedDistance(p) + (direction cross na) * second.signedDistance(p) + (na cross nb) * ((p - near) dot direction)) /
+            (na dot across)
+    }
+
+    /** The curve's point in the plane through [near] square to [direction]; a failure where the surfaces touch there. */
+    fun projectOnto(near: Vec3, direction: Vec3): Vec3 = projection(near, direction) ?: touching(near)
+
+    /** The point of the curve nearest [near], by Newton's method with least-norm steps, or null where it does not settle. */
+    fun nearest(near: Vec3): Vec3? = settled(near) { p ->
+        val na = first.gradient(p)
+        val nb = second.gradient(p)
+        val c = na dot nb
+        val fa = first.signedDistance(p)
+        val fb = second.signedDistance(p)
+        (na * (fa - c * fb) + nb * (fb - c * fa)) / (1.0 - c * c)
+    }
+
+    /**
+     * The trace of a branch whose points [guide] gives near the curve, for parameters over [span] (a whole turn of a
+     * [closed] branch): knots at evenly spread parameters, each moved onto both surfaces, and pieces halved until the
+     * bend of each is proven within [PIECE_BEND].
+     */
+    fun trace(span: ClosedFloatingPointRange<Double>, closed: Boolean, guide: (Double) -> Vec3): Trace {
+        val exact = { s: Double -> nearest(guide(s)) ?: touching(guide(s)) }
+        val width = span.endInclusive - span.start
+        val starts = List(START_KNOTS + if (closed) 0 else 1) { span.start + width * it / START_KNOTS }.map { it to exact(it) }
+        val ends = if (closed) starts.drop(1) + (span.endInclusive to starts.first().second) else starts.drop(1)
+        val pieces = starts.zip(ends).flatMap { (start, end) -> halved(start, end, exact, 0) }
+        val points = listOf(starts.first().second) + pieces.dropLast(if (closed) 1 else 0).map { it.end }
+        return Trace(points, tangents(points, closed), closed, pieces.map { it.curvature })
+    }
+
+    fun transformed(transform: Transform) = Meeting(first.transformed(transform), second.transformed(transform))
+
+    /** A piece of a trace ending at [end], with its curvature bound. */
+    private class Piece(val end: Vec3, val curvature: Double)
+
+    private fun halved(start: Pair<Double, Vec3>, end: Pair<Double, Vec3>, exact: (Double) -> Vec3, depth: Int): List<Piece> {
+        pieceCurvature(start.second, end.second)?.let { return listOf(Piece(end.second, it)) }
+        if (depth >= MAX_HALVINGS) touching(start.second)
+        val middle = (start.first + end.first) / 2
+        val at = middle to exact(middle)
+        return halved(start, at, exact, depth + 1) + halved(at, end, exact, depth + 1)
+    }
+
+    /** Applies the Newton [step] from [near] until a step is negligible against the coordinates, or gives up. */
+    private fun settled(near: Vec3, step: (Vec3) -> Vec3): Vec3? =
+        generateSequence(near to Double.MAX_VALUE) { (p, _) -> step(p).let { (p - it) to it.length } }
+            .drop(1)
+            .take(NEWTON_STEPS)
+            .firstOrNull { (p, length) -> length <= SETTLED * (1.0 + p.largestComponent) }
+            ?.first
+
+    private companion object {
+        const val HALF = 0.5
+        const val START_KNOTS = 32
+        const val MAX_HALVINGS = 40
+        const val NEWTON_STEPS = 40
+
+        /** A Newton step this small against the coordinates leaves an error of its square: the step lands on the curve. */
+        const val SETTLED = 1e-12
+    }
+}
+
+/** The failure where a curve would pass through a point at which its two surfaces touch rather than cross. */
+internal fun touching(near: Vec3): Nothing = fail(
+    FailureKind.UNSUPPORTED_GEOMETRY,
+    "curves through points where two surfaces touch rather than cross are not built yet",
+    listOf(near),
+)

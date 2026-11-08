@@ -1,13 +1,14 @@
 package dittocad.model.evaluation
 
+import dittocad.code.Script
+import dittocad.code.Span
+import dittocad.code.units.Quantity
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
-import dittocad.model.code.Span
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
-import dittocad.model.units.Quantity
 
 /** Why a body is or is not a target of an operation. */
 enum class TargetReason(val included: Boolean) {
@@ -92,6 +93,10 @@ class Evaluation(
     val problems: List<Problem>,
     /** Each element's own result: the bodies it ends with, before the features around it act on them. */
     val elementBodies: Map<ElementId, Map<BodyId, Body>> = emptyMap(),
+    /** Each sketch as solved, by the feature it is, conflicts included so they can be shown. */
+    val sketches: Map<FeatureId, SolvedSketch> = emptyMap(),
+    /** What each code feature's script declared when it ran, with its controls. */
+    val scripts: Map<FeatureId, Script> = emptyMap(),
 ) {
     fun targetsOf(feature: FeatureId): TargetResolution? = (outcomes[feature] as? FeatureOutcome.Done)?.targets
 

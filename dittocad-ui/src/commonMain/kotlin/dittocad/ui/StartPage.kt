@@ -34,11 +34,9 @@ const val START_CHOICE = "start-choice"
 /** The page a new tab opens on: a new part, a part's file, the files opened lately, and the samples, each opening in this tab. */
 @Composable
 fun StartPage(workspace: Workspace, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    HintedColumn(MaterialTheme.colorScheme.background, modifier.fillMaxSize(), Alignment.CenterHorizontally) {
         Column(
-            Modifier.widthIn(
-                max = PAGE_WIDTH,
-            ).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 40.dp),
+            Modifier.widthIn(max = PAGE_WIDTH).fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(START_TITLE, style = MaterialTheme.typography.headlineSmall)
@@ -66,10 +64,10 @@ fun StartPage(workspace: Workspace, modifier: Modifier = Modifier) {
                 "Sample model",
                 "A plate drawn in the window, a block written as code, and a hole through both",
             ) {
-                workspace.open(Session(SampleModel.document(), SampleModel.TITLE))
+                workspace.open(Session(SampleModel.document(), SampleModel.TITLE, evaluations = workspace.evaluations))
             }
             StartChoice(Icons.Outlined.Category, "Bracket", "Composed of elements: a plate, a boss with its own bore, and slots") {
-                workspace.open(Session(BracketModel.document(), BracketModel.TITLE))
+                workspace.open(Session(BracketModel.document(), BracketModel.TITLE, evaluations = workspace.evaluations))
             }
         }
     }

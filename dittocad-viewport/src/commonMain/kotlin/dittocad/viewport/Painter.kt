@@ -1,0 +1,212 @@
+package dittocad.viewport
+
+import dittocad.kernel.math.Vec3
+import kotlin.math.max
+import kotlin.math.pow
+import kotlin.math.sqrt
+import kotlin.math.tan
+
+/**
+ * One view of a [DepthOrder], ready for the GPU to draw in a single call with no depth buffer. [positions] holds
+ * pixel coordinates, x then y, three corners per triangle, back to front. [colors] holds each corner's ARGB.
+ * [faces] holds each triangle's face id, or 0 for an edge's.
+ */
+class Painted(val positions: FloatArray, val colors: IntArray, val faces: IntArray)
+
+/**
+ * How a view is painted, besides its faces' own colours:
+ * - [marks]: a mark per face id, index 0 unused;
+ * - [edges]: the colour edges are painted in;
+ * - [lineWidth]: the edges' width in pixels.
+ */
+class Look(val marks: List<Mark?>, val edges: Rgb, val lineWidth: Double)
+
+/**
+ * Paints views of [order], one per camera. Faces are lit by a key light from above and left of the view, by a light
+ * at the eye that keeps every face seen readable, and by a soft highlight. Faces turned away from the eye are left
+ * out. Edges become strokes whose sides fade over a pixel, so they are smooth without multisampling and cover the
+ * faces' own stepped borders.
+ */
+class Painter(private val order: DepthOrder) {
+    private val mesh = order.mesh
+    private val xs = FloatArray(mesh.cornerCount)
+    private val ys = FloatArray(mesh.cornerCount)
+    private val depths = DoubleArray(mesh.cornerCount)
+    private val shades = IntArray(mesh.cornerCount)
+
+    fun paint(camera: Camera, width: Int, height: Int, look: Look): Painted {
+        val view = View(camera, width, height)
+        project(view)
+        shade(view, look)
+        val out = Out()
+        val strokes = StrokePainter(view, look)
+        val eye = camera.eye
+        for (code in order.order(eye)) {
+            if (code >= 0) {
+                if (mesh.plane(code).distance(eye) > 0.0) triangle(code, view, out)
+            } else {
+                val stroke = order.strokes[-1 - code]
+                if (stroke.shownFrom(eye)) strokes.paint(stroke, out)
+            }
+        }
+        return out.painted()
+    }
+
+    private fun project(view: View) {
+        for (corner in 0 until mesh.cornerCount) {
+            val x = mesh.placeAxis(corner, 0) - view.eye.x
+            val y = mesh.placeAxis(corner, 1) - view.eye.y
+            val z = mesh.placeAxis(corner, 2) - view.eye.z
+            val depth = x * view.forward.x + y * view.forward.y + z * view.forward.z
+            depths[corner] = depth
+            if (depth > view.near) {
+                xs[corner] = (view.middleX + (x * view.right.x + y * view.right.y + z * view.right.z) * view.scale / depth).toFloat()
+                ys[corner] = (view.middleY - (x * view.up.x + y * view.up.y + z * view.up.z) * view.scale / depth).toFloat()
+            }
+        }
+    }
+
+    private fun shade(view: View, look: Look) {
+        for (corner in 0 until mesh.cornerCount) {
+            val face = mesh.faceOf(corner)
+            val normal = Vec3(mesh.normalAxis(corner, 0), mesh.normalAxis(corner, 1), mesh.normalAxis(corner, 2))
+            val lit = order.colors[face].lit(view.light(normal))
+            shades[corner] = look.marks.getOrNull(face)?.let { blend(lit, it) } ?: lit
+        }
+    }
+
+    private fun triangle(triangle: Int, view: View, out: Out) {
+        val corners = IntArray(PaintMesh.CORNERS) { mesh.corner(triangle, it) }
+        val face = mesh.faceOf(corners[0])
+        if (corners.all { depths[it] > view.near }) {
+            corners.forEach { out.corner(xs[it], ys[it], shades[it]) }
+            out.triangle(face)
+        } else {
+            clipped(corners, view, out, face)
+        }
+    }
+
+    /** The part of a triangle that reaches past the eye's near plane: what is in front of the plane, as a fan. */
+    private fun clipped(corners: IntArray, view: View, out: Out, face: Int) {
+        val kept = mutableListOf<Pair<Vec3, Int>>()
+        for (which in corners.indices) {
+            val here = corners[which]
+            val next = corners[(which + 1) % corners.size]
+            if (depths[here] > view.near) kept += mesh.place(here) to shades[here]
+            if ((depths[here] > view.near) != (depths[next] > view.near)) {
+                val fraction = (view.near - depths[here]) / (depths[next] - depths[here])
+                kept += mesh.place(here) + (mesh.place(next) - mesh.place(here)) * fraction to mix(shades[here], shades[next], fraction)
+            }
+        }
+        for (index in 1 until kept.size - 1) {
+            listOf(kept[0], kept[index], kept[index + 1]).forEach { (place, shade) ->
+                val (x, y) = view.pixel(place)
+                out.corner(x, y, shade)
+            }
+            out.triangle(face)
+        }
+    }
+}
+
+/** A camera's view of a [width] by [height] pixel image: its basis, lights and projection, worked out once a frame. */
+internal class View(camera: Camera, width: Int, height: Int) {
+    val eye = camera.eye
+    val forward = camera.forward
+    val right = camera.right
+    val up = camera.up
+    val middleX = width / 2.0
+    val middleY = height / 2.0
+    val scale = height / (2.0 * tan(camera.fieldOfView / 2))
+
+    // Nearer than this, geometry is cut away rather than projected towards infinity.
+    val near = camera.distance * NEAR
+
+    private val toEye = camera.facing
+    private val key = (up * KEY_UP - right * KEY_LEFT + toEye * KEY_TOWARDS).normalized()
+    private val halfway = (key + toEye).normalized()
+
+    /** How a surface with [normal] is lit: its colour's share, then a share of white for the highlight. */
+    fun light(normal: Vec3): Pair<Double, Double> {
+        val diffuse = AMBIENT + KEY * max(0.0, normal dot key) + HEAD * max(0.0, normal dot toEye)
+        val highlight = HIGHLIGHT * max(0.0, normal dot halfway).pow(SHININESS)
+        return diffuse to highlight
+    }
+
+    /** Where [place], in front of the near plane, is in the image. */
+    fun pixel(place: Vec3): Pair<Float, Float> {
+        val offset = place - eye
+        val depth = offset dot forward
+        return (middleX + (offset dot right) * scale / depth).toFloat() to (middleY - (offset dot up) * scale / depth).toFloat()
+    }
+
+    /** Whether [place] is in front of the near plane. */
+    fun sees(place: Vec3): Boolean = ((place - eye) dot forward) > near
+
+    private companion object {
+        const val NEAR = 0.01
+        const val AMBIENT = 0.24
+        const val KEY = 0.46
+        const val HEAD = 0.34
+        const val HIGHLIGHT = 0.1
+        const val SHININESS = 24.0
+        const val KEY_UP = 0.6
+        const val KEY_LEFT = 0.4
+        const val KEY_TOWARDS = 0.7
+    }
+}
+
+/** A frame's triangles as they are added, corner by corner. */
+internal class Out {
+    private val positions = Floats(INITIAL_CORNERS * 2)
+    private val colors = Ints(INITIAL_CORNERS)
+    private val faces = Ints(INITIAL_CORNERS / PaintMesh.CORNERS)
+
+    fun corner(x: Float, y: Float, argb: Int) {
+        positions.add(x)
+        positions.add(y)
+        colors.add(argb)
+    }
+
+    /** Ends the triangle of the last three corners, a triangle of face [face], 0 for an edge's. */
+    fun triangle(face: Int) = faces.add(face)
+
+    fun painted() = Painted(positions.toArray(), colors.toArray(), faces.toArray())
+
+    private companion object {
+        const val INITIAL_CORNERS = 4096
+    }
+}
+
+/** [this] colour lit by [light]: its share of the colour, then its share of white. */
+internal fun Rgb.lit(light: Pair<Double, Double>): Int {
+    val (diffuse, highlight) = light
+    fun channel(value: Int) = (value * diffuse + MAX_CHANNEL * highlight).toInt().coerceIn(0, MAX_CHANNEL)
+    return (OPAQUE shl ALPHA_SHIFT) or (channel(red) shl RED_SHIFT) or (channel(green) shl GREEN_SHIFT) or channel(blue)
+}
+
+/** The colour [fraction] of the way from [from] to [to], channel by channel, alpha included. */
+internal fun mix(from: Int, to: Int, fraction: Double): Int {
+    var mixed = 0
+    for (shift in 0 until Int.SIZE_BITS step Byte.SIZE_BITS) {
+        val a = (from ushr shift) and MAX_CHANNEL
+        val b = (to ushr shift) and MAX_CHANNEL
+        mixed = mixed or ((a + (b - a) * fraction).toInt().coerceIn(0, MAX_CHANNEL) shl shift)
+    }
+    return mixed
+}
+
+/** [argb] with its alpha set to [alpha], 0 to 1. */
+internal fun withAlpha(argb: Int, alpha: Double): Int {
+    val channel = (alpha * MAX_CHANNEL).toInt().coerceIn(0, MAX_CHANNEL)
+    return (argb and RGB) or (channel shl ALPHA_SHIFT)
+}
+
+/** The length of the vector ([x], [y]). */
+internal fun lengthOf(x: Float, y: Float): Float = sqrt(x * x + y * y)
+
+private const val MAX_CHANNEL = 255
+private const val OPAQUE = 0xFF
+private const val ALPHA_SHIFT = 24
+private const val RED_SHIFT = 16
+private const val GREEN_SHIFT = 8
+private const val RGB = 0xFFFFFF

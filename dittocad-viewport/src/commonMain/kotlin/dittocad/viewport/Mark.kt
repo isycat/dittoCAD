@@ -12,7 +12,7 @@ fun RenderedFrame.marked(marks: List<Mark?>): IntArray = IntArray(colors.size) {
     marks.getOrNull(ids[index])?.let { blend(colors[index], it) } ?: colors[index]
 }
 
-private fun blend(argb: Int, mark: Mark): Int {
+internal fun blend(argb: Int, mark: Mark): Int {
     fun channel(shift: Int, toward: Int): Int {
         val from = (argb ushr shift) and CHANNEL
         return ((from + (toward - from) * mark.weight).toInt().coerceIn(0, CHANNEL)) shl shift

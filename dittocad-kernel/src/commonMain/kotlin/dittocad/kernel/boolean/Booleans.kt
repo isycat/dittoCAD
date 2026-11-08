@@ -14,6 +14,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
+import dittocad.numbers.Notation
 import kotlin.math.abs
 
 enum class BooleanKind { UNION, SUBTRACTION, INTERSECTION }
@@ -136,7 +137,7 @@ private class BooleanOperation(val kind: BooleanKind, val target: Body, val tool
             "the result would meet itself along ${crowded.size} edge(s), where more than two faces share an edge",
             at = crowded.keys.map { it.midpoint },
             faces = crowded.values.flatten().map { it.first.name }.distinct(),
-            remedy = "move the operands so they overlap by more than ${tolerance.linear} mm or stay apart",
+            remedy = "move the operands so they overlap by more than ${Notation.DEFAULT.length(tolerance.linear)} or stay apart",
         )
     }
 

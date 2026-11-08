@@ -19,9 +19,14 @@ sealed interface Tab {
  * The tabs open in the window and the one in front. Commands for a part act on the part in front ([front]); closing
  * the last tab leaves a start page, so the window always shows something. The user's keys, panel places and recent
  * files are kept in [preferences]; parts are opened and saved through the platform's [documentFiles], where it has
- * them.
+ * them. Parts it opens are evaluated by [evaluations].
  */
-class Workspace(first: Session, preferences: Preferences = RunPreferences(), documentFiles: DocumentFiles? = null) {
+class Workspace(
+    first: Session,
+    preferences: Preferences = RunPreferences(),
+    documentFiles: DocumentFiles? = null,
+    val evaluations: Evaluations = EvaluateNow,
+) {
     var tabs: List<Tab> by mutableStateOf(listOf(Tab.Part(first)))
         private set
     var shown: Tab by mutableStateOf(tabs.first())
@@ -58,7 +63,7 @@ class Workspace(first: Session, preferences: Preferences = RunPreferences(), doc
     fun newPart() {
         val taken = parts.map(Session::title).toSet()
         val title = generateSequence(1) { it + 1 }.map { if (it == 1) UNTITLED else "$UNTITLED $it" }.first { it !in taken }
-        open(Session(Document(), title))
+        open(Session(Document(), title, evaluations = evaluations))
     }
 
     /** Shows [session] in the start page in front, or in a tab of its own. */

@@ -7,13 +7,21 @@ import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.exact.Predicates
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.MitreSeam
+import dittocad.kernel.geometry.NormalFoot
+import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TorusSection
+import dittocad.kernel.geometry.contactLength
+import dittocad.kernel.geometry.curvatureBound
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -47,14 +55,22 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
     }
 
     private fun parameters(edge: Edge): List<Double> {
-        val radius = when (val curve = edge.curve) {
-            is Line -> null
-            is Circle -> curve.radius
-            is Ellipse -> curve.major
-            is TorusSection -> curve.minor
+        val span = edge.end - edge.start
+        val steps = when (val curve = edge.curve) {
+            is Line -> 1
+            is Circle -> ceil(span / turnFor(curve.radius)).toInt()
+            is Ellipse -> ceil(span / turnFor(curve.major)).toInt()
+            is TorusSection -> ceil(span / turnFor(curve.minor)).toInt()
+            is MitreSeam -> ceil(span / turnFor(curve.radius)).toInt()
+            is NormalFoot -> ceil(span / (checkNotNull(curve.period) / FOOT_STEPS_PER_TURN)).toInt()
+            is IntersectionCurve -> ceil(span / (curve.leastRadius * turnFor(curve.leastRadius))).toInt()
+            is ContactCurve -> {
+                val radius = 1.0 / curve.curvatureBound()
+                val length = curve.contactLength(edge.start, edge.end)
+                ceil(length / (radius * turnFor(radius))).toInt()
+            }
         }
-        val steps = if (radius == null) 1 else max(1, ceil((edge.end - edge.start) / turnFor(radius)).toInt())
-        return List(steps + 1) { edge.start + (edge.end - edge.start) * it / steps }
+        return List(max(1, steps) + 1) { edge.start + span * it / max(1, steps) }
     }
 
     private fun turnFor(radius: Double): Double =
@@ -111,6 +127,7 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
 
     private companion object {
         const val DEFAULT_TURN_DIVISOR = 12.0
+        const val FOOT_STEPS_PER_TURN = 128.0
         const val TRIANGLE = 3
         const val MAX_REFINEMENTS = 20_000
     }
@@ -126,8 +143,13 @@ private fun insidePolygons(p: Vec2, polygons: List<List<Vec2>>): Boolean = polyg
 } % 2 == 1
 
 /** A face's parameter plane scaled to millimetres, where its loops become polygons to triangulate. */
-private class Chart(val face: Face, val scaleU: Double, val period: Double?, val scaleV: Double = 1.0) {
-    val curved: Boolean get() = period != null
+private class Chart(
+    val face: Face,
+    val scaleU: Double,
+    val period: Double?,
+    val scaleV: Double = 1.0,
+    val curved: Boolean = period != null,
+) {
 
     fun uv(p: Vec3): Vec2 {
         val uv = face.surface.parameters(p)
@@ -242,6 +264,15 @@ private class Chart(val face: Face, val scaleU: Double, val period: Double?, val
             is Sphere -> Chart(face, surface.radius, surface.radius * surface.periodU, surface.radius)
             is Torus -> Chart(face, surface.major, surface.major * surface.periodU, surface.minor)
             is Cone -> Chart(face, surface.radius, surface.radius * surface.periodU)
+            is Ruled -> {
+                val speed = face.edges.maxOf { edge -> edge.curve.derivative((edge.start + edge.end) / 2).length }
+                val width = surface.first.point(0.0).distanceTo(surface.second.point(0.0))
+                Chart(face, speed, surface.periodU?.let { it * speed }, width, curved = true)
+            }
+            is Pipe -> {
+                val speed = face.edges.maxOf { edge -> edge.curve.derivative((edge.start + edge.end) / 2).length }
+                Chart(face, speed, surface.periodU?.let { it * speed }, surface.radius, curved = true)
+            }
         }
 
         const val MAX_CUT_PIECES = 64

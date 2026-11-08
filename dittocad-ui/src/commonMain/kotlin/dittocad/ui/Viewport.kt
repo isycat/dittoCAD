@@ -3,7 +3,7 @@ package dittocad.ui
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,31 +20,41 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import dittocad.code.units.Dimension
+import dittocad.code.units.Quantity
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.FeatureDefinition
-import dittocad.model.units.Dimension
+import dittocad.model.document.FeatureId
+import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
+import dittocad.viewport.DepthOrder
 import dittocad.viewport.FaceKey
+import dittocad.viewport.Look
 import dittocad.viewport.Mark
-import dittocad.viewport.Rasterizer
-import dittocad.viewport.RenderedFrame
+import dittocad.viewport.Painter
+import dittocad.viewport.Picking
+import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.annotate
 import dittocad.viewport.clearance
-import dittocad.viewport.marked
 import dittocad.viewport.meshClearance
-import org.jetbrains.skia.Image
-import org.jetbrains.skia.ImageInfo
+import org.jetbrains.skia.BlendMode
+import org.jetbrains.skia.Paint
+import org.jetbrains.skia.VertexMode
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.roundToInt
@@ -64,68 +74,125 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
         val height = with(density) { maxHeight.roundToPx() }.coerceAtLeast(1)
         val shown = session.view.shown
         val camera = session.view.camera
-        val rasterizer = remember(colors) { Rasterizer(background = colors.background.toRgb()) }
-        val frame = remember(shown, camera, width, height, rasterizer) { rasterizer.render(shown, camera, width, height) }
+        val painter = remember(shown) { Painter(DepthOrder.of(shown)) }
+        val picking = remember(shown) { Picking(shown) }
         var hovered by remember { mutableStateOf<FaceKey?>(null) }
         val picked = highlightedFaces(session, session.view.selection)
         val pointed = listOfNotNull(hovered) + session.view.pointing?.let { highlightedFaces(session, it) }.orEmpty()
         val editing = session.view.editing
+        val sketching = session.view.sketch.feature
         val document = session.document
-        val reach = { face: FaceKey -> document.reaches(face, editing) }
+        // While a sketch is open the part is its backdrop: faded, and out of the pointer's reach.
+        val reach = { face: FaceKey -> sketching == null && document.reaches(face, editing) }
         val failed = failedFaces(session.evaluation.problems)
-        val image = remember(frame, picked, pointed, colors, editing, document, failed) {
-            bitmapOf(frame, frame.marked(marksOf(shown, Highlights(picked, pointed, failed), reach, colors)))
+        val lineWidth = with(density) { EDGE_WIDTH.toPx().toDouble() }
+        val look = remember(shown, picked, pointed, colors, editing, sketching, document, failed, lineWidth) {
+            Look(marksOf(shown, Highlights(picked, pointed, failed), reach, colors), EDGES, lineWidth)
         }
-        val current by rememberUpdatedState(Picture(frame, shown, reach))
-        val home = LocalHome.current
-        val input = Modifier.pointerInput(session) {
-            ViewportGestures(session, { current }, { hovered = it }, menu, opens) { home?.requestFocus() }.run(this)
-        }
-        Image(image, contentDescription = "model view", modifier = Modifier.fillMaxSize().then(input))
-        val feature = (session.view.selection as? Selection.Feature)?.id?.let { id ->
-            session.document.features.firstOrNull { it.id == id }
-        }
-        val values = session.evaluation.parameters.document
-        Dimensions(
-            annotationsOf(session),
-            camera,
-            frame.width,
-            frame.height,
-            driven = feature?.let { drivenSizes(it, values, camera.facing) }.orEmpty(),
-            check = { expressionCheck(values, Dimension.LENGTH) },
-            onSet = { size, expression ->
-                feature?.let { made ->
-                    session.update(made.id) {
-                        it.copy(definition = (it.definition as FeatureDefinition.Extrude).withSize(size.field, expression))
-                    }
-                }
+        val current by rememberUpdatedState(Picture(picking, camera, width to height, reach))
+        val reachPx = with(density) { SKETCH_REACH.toPx() }
+        val sketchPointer by rememberUpdatedState(
+            sketching?.let {
+                SketchPointer(session, it, camera, width to height, reachPx)
             },
         )
-        FailureMarkers(session, camera, frame.width, frame.height)
-        if (shown.bodies.isEmpty()) {
+        val home = LocalHome.current
+        val actions =
+            ViewportActions(hover = {
+                hovered = it
+            }, menu = menu, opens = opens, press = { home?.requestFocus() }, sketch = { sketchPointer })
+        val input = Modifier.pointerInput(session) { ViewportGestures(session, { current }, actions).run(this) }
+        val vertices = remember { Paint() }
+        // Painted from the camera as it is when the frame is drawn.
+        Canvas(Modifier.fillMaxSize().then(input).semantics { contentDescription = "model view" }) {
+            val painted = painter.paint(session.view.camera, size.width.roundToInt(), size.height.roundToInt(), look)
+            drawIntoCanvas {
+                it.skiaCanvas.drawVertices(VertexMode.TRIANGLES, painted.positions, painted.colors, null, null, BlendMode.DST, vertices)
+            }
+        }
+        SketchOverlay(session, camera, width, height)
+        val values = session.evaluation.parameters.document
+        val (driven, onSet) = sizesShown(session, camera, values)
+        Dimensions(annotationsOf(session) + drawingSizes(session), camera, width, height, driven = driven, check = {
+            expressionCheck(values, Dimension.LENGTH)
+        }, onSet = onSet)
+        handlesShown(session)?.let { (feature, handles) ->
+            DragHandles(session, handles, camera, width, height) { drag -> session.dragTo(feature, drag) }
+        }
+        FailureMarkers(session, camera, width, height)
+        if (shown.bodies.isEmpty() && sketching == null) {
             Caption(if (session.scene.bodies.isEmpty()) "Empty part" else "Every body is hidden", Modifier.align(Alignment.Center))
         }
     }
 }
 
-/** What the viewport shows now: the frame drawn and the scene it was drawn from, and which faces can be picked. */
-private class Picture(val frame: RenderedFrame, val scene: Scene, val reach: (FaceKey) -> Boolean) {
-    fun faceAt(at: Offset): FaceKey? = scene.keyOf(frame.idAt(at.x.roundToInt(), at.y.roundToInt()))?.takeIf(reach)
+/** What the viewport shows now: the camera and image size, the meshes a pointer picks on, and which faces it may pick. */
+private class Picture(val picking: Picking, val camera: Camera, val size: Pair<Int, Int>, val reach: (FaceKey) -> Boolean) {
+    fun faceAt(at: Offset): FaceKey? {
+        val ray = camera.ray(at.x.toDouble(), at.y.toDouble(), size.first, size.second)
+        return picking.faceAt(ray)?.takeIf(reach)
+    }
 }
 
-/** The pointer's gestures over the viewport, one at a time: hover, click, double click, drags and the wheel. */
-private class ViewportGestures(
-    private val session: Session,
-    private val picture: () -> Picture,
-    private val hover: (FaceKey?) -> Unit,
-    private val menu: (Offset) -> Unit,
-    private val opens: (FaceKey?) -> Unit,
-    private val onPress: () -> Unit,
-) {
+/**
+ * The sizes the viewport lets be edited where they are: an open sketch's dimensions, or the selected feature's driven
+ * sizes; and what setting one does.
+ */
+private fun sizesShown(
+    session: Session,
+    camera: Camera,
+    values: Map<String, Quantity>,
+): Pair<List<DrivenSize>, (DrivenSize, String) -> Unit> {
+    val sketching = session.view.sketch.feature
+    val sketch = sketchOf(session, sketching)
+    val solved = sketching?.let { session.evaluation.sketches[it] }
+    if (sketching != null && sketch != null && solved != null) {
+        val sizes = sketchSizesShown(sketch, solved, values)
+        return sizes.map { it.shown } to { size, expression ->
+            sizes.firstOrNull {
+                it.shown.label == size.label
+            }?.let { chosen -> session.editSketch(sketching) { chosen.set(it, expression) } }
+        }
+    }
+    val feature = (session.view.selection as? Selection.Feature)?.id?.let { id -> session.document.features.firstOrNull { it.id == id } }
+    return feature?.let { drivenSizes(it, values, camera.facing) }.orEmpty() to { size, expression ->
+        feature?.let { made ->
+            session.update(made.id) {
+                it.copy(
+                    definition = (it.definition as FeatureDefinition.Extrude).withSize(
+                        SizeField.entries.first { field ->
+                            field.label ==
+                                size.label
+                        },
+                        expression,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+/** What the viewport's gestures do besides moving the view: light, ask for the menu, open, take the keyboard, and draw in a sketch. */
+private class ViewportActions(
+    val hover: (FaceKey?) -> Unit,
+    val menu: (Offset) -> Unit,
+    val opens: (FaceKey?) -> Unit,
+    val press: () -> Unit,
+    val sketch: () -> SketchPointer?,
+)
+
+/**
+ * The pointer's gestures over the viewport, one at a time: hover, click, double click, drags and the wheel. While a
+ * sketch is open, hovering, clicking and dragging its free points go to the sketch.
+ */
+private class ViewportGestures(private val session: Session, private val picture: () -> Picture, private val actions: ViewportActions) {
     private var held: PointerButton? = null
     private var start = Offset.Zero
     private var last = Offset.Zero
     private var dragging = false
+
+    // Whether the button held went down on a sketch's point, so the drag moves the point rather than the view.
+    private var draggingPoint = false
     private var lastClickAt = Long.MIN_VALUE
     private var lastClickWhere = Offset.Zero
 
@@ -136,37 +203,51 @@ private class ViewportGestures(
             val change = event.changes.first()
             val at = change.position
             when (event.type) {
-                PointerEventType.Press -> if (held == null) {
-                    onPress()
-                    held = event.button ?: PointerButton.Primary
-                    start = at
-                    last = at
-                    dragging = false
-                }
-                PointerEventType.Move -> {
-                    val button = held
-                    if (button == null) {
-                        hover(picture().faceAt(at))
-                    } else {
-                        if (!dragging && (at - start).getDistance() > viewConfiguration.touchSlop) dragging = true
-                        if (dragging) drag(button, at - last, size.height)
-                        last = at
-                    }
-                }
+                PointerEventType.Press -> if (held == null) pressed(event.button ?: PointerButton.Primary, at)
+                PointerEventType.Move -> moved(at, viewConfiguration.touchSlop, size.height)
                 PointerEventType.Release -> held?.takeIf { it == event.button }?.let { button ->
-                    if (!dragging) {
-                        val double = change.uptimeMillis - lastClickAt <= viewConfiguration.doubleTapTimeoutMillis &&
-                            (at - lastClickWhere).getDistance() <= viewConfiguration.touchSlop
-                        click(button, at, event.keyboardModifiers.isShiftPressed, double)
-                        lastClickAt = if (double) Long.MIN_VALUE else change.uptimeMillis
-                        lastClickWhere = at
-                    }
-                    held = null
+                    released(button, at, event.keyboardModifiers.isShiftPressed, change.uptimeMillis, viewConfiguration)
                 }
                 PointerEventType.Scroll -> zoom(change.scrollDelta.y, at, size.width, size.height)
-                PointerEventType.Exit -> hover(null)
+                PointerEventType.Exit -> actions.hover(null)
             }
         }
+    }
+
+    private fun pressed(button: PointerButton, at: Offset) {
+        actions.press()
+        held = button
+        start = at
+        last = at
+        dragging = false
+        draggingPoint = button == PointerButton.Primary && actions.sketch()?.grab(at) == true
+    }
+
+    private fun moved(at: Offset, slop: Float, height: Int) {
+        val button = held
+        if (button == null) {
+            actions.sketch()?.hover(at) ?: actions.hover(picture().faceAt(at))
+            return
+        }
+        if (!dragging && (at - start).getDistance() > slop) dragging = true
+        if (dragging && draggingPoint) actions.sketch()?.dragTo(at)
+        if (dragging && !draggingPoint) drag(button, at - last, height)
+        last = at
+    }
+
+    private fun released(button: PointerButton, at: Offset, adding: Boolean, time: Long, configuration: ViewConfiguration) {
+        if (draggingPoint) {
+            if (dragging) actions.sketch()?.drop() else session.view.sketch.dragged = null
+            draggingPoint = false
+        }
+        if (!dragging) {
+            val double =
+                time - lastClickAt <= configuration.doubleTapTimeoutMillis && (at - lastClickWhere).getDistance() <= configuration.touchSlop
+            click(button, at, adding, double)
+            lastClickAt = if (double) Long.MIN_VALUE else time
+            lastClickWhere = at
+        }
+        held = null
     }
 
     private fun drag(button: PointerButton, by: Offset, height: Int) {
@@ -179,13 +260,15 @@ private class ViewportGestures(
 
     private fun click(button: PointerButton, at: Offset, adding: Boolean, double: Boolean) {
         val face = picture().faceAt(at)
+        val sketch = actions.sketch()
         when {
             button == PointerButton.Secondary -> {
                 if (face != null && face !in highlightedFaces(session, session.view.selection)) session.view.select(face)
-                menu(at)
+                actions.menu(at)
             }
             button != PointerButton.Primary -> Unit
-            double -> opens(face)
+            sketch != null -> sketch.click(at, adding)
+            double -> actions.opens(face)
             else -> session.view.select(face, adding)
         }
     }
@@ -232,24 +315,47 @@ private fun marksOf(scene: Scene, highlights: Highlights, reach: (FaceKey) -> Bo
     }
 }
 
+/**
+ * The drag handles the selection shows, with the feature whose sizes they drag: a selected extrusion's, or the one
+ * that moves a selected face of an extrusion along its normal. None while a sketch is open.
+ */
+internal fun handlesShown(session: Session): Pair<FeatureId, List<Handle>>? {
+    if (session.view.sketch.feature != null) return null
+    val values = session.evaluation.parameters.document
+    val sketches = session.evaluation.sketches
+    fun of(id: FeatureId) = session.document.features.firstOrNull { it.id == id }?.let { handlesOf(it, values, sketches) }.orEmpty()
+    return when (val selection = session.view.selection) {
+        is Selection.Feature -> selection.id to of(selection.id)
+        is Selection.Faces -> selection.faces.singleOrNull()?.let { face ->
+            val maker = makerOf(face.face.name)
+            val mesh = session.scene.bodies.firstOrNull { it.id == face.body }?.mesh?.faces?.firstOrNull { it.face === face.face }
+            maker to handlesMoving(face, of(maker), mesh)
+        }
+        else -> null
+    }?.takeIf { it.second.isNotEmpty() }
+}
+
+/** The sizes of what the open sketch's tool would draw next, live as the pointer moves, in the sketch's plane. */
+private fun drawingSizes(session: Session): List<Annotation> {
+    val frame = session.view.sketch.feature?.let { session.evaluation.sketches[it] }?.frame ?: return emptyList()
+    return liveSizes(session.view.sketch).map { size ->
+        if (size.radius) {
+            Annotation.Radius(lifted(frame, size.from), lifted(frame, size.to), size.text)
+        } else {
+            val away = size.away?.let { lifted(frame, size.from + it) - lifted(frame, size.from) }
+            Annotation.Span(lifted(frame, size.from), lifted(frame, size.to), away, size.text)
+        }
+    }
+}
+
 /** What the selection shows: one face's sizes, or the clearance between two bodies' faces. */
-private fun annotationsOf(session: Session): List<Annotation> {
+internal fun annotationsOf(session: Session): List<Annotation> {
     val faces = (session.view.selection as? Selection.Faces)?.faces.orEmpty()
     if (faces.size == 1) return annotate(faces.single(), session.view.camera.target - session.view.camera.eye)
     val bodies = faces.map { key -> session.scene.bodies.first { it.id == key.body } }.distinct()
     if (faces.size != 2 || bodies.size != 2) return emptyList()
     val (distance, from, to) = meshClearance(bodies[0].mesh, bodies[1].mesh)
     return listOf(clearance(distance, from, to, Session.CHORD_TOLERANCE))
-}
-
-/** [colors] as an image Compose can draw: ARGB ints written little-endian are skia's N32 layout, blue, green, red, alpha. */
-private fun bitmapOf(frame: RenderedFrame, colors: IntArray): ImageBitmap {
-    val bytes = ByteArray(colors.size * Int.SIZE_BYTES)
-    colors.forEachIndexed { index, color ->
-        repeat(Int.SIZE_BYTES) { byte -> bytes[index * Int.SIZE_BYTES + byte] = (color ushr (byte * Byte.SIZE_BITS)).toByte() }
-    }
-    return Image.makeRaster(ImageInfo.makeN32Premul(frame.width, frame.height), bytes, frame.width * Int.SIZE_BYTES)
-        .toComposeImageBitmap()
 }
 
 private const val ORBIT_RATE = 0.008
@@ -260,4 +366,11 @@ private const val PICKED = 0.5
 private const val HOVERED = 0.22
 private const val PICKED_AND_HOVERED = 0.62
 private const val FADED = 0.68
+
+// Edges: near black over every body colour, a little over a pixel wide.
+private val EDGES = Rgb(14, 15, 18)
+private val EDGE_WIDTH = 1.1.dp
+
+// How near the pointer must be to a sketch's point or curve to reach it.
+private val SKETCH_REACH = 8.dp
 private const val FAILED = 0.55

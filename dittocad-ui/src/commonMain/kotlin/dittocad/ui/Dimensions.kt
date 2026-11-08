@@ -61,7 +61,7 @@ fun Dimensions(
     width: Int,
     height: Int,
     driven: List<DrivenSize> = emptyList(),
-    check: (DrivenSize) -> (String) -> FieldCheck = { { FieldCheck.Valid(null) } },
+    check: (DrivenSize) -> (String) -> FieldCheck = { { text -> FieldCheck.Valid(null, text.trim()) } },
     onSet: (DrivenSize, String) -> Unit = { _, _ -> },
 ) {
     val measurer = rememberTextMeasurer()
@@ -73,28 +73,30 @@ fun Dimensions(
         text = MaterialTheme.typography.labelLarge.copy(color = colors.onSurface),
         measurer = measurer,
     )
+    // What the geometry measures, where nothing drives it yet, is drawn muted: it is information, not a dimension.
+    val muted = Style(colors.outline, style.chip, style.text, measurer)
     val project = { p: Vec3 -> camera.project(p, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) } }
     Canvas(Modifier.fillMaxSize()) {
         annotations.forEach { drawAnnotation(it, project, style, labelled = true) }
-        driven.forEach { drawAnnotation(it.annotation, project, style, labelled = false) }
+        driven.forEach { drawAnnotation(it.annotation, project, if (it.measured) muted else style, labelled = false) }
     }
-    var editing by remember(driven.map { it.field to it.expression }) { mutableStateOf<SizeField?>(null) }
+    var editing by remember(driven.map { it.label to it.expression }) { mutableStateOf<String?>(null) }
     driven.forEach { size ->
         val at = labelPosition(size.annotation, project, density) ?: return@forEach
         Centred(at) {
-            if (editing == size.field) {
+            if (editing == size.label) {
                 SizeEditor(size, check(size), onSet = { onSet(size, it) }, close = { editing = null })
             } else {
                 Surface(
-                    onClick = { editing = size.field },
+                    onClick = { editing = size.label },
                     shape = MaterialTheme.shapes.small,
-                    color = colors.surfaceContainerHighest,
-                    modifier = Modifier.testTag("$DRIVEN_SIZE:${size.field.label}"),
+                    color = if (size.measured) colors.surfaceContainer else colors.surfaceContainerHighest,
+                    modifier = Modifier.testTag("$DRIVEN_SIZE:${size.label}"),
                 ) {
                     Text(
                         size.annotation.text,
                         style = MaterialTheme.typography.labelLarge,
-                        color = colors.primary,
+                        color = if (size.measured) colors.onSurfaceVariant else colors.primary,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
@@ -111,13 +113,15 @@ private fun SizeEditor(size: DrivenSize, check: (String) -> FieldCheck, onSet: (
     LaunchedEffect(Unit) { focus.requestFocus() }
     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 8.dp) {
         NumberField(
-            size.field.label,
+            size.label,
             size.expression,
             check,
             onCommit = {
                 onSet(it)
                 close()
             },
+            // A measured size is not a dimension yet: Enter makes it one, at the value it opened with.
+            takesUnchanged = size.measured,
             modifier = Modifier.width(EDITOR_WIDTH).padding(horizontal = 10.dp, vertical = 4.dp).testTag(SIZE_EDITOR)
                 .focusRequester(focus)
                 .onFocusChanged { state ->

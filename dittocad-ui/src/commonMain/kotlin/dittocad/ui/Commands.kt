@@ -97,12 +97,32 @@ object Commands {
     /** Whether a part is in front and [test] holds for it. */
     private fun Workspace.hasPart(test: (Session) -> Boolean = { true }) = front?.let(test) == true
 
+    /** Whether a part is in front with no sketch open in it, and [test] holds for it: the part's own selection actions. */
+    private fun Workspace.onPart(test: (Session) -> Boolean) = hasPart { part -> part.view.sketch.feature == null && test(part) }
+
     /** The part in front, which a command for a part is only available with. */
     private val Workspace.part: Session get() = checkNotNull(front) { "no part is in front" }
 
     private fun Session.selectedFeature() = (view.selection as? Selection.Feature)?.id
 
     private fun Session.selectedElement() = (view.selection as? Selection.Element)?.id
+
+    private fun Session.sketchPicks() = if (view.sketch.feature == null) emptyList() else view.sketch.picked
+
+    /** One step back: a curve half drawn, what is picked in the sketch, its tool, the sketch, the selection, the element open. */
+    private fun back(part: Session) {
+        val view = part.view
+        val sketch = view.sketch
+        val editing = view.editing
+        when {
+            sketch.feature != null && sketch.placed.isNotEmpty() -> sketch.placed = emptyList()
+            sketch.feature != null && sketch.picked.isNotEmpty() -> sketch.pick(null, adding = false)
+            sketch.feature != null && sketch.tool != SketchTool.SELECT -> sketch.use(SketchTool.SELECT)
+            sketch.feature != null -> sketch.open(null)
+            view.selection != Selection.Empty -> view.select(Selection.Empty)
+            editing != null -> view.enter(part.document.element(editing).parent)
+        }
+    }
 
     private fun Session.selectedBodies() = view.bodiesOf(view.selection)
 
@@ -128,10 +148,24 @@ object Commands {
             EDIT,
             Icons.Outlined.Delete,
             forSelection = true,
-            available = { it.hasPart { part -> part.selectedFeature() != null || part.selectedElement() != null } },
+            available = {
+                it.hasPart { part ->
+                    part.sketchPicks().isNotEmpty() ||
+                        (part.view.sketch.feature == null && (part.selectedFeature() != null || part.selectedElement() != null))
+                }
+            },
         ) { workspace ->
             val part = workspace.part
-            part.selectedElement()?.let(part::deleteElement) ?: part.delete(checkNotNull(part.selectedFeature()))
+            val sketch = part.view.sketch
+            val open = sketch.feature
+            when {
+                open != null -> {
+                    val picked = sketch.picked
+                    part.editSketch(open) { it.without(picked) }
+                    sketch.pick(null, adding = false)
+                }
+                else -> part.selectedElement()?.let(part::deleteElement) ?: part.delete(checkNotNull(part.selectedFeature()))
+            }
         },
         Command(
             SUPPRESS_FEATURE,
@@ -139,7 +173,7 @@ object Commands {
             EDIT,
             Icons.Outlined.Block,
             forSelection = true,
-            available = { it.hasPart { part -> part.selectedFeature() != null } },
+            available = { it.onPart { part -> part.selectedFeature() != null } },
         ) { it.part.update(checkNotNull(it.part.selectedFeature())) { feature -> feature.copy(suppressed = !feature.suppressed) } },
         Command(FRAME_ALL, "Frame all", VIEW, Icons.Outlined.FitScreen, available = { it.hasPart() }) { it.part.view.frameAll() },
         Command(
@@ -148,7 +182,7 @@ object Commands {
             VIEW,
             Icons.Outlined.CropFree,
             forSelection = true,
-            available = { it.hasPart { part -> part.view.selection != Selection.Empty } },
+            available = { it.onPart { part -> part.view.selection != Selection.Empty } },
         ) { it.part.view.frameSelection() },
         Command(
             SHOW_ALL,
@@ -163,29 +197,27 @@ object Commands {
             "Clear selection",
             SELECTION,
             Icons.Outlined.Deselect,
-            available = { it.hasPart { part -> part.view.selection != Selection.Empty } },
+            available = { it.onPart { part -> part.view.selection != Selection.Empty } },
         ) { it.part.view.select(Selection.Empty) },
         Command(
             BACK,
-            "Back: clear the selection, then leave the element",
+            "Back: stop drawing, clear the selection, finish the sketch, then leave the element",
             SELECTION,
             Icons.AutoMirrored.Outlined.ArrowBack,
-            available = { it.hasPart { part -> part.view.selection != Selection.Empty || part.view.editing != null } },
-        ) { workspace ->
-            val view = workspace.part.view
-            val editing = view.editing
-            when {
-                view.selection != Selection.Empty -> view.select(Selection.Empty)
-                editing != null -> view.enter(workspace.part.document.element(editing).parent)
-            }
-        },
+            available = {
+                it.hasPart { part ->
+                    part.view.selection != Selection.Empty || part.view.editing != null ||
+                        part.view.sketch.feature != null
+                }
+            },
+        ) { workspace -> back(workspace.part) },
         Command(
             EDIT_ELEMENT,
             "Edit in place",
             ELEMENT,
             Icons.Outlined.Edit,
             forSelection = true,
-            available = { it.hasPart { part -> part.selectedElement() != null } },
+            available = { it.onPart { part -> part.selectedElement() != null } },
         ) { it.part.view.enter(it.part.selectedElement()) },
         Command(NEW_ELEMENT, "New element", ELEMENT, Icons.Outlined.Category, available = { it.hasPart() }) { it.part.newElement() },
         Command(
@@ -194,7 +226,7 @@ object Commands {
             ELEMENT,
             Icons.Outlined.Category,
             forSelection = true,
-            available = { it.hasPart { part -> part.selectedFeature() != null && part.view.selection is Selection.Feature } },
+            available = { it.onPart { part -> part.selectedFeature() != null && part.view.selection is Selection.Feature } },
         ) { it.part.makeElementOf(checkNotNull(it.part.selectedFeature())) },
         Command(
             HIDE,
@@ -202,7 +234,7 @@ object Commands {
             SELECTION,
             Icons.Outlined.VisibilityOff,
             forSelection = true,
-            available = { it.hasPart { part -> part.selectedBodies().isNotEmpty() } },
+            available = { it.onPart { part -> part.selectedBodies().isNotEmpty() } },
         ) { it.part.selectedBodies().forEach { body -> it.part.view.setHidden(body, true) } },
         Command(
             ISOLATE,
@@ -210,7 +242,7 @@ object Commands {
             SELECTION,
             Icons.Outlined.CenterFocusStrong,
             forSelection = true,
-            available = { it.hasPart { part -> part.selectedBodies().isNotEmpty() } },
+            available = { it.onPart { part -> part.selectedBodies().isNotEmpty() } },
         ) { it.part.view.isolate(it.part.selectedBodies()) },
         Command(
             SELECT_FEATURE,
@@ -218,7 +250,7 @@ object Commands {
             SELECTION,
             Icons.Outlined.AccountTree,
             forSelection = true,
-            available = { it.hasPart { part -> part.view.selection !is Selection.Feature && featureOf(part.view.selection) != null } },
+            available = { it.onPart { part -> part.view.selection !is Selection.Feature && featureOf(part.view.selection) != null } },
         ) { it.part.view.select(Selection.Feature(checkNotNull(featureOf(it.part.view.selection)))) },
     ) + Primitive.entries.map { primitive ->
         Command(primitive.id, primitive.title, CREATE, primitive.icon, available = { it.hasPart() }) {
@@ -228,13 +260,13 @@ object Commands {
         Command(viewCommand(view), "${view.title} view", VIEW, Icons.Outlined._3dRotation, available = { it.hasPart() }) {
             it.part.view.turning = view.direction
         }
-    }
+    } + SketchCommands.ALL
 
     /** The menu's groups, in order, a divider between each. */
     val MENU: List<List<String>> = listOf(
         listOf(NEW_TAB, NEW_PART, OPEN, SAVE, SAVE_AS, CLOSE_TAB),
         listOf(UNDO, REDO, DELETE),
-        listOf(NEW_ELEMENT, EDIT_ELEMENT, BACK),
+        listOf(NEW_ELEMENT, EDIT_ELEMENT, SketchCommands.NEW_SKETCH, SketchCommands.EXTRUDE, BACK),
         listOf(ADD_BOX, ADD_CYLINDER, CUT_CYLINDER),
         listOf(FRAME_ALL, SHOW_ALL, PALETTE),
         listOf(SETTINGS),
@@ -352,6 +384,12 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             Commands.FRAME_SELECTION to "Shift+F",
             Commands.SHOW_ALL to "Shift+H",
             Commands.BACK to "Escape",
+            SketchCommands.toolCommand(SketchTool.SELECT) to "S",
+            SketchCommands.toolCommand(SketchTool.LINE) to "L",
+            SketchCommands.toolCommand(SketchTool.RECTANGLE) to "R",
+            SketchCommands.toolCommand(SketchTool.CIRCLE) to "C",
+            SketchCommands.toolCommand(SketchTool.ARC) to "A",
+            SketchCommands.constraintCommand(ConstraintKind.DIMENSION) to "D",
             Commands.EDIT_ELEMENT to "Enter",
             Commands.HIDE to "H",
             Commands.ISOLATE to "I",

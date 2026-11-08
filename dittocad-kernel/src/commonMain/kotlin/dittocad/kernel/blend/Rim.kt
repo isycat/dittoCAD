@@ -6,6 +6,7 @@ import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.PlanarPath
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
@@ -35,11 +36,7 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, private val s
     private val radial = (point - centre).normalized()
 
     init {
-        val cylinder = wall.surface as Cylinder
-        val square = (outwardNormal(plane) cross axis).length <= tolerance.angular &&
-            (cylinder.frame.z cross axis).length <= tolerance.angular &&
-            abs(cylinder.signedDistance(centre) + cylinder.radius) <= tolerance.linear
-        if (!square) {
+        if (!fits(edge, uses, tolerance)) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
                 "blends on circular edges where a plane meets a cylinder at a slant are not built yet: they sweep a pipe round an ellipse",
@@ -65,6 +62,9 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, private val s
     private val radius = circle.radius
     private val setback = section.size
 
+    /** The blend's size, which every distance at its ends scales with. */
+    val size: Double get() = setback
+
     /** The blend's surface: for a fillet the torus its ball's centre circle sweeps, its seam opposite the blend; for a chamfer the cone. */
     val surface: Surface = when (section) {
         is Section.Round -> Torus(
@@ -86,6 +86,12 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, private val s
     val planeCircle = Circle(Frame(centre, circle.frame.x, circle.frame.y), radius + outward * setback)
     val wallCircle = Circle(Frame(centre + axis * (up * setback), circle.frame.x, circle.frame.y), radius)
     private val ballCircle = Circle(Frame(centre + axis * (up * setback), circle.frame.x, circle.frame.y), radius + outward * setback)
+
+    /** The circle its ball's centre runs on, with the wall's side of it: outwards (+1) or inwards (-1). */
+    val path: PlanarPath get() = PlanarPath.Round(ballCircle, -outward)
+
+    /** The plane its ball's centre runs in, its z towards the plane face. */
+    val pathPlane: Frame get() = Frame.fromZ(ballCircle.frame.origin, planeCircle.frame.origin - ballCircle.frame.origin)
 
     /** The face across the edge from [face]. */
     fun other(face: Face): Face = if (face === plane) wall else plane
@@ -155,7 +161,18 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, private val s
         (listOf(startVertex.position, endVertex.position) + withinSpan(curve.extremes(axis)).map(curve::point))
             .map { (it - centre) dot axis * up }
 
-    private companion object {
-        const val SAMPLES = 64
+    companion object {
+        private const val SAMPLES = 64
+
+        /** Whether [edge] is a circle where a plane square to a cylinder's axis meets it, the case a rim builds. */
+        fun fits(edge: Edge, uses: List<Pair<Face, Coedge>>, tolerance: Tolerance): Boolean {
+            val circle = edge.curve as? Circle ?: return false
+            val plane = uses.singleOrNull { it.first.surface is Plane }?.first ?: return false
+            val cylinder = uses.singleOrNull { it.first.surface is Cylinder }?.first?.surface as? Cylinder ?: return false
+            val axis = circle.frame.z
+            return (outwardNormal(plane) cross axis).length <= tolerance.angular &&
+                (cylinder.frame.z cross axis).length <= tolerance.angular &&
+                abs(cylinder.signedDistance(circle.frame.origin) + cylinder.radius) <= tolerance.linear
+        }
     }
 }

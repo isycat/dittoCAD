@@ -10,8 +10,11 @@ here is [`AGENTS.md`](AGENTS.md).
 
 | Module | Holds |
 |---|---|
+| `dittocad-numbers` | Exact numbers: big integers, rationals, exact reals (π and roots symbolic, the rest evaluated with a certified bound); the one formatter for every number a user sees, and its units |
 | `dittocad-kernel` | Exact predicates, curves and surfaces, B-rep topology, extrusion, Booleans, chamfers and fillets, meshing, mass properties, checks and failure reports |
-| `dittocad-model` | Documents, units, parameters, the code language, features, evaluation order, target inference, caching, JSON format |
+| `dittocad-code` | The boundary every script language builds against: units, exact literals, maths, the instructions solids are made by, declarations, controls |
+| `dittocad-code-kotlin` | Kotlin scripts: the modelling API on kotl, the Kotlin interpreter, in the app on every platform |
+| `dittocad-model` | Documents, parameters, features, evaluation order, target inference, caching, JSON format |
 | `dittocad-constraints` | Assembly relations, the placement solver, freedoms, conflicts, dragging |
 | `dittocad-viewport` | Camera, the CPU reference renderer, picking, the selection's sizes drawn on the model |
 | `dittocad-ui` | The interface, the same on every platform: compose-lib's title bar and palette, the theme, the panes, the viewport |
@@ -19,13 +22,13 @@ here is [`AGENTS.md`](AGENTS.md).
 | `dittocad-web` | The browser app around it: the page, served as the Kotlin compiler writes it |
 | `dittocad-bench` | Timings |
 
-Kernel, model, constraints, viewport and the interface are Kotlin Multiplatform common code, built for the JVM and for
-Wasm; the common modules' tests run on both, Wasm in V8, Chrome's JavaScript engine, on its own. The same interface
-runs on the desktop and in a browser.
+Numbers, kernel, code, model, constraints, viewport and the interface are Kotlin Multiplatform common code, built for
+the JVM and for Wasm, so Kotlin scripts run in the browser as on the desktop; the common modules' tests run on both,
+Wasm in V8, Chrome's JavaScript engine, on its own. The same interface runs on the desktop and in a browser.
 
 ## Building
 
-JDK 21 and a checkout of the `compose-lib` submodule (`git submodule update --init`); the Gradle wrapper fetches
+JDK 21 and checkouts of the `compose-lib` and `kotl` submodules (`git submodule update --init`); the Gradle wrapper fetches
 everything else, V8 and Binaryen into `build/tools`. Nothing in the build uses Node, npm, Yarn or a bundler: the
 browser loads the compiler's own ES modules and Wasm, with Skia and js-joda beside them, all from Maven.
 

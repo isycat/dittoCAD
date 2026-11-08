@@ -1,0 +1,25 @@
+package dittocad.numbers
+
+/** A unit lengths are written in, and its size in millimetres, the model's unit of length, exactly. */
+enum class LengthUnit(val symbol: String, val millimetres: Rational) {
+    MILLIMETRE("mm", Rational.ONE),
+    CENTIMETRE("cm", Rational.of(MM_PER_CM)),
+    METRE("m", Rational.of(MM_PER_M)),
+
+    /** 25.4 mm, by the international inch of 1959. */
+    INCH("in", Rational.of(MM_PER_INCH_TIMES_FIVE, FIVE)),
+    FOOT("ft", Rational.of(MM_PER_INCH_TIMES_FIVE * INCHES_PER_FOOT, FIVE)),
+}
+
+/** A unit angles are written in, and its size in radians, the model's unit of angle, exactly. */
+enum class AngleUnit(val symbol: String, val radians: Real) {
+    DEGREE("deg", Real.PI / Real.of(DEGREES_PER_HALF_TURN)),
+    RADIAN("rad", Real.ONE),
+}
+
+private const val MM_PER_CM = 10L
+private const val MM_PER_M = 1000L
+private const val MM_PER_INCH_TIMES_FIVE = 127L
+private const val FIVE = 5L
+private const val INCHES_PER_FOOT = 12L
+private const val DEGREES_PER_HALF_TURN = 180L

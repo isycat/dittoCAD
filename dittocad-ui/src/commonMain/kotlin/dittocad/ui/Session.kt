@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dittocad.code.kotlin.KotlinScripts
 import dittocad.kernel.mesh.Tessellator
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
@@ -21,11 +22,14 @@ import kotlin.time.TimeSource
 /**
  * One open part and what the user is doing with it. Every edit makes a new document and evaluates it, and can be
  * undone; how the part is looked at and what is picked is its [view]. A part opened from or saved to a file the
- * platform can find again keeps that file's [place]. The state is Compose state, so whatever reads it redraws when it
- * changes, whoever changed it.
+ * platform can find again keeps that file's [place]. Edits are evaluated by [evaluations], off the UI thread where the
+ * platform has a way: the document changes at once, and the last result stays shown until the edit's own comes. The
+ * state is Compose state, so whatever reads it redraws when it changes, whoever changed it.
  */
-class Session(document: Document, title: String, place: String? = null) {
-    private val evaluator = Evaluator()
+class Session(document: Document, title: String, place: String? = null, private val evaluations: Evaluations = EvaluateNow) {
+    /** The language the part's code features are written in. */
+    val scripts = KotlinScripts()
+    private val evaluator = Evaluator(scripts = scripts)
     private val tessellator = Tessellator(CHORD_TOLERANCE)
 
     var document: Document by mutableStateOf(document)
@@ -45,6 +49,31 @@ class Session(document: Document, title: String, place: String? = null) {
 
     /** How long evaluating the document and meshing its bodies took, measured on the last edit. */
     val evaluationTime: Duration get() = evaluated.time
+
+    /** Whether the document's latest edit is still being evaluated; [evaluation] is the one before it until then. */
+    var evaluating: Boolean by mutableStateOf(false)
+        private set
+
+    // The number of the latest edit: a result for an earlier one is never shown.
+    private var revision = 0
+
+    // The document as it was when a drag began: everything the drag changes is one edit, undone at once.
+    private var gestureStart: Document? = null
+
+    /** Starts a drag that changes the part as it goes; [endGesture] makes all it changed one edit. */
+    fun beginGesture() {
+        gestureStart = document
+    }
+
+    /** Ends the drag [beginGesture] started: what it changed becomes one edit that can be undone. */
+    fun endGesture() {
+        val start = gestureStart ?: return
+        gestureStart = null
+        if (document != start) {
+            past = (past + start).takeLast(HISTORY)
+            future = emptyList()
+        }
+    }
 
     val view = PartView(this)
 
@@ -71,20 +100,8 @@ class Session(document: Document, title: String, place: String? = null) {
     /** Makes [next] the document, as one edit that can be undone. */
     fun change(next: Document) = edit(next)
 
-    fun setParameter(name: String, expression: String) = edit(document.withParameter(name, expression))
-
     /** Changes [feature] as [change] says: its name, definition, priority or whether it is suppressed. */
     fun update(feature: FeatureId, change: (Feature) -> Feature) = edit(document.updating(feature, change))
-
-    /** Removes [feature] from the part; its bodies go with it, and the selection lets go of what is gone. */
-    fun delete(feature: FeatureId) = edit(document.copy(features = document.features.filterNot { it.id == feature }))
-
-    /** Adds a feature named after [base], numbered past those already named so, to the element being edited, and selects it. */
-    fun add(base: String, definition: FeatureDefinition) {
-        val (next, id) = document.adding(freeName(base, document.features.map { it.name }), definition, element = view.editing)
-        edit(next)
-        view.select(Selection.Feature(id))
-    }
 
     /**
      * What [element] looks like while it is edited in place: its own result, before the features around it act on it,
@@ -116,15 +133,24 @@ class Session(document: Document, title: String, place: String? = null) {
     }
 
     private fun edit(next: Document) {
-        past = (past + document).takeLast(HISTORY)
-        future = emptyList()
+        if (gestureStart == null) {
+            past = (past + document).takeLast(HISTORY)
+            future = emptyList()
+        }
         show(next)
     }
 
     private fun show(next: Document) {
         document = next
-        evaluated = evaluate(next)
-        view.follow()
+        val asked = ++revision
+        evaluating = true
+        evaluations.run({ evaluate(next) }) { result ->
+            if (asked == revision) {
+                evaluated = result
+                evaluating = false
+                view.follow()
+            }
+        }
     }
 
     private fun evaluate(next: Document): Evaluated {

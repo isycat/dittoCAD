@@ -1,5 +1,8 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
@@ -19,24 +22,53 @@ sealed interface SurfaceIntersection {
 
 private val NO_CURVES = SurfaceIntersection.Curves(emptyList())
 
-/** The analytic intersection of two surfaces. */
-fun intersect(a: Surface, b: Surface, tolerance: Tolerance): SurfaceIntersection = when {
-    b is Plane && a !is Plane -> intersect(b, a, tolerance)
-    a is Plane -> withPlane(a, b, tolerance)
+/**
+ * The intersection of two surfaces: in closed form where one exists, otherwise as traced branches, found within
+ * [region], the box where the curves are wanted.
+ */
+fun intersect(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb? = null): SurfaceIntersection = when {
+    b is Plane && a !is Plane -> intersect(b, a, tolerance, region)
+    a is Plane -> withPlane(a, b, tolerance, region)
     a is Cylinder && b is Cylinder -> cylinderCylinder(a, b, tolerance)
     a is Sphere && b is Sphere -> sphereSphere(a, b, tolerance)
     a is Sphere && b is Cylinder -> cylinderSphere(b, a, tolerance)
     a is Cylinder && b is Sphere -> cylinderSphere(a, b, tolerance)
-    else -> SurfaceIntersection.Unsupported("no intersection for ${a::class.simpleName} and ${b::class.simpleName}")
+    else -> traced(a, b, tolerance, region)
 }
 
-private fun withPlane(plane: Plane, other: Surface, tolerance: Tolerance): SurfaceIntersection = when (other) {
+/** Branches traced within [region], for a pair with no closed form. */
+private fun traced(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?): SurfaceIntersection = when {
+    region == null -> SurfaceIntersection.Unsupported("a curve with no closed form is traced only within the region where it is wanted")
+    a.coincidesWith(b, tolerance, region.center) -> SurfaceIntersection.Coincident
+    else -> branchesOrGap { tracedBranches(a, b, region) }
+}
+
+/** The branches [find] gives, or the gap it ran into, such as a point where the surfaces touch. */
+private fun branchesOrGap(find: () -> List<Curve>): SurfaceIntersection = when (val found = outcomeOf(find)) {
+    is Outcome.Done -> SurfaceIntersection.Curves(found.value)
+    is Outcome.Failed -> SurfaceIntersection.Unsupported(found.failure.message)
+}
+
+private fun withPlane(plane: Plane, other: Surface, tolerance: Tolerance, region: Aabb?): SurfaceIntersection = when (other) {
     is Plane -> planePlane(plane, other, tolerance)
     is Cylinder -> planeCylinder(plane, other, tolerance)
     is Sphere -> planeSphere(plane, other, tolerance)
-    is Torus -> planeTorus(plane, other, tolerance)
-    is Cone -> planeCone(plane, other, tolerance)
+    is Torus -> if (square(
+            plane,
+            other.frame.z,
+            tolerance,
+        )
+    ) {
+        planeTorus(plane, other, tolerance)
+    } else {
+        traced(plane, other, tolerance, region)
+    }
+    is Cone -> if (square(plane, other.frame.z, tolerance)) planeCone(plane, other, tolerance) else traced(plane, other, tolerance, region)
+    is Pipe, is Ruled -> traced(plane, other, tolerance, region)
 }
+
+/** Whether the plane is square to [axis]. */
+private fun square(plane: Plane, axis: Vec3, tolerance: Tolerance) = (plane.frame.z cross axis).length <= tolerance.angular
 
 /** A circle, a touching point (no curve) or nothing, where a plane is [distance] from a sphere's centre. */
 private fun planeSphere(plane: Plane, sphere: Sphere, tolerance: Tolerance): SurfaceIntersection {
@@ -62,13 +94,13 @@ private fun sphereSphere(a: Sphere, b: Sphere, tolerance: Tolerance): SurfaceInt
     return SurfaceIntersection.Curves(listOf(circle))
 }
 
-/** Circles where a cylinder's axis passes through a sphere's centre; any other placement meets in a space curve not built yet. */
+/** Circles where a cylinder's axis passes through a sphere's centre; elsewhere the branches along the cylinder's lines. */
 private fun cylinderSphere(cylinder: Cylinder, sphere: Sphere, tolerance: Tolerance): SurfaceIntersection {
     val axis = cylinder.frame.z
     val offset = sphere.frame.origin - cylinder.frame.origin
     val foot = cylinder.frame.origin + axis * (offset dot axis)
     if (foot.distanceTo(sphere.frame.origin) > tolerance.linear) {
-        return SurfaceIntersection.Unsupported("a sphere and a cylinder whose axis misses its centre meet in a general space curve")
+        return branchesOrGap { rulingBranches(cylinder, sphere, sphere.quadric(cylinder.frame.origin)) }
     }
     val excess = sphere.radius - cylinder.radius
     val circle = { height: Double ->
@@ -151,14 +183,15 @@ private fun cylinderCylinder(a: Cylinder, b: Cylinder, tolerance: Tolerance): Su
     }
 }
 
-/** Crossed cylinders of one radius whose axes meet mirror each other in both bisecting planes, so meet in two crossing ellipses. */
+/**
+ * Crossed cylinders of one radius whose axes meet mirror each other in both bisecting planes, so meet in two crossing
+ * ellipses; any others meet in the branches along the first cylinder's lines.
+ */
 private fun crossedCylinders(a: Cylinder, b: Cylinder, tolerance: Tolerance): SurfaceIntersection {
     val normal = a.frame.z cross b.frame.z
     val skew = ((b.frame.origin - a.frame.origin) dot normal) / normal.length
     if (abs(skew) > tolerance.linear || abs(a.radius - b.radius) > tolerance.linear) {
-        return SurfaceIntersection.Unsupported(
-            "cylinders whose axes are not parallel meet in a general space curve unless the axes meet and the radii are equal",
-        )
+        return branchesOrGap { rulingBranches(a, b, b.quadric(a.frame.origin)) }
     }
     val meeting = axesMeeting(a, b)
     val ellipses = listOf(a.frame.z - b.frame.z, a.frame.z + b.frame.z).flatMap { bisector ->
@@ -189,11 +222,8 @@ private fun parallelCylinderLines(a: Cylinder, b: Cylinder, across: Vec3, tolera
     return listOf(Line(foot + sideways * half, axis), Line(foot - sideways * half, axis))
 }
 
-/** A plane square to a torus's axis cuts it in up to two circles, one where it touches; other planes in a curve not built yet. */
+/** A plane square to a torus's axis cuts it in up to two circles, one where it touches. */
 private fun planeTorus(plane: Plane, torus: Torus, tolerance: Tolerance): SurfaceIntersection {
-    if ((plane.frame.z cross torus.frame.z).length > tolerance.angular) {
-        return SurfaceIntersection.Unsupported("a plane not square to a torus's axis cuts it in a curve the kernel cannot represent yet")
-    }
     val height = (plane.frame.origin - torus.frame.origin) dot torus.frame.z
     val gap = abs(height) - torus.minor
     val circle = { radius: Double -> Circle(Frame(torus.frame.origin + torus.frame.z * height, torus.frame.x, torus.frame.y), radius) }
@@ -207,11 +237,8 @@ private fun planeTorus(plane: Plane, torus: Torus, tolerance: Tolerance): Surfac
     }
 }
 
-/** A plane square to a cone's axis cuts it in a circle; other planes in a conic not built yet. */
+/** A plane square to a cone's axis cuts it in a circle. */
 private fun planeCone(plane: Plane, cone: Cone, tolerance: Tolerance): SurfaceIntersection {
-    if ((plane.frame.z cross cone.frame.z).length > tolerance.angular) {
-        return SurfaceIntersection.Unsupported("a plane not square to a cone's axis cuts it in a conic the kernel does not build yet")
-    }
     val height = (plane.frame.origin - cone.frame.origin) dot cone.frame.z
     val radius = cone.radius + cone.slope * height
     if (radius <= tolerance.linear) return NO_CURVES

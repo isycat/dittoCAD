@@ -5,6 +5,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FaceName
+import dittocad.numbers.Notation
 import kotlin.math.abs
 
 /** A defect the structural check found, with where it is. */
@@ -59,7 +60,8 @@ object BodyCheck {
     private fun geometry(body: Body, tolerance: Tolerance): List<Finding> = body.faces.flatMap { face ->
         face.edges.mapNotNull { edge ->
             val gap = abs(face.surface.signedDistance(edge.midpoint))
-            Finding("an edge lies $gap mm off ${face.name}", edge.midpoint, listOf(face.name)).takeIf { gap > tolerance.linear }
+            Finding("an edge lies ${Notation.DEFAULT.length(gap)} off ${face.name}", edge.midpoint, listOf(face.name))
+                .takeIf { gap > tolerance.linear }
         }
     }
 
@@ -78,6 +80,6 @@ object BodyCheck {
 
     private fun orientation(body: Body): List<Finding> {
         val volume = MassProperties.of(body).volume
-        return if (volume > 0.0) emptyList() else listOf(Finding("the body encloses a volume of $volume mm³"))
+        return if (volume > 0.0) emptyList() else listOf(Finding("the body encloses a volume of ${Notation.DEFAULT.volume(volume)}"))
     }
 }

@@ -35,6 +35,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import dittocad.code.ControlValue
+import dittocad.code.units.Dimension
 import dittocad.model.document.BodyId
 import dittocad.model.document.Element
 import dittocad.model.document.ExtrudeOperation
@@ -47,16 +49,22 @@ import dittocad.model.document.TargetScope
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.evaluateExpression
-import dittocad.model.units.Dimension
+import dittocad.numbers.Notation
 
-/** The inspector's title for [selection]: the part, the feature, the body or the faces it shows. */
+/**
+ * The inspector's title for [selection]: the feature, the body, the faces or the element it shows, or with nothing
+ * selected [PART], since the part's own name is on its tab and nowhere else.
+ */
 fun inspectorTitle(session: Session, selection: Selection): String = when (selection) {
-    Selection.Empty -> session.title
-    is Selection.Feature -> session.document.features.firstOrNull { it.id == selection.id }?.name ?: session.title
+    Selection.Empty -> PART
+    is Selection.Feature -> session.document.features.firstOrNull { it.id == selection.id }?.name ?: PART
     is Selection.Body -> bodyName(session, selection.id.value)
-    is Selection.Faces -> describe(session, selection) ?: session.title
-    is Selection.Element -> session.document.elements.firstOrNull { it.id == selection.id }?.name ?: session.title
+    is Selection.Faces -> describe(session, selection) ?: PART
+    is Selection.Element -> session.document.elements.firstOrNull { it.id == selection.id }?.name ?: PART
 }
+
+/** What the inspector is titled with nothing selected: what it shows then, the part's own settings. */
+const val PART = "Part"
 
 /**
  * The inspector: what is selected, or with nothing selected the part. A feature shows its definition, every number in
@@ -65,7 +73,7 @@ fun inspectorTitle(session: Session, selection: Selection): String = when (selec
  */
 @Composable
 fun InspectorContent(session: Session) {
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+    HintedColumn(MaterialTheme.colorScheme.surfaceContainer, Modifier.padding(horizontal = 14.dp)) {
         when (val selection = session.view.selection) {
             Selection.Empty -> PartInspector(session)
             is Selection.Feature -> session.document.features.firstOrNull { it.id == selection.id }?.let { FeatureInspector(session, it) }
@@ -78,87 +86,9 @@ fun InspectorContent(session: Session) {
 
 @Composable
 private fun PartInspector(session: Session) {
-    val values = session.evaluation.parameters.document
-    Heading("Parameters")
-    if (session.document.parameters.isEmpty()) Caption("None yet")
-    session.document.parameters.forEach { parameter ->
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            NumberField(
-                parameter.name,
-                parameter.expression,
-                expressionCheck(values - parameter.name, dimension = null),
-                { session.setParameter(parameter.name, it) },
-                Modifier.weight(1f),
-            )
-            PanelButton(Icons.Outlined.Close, "Remove ${parameter.name}") { session.removeParameter(parameter.name) }
-        }
-    }
-    NewParameter(session)
+    ParametersSection(session)
     Problems(session, session.evaluation.problems)
 }
-
-/** A row to add a parameter: its name, then its expression; Enter in the expression adds it once both check. */
-@Composable
-private fun NewParameter(session: Session) {
-    var name by remember { mutableStateOf("") }
-    var expression by remember { mutableStateOf("") }
-    val taken = session.document.parameters.any { it.name == name }
-    val nameProblem = when {
-        name.isEmpty() -> null
-        !NAME.matches(name) -> "a name is a letter, then letters, digits or _"
-        taken -> "$name is already a parameter"
-        else -> null
-    }
-    val check = expressionCheck(session.evaluation.parameters.document, dimension = null)
-    val valueCheck = expression.takeIf { it.isNotBlank() }?.let(check)
-    fun add() {
-        if (name.isEmpty() || nameProblem != null || valueCheck !is FieldCheck.Valid) return
-        session.setParameter(name, expression.trim())
-        name = ""
-        expression = ""
-    }
-    val enter = Modifier.onPreviewKeyEvent { event ->
-        val pressed = event.type == KeyEventType.KeyDown && event.key == Key.Enter
-        if (pressed) add()
-        pressed
-    }
-    Row(
-        Modifier.fillMaxWidth().padding(top = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Field(name, { name = it }, Modifier.width(LABEL_WIDTH).testTag(NEW_PARAMETER_NAME).then(enter), invalid = nameProblem != null)
-        Field(
-            expression,
-            { expression = it },
-            Modifier.weight(1f).testTag(NEW_PARAMETER_EXPRESSION).then(enter),
-            invalid = valueCheck is FieldCheck.Invalid,
-            trailing = (valueCheck as? FieldCheck.Valid)?.shown?.let { "= $it" },
-        )
-        PanelButton(
-            Icons.Outlined.Add,
-            "Add parameter",
-            enabled =
-            name.isNotEmpty() && nameProblem == null && valueCheck is FieldCheck.Valid,
-        ) { add() }
-    }
-    val reason = nameProblem ?: (valueCheck as? FieldCheck.Invalid)?.reason
-    reason?.let {
-        Text(
-            it,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(top = 2.dp),
-        )
-    }
-    if (name.isEmpty() && expression.isEmpty()) Caption("Name and expression, then Enter", Modifier.padding(top = 2.dp))
-}
-
-/** Marks the new parameter's name and expression fields. */
-const val NEW_PARAMETER_NAME = "new-parameter-name"
-const val NEW_PARAMETER_EXPRESSION = "new-parameter-expression"
-
-private val NAME = Regex("[A-Za-z][A-Za-z0-9_]*")
 
 @Composable
 private fun Problems(session: Session, problems: List<Problem>) {
@@ -189,7 +119,7 @@ fun ProblemCard(problem: Problem, onClick: (() -> Unit)? = null) {
 private fun ElementInspector(session: Session, element: Element) {
     val document = session.document
     NameField(element.name) { session.renameElement(element.id, it) }
-    Caption("In ${element.parent?.let { document.element(it).name } ?: session.title}", Modifier.padding(top = 2.dp))
+    Caption(element.parent?.let { "In ${document.element(it).name}" } ?: "In the part", Modifier.padding(top = 2.dp))
     Heading("Made of")
     val elements = document.elements.filter { it.parent == element.id }
     val features = document.features.filter { it.element == element.id }
@@ -222,6 +152,7 @@ private fun FeatureInspector(session: Session, feature: Feature) {
     when (val definition = feature.definition) {
         is FeatureDefinition.Extrude -> ExtrudeEditor(session, feature.id, definition)
         is FeatureDefinition.Code -> CodeEditor(session, feature.id, definition.source)
+        is FeatureDefinition.Sketch -> SketchEditor(session, feature.id, definition.sketch)
     }
     Heading("Order")
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -306,13 +237,20 @@ private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: Feat
             }
             NumberField("Radius", profile.radius, length, { set(definition.copy(profile = profile.copy(radius = it))) })
         }
+        is ProfileDefinition.Sketched -> {
+            val sketch = session.document.features.firstOrNull { it.id == profile.sketch }
+            Caption("Sweeps the regions of ${sketch?.name ?: profile.sketch}, on its plane", Modifier.padding(vertical = 4.dp))
+            if (sketch != null) TextButton(onClick = { session.openSketch(sketch.id) }) { Text("Edit the sketch") }
+        }
     }
     NumberField("Distance", definition.distance, length, { set(definition.copy(distance = it)) })
-    Choice("Plane", SketchPlane.entries, definition.plane, SketchPlane::name) { set(definition.copy(plane = it)) }
-    AXES.forEachIndexed { index, axis ->
-        NumberField("Origin $axis", definition.origin[index], length, { written ->
-            set(definition.copy(origin = definition.origin.mapIndexed { at, old -> if (at == index) written else old }))
-        })
+    if (definition.profile !is ProfileDefinition.Sketched) {
+        Choice("Plane", SketchPlane.entries, definition.plane, SketchPlane::name) { set(definition.copy(plane = it)) }
+        AXES.forEachIndexed { index, axis ->
+            NumberField("Origin $axis", definition.origin[index], length, { written ->
+                set(definition.copy(origin = definition.origin.mapIndexed { at, old -> if (at == index) written else old }))
+            })
+        }
     }
     if (makes != Makes.NEW_BODY) Targets(session, feature, definition)
 }
@@ -363,10 +301,9 @@ private fun CodeEditor(session: Session, feature: FeatureId, source: String) {
     val controls = session.controls(feature)
     if (controls.isEmpty()) return
     Heading("Controls from the code")
-    val length = expressionCheck(emptyMap(), Dimension.LENGTH)
     controls.forEach { control ->
-        NumberField(control.label, control.value.toString(), length, { written ->
-            evaluateExpression(written, emptyMap()).valueOrNull()?.let { session.setControl(feature, control.id, it) }
+        NumberField(control.label, control.value.toString(), controlCheck(control), { written ->
+            ControlValue.parse(written)?.let { session.setControl(feature, control.id, it) }
         })
     }
 }

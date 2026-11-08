@@ -5,6 +5,11 @@ These rules apply to every change, by people and agents alike. The manifesto
 ([docs/implementation-plan.md](docs/implementation-plan.md)) records what is proven, what is an experiment and what is
 still an assumption. Review each change against both before committing.
 
+Before starting any work, read [docs/owner-reports.md](docs/owner-reports.md): what the owner reported, in their
+words, stays there until it is fixed and checked in the running app, and nothing on it is dropped. The interface never
+waits on the engine: [docs/threads.md](docs/threads.md) says which thread runs what, on the desktop and in the
+browser.
+
 ## Code
 
 - Concise, idiomatic, functional Kotlin. Expressions over statements: `map`, `fold`, `sumOf`, `firstOrNull`, `takeIf`

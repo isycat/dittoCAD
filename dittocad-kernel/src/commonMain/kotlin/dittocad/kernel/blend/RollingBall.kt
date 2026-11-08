@@ -1,0 +1,186 @@
+package dittocad.kernel.blend
+
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.ContactCurve
+import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Pipe
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.SurfaceIntersection
+import dittocad.kernel.geometry.TWO_PI
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.curveSurfaceContact
+import dittocad.kernel.geometry.intersect
+import dittocad.kernel.geometry.offset
+import dittocad.kernel.geometry.wrapped
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Vertex
+import kotlin.math.PI
+import kotlin.math.sqrt
+
+/**
+ * A fillet along an edge between any two faces: a ball of the radius rolled between them. Its centre runs where the
+ * faces' offsets by the radius meet, on the branch beside the edge, and it touches each face at the centre's nearest
+ * point. A centre path that is a line or a circle sweeps a cylinder or a torus, which keep volumes exact; any other path
+ * sweeps a pipe round it. Along a closed edge the blend is a band; along an open one its ends are its corners' work.
+ */
+internal class RollingBall(
+    val edge: Edge,
+    uses: List<Pair<Face, Coedge>>,
+    section: Section,
+    private val name: String,
+    private val tolerance: Tolerance,
+) {
+    val first: Face = uses.single { it.second.forward }.first
+    val second: Face = uses.single { !it.second.forward }.first
+
+    /** The ball's radius. */
+    val size: Double = (section as? Section.Round)?.radius ?: fail(
+        FailureKind.UNSUPPORTED_GEOMETRY,
+        "chamfers on curved edges other than square rims are not built yet: their contacts are offset curves on each face",
+        listOf(edge.midpoint),
+        listOf(first.name, second.name),
+    )
+    private val middle = edge.curve.point((edge.start + edge.end) / 2)
+    private val travel = edge.curve.derivative((edge.start + edge.end) / 2).normalized()
+    private val intoFirst = first.normalAt(middle) cross travel
+    private val intoSecond = travel cross second.normalAt(middle)
+
+    val convex: Boolean = (intoFirst dot second.normalAt(middle)) < 0.0
+
+    /** The ball's centre beside the edge's middle, as the faces' tangent planes there place it. */
+    private val nearCentre: Vec3 = run {
+        val bisector = (intoFirst + intoSecond).normalized()
+        val half = (intoFirst dot bisector).coerceIn(-1.0, 1.0)
+        middle + bisector * (size / sqrt(maxOf(1.0 - half * half, Double.MIN_VALUE)))
+    }
+
+    private fun offsetOf(face: Face): Surface = face.surface.offset(size * (if (convex) -1.0 else 1.0) * (if (face.forward) 1.0 else -1.0))
+
+    /** The ball's centre path: the branch of the offsets' meeting nearest the edge. */
+    val path: Curve = run {
+        val reach = Vec3(1.0, 1.0, 1.0) * (size * REGION_IN_RADII)
+        val region = Aabb(edge.bounds.min - reach, edge.bounds.max + reach)
+        val meeting = intersect(offsetOf(first), offsetOf(second), tolerance, region)
+        val curves = (meeting as? SurfaceIntersection.Curves)?.curves.orEmpty().filter { !edge.isClosed || it.period != null }
+        curves.minByOrNull { it.point(it.parameter(nearCentre)).distanceTo(nearCentre) }
+            ?.takeIf { it.point(it.parameter(nearCentre)).distanceTo(nearCentre) <= size }
+            ?: fail(
+                FailureKind.INVALID_INPUT,
+                "the fillet's ball does not fit between ${first.name} and ${second.name} all along the edge",
+                listOf(edge.midpoint),
+                listOf(first.name, second.name),
+                remedy = "use a smaller radius",
+            )
+    }
+
+    /** Where the ball touches [face]: the centre path moved back onto it, in closed form where the path is a conic on a plane. */
+    private fun contact(face: Face): Curve {
+        val surface = face.surface
+        val shift = { at: Vec3 -> surface.point(surface.parameters(at)) - at }
+        return when {
+            surface is Plane && path is Circle -> path.copy(frame = path.frame.copy(origin = path.frame.origin + shift(path.frame.origin)))
+            surface is Plane && path is Ellipse -> path.copy(frame = path.frame.copy(origin = path.frame.origin + shift(path.frame.origin)))
+            surface is Cylinder && path is Circle && (surface.frame.z cross path.frame.z).length <= tolerance.angular ->
+                path.copy(radius = surface.radius)
+            path is Line &&
+                (surface is Plane || (surface is Cylinder && (surface.frame.z cross path.direction).length <= tolerance.angular)) ->
+                Line(path.origin + shift(path.origin), path.direction)
+            else -> ContactCurve(path, surface)
+        }
+    }
+
+    val firstContact: Curve = contact(first)
+    val secondContact: Curve = contact(second)
+
+    /** The contact curve on [face], one of the blend's two. */
+    fun contactOn(face: Face): Curve = if (face === first) firstContact else secondContact
+
+    private fun nearMiddle(curve: Curve): Vec3 = curve.point(curve.parameter(middle))
+
+    /** The ball's surface: a cylinder about a straight path, a torus about a circular one, a pipe otherwise, seamed away from the blend. */
+    val surface: Surface = when (val centre = path) {
+        is Line -> Cylinder(Frame.fromZ(centre.origin, centre.direction, nearCentre - middle), size)
+        is Circle -> {
+            val probe = Torus(centre.frame, centre.radius, size)
+            probe.copy(seam = seamFor(probe.parameters(nearMiddle(firstContact)).y, probe.parameters(nearMiddle(secondContact)).y))
+        }
+        else -> {
+            val probe = Pipe(centre, size, first.surface, -PI)
+            probe.copy(seam = seamFor(probe.parameters(nearMiddle(firstContact)).y, probe.parameters(nearMiddle(secondContact)).y))
+        }
+    }
+
+    /** Whether the blend face's outward normal is its surface's natural one: away from a convex fillet's centre path. */
+    val surfaceForward: Boolean get() = convex
+
+    /** A seam half a turn from the middle of the blend's angular span, so the face never crosses it. */
+    private fun seamFor(from: Double, to: Double): Double = from + wrapped(to - from, -PI, TWO_PI) / 2 - PI
+
+    /** No edge of the two faces but its neighbours at its corners may reach into the ball's tube, or the ball would roll into it. */
+    fun requireRoom() {
+        val ends = setOf(edge.startVertex, edge.endVertex)
+        val crowding = (first.edges + second.edges).filter {
+            it !== edge && it.startVertex !in ends && it.endVertex !in ends
+        }.filter { other ->
+            curveSurfaceContact(other.curve, other.start, other.end, surface, tolerance).let {
+                it.liesOnSurface ||
+                    it.parameters.isNotEmpty()
+            }
+        }
+        if (crowding.isNotEmpty()) {
+            fail(
+                FailureKind.INVALID_INPUT,
+                "the fillet is too large for this edge: its ball reaches ${crowding.size} edge(s) beside it",
+                crowding.map { it.midpoint },
+                listOf(first.name, second.name),
+                remedy = "use a smaller radius",
+            )
+        }
+    }
+
+    private fun closedEdge(curve: Curve): Edge {
+        val vertex = Vertex(curve.point(0.0))
+        return Edge(curve, 0.0, checkNotNull(curve.period), vertex, vertex)
+    }
+
+    private val onFirst: Edge by lazy { closedEdge(firstContact) }
+    private val onSecond: Edge by lazy { closedEdge(secondContact) }
+
+    /** Whether a closed edge runs the way the blended edge does, judged where it passes the edge's middle. */
+    private fun runsAlong(contact: Edge): Boolean = contact.curve.derivative(contact.parameterOf(middle)) dot travel > 0.0
+
+    /** On a closed edge, the contact edge that replaces it on [face], used as the face used the edge. */
+    fun closedContactUse(face: Face): Coedge? = when {
+        face === first -> Coedge(onFirst, runsAlong(onFirst))
+        face === second -> Coedge(onSecond, !runsAlong(onSecond))
+        else -> null
+    }
+
+    /** On a closed edge, the blend's face: a band between its two contact edges. */
+    val band: Face by lazy {
+        Face(
+            surface,
+            convex,
+            listOf(Loop(listOf(Coedge(onFirst, !runsAlong(onFirst)))), Loop(listOf(Coedge(onSecond, runsAlong(onSecond))))),
+            FaceName(listOf(first.name.value, second.name.value).sorted().joinToString("|", "$name[", "]")),
+        )
+    }
+
+    private companion object {
+        const val REGION_IN_RADII = 3.0
+    }
+}

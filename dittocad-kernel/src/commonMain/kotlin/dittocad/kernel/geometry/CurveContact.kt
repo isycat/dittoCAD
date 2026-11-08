@@ -7,6 +7,7 @@ import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /** Where a bounded curve meets a surface: isolated [parameters] sorted ascending, or the whole span lying on it. */
@@ -30,6 +31,12 @@ fun curveSurfaceContact(curve: Curve, start: Double, end: Double, surface: Surfa
         abs(surface.signedDistance(curve.point(t))) <= tolerance.linear
     }
     if (onSurface) return CurveContact.LIES_ON
+    val certified = when (curve) {
+        is IntersectionCurve -> tracedRoots(curve, start, end, surface, tolerance)
+        is ContactCurve -> contactRoots(curve, start, end, surface, tolerance)
+        else -> null
+    }
+    if (certified != null) return CurveContact(certified, false)
     val roots = when (surface) {
         is Plane -> planeRoots(curve, surface)
         is Cylinder -> when {
@@ -41,9 +48,9 @@ fun curveSurfaceContact(curve: Curve, start: Double, end: Double, surface: Surfa
         is Sphere -> when (curve) {
             is Line -> lineSphereRoots(curve, surface, tolerance)
             is Circle -> circleSphereRoots(curve, surface)
-            is Ellipse, is TorusSection -> null
+            is Ellipse, is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot -> null
         }
-        is Torus, is Cone -> null
+        is Torus, is Cone, is Pipe, is Ruled -> null
     } ?: numericRoots(curve, start, end, surface, tolerance)
     return CurveContact(withinSpan(roots, curve, start, end, tolerance).sorted(), false)
 }
@@ -57,7 +64,7 @@ private fun withinSpan(roots: List<Double>, curve: Curve, start: Double, end: Do
 
 private fun planeRoots(curve: Curve, plane: Plane): List<Double>? {
     val normal = plane.frame.z
-    val height = plane.signedDistance(curveCentre(curve))
+    val height = curveCentre(curve)?.let(plane::signedDistance) ?: return null
     return when (curve) {
         is Line -> {
             val rate = curve.direction dot normal
@@ -76,16 +83,80 @@ private fun planeRoots(curve: Curve, plane: Plane): List<Double>? {
             height,
         )
 
-        is TorusSection -> null
+        is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot -> null
     }
 }
 
-private fun curveCentre(curve: Curve): Vec3 = when (curve) {
+private fun curveCentre(curve: Curve): Vec3? = when (curve) {
     is Line -> curve.origin
     is Circle -> curve.frame.origin
     is Ellipse -> curve.frame.origin
     is TorusSection -> curve.origin
+    is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot -> null
 }
+
+/**
+ * Where a traced curve meets [surface] between [start] and [end]. Along a span the signed distance changes no faster
+ * than arc length, so a span whose end values add to more than its arc holds no root. The distance's slope along the
+ * curve changes no faster than the distance function's Hessian and the curve's curvature allow, so a span whose slope
+ * keeps one sign by more than that holds at most one root, where the distance changes sign. Other spans are halved; one
+ * no longer than the tolerance whose distance is within it is a tangency, and gives one root.
+ */
+private fun tracedRoots(curve: IntersectionCurve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): List<Double> {
+    val breaks = listOf(start) + curve.knots.flatMap { knot -> curve.period?.let { listOf(knot, knot + it, knot - it) } ?: listOf(knot) }
+        .filter { it > start && it < end }.sorted() + end
+    return certifiedRoots(curve, breaks, surface, tolerance) { t -> curve.trace.locate(t).second.curvature }
+}
+
+/** Where a contact curve meets [surface], by the same certified halving over spans of its proven curvature. */
+private fun contactRoots(curve: ContactCurve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): List<Double> {
+    val pieces = curve.pieces()
+    val period = curve.period
+    val knots = pieces.map { it.first }.flatMap { knot -> period?.let { listOf(knot, knot + it, knot - it) } ?: listOf(knot) }
+    val breaks = listOf(start) + knots.filter { it > start && it < end }.sorted() + end
+    return certifiedRoots(curve, breaks, surface, tolerance) { t ->
+        val at = period?.let { wrapped(t, 0.0, it) } ?: t
+        val piece = pieces.first { at <= it.second }
+        piece.third / (curve.point(piece.first).distanceTo(curve.point(piece.second)) * ARC_PER_CHORD)
+    }
+}
+
+/** Roots of the signed distance along [curve] between consecutive [breaks], each span's curvature bound given by [bendAt]. */
+private fun certifiedRoots(
+    curve: Curve,
+    breaks: List<Double>,
+    surface: Surface,
+    tolerance: Tolerance,
+    bendAt: (Double) -> Double,
+): List<Double> {
+    val distance = { t: Double -> surface.signedDistance(curve.point(t)) }
+    val slope = { t: Double -> surface.gradient(curve.point(t)) dot curve.derivative(t).normalized() }
+    fun span(from: Double, to: Double, curvature: Double): List<Double> {
+        val (p, q) = curve.point(from) to curve.point(to)
+        val (g0, g1) = distance(from) to distance(to)
+        val arc = p.distanceTo(q) * ARC_PER_CHORD
+        val far = max(abs(g0), abs(g1)) + arc
+        val bending = surface.curvatureBound((p + q) * HALF_WAY, far)
+        val hessian = if (bending * far < HESSIAN_REACH) bending / (1.0 - bending * far) else Double.POSITIVE_INFINITY
+        val (s0, s1) = slope(from) to slope(to)
+        val changes = (g0 <= 0.0) != (g1 <= 0.0)
+        return when {
+            abs(g0) + abs(g1) > arc -> emptyList()
+            (s0 > 0.0) == (s1 > 0.0) && min(abs(s0), abs(s1)) > (hessian + curvature) * arc ->
+                if (changes) listOf(monotoneRoot(distance, from, to)) else emptyList()
+            arc <= tolerance.linear -> {
+                val closer = if (abs(g0) <= abs(g1)) from else to
+                listOfNotNull(closer.takeIf { min(abs(g0), abs(g1)) <= tolerance.linear })
+            }
+            else -> ((from + to) / 2).let { middle -> span(from, middle, curvature) + span(middle, to, curvature) }
+        }
+    }
+    return breaks.zipWithNext { from, to -> span(from, to, bendAt((from + to) / 2)) }.flatten()
+        .fold(emptyList()) { kept, root -> if (kept.isNotEmpty() && root - kept.last() <= 0.0) kept else kept + root }
+}
+
+private const val HALF_WAY = 0.5
+private const val HESSIAN_REACH = 0.5
 
 /** Solutions of `a cos t + b sin t + c = 0`; a tangency within rounding gives one root. */
 private fun harmonicRoots(a: Double, b: Double, c: Double): List<Double> {

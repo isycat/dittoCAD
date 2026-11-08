@@ -108,7 +108,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         } catch (unreadable: IllegalArgumentException) {
             throw FileFailure("${file.name} is not a part dittoCAD can read: ${unreadable.message}", unreadable)
         }
-        workspace.open(Session(document, file.name, file.place))
+        workspace.open(Session(document, file.name, file.place, workspace.evaluations))
         file.place?.let(::remember)
     }
 

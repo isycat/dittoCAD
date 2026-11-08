@@ -1,0 +1,373 @@
+package dittocad.code.kotlin
+
+import com.sunnychung.lib.multiplatform.kotlite.Interpreter
+import com.sunnychung.lib.multiplatform.kotlite.model.CustomFunctionDefinition
+import com.sunnychung.lib.multiplatform.kotlite.model.CustomFunctionParameter
+import com.sunnychung.lib.multiplatform.kotlite.model.DelegatedValue
+import com.sunnychung.lib.multiplatform.kotlite.model.DoubleValue
+import com.sunnychung.lib.multiplatform.kotlite.model.ExtensionProperty
+import com.sunnychung.lib.multiplatform.kotlite.model.FunctionModifier
+import com.sunnychung.lib.multiplatform.kotlite.model.GlobalProperty
+import com.sunnychung.lib.multiplatform.kotlite.model.IntValue
+import com.sunnychung.lib.multiplatform.kotlite.model.KotlinValueHolder
+import com.sunnychung.lib.multiplatform.kotlite.model.LibraryModule
+import com.sunnychung.lib.multiplatform.kotlite.model.LongValue
+import com.sunnychung.lib.multiplatform.kotlite.model.ProvidedClassDefinition
+import com.sunnychung.lib.multiplatform.kotlite.model.RuntimeValue
+import com.sunnychung.lib.multiplatform.kotlite.model.SourcePosition
+import com.sunnychung.lib.multiplatform.kotlite.model.StringValue
+import com.sunnychung.lib.multiplatform.kotlite.model.UnitValue
+import dittocad.code.Axis
+import dittocad.code.ControlId
+import dittocad.code.Decimal
+import dittocad.code.Declarations
+import dittocad.code.DeclaredBody
+import dittocad.code.DeclaredParameter
+import dittocad.code.Evaluated
+import dittocad.code.Expression
+import dittocad.code.MathFunction
+import dittocad.code.Operator
+import dittocad.code.Point
+import dittocad.code.Profile
+import dittocad.code.Script
+import dittocad.code.Solid
+import dittocad.code.apply
+import dittocad.code.quantity
+import dittocad.code.units.Dimension
+import dittocad.code.units.Quantity
+import dittocad.code.units.Unit
+
+/** A length or an angle in a script: the expression that defines it, exactly, and its value now. */
+internal data class Measure(val expression: Expression, val quantity: Quantity)
+
+/** Why a script's use of the modelling API cannot go on, and where the call is written. */
+internal class ScriptFailure(val reason: String, val position: SourcePosition) : RuntimeException(reason)
+
+/** The kinds of value the modelling API gives scripts, as the interpreter names their classes. */
+internal enum class ScriptType(val written: String) {
+    LENGTH("Length"),
+    ANGLE("Angle"),
+    SOLID("Solid"),
+    ;
+
+    val clazz = ProvidedClassDefinition(
+        position = API_POSITION,
+        fullQualifiedName = written,
+        typeParameters = emptyList(),
+        isInstanceCreationAllowed = false,
+        primaryConstructorParameters = emptyList(),
+        constructInstance = { _, _, position -> throw ScriptFailure("a $written is made by the modelling API, not constructed", position) },
+    )
+
+    companion object {
+        fun of(dimension: Dimension): ScriptType? = when (dimension) {
+            Dimension.LENGTH -> LENGTH
+            Dimension.ANGLE -> ANGLE
+            else -> null
+        }
+    }
+}
+
+/**
+ * One run of one script: what it has declared so far, and the role each literal plays where the modelling API met it.
+ * The state lives only while the script runs; [result] is what the run leaves.
+ */
+internal class ScriptRun(private val source: ScriptSource, private val model: Map<String, Quantity>) {
+    private val parameters = ArrayList<DeclaredParameter>()
+    private val bodies = ArrayList<DeclaredBody>()
+    private val roles = HashMap<ControlId, String>()
+
+    fun result() = Script(
+        Declarations(parameters.toList(), bodies.toList()),
+        source.controls.map { control -> roles[control.id]?.let { control.copy(label = "${control.label} $it") } ?: control },
+    )
+
+    /** The model parameters the script reads, offered to it as properties of their kind. */
+    fun modelProperties(): List<GlobalProperty> = model.filterKeys { it in source.identifiers }.mapNotNull { (name, value) ->
+        ScriptType.of(value.dimension)?.let { type ->
+            GlobalProperty(API_POSITION, name, type.written, isMutable = false, getter = { interpreter ->
+                wrap(type, Measure(Expression.Name(name), value), interpreter)
+            })
+        }
+    }
+
+    /** [subject] with [unit]: exact for a literal or a whole number, refused for a number the script computed in binary. */
+    fun measure(subject: RuntimeValue, unit: Unit, interpreter: Interpreter): Measure {
+        val (expression, value) = number(subject, interpreter)
+        val literal = when (expression) {
+            is Expression.Literal -> expression.copy(unit = unit)
+            is Expression.Negation -> Expression.Negation((expression.operand as Expression.Literal).copy(unit = unit))
+            else -> expression
+        }
+        return Measure(literal, Quantity.of(value, unit))
+    }
+
+    /** A plain number as an exact expression and its value. */
+    fun number(subject: RuntimeValue, interpreter: Interpreter): Pair<Expression, Double> {
+        val (literal, value) = when (subject) {
+            is IntValue -> subject.literal to subject.value.toDouble()
+            is LongValue -> subject.literal to subject.value.toDouble()
+            is DoubleValue -> subject.literal to subject.value
+            else -> throw ScriptFailure("expected a number", interpreter.providedCallPosition)
+        }
+        val written = literal?.let { source.controlAt(it.index) }
+        val unsigned = when {
+            written != null -> Expression.Literal(written.value.number, control = written.id)
+            subject is DoubleValue -> throw ScriptFailure(
+                "this number is binary floating point, computed by the script, so it cannot reach the model exactly; " +
+                    "write it as a literal, or compute with lengths and angles",
+                interpreter.providedCallPosition,
+            )
+            else -> Expression.Literal(Decimal.of(kotlin.math.abs(value.toLong())))
+        }
+        return (if (value < 0) Expression.Negation(unsigned) else unsigned) to value
+    }
+
+    /** Notes that the literal behind [measure], if it is one written directly, sets [role]. */
+    fun role(measure: Measure, role: String) {
+        ((measure.expression as? Expression.Literal)?.control)?.let { roles.getOrPut(it) { role } }
+    }
+
+    fun declareParameter(name: String, value: Measure, interpreter: Interpreter): Measure {
+        checkName(name, interpreter)
+        if (name in model) throw ScriptFailure("'$name' is already a model parameter", interpreter.providedCallPosition)
+        val span = source.declaration(Declarer.PARAM, name)?.span ?: source.spanAt(interpreter.providedCallPosition.index)
+        parameters += DeclaredParameter(name, value.expression, span)
+        return Measure(Expression.Name(name), value.quantity)
+    }
+
+    fun declareBody(name: String, solid: Solid, interpreter: Interpreter) {
+        checkName(name, interpreter)
+        val span = source.declaration(Declarer.BODY, name)?.span ?: source.spanAt(interpreter.providedCallPosition.index)
+        bodies += DeclaredBody(name, named(solid, name), span)
+    }
+
+    private fun checkName(name: String, interpreter: Interpreter) {
+        if (!IDENTIFIER.matches(name)) {
+            throw ScriptFailure("'$name' is not a name: use letters, digits and _, from a letter on", interpreter.providedCallPosition)
+        }
+        if (parameters.any { it.name == name } || bodies.any { it.name == name }) {
+            throw ScriptFailure("'$name' is declared twice", interpreter.providedCallPosition)
+        }
+    }
+
+    /** [solid] with its primitives named in order under the body that declares them, as `block.box0`. */
+    private fun named(solid: Solid, body: String): Solid = renamed(solid, body, 0).first
+
+    private companion object {
+        val IDENTIFIER = Regex("[A-Za-z][A-Za-z0-9_]*")
+    }
+}
+
+/** [solid] with its primitives named `<body>.<kind><n>` from [first] on, and the next free number. */
+private fun renamed(solid: Solid, body: String, first: Int): Pair<Solid, Int> = when (solid) {
+    is Solid.Extrusion -> solid.copy(name = "$body.${primitiveKind(solid.profile)}$first") to first + 1
+    is Solid.Moved -> renamed(solid.solid, body, first).let { (inner, next) -> solid.copy(solid = inner) to next }
+    is Solid.Rotated -> renamed(solid.solid, body, first).let { (inner, next) -> solid.copy(solid = inner) to next }
+    is Solid.Union -> renamedAll(solid.solids, body, first).let { (all, next) -> Solid.Union(all) to next }
+    is Solid.Intersection -> renamedAll(solid.solids, body, first).let { (all, next) -> Solid.Intersection(all) to next }
+    is Solid.Subtraction -> renamedAll(listOf(solid.target) + solid.tools, body, first).let { (all, next) ->
+        Solid.Subtraction(all.first(), all.drop(1)) to next
+    }
+}
+
+private fun renamedAll(solids: List<Solid>, body: String, first: Int): Pair<List<Solid>, Int> =
+    solids.fold(emptyList<Solid>() to first) { (done, next), solid ->
+        renamed(solid, body, next).let { (named, after) ->
+            done + named to
+                after
+        }
+    }
+
+/** The kind a primitive's faces are named after: `box` for a rectangle swept, `cylinder` for a circle. */
+internal fun primitiveKind(profile: Profile): String = when (profile) {
+    is Profile.Rectangle -> "box"
+    is Profile.Circle -> "cylinder"
+}
+
+/** The modelling API scripts call: units on numbers, lengths and angles, solids, and the declarations of a model. */
+internal class ModellingModule(private val run: ScriptRun) : LibraryModule("dittoCAD") {
+    override val classes = ScriptType.entries.map { it.clazz }
+
+    override val properties: List<ExtensionProperty> = Unit.entries.flatMap { unit ->
+        NUMBER_TYPES.map { receiver ->
+            val type = checkNotNull(ScriptType.of(unit.dimension)) { "${unit.symbol} measures neither a length nor an angle" }
+            ExtensionProperty(declaredName = unit.kotlinName, receiver = receiver, type = type.written, getter = {
+                    interpreter,
+                    subject,
+                    _,
+                ->
+                wrap(type, run.measure(subject, unit, interpreter), interpreter)
+            })
+        }
+    }
+
+    override val globalProperties: List<GlobalProperty> = run.modelProperties()
+
+    override val functions: List<CustomFunctionDefinition> = arithmetic() + solids() + declarations()
+
+    private fun arithmetic(): List<CustomFunctionDefinition> = listOf(ScriptType.LENGTH, ScriptType.ANGLE).flatMap { type ->
+        val t = type.written
+        listOf(
+            operator(t, "plus", t, t) { i, a, args -> wrap(type, combine(Operator.PLUS, measure(a), measure(args[0]), i), i) },
+            operator(t, "minus", t, t) { i, a, args -> wrap(type, combine(Operator.MINUS, measure(a), measure(args[0]), i), i) },
+            operator(t, "unaryMinus", t) { i, a, _ ->
+                wrap(type, measure(a).let { Measure(Expression.Negation(it.expression), -it.quantity) }, i)
+            },
+            operator(t, "compareTo", "Int", t) { i, a, args ->
+                IntValue(measure(a).quantity.value.compareTo(measure(args[0]).quantity.value), i.symbolTable())
+            },
+        ) + NUMBER_TYPES.flatMap { number ->
+            listOf(
+                operator(t, "times", t, number) { i, a, args -> wrap(type, scaled(Operator.TIMES, measure(a), args[0], i), i) },
+                operator(t, "div", t, number) { i, a, args -> wrap(type, scaled(Operator.DIVIDE, measure(a), args[0], i), i) },
+                operator(number, "times", t, t) { i, a, args ->
+                    wrap(type, scaled(Operator.TIMES, measure(args[0]), a, i, numberFirst = true), i)
+                },
+            )
+        } + listOf(MathFunction.MIN, MathFunction.MAX).map { function ->
+            global(function.written, t, listOf("a" to t, "b" to t)) { i, args -> wrap(type, call(function, args.map(::measure), i), i) }
+        } +
+            global(MathFunction.ABS.written, t, listOf("value" to t)) { i, args ->
+                wrap(type, call(MathFunction.ABS, args.map(::measure), i), i)
+            }
+    }
+
+    private fun solids(): List<CustomFunctionDefinition> {
+        val (l, a, s) = ScriptType.entries.map { it.written }
+        fun lengths(args: List<RuntimeValue>, kind: String, vararg roles: String) = args.zip(roles).map { (arg, role) ->
+            measure(arg).also { run.role(it, "$kind.$role") }
+        }
+        return listOf(
+            global("box", s, listOf("width" to l, "depth" to l, "height" to l)) { i, args ->
+                val (width, depth, height) = lengths(args, "box", "width", "depth", "height")
+                solid(Solid.Extrusion("", Profile.Rectangle(width.expression, depth.expression), height.expression), i)
+            },
+            global("cylinder", s, listOf("radius" to l, "height" to l)) { i, args ->
+                val (radius, height) = lengths(args, "cylinder", "radius", "height")
+                solid(Solid.Extrusion("", Profile.Circle(radius.expression), height.expression), i)
+            },
+            member(s, "move", s, listOf("x" to l, "y" to l, "z" to l)) { i, subject, args ->
+                val (x, y, z) = lengths(args, "move", "x", "y", "z")
+                solid(Solid.Moved(solidOf(subject), Point(x.expression, y.expression, z.expression)), i)
+            },
+            member(s, "rotateZ", s, listOf("angle" to a)) { i, subject, args ->
+                solid(Solid.Rotated(solidOf(subject), Axis.Z, measure(args[0]).also { run.role(it, "rotateZ.angle") }.expression), i)
+            },
+            operator(s, "plus", s, s) { i, subject, args -> solid(Solid.Union(listOf(solidOf(subject), solidOf(args[0]))), i) },
+            operator(s, "minus", s, s) { i, subject, args -> solid(Solid.Subtraction(solidOf(subject), listOf(solidOf(args[0]))), i) },
+            global("union", s, listOf("solids" to s), vararg = true) { i, args -> solid(Solid.Union(solids(args[0], i)), i) },
+            global("union", s, listOf("solids" to "List<$s>")) { i, args -> solid(Solid.Union(solids(args[0], i)), i) },
+            global("intersect", s, listOf("solids" to s), vararg = true) { i, args -> solid(Solid.Intersection(solids(args[0], i)), i) },
+            member(s, "subtract", s, listOf("tools" to s), vararg = true) { i, subject, args ->
+                solid(Solid.Subtraction(solidOf(subject), solids(args[0], i)), i)
+            },
+        )
+    }
+
+    private fun declarations(): List<CustomFunctionDefinition> = listOf(ScriptType.LENGTH, ScriptType.ANGLE).map { type ->
+        global("param", type.written, listOf("name" to "String", "value" to type.written)) { i, args ->
+            wrap(type, run.declareParameter((args[0] as StringValue).value, measure(args[1]), i), i)
+        }
+    } + global("body", "Unit", listOf("name" to "String", "solid" to ScriptType.SOLID.written)) { i, args ->
+        run.declareBody((args[0] as StringValue).value, solidOf(args[1]), i)
+        UnitValue
+    }
+
+    private fun combine(operator: Operator, a: Measure, b: Measure, interpreter: Interpreter) =
+        Measure(Expression.Binary(operator, a.expression, b.expression), evaluated(operator.apply(a.quantity, b.quantity), interpreter))
+
+    private fun scaled(
+        operator: Operator,
+        a: Measure,
+        factor: RuntimeValue,
+        interpreter: Interpreter,
+        numberFirst: Boolean = false,
+    ): Measure {
+        val (expression, value) = run.number(factor, interpreter)
+        val number = Quantity.number(value)
+        return if (numberFirst) {
+            Measure(Expression.Binary(operator, expression, a.expression), evaluated(operator.apply(number, a.quantity), interpreter))
+        } else {
+            Measure(Expression.Binary(operator, a.expression, expression), evaluated(operator.apply(a.quantity, number), interpreter))
+        }
+    }
+
+    private fun call(function: MathFunction, arguments: List<Measure>, interpreter: Interpreter) = Measure(
+        Expression.Call(function, arguments.map { it.expression }),
+        evaluated(function.apply(arguments.map { it.quantity }), interpreter),
+    )
+
+    private fun evaluated(result: Evaluated, interpreter: Interpreter): Quantity = when (result) {
+        is Evaluated.Value -> result.quantity
+        is Evaluated.Failed -> throw ScriptFailure(result.reason, interpreter.providedCallPosition)
+    }
+
+    private fun solids(list: RuntimeValue, interpreter: Interpreter): List<Solid> {
+        val items = (list as KotlinValueHolder<*>).value as List<*>
+        if (items.isEmpty()) throw ScriptFailure("needs at least one solid", interpreter.providedCallPosition)
+        return items.map { solidOf(it as RuntimeValue) }
+    }
+}
+
+private val API_POSITION = SourcePosition("dittoCAD", 1, 1)
+
+private val NUMBER_TYPES = listOf("Int", "Long", "Double")
+
+internal fun wrap(type: ScriptType, measure: Measure, interpreter: Interpreter): RuntimeValue =
+    DelegatedValue(measure, type.clazz, symbolTable = interpreter.symbolTable())
+
+private fun solid(solid: Solid, interpreter: Interpreter): RuntimeValue =
+    DelegatedValue(solid, ScriptType.SOLID.clazz, symbolTable = interpreter.symbolTable())
+
+private fun measure(value: RuntimeValue?): Measure = (value as KotlinValueHolder<*>).value as Measure
+
+private fun solidOf(value: RuntimeValue?): Solid = (value as KotlinValueHolder<*>).value as Solid
+
+private fun definition(
+    receiver: String?,
+    name: String,
+    returns: String,
+    parameters: List<Pair<String, String>>,
+    modifiers: Set<FunctionModifier> = emptySet(),
+    vararg: Boolean = false,
+    run: (Interpreter, RuntimeValue?, List<RuntimeValue>) -> RuntimeValue,
+) = CustomFunctionDefinition(
+    position = API_POSITION,
+    receiverType = receiver,
+    functionName = name,
+    returnType = returns,
+    parameterTypes = parameters.mapIndexed { index, (parameter, type) ->
+        CustomFunctionParameter(parameter, type, modifiers = if (vararg && index == parameters.lastIndex) setOf("vararg") else emptySet())
+    },
+    modifiers = modifiers,
+    executable = { interpreter, subject, args, _ -> run(interpreter, subject, args) },
+)
+
+private fun operator(
+    receiver: String,
+    name: String,
+    returns: String,
+    vararg parameters: String,
+    run: (Interpreter, RuntimeValue, List<RuntimeValue>) -> RuntimeValue,
+) = member(receiver, name, returns, parameters.mapIndexed { index, type -> "p$index" to type }, setOf(FunctionModifier.operator), run = run)
+
+private fun member(
+    receiver: String,
+    name: String,
+    returns: String,
+    parameters: List<Pair<String, String>>,
+    modifiers: Set<FunctionModifier> = emptySet(),
+    vararg: Boolean = false,
+    run: (Interpreter, RuntimeValue, List<RuntimeValue>) -> RuntimeValue,
+) = definition(receiver, name, returns, parameters, modifiers, vararg) { interpreter, subject, args ->
+    run(interpreter, checkNotNull(subject) { "$receiver.$name is called on a value" }, args)
+}
+
+private fun global(
+    name: String,
+    returns: String,
+    parameters: List<Pair<String, String>>,
+    vararg: Boolean = false,
+    run: (Interpreter, List<RuntimeValue>) -> RuntimeValue,
+) = definition(null, name, returns, parameters, vararg = vararg) { interpreter, _, args -> run(interpreter, args) }

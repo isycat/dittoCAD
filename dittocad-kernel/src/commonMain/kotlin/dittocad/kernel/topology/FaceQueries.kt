@@ -1,15 +1,27 @@
 package dittocad.kernel.topology
 
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.MitreSeam
+import dittocad.kernel.geometry.NormalFoot
+import dittocad.kernel.geometry.Pipe
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Scan
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TorusSection
 import dittocad.kernel.geometry.monotoneRoot
 import dittocad.kernel.geometry.wrapped
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
@@ -17,6 +29,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.round
+import kotlin.math.sqrt
 
 /**
  * Heights along [scan] where this loop's edges cross it, by the half-open rule: a crossing is a sign change of the
@@ -42,6 +55,26 @@ internal fun Edge.crossings(scan: Scan): List<Double> {
 }
 
 private fun Edge.rootOn(scan: Scan, from: Double, to: Double): Double = monotoneRoot({ t -> scan.offset(curve.point(t)) }, from, to)
+
+/**
+ * A box holding the whole face. A face on a plane, cylinder or cone lies within the hull of its edges, since a line of
+ * the surface through any of its points leaves it at its boundary both ways; a face on a sphere or a torus can swell
+ * beyond its edges, so it gets the box of the whole surface.
+ */
+internal val Face.extent: Aabb
+    get() = when (val shape = surface) {
+        is Plane, is Cylinder, is Cone -> bounds
+        is Sphere -> box(shape.frame.origin, Vec3(shape.radius, shape.radius, shape.radius))
+        is Torus -> {
+            val axis = shape.frame.z
+            val half = { share: Double -> shape.major * sqrt(max(0.0, 1.0 - share * share)) + shape.minor }
+            box(shape.frame.origin, Vec3(half(axis.x), half(axis.y), half(axis.z)))
+        }
+        is Pipe -> Vec3(shape.radius, shape.radius, shape.radius).let { swell -> Aabb(bounds.min - swell * 2.0, bounds.max + swell * 2.0) }
+        is Ruled -> bounds
+    }
+
+private fun box(centre: Vec3, half: Vec3) = Aabb(centre - half, centre + half)
 
 /** Whether [p], near this face's surface, lies inside the face, on its boundary or outside it. */
 fun Face.locate(p: Vec3, tolerance: Tolerance): Containment {
@@ -94,11 +127,17 @@ internal fun Loop.parameterPolyline(surface: Surface): List<Vec2> {
 
 private fun Curve.polylineSteps(span: Double): Int = when (this) {
     is Line -> 1
-    is Circle, is Ellipse, is TorusSection -> max(MIN_ARC_STEPS, ceil(abs(span) / (PI / ARC_STEPS_PER_HALF_TURN)).toInt())
+    is Circle, is Ellipse, is TorusSection, is MitreSeam, is NormalFoot -> max(
+        MIN_ARC_STEPS,
+        ceil(abs(span) / (PI / ARC_STEPS_PER_HALF_TURN)).toInt(),
+    )
+    is IntersectionCurve -> max(MIN_ARC_STEPS, ceil(abs(span) / (leastRadius * PI / ARC_STEPS_PER_HALF_TURN)).toInt())
+    is ContactCurve -> max(MIN_ARC_STEPS, ceil(abs(span) / (period ?: abs(span)) * CONTACT_STEPS_PER_TURN).toInt())
 }
 
 private const val MIN_ARC_STEPS = 4
 private const val ARC_STEPS_PER_HALF_TURN = 16
+private const val CONTACT_STEPS_PER_TURN = 128
 
 /** The number of turns this loop makes around a periodic surface: zero for a loop that can shrink to a point. */
 internal fun List<Vec2>.windings(period: Double?): Int = if (period == null) 0 else round((last().x - first().x) / period).toInt()

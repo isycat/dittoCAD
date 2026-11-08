@@ -19,6 +19,7 @@ import dittocad.ui.APP_NAME
 import dittocad.ui.App
 import dittocad.ui.DesktopFiles
 import dittocad.ui.DittoColorScheme
+import dittocad.ui.EngineThread
 import dittocad.ui.FilePreferences
 import dittocad.ui.SampleModel
 import dittocad.ui.Session
@@ -55,7 +56,9 @@ fun main(args: Array<String>) {
     // The window file dialogs are modal to, once it is open.
     var frame: java.awt.Window? = null
     val preferences = FilePreferences(kept.resolve("preferences.properties"))
-    val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences, DesktopFiles { frame })
+    val engine = EngineThread()
+    val first = Session(SampleModel.document(), SampleModel.TITLE, evaluations = engine)
+    val workspace = Workspace(first, preferences, DesktopFiles { frame }, engine)
     card.step(OPENING_WINDOW)
     application {
         // Where the window was left last time, or centred the first time.

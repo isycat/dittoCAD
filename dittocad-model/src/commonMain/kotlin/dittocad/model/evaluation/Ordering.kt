@@ -12,6 +12,8 @@ private enum class Effect { CREATES, ADDS, REMOVES }
 private val Feature.effect: Effect
     get() = when (val definition = definition) {
         is FeatureDefinition.Code -> Effect.CREATES
+        // A sketch makes nothing and is solved before any feature applies; it never takes a place among them.
+        is FeatureDefinition.Sketch -> Effect.CREATES
         is FeatureDefinition.Extrude -> when (definition.operation) {
             ExtrudeOperation.NewBody -> Effect.CREATES
             is ExtrudeOperation.Join -> Effect.ADDS
@@ -36,10 +38,13 @@ internal fun Feature.dependencies(): Set<FeatureId> = scope?.include?.map { it.c
  * cut, so one cut removes material from everything it overlaps; the feature id settles only ties between features
  * whose effects commute.
  */
-internal fun evaluationOrder(features: List<Feature>): Pair<List<FeatureId>, List<FeatureId>> {
+internal fun evaluationOrder(alsoNeeds: (Feature) -> FeatureId?, features: List<Feature>): Pair<List<FeatureId>, List<FeatureId>> {
     val active = features.filterNot { it.suppressed }
     val ids = active.map { it.id }.toSet()
-    val needs = active.associate { feature -> feature.id to feature.dependencies().filter { it in ids } }
+    val needs = active.associate { feature ->
+        feature.id to
+            (feature.dependencies() + listOfNotNull(alsoNeeds(feature))).filter { it in ids && it != feature.id }
+    }
     val precedence = compareBy<Feature>({ it.priority }, { it.effect }, { it.id })
     val order = generateSequence(emptySet<FeatureId>()) { placed ->
         active.filter { it.id !in placed && needs.getValue(it.id).all(placed::contains) }.minWithOrNull(precedence)?.let { placed + it.id }

@@ -1,5 +1,7 @@
 package dittocad.model.document
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlin.jvm.JvmInline
@@ -71,6 +73,11 @@ sealed interface ProfileDefinition {
     @Serializable
     @SerialName("circle")
     data class Circle(val radius: String) : ProfileDefinition
+
+    /** The regions a sketch feature's closed loops bound, on the sketch's own plane: the extrusion's plane and origin do not apply. */
+    @Serializable
+    @SerialName("sketched")
+    data class Sketched(val sketch: FeatureId) : ProfileDefinition
 }
 
 /** Whether target bodies are found from the geometry or only those listed are used. */
@@ -120,10 +127,15 @@ sealed interface FeatureDefinition {
         val operation: ExtrudeOperation = ExtrudeOperation.NewBody,
     ) : FeatureDefinition
 
-    /** A program whose `body` declarations become bodies and whose `param` declarations become parameters. */
+    /** A Kotlin script whose `body` declarations become bodies and whose `param` declarations become parameters. */
     @Serializable
     @SerialName("code")
     data class Code(val source: String) : FeatureDefinition
+
+    /** A sketch: it makes no body itself, and the features that sweep its regions do. */
+    @Serializable
+    @SerialName("sketch")
+    data class Sketch(val sketch: SketchDefinition) : FeatureDefinition
 }
 
 /**
@@ -144,10 +156,12 @@ data class Feature(
  * A model: its parameters, its features and the elements they are composed into. The order features evaluate in is
  * derived, never stored.
  */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class Document(
-    val format: String = FORMAT,
-    val version: Int = VERSION,
+    // Written into every file, so a later build knows which version wrote it.
+    @EncodeDefault val format: String = FORMAT,
+    @EncodeDefault val version: Int = VERSION,
     val parameters: List<Parameter> = emptyList(),
     val features: List<Feature> = emptyList(),
     val nextFeature: Int = 1,
@@ -200,7 +214,8 @@ data class Document(
     companion object {
         const val FORMAT = "dittocad"
 
-        // Version 2 adds elements; a version 1 part is all the part's own features.
-        const val VERSION = 2
+        // Version 2 adds elements, a version 1 part being all the part's own features; version 3 adds sketches, version 4
+        // sketches on faces; version 5 makes code features Kotlin scripts, and every file names its version.
+        const val VERSION = 5
     }
 }

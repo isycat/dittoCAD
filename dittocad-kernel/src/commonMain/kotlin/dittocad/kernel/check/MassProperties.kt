@@ -1,5 +1,8 @@
 package dittocad.kernel.check
 
+import dittocad.kernel.geometry.ContactCurve
+import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -57,10 +60,9 @@ private fun Face.boundaryIntegral(): Integrals = loops
 private fun Face.coedgeIntegral(coedge: Coedge): Integrals {
     val curve = coedge.edge.curve
     val from = coedge.startParameter
-    val span = coedge.endParameter - from
-    val pieces = curve.period?.let { max(1, ceil(abs(span) / MAX_PIECE_ANGLE).toInt()) } ?: 1
-    return (0 until pieces).fold(Integrals.ZERO) { sum, piece ->
-        sum + gauss(from + span * piece / pieces, from + span * (piece + 1) / pieces, SIXTEEN_POINT) { t ->
+    val to = coedge.endParameter
+    return breaks(curve, from, to).zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
+        sum + gauss(a, b, SIXTEEN_POINT) { t ->
             val uv = surface.parameters(curve.point(t))
             val du = surface.uRate(uv, curve.derivative(t))
             if (du == 0.0) Integrals.ZERO else gauss(0.0, uv.y, EIGHT_POINT) { v -> integrands(Vec2(uv.x, v)) } * du
@@ -68,7 +70,31 @@ private fun Face.coedgeIntegral(coedge: Coedge): Integrals {
     }
 }
 
+/**
+ * The parameters from [from] to [to] at which a curve's integral is split, each piece smooth: arcs of conics in turns of
+ * at most [MAX_PIECE_ANGLE], a traced curve at its knots and halfway between them.
+ */
+private fun breaks(curve: Curve, from: Double, to: Double): List<Double> = when (curve) {
+    is IntersectionCurve -> {
+        val (low, high) = minOf(from, to) to maxOf(from, to)
+        val knots = curve.knots.flatMap { knot -> curve.period?.let { listOf(knot - it, knot, knot + it) } ?: listOf(knot) }
+            .filter { it > low && it < high }
+        val inner = (listOf(low) + knots.sorted() + high).zipWithNext { a, b -> listOf(a, (a + b) / 2) }.flatten().drop(1)
+        val ordered = listOf(low) + inner + high
+        if (from <= to) ordered else ordered.asReversed()
+    }
+    is ContactCurve -> {
+        val pieces = max(1, ceil(abs(to - from) / (checkNotNull(curve.period) / CONTACT_PIECES_PER_TURN)).toInt())
+        List(pieces + 1) { from + (to - from) * it / pieces }
+    }
+    else -> {
+        val pieces = curve.period?.let { max(1, ceil(abs(to - from) / MAX_PIECE_ANGLE).toInt()) } ?: 1
+        List(pieces + 1) { from + (to - from) * it / pieces }
+    }
+}
+
 private const val SPACE_DIMENSIONS = 3.0
+private const val CONTACT_PIECES_PER_TURN = 64.0
 private const val MAX_PIECE_ANGLE = PI / 4.0
 
 /** The integral of [f] from [a] to [b] by the symmetric Gauss–Legendre [rule]. */

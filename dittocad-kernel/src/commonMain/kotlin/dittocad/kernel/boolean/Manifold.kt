@@ -2,12 +2,14 @@ package dittocad.kernel.boolean
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.position
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.numbers.Notation
 import kotlin.math.atan2
 
 /**
@@ -68,8 +70,8 @@ private const val MIN_REACH = 1e-5
 
 private fun nonManifold(edge: Edge, uses: List<Pair<Face, Coedge>>): Nothing = fail(
     FailureKind.NON_MANIFOLD_RESULT,
-    "the ${uses.size} face sides meeting at the edge from ${edge.startVertex.position} to ${edge.endVertex.position} " +
-        "do not pair into closed shells",
+    "the ${uses.size} face sides meeting at the edge from ${Notation.DEFAULT.position(edge.startVertex.position)} " +
+        "to ${Notation.DEFAULT.position(edge.endVertex.position)} do not pair into closed shells",
     at = listOf(edge.midpoint),
     faces = uses.map { it.first.name }.distinct(),
 )

@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -30,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -37,6 +40,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
+import com.isycat.compose.components.ScrollHints
+import com.isycat.compose.components.middleClickAutoScroll
 
 /** Which edge of the viewport a panel floats at. */
 enum class Side { LEFT, RIGHT }
@@ -225,3 +230,22 @@ private val PANEL_SHADOW = 6.dp
 
 /** The space between panels, and between them and the viewport's edges. */
 val PANEL_GAP = 10.dp
+
+/**
+ * A column that scrolls, sized by its content up to the room it has, with compose-lib's faded edges and arrows
+ * wherever there is more to see, as cardSTUDIO's lists have them. [fade] is the colour behind it, so the content
+ * seems to run out of view; the middle button scrolls it too.
+ */
+@Composable
+fun HintedColumn(
+    fade: Color,
+    modifier: Modifier = Modifier,
+    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val state = rememberScrollState()
+    Box {
+        Column(modifier.verticalScroll(state).middleClickAutoScroll(state), horizontalAlignment = horizontalAlignment, content = content)
+        ScrollHints(state, fadeColor = fade)
+    }
+}

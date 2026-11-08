@@ -1,0 +1,199 @@
+package dittocad.kernel.geometry
+
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.sqrt
+
+/**
+ * One branch of the curve where [first] and [second] meet. The two surfaces define it exactly; [trace] says which branch
+ * it is and caches its shape. Every point is the curve's own, found by projection onto both surfaces, and the trace's
+ * polyline keeps within [errorBound] millimetres of the curve, a bound proven from the surfaces' curvatures and the
+ * angle at which they cross.
+ */
+class IntersectionCurve internal constructor(val first: Surface, val second: Surface, internal val trace: Trace) : Curve {
+    private val meeting = Meeting(first, second)
+
+    override val period: Double? get() = trace.period
+
+    /** The largest distance of the cached polyline from the curve. */
+    val errorBound: Double get() = trace.errorBound
+
+    /** A radius no larger than the curve's least radius of curvature, for dividing it into chords. */
+    val leastRadius: Double get() = trace.leastRadius
+
+    /** Where the parametrisation's pieces join: the trace's knots, whose parameters are the chord lengths up to them. */
+    val knots: List<Double> get() = trace.lengths.dropLast(if (trace.closed) 1 else 0)
+
+    override fun point(t: Double): Vec3 {
+        val (at, piece) = trace.locate(t)
+        return meeting.projectOnto(piece.position(at), piece.velocity(at))
+    }
+
+    /** The tangent's direction is the surfaces' normals crossed; its length follows from keeping in the guide's plane. */
+    override fun derivative(t: Double): Vec3 {
+        val (at, piece) = trace.locate(t)
+        val guide = piece.velocity(at)
+        val p = meeting.projectOnto(piece.position(at), guide)
+        val tangent = meeting.tangentAt(p, guide)
+        return tangent * (((guide dot guide) - ((p - piece.position(at)) dot piece.acceleration(at))) / (tangent dot guide))
+    }
+
+    /** Gauss–Newton steps from the nearest chord, each no longer than the piece it starts on, and kept on an open trace. */
+    override fun parameter(p: Vec3): Double {
+        val span = trace.lengths.last()
+        val refined = (0 until NEAREST_STEPS).fold(trace.nearest(p)) { t, _ ->
+            val velocity = derivative(t)
+            val reach = trace.locate(t).second.length
+            val next = t - (((point(t) - p) dot velocity) / (velocity dot velocity)).coerceIn(-reach, reach)
+            if (trace.closed) next else next.coerceIn(0.0, span)
+        }
+        return trace.period?.let { wrapped(refined, 0.0, it) } ?: refined
+    }
+
+    override fun transformed(transform: Transform) =
+        IntersectionCurve(first.transformed(transform), second.transformed(transform), trace.transformed(transform))
+
+    override fun extremes(axis: Vec3): List<Double> = trace.pieces.flatMap { piece ->
+        rootsOfRate(piece.from to (piece.start.tangent dot axis), piece.to to (piece.end.tangent dot axis), piece.bend) { t ->
+            derivative(t).normalized() dot axis
+        }
+    }
+
+    override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other === this ||
+        (
+            other is IntersectionCurve &&
+                trace.points.all { other.distanceTo(it) <= tolerance.linear } &&
+                other.trace.points.all { distanceTo(it) <= tolerance.linear }
+            )
+
+    private fun distanceTo(p: Vec3): Double = point(parameter(p)).distanceTo(p)
+
+    override fun toString(): String =
+        "IntersectionCurve(${first::class.simpleName}, ${second::class.simpleName}, ${trace.points.size} knots)"
+
+    private companion object {
+        const val NEAREST_STEPS = 8
+    }
+}
+
+/**
+ * Parameters between the ends [from] and [to], each a parameter with the rate there, at which [rate], a direction's
+ * share of a unit tangent, is zero. The tangent turns by at most [bend] radians over the span, so the rate moves by at
+ * most that much: a span whose ends both keep further from zero holds no root, and the rest are halved until a sign
+ * change isolates one.
+ */
+internal fun rootsOfRate(from: Pair<Double, Double>, to: Pair<Double, Double>, bend: Double, rate: (Double) -> Double): List<Double> {
+    val changes = (from.second <= 0.0) != (to.second <= 0.0)
+    return when {
+        !changes && minOf(abs(from.second), abs(to.second)) > bend -> emptyList()
+        bend <= ROOT_BEND -> if (changes) listOf(monotoneRoot(rate, from.first, to.first)) else emptyList()
+        else -> {
+            val middle = (from.first + to.first) / 2
+            val atMiddle = middle to rate(middle)
+            rootsOfRate(from, atMiddle, bend / 2, rate) + rootsOfRate(atMiddle, to, bend / 2, rate)
+        }
+    }
+}
+
+/** A turn small enough that the rate of a tangent along a span changes sign at most once. */
+private const val ROOT_BEND = 1e-9
+
+/** A point of a traced curve with its unit tangent. */
+internal class Knot(val point: Vec3, val tangent: Vec3)
+
+/**
+ * A traced branch: [points] on both surfaces in order along it, their unit [tangents], and for each piece between two
+ * knots a proven bound on the curve's curvature. A closed trace runs from its last knot back to its first.
+ */
+internal class Trace(val points: List<Vec3>, val tangents: List<Vec3>, val closed: Boolean, private val curvatures: List<Double>) {
+    init {
+        require(points.size >= 2 && tangents.size == points.size) { "a trace needs two knots with tangents" }
+        require(curvatures.size == pieceCount) { "a trace needs a curvature bound per piece" }
+    }
+
+    private val pieceCount: Int get() = if (closed) points.size else points.size - 1
+
+    private fun next(index: Int) = (index + 1) % points.size
+
+    /** Chord lengths from the first knot to each knot, and to the first again on a closed trace. */
+    val lengths: List<Double> = (0 until pieceCount).runningFold(0.0) { sum, index -> sum + points[index].distanceTo(points[next(index)]) }
+
+    val period: Double? = lengths.last().takeIf { closed }
+
+    val pieces: List<TracePiece> = (0 until pieceCount).map { index ->
+        TracePiece(
+            lengths[index]..lengths[index + 1],
+            Knot(points[index], tangents[index]),
+            Knot(points[next(index)], tangents[next(index)]),
+            curvatures[index],
+        )
+    }
+
+    /** The largest distance from a chord to its arc: the sagitta of a circle of the bounding curvature over the chord. */
+    val errorBound: Double = pieces.maxOf { sagitta(it.curvature, it.length) }
+
+    val leastRadius: Double = 1.0 / max(curvatures.max(), Double.MIN_VALUE)
+
+    /** The piece holding parameter [t], wrapped on a closed trace, with [t] itself; outside an open trace, its end piece. */
+    fun locate(t: Double): Pair<Double, TracePiece> {
+        val at = period?.let { wrapped(t, 0.0, it) } ?: t
+        val index = lengths.binarySearch(at).let { if (it >= 0) it else -it - 2 }.coerceIn(0, pieces.lastIndex)
+        return at to pieces[index]
+    }
+
+    /** The parameter of the point on the polyline nearest [p]. */
+    fun nearest(p: Vec3): Double = pieces.minBy { it.chordDistance(p) }.chordParameter(p)
+
+    fun transformed(transform: Transform) = Trace(points.map(transform::point), tangents.map(transform::direction), closed, curvatures)
+}
+
+/** The sagitta of an arc of [curvature] over a chord of [length]. */
+internal fun sagitta(curvature: Double, length: Double): Double {
+    val radius = 1.0 / curvature
+    val half = length / 2
+    return if (curvature <= 0.0) 0.0 else radius - sqrt(max(0.0, radius * radius - half * half))
+}
+
+/**
+ * The piece of a trace between knots [start] and [end] over parameters [span], with a proven bound on the curve's
+ * [curvature] along it. Its cubic, in Bézier form with control points a third of the chord along each knot's tangent,
+ * only guides projection onto the curve.
+ */
+internal class TracePiece(span: ClosedFloatingPointRange<Double>, val start: Knot, val end: Knot, val curvature: Double) {
+    val from: Double = span.start
+    val to: Double = span.endInclusive
+    val length: Double = to - from
+
+    /** How far the tangent turns over the piece, at most. */
+    val bend: Double = curvature * length * ARC_PER_CHORD
+
+    private val controls =
+        listOf(start.point, start.point + start.tangent * (length / CUBIC), end.point - end.tangent * (length / CUBIC), end.point)
+
+    private fun fraction(t: Double) = (t - from) / length
+
+    fun position(t: Double): Vec3 = casteljau(controls, fraction(t))
+
+    fun velocity(t: Double): Vec3 = casteljau(differences(controls), fraction(t)) * (CUBIC / length)
+
+    fun acceleration(t: Double): Vec3 =
+        casteljau(differences(differences(controls)), fraction(t)) * (CUBIC * (CUBIC - 1) / (length * length))
+
+    fun chordParameter(p: Vec3): Double = from + (((p - start.point) dot chord) / (length * length)).coerceIn(0.0, 1.0) * length
+
+    fun chordDistance(p: Vec3): Double = (start.point + chord * ((chordParameter(p) - from) / length)).distanceTo(p)
+
+    private val chord: Vec3 get() = end.point - start.point
+
+    private companion object {
+        const val CUBIC = 3.0
+    }
+}
+
+/** The point at [s] of the Bézier curve with these control points. */
+private fun casteljau(controls: List<Vec3>, s: Double): Vec3 =
+    generateSequence(controls) { level -> level.zipWithNext { a, b -> a + (b - a) * s }.takeIf { it.isNotEmpty() } }.last().single()
+
+private fun differences(controls: List<Vec3>): List<Vec3> = controls.zipWithNext { a, b -> b - a }

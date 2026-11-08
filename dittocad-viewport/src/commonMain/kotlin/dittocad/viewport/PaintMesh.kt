@@ -1,0 +1,102 @@
+package dittocad.viewport
+
+import dittocad.kernel.math.Vec3
+
+/** A plane as its unit [normal] and its [offset] along it from the origin; a point's distance is positive in front. */
+internal class PlaneOf(val normal: Vec3, val offset: Double) {
+    fun distance(point: Vec3): Double = (normal dot point) - offset
+
+    fun distance(x: Double, y: Double, z: Double): Double = normal.x * x + normal.y * y + normal.z * z - offset
+}
+
+/**
+ * Triangles as the viewport paints them. Each corner has a place, a normal and the id of its face, and each triangle
+ * has three corners, wound counterclockwise about the outward normal, and its plane. Corners belong to one face, so a
+ * face's colour never bleeds into its neighbour's.
+ */
+internal class PaintMesh {
+    private val places = Doubles()
+    private val normals = Doubles()
+    private val faces = Ints()
+    private val corners = Ints()
+    private val planes = mutableListOf<PlaneOf>()
+
+    val triangleCount: Int get() = planes.size
+    val cornerCount: Int get() = faces.size
+
+    fun place(corner: Int): Vec3 = Vec3(places[corner * AXES], places[corner * AXES + 1], places[corner * AXES + 2])
+
+    fun normal(corner: Int): Vec3 = Vec3(normals[corner * AXES], normals[corner * AXES + 1], normals[corner * AXES + 2])
+
+    /** Coordinate [axis], 0 to 2, of corner [corner]'s place, read without making a vector. */
+    fun placeAxis(corner: Int, axis: Int): Double = places[corner * AXES + axis]
+
+    /** Coordinate [axis], 0 to 2, of corner [corner]'s normal, read without making a vector. */
+    fun normalAxis(corner: Int, axis: Int): Double = normals[corner * AXES + axis]
+
+    fun faceOf(corner: Int): Int = faces[corner]
+
+    /** Corner [which], 0 to 2, of triangle [triangle]. */
+    fun corner(triangle: Int, which: Int): Int = corners[triangle * CORNERS + which]
+
+    fun plane(triangle: Int): PlaneOf = planes[triangle]
+
+    /** A new corner; returns its index. */
+    fun addCorner(place: Vec3, normal: Vec3, face: Int): Int {
+        places.add(place.x)
+        places.add(place.y)
+        places.add(place.z)
+        normals.add(normal.x)
+        normals.add(normal.y)
+        normals.add(normal.z)
+        faces.add(face)
+        return cornerCount - 1
+    }
+
+    /** A new triangle on [plane]; returns its index. */
+    fun addTriangle(a: Int, b: Int, c: Int, plane: PlaneOf): Int {
+        corners.add(a)
+        corners.add(b)
+        corners.add(c)
+        planes.add(plane)
+        return triangleCount - 1
+    }
+
+    /** The corner [fraction] of the way from [from] to [to], on the face of [from]. */
+    fun addBetween(from: Int, to: Int, fraction: Double): Int {
+        val place = place(from) + (place(to) - place(from)) * fraction
+        val normal = (normal(from) + (normal(to) - normal(from)) * fraction).normalized()
+        return addCorner(place, normal, faceOf(from))
+    }
+
+    companion object {
+        const val AXES = 3
+        const val CORNERS = 3
+    }
+}
+
+/**
+ * A straight piece of an edge, painted as a line from [from] to [to]. Both ends are set off a hair outwards from the
+ * faces it bounds, so it paints over them and under whatever is in front of it. [capsFrom] and [capsTo] say which ends
+ * are the edge's own ends rather than places where the stroke was split; a line is squared off there. [faces] holds
+ * the ids of the faces it bounds, whose marks tint it. A stroke between two triangles of a curved face has the
+ * triangles' normals as [turning]; it is painted only where it outlines the face, one triangle facing the eye and the
+ * other facing away.
+ */
+internal class Stroke(
+    val from: Vec3,
+    val to: Vec3,
+    val capsFrom: Boolean,
+    val capsTo: Boolean,
+    val faces: IntArray,
+    val turning: Pair<Vec3, Vec3>?,
+) {
+    /** Whether it is painted when seen from [eye]: an edge always, a curved face's stroke where it outlines the face. */
+    fun shownFrom(eye: Vec3): Boolean = turning?.let { (a, b) -> ((a dot (eye - from)) > 0.0) != ((b dot (eye - from)) > 0.0) } ?: true
+
+    /** The pieces either side of [at], [fraction] of the way along. */
+    fun splitAt(fraction: Double): Pair<Stroke, Stroke> {
+        val at = from + (to - from) * fraction
+        return Stroke(from, at, capsFrom, false, faces, turning) to Stroke(at, to, false, capsTo, faces, turning)
+    }
+}

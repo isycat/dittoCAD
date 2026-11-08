@@ -19,3 +19,23 @@ fun Session.toggleExclude(feature: FeatureId, body: BodyId) = update(feature) { 
     }
     current.copy(definition = extrude.copy(operation = operation))
 }
+
+/** Sets what one step of a drag on [feature]'s handle sets: one of its numbers, or the parameter that gives it. */
+fun Session.dragTo(feature: FeatureId, drag: Drag) = when (drag) {
+    is Drag.Number -> update(feature) { current ->
+        current.copy(definition = (current.definition as FeatureDefinition.Extrude).withSize(drag.field, drag.expression))
+    }
+    is Drag.Parameter -> setParameter(drag.name, drag.expression)
+}
+
+fun Session.setParameter(name: String, expression: String) = change(document.withParameter(name, expression))
+
+/** Removes [feature] from the part; its bodies go with it, and the selection lets go of what is gone. */
+fun Session.delete(feature: FeatureId) = change(document.copy(features = document.features.filterNot { it.id == feature }))
+
+/** Adds a feature named after [base], numbered past those already named so, to the element being edited, and selects it. */
+fun Session.add(base: String, definition: FeatureDefinition) {
+    val (next, id) = document.adding(freeName(base, document.features.map { it.name }), definition, element = view.editing)
+    change(next)
+    view.select(Selection.Feature(id))
+}

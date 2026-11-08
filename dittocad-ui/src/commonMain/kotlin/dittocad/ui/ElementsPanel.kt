@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -90,6 +91,7 @@ private fun joins(feature: Feature): Boolean = (feature.definition as? FeatureDe
 /** What a feature does, in a word. */
 fun kindOf(feature: Feature): String = when (val definition = feature.definition) {
     is FeatureDefinition.Code -> "code"
+    is FeatureDefinition.Sketch -> "sketch"
     is FeatureDefinition.Extrude -> when (definition.operation) {
         ExtrudeOperation.NewBody -> "extrude"
         is ExtrudeOperation.Cut -> "cut"
@@ -109,7 +111,7 @@ private fun adds(feature: Feature): Boolean = (feature.definition as? FeatureDef
 @Composable
 fun ElementsContent(session: Session) {
     val folded = remember { mutableStateMapOf<ElementId, Boolean>() }
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 6.dp)) {
+    HintedColumn(MaterialTheme.colorScheme.surfaceContainer, Modifier.padding(horizontal = 6.dp)) {
         val scope = session.view.editing
         val empty = session.document.elements.none { it.parent == scope } && session.document.features.none { it.element == scope }
         if (empty) Caption("Nothing yet: add a body from the palette", Modifier.padding(8.dp))
@@ -126,8 +128,10 @@ private fun ScopeRows(session: Session, scope: ElementId?, depth: Int, folded: M
         if (open) ScopeRows(session, element.id, depth + 1, folded)
     }
     val own = document.features.filter { it.element == scope }
+    // Sketches first: they are solved before any feature applies, and the features after them sweep them.
+    val sketches = own.filter { it.definition is FeatureDefinition.Sketch }
     val applied = session.evaluation.order.mapNotNull { id -> own.firstOrNull { it.id == id } }
-    (applied + own.filterNot { it in applied }).forEach { VolumeRow(session, it, depth) }
+    (sketches + applied + own.filterNot { it in applied || it in sketches }).forEach { VolumeRow(session, it, depth) }
 }
 
 @Composable
@@ -159,12 +163,14 @@ private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
     }
     val made = session.scene.bodies.map { BodyId(it.id) }.filter { it.creator == feature.id }.toSet()
     val hidden = made.isNotEmpty() && made.all { it in session.view.hidden }
-    TreeRow(session, Selection.Feature(feature.id), VOLUME_ROW) {
+    val sketch = feature.definition is FeatureDefinition.Sketch
+    TreeRow(session, Selection.Feature(feature.id), VOLUME_ROW, opens = if (sketch) ({ session.openSketch(feature.id) }) else null) {
         Spacer(Modifier.width(INDENT * depth + FOLD_SPACE))
         val failed = outcome is FeatureOutcome.Failed
         val adds = adds(feature)
         val icon = when {
             failed -> Icons.Outlined.ErrorOutline
+            sketch -> Icons.Outlined.Draw
             feature.definition is FeatureDefinition.Code -> Icons.Outlined.Code
             adds -> Icons.Outlined.AddCircleOutline
             else -> Icons.Outlined.RemoveCircleOutline
@@ -172,6 +178,7 @@ private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
         val tint = when {
             failed -> MaterialTheme.colorScheme.error
             why != null -> MaterialTheme.colorScheme.outline
+            sketch -> MaterialTheme.colorScheme.primary
             adds -> Included
             else -> MaterialTheme.colorScheme.error
         }

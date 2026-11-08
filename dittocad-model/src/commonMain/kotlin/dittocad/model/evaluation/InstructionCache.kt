@@ -1,0 +1,121 @@
+package dittocad.model.evaluation
+
+import dittocad.code.Axis
+import dittocad.code.Evaluated
+import dittocad.code.Expression
+import dittocad.code.Plane
+import dittocad.code.Profile
+import dittocad.code.Solid
+import dittocad.code.evaluate
+import dittocad.code.parts
+import dittocad.code.readNames
+import dittocad.code.toMaths
+import dittocad.code.units.Dimension
+import dittocad.code.units.Quantity
+import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.diagnostics.Failure
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.transformed
+import kotlin.math.abs
+import dittocad.kernel.construct.Profile as KernelProfile
+
+/** One instruction in one scope, with the values of the names it reads: everything that decides its solid. */
+private data class InstructionKey(val scope: String, val solid: Solid, val values: Map<String, Quantity?>)
+
+/** Why an instruction made no solid: a value it could not evaluate, or the kernel's failure. */
+internal class InstructionFailure(val reason: String, val failure: Failure? = null) : RuntimeException(reason)
+
+/**
+ * Builds instructions into the kernel's bodies, caching every instruction's solid by the instruction and the values of
+ * the names it reads, so an edit rebuilds only the instructions it changes and those made from them. Holds what the
+ * last two evaluations used, so undoing an edit is free and a long session stays bounded.
+ */
+internal class InstructionCache(private val tolerance: Tolerance) {
+    private val built = HashMap<InstructionKey, Body>()
+    private var usedThisRun = HashSet<InstructionKey>()
+    private var usedLastRun = emptySet<InstructionKey>()
+
+    /** Instructions built rather than taken from the cache, over this cache's lifetime. */
+    var builds = 0
+        private set
+
+    /** The solid [solid] makes, its faces named under [scope], reading names from [values]. */
+    fun build(scope: String, solid: Solid, values: (String) -> Quantity?): Body {
+        val key = InstructionKey(scope, solid, solid.readNames().associateWith(values))
+        usedThisRun += key
+        return built[key] ?: make(scope, solid, values).also {
+            builds++
+            built[key] = it
+        }
+    }
+
+    /** Ends an evaluation: keeps what this one and the one before used, and drops the rest. */
+    fun endRun() {
+        built.keys.retainAll(usedThisRun + usedLastRun)
+        usedLastRun = usedThisRun
+        usedThisRun = HashSet()
+    }
+
+    private fun make(scope: String, solid: Solid, values: (String) -> Quantity?): Body {
+        fun part(of: Solid) = build(scope, of, values)
+        fun length(expression: Expression, what: String) = measure(expression, Dimension.LENGTH, what, values)
+        return when (solid) {
+            is Solid.Extrusion -> extrusion(scope, solid, ::length)
+            is Solid.Moved -> part(solid.solid).transformed(
+                Transform.translation(Vec3(length(solid.offset.x, "x"), length(solid.offset.y, "y"), length(solid.offset.z, "z"))),
+            )
+            is Solid.Rotated -> part(solid.solid).transformed(
+                Transform.rotation(axisOf(solid.axis), measure(solid.angle, Dimension.ANGLE, "angle", values)),
+            )
+            is Solid.Union -> solid.parts.map(::part).reduce { a, b -> kernel("union", Booleans.union(a, b, tolerance)) }
+            is Solid.Subtraction -> solid.parts.map(::part).reduce { a, b -> kernel("subtract", Booleans.subtract(a, b, tolerance)) }
+            is Solid.Intersection -> solid.parts.map(::part).reduce { a, b -> kernel("intersect", Booleans.intersect(a, b, tolerance)) }
+        }
+    }
+
+    private fun extrusion(scope: String, solid: Solid.Extrusion, length: (Expression, String) -> Double): Body {
+        val profile = when (val shape = solid.profile) {
+            is Profile.Rectangle -> KernelProfile.rectangle(length(shape.width, "width"), length(shape.height, "height"))
+            is Profile.Circle -> KernelProfile.circle(length(shape.radius, "radius"))
+        }
+        val origin = Vec3(length(solid.origin.x, "x"), length(solid.origin.y, "y"), length(solid.origin.z, "z"))
+        val distance = length(solid.distance, "distance")
+        val frame = when (solid.plane) {
+            Plane.XY -> Frame(origin, Vec3.X, Vec3.Y)
+            Plane.XZ -> Frame(origin, Vec3.X, Vec3.Z)
+            Plane.YZ -> Frame(origin, Vec3.Y, Vec3.Z)
+        }
+        // A negative distance sweeps the profile, where it is drawn, the other way along the normal.
+        val start = if (distance >= 0.0) frame else frame.copy(origin = frame.origin + frame.z * distance)
+        return kernel(null, Solids.extrude(profile, start, abs(distance), scope + solid.name, tolerance))
+    }
+
+    private fun kernel(operation: String?, outcome: Outcome<Body>): Body = when (outcome) {
+        is Outcome.Done -> outcome.value
+        is Outcome.Failed -> throw InstructionFailure(
+            listOfNotNull(operation?.let { "$it failed" }, outcome.failure.message).joinToString(": "),
+            outcome.failure,
+        )
+    }
+
+    private companion object {
+        fun axisOf(axis: Axis) = when (axis) {
+            Axis.X -> Vec3.X
+            Axis.Y -> Vec3.Y
+            Axis.Z -> Vec3.Z
+        }
+
+        fun measure(expression: Expression, dimension: Dimension, what: String, values: (String) -> Quantity?): Double =
+            when (val evaluated = expression.evaluate(values)) {
+                is Evaluated.Failed -> throw InstructionFailure("$what '${expression.toMaths()}': ${evaluated.reason}")
+                is Evaluated.Value -> evaluated.quantity.takeIf { it.dimension == dimension }?.value
+                    ?: throw InstructionFailure("$what '${expression.toMaths()}' is ${evaluated.quantity.dimension}, not $dimension")
+            }
+    }
+}

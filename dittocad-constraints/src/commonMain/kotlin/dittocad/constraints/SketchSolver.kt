@@ -1,0 +1,297 @@
+package dittocad.constraints
+
+import dittocad.kernel.math.Vec2
+import kotlin.math.abs
+
+/**
+ * A relation among a sketch's points and radii, each given by its index in the [SketchSystem]. A line is the two
+ * points it runs between; a circle or an arc is its centre point and its radius.
+ */
+sealed interface SketchRelation {
+    data class Coincident(val a: Int, val b: Int) : SketchRelation
+
+    data class Horizontal(val a: Int, val b: Int) : SketchRelation
+
+    data class Vertical(val a: Int, val b: Int) : SketchRelation
+
+    /** The line from [a] to [b] runs the way the line from [c] to [d] does, or against it. */
+    data class Parallel(val a: Int, val b: Int, val c: Int, val d: Int) : SketchRelation
+
+    data class Perpendicular(val a: Int, val b: Int, val c: Int, val d: Int) : SketchRelation
+
+    data class EqualLength(val a: Int, val b: Int, val c: Int, val d: Int) : SketchRelation
+
+    data class Distance(val a: Int, val b: Int, val distance: Double) : SketchRelation
+
+    /** [b] lies [distance] to the right of [a]: left when it is negative. */
+    data class HorizontalDistance(val a: Int, val b: Int, val distance: Double) : SketchRelation
+
+    /** [b] lies [distance] above [a]: below when it is negative. */
+    data class VerticalDistance(val a: Int, val b: Int, val distance: Double) : SketchRelation
+
+    data class Radius(val radius: Int, val value: Double) : SketchRelation
+
+    data class EqualRadius(val a: Int, val b: Int) : SketchRelation
+
+    data class OnLine(val point: Int, val a: Int, val b: Int) : SketchRelation
+
+    data class OnCircle(val point: Int, val centre: Int, val radius: Int) : SketchRelation
+
+    /** The line through [a] and [b] touches the circle around [centre], which lies to its left when [left], else to its right. */
+    data class Tangent(val a: Int, val b: Int, val centre: Int, val radius: Int, val left: Boolean) : SketchRelation
+
+    data class Pinned(val point: Int, val at: Vec2) : SketchRelation
+}
+
+/** A sketch to solve: its points where they are now, its radii, the points that stay where they are, and the relations. */
+class SketchSystem(val points: List<Vec2>, val radii: List<Double>, val fixed: Set<Int>, val relations: List<SketchRelation>)
+
+/** What solving a sketch found: where every point and radius ended up, and how the relations hold there. */
+sealed interface SketchSolution {
+    val points: List<Vec2>
+    val radii: List<Double>
+
+    /**
+     * Every relation holds. [freedom] counts the ways the sketch can still move; [freePoints] and [freeRadii] are those
+     * that can; [redundant] lists, by index, relations the others already imply: they hold, so they are no conflict.
+     */
+    data class Solved(
+        override val points: List<Vec2>,
+        override val radii: List<Double>,
+        val freedom: Int,
+        val freePoints: Set<Int>,
+        val freeRadii: Set<Int>,
+        val redundant: List<Int>,
+    ) : SketchSolution
+
+    /** No sketch satisfies the relations; [conflicting] is a smallest set of them, by index, that cannot hold together. */
+    data class Conflict(
+        override val points: List<Vec2>,
+        override val radii: List<Double>,
+        val conflicting: List<Int>,
+        val residual: Double,
+    ) : SketchSolution
+}
+
+/**
+ * Solves sketches by Levenberg–Marquardt from where their points are, so the solution found is the one nearest what was
+ * drawn. Each relation gives its equations' derivatives exactly; the rank of their Jacobian at the solution gives the
+ * remaining freedom, what can still move, and which relations are redundant.
+ */
+class SketchSolver(private val tolerance: Double = 1e-9) {
+    fun solve(system: SketchSystem): SketchSolution {
+        val unknowns = Unknowns(system)
+        val relaxed = relax(system, unknowns, system.relations.indices.toList())
+        val (points, radii) = unknowns.split(relaxed.values)
+        if (relaxed.residual > tolerance) {
+            return SketchSolution.Conflict(points, radii, conflictingSet(system, unknowns), relaxed.residual)
+        }
+        return analyse(system, unknowns, relaxed.values)
+    }
+
+    private class Relaxed(val values: DoubleArray, val residual: Double)
+
+    private data class Iterate(val values: DoubleArray, val residuals: DoubleArray, val damping: Double)
+
+    /** [system] relaxed until the relations [active] hold, or until steps no longer bring them closer. */
+    private fun relax(system: SketchSystem, unknowns: Unknowns, active: List<Int>): Relaxed {
+        fun next(at: Iterate): Iterate? {
+            if (norm(at.residuals) <= tolerance) return null
+            val step = dampedStep(jacobian(system, unknowns, at.values, active), at.residuals, at.damping)
+            if (norm(step) < STEP_FLOOR) return null
+            val trial = unknowns.moved(at.values, step)
+            val residuals = residuals(system, trial, active)
+            return if (norm(residuals) < norm(at.residuals)) {
+                Iterate(trial, residuals, maxOf(at.damping / DAMPING_DOWN, MIN_DAMPING))
+            } else {
+                at.copy(damping = at.damping * DAMPING_UP)
+            }
+        }
+        val start = unknowns.start()
+        val last = generateSequence(
+            Iterate(start, residuals(system, start, active), INITIAL_DAMPING),
+            ::next,
+        ).take(MAX_ITERATIONS + 1).last()
+        return Relaxed(last.values, norm(last.residuals))
+    }
+
+    private fun residuals(system: SketchSystem, values: DoubleArray, active: List<Int>): DoubleArray =
+        active.flatMap { termsOf(system.relations[it], Coordinates(system, values)) }.map { it.value }.toDoubleArray()
+
+    private fun jacobian(system: SketchSystem, unknowns: Unknowns, values: DoubleArray, active: List<Int>): Matrix {
+        val terms = active.flatMap { termsOf(system.relations[it], Coordinates(system, values)) }
+        val matrix = Matrix(terms.size, unknowns.count)
+        terms.forEachIndexed { row, term ->
+            term.partials.forEach { (coordinate, derivative) ->
+                unknowns.column(coordinate)?.let {
+                    matrix[row, it] =
+                        matrix[row, it] + derivative
+                }
+            }
+        }
+        return matrix
+    }
+
+    private fun analyse(system: SketchSystem, unknowns: Unknowns, values: DoubleArray): SketchSolution.Solved {
+        val all = system.relations.indices.toList()
+        val jacobian = jacobian(system, unknowns, values, all)
+        val independent = independentRows(jacobian).toSet()
+        val firstRows = system.relations.runningFold(0) { row, relation -> row + termsOf(relation, Coordinates(system, values)).size }
+        val redundant = all.filter { index -> (firstRows[index] until firstRows[index + 1]).none { it in independent } }
+        val moving = nullSpace(jacobian).flatMap { direction -> direction.indices.filter { abs(direction[it]) > FREE } }.toSet()
+        val (points, radii) = unknowns.split(values)
+        return SketchSolution.Solved(
+            points,
+            radii,
+            freedom = jacobian.columns - independent.size,
+            freePoints = moving.mapNotNull { unknowns.pointOf(it) }.toSet(),
+            freeRadii = moving.mapNotNull { unknowns.radiusOf(it) }.toSet(),
+            redundant = redundant,
+        )
+    }
+
+    /** A smallest set of relations that cannot all hold: each is dropped in turn and kept only if dropping it resolves the conflict. */
+    private fun conflictingSet(system: SketchSystem, unknowns: Unknowns): List<Int> =
+        system.relations.indices.fold(system.relations.indices.toList()) { kept, index ->
+            val without = kept - index
+            if (relax(system, unknowns, without).residual > tolerance) without else kept
+        }
+
+    private companion object {
+        const val MAX_ITERATIONS = 200
+        const val INITIAL_DAMPING = 1e-3
+        const val MIN_DAMPING = 1e-12
+        const val DAMPING_DOWN = 3.0
+        const val DAMPING_UP = 4.0
+        const val STEP_FLOOR = 1e-15
+
+        // How far a direction the relations allow must move a coordinate for it to count as free.
+        const val FREE = 1e-6
+    }
+}
+
+/**
+ * The sketch's coordinates, each point's x and y and then each radius, and which of them are unknowns: all but the
+ * coordinates of the points that stay where they are.
+ */
+private class Unknowns(private val system: SketchSystem) {
+    private val coordinates = 2 * system.points.size + system.radii.size
+    private val free = (0 until coordinates).filterNot { it < 2 * system.points.size && it / 2 in system.fixed }
+    private val columns = free.withIndex().associate { (column, coordinate) -> coordinate to column }
+
+    val count: Int get() = free.size
+
+    fun column(coordinate: Int): Int? = columns[coordinate]
+
+    fun pointOf(column: Int): Int? = free[column].takeIf { it < 2 * system.points.size }?.let { it / 2 }
+
+    fun radiusOf(column: Int): Int? = free[column].takeIf { it >= 2 * system.points.size }?.let { it - 2 * system.points.size }
+
+    /** Every coordinate as the sketch gives it. */
+    fun start(): DoubleArray = DoubleArray(coordinates) { coordinate ->
+        when {
+            coordinate < 2 * system.points.size -> system.points[coordinate / 2].let { if (coordinate % 2 == 0) it.x else it.y }
+            else -> system.radii[coordinate - 2 * system.points.size]
+        }
+    }
+
+    fun moved(values: DoubleArray, step: DoubleArray): DoubleArray =
+        values.copyOf().also { moved -> free.forEachIndexed { column, coordinate -> moved[coordinate] += step[column] } }
+
+    fun split(values: DoubleArray): Pair<List<Vec2>, List<Double>> =
+        system.points.indices.map { Vec2(values[2 * it], values[2 * it + 1]) } to
+            system.radii.indices.map { values[2 * system.points.size + it] }
+}
+
+/** The coordinates of a sketch being solved, read by point and radius, and the terms the relations are built of. */
+private class Coordinates(private val system: SketchSystem, private val values: DoubleArray) {
+    fun point(index: Int) = Vec2(values[2 * index], values[2 * index + 1])
+
+    fun x(point: Int) = 2 * point
+
+    fun y(point: Int) = 2 * point + 1
+
+    fun r(radius: Int) = 2 * system.points.size + radius
+
+    /** Coordinate [a] less coordinate [b] less [offset]. */
+    fun difference(a: Int, b: Int, offset: Double = 0.0) = Term(values[a] - values[b] - offset, listOf(a to 1.0, b to -1.0))
+
+    fun radius(index: Int) = Term(values[r(index)], listOf(r(index) to 1.0))
+
+    /** The distance from point [a] to point [b]. */
+    fun span(a: Int, b: Int): Term {
+        val along = point(b) - point(a)
+        val direction = along.length.let { if (it == 0.0) Vec2(0.0, 0.0) else along * (1 / it) }
+        return Term(along.length, at(b, direction) + at(a, direction * -1.0))
+    }
+
+    /** A derivative by a direction at [point], as partials by its coordinates. */
+    fun at(point: Int, vector: Vec2) = listOf(x(point) to vector.x, y(point) to vector.y)
+}
+
+/** One equation of a relation: its value, zero where it holds, and its derivative by each coordinate it reads. */
+private class Term(val value: Double, val partials: List<Pair<Int, Double>>) {
+    operator fun minus(other: Term) = Term(
+        value - other.value,
+        partials + other.partials.map { (coordinate, derivative) -> coordinate to -derivative },
+    )
+
+    operator fun minus(constant: Double) = Term(value - constant, partials)
+
+    operator fun times(scale: Double) = Term(value * scale, partials.map { (coordinate, derivative) -> coordinate to derivative * scale })
+}
+
+private fun termsOf(relation: SketchRelation, c: Coordinates): List<Term> = when (relation) {
+    is SketchRelation.Coincident -> listOf(c.difference(c.x(relation.a), c.x(relation.b)), c.difference(c.y(relation.a), c.y(relation.b)))
+    is SketchRelation.Horizontal -> listOf(c.difference(c.y(relation.a), c.y(relation.b)))
+    is SketchRelation.Vertical -> listOf(c.difference(c.x(relation.a), c.x(relation.b)))
+    is SketchRelation.Distance -> listOf(c.span(relation.a, relation.b) - relation.distance)
+    is SketchRelation.HorizontalDistance -> listOf(c.difference(c.x(relation.b), c.x(relation.a), relation.distance))
+    is SketchRelation.VerticalDistance -> listOf(c.difference(c.y(relation.b), c.y(relation.a), relation.distance))
+    is SketchRelation.Radius -> listOf(c.radius(relation.radius) - relation.value)
+    is SketchRelation.EqualRadius -> listOf(c.difference(c.r(relation.a), c.r(relation.b)))
+    is SketchRelation.EqualLength -> listOf(c.span(relation.a, relation.b) - c.span(relation.c, relation.d))
+    is SketchRelation.Parallel -> listOf(angleTerm(relation.a to relation.b, relation.c to relation.d, c, parallel = true))
+    is SketchRelation.Perpendicular -> listOf(angleTerm(relation.a to relation.b, relation.c to relation.d, c, parallel = false))
+    is SketchRelation.OnLine -> listOf(sideTerm(relation.point, relation.a, relation.b, c))
+    is SketchRelation.OnCircle -> listOf(c.span(relation.centre, relation.point) - c.radius(relation.radius))
+    is SketchRelation.Tangent ->
+        listOf(sideTerm(relation.centre, relation.a, relation.b, c) - c.radius(relation.radius) * (if (relation.left) 1.0 else -1.0))
+    is SketchRelation.Pinned -> {
+        val point = c.point(relation.point)
+        listOf(
+            Term(point.x - relation.at.x, listOf(c.x(relation.point) to 1.0)),
+            Term(point.y - relation.at.y, listOf(c.y(relation.point) to 1.0)),
+        )
+    }
+}
+
+/**
+ * The sine of the angle between two lines for parallel, its cosine for perpendicular: zero where they hold, at any
+ * length, so long lines weigh no more than short ones.
+ */
+private fun angleTerm(first: Pair<Int, Int>, second: Pair<Int, Int>, c: Coordinates, parallel: Boolean): Term {
+    val v = c.point(first.second) - c.point(first.first)
+    val w = c.point(second.second) - c.point(second.first)
+    val lengths = v.length * w.length
+    if (lengths == 0.0) return Term(0.0, emptyList())
+    val value = (if (parallel) v cross w else v dot w) / lengths
+    // The derivatives of the cross or dot product by each line's direction, before dividing by the lengths.
+    val byV = if (parallel) Vec2(w.y, -w.x) else w
+    val byW = if (parallel) Vec2(-v.y, v.x) else v
+    val dv = byV * (1 / lengths) - v * (value / (v dot v))
+    val dw = byW * (1 / lengths) - w * (value / (w dot w))
+    return Term(value, c.at(first.second, dv) + c.at(first.first, dv * -1.0) + c.at(second.second, dw) + c.at(second.first, dw * -1.0))
+}
+
+/** How far [point] lies to the left of the line from [a] to [b]: zero on it. */
+private fun sideTerm(point: Int, a: Int, b: Int, c: Coordinates): Term {
+    val v = c.point(b) - c.point(a)
+    val q = c.point(point) - c.point(a)
+    val length = v.length
+    if (length == 0.0) return Term(0.0, emptyList())
+    val value = (v cross q) / length
+    val dq = Vec2(-v.y, v.x) * (1 / length)
+    val dv = Vec2(q.y, -q.x) * (1 / length) - v * (value / (v dot v))
+    return Term(value, c.at(point, dq) + c.at(b, dv) + c.at(a, (dv + dq) * -1.0))
+}

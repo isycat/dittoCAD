@@ -14,6 +14,9 @@ kotlin {
     }
 
     sourceSets {
+        commonMain.dependencies {
+            api(project(":dittocad-numbers"))
+        }
         commonTest.dependencies {
             implementation(kotlin("test"))
         }

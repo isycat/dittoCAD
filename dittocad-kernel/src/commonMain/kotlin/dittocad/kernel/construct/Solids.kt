@@ -20,6 +20,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.numbers.Notation
 import kotlin.math.atan2
 
 /** The roles of the faces an extrusion makes; a face is named `<prefix>.<role>`. */
@@ -52,8 +53,8 @@ object Solids {
             if (distance <= tolerance.linear) {
                 fail(
                     FailureKind.INVALID_INPUT,
-                    "an extrusion of $distance mm has no thickness",
-                    remedy = "use a distance larger than ${tolerance.linear} mm",
+                    "an extrusion of ${Notation.DEFAULT.length(distance)} has no thickness",
+                    remedy = "use a distance larger than ${Notation.DEFAULT.length(tolerance.linear)}",
                 )
             }
             Extrusion(frame, distance, name, tolerance).build(profile)
@@ -87,7 +88,9 @@ private class Extrusion(val frame: Frame, val distance: Double, val prefix: Stri
     }
 
     private fun sweepRound(loop: ProfileLoop.Round, index: Int): Swept {
-        if (loop.radius <= tolerance.linear) fail(FailureKind.INVALID_INPUT, "a circle of radius ${loop.radius} mm is a point")
+        if (loop.radius <= tolerance.linear) {
+            fail(FailureKind.INVALID_INPUT, "a circle of radius ${Notation.DEFAULT.length(loop.radius)} is a point")
+        }
         val centre = point(loop.centre)
         val (bottomEdge, topEdge) = listOf(centre, centre + up).map { at ->
             val circle = Circle(Frame(at, frame.x, frame.y), loop.radius)

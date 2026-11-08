@@ -156,6 +156,7 @@ class AssemblySolverTest {
             base,
             Solids.box(Vec3(10.0, 10.0, 10.0), "block").orThrow().faceNamed(FaceName("block.top"))!!,
         )
+        assertIs<Reference.PlaneFace>(top)
         assertIs<Relation.Mate>(solver.suggest(top, lidBottom, hinged().placements).single())
     }
 }

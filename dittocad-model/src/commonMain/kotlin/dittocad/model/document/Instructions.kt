@@ -1,0 +1,51 @@
+package dittocad.model.document
+
+import dittocad.code.Checked
+import dittocad.code.Expression
+import dittocad.code.Plane
+import dittocad.code.Point
+import dittocad.code.Profile
+import dittocad.code.Solid
+import dittocad.code.checked
+import dittocad.code.parseMaths
+import dittocad.code.sourceError
+
+/** The plane of the boundary's instructions an extrusion is drawn on. */
+val SketchPlane.plane: Plane
+    get() = when (this) {
+        SketchPlane.XY -> Plane.XY
+        SketchPlane.XZ -> Plane.XZ
+        SketchPlane.YZ -> Plane.YZ
+    }
+
+/**
+ * The instruction this extrusion stands for, its faces named after [name]: the same instruction a script declares for
+ * the same solid. Rejected, naming the field, when one of its sizes is not maths; null for the regions of a sketch,
+ * which no instruction describes yet.
+ */
+fun FeatureDefinition.Extrude.instruction(name: String): Checked<Solid.Extrusion>? {
+    val shape = profile.takeUnless { it is ProfileDefinition.Sketched } ?: return null
+    return checked {
+        fun maths(text: String, what: String): Expression = when (val parsed = parseMaths(text)) {
+            is Checked.Accepted -> parsed.value
+            is Checked.Rejected -> parsed.diagnostics.first().let { sourceError("$what '$text': ${it.message}", it.span) }
+        }
+        val drawn = when (shape) {
+            is ProfileDefinition.Rectangle -> Profile.Rectangle(maths(shape.width, "width"), maths(shape.height, "height"))
+            is ProfileDefinition.Circle -> Profile.Circle(maths(shape.radius, "radius"))
+            is ProfileDefinition.Sketched -> error("a sketch's regions have no instruction")
+        }
+        val (x, y, z) = origin.zip(AXIS_NAMES, ::maths)
+        Solid.Extrusion(name, drawn, maths(distance, "distance"), plane.plane, Point(x, y, z))
+    }
+}
+
+/** The maths texts an extrusion is written with: its distance, and its origin and profile's sizes unless it sweeps a sketch. */
+val FeatureDefinition.Extrude.expressions: List<String>
+    get() = listOf(distance) + when (val shape = profile) {
+        is ProfileDefinition.Rectangle -> origin + listOf(shape.width, shape.height)
+        is ProfileDefinition.Circle -> origin + listOf(shape.radius)
+        is ProfileDefinition.Sketched -> emptyList()
+    }
+
+private val AXIS_NAMES = listOf("x", "y", "z")

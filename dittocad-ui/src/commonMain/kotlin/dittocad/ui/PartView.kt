@@ -43,6 +43,9 @@ class PartView(private val session: Session) {
     /** A view to turn to, which the viewport eases towards and then lets go of. */
     var turning: Vec3? by mutableStateOf(null)
 
+    /** The sketch being edited in place, and what is happening in it. */
+    val sketch = SketchMode()
+
     /** Picks [key], or with [adding] adds it to the picked faces or takes it out; null picks nothing. */
     fun select(key: FaceKey?, adding: Boolean = false) {
         val faces = (selection as? Selection.Faces)?.faces.orEmpty()
@@ -98,6 +101,7 @@ class PartView(private val session: Session) {
     /** Lets go of what an edit took away: hidden bodies and picked faces, bodies and features that are gone. */
     internal fun follow() {
         if (editing?.let { open -> session.document.elements.none { it.id == open } } == true) editing = null
+        if (sketch.feature?.let { open -> session.document.features.none { it.id == open } } == true) sketch.open(null)
         val scene = shown
         val bodies = session.scene.bodies.map { BodyId(it.id) }.toSet()
         hidden = hidden.filter { it in bodies }.toSet()

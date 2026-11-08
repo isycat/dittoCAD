@@ -4,6 +4,7 @@ import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
@@ -15,6 +16,7 @@ import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -80,7 +82,13 @@ class SurfacesTest {
             }
         }
         val skew = Cylinder(Frame.fromZ(Vec3(0.0, 3.0, 1.0), Vec3.X), 2.0)
-        assertIs<SurfaceIntersection.Unsupported>(intersect(a, skew, tolerance))
+        val loop = assertIs<IntersectionCurve>(assertIs<SurfaceIntersection.Curves>(intersect(a, skew, tolerance)).curves.single())
+        assertTrue(
+            (0 until 24).all {
+                abs(skew.signedDistance(loop.point(loop.period!! * it / 24))) < 1e-12
+            },
+            "one loop, where sin θ ≥ 1/2",
+        )
     }
 
     /** The Steinmetz bicylinder: two cylinders of radius r whose axes cross at right angles share 16 r³ / 3. */

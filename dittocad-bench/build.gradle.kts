@@ -8,7 +8,9 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":dittocad-numbers"))
     implementation(project(":dittocad-model"))
+    implementation(project(":dittocad-code-kotlin"))
     implementation(project(":dittocad-viewport"))
     implementation(project(":dittocad-constraints"))
 }

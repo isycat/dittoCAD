@@ -41,6 +41,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.SearchField
+import com.isycat.compose.components.bringIntoViewClearOfHints
 
 /** Marks each command's row in the keys settings, and the place keys are pressed to bind them. */
 const val KEY_ROW = "key-row"
@@ -65,12 +66,8 @@ fun SettingsPage(workspace: Workspace, modifier: Modifier = Modifier) {
         val holder = keymap.commandFor(keys)
         if (holder == null || holder == command) keymap.bind(command, keys) else conflict = Conflict(command, keys, holder)
     }
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Column(
-            Modifier.widthIn(
-                max = PAGE_WIDTH,
-            ).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 40.dp),
-        ) {
+    HintedColumn(MaterialTheme.colorScheme.background, modifier.fillMaxSize(), Alignment.CenterHorizontally) {
+        Column(Modifier.widthIn(max = PAGE_WIDTH).fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp)) {
             Text(SETTINGS_TITLE, style = MaterialTheme.typography.headlineSmall)
             Heading("Keys", Modifier.padding(top = 20.dp))
             Caption("Every command and the keys that run it, kept for you. Click a command's keys, then press the new ones.")
@@ -210,7 +207,10 @@ private fun Recorder(onPressed: (String) -> Unit, onCancel: () -> Unit) {
 private fun ConflictRow(workspace: Workspace, conflict: Conflict, onUse: () -> Unit, onCancel: () -> Unit) {
     val holder = workspace.commands.firstOrNull { it.id == conflict.holder }?.title ?: conflict.holder
     val command = workspace.commands.firstOrNull { it.id == conflict.command }?.title ?: conflict.command
-    Row(Modifier.fillMaxWidth().padding(start = ICON_COLUMN), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = ICON_COLUMN).bringIntoViewClearOfHints(conflict),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(
             "${conflict.keys} runs $holder.",
             style = MaterialTheme.typography.bodySmall,

@@ -1,20 +1,24 @@
 package dittocad.ui
 
+import dittocad.code.units.Dimension
+import dittocad.code.units.Quantity
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.frameOn
-import dittocad.model.units.Dimension
-import dittocad.model.units.Quantity
+import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 
 /** The numbers of an extrusion's definition that are sizes on the model. */
 enum class SizeField(val label: String) { WIDTH("Width"), HEIGHT("Height"), RADIUS("Radius"), DISTANCE("Distance") }
 
-/** A size a feature's definition drives: which number it is, its expression as written, and where it is drawn. */
-class DrivenSize(val field: SizeField, val expression: String, val annotation: Annotation)
+/**
+ * A size a definition drives: which number it is, by its [label], its expression as written, and where it is drawn.
+ * A [measured] one is what the geometry measures where nothing drives it yet; set, it becomes a dimension.
+ */
+class DrivenSize(val label: String, val expression: String, val annotation: Annotation, val measured: Boolean = false)
 
 /**
  * The sizes [feature]'s definition drives, at the geometry they size, with [parameters]' values: an extrusion's
@@ -27,6 +31,8 @@ fun drivenSizes(feature: Feature, parameters: Map<String, Quantity>, facing: Vec
     val profile = when (val shape = extrude.profile) {
         is ProfileDefinition.Rectangle -> listOf(shape.width, shape.height)
         is ProfileDefinition.Circle -> listOf(shape.radius)
+        // A sketch's sizes are its own, edited in the sketch.
+        is ProfileDefinition.Sketched -> return emptyList()
     }
     val lengths = (extrude.origin + extrude.distance + profile).associateWith { expression ->
         evaluateExpression(expression, parameters).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH }?.value
@@ -48,7 +54,7 @@ private fun placed(
     // The end of the sweep whose face looks towards the viewer: the far end faces along the sweep.
     val origin = if ((sweep dot facing) > 0) start + sweep else start
     fun size(field: SizeField, expression: String, annotation: (String) -> Annotation) =
-        DrivenSize(field, expression, annotation(label(expression)))
+        DrivenSize(field.label, expression, annotation(label(expression)))
     val (profile, edge) = when (val shape = extrude.profile) {
         is ProfileDefinition.Rectangle -> {
             val corner = origin + frame.x * length(shape.width)
@@ -61,6 +67,7 @@ private fun placed(
             val rim = origin + frame.x * length(shape.radius)
             listOf(size(SizeField.RADIUS, shape.radius) { Annotation.Radius(origin, rim, it) }) to rim
         }
+        is ProfileDefinition.Sketched -> error("a sketched profile's sizes are the sketch's")
     }
     val from = if (origin == start) edge else edge - sweep
     val distance = size(SizeField.DISTANCE, extrude.distance) { Annotation.Span(from, from + sweep, frame.x, it) }
@@ -69,7 +76,7 @@ private fun placed(
 
 /** How a driven size reads: its value, after the expression that gives it where that is more than the value. */
 private fun labelOf(expression: String, parameters: Map<String, Quantity>): String {
-    val value = evaluateExpression(expression, parameters).valueOrNull()?.toString() ?: expression
+    val value = evaluateExpression(expression, parameters).valueOrNull()?.written(Notation.DEFAULT) ?: expression
     return if (value == expression.trim()) value else "${expression.trim()} = $value"
 }
 

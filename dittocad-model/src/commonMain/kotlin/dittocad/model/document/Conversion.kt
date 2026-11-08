@@ -1,13 +1,19 @@
 package dittocad.model.document
 
-import dittocad.model.code.BodyDeclaration
-import dittocad.model.code.Call
-import dittocad.model.code.CodeException
-import dittocad.model.code.Expr
-import dittocad.model.code.ParamDeclaration
-import dittocad.model.code.Program
-import dittocad.model.code.Span
-import dittocad.model.code.parseProgram
+import dittocad.code.Checked
+import dittocad.code.Declarations
+import dittocad.code.DeclaredBody
+import dittocad.code.Evaluated
+import dittocad.code.Frontend
+import dittocad.code.Plane
+import dittocad.code.Point
+import dittocad.code.Profile
+import dittocad.code.Script
+import dittocad.code.Solid
+import dittocad.code.Span
+import dittocad.code.evaluate
+import dittocad.code.toMaths
+import dittocad.code.units.Quantity
 
 /** The result of converting a feature between its visual and its code form. */
 sealed interface Conversion {
@@ -18,86 +24,77 @@ sealed interface Conversion {
     data class NotConvertible(val reason: String, val source: Span? = null) : Conversion
 }
 
-/** Converts features between visual and code definitions where an exact equivalent exists. */
-object Conversions {
-    fun toCode(feature: Feature): Conversion {
+/**
+ * Converts features between visual and code definitions where an exact equivalent exists. Both forms stand for the same
+ * instructions: an extrusion is the instruction a script declares for the same solid, written out in [scripts]'s
+ * language, and a script converts back when what it declares is one extrusion.
+ */
+class Conversions(private val scripts: Frontend) {
+    /** [feature]'s code form; [parameters] are the document's values, which decide the extrusion's direction. */
+    fun toCode(feature: Feature, parameters: Map<String, Quantity>): Conversion {
         val definition = feature.definition as? FeatureDefinition.Extrude
-            ?: return Conversion.NotConvertible("the feature is already code")
-        if (definition.operation != ExtrudeOperation.NewBody) {
-            return Conversion.NotConvertible(
-                "a cut or join acts on bodies other features make; a program builds its own bodies",
+            ?: return Conversion.NotConvertible(
+                if (feature.definition is FeatureDefinition.Code) "the feature is already code" else "a sketch has no code form yet",
             )
+        val read = definition.instruction(feature.id.value)
+        val refusal = when {
+            read == null -> "an extrusion of a sketch has no code form yet"
+            definition.operation != ExtrudeOperation.NewBody ->
+                "a cut or join acts on bodies other features make; a script builds its own bodies"
+            definition.plane != SketchPlane.XY -> "only extrusions on the XY plane have a code form yet"
+            else -> null
         }
-        if (definition.plane != SketchPlane.XY) {
-            return Conversion.NotConvertible("only extrusions on the XY plane have a code form yet")
+        return refusal?.let { Conversion.NotConvertible(it) } ?: when (read) {
+            is Checked.Accepted -> codeOf(feature, read.value, parameters)
+            is Checked.Rejected -> Conversion.NotConvertible(read.diagnostics.first().message)
+            null -> Conversion.NotConvertible("an extrusion of a sketch has no code form yet")
         }
-        if (definition.distance.trimStart().startsWith("-")) {
-            return Conversion.NotConvertible("an extrusion towards -Z has no code form yet")
+    }
+
+    /** The visual form of a script that declares one extrusion, with the parameters it declares added to the document. */
+    fun toVisual(definition: FeatureDefinition.Code, parameters: Map<String, Quantity>): Conversion =
+        when (val run = scripts.run(definition.source, parameters)) {
+            is Checked.Rejected -> run.diagnostics.first().let { Conversion.NotConvertible(it.message, it.span) }
+            is Checked.Accepted -> visualOf(run.value)
         }
-        val solid = when (val profile = definition.profile) {
-            is ProfileDefinition.Rectangle -> "box(${profile.width}, ${profile.height}, ${definition.distance})"
-            is ProfileDefinition.Circle -> "cylinder(${profile.radius}, ${definition.distance})"
+
+    private fun codeOf(feature: Feature, extrusion: Solid.Extrusion, parameters: Map<String, Quantity>): Conversion =
+        when (val distance = extrusion.distance.evaluate(parameters::get)) {
+            is Evaluated.Failed -> Conversion.NotConvertible("distance '${extrusion.distance.toMaths()}': ${distance.reason}")
+            is Evaluated.Value -> if (distance.quantity.value < 0.0) {
+                Conversion.NotConvertible("an extrusion towards -Z has no code form yet")
+            } else {
+                val solid = Solid.Moved(extrusion.copy(origin = Point.ORIGIN), extrusion.origin)
+                val body = DeclaredBody(identifier(feature.name), solid, Span(0, 0))
+                Conversion.Converted(FeatureDefinition.Code(scripts.write(Declarations(bodies = listOf(body)))))
+            }
         }
-        val (x, y, z) = definition.origin
+
+    private fun visualOf(script: Script): Conversion {
+        val body = script.declarations.bodies.singleOrNull()
+            ?: return Conversion.NotConvertible("the script declares ${script.declarations.bodies.size} bodies; an extrusion makes one")
+        val (extrusion, origin) = when (val solid = body.solid) {
+            is Solid.Extrusion -> solid.takeIf { it.plane == Plane.XY }?.let { it to it.origin }
+            is Solid.Moved -> (solid.solid as? Solid.Extrusion)?.takeIf { it.plane == Plane.XY && it.origin == Point.ORIGIN }?.let {
+                it to
+                    solid.offset
+            }
+            else -> null
+        } ?: return Conversion.NotConvertible("only a box or a cylinder, moved or not, has an extrusion form", body.span)
+        val profile = when (val shape = extrusion.profile) {
+            is Profile.Rectangle -> ProfileDefinition.Rectangle(shape.width.toMaths(), shape.height.toMaths())
+            is Profile.Circle -> ProfileDefinition.Circle(shape.radius.toMaths())
+        }
         return Conversion.Converted(
-            FeatureDefinition.Code("body ${identifier(feature.name)} = move($solid, $x, $y, $z)\n"),
+            FeatureDefinition.Extrude(profile, extrusion.distance.toMaths(), origin = origin.coordinates.map { it.toMaths() }),
+            script.declarations.parameters.map { Parameter(it.name, it.value.toMaths()) },
         )
     }
 
-    fun toVisual(definition: FeatureDefinition.Code): Conversion {
-        val program = try {
-            parseProgram(definition.source)
-        } catch (failure: CodeException) {
-            return Conversion.NotConvertible(failure.diagnostic.message, failure.diagnostic.span)
+    private companion object {
+        fun identifier(name: String): String {
+            val cleaned = name.replace(Regex("[^A-Za-z0-9_]"), "_")
+            return if (cleaned.firstOrNull()?.isLetter() == true) cleaned else "body_$cleaned"
         }
-        val bodies = program.statements.filterIsInstance<BodyDeclaration>()
-        val other = program.statements.firstOrNull { it !is BodyDeclaration && it !is ParamDeclaration }
-        return when {
-            bodies.size != 1 -> Conversion.NotConvertible(
-                "the program declares ${bodies.size} bodies; an extrusion makes one",
-            )
-            other != null -> Conversion.NotConvertible("'${other.name}' has no visual equivalent", other.span)
-            else -> extrusionOf(program, bodies.single())
-        }
-    }
-
-    private fun extrusionOf(program: Program, body: BodyDeclaration): Conversion {
-        val parameters = program.statements.filterIsInstance<ParamDeclaration>().map { Parameter(it.name, text(program, it.value)) }
-        val call =
-            body.value as? Call
-                ?: return Conversion.NotConvertible("the body is not built by one call", body.value.span)
-        val moved = call.callee == "move"
-        val solid = if (moved) call.arguments.firstOrNull()?.value as? Call else call
-        val origin = if (moved) {
-            call.arguments.drop(1).map { text(program, it.value) }
-        } else {
-            listOf("0 mm", "0 mm", "0 mm")
-        }
-        val arguments = solid?.arguments?.map { text(program, it.value) }.orEmpty()
-        val extrusion = when (solid?.callee) {
-            "box" -> FeatureDefinition.Extrude(
-                ProfileDefinition.Rectangle(arguments[0], arguments[1]),
-                arguments[2],
-                origin = origin,
-            )
-            "cylinder" -> FeatureDefinition.Extrude(
-                ProfileDefinition.Circle(arguments[0]),
-                arguments[1],
-                origin = origin,
-            )
-            else -> null
-        }
-        return extrusion?.let { Conversion.Converted(it, parameters) }
-            ?: Conversion.NotConvertible(
-                "only a box or a cylinder, moved or not, has an extrusion form",
-                (solid ?: call).span,
-            )
-    }
-
-    private fun text(program: Program, expression: Expr) = program.source.substring(expression.span.start, expression.span.end)
-
-    private fun identifier(name: String): String {
-        val cleaned = name.replace(Regex("[^A-Za-z0-9_]"), "_")
-        return if (cleaned.firstOrNull()?.isLetter() == true) cleaned else "body_$cleaned"
     }
 }

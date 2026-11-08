@@ -25,8 +25,12 @@ internal sealed interface Section {
     /** What the size is called in a message. */
     val noun: String
 
-    data class Round(val radius: Double) : Section {
-        override val size get() = radius
+    /** A ball of [radius] at an edge's start, growing or shrinking linearly to [endRadius] at its end. */
+    data class Round(val radius: Double, val endRadius: Double = radius) : Section {
+        override val size get() = maxOf(radius, endRadius)
+
+        /** Whether the radius changes along the edge. */
+        val varies: Boolean get() = endRadius != radius
         override val noun get() = "radius"
     }
 

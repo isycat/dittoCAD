@@ -1,11 +1,13 @@
 package dittocad.ui
 
+import dittocad.code.ControlId
+import dittocad.code.ControlValue
 import dittocad.model.document.BodyId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
-import dittocad.model.units.Quantity
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** The sample model as the app holds it, edited the ways the interface edits it, and drawn off-screen. */
@@ -24,9 +26,9 @@ class SessionTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         selectHoleWall(session)
         val wall = (session.view.selection as Selection.Faces).faces.single().face.name
-        session.setControl(FeatureId("F2"), "size", Quantity.length(50.0))
+        session.setControl(FeatureId("F2"), ControlId("size"), assertNotNull(ControlValue.parse("50 mm")))
         val code = session.document.feature(FeatureId("F2")).definition as FeatureDefinition.Code
-        assertEquals("param size = 50 mm", code.source.lines().first())
+        assertEquals("val size = param(\"size\", 50.mm)", code.source.lines().first())
         assertEquals(
             wall,
             (session.view.selection as Selection.Faces).faces.single().face.name,

@@ -1,0 +1,232 @@
+package dittocad.kernel
+
+import dittocad.kernel.blend.Blends
+import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.IntersectionCurve
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.SurfaceIntersection
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.intersect
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.Tessellator
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.transformed
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+/** Curves where surfaces meet with no conic closed form, checked against answers integrated independently of the kernel. */
+class IntersectionTest {
+    private val tolerance = Tolerance.DEFAULT
+
+    private fun branches(a: dittocad.kernel.geometry.Surface, b: dittocad.kernel.geometry.Surface, region: Aabb? = null) =
+        assertIs<SurfaceIntersection.Curves>(intersect(a, b, tolerance, region)).curves.map { assertIs<IntersectionCurve>(it) }
+
+    private fun assertOnBoth(curve: IntersectionCurve) {
+        val span = curve.period ?: curve.knots.last()
+        for (t in (0 until 40).map { span * it / 40 }) {
+            val p = curve.point(t)
+            assertTrue(abs(curve.first.signedDistance(p)) < 1e-11, "off the first surface by ${curve.first.signedDistance(p)}")
+            assertTrue(abs(curve.second.signedDistance(p)) < 1e-11, "off the second surface by ${curve.second.signedDistance(p)}")
+            assertTrue(curve.point(curve.parameter(p)).distanceTo(p) < 1e-9, "a point's parameter gives the point back")
+        }
+        assertTrue(curve.errorBound < 0.05, "error bound ${curve.errorBound}")
+    }
+
+    /** Simpson's rule on a smooth integrand. */
+    private fun simpson(from: Double, to: Double, steps: Int = 4000, f: (Double) -> Double): Double {
+        val h = (to - from) / steps
+        return (0..steps).sumOf { i ->
+            f(from + h * i) * if (i == 0 || i == steps) {
+                1.0
+            } else if (i % 2 == 1) {
+                4.0
+            } else {
+                2.0
+            }
+        } * h / 3
+    }
+
+    /** Two cylinders, radius [big] along z and [small] along x at height... offset [offset] along y: ∫ 4√(R² - y²)√(r² - (y - d)²) dy, y = d + r sin φ. */
+    private fun crossedVolume(big: Double, small: Double, offset: Double) = simpson(-PI / 2, PI / 2) { phi ->
+        val y = offset + small * sin(phi)
+        4 * sqrt(big * big - y * y) * small * cos(phi) * small * cos(phi)
+    }
+
+    private fun along(radius: Double, length: Double, name: String) =
+        cylinder(radius, length, Frame(Vec3(0.0, 0.0, -length / 2), Vec3.X, Vec3.Y), name)
+
+    private fun across(radius: Double, from: Double, to: Double, offset: Double = 0.0, name: String = "b") =
+        cylinder(radius, to - from, Frame.fromZ(Vec3(from, offset, 0.0), Vec3.X, Vec3.Y), name)
+
+    @Test
+    fun aSmallCylinderPiercesALargeOneInTwoLoopsAndCirclesItTwiceSeenFromTheOtherSide() {
+        val big = Cylinder(Frame.WORLD, 10.0)
+        val small = Cylinder(Frame.fromZ(Vec3.ZERO, Vec3.X, Vec3.Y), 4.0)
+        val loops = branches(big, small)
+        assertEquals(2, loops.size, "one loop where the small cylinder enters, one where it leaves")
+        loops.forEach(::assertOnBoth)
+        assertEquals(setOf(1.0, -1.0), loops.map { kotlin.math.sign(it.point(0.0).x) }.toSet())
+        val rings = branches(small, big)
+        assertEquals(2, rings.size, "seen along the small cylinder's lines, each meeting circles it")
+        rings.forEach(::assertOnBoth)
+    }
+
+    @Test
+    fun crossedCylindersOfUnequalRadiiShareTheirIntegratedVolume() {
+        val (big, small) = 10.0 to 4.0
+        val shared = Booleans.intersect(along(big, 40.0, "a"), across(small, -20.0, 20.0)).orThrow()
+        assertNear(crossedVolume(big, small, 0.0), checkedProperties(shared).volume, what = "8 ∫ √((R² - y²)(r² - y²)) dy")
+    }
+
+    @Test
+    fun aTeeAndACrossOfUnequalPipesUnite() {
+        val (big, small, length, reach) = listOf(10.0, 4.0, 40.0, 25.0)
+        val main = along(big, length, "a")
+        val core = crossedVolume(big, small, 0.0)
+        val tee = Booleans.union(main, across(small, 0.0, reach)).orThrow()
+        assertNear(PI * big * big * length + PI * small * small * reach - core / 2, checkedProperties(tee).volume, what = "tee")
+        val cross = Booleans.union(main, across(small, -reach, reach)).orThrow()
+        assertNear(PI * big * big * length + PI * small * small * 2 * reach - core, checkedProperties(cross).volume, what = "cross")
+        val drilled = Booleans.subtract(main, across(small, -reach, reach)).orThrow()
+        assertNear(PI * big * big * length - core, checkedProperties(drilled).volume, what = "a pipe drilled across")
+    }
+
+    @Test
+    fun cylindersCrossingOffCentreShareTheirIntegratedVolume() {
+        val (big, small, offset) = Triple(10.0, 3.0, 4.5)
+        val shared = Booleans.intersect(along(big, 40.0, "a"), across(small, -20.0, 20.0, offset)).orThrow()
+        assertNear(crossedVolume(big, small, offset), checkedProperties(shared).volume, what = "an off-centre crossing")
+    }
+
+    /** Equal cylinders whose axes meet at angle α share 16 r³ / (3 sin α). */
+    @Test
+    fun steinmetzSolidsAtAnAngle() {
+        val r = 5.0
+        for (angle in listOf(PI / 2, PI / 3, 1.0)) {
+            val tilted =
+                cylinder(r, 60.0, Frame.fromZ(Vec3(-30.0 * cos(angle), -30.0 * sin(angle), 0.0), Vec3(cos(angle), sin(angle), 0.0)), "b")
+            val shared = Booleans.intersect(across(r, -30.0, 30.0, name = "a"), tilted).orThrow()
+            assertNear(16 * r * r * r / (3 * sin(angle)), checkedProperties(shared).volume, what = "16 r³ / (3 sin α) at $angle")
+        }
+    }
+
+    /** A cylinder within a sphere's outline meets it in two rings; one reaching past it, in one loop round the far side. */
+    @Test
+    fun aCylinderOffASpheresCentreMeetsItInRingsOrALoop() {
+        val ball = Sphere(Frame.WORLD, 10.0)
+        val inside = Cylinder(Frame(Vec3(4.0, 0.0, 0.0), Vec3.X, Vec3.Y), 3.0)
+        val rings = branches(inside, ball)
+        assertEquals(2, rings.size)
+        rings.forEach(::assertOnBoth)
+        val reaching = Cylinder(Frame(Vec3(8.0, 0.0, 0.0), Vec3.X, Vec3.Y), 3.0)
+        val loop = branches(reaching, ball).single()
+        assertOnBoth(loop)
+        assertTrue((0..20).all { loop.point(loop.period!! * it / 20).x < 8.0 + 3.0 * 27.0 / 48.0 + 1e-9 }, "only where 27 - 48 cos θ ≥ 0")
+    }
+
+    /** The area of the disc of radius [rho] at height [z] on the side `n·p ≤ c` of a plane. */
+    private fun segment(rho: Double, z: Double, normal: Vec3, level: Double): Double {
+        val reach = (level - normal.z * z) / sqrt(normal.x * normal.x + normal.y * normal.y)
+        return when {
+            reach >= rho -> PI * rho * rho
+            reach <= -rho -> 0.0
+            else -> rho * rho * acos(-reach / rho) + reach * sqrt(rho * rho - reach * reach)
+        }
+    }
+
+    /** A solid of revolution of profile radius ρ(z) about z, cut by the half-space n·p ≤ c: ∫ segment areas over z. */
+    private fun cutRevolution(profile: (Double) -> Double, from: Double, to: Double, normal: Vec3, level: Double): Double =
+        simpson(from, to) { z -> segment(profile(z), z, normal, level) }
+
+    @Test
+    fun aChamferedDiscCutAtASlantMeetsItsConeInATracedCurve() {
+        val (radius, height, d) = Triple(10.0, 5.0, 1.5)
+        val disc = cylinder(radius, height)
+        val chamfered = Blends.chamfer(
+            disc,
+            Blends.edgesBetween(disc, FaceName("cylinder.top"), FaceName("cylinder.side0")),
+            d,
+            "c",
+        ).orThrow()
+        val tilt = 0.5
+        val normal = Vec3(sin(tilt), 0.0, cos(tilt))
+        val level = 4.0
+        val cutter = box(40.0, 40.0, 20.0, Vec3(-20.0, -20.0, 0.0), "cut")
+            .transformed(Transform.translation(normal * level) after Transform.rotation(Vec3.Y, tilt))
+        val cut = Booleans.subtract(chamfered, cutter).orThrow()
+        val profile = { z: Double -> if (z <= height - d) radius else radius - (z - (height - d)) }
+        assertNear(
+            cutRevolution(profile, 0.0, height, normal, level),
+            checkedProperties(cut).volume,
+            relative = 1e-8,
+            what = "a slanted cut",
+        )
+        assertTrue(cut.edges.any { it.curve is IntersectionCurve }, "the plane meets the cone in a traced curve")
+    }
+
+    @Test
+    fun aFilletedDiscCutAtASlantMeetsItsTorusInATracedCurve() {
+        val (radius, height, r) = Triple(10.0, 5.0, 2.0)
+        val disc = cylinder(radius, height)
+        val filleted = Blends.fillet(
+            disc,
+            Blends.edgesBetween(disc, FaceName("cylinder.top"), FaceName("cylinder.side0")),
+            r,
+            "f",
+        ).orThrow()
+        val tilt = 0.4
+        val normal = Vec3(sin(tilt), 0.0, cos(tilt))
+        val level = 4.2
+        val cutter = box(40.0, 40.0, 20.0, Vec3(-20.0, -20.0, 0.0), "cut")
+            .transformed(Transform.translation(normal * level) after Transform.rotation(Vec3.Y, tilt))
+        val cut = Booleans.subtract(filleted, cutter).orThrow()
+        // Below the fillet the profile is the disc's radius; on it z = h - r + r sin φ, so ρ = R - r + r cos φ has no infinite slope.
+        val straight = cutRevolution({ radius }, 0.0, height - r, normal, level)
+        val round = simpson(0.0, PI / 2) { phi ->
+            segment(radius - r + r * cos(phi), height - r + r * sin(phi), normal, level) * r *
+                cos(phi)
+        }
+        assertNear(straight + round, checkedProperties(cut).volume, relative = 1e-8, what = "a slanted cut")
+        assertTrue(cut.faces.any { it.surface is Torus && it.edges.any { edge -> edge.curve is IntersectionCurve } })
+        val mesh = Tessellator().mesh(cut).orThrow()
+        val meshVolume = mesh.faces.sumOf { face ->
+            (face.triangles.indices step 3).sumOf { t ->
+                val (p, q, w) = (0..2).map { face.positions[face.triangles[t + it]] }
+                (p dot (q cross w)) / 6
+            }
+        }
+        assertTrue(abs(meshVolume / checkedProperties(cut).volume - 1) < 2e-3, "mesh volume $meshVolume")
+    }
+
+    @Test
+    fun aPlaneCutsATorusAtASlantInTracedBranches() {
+        val torus = Torus(Frame.WORLD, 10.0, 3.0)
+        val plane = Plane(Frame.fromZ(Vec3(0.0, 0.0, 0.5), Vec3(-0.05, 0.0, 1.0)))
+        val curves = branches(plane, torus, Aabb(Vec3(-14.0, -14.0, -4.0), Vec3(14.0, 14.0, 4.0)))
+        assertEquals(2, curves.size, "inner and outer rings")
+        curves.forEach(::assertOnBoth)
+    }
+
+    /** A cylinder inside another, touching it at one point, where the curve they share crosses itself. */
+    @Test
+    fun curvesThroughPointsWhereSurfacesTouchAreNotBuiltYet() {
+        val outer = Cylinder(Frame.WORLD, 10.0)
+        val inner = Cylinder(Frame.fromZ(Vec3(0.0, 5.0, 0.0), Vec3.X, Vec3.Y), 5.0)
+        val gap = assertIs<SurfaceIntersection.Unsupported>(intersect(outer, inner, tolerance))
+        assertTrue("touch rather than cross" in gap.reason && "not built yet" in gap.reason, gap.reason)
+    }
+}

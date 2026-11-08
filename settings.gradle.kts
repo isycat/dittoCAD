@@ -34,7 +34,20 @@ includeBuild("compose-lib") {
     }
 }
 
+// kotl, the owner's Kotlin interpreter (a fork of Kotlite), runs Kotlin scripts in the app on every platform. It is a
+// submodule built with this build, pinned at a commit of its dev branch: its coordinates resolve to the checkout.
+check(file("kotl/settings.gradle.kts").isFile) { "kotl isn't checked out: run `git submodule update --init`" }
+includeBuild("kotl") {
+    dependencySubstitution {
+        substitute(module("com.github.isycat.kotl:interpreter")).using(project(":interpreter"))
+        substitute(module("com.github.isycat.kotl:stdlib")).using(project(":stdlib"))
+    }
+}
+
+include(":dittocad-numbers")
 include(":dittocad-kernel")
+include(":dittocad-code")
+include(":dittocad-code-kotlin")
 include(":dittocad-model")
 include(":dittocad-constraints")
 include(":dittocad-viewport")

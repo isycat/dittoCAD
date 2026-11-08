@@ -2,12 +2,15 @@ package dittocad.constraints
 
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Face
+import dittocad.numbers.Notation
 import kotlin.jvm.JvmInline
 
 /** A part that can be placed: a body with a rigid placement of its own. */
@@ -35,8 +38,11 @@ sealed interface Reference {
     }
 
     companion object {
-        /** The reference a selected face offers: a planar face its plane, a cylindrical face its axis, a spherical face its centre. */
-        fun of(part: PartId, face: Face): Reference {
+        /**
+         * The reference a selected face offers: a planar face its plane, a cylindrical face its axis, a spherical face its
+         * centre; a pipe, swept round a curved path, offers none.
+         */
+        fun of(part: PartId, face: Face): Reference? {
             val sample = face.edges.first().midpoint
             return when (val surface = face.surface) {
                 is Plane -> PlaneFace(part, surface.frame.origin, face.normalAt(sample))
@@ -44,6 +50,7 @@ sealed interface Reference {
                 is Sphere -> Point(part, surface.frame.origin)
                 is Torus -> Axis(part, surface.frame.origin, surface.frame.z)
                 is Cone -> Axis(part, surface.frame.origin, surface.frame.z)
+                is Pipe, is Ruled -> null
             }
         }
     }
@@ -72,7 +79,7 @@ sealed interface Relation {
     }
 
     data class Distance(val a: Reference.Point, val b: Reference.Point, val distance: Double) : Relation {
-        override val label get() = "distance $distance between ${a.part} and ${b.part}"
+        override val label get() = "distance ${Notation.DEFAULT.length(distance)} between ${a.part} and ${b.part}"
         override val references get() = listOf(a, b)
     }
 

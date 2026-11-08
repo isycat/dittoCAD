@@ -47,6 +47,28 @@ sealed interface Surface {
 }
 
 /**
+ * A bound on the principal curvatures of the surface's points within [reach] of [p]; infinite where none holds. A torus
+ * bends most round its tube or along its inner equator; a cone round its axis, by the cosine of its slope over the
+ * distance from the axis, without bound at its apex.
+ */
+internal fun Surface.curvatureBound(p: Vec3, reach: Double): Double = when (this) {
+    is Plane -> 0.0
+    is Cylinder -> 1.0 / radius
+    is Sphere -> 1.0 / radius
+    is Torus -> if (major > minor) maxOf(1.0 / minor, 1.0 / (major - minor)) else Double.POSITIVE_INFINITY
+    is Cone -> {
+        val offset = p - frame.origin
+        val nearest = hypot(offset dot frame.x, offset dot frame.y) - reach
+        if (nearest > 0.0) 1.0 / (nearest * sqrt(1.0 + slope * slope)) else Double.POSITIVE_INFINITY
+    }
+    is Pipe -> {
+        val spineBend = spine.curvatureBound()
+        if (spineBend * radius < 1.0) maxOf(1.0 / radius, spineBend / (1.0 - spineBend * radius)) else Double.POSITIVE_INFINITY
+    }
+    is Ruled -> notCrossable()
+}
+
+/**
  * A path across a surface, cut out by a plane: points of the surface on the plane, and on the right side of it where
  * the plane meets the surface twice, make the path, and [height] measures along it.
  */
@@ -55,11 +77,12 @@ class Scan(
     private val planeNormal: Vec3,
     private val side: Vec3?,
     private val heightOf: (Vec3) -> Double,
+    private val reach: Double = Double.POSITIVE_INFINITY,
     private val surfacePoint: (Double) -> Vec3,
 ) {
     /** A path whose height is the distance along [along]. */
     constructor(planePoint: Vec3, planeNormal: Vec3, along: Vec3, side: Vec3?, surfacePoint: (Double) -> Vec3) :
-        this(planePoint, planeNormal, side, { p: Vec3 -> (p - planePoint) dot along }, surfacePoint)
+        this(planePoint, planeNormal, side, { p: Vec3 -> (p - planePoint) dot along }, surfacePoint = surfacePoint)
 
     /** The signed distance of [p] from the plane. Curves crossing the path change its sign. */
     fun offset(p: Vec3): Double = (p - planePoint) dot planeNormal
@@ -67,7 +90,7 @@ class Scan(
     val normal: Vec3 get() = planeNormal
 
     /** Whether [p], on the plane, lies on the path rather than across the surface from it. */
-    fun accepts(p: Vec3): Boolean = side == null || ((p - planePoint) dot side) > 0.0
+    fun accepts(p: Vec3): Boolean = (side == null || ((p - planePoint) dot side) > 0.0) && p.distanceTo(planePoint) <= reach
 
     fun height(p: Vec3): Double = heightOf(p)
 

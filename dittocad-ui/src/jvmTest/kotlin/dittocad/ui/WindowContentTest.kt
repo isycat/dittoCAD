@@ -51,9 +51,29 @@ class WindowContentTest {
         assertEquals(ElementId("E1"), bracket.view.editing)
         onNodeWithTag(EDITING_PATH).assertExists()
         assertEquals(listOf("disc extrude", "bore cut"), texts(VOLUME_ROW), "the panel shows what the element is composed of")
-        onNode(hasText(BracketModel.TITLE) and hasAnyAncestor(hasTestTag(EDITING_PATH))).performClick()
+        onNode(hasText(PART) and hasAnyAncestor(hasTestTag(EDITING_PATH))).performClick()
         assertEquals(null, bracket.view.editing, "the path goes back to the part")
         onNodeWithTag(EDITING_PATH).assertDoesNotExist()
+    }
+
+    @Test
+    fun thePartsNameIsShownOnceOnItsTabAndThePanelsAreTitledByWhatTheyShow() = runComposeUiTest {
+        setContent { App(workspace()) }
+        onAllNodesWithText(SampleModel.TITLE).assertCountEquals(1)
+        onNode(hasText("Elements") and hasAnyAncestor(hasTestTag("$PANEL:Elements"))).assertExists()
+        onNode(hasText(PART) and hasAnyAncestor(hasTestTag("$PANEL:Inspector"))).assertExists()
+    }
+
+    @Test
+    fun aPanelTooShortForWhatItHoldsShowsThatThereIsMoreBelowAndScrollsToIt() = runComposeUiTest {
+        val workspace = workspace()
+        val many = (1..30).fold(workspace.front!!.document) { document, n -> document.withParameter("length$n", "$n mm") }
+        workspace.front!!.change(many)
+        setContent { App(workspace) }
+        onAllNodesWithContentDescription("Scroll up").assertCountEquals(0)
+        onNodeWithContentDescription("Scroll down").performClick()
+        waitForIdle()
+        onNodeWithContentDescription("Scroll up").assertExists()
     }
 
     @Test
@@ -85,7 +105,9 @@ class WindowContentTest {
         onNodeWithText("hole +").assertExists()
         assertEquals("hole", circle(session).radius, "nothing is taken while it does not check")
         radius.performTextReplacement("10")
-        onNodeWithText("this is a plain number; a length is wanted").assertExists()
+        radius.assertTextContains("= 10 mm", substring = true)
+        radius.performTextReplacement("90 deg")
+        onNodeWithText("this is an angle; a length is wanted").assertExists()
         radius.performTextReplacement("hole / 2 + 1 mm")
         radius.assertTextContains("= 5 mm", substring = true)
         radius.performKeyInput { pressKey(Key.Escape) }

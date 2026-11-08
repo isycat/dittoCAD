@@ -2,7 +2,9 @@ package dittocad.ui
 
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
 import dittocad.model.document.BodyId
@@ -68,6 +70,8 @@ fun surfaceKind(face: FaceKey): String = when (face.face.surface) {
     is Cone -> "conical"
     is Sphere -> "spherical"
     is Torus -> "toroidal"
+    is Pipe -> "tubular"
+    is Ruled -> "ruled"
 }
 
 /** A body's name as the user knows it: the name its program declared, or the name of the feature that made it. */

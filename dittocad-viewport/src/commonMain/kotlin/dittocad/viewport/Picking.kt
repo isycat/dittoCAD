@@ -1,0 +1,97 @@
+package dittocad.viewport
+
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.FaceMesh
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Finds the face under the pointer: the nearest place a ray meets the display meshes, which is the face the viewport
+ * shows there. A ray tests only the faces whose bounding boxes it passes through.
+ */
+class Picking(scene: Scene) {
+    private val faces: List<Triple<FaceKey, FaceMesh, Aabb>> = scene.bodies.flatMap { body ->
+        body.mesh.faces.filter { it.positions.isNotEmpty() }.map { face ->
+            Triple(FaceKey(body.id, face.face), face, boundsOf(face.positions))
+        }
+    }
+
+    /** The face [ray] meets first, or null where it meets none. */
+    fun faceAt(ray: Ray): FaceKey? {
+        var nearest = Double.POSITIVE_INFINITY
+        var found: FaceKey? = null
+        for ((key, mesh, bounds) in faces) {
+            if (entry(ray, bounds) >= nearest) continue
+            val distance = nearestHit(ray, mesh)
+            if (distance < nearest) {
+                nearest = distance
+                found = key
+            }
+        }
+        return found
+    }
+
+    private fun nearestHit(ray: Ray, mesh: FaceMesh): Double {
+        var nearest = Double.POSITIVE_INFINITY
+        for (t in mesh.triangles.indices step PaintMesh.CORNERS) {
+            val (a, b, c) = Triple(mesh.triangles[t], mesh.triangles[t + 1], mesh.triangles[t + 2])
+            val distance = hit(ray, mesh.positions[a], mesh.positions[b], mesh.positions[c])
+            if (distance < nearest) nearest = distance
+        }
+        return nearest
+    }
+
+    private companion object {
+        // Rays parallel to a triangle's plane, to within this, miss it.
+        const val PARALLEL = 1e-12
+
+        fun boundsOf(points: List<Vec3>) = Aabb(
+            Vec3(points.minOf { it.x }, points.minOf { it.y }, points.minOf { it.z }),
+            Vec3(points.maxOf { it.x }, points.maxOf { it.y }, points.maxOf { it.z }),
+        )
+
+        /** How far along [ray] it enters [box], or infinity where it misses. */
+        fun entry(ray: Ray, box: Aabb): Double {
+            var near = 0.0
+            var far = Double.POSITIVE_INFINITY
+            for (axis in 0 until PaintMesh.AXES) {
+                val origin = ray.origin.axis(axis)
+                val direction = ray.direction.axis(axis)
+                val (low, high) = box.min.axis(axis) to box.max.axis(axis)
+                if (abs(direction) < PARALLEL) {
+                    if (origin < low || origin > high) return Double.POSITIVE_INFINITY
+                } else {
+                    val (a, b) = (low - origin) / direction to (high - origin) / direction
+                    near = max(near, min(a, b))
+                    far = min(far, max(a, b))
+                    if (near > far) return Double.POSITIVE_INFINITY
+                }
+            }
+            return near
+        }
+
+        /** How far along [ray] it meets triangle [a], [b], [c], from either side, or infinity where it misses. */
+        fun hit(ray: Ray, a: Vec3, b: Vec3, c: Vec3): Double {
+            val ab = b - a
+            val ac = c - a
+            val p = ray.direction cross ac
+            val determinant = ab dot p
+            if (abs(determinant) < PARALLEL) return Double.POSITIVE_INFINITY
+            val toOrigin = ray.origin - a
+            val u = (toOrigin dot p) / determinant
+            val q = toOrigin cross ab
+            val v = (ray.direction dot q) / determinant
+            val distance = (ac dot q) / determinant
+            val inside = u >= 0.0 && v >= 0.0 && u + v <= 1.0
+            return if (inside && distance > 0.0) distance else Double.POSITIVE_INFINITY
+        }
+
+        fun Vec3.axis(axis: Int): Double = when (axis) {
+            0 -> x
+            1 -> y
+            else -> z
+        }
+    }
+}

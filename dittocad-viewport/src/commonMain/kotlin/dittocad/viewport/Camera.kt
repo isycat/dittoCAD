@@ -30,11 +30,11 @@ data class Camera(
 
     val eye: Vec3 get() = target + facing * distance
 
-    private val forward: Vec3 get() = -facing
+    internal val forward: Vec3 get() = -facing
 
     // From the yaw alone, so a view straight down or straight up keeps its bearings.
-    private val right: Vec3 get() = Vec3(-sin(yaw), cos(yaw), 0.0)
-    private val up: Vec3 get() = right cross forward
+    internal val right: Vec3 get() = Vec3(-sin(yaw), cos(yaw), 0.0)
+    internal val up: Vec3 get() = right cross forward
 
     /** The pixel a point projects to in a [width] by [height] image, with its depth along the view, or null behind. */
     fun project(p: Vec3, width: Int, height: Int): Projected? {
