@@ -4,17 +4,21 @@ kotlinx-serialization = "1.9.0"
 kotlinx-coroutines = "1.10.2"
 compose = "1.12.2"
 material3 = "1.9.0"
+# Material's icons were last published for Compose Multiplatform at 1.7.3; they are vectors in code, the same today.
+materialIcons = "1.7.3"
 skiko = "0.150.2"
 ktlintGradle = "14.2.0"
 ktlint = "1.8.0"
 detekt = "1.23.8"
+launch4j = "4.0.0"
 
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "kotlinx-coroutines" }
-compose-foundation = { module = "org.jetbrains.compose.foundation:foundation-desktop", version.ref = "compose" }
-compose-ui-test = { module = "org.jetbrains.compose.ui:ui-test-desktop", version.ref = "compose" }
-compose-material3 = { module = "org.jetbrains.compose.material3:material3-desktop", version.ref = "material3" }
+compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose" }
+compose-ui-test = { module = "org.jetbrains.compose.ui:ui-test", version.ref = "compose" }
+compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "material3" }
+compose-icons = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "materialIcons" }
 # The owner's component library, built from the compose-lib submodule (settings.gradle.kts substitutes it).
 compose-lib = { module = "com.github.isycat:compose-lib", version = "v1.0.2" }
 skiko-windows = { module = "org.jetbrains.skiko:skiko-awt-runtime-windows-x64", version.ref = "skiko" }
@@ -29,3 +33,4 @@ kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "ko
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlintGradle" }
 detekt = { id = "io.gitlab.arturbosch.detekt", version.ref = "detekt" }
+launch4j = { id = "edu.sc.seis.launch4j", version.ref = "launch4j" }

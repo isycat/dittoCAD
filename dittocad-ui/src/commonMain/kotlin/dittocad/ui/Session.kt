@@ -1,8 +1,10 @@
-package dittocad.app
+package dittocad.ui
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.model.code.checked
 import dittocad.model.code.controlsOf
@@ -23,8 +25,8 @@ import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 
 /**
- * The open model and what the user is doing with it. Every edit makes a new document and evaluates it; the state is
- * Compose state, so whatever reads it redraws when it changes, whoever changed it.
+ * One open part and what the user is doing with it. Every edit makes a new document and evaluates it, and can be
+ * undone; the state is Compose state, so whatever reads it redraws when it changes, whoever changed it.
  */
 class Session(document: Document, val title: String) {
     private val evaluator = Evaluator()
@@ -39,28 +41,34 @@ class Session(document: Document, val title: String) {
     var camera: Camera by mutableStateOf(framing(scene))
     var selection: List<FaceKey> by mutableStateOf(emptyList())
         private set
-    var commandBoxOpen: Boolean by mutableStateOf(false)
 
-    val keymap = Keymap()
-    val commands: List<Command> = Commands.STANDARD
+    private var past: List<Document> by mutableStateOf(emptyList())
+    private var future: List<Document> by mutableStateOf(emptyList())
 
-    /** Runs the command [keys] are bound to, if one is and it is available; returns whether one ran. */
-    fun runKeys(keys: String): Boolean = keymap.commandFor(keys)?.let(::runCommand) ?: false
+    val canUndo: Boolean get() = past.isNotEmpty()
+    val canRedo: Boolean get() = future.isNotEmpty()
 
-    /** Runs command [id] if it is available; returns whether it ran. */
-    fun runCommand(id: String): Boolean {
-        val command = commands.firstOrNull { it.id == id }?.takeIf { it.available(this) } ?: return false
-        command.run(this)
-        return true
+    fun undo() {
+        val previous = past.lastOrNull() ?: return
+        future = (future + document).takeLast(HISTORY)
+        past = past.dropLast(1)
+        show(previous)
+    }
+
+    fun redo() {
+        val next = future.lastOrNull() ?: return
+        past = (past + document).takeLast(HISTORY)
+        future = future.dropLast(1)
+        show(next)
     }
 
     fun frameAll() {
         camera = framing(scene)
     }
 
-    fun setParameter(name: String, expression: String) = replace(document.withParameter(name, expression))
+    fun setParameter(name: String, expression: String) = edit(document.withParameter(name, expression))
 
-    fun setCode(feature: FeatureId, source: String) = replace(
+    fun setCode(feature: FeatureId, source: String) = edit(
         document.updating(feature) {
             it.copy(definition = FeatureDefinition.Code(source))
         },
@@ -78,7 +86,7 @@ class Session(document: Document, val title: String) {
         .orEmpty()
 
     /** Keeps [body] out of [feature]'s targets whatever the geometry, or lets the geometry decide again. */
-    fun toggleExclude(feature: FeatureId, body: BodyId) = replace(
+    fun toggleExclude(feature: FeatureId, body: BodyId) = edit(
         document.updating(feature) { current ->
             val extrude = current.definition as FeatureDefinition.Extrude
             val targets = (extrude.operation as ExtrudeOperation.Cut).targets
@@ -97,7 +105,13 @@ class Session(document: Document, val title: String) {
 
     private fun sourceOf(feature: FeatureId) = (document.feature(feature).definition as FeatureDefinition.Code).source
 
-    private fun replace(next: Document) {
+    private fun edit(next: Document) {
+        past = (past + document).takeLast(HISTORY)
+        future = emptyList()
+        show(next)
+    }
+
+    private fun show(next: Document) {
         document = next
         evaluation = evaluator.evaluate(next)
         scene = sceneOf(evaluation)
@@ -110,10 +124,18 @@ class Session(document: Document, val title: String) {
         },
     )
 
-    private companion object {
+    companion object {
+        /** The meshes' chord tolerance in millimetres: how far a drawn surface may stray from the exact one. */
         const val CHORD_TOLERANCE = 0.02
-        val PALETTE = listOf(Rgb(122, 162, 210), Rgb(196, 150, 110), Rgb(140, 190, 140), Rgb(180, 140, 190))
 
-        fun framing(scene: Scene) = Camera.framing(scene.bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) })
+        // Edits kept for undo, and undone ones kept for redo.
+        private const val HISTORY = 200
+        private val PALETTE = listOf(Rgb(122, 162, 210), Rgb(196, 150, 110), Rgb(140, 190, 140), Rgb(180, 140, 190))
+
+        // What an empty part frames: a 100 mm cube about the origin.
+        private const val EMPTY_HALF = 50.0
+        private val EMPTY = Aabb(Vec3(-EMPTY_HALF, -EMPTY_HALF, -EMPTY_HALF), Vec3(EMPTY_HALF, EMPTY_HALF, EMPTY_HALF))
+
+        private fun framing(scene: Scene) = Camera.framing(scene.bodies.map { it.body.bounds }.reduceOrNull(Aabb::union) ?: EMPTY)
     }
 }

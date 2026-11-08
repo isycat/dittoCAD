@@ -1,0 +1,84 @@
+package dittocad.ui
+
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import com.isycat.compose.ui.TitleBarDefaults
+import dittocad.viewport.Rgb
+
+/**
+ * cardSTUDIO's theme with dittoCAD's lavender: every role of cardSTUDIO's scheme, the accents turned 12° towards blue
+ * and the dark surfaces turned to hue 244 at seven tenths of their saturation, so the chrome reads cool rather than plum.
+ */
+val DittoColorScheme = darkColorScheme(
+    primary = Color(0xFFBCB1F1),
+    onPrimary = Color(0xFF1F1650),
+    primaryContainer = Color(0xFF322E63),
+    onPrimaryContainer = Color(0xFFE3DDFF),
+    secondary = Color(0xFFD3CAF5),
+    onSecondary = Color(0xFF241F3D),
+    secondaryContainer = Color(0xFF37364B),
+    onSecondaryContainer = Color(0xFFE4DDFF),
+    background = Color(0xFF111118),
+    onBackground = Color(0xFFECEBF5),
+    // The panes, the viewport and the title bar's tab in front are all the background, so the tab runs on into them.
+    surface = Color(0xFF111118),
+    onSurface = Color(0xFFECEBF5),
+    surfaceVariant = Color(0xFF262533),
+    onSurfaceVariant = Color(0xFFA9A7C1),
+    outline = Color(0xFF76748D),
+    outlineVariant = Color(0xFF363545),
+    surfaceContainerLowest = Color(0xFF0D0C13),
+    surfaceContainerLow = Color(0xFF15151D),
+    surfaceContainer = Color(0xFF1D1C28),
+    surfaceContainerHigh = Color(0xFF242330),
+    surfaceContainerHighest = Color(0xFF2B2A3A),
+    surfaceBright = Color(0xFF313040),
+    surfaceDim = Color(0xFF111118),
+    error = Color(0xFFF2B8B5),
+)
+
+/** What the geometry decides in a body's favour, as a cut target found from overlap. */
+val Included = Color(0xFF9FD9A8)
+
+/** How round the corners of panels, fields and menus are. */
+val PanelCornerRadius = 12.dp
+
+private val DittoShapes = Shapes(small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(PanelCornerRadius))
+
+/** The theme: the colours, the shapes, and every text style in the title bar's bundled Roboto. */
+@Composable
+fun DittoTheme(content: @Composable () -> Unit) {
+    val typography = Typography().inFamily(TitleBarDefaults.fontFamily())
+    MaterialTheme(colorScheme = DittoColorScheme, shapes = DittoShapes, typography = typography, content = content)
+}
+
+/** A theme colour as the viewport's renderer takes it. */
+fun Color.toRgb(): Rgb = Rgb((red * MAX_CHANNEL).toInt(), (green * MAX_CHANNEL).toInt(), (blue * MAX_CHANNEL).toInt())
+
+private const val MAX_CHANNEL = 255
+
+/** Every one of these styles in [family]. */
+private fun Typography.inFamily(family: FontFamily): Typography = Typography(
+    displayLarge = displayLarge.copy(fontFamily = family),
+    displayMedium = displayMedium.copy(fontFamily = family),
+    displaySmall = displaySmall.copy(fontFamily = family),
+    headlineLarge = headlineLarge.copy(fontFamily = family),
+    headlineMedium = headlineMedium.copy(fontFamily = family),
+    headlineSmall = headlineSmall.copy(fontFamily = family),
+    titleLarge = titleLarge.copy(fontFamily = family),
+    titleMedium = titleMedium.copy(fontFamily = family),
+    titleSmall = titleSmall.copy(fontFamily = family),
+    bodyLarge = bodyLarge.copy(fontFamily = family),
+    bodyMedium = bodyMedium.copy(fontFamily = family),
+    bodySmall = bodySmall.copy(fontFamily = family),
+    labelLarge = labelLarge.copy(fontFamily = family),
+    labelMedium = labelMedium.copy(fontFamily = family),
+    labelSmall = labelSmall.copy(fontFamily = family),
+)

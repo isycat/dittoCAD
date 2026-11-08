@@ -13,12 +13,14 @@ here is [`AGENTS.md`](AGENTS.md).
 | `dittocad-kernel` | Exact predicates, curves and surfaces, B-rep topology, extrusion, Booleans, chamfers and fillets, meshing, mass properties, checks and failure reports |
 | `dittocad-model` | Documents, units, parameters, the code language, features, evaluation order, target inference, caching, JSON format |
 | `dittocad-constraints` | Assembly relations, the placement solver, freedoms, conflicts, dragging |
-| `dittocad-viewport` | Camera, the CPU reference renderer, picking, measurements beside the selection |
-| `dittocad-app` | The Compose desktop app, on compose-lib's tabbed title bar and Material 3 |
+| `dittocad-viewport` | Camera, the CPU reference renderer, picking, the selection's sizes drawn on the model |
+| `dittocad-ui` | The interface, the same on every platform: compose-lib's title bar and palette, the theme, the panes, the viewport |
+| `dittocad-desktop` | The desktop app around it: the window, the opening card, the icons, the exe |
 | `dittocad-bench` | Timings |
 
-Kernel, model, constraints and viewport are Kotlin Multiplatform common code, built for the JVM and for Wasm; their
-tests run on both, Wasm in V8, Chrome's JavaScript engine, on its own. Nothing runs in a browser yet.
+Kernel, model, constraints, viewport and the interface are Kotlin Multiplatform common code, built for the JVM and for
+Wasm; the common modules' tests run on both, Wasm in V8, Chrome's JavaScript engine, on its own. Nothing runs in a
+browser yet.
 
 ## Building
 
@@ -26,11 +28,12 @@ JDK 21 and a checkout of the `compose-lib` submodule (`git submodule update --in
 everything else, V8 into `build/tools`. Nothing in the build uses Node, npm or Yarn.
 
 ```
-./gradlew unitTests                every module's tests on the JVM, headless
-./gradlew wasmTests                the common modules' tests in Wasm on V8
-./gradlew lint                     ktlint and detekt
-./gradlew ktlintFormat             fix formatting
-./gradlew :dittocad-app:run        the app in a window
-./gradlew :dittocad-app:snapshot   the window content rendered off-screen to dittocad-app/build/snapshots/app.png
-./gradlew :dittocad-bench:bench    timings, written to dittocad-bench/build/bench/results.md
+./gradlew unitTests                    every module's tests on the JVM, headless
+./gradlew wasmTests                    the common modules' tests in Wasm on V8
+./gradlew lint                         ktlint and detekt
+./gradlew ktlintFormat                 fix formatting
+./gradlew :dittocad-desktop:run        the app in a window
+./gradlew :dittocad-desktop:snapshot   the window and the opening card, drawn off-screen into build/snapshots
+./gradlew :dittocad-desktop:createExe  build/launch4j/dittoCAD.exe: one file, runs on an installed Java 21+
+./gradlew :dittocad-bench:bench        timings, written to dittocad-bench/build/bench/results.md
 ```

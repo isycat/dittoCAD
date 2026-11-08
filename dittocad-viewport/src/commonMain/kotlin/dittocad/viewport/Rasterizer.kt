@@ -19,7 +19,7 @@ class RenderedFrame(val width: Int, val height: Int, val colors: IntArray, val i
  * The viewport's reference renderer, on the CPU: shaded faces, visible edges and an identity buffer for picking. It
  * runs everywhere the model does, headless included, and is what a GPU renderer's output is compared with.
  */
-class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor: Rgb = EDGES) {
+class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor: Rgb = EDGES, private val highlight: Rgb = HIGHLIGHT) {
     fun render(scene: Scene, camera: Camera, width: Int, height: Int, highlighted: Set<FaceKey> = emptySet()): RenderedFrame {
         val pixels = width * height
         val frame =
@@ -36,7 +36,7 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
         for (body in scene.bodies) {
             for (face in body.mesh.faces) {
                 val key = FaceKey(body.id, face.face)
-                pass.face(face, if (key in highlighted) HIGHLIGHT else body.color, scene.idOf(key))
+                pass.face(face, if (key in highlighted) highlight else body.color, scene.idOf(key))
             }
             body.mesh.edges.forEach(pass::edge)
         }

@@ -23,6 +23,8 @@ still an assumption. Review each change against both before committing.
   failures. An operation that cannot finish returns a `Failure` that names the reason and the elements involved; it
   never falls back to a guess.
 - What the manifesto requires is never declined as out of scope. Until it is built it is a gap, listed in the plan.
+- Nothing is faked, ever: no feature, control, value, progress or result that is not real. A feature is built for real
+  or left out and listed as a gap; anything shown comes from computation or measurement.
 - No floating-point artifact ever reaches a user. A value a user defines is stored as defined, exactly; an
   approximation may be cached beside it, but replacing the definition with a number happens only when the user asks.
   Geometric decisions are exact, never a tolerance guess. Every number a user sees goes through the one formatter. The
@@ -56,7 +58,10 @@ still an assumption. Review each change against both before committing.
 - Work lands on `dev`, one commit per verified piece of work, each building and passing its tests. A commit holds a
   whole change: corrections and extensions fold into the change they belong to.
 - Conventional Commits, imperative, subject under about 60 characters.
-- Push only when the owner asks.
+- Files the owner provides (art, sources, documents) are committed exactly as given; clean-ups touch only files you
+  wrote, named one by one.
+- Merge work branches into `dev`, and push `dev` and work branches, without asking once their commits pass: fetch
+  first, fast-forward only, never force. `main` changes only when the owner asks.
 
 ## Reports
 

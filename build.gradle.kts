@@ -12,6 +12,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization) apply false
     alias(libs.plugins.ktlint) apply false
     alias(libs.plugins.detekt) apply false
+    alias(libs.plugins.launch4j) apply false
 }
 
 /** Every module's headless tests on the JVM: no graphics card, no window, fast enough to run on each change. */

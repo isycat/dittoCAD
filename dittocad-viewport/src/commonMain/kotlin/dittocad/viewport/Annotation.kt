@@ -1,0 +1,136 @@
+package dittocad.viewport
+
+import dittocad.kernel.check.MassProperties
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Containment
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.locate
+import kotlin.math.abs
+import kotlin.math.round
+
+/** A size the viewport draws on the selection, at the geometry it measures. */
+sealed interface Annotation {
+    val text: String
+
+    /**
+     * The distance from [from] to [to]. With [away] it is drawn beside them, on the side [away] points to, with
+     * extension lines back to the geometry; without, it is drawn on them, as a diameter across its circle.
+     */
+    data class Span(val from: Vec3, val to: Vec3, val away: Vec3?, override val text: String) : Annotation
+
+    /** An arc's radius: an arrow from its [centre] to the arc at [to]. */
+    data class Radius(val centre: Vec3, val to: Vec3, override val text: String) : Annotation
+
+    /** A size with no line to draw, as a face's area, written at [at]. */
+    data class Note(val at: Vec3, override val text: String) : Annotation
+}
+
+/**
+ * The sizes selecting [key] shows, seen along [view]: each straight edge's length beside it, each circle's diameter
+ * across it, square to the view, each arc's radius, a sphere's diameter, and a planar face's area in its middle.
+ */
+fun annotate(key: FaceKey, view: Vec3, tolerance: Tolerance = Tolerance.DEFAULT): List<Annotation> {
+    val face = key.face
+    val edges = face.edges.mapNotNull { edge -> edgeSize(face, edge, view, tolerance) }
+    val surface = when (val shape = face.surface) {
+        is Plane -> Annotation.Note(middleOf(face), "${decimal(MassProperties.of(Body(listOf(face))).area)} mm²")
+        is Sphere -> across(shape.frame.origin, shape.frame.z, shape.radius, view)
+        // A cylinder bounded by circles shows its diameter on them; one bounded otherwise shows it at an edge.
+        is Cylinder -> shape.takeIf { face.edges.none { it.curve is Circle } }
+            ?.let { across(face.edges.first().midpoint, it.frame.z, it.radius, view) }
+        else -> null
+    }
+    return (edges + listOfNotNull(surface)).distinctSizes(view)
+}
+
+/**
+ * One of each size: of equal lengths that run the same way, as a block's parallel edges or a hole's two rims, the
+ * one nearest the viewer.
+ */
+private fun List<Annotation>.distinctSizes(view: Vec3): List<Annotation> =
+    groupBy { it.text to it.direction()?.let(::canonical) }.flatMap { (key, same) ->
+        if (key.second == null) same else listOf(same.minBy { it.middle() dot view })
+    }
+
+/** Which way a size runs, if it has a line: along a length, or from a centre out to its arc. */
+private fun Annotation.direction(): Vec3? = when (this) {
+    is Annotation.Span -> to - from
+    is Annotation.Radius -> to - centre
+    is Annotation.Note -> null
+}
+
+private fun Annotation.middle(): Vec3 = when (this) {
+    is Annotation.Span -> (from + to) / 2.0
+    is Annotation.Radius -> to
+    is Annotation.Note -> at
+}
+
+/** A direction as a key that is the same both ways along it: unit length, rounded, the first non-zero part positive. */
+private fun canonical(direction: Vec3): List<Long> {
+    val unit = direction.normalized()
+    val parts = listOf(unit.x, unit.y, unit.z).map { round(it * KEY_SCALE).toLong() }
+    val sign = if ((parts.firstOrNull { it != 0L } ?: 0L) < 0) -1 else 1
+    return parts.map { it * sign }
+}
+
+/** The clearance between two bodies' nearest points, measured on their display meshes and labelled as such. */
+fun clearance(distance: Double, from: Vec3, to: Vec3, meshTolerance: Double): Annotation =
+    Annotation.Span(from, to, away = null, "${decimal(distance)} mm ± ${decimal(meshTolerance)}")
+
+private fun edgeSize(face: Face, edge: Edge, view: Vec3, tolerance: Tolerance): Annotation? {
+    val (start, end) = edge.startVertex.position to edge.endVertex.position
+    return when (val curve = edge.curve) {
+        is Line -> Annotation.Span(start, end, outward(face, edge, tolerance), "${decimal(start.distanceTo(end))} mm")
+        is Circle -> if (edge.isClosed) {
+            across(curve.frame.origin, curve.frame.z, curve.radius, view)
+        } else {
+            Annotation.Radius(curve.frame.origin, edge.midpoint, "R ${decimal(curve.radius)} mm")
+        }
+        else -> null
+    }
+}
+
+/** A diameter through [centre], square to [axis] and drawn square to the view where it can be. */
+private fun across(centre: Vec3, axis: Vec3, radius: Double, view: Vec3): Annotation {
+    val sideways = (axis cross view).takeIf { it.length > SIDEWAYS_MIN } ?: axis.anyPerpendicular()
+    val direction = sideways.normalized() * radius
+    return Annotation.Span(centre - direction, centre + direction, away = null, "Ø ${decimal(2 * radius)} mm")
+}
+
+/** The direction from [edge] away from [face]: across the face's plane, or off a curved face along its normal. */
+private fun outward(face: Face, edge: Edge, tolerance: Tolerance): Vec3 {
+    val middle = edge.midpoint
+    val normal = face.normalAt(middle)
+    if (face.surface !is Plane) return normal
+    val across = ((edge.endVertex.position - edge.startVertex.position) cross normal).normalized()
+    val step = edge.startVertex.position.distanceTo(edge.endVertex.position) * PROBE
+    return if (face.locate(middle - across * step, tolerance) == Containment.OUTSIDE) -across else across
+}
+
+/** The middle of [face]'s outer boundary, where a fact about the whole face is written. */
+private fun middleOf(face: Face): Vec3 {
+    val points = face.loops.first().coedges.map { it.edge.midpoint }
+    return points.reduce(Vec3::plus) / points.size.toDouble()
+}
+
+/** [value] to the micrometre, without exponents or trailing zeros. */
+internal fun decimal(value: Double): String {
+    val thousandths = round(abs(value) * THOUSAND).toLong()
+    val sign = if (value < 0 && thousandths != 0L) "-" else ""
+    val fraction = (thousandths % THOUSAND.toLong()).toString().padStart(FRACTION_DIGITS, '0').trimEnd('0')
+    return sign + (thousandths / THOUSAND.toLong()) + if (fraction.isEmpty()) "" else ".$fraction"
+}
+
+private const val THOUSAND = 1000.0
+private const val FRACTION_DIGITS = 3
+private const val SIDEWAYS_MIN = 1e-9
+private const val PROBE = 1e-3
+private const val KEY_SCALE = 1e6

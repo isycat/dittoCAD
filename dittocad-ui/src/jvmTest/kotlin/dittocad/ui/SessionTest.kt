@@ -1,10 +1,9 @@
-package dittocad.app
+package dittocad.ui
 
 import dittocad.model.document.BodyId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.units.Quantity
-import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -53,17 +52,18 @@ class SessionTest {
 
     @Test
     fun keysRunWhateverTheKeymapBindsThemTo() {
-        val session = Session(SampleModel.document(), SampleModel.TITLE)
-        assertTrue(session.runKeys("Ctrl+Space"))
-        assertTrue(session.commandBoxOpen)
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
+        val session = workspace.front
+        assertTrue(workspace.runKeys("Ctrl+Space"))
+        assertTrue(workspace.paletteOpen)
         selectHoleWall(session)
-        assertTrue(session.runKeys("Escape"))
+        assertTrue(workspace.runKeys("Escape"))
         assertTrue(session.selection.isEmpty())
-        assertTrue(!session.runKeys("Escape"), "clearing an empty selection is not available")
-        session.keymap.bind("view.frame-all", "Ctrl+Space")
+        assertTrue(!workspace.runKeys("Escape"), "clearing an empty selection is not available")
+        workspace.keymap.bind("view.frame-all", "Ctrl+Space")
         session.camera = session.camera.orbited(1.0, 0.2)
-        session.runKeys("Ctrl+Space")
-        assertTrue(session.commandBoxOpen, "Ctrl+Space no longer opens the command box once rebound")
+        workspace.runKeys("Ctrl+Space")
+        assertTrue(workspace.paletteOpen, "Ctrl+Space no longer toggles the palette once rebound")
         assertEquals(
             dittocad.viewport.Camera.framing(
                 session.scene.bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) },
@@ -73,12 +73,36 @@ class SessionTest {
     }
 
     @Test
-    fun theWindowContentRendersOffScreen() {
-        val session = Session(SampleModel.document(), SampleModel.TITLE)
-        selectHoleWall(session)
-        val file = File(System.getProperty("java.io.tmpdir"), "dittocad-snapshot-test.png")
-        writeSnapshot(session, file, width = 1200, height = 760)
-        assertTrue(file.length() > 10_000, "the snapshot is ${file.length()} bytes")
-        file.delete()
+    fun undoAndRedoStepThroughEditsAndANewEditDropsWhatWasUndone() {
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
+        val session = workspace.front
+        val original = session.document
+        assertTrue(!workspace.runKeys("Ctrl+Z"), "nothing to undo before an edit")
+        session.setParameter("hole", "6 mm")
+        val edited = session.document
+        assertTrue(workspace.runKeys("Ctrl+Z"))
+        assertEquals(original, session.document)
+        assertTrue(workspace.runKeys("Ctrl+Y"))
+        assertEquals(edited, session.document)
+        session.undo()
+        session.setParameter("thickness", "10 mm")
+        assertTrue(!session.canRedo, "an edit after an undo drops the undone edit")
+    }
+
+    @Test
+    fun tabsOpenNewPartsCloseToTheirNeighbourAndNeverLeaveTheWindowEmpty() {
+        val sample = Session(SampleModel.document(), SampleModel.TITLE)
+        val workspace = Workspace(sample)
+        assertTrue(workspace.runKeys("Ctrl+T"))
+        workspace.newPart()
+        assertEquals(listOf(SampleModel.TITLE, "Untitled part", "Untitled part 2"), workspace.sessions.map { it.title })
+        assertTrue(workspace.front.scene.bodies.isEmpty(), "a new part is empty")
+        workspace.show(workspace.sessions[1])
+        workspace.close(workspace.front)
+        assertEquals("Untitled part 2", workspace.front.title, "the tab after the closed one comes to front")
+        workspace.move(1, 0)
+        assertEquals(listOf("Untitled part 2", SampleModel.TITLE), workspace.sessions.map { it.title })
+        workspace.sessions.toList().forEach(workspace::close)
+        assertEquals(listOf("Untitled part"), workspace.sessions.map { it.title }, "closing the last tab leaves a new part")
     }
 }

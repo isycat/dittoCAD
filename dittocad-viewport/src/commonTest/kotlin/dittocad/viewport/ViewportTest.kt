@@ -55,23 +55,35 @@ class ViewportTest {
     }
 
     @Test
-    fun theHoleWallReportsItsDiameterAndAxisAngles() {
+    fun theHoleWallShowsItsDiameterOnceAcrossARimSquareToTheView() {
         val wall = plate.faces.single { it.name == FaceName("drill.side0") }
-        val shown = inspect(FaceKey("plate", wall)).associate { it.label to it.value }
-        assertEquals("12 mm", shown["diameter"])
-        assertEquals("(0, 0, 1)", shown["axis"])
-        assertEquals("0°", shown["axis to Z"])
-        assertEquals("90°", shown["axis to X"])
+        val view = Vec3(1.0, 1.0, -1.0)
+        val shown = annotate(FaceKey("plate", wall), view)
+        assertEquals(listOf("Ø 12 mm"), shown.map { it.text }, "the two rims are one size")
+        shown.filterIsInstance<Annotation.Span>().forEach { span ->
+            val across = span.to - span.from
+            assertEquals(null, span.away, "a diameter is drawn on its circle")
+            assertTrue(abs(across.length - 12.0) < 1e-9 && abs(across dot Vec3.Z) < 1e-9 && abs(across dot view) < 1e-9)
+        }
     }
 
     @Test
-    fun theTopFaceReportsItsNormalAreaAndAxisAngles() {
+    fun theTopFaceShowsItsLengthAndWidthBesideItsEdgesTheHolesDiameterAndTheArea() {
         val top = plate.faces.single { it.name == FaceName("plate.top") }
-        val shown = inspect(FaceKey("plate", top)).associate { it.label to it.value }
-        assertEquals("(0, 0, 1)", shown["normal"])
-        assertEquals("0°", shown["normal to Z"])
-        assertEquals("90°", shown["normal to Y"])
-        assertEquals("2286.903 mm²", shown["area"], "60 x 40 less the 12 mm hole")
+        val shown = annotate(FaceKey("plate", top), Vec3(0.0, 0.0, -1.0))
+        assertEquals(
+            listOf("2286.903 mm²", "40 mm", "60 mm", "Ø 12 mm"),
+            shown.map { it.text }.sorted(),
+            "60 x 40 less the 12 mm hole",
+        )
+        shown.filterIsInstance<Annotation.Span>().mapNotNull { span -> span.away?.let { (span.from + span.to) / 2.0 + it } }
+            .forEach { beside -> assertTrue(beside.x !in 0.0..60.0 || beside.y !in 0.0..40.0, "$beside is off the face") }
+    }
+
+    @Test
+    fun sizesAreWrittenToTheMicrometreWithoutExponentsOrStrayDigits() {
+        val values = listOf(0.1 + 0.2, 1e7, 2286.9026, -0.0004, -1.5, 12.0)
+        assertEquals(listOf("0.3", "10000000", "2286.903", "0", "-1.5", "12"), values.map(::decimal))
     }
 
     @Test

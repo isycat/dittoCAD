@@ -1,4 +1,4 @@
-package dittocad.app
+package dittocad.ui
 
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeOperation
@@ -29,3 +29,7 @@ object SampleModel {
             ),
         ).first
 }
+
+/** Selects the wall the through hole leaves in the plate, as a user clicking it would. */
+fun selectHoleWall(session: Session) =
+    session.select(session.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F3.side0") })
