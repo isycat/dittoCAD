@@ -16,6 +16,26 @@ value class FeatureId(val value: String) : Comparable<FeatureId> {
     override fun toString(): String = value
 }
 
+/** An element's identity: assigned once, never reused, kept through every edit and every save. */
+@Serializable
+@JvmInline
+value class ElementId(val value: String) : Comparable<ElementId> {
+    /** The number in the id, so E10 sorts after E9. */
+    private val ordinal: Int get() = value.drop(1).toIntOrNull() ?: Int.MAX_VALUE
+
+    override fun compareTo(other: ElementId): Int = compareValuesBy(this, other, { it.ordinal }, { it.value })
+
+    override fun toString(): String = value
+}
+
+/**
+ * A part of the part: the features and elements whose element or [parent] it is. Its features act on its own bodies
+ * only, those it and its elements make; the features around it act on those bodies as on any other. The part itself
+ * is the element with no id, so [parent] null means the part.
+ */
+@Serializable
+data class Element(val id: ElementId, val name: String, val parent: ElementId? = null)
+
 /** A body's identity: the feature that made it, and for a program, the name it declared the body under. */
 @Serializable
 @JvmInline
@@ -107,8 +127,8 @@ sealed interface FeatureDefinition {
 }
 
 /**
- * A feature. [priority] orders it after features of lower priority wherever order matters and dependencies leave a
- * choice; the default 0 suits almost every feature.
+ * A feature, in [element], or the part itself when that is null. [priority] orders it after features of lower priority
+ * wherever order matters and dependencies leave a choice; the default 0 suits almost every feature.
  */
 @Serializable
 data class Feature(
@@ -117,9 +137,13 @@ data class Feature(
     val definition: FeatureDefinition,
     val priority: Int = 0,
     val suppressed: Boolean = false,
+    val element: ElementId? = null,
 )
 
-/** A model: its parameters and features. The order features evaluate in is derived, never stored. */
+/**
+ * A model: its parameters, its features and the elements they are composed into. The order features evaluate in is
+ * derived, never stored.
+ */
 @Serializable
 data class Document(
     val format: String = FORMAT,
@@ -127,13 +151,35 @@ data class Document(
     val parameters: List<Parameter> = emptyList(),
     val features: List<Feature> = emptyList(),
     val nextFeature: Int = 1,
+    val elements: List<Element> = emptyList(),
+    val nextElement: Int = 1,
 ) {
     fun feature(id: FeatureId): Feature = features.first { it.id == id }
 
-    /** Adds a feature with a new id; returns the document and the id. */
-    fun adding(name: String, definition: FeatureDefinition, priority: Int = 0): Pair<Document, FeatureId> {
+    fun element(id: ElementId): Element = elements.first { it.id == id }
+
+    /** Adds a feature with a new id to [element], or to the part when that is null; returns the document and the id. */
+    fun adding(name: String, definition: FeatureDefinition, priority: Int = 0, element: ElementId? = null): Pair<Document, FeatureId> {
         val id = FeatureId("F$nextFeature")
-        return copy(features = features + Feature(id, name, definition, priority), nextFeature = nextFeature + 1) to id
+        return copy(features = features + Feature(id, name, definition, priority, element = element), nextFeature = nextFeature + 1) to id
+    }
+
+    /** Adds an empty element with a new id to [parent], or to the part when that is null; returns the document and the id. */
+    fun addingElement(name: String, parent: ElementId? = null): Pair<Document, ElementId> {
+        val id = ElementId("E$nextElement")
+        return copy(elements = elements + Element(id, name, parent), nextElement = nextElement + 1) to id
+    }
+
+    /** [element] and every element inside it, however deep. */
+    fun within(element: ElementId): Set<ElementId> = elements.filter { it.parent == element }.flatMap { within(it.id) }.toSet() + element
+
+    /** The elements [element] is inside, the nearest first; empty for an element of the part itself. */
+    fun ancestors(element: ElementId): List<ElementId> = generateSequence(element(element).parent) { element(it).parent }.toList()
+
+    /** The document without [element], what it is composed of included. */
+    fun removingElement(element: ElementId): Document {
+        val gone = within(element)
+        return copy(elements = elements.filterNot { it.id in gone }, features = features.filterNot { it.element in gone })
     }
 
     fun updating(id: FeatureId, change: (Feature) -> Feature): Document =
@@ -153,6 +199,8 @@ data class Document(
 
     companion object {
         const val FORMAT = "dittocad"
-        const val VERSION = 1
+
+        // Version 2 adds elements; a version 1 part is all the part's own features.
+        const val VERSION = 2
     }
 }

@@ -1,0 +1,50 @@
+package dittocad.ui
+
+import com.isycat.compose.ui.FileTypeFilter
+import com.isycat.compose.ui.NativeFileDialogs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.awt.Window
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+/**
+ * Parts' files on the desktop: opened and saved through the platform's own dialogs, modal to the window [owner] gives,
+ * each file's place its path, and every write made whole beside the file before it replaces it.
+ */
+class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
+    override suspend fun pick(): OpenedFile? =
+        NativeFileDialogs.openFiles(owner(), "Open part", filters = listOf(PARTS)).firstOrNull()?.let { read(it.path) }
+
+    override suspend fun read(place: String): OpenedFile = withContext(Dispatchers.IO) {
+        val file = File(place)
+        if (!file.isFile) throw FileFailure("${file.path} is not there any more")
+        try {
+            OpenedFile(file.nameWithoutExtension, file.readText(), file.path)
+        } catch (failed: IOException) {
+            throw FileFailure("${file.path} could not be read: ${failed.message}", failed)
+        }
+    }
+
+    override suspend fun write(text: String, name: String, place: String?): SavedFile? {
+        val file = place?.let(::File)
+            ?: NativeFileDialogs.saveFile(owner(), "Save part", fileName = "$name.$PART_EXTENSION", filter = PARTS)
+            ?: return null
+        withContext(Dispatchers.IO) {
+            try {
+                val writing = File(file.path + ".writing")
+                writing.writeText(text)
+                Files.move(writing.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (failed: IOException) {
+                throw FileFailure("${file.path} could not be written: ${failed.message}", failed)
+            }
+        }
+        return SavedFile(file.nameWithoutExtension, file.path)
+    }
+
+    private companion object {
+        val PARTS = FileTypeFilter("dittoCAD parts", PART_EXTENSION)
+    }
+}

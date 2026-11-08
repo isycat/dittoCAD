@@ -7,6 +7,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.test.Test
@@ -115,11 +116,50 @@ class ViewportTest {
     }
 
     @Test
-    fun orbitingKeepsTheTargetAndDistanceAndStopsShortOfThePoles() {
+    fun orbitingKeepsTheTargetAndDistanceAndStopsAtThePoles() {
         val camera = Camera.framing(plate.bounds)
         val turned = camera.orbited(0.7, 10.0)
         assertEquals(camera.target, turned.target)
         assertTrue(abs(turned.eye.distanceTo(turned.target) - camera.distance) < 1e-9)
-        assertEquals(1.5, turned.pitch)
+        assertEquals(PI / 2, turned.pitch)
+    }
+
+    @Test
+    fun aViewStraightDownLooksAlongZWithXToTheRightAndTheFrontAtTheBottom() {
+        val top = Camera.framing(plate.bounds).turnedTo(Vec3.Z)
+        assertTrue((top.facing - Vec3.Z).length < 1e-12, "the eye is straight above the target")
+        val right = top.onScreen(Vec3.X)
+        val up = top.onScreen(Vec3.Y)
+        assertTrue(abs(right.x - 1) < 1e-12 && abs(right.y) < 1e-12, "X runs to the right: $right")
+        assertTrue(abs(up.y - 1) < 1e-12 && abs(up.x) < 1e-12, "Y, away from the front, runs up: $up")
+        val pixel = top.project(top.target, 200, 100)!!.pixel
+        assertTrue(abs(pixel.x - 100) < 1e-9 && abs(pixel.y - 50) < 1e-9, "the target stays in the middle")
+    }
+
+    @Test
+    fun panningMovesWhatIsAtTheTargetWithThePointer() {
+        val camera = Camera.framing(plate.bounds)
+        val panned = camera.panned(30.0, -20.0, 400)
+        val pixel = panned.project(camera.target, 600, 400)!!.pixel
+        assertTrue(abs(pixel.x - 330) < 1e-6 && abs(pixel.y - 180) < 1e-6, "$pixel")
+    }
+
+    @Test
+    fun zoomingKeepsWhatIsUnderThePointerOnTheTargetsPlaneUnderIt() {
+        val camera = Camera.framing(plate.bounds)
+        val ray = camera.ray(450.0, 120.0, 600, 400)
+        val under = ray.origin + ray.direction * (camera.distance / (ray.direction dot (camera.target - camera.eye).normalized()))
+        val zoomed = camera.zoomed(0.5, 450.0, 120.0, 600, 400)
+        val pixel = zoomed.project(under, 600, 400)!!.pixel
+        assertTrue(abs(pixel.x - 450) < 1e-6 && abs(pixel.y - 120) < 1e-6, "$pixel")
+        assertTrue(abs(zoomed.distance - camera.distance / 2) < 1e-9)
+    }
+
+    @Test
+    fun marksBlendAFacesPixelsTowardsTheirColourAndLeaveTheRestAlone() {
+        val frame = RenderedFrame(2, 1, intArrayOf(Rgb(100, 100, 100).argb(), Rgb(10, 20, 30).argb()), intArrayOf(1, 0), DoubleArray(2))
+        val marked = frame.marked(listOf(null, Mark(Rgb(200, 0, 100), 0.5)))
+        assertEquals(Rgb(150, 50, 100).argb(), marked[0])
+        assertEquals(frame.colors[1], marked[1], "the background is not marked")
     }
 }

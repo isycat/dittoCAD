@@ -1,0 +1,261 @@
+package dittocad.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dittocad.model.document.BodyId
+import dittocad.model.document.Document
+import dittocad.model.document.Element
+import dittocad.model.document.ElementId
+import dittocad.model.document.ExtrudeOperation
+import dittocad.model.document.Feature
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
+import dittocad.model.evaluation.Evaluation
+import dittocad.model.evaluation.FeatureOutcome
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+
+/** Marks each element's row in the elements panel, and each volume's. */
+const val ELEMENT_ROW = "element-row"
+const val VOLUME_ROW = "volume-row"
+
+/** A volume shaping a body: the feature whose volume it is, and whether it adds to the body or takes from it. */
+data class Volume(val feature: FeatureId, val adds: Boolean)
+
+/** A body and the volumes it is made of, in the order they applied. */
+data class Composition(val body: BodyId, val volumes: List<Volume>)
+
+/**
+ * The part's bodies, each with the volumes it is made of, read from what each feature did when it applied: the volume
+ * that made it, those joined to it, with what the bodies a join merged into it were made of, and those cut from it.
+ */
+fun compositionOf(document: Document, evaluation: Evaluation): List<Composition> {
+    val features = document.features.associateBy { it.id }
+    val made = evaluation.order.fold(emptyMap<BodyId, List<Volume>>()) { volumes, id ->
+        val done = evaluation.outcomes[id] as? FeatureOutcome.Done ?: return@fold volumes
+        val joins = features[id]?.let(::joins) == true
+        val volume = Volume(id, adds = joins || done.created.isNotEmpty())
+        val merged = if (joins) done.removed.flatMap { volumes[it].orEmpty() } else emptyList()
+        val modified = done.modified.mapIndexed { index, body ->
+            body to volumes[body].orEmpty() + (if (index == 0) merged else emptyList()) + volume
+        }
+        volumes - done.removed.toSet() + done.created.associateWith { listOf(volume) } + modified
+    }
+    return evaluation.bodies.keys.sorted().map { Composition(it, made[it].orEmpty()) }
+}
+
+private fun joins(feature: Feature): Boolean = (feature.definition as? FeatureDefinition.Extrude)?.operation is ExtrudeOperation.Join
+
+/** What a feature does, in a word. */
+fun kindOf(feature: Feature): String = when (val definition = feature.definition) {
+    is FeatureDefinition.Code -> "code"
+    is FeatureDefinition.Extrude -> when (definition.operation) {
+        ExtrudeOperation.NewBody -> "extrude"
+        is ExtrudeOperation.Cut -> "cut"
+        is ExtrudeOperation.Join -> "join"
+    }
+}
+
+/** Whether a feature adds material, as making or joining a body does, rather than taking it away. */
+private fun adds(feature: Feature): Boolean = (feature.definition as? FeatureDefinition.Extrude)?.operation !is ExtrudeOperation.Cut
+
+/**
+ * The elements panel: what the part, or the element being edited in place, is composed of, not its history. Its
+ * elements come first, each opened in place with its edit button or a double click, then its own volumes in the order
+ * they apply, those that add and those that take away, each with its state. Bodies can be hidden by the element or the
+ * volume that made them. Pointing at a row lights what it stands for in the viewport, and a click selects it.
+ */
+@Composable
+fun ElementsContent(session: Session) {
+    val folded = remember { mutableStateMapOf<ElementId, Boolean>() }
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 6.dp)) {
+        val scope = session.view.editing
+        val empty = session.document.elements.none { it.parent == scope } && session.document.features.none { it.element == scope }
+        if (empty) Caption("Nothing yet: add a body from the palette", Modifier.padding(8.dp))
+        ScopeRows(session, scope, depth = 0, folded)
+    }
+}
+
+@Composable
+private fun ScopeRows(session: Session, scope: ElementId?, depth: Int, folded: MutableMap<ElementId, Boolean>) {
+    val document = session.document
+    document.elements.filter { it.parent == scope }.sortedBy { it.id }.forEach { element ->
+        val open = folded[element.id] != true
+        ElementRow(session, element, depth, open) { folded[element.id] = open }
+        if (open) ScopeRows(session, element.id, depth + 1, folded)
+    }
+    val own = document.features.filter { it.element == scope }
+    val applied = session.evaluation.order.mapNotNull { id -> own.firstOrNull { it.id == id } }
+    (applied + own.filterNot { it in applied }).forEach { VolumeRow(session, it, depth) }
+}
+
+@Composable
+private fun ElementRow(session: Session, element: Element, depth: Int, open: Boolean, toggle: () -> Unit) {
+    val made = session.bodiesMadeIn(element.id)
+    val hidden = made.isNotEmpty() && made.all { it in session.view.hidden }
+    TreeRow(session, Selection.Element(element.id), ELEMENT_ROW, opens = { session.view.enter(element.id) }) {
+        Spacer(Modifier.width(INDENT * depth))
+        PanelButton(
+            if (open) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            if (open) "Fold" else "Unfold",
+            onClick = toggle,
+        )
+        RowIcon(Icons.Outlined.Category, MaterialTheme.colorScheme.primary)
+        RowText(element.name, Modifier.weight(1f), dim = hidden)
+        PanelButton(Icons.Outlined.Edit, "Edit in place") { session.view.enter(element.id) }
+        if (made.isNotEmpty()) Visibility(session, made, hidden)
+    }
+}
+
+@Composable
+private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
+    val outcome = session.evaluation.outcomes[feature.id]
+    val why = when {
+        outcome is FeatureOutcome.Failed -> outcome.problem.message
+        feature.suppressed -> "suppressed"
+        outcome == null -> "not applied"
+        else -> null
+    }
+    val made = session.scene.bodies.map { BodyId(it.id) }.filter { it.creator == feature.id }.toSet()
+    val hidden = made.isNotEmpty() && made.all { it in session.view.hidden }
+    TreeRow(session, Selection.Feature(feature.id), VOLUME_ROW) {
+        Spacer(Modifier.width(INDENT * depth + FOLD_SPACE))
+        val failed = outcome is FeatureOutcome.Failed
+        val adds = adds(feature)
+        val icon = when {
+            failed -> Icons.Outlined.ErrorOutline
+            feature.definition is FeatureDefinition.Code -> Icons.Outlined.Code
+            adds -> Icons.Outlined.AddCircleOutline
+            else -> Icons.Outlined.RemoveCircleOutline
+        }
+        val tint = when {
+            failed -> MaterialTheme.colorScheme.error
+            why != null -> MaterialTheme.colorScheme.outline
+            adds -> Included
+            else -> MaterialTheme.colorScheme.error
+        }
+        RowIcon(icon, tint)
+        Column(Modifier.weight(1f)) {
+            RowText(feature.name, dim = why != null || hidden)
+            why?.let { Caption(it, Modifier.padding(bottom = 4.dp)) }
+        }
+        Caption(kindOf(feature), Modifier.padding(end = if (made.isEmpty()) 8.dp else 0.dp))
+        if (made.isNotEmpty()) Visibility(session, made, hidden)
+    }
+}
+
+/** Shows or hides [bodies] together. */
+@Composable
+private fun Visibility(session: Session, bodies: Set<BodyId>, hidden: Boolean) {
+    PanelButton(if (hidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (hidden) "Show" else "Hide") {
+        bodies.forEach { session.view.setHidden(it, !hidden) }
+    }
+}
+
+/**
+ * A row standing for [stands]: lit while the pointer is on it, filled while it is selected, selecting it when clicked;
+ * a second click soon after on the same row [opens] what it stands for, where that can be opened.
+ */
+@Composable
+private fun TreeRow(
+    session: Session,
+    stands: Selection,
+    tag: String,
+    opens: (() -> Unit)? = null,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val selected = session.view.selection == stands
+    val doubleClick = LocalViewConfiguration.current.doubleTapTimeoutMillis
+    var lastClick by remember { mutableStateOf<TimeMark?>(null) }
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = ROW_HEIGHT)
+            .testTag(tag)
+            .background(if (selected) colors.secondaryContainer else Color.Transparent, MaterialTheme.shapes.small)
+            .pointerInput(stands) {
+                awaitPointerEventScope {
+                    while (true) {
+                        when (awaitPointerEvent().type) {
+                            PointerEventType.Enter -> session.view.pointing = stands
+                            PointerEventType.Exit -> if (session.view.pointing == stands) session.view.pointing = null
+                        }
+                    }
+                }
+            }
+            .clickable {
+                val again = lastClick?.let { it.elapsedNow().inWholeMilliseconds <= doubleClick } == true
+                if (again && opens != null) {
+                    lastClick = null
+                    opens()
+                } else {
+                    lastClick = TimeSource.Monotonic.markNow()
+                    session.view.select(stands)
+                }
+            }
+            .padding(horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+}
+
+@Composable
+private fun RowIcon(icon: ImageVector, tint: Color) = Icon(icon, null, Modifier.padding(horizontal = 6.dp).size(ROW_ICON), tint = tint)
+
+@Composable
+private fun RowText(text: String, modifier: Modifier = Modifier, dim: Boolean = false) = Text(
+    text,
+    style = MaterialTheme.typography.bodyMedium,
+    color = if (dim) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+    modifier = modifier,
+)
+
+private val ROW_HEIGHT = 32.dp
+private val ROW_ICON = 18.dp
+private val INDENT = 18.dp
+
+// Where a volume's icon starts, under its element's fold button.
+private val FOLD_SPACE = 28.dp

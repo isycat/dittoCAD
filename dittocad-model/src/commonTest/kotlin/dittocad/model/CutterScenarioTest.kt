@@ -2,6 +2,7 @@ package dittocad.model
 
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
@@ -166,6 +167,26 @@ class CutterScenarioTest {
         val outcome = evaluation.outcomes.getValue(cut)
         assertTrue(outcome is FeatureOutcome.Failed && "F2" in outcome.problem.message, "outcome: $outcome")
         assertTrue(outcome.problem.remedy != null)
+    }
+
+    @Test
+    fun aNegativeDistanceSweepsTheProfileWhereItIsDrawn() {
+        val document = Document()
+            .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "10 mm")).first
+            .adding(
+                "pocket",
+                FeatureDefinition.Extrude(
+                    ProfileDefinition.Rectangle("10 mm", "20 mm"),
+                    "-4 mm",
+                    origin = listOf("5 mm", "5 mm", "10 mm"),
+                    operation = ExtrudeOperation.Cut(),
+                ),
+            ).first
+        val evaluation = Evaluator().evaluate(document)
+        val pocket = evaluation.tools.getValue(FeatureId("F2")).bounds
+        assertEquals(Vec3(5.0, 5.0, 6.0), pocket.min, "the pocket starts where its corner is drawn and goes down")
+        assertEquals(Vec3(15.0, 25.0, 10.0), pocket.max)
+        assertNear(40.0 * 40.0 * 10.0 - 10.0 * 20.0 * 4.0, volume(evaluation.bodies.getValue(BodyId("F1"))), "the pocket's volume")
     }
 
     private fun assertNear(expected: Double, actual: Double, what: String = "") {

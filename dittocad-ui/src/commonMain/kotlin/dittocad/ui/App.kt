@@ -1,11 +1,8 @@
 package dittocad.ui
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,317 +10,436 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.CommandPalette
 import com.isycat.compose.components.PaletteItem
 import com.isycat.compose.ui.TitleBarWindow
-import dittocad.model.document.ExtrudeOperation
-import dittocad.model.document.FeatureDefinition
-import dittocad.model.document.FeatureId
-import dittocad.model.evaluation.FeatureOutcome
-import dittocad.model.units.Quantity
-import dittocad.viewport.Annotation
-import dittocad.viewport.Rasterizer
-import dittocad.viewport.RenderedFrame
-import dittocad.viewport.annotate
-import dittocad.viewport.clearance
-import dittocad.viewport.meshClearance
-import org.jetbrains.skia.Image
-import org.jetbrains.skia.ImageInfo
+import dittocad.model.document.ElementId
+import dittocad.model.evaluation.makerOf
+import dittocad.viewport.FaceKey
 import kotlin.math.roundToInt
+import kotlin.time.Duration
 
-/** Marks each row of the feature list, in the order they are shown. */
-const val FEATURE_ROW = "feature-row"
+/** Marks the window's content, which has the keyboard whenever no field does. */
+const val APP_ROOT = "app-root"
+
+/** The window's content as a focus target, given back the keyboard when a field or the viewport lets it go. */
+val LocalHome = staticCompositionLocalOf<FocusRequester?> { null }
+
+/** Marks the status line, and the selection's actions beside it. */
+const val STATUS_LINE = "status-line"
+const val SELECTION_ACTIONS = "selection-actions"
 
 /**
  * The window's content, the same on every platform: the title bar (the window's own on the desktop, given [window], with
- * the app's [icon]), then the part in front: its features in the order they evaluate, the viewport with the selection's
- * sizes drawn on it, and the selected feature.
+ * the app's [icon]), then what the tab in front shows: a part, its viewport filling the window with the panels floating
+ * over it, a start page or the settings. [quit] ends the app once the user has said what becomes of changes not saved.
  */
 @Composable
-fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = null) {
+fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = null, quit: () -> Unit = {}) {
+    val typing = remember(workspace) { { focused: Boolean -> workspace.typing = focused } }
+    // Where the keyboard rests when no field has it, so keys reach the keymap from the start and after any field.
+    val home = remember { FocusRequester() }
+    LaunchedEffect(home) { home.requestFocus() }
+    workspace.files?.let { files -> LaunchedEffect(files) { files.serve() } }
     DittoTheme {
-        Surface(Modifier.fillMaxSize().onPreviewKeyEvent { handleKey(workspace, it) }, color = MaterialTheme.colorScheme.background) {
-            Box {
-                Column(Modifier.fillMaxSize()) {
-                    DittoTitleBar(workspace, window, icon)
-                    key(workspace.front) { PartView(workspace.front) }
-                    StatusBar(workspace.front)
+        CompositionLocalProvider(LocalTyping provides typing, LocalHome provides home) {
+            val keys = Modifier.focusRequester(home).focusable().onKeyEvent { handleKey(workspace, it) }
+            Surface(Modifier.fillMaxSize().testTag(APP_ROOT).then(keys), color = MaterialTheme.colorScheme.background) {
+                Box {
+                    Column(Modifier.fillMaxSize()) {
+                        DittoTitleBar(workspace, window, icon)
+                        workspace.files?.let { files -> files.failure?.let { reason -> FailureBar(reason) { files.failure = null } } }
+                        when (val tab = workspace.shown) {
+                            is Tab.Part -> key(tab.session) { PartScreen(workspace, tab.session) }
+                            is Tab.Start -> StartPage(workspace, Modifier.weight(1f))
+                            Tab.Settings -> SettingsPage(workspace, Modifier.weight(1f))
+                        }
+                    }
+                    if (workspace.paletteOpen) Palette(workspace)
+                    workspace.closing?.let { tab -> ClosingDialog(workspace, tab) }
+                    if (workspace.quitting) QuittingDialog(workspace, quit)
                 }
-                if (workspace.paletteOpen) Palette(workspace)
             }
         }
     }
 }
 
-/** Runs the command a key press is bound to, and says whether one ran. */
-fun handleKey(workspace: Workspace, event: KeyEvent): Boolean =
-    event.type == KeyEventType.KeyDown && keysOf(event)?.let(workspace::runKeys) == true
-
-/** A key press as the keymap writes it: modifiers, then the key's name, as `Ctrl+Space`; null for a key with no name. */
-private fun keysOf(event: KeyEvent): String? = keyName(event.key)?.let { name ->
-    buildString {
-        if (event.isCtrlPressed) append("Ctrl+")
-        if (event.isShiftPressed) append("Shift+")
-        if (event.isAltPressed) append("Alt+")
-        append(name)
-    }
+/**
+ * Runs the command a key press is bound to, and says whether one ran. While a text field has the keyboard, only keys
+ * with Ctrl or Alt reach the keymap, so typing never runs a command.
+ */
+fun handleKey(workspace: Workspace, event: KeyEvent): Boolean {
+    if (event.type != KeyEventType.KeyDown) return false
+    if (workspace.typing && !event.isCtrlPressed && !event.isAltPressed) return false
+    return keysOf(event)?.let(workspace::runKeys) == true
 }
 
+/**
+ * A part as it is worked on: the viewport under everything, the selection's actions beside the selection, the panels
+ * floating at the edges with the view cube, the status line along the bottom, and the right button's menu.
+ */
 @Composable
-private fun ColumnScope.PartView(session: Session) {
-    var chosen by remember { mutableStateOf(session.document.features.lastOrNull()?.id) }
-    val selected = chosen?.takeIf { id -> session.document.features.any { it.id == id } }
-    Row(Modifier.weight(1f).fillMaxWidth()) {
-        FeatureList(session, selected) { chosen = it }
-        VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Viewport(session, Modifier.weight(1f).fillMaxHeight())
-        VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        FeaturePanel(session, selected)
-    }
-}
-
-/** A pane's section heading, in the accent, as cardSTUDIO's. */
-@Composable
-private fun Heading(text: String) = Text(
-    text,
-    style = MaterialTheme.typography.titleSmall,
-    color = MaterialTheme.colorScheme.primary,
-    modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
-)
-
-@Composable
-private fun Caption(text: String, modifier: Modifier = Modifier) =
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
-
-private fun kindOf(definition: FeatureDefinition): String = when (definition) {
-    is FeatureDefinition.Code -> "code"
-    is FeatureDefinition.Extrude -> when (definition.operation) {
-        ExtrudeOperation.NewBody -> "extrude"
-        is ExtrudeOperation.Cut -> "cut"
-        is ExtrudeOperation.Join -> "join"
-    }
-}
-
-@Composable
-private fun FeatureList(session: Session, selected: FeatureId?, onSelect: (FeatureId) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Column(Modifier.width(260.dp).fillMaxHeight().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Heading("Features")
-        if (session.document.features.isEmpty()) Caption("No features yet")
-        session.evaluation.order.forEach { id ->
-            val feature = session.document.feature(id)
-            val failed = session.evaluation.outcomes[id] is FeatureOutcome.Failed
-            val shape = MaterialTheme.shapes.small
-            val row = Modifier.fillMaxWidth().testTag(FEATURE_ROW)
-                .background(if (id == selected) colors.secondaryContainer else colors.surface, shape)
-                .clickable { onSelect(id) }
-                .padding(horizontal = 10.dp, vertical = 8.dp)
-            Column(row) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        feature.name,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (failed) colors.error else colors.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Caption(kindOf(feature.definition))
-                }
-                session.evaluation.targetsOf(id)?.targets?.let { targets ->
-                    Caption("cuts ${targets.joinToString().ifEmpty { "nothing" }}")
-                }
-                if (feature.priority != 0) Caption("priority ${feature.priority}")
-            }
+private fun ColumnScope.PartScreen(workspace: Workspace, session: Session) {
+    var menuAt by remember { mutableStateOf<Offset?>(null) }
+    LaunchedEffect(session.view.turning) {
+        session.view.turning?.let { direction ->
+            turnView(session, direction)
+            session.view.turning = null
         }
     }
-}
-
-@Composable
-private fun Viewport(session: Session, modifier: Modifier) {
-    val colors = MaterialTheme.colorScheme
-    BoxWithConstraints(modifier.background(colors.background)) {
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
         val density = LocalDensity.current
-        val width = with(density) { maxWidth.toPx() }.roundToInt().coerceAtLeast(1)
-        val height = with(density) { maxHeight.toPx() }.roundToInt().coerceAtLeast(1)
-        val scene = session.scene
-        val camera = session.camera
-        val selection = session.selection
-        val rasterizer = remember(colors) { Rasterizer(background = colors.background.toRgb(), highlight = colors.primary.toRgb()) }
-        val frame = remember(scene, camera, selection, width, height, rasterizer) {
-            rasterizer.render(scene, camera, width, height, selection.toSet())
+        val size = with(density) { IntSize(maxWidth.roundToPx(), maxHeight.roundToPx()) }
+        Viewport(session, menu = { menuAt = it }, opens = { face -> face?.let { open(session, it) } }, modifier = Modifier.fillMaxSize())
+        SelectionActions(workspace, session, size)
+        Row(Modifier.fillMaxSize().padding(start = PANEL_GAP, top = PANEL_GAP, end = PANEL_GAP, bottom = STATUS_HEIGHT)) {
+            PanelColumn(Side.LEFT, workspace.panels) { panel -> PanelFor(panel, workspace, session) }
+            Spacer(Modifier.weight(1f))
+            PanelColumn(Side.RIGHT, workspace.panels, above = {
+                ViewCube(session.view.camera, { session.view.turning = it.direction })
+            }) { panel ->
+                PanelFor(panel, workspace, session)
+            }
         }
-        val picking = Modifier.pointerInput(frame) {
-            detectTapGestures { at -> session.select(scene.keyOf(frame.idAt(at.x.roundToInt(), at.y.roundToInt()))) }
-        }
-        val orbiting = Modifier.pointerInput(Unit) {
-            detectDragGestures { _, drag -> session.camera = session.camera.orbited(-drag.x * ORBIT_RATE, drag.y * ORBIT_RATE) }
-        }
-        Image(bitmapOf(frame), contentDescription = "model view", modifier = Modifier.fillMaxSize().then(picking).then(orbiting))
-        Dimensions(annotationsOf(session), camera, frame.width, frame.height)
-        if (scene.bodies.isEmpty()) Caption("Empty part", Modifier.align(Alignment.Center))
+        EditingPath(session, workspace.keymap.keysFor(Commands.BACK), Modifier.align(Alignment.TopCenter).padding(top = PANEL_GAP))
+        StatusLine(session, Modifier.align(Alignment.BottomStart))
+        menuAt?.let { at -> ContextMenu(workspace, at) { menuAt = null } }
     }
 }
 
-/** What the selection shows: one face's sizes, or the clearance between two bodies' faces. */
-private fun annotationsOf(session: Session): List<Annotation> {
-    val selection = session.selection
-    if (selection.size == 1) return annotate(selection.single(), session.camera.target - session.camera.eye)
-    val bodies = selection.map { key -> session.scene.bodies.first { it.id == key.body } }.distinct()
-    if (selection.size != 2 || bodies.size != 2) return emptyList()
-    val (distance, from, to) = meshClearance(bodies[0].mesh, bodies[1].mesh)
-    return listOf(clearance(distance, from, to, Session.CHORD_TOLERANCE))
+/**
+ * Opens what a double click on [face] reaches: the element of the part, or of the element being edited, that the face
+ * was made in, for editing in place; or, for a face made by one of its own features, that feature in the inspector.
+ */
+private fun open(session: Session, face: FaceKey) {
+    val feature = makerOf(face.face.name)
+    val element = session.document.childOf(session.view.editing, feature)
+    if (element == null) session.view.select(Selection.Feature(feature)) else session.view.enter(element)
 }
 
+/**
+ * Where editing in place is, at the top of the viewport: the part, then each element down to the one being edited, a
+ * click on any going back to it, and a button that goes back up one, as [keys] do.
+ */
 @Composable
-private fun FeaturePanel(session: Session, selected: FeatureId?) {
-    Column(Modifier.width(340.dp).fillMaxHeight().padding(horizontal = 16.dp)) {
-        Heading("Parameters")
-        if (session.document.parameters.isEmpty()) Caption("No parameters yet")
-        session.document.parameters.forEach { parameter ->
-            ExpressionRow(parameter.name, parameter.expression) { session.setParameter(parameter.name, it) }
-        }
-        val feature = selected?.let(session.document::feature) ?: return@Column
-        Heading(feature.name)
-        when (val definition = feature.definition) {
-            is FeatureDefinition.Code -> CodeEditor(session, selected, definition.source)
-            is FeatureDefinition.Extrude -> Targets(session, selected, definition)
+private fun EditingPath(session: Session, keys: String?, modifier: Modifier) {
+    val editing = session.view.editing ?: return
+    val document = session.document
+    val path = (listOf(editing) + document.ancestors(editing)).reversed()
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = BAR_SHADOW,
+        modifier = modifier.testTag(EDITING_PATH),
+    ) {
+        Row(Modifier.padding(start = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Crumb(session.title, current = false) { session.view.enter(null) }
+            path.forEach { id ->
+                Icon(
+                    Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    null,
+                    Modifier.size(PATH_ARROW),
+                    tint = MaterialTheme.colorScheme.outline,
+                )
+                Crumb(document.element(id).name, current = id == editing) { session.view.enter(id) }
+            }
+            val up = document.element(editing).parent?.let { document.element(it).name } ?: session.title
+            PanelButton(Icons.Outlined.Close, "Back to $up" + keys?.let { " ($it)" }.orEmpty()) {
+                session.view.enter(document.element(editing).parent)
+            }
         }
     }
 }
 
-/** A text field as cardSTUDIO's: outlined and rounded, with a caret in the accent. */
 @Composable
-private fun Field(
-    value: String,
-    onValueChange: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    code: Boolean = false,
-    singleLine: Boolean = true,
-) {
+private fun Crumb(text: String, current: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val style = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface, fontFamily = if (code) FontFamily.Monospace else null)
-    BasicTextField(
-        value,
-        onValueChange = onValueChange,
-        textStyle = style,
-        cursorBrush = SolidColor(colors.primary),
-        singleLine = singleLine,
-        modifier = modifier.border(1.dp, colors.outline, MaterialTheme.shapes.small).padding(horizontal = 12.dp, vertical = 9.dp),
+    Text(
+        text,
+        style = MaterialTheme.typography.labelLarge,
+        color = if (current) colors.onSurface else colors.primary,
+        modifier = Modifier.clip(
+            MaterialTheme.shapes.small,
+        ).clickable(enabled = !current, onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp),
     )
 }
 
-@Composable
-private fun ExpressionRow(label: String, value: String, onCommit: (String) -> Unit) {
-    var text by remember(value) { mutableStateOf(value) }
-    val commitsOnEnter = Modifier.onPreviewKeyEvent { event ->
-        val commit = event.type == KeyEventType.KeyDown && event.key == Key.Enter
-        if (commit) onCommit(text)
-        commit
-    }
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(110.dp))
-        Field(text, { text = it }, Modifier.weight(1f).then(commitsOnEnter), code = true)
-    }
-}
+/** Marks where editing in place is, at the top of the viewport. */
+const val EDITING_PATH = "editing-path"
 
 @Composable
-private fun CodeEditor(session: Session, feature: FeatureId, source: String) {
-    var text by remember(source) { mutableStateOf(source) }
-    Field(text, { text = it }, Modifier.fillMaxWidth().height(120.dp), code = true, singleLine = false)
-    Button(onClick = { session.setCode(feature, text) }, modifier = Modifier.padding(vertical = 8.dp)) { Text("Run") }
-    val controls = session.controls(feature)
-    if (controls.isEmpty()) return
-    Heading("Controls from the code")
-    controls.forEach { control ->
-        ExpressionRow(control.label, control.value.toString()) { written ->
-            written.removeSuffix("mm").trim().toDoubleOrNull()?.let { session.setControl(feature, control.id, Quantity.length(it)) }
+private fun ColumnScope.PanelFor(panel: Panel, workspace: Workspace, session: Session) {
+    val share = Modifier.weight(1f, fill = false)
+    when (panel) {
+        Panel.ELEMENTS -> FloatingPanel(
+            panel,
+            workspace.panels,
+            share,
+            title =
+            session.view.editing?.let { session.document.element(it).name } ?: session.title,
+        ) {
+            ElementsContent(session)
+        }
+        Panel.INSPECTOR -> FloatingPanel(panel, workspace.panels, share, title = inspectorTitle(session, session.view.selection)) {
+            InspectorContent(session)
         }
     }
 }
 
+/**
+ * The status line: whether the part evaluated and how long that took, or its first problem, which a click selects;
+ * the selection in words; and the unit lengths are shown in.
+ */
 @Composable
-private fun Targets(session: Session, feature: FeatureId, definition: FeatureDefinition.Extrude) {
-    val resolution = session.evaluation.targetsOf(feature)
-    if (resolution == null) {
-        Caption(if (definition.operation == ExtrudeOperation.NewBody) "Makes a new body" else "Not evaluated")
-        return
+private fun StatusLine(session: Session, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val problems = session.evaluation.problems
+    Row(
+        modifier.fillMaxWidth().height(STATUS_HEIGHT).padding(horizontal = 16.dp).testTag(STATUS_LINE),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(STATUS_DOT).background(if (problems.isEmpty()) Included else colors.error, CircleShape))
+        val first = problems.firstOrNull()
+        val state = if (first == null) {
+            "Evaluated in ${duration(session.evaluationTime)}"
+        } else {
+            "${problems.size} ${if (problems.size == 1) "problem" else "problems"}: ${first.message}"
+        }
+        Text(
+            state,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (first == null) colors.onSurfaceVariant else colors.error,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 8.dp).then(
+                first?.feature?.let { feature -> Modifier.clickable { session.view.select(Selection.Feature(feature)) } } ?: Modifier,
+            ),
+        )
+        describe(session, session.view.selection)?.let { Caption(" · $it", Modifier.padding(start = 4.dp)) }
+        Spacer(Modifier.weight(1f))
+        Caption("Lengths in mm")
     }
-    val cut = definition.operation as? ExtrudeOperation.Cut
-    Caption("Targets, found from the geometry")
-    resolution.decisions.forEach { decision ->
-        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            val color = if (decision.included) Included else MaterialTheme.colorScheme.onSurfaceVariant
-            Text(decision.body.value, style = MaterialTheme.typography.bodyMedium, color = color, modifier = Modifier.width(110.dp))
-            Caption(decision.reason.name.lowercase().replace('_', ' '), Modifier.weight(1f))
-            if (cut != null) {
-                TextButton(onClick = { session.toggleExclude(feature, decision.body) }) {
-                    Text(if (decision.body in cut.targets.exclude) "include" else "exclude")
+}
+
+/** A short duration in whole milliseconds, which is as fine as the status line needs. */
+private fun duration(time: Duration): String = time.inWholeMilliseconds.let { if (it == 0L) "under 1 ms" else "$it ms" }
+
+/**
+ * The selection's actions in a small bar beside it: under the selection's faces where there is room, above them where
+ * there is not, never covering them, and moving nothing else.
+ */
+@Composable
+private fun SelectionActions(workspace: Workspace, session: Session, size: IntSize) {
+    val actions = workspace.commands.filter { it.forSelection && it.available(workspace) }
+    if (actions.isEmpty() || size.width == 0) return
+    val camera = session.view.camera
+    val points = highlightedFaces(session, session.view.selection).flatMap { key ->
+        session.view.shown.bodies.firstOrNull { it.id == key.body }?.mesh?.faces?.firstOrNull { it.face == key.face }?.positions.orEmpty()
+    }.mapNotNull { camera.project(it, size.width, size.height)?.pixel }
+    val density = LocalDensity.current
+    val gap = with(density) { BAR_GAP.toPx() }
+    var bar by remember { mutableStateOf(IntSize.Zero) }
+    val anchor = if (points.isEmpty()) {
+        Offset(size.width / 2f, size.height - with(density) { (STATUS_HEIGHT + BAR_GAP).toPx() } - bar.height)
+    } else {
+        val left = points.minOf { it.x }.toFloat()
+        val right = points.maxOf { it.x }.toFloat()
+        val top = points.minOf { it.y }.toFloat()
+        val bottom = points.maxOf { it.y }.toFloat()
+        val below = bottom + gap
+        val y = if (below + bar.height < size.height - gap) below else top - gap - bar.height
+        Offset((left + right) / 2 - bar.width / 2, y)
+    }
+    val x = anchor.x.coerceIn(gap, (size.width - bar.width - gap).coerceAtLeast(gap))
+    val y = anchor.y.coerceIn(gap, (size.height - bar.height - gap).coerceAtLeast(gap))
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = BAR_SHADOW,
+        modifier = Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }.onSizeChanged { bar = it }.testTag(SELECTION_ACTIONS),
+    ) {
+        Row(Modifier.padding(4.dp)) {
+            actions.forEach { command ->
+                val keys = workspace.keymap.keysFor(command.id)?.let { " ($it)" }.orEmpty()
+                PanelButton(
+                    checkNotNull(command.icon) {
+                        "${command.id} is offered by the selection without an icon"
+                    },
+                    command.title + keys,
+                ) {
+                    workspace.runCommand(command.id)
                 }
             }
         }
     }
 }
 
+/** The right button's menu at [at]: the selection's actions first, then the view's, then what can be added. */
 @Composable
-private fun StatusBar(session: Session) {
-    val problems = session.evaluation.problems
-    Column {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Row(Modifier.fillMaxWidth().height(28.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            val problem = problems.firstOrNull()
-            if (problem == null) {
-                Caption("Model evaluated without problems")
-            } else {
-                val where = problem.feature ?: problem.parameter
-                Text("$where: ${problem.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+private fun ContextMenu(workspace: Workspace, at: Offset, close: () -> Unit) {
+    val groups = listOf(
+        workspace.commands.filter { it.forSelection && it.available(workspace) },
+        listOf(Commands.FRAME_ALL, Commands.SHOW_ALL, Commands.CLEAR_SELECTION).map { id -> workspace.commands.first { it.id == id } },
+        listOf(Commands.ADD_BOX, Commands.ADD_CYLINDER, Commands.CUT_CYLINDER).map { id -> workspace.commands.first { it.id == id } },
+    ).filter { it.isNotEmpty() }
+    Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
+        DropdownMenu(expanded = true, onDismissRequest = close) {
+            groups.forEachIndexed { index, group ->
+                if (index > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                group.forEach { CommandMenuItem(workspace, it, close) }
             }
         }
     }
 }
 
-/** Every command, those not available now greyed out, each with its menu, icon and keys, in compose-lib's palette. */
+/** Why an open or save did not happen, across the top of the window until dismissed. */
+@Composable
+private fun FailureBar(reason: String, dismiss: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().background(colors.errorContainer).padding(start = 16.dp, end = 4.dp).testTag(FAILURE_BAR),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(reason, style = MaterialTheme.typography.bodyMedium, color = colors.onErrorContainer, modifier = Modifier.weight(1f))
+        PanelButton(Icons.Outlined.Close, "Dismiss", onClick = dismiss)
+    }
+}
+
+/** Asks what becomes of a part's changes before its tab closes: saved first, lost, or the tab kept open. */
+@Composable
+private fun ClosingDialog(workspace: Workspace, tab: Tab.Part) {
+    val files = workspace.files
+    Confirmation("Save the changes to ${tab.session.title}?", "Closing its tab without saving loses them.", { workspace.closing = null }) {
+        TextButton(onClick = { workspace.closing = null }) { Text("Cancel") }
+        TextButton(onClick = { workspace.close(tab) }) { Text("Close without saving") }
+        if (files != null) {
+            Button(onClick = {
+                workspace.closing = null
+                files.request(FileRequest.Save(tab.session, ask = false, thenClose = true))
+            }) { Text("Save") }
+        }
+    }
+}
+
+/** Asks before the window closes on parts with changes not saved. */
+@Composable
+private fun QuittingDialog(workspace: Workspace, quit: () -> Unit) {
+    val unsaved = workspace.parts.filter { it.dirty }.joinToString { it.title }
+    Confirmation("Quit with changes not saved?", "Changes to $unsaved are lost if you quit now.", { workspace.quitting = false }) {
+        TextButton(onClick = { workspace.quitting = false }) { Text("Cancel") }
+        Button(onClick = quit) { Text("Quit without saving") }
+    }
+}
+
+/** A question over the dimmed window, with its [answers]; a click outside it or Escape [dismiss]es it. */
+@Composable
+private fun Confirmation(question: String, detail: String, dismiss: () -> Unit, answers: @Composable RowScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Box(
+        Modifier.fillMaxSize()
+            .background(colors.scrim.copy(alpha = SCRIM))
+            .pointerInput(Unit) { detectTapGestures { dismiss() } }
+            .focusRequester(focus)
+            .onPreviewKeyEvent { event ->
+                val escape = event.type == KeyEventType.KeyDown && event.key == Key.Escape
+                if (escape) dismiss()
+                escape
+            }
+            .focusable(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = colors.surfaceContainerHigh,
+            shadowElevation = DIALOG_SHADOW,
+            modifier = Modifier.widthIn(max = DIALOG_WIDTH).testTag(CONFIRMATION).pointerInput(Unit) { detectTapGestures { } },
+        ) {
+            Column(Modifier.padding(24.dp)) {
+                Text(question, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    detail,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    content = answers,
+                )
+            }
+        }
+    }
+}
+
+/** Marks the bar that says why a file could not be opened or saved, and the questions asked over the window. */
+const val FAILURE_BAR = "failure-bar"
+const val CONFIRMATION = "confirmation"
+
+/** Every command, those not available now greyed out, the selection's actions first, each with its menu, icon and keys. */
 @Composable
 private fun Palette(workspace: Workspace) {
-    val items = workspace.commands.map { command ->
+    val (forSelection, rest) = workspace.commands.partition { it.forSelection && it.available(workspace) }
+    val items = (forSelection + rest).map { command ->
         PaletteItem(
             command.title,
             detail = command.category,
@@ -332,17 +448,51 @@ private fun Palette(workspace: Workspace) {
             enabled = command.available(workspace),
         ) { workspace.runCommand(command.id) }
     }
-    CommandPalette(items, onDismiss = { workspace.paletteOpen = false }, placeholder = "Search commands")
+    val found = workspace.front?.let(::partItems).orEmpty()
+    CommandPalette(items + found, onDismiss = {
+        workspace.paletteOpen = false
+    }, placeholder = "Search commands, elements, features and parameters")
 }
 
-/** The frame as an image Compose can draw: ARGB ints written little-endian are skia's N32 layout, blue, green, red, alpha. */
-private fun bitmapOf(frame: RenderedFrame): ImageBitmap {
-    val bytes = ByteArray(frame.colors.size * Int.SIZE_BYTES)
-    frame.colors.forEachIndexed { index, color ->
-        repeat(Int.SIZE_BYTES) { byte -> bytes[index * Int.SIZE_BYTES + byte] = (color ushr (byte * Byte.SIZE_BITS)).toByte() }
+/**
+ * What of [session]'s part the palette finds by name: its elements and features, which it selects, leaving an element
+ * open in place when what is chosen is outside it, and its parameters, which it shows in the part's inspector.
+ */
+private fun partItems(session: Session): List<PaletteItem> {
+    val document = session.document
+    val view = session.view
+    fun reach(element: ElementId?) {
+        val open = view.editing
+        if (open != null && (element == null || element !in document.within(open))) view.enter(null)
     }
-    return Image.makeRaster(ImageInfo.makeN32Premul(frame.width, frame.height), bytes, frame.width * Int.SIZE_BYTES)
-        .toComposeImageBitmap()
+    val elements = document.elements.map { element ->
+        PaletteItem(element.name, detail = "Element", kind = "Element", icon = Icons.Outlined.Category, verb = "selects") {
+            reach(element.id)
+            view.select(Selection.Element(element.id))
+        }
+    }
+    val features = document.features.map { feature ->
+        val inside = feature.element?.let { " in ${document.element(it).name}" }.orEmpty()
+        PaletteItem(feature.name, detail = kindOf(feature) + inside, kind = "Feature", icon = Icons.Outlined.Layers, verb = "selects") {
+            reach(feature.element)
+            view.select(Selection.Feature(feature.id))
+        }
+    }
+    val values = session.evaluation.parameters.document
+    val parameters = document.parameters.map { parameter ->
+        val value = values[parameter.name]?.let { " = $it" }.orEmpty()
+        PaletteItem(parameter.name, detail = parameter.expression + value, kind = "Parameter", icon = Icons.Outlined.Tune, verb = "shows") {
+            view.enter(null)
+        }
+    }
+    return elements + features + parameters
 }
 
-private const val ORBIT_RATE = 0.008
+private val STATUS_HEIGHT = 30.dp
+private val DIALOG_WIDTH = 460.dp
+private val DIALOG_SHADOW = 12.dp
+private const val SCRIM = 0.45f
+private val STATUS_DOT = 8.dp
+private val BAR_GAP = 14.dp
+private val BAR_SHADOW = 6.dp
+private val PATH_ARROW = 18.dp

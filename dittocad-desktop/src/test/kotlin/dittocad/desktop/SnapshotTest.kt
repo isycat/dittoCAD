@@ -12,8 +12,9 @@ import kotlin.test.assertTrue
 class SnapshotTest {
     @Test
     fun theWindowContentRendersOffScreen() {
-        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
-        selectHoleWall(workspace.front)
+        val sample = Session(SampleModel.document(), SampleModel.TITLE)
+        val workspace = Workspace(sample)
+        selectHoleWall(sample)
         val file = File(System.getProperty("java.io.tmpdir"), "dittocad-snapshot-test.png")
         writeSnapshot(workspace, file, width = 1200, height = 760)
         assertTrue(file.length() > 10_000, "the snapshot is ${file.length()} bytes")

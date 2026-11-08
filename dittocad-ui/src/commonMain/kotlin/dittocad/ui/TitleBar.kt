@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -29,25 +31,31 @@ const val APP_NAME = "dittoCAD"
 
 /**
  * The window's title bar, the window's own on Windows ([window]), as cardSTUDIO's: the app's icon and name, the
- * menu behind the hamburger, a closable tab for each open part with a + for a new one, the command search, then undo
- * and redo for the part in front.
+ * menu behind the hamburger, a closable tab for each part, start page and the settings, with a + for a start page,
+ * the command search, then undo and redo for the part in front.
  */
 @Composable
 fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?) {
     val front = workspace.front
     fun withKeys(label: String, command: String) = workspace.keymap.keysFor(command)?.let { "$label ($it)" } ?: label
     TabbedTitleBar(
-        tabs = workspace.sessions.map { session ->
+        tabs = workspace.tabs.map { tab ->
+            val (title, symbol) = when (tab) {
+                is Tab.Part -> tab.session.title to Icons.Outlined.ViewInAr
+                is Tab.Start -> START_TITLE to Icons.Outlined.Home
+                Tab.Settings -> SETTINGS_TITLE to Icons.Outlined.Settings
+            }
             TitleBarTab(
-                session.title,
-                icon = { Icon(Icons.Outlined.ViewInAr, null) },
-                tooltip = session.title,
-                onClose = { workspace.close(session) },
-                key = session,
+                title,
+                icon = { Icon(symbol, null) },
+                tooltip = (tab as? Tab.Part)?.session?.place ?: title,
+                dirty = (tab as? Tab.Part)?.session?.dirty == true,
+                onClose = { workspace.requestClose(tab) },
+                key = tab,
             )
         },
-        selectedTabIndex = workspace.sessions.indexOf(front),
-        onTabSelected = { workspace.show(workspace.sessions[it]) },
+        selectedTabIndex = workspace.tabs.indexOf(workspace.shown),
+        onTabSelected = { workspace.show(workspace.tabs[it]) },
         title = APP_NAME,
         appIcon = icon?.let { painter -> { Image(painter, null, Modifier.size(APP_ICON)) } },
         window = window,
@@ -61,21 +69,25 @@ fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?)
             hidden = workspace.paletteOpen,
         ),
         undoRedo = TitleBarUndoRedo(
-            canUndo = front.canUndo,
-            canRedo = front.canRedo,
-            onUndo = front::undo,
-            onRedo = front::redo,
+            canUndo = front?.canUndo == true,
+            canRedo = front?.canRedo == true,
+            onUndo = { front?.undo() },
+            onRedo = { front?.redo() },
             undoTooltip = withKeys("Undo", Commands.UNDO),
             redoTooltip = withKeys("Redo", Commands.REDO),
         ),
-        onNewTab = workspace::newPart,
+        onNewTab = workspace::openStart,
         onMoveTab = workspace::move,
-        newTabDescription = withKeys("New part", Commands.NEW_PART),
+        newTabDescription = withKeys("New tab", Commands.NEW_TAB),
         tabTitleMaxWidth = TAB_TITLE_MAX_WIDTH,
         // The tab in front in the panes' colour, running on into what it shows.
         colors = TitleBarDefaults.colors(selectedTab = MaterialTheme.colorScheme.surface),
     )
 }
+
+/** The titles of the start page's and the settings' tabs. */
+const val START_TITLE = "Start"
+const val SETTINGS_TITLE = "Settings"
 
 /** The menu behind the hamburger: every command in [Commands.MENU]'s groups, each with the keys that run it. */
 @Composable
@@ -85,15 +97,16 @@ private fun AppMenu(expanded: Boolean, workspace: Workspace, close: () -> Unit) 
             if (index > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
             group.forEach { id ->
                 val command = workspace.commands.first { it.id == id }
-                MenuItem(command, close, workspace.available(id), workspace.keymap.keysFor(id)) { workspace.runCommand(id) }
+                CommandMenuItem(workspace, command, close)
             }
         }
     }
 }
 
-/** A menu row as cardSTUDIO's: the command's icon and title, and the keys that do the same at the end. */
+/** A menu row as cardSTUDIO's: the command's icon and title, and the keys that do the same at the end; a click runs it. */
 @Composable
-private fun MenuItem(command: Command, close: () -> Unit, enabled: Boolean, shortcut: String?, action: () -> Unit) {
+fun CommandMenuItem(workspace: Workspace, command: Command, close: () -> Unit) {
+    val shortcut = workspace.keymap.keysFor(command.id)
     DropdownMenuItem(
         text = { Text(command.title, style = MaterialTheme.typography.bodyMedium) },
         leadingIcon = command.icon?.let { icon -> { Icon(icon, null, Modifier.size(MENU_ICON)) } },
@@ -103,10 +116,10 @@ private fun MenuItem(command: Command, close: () -> Unit, enabled: Boolean, shor
                 Text(keys, Modifier.padding(start = 24.dp), style = MaterialTheme.typography.bodySmall, color = muted)
             }
         },
-        enabled = enabled,
+        enabled = workspace.available(command.id),
         onClick = {
             close()
-            action()
+            workspace.runCommand(command.id)
         },
         modifier = Modifier.height(MENU_ITEM_HEIGHT),
         contentPadding = PaddingValues(horizontal = 12.dp),

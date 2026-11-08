@@ -23,13 +23,13 @@ class SessionTest {
     fun editsThroughControlsAndExcludesKeepTheSelectionAndTheTargetsConsistent() {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         selectHoleWall(session)
-        val wall = session.selection.single().face.name
+        val wall = (session.view.selection as Selection.Faces).faces.single().face.name
         session.setControl(FeatureId("F2"), "size", Quantity.length(50.0))
         val code = session.document.feature(FeatureId("F2")).definition as FeatureDefinition.Code
         assertEquals("param size = 50 mm", code.source.lines().first())
         assertEquals(
             wall,
-            session.selection.single().face.name,
+            (session.view.selection as Selection.Faces).faces.single().face.name,
             "the selected face keeps its identity through the edit",
         )
         session.toggleExclude(cut, BodyId("F2/block"))
@@ -39,43 +39,49 @@ class SessionTest {
     }
 
     @Test
-    fun commandsRankByTypedSubsequence() {
-        assertEquals(
-            listOf("Frame all", "Clear selection"),
-            rank("fa", listOf("Clear selection", "Frame all")).take(1) + rank("cls", listOf("Clear selection")),
-        )
-        val keymap = Keymap()
-        keymap.bind("view.frame-all", "Ctrl+Space")
-        assertEquals("view.frame-all", keymap.commandFor("Ctrl+Space"))
-        assertEquals(null, keymap.keysFor("view.command-box"), "rebinding a key takes it from the command that had it")
+    fun rebindingTakesTheKeysFromTheCommandThatHadThemAndIsKeptForTheNextRun() {
+        val preferences = RunPreferences()
+        val keymap = Keymap(preferences)
+        keymap.bind(Commands.FRAME_ALL, "Ctrl+Space")
+        assertEquals(Commands.FRAME_ALL, keymap.commandFor("Ctrl+Space"))
+        assertEquals(null, keymap.keysFor(Commands.PALETTE), "rebinding a key takes it from the command that had it")
+        val next = Keymap(preferences)
+        assertEquals("Ctrl+Space", next.keysFor(Commands.FRAME_ALL), "bindings are kept")
+        assertEquals(null, next.keysFor(Commands.PALETTE), "so is a command left without keys")
+        next.reset(Commands.PALETTE)
+        assertEquals("Ctrl+Space", next.keysFor(Commands.PALETTE))
+        assertEquals(null, next.keysFor(Commands.FRAME_ALL), "putting a binding back takes it from the command that had it since")
+        next.reset(Commands.FRAME_ALL)
+        assertTrue(Commands.STANDARD.all { Keymap(preferences).isDefault(it.id) }, "every binding is back to what it was")
+        assertEquals(null, preferences["keys.${Commands.FRAME_ALL}"], "and nothing is kept for them")
     }
 
     @Test
     fun keysRunWhateverTheKeymapBindsThemTo() {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
-        val session = workspace.front
+        val session = checkNotNull(workspace.front)
         assertTrue(workspace.runKeys("Ctrl+Space"))
         assertTrue(workspace.paletteOpen)
         selectHoleWall(session)
         assertTrue(workspace.runKeys("Escape"))
-        assertTrue(session.selection.isEmpty())
+        assertEquals(Selection.Empty, session.view.selection)
         assertTrue(!workspace.runKeys("Escape"), "clearing an empty selection is not available")
         workspace.keymap.bind("view.frame-all", "Ctrl+Space")
-        session.camera = session.camera.orbited(1.0, 0.2)
+        session.view.camera = session.view.camera.orbited(1.0, 0.2)
         workspace.runKeys("Ctrl+Space")
         assertTrue(workspace.paletteOpen, "Ctrl+Space no longer toggles the palette once rebound")
         assertEquals(
             dittocad.viewport.Camera.framing(
                 session.scene.bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) },
             ),
-            session.camera,
+            session.view.camera,
         )
     }
 
     @Test
     fun undoAndRedoStepThroughEditsAndANewEditDropsWhatWasUndone() {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
-        val session = workspace.front
+        val session = checkNotNull(workspace.front)
         val original = session.document
         assertTrue(!workspace.runKeys("Ctrl+Z"), "nothing to undo before an edit")
         session.setParameter("hole", "6 mm")
@@ -90,19 +96,27 @@ class SessionTest {
     }
 
     @Test
-    fun tabsOpenNewPartsCloseToTheirNeighbourAndNeverLeaveTheWindowEmpty() {
+    fun tabsOpenPartsAndPagesCloseToTheirNeighbourAndNeverLeaveTheWindowEmpty() {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
         val workspace = Workspace(sample)
         assertTrue(workspace.runKeys("Ctrl+T"))
+        assertTrue(workspace.shown is Tab.Start, "a new tab opens on the start page")
         workspace.newPart()
-        assertEquals(listOf(SampleModel.TITLE, "Untitled part", "Untitled part 2"), workspace.sessions.map { it.title })
-        assertTrue(workspace.front.scene.bodies.isEmpty(), "a new part is empty")
-        workspace.show(workspace.sessions[1])
-        workspace.close(workspace.front)
-        assertEquals("Untitled part 2", workspace.front.title, "the tab after the closed one comes to front")
+        assertEquals(2, workspace.tabs.size, "a new part opens in the start page's tab")
+        workspace.newPart()
+        assertEquals(listOf(SampleModel.TITLE, "Untitled part", "Untitled part 2"), workspace.parts.map { it.title })
+        assertTrue(checkNotNull(workspace.front).scene.bodies.isEmpty(), "a new part is empty")
+        workspace.show(workspace.tabs[1])
+        workspace.close(workspace.shown)
+        assertEquals("Untitled part 2", workspace.front?.title, "the tab after the closed one comes to front")
         workspace.move(1, 0)
-        assertEquals(listOf("Untitled part 2", SampleModel.TITLE), workspace.sessions.map { it.title })
-        workspace.sessions.toList().forEach(workspace::close)
-        assertEquals(listOf("Untitled part"), workspace.sessions.map { it.title }, "closing the last tab leaves a new part")
+        assertEquals(listOf("Untitled part 2", SampleModel.TITLE), workspace.parts.map { it.title })
+        assertTrue(workspace.runKeys("Ctrl+,"))
+        assertEquals(Tab.Settings, workspace.shown)
+        assertTrue(workspace.runKeys("Ctrl+,"))
+        assertEquals(1, workspace.tabs.count { it == Tab.Settings }, "the settings open once")
+        assertTrue(!workspace.runKeys("F"), "a part's commands wait for a part in front")
+        workspace.tabs.toList().forEach(workspace::close)
+        assertTrue(workspace.tabs.single() is Tab.Start, "closing the last tab leaves a start page")
     }
 }

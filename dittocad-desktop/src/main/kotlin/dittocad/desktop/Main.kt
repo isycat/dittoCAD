@@ -1,6 +1,7 @@
 package dittocad.desktop
 
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.input.key.KeyEvent
@@ -16,7 +17,9 @@ import com.isycat.compose.ui.rememberTitleBarWindow
 import com.isycat.compose.ui.rememberWindowStateIn
 import dittocad.ui.APP_NAME
 import dittocad.ui.App
+import dittocad.ui.DesktopFiles
 import dittocad.ui.DittoColorScheme
+import dittocad.ui.FilePreferences
 import dittocad.ui.SampleModel
 import dittocad.ui.Session
 import dittocad.ui.Workspace
@@ -36,8 +39,9 @@ import javax.imageio.ImageIO
 fun main(args: Array<String>) {
     val snapshot = args.indexOf("--snapshot").takeIf { it >= 0 }?.let { args[it + 1] }
     if (snapshot != null) {
-        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
-        if ("--select-hole" in args) selectHoleWall(workspace.front)
+        val sample = Session(SampleModel.document(), SampleModel.TITLE)
+        val workspace = Workspace(sample)
+        if ("--select-hole" in args) selectHoleWall(sample)
         workspace.paletteOpen = "--palette" in args
         writeSnapshot(workspace, File(snapshot))
         args.indexOf("--card").takeIf { it >= 0 }?.let { File(args[it + 1]) }?.let { file ->
@@ -48,23 +52,29 @@ fun main(args: Array<String>) {
     val kept = Path.of(System.getProperty("user.home"), ".dittocad")
     val timings = kept.resolve("opening-timings")
     val card = OpeningCard.show(dittoCard(), cardIcon(), OPENING_STEPS, timings)
-    val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
+    // The window file dialogs are modal to, once it is open.
+    var frame: java.awt.Window? = null
+    val preferences = FilePreferences(kept.resolve("preferences.properties"))
+    val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences, DesktopFiles { frame })
     card.step(OPENING_WINDOW)
     application {
         // Where the window was left last time, or centred the first time.
         val state = rememberWindowStateIn(kept.resolve("window"), DpSize(1440.dp, 900.dp))
         val icon = rememberAppIcon()
-        // Key presses reach the keymap here before anything focused, so shortcuts work wherever focus is.
+        // Closing the window asks first when a part has changes not saved.
+        val close = { if (workspace.parts.none(Session::dirty)) exitApplication() else workspace.quitting = true }
+        // Keys nothing in the window took, should the keyboard rest outside its content, still reach the keymap.
         val keys = { event: KeyEvent -> handleKey(workspace, event) }
-        Window(onCloseRequest = ::exitApplication, title = APP_NAME, icon = icon, state = state, onPreviewKeyEvent = keys) {
-            val titleBar = rememberTitleBarWindow(state, ::exitApplication, background = DittoColorScheme.background)
+        Window(onCloseRequest = close, title = APP_NAME, icon = icon, state = state, onKeyEvent = keys) {
+            SideEffect { frame = window }
+            val titleBar = rememberTitleBarWindow(state, close, background = DittoColorScheme.background)
             LaunchedEffect(Unit) {
                 WindowsTitleBar.setDarkMode(window, enabled = true)
                 // The first frame has drawn by the time the second one starts.
                 repeat(2) { withFrameNanos { } }
                 card.close()
             }
-            App(workspace, titleBar, icon)
+            App(workspace, titleBar, icon, quit = ::exitApplication)
         }
     }
 }

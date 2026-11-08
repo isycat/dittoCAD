@@ -25,6 +25,10 @@ skiko-windows = { module = "org.jetbrains.skiko:skiko-awt-runtime-windows-x64", 
 skiko-linux = { module = "org.jetbrains.skiko:skiko-awt-runtime-linux-x64", version.ref = "skiko" }
 skiko-macos-x64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-macos-x64", version.ref = "skiko" }
 skiko-macos-arm64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-macos-arm64", version.ref = "skiko" }
+# Skia for the browser: skiko.mjs and skiko.wasm, which the web app's module imports beside it.
+skiko-web = { module = "org.jetbrains.skiko:skiko-js-wasm-runtime", version.ref = "skiko" }
+# The date library kotlinx-datetime imports in the browser, by its npm name, as WebJars publishes it to Maven Central.
+js-joda = { module = "org.webjars.npm:js-joda__core", version = "3.2.0" }
 
 [plugins]
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }

@@ -3,6 +3,10 @@ package dittocad.viewport
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.tan
@@ -21,10 +25,15 @@ data class Camera(
     val pitch: Double,
     val fieldOfView: Double = DEFAULT_FIELD_OF_VIEW,
 ) {
-    val eye: Vec3 get() = target + Vec3(cos(pitch) * cos(yaw), cos(pitch) * sin(yaw), sin(pitch)) * distance
+    /** The direction from the target to the eye. */
+    val facing: Vec3 get() = Vec3(cos(pitch) * cos(yaw), cos(pitch) * sin(yaw), sin(pitch))
 
-    private val forward: Vec3 get() = (target - eye).normalized()
-    private val right: Vec3 get() = (forward cross Vec3.Z).normalized()
+    val eye: Vec3 get() = target + facing * distance
+
+    private val forward: Vec3 get() = -facing
+
+    // From the yaw alone, so a view straight down or straight up keeps its bearings.
+    private val right: Vec3 get() = Vec3(-sin(yaw), cos(yaw), 0.0)
     private val up: Vec3 get() = right cross forward
 
     /** The pixel a point projects to in a [width] by [height] image, with its depth along the view, or null behind. */
@@ -43,12 +52,47 @@ data class Camera(
         return Ray(eye, direction.normalized())
     }
 
+    /** [direction] as the view shows it: how far right and how far up on the screen, for a model-space direction. */
+    fun onScreen(direction: Vec3): Vec2 = Vec2(direction dot right, direction dot up)
+
     fun orbited(dYaw: Double, dPitch: Double) = copy(yaw = yaw + dYaw, pitch = (pitch + dPitch).coerceIn(-MAX_PITCH, MAX_PITCH))
+
+    /** Moved across the view as a drag of [dx], [dy] pixels in a view [height] pixels tall moves what is at the target. */
+    fun panned(dx: Double, dy: Double, height: Int): Camera {
+        val perPixel = 2.0 * tan(fieldOfView / 2) * distance / height
+        return copy(target = target - right * (dx * perPixel) + up * (dy * perPixel))
+    }
+
+    /**
+     * [factor] times as far away, keeping what is under pixel ([x], [y]) on the plane through the target there, as a
+     * wheel zooms towards the pointer.
+     */
+    fun zoomed(factor: Double, x: Double, y: Double, width: Int, height: Int): Camera {
+        val ray = ray(x, y, width, height)
+        val point = ray.origin + ray.direction * (distance / (ray.direction dot forward))
+        return copy(target = point + (target - point) * factor, distance = distance * factor)
+    }
+
+    /**
+     * Looking at the target from [direction], as a view cube's face, edge or corner turns the view; straight down and
+     * straight up keep the front at the bottom of the screen.
+     */
+    fun turnedTo(direction: Vec3): Camera {
+        val unit = direction.normalized()
+        val vertical = abs(unit.x) < POLE && abs(unit.y) < POLE
+        return copy(yaw = if (vertical) FRONT_YAW else atan2(unit.y, unit.x), pitch = asin(unit.z.coerceIn(-1.0, 1.0)))
+    }
 
     companion object {
         const val DEFAULT_FIELD_OF_VIEW = 0.7
         private const val NEAR = 1e-3
-        private const val MAX_PITCH = 1.5
+        const val MAX_PITCH = PI / 2
+
+        // The yaw that looks along +Y, at the front.
+        private const val FRONT_YAW = -PI / 2
+
+        // How close to Z a direction is taken as straight up or down; far below any direction a view cube offers.
+        private const val POLE = 1e-9
 
         /** A camera that frames [bounds] from the front-right, above. */
         fun framing(bounds: Aabb, yaw: Double = FRAMING_YAW, pitch: Double = FRAMING_PITCH): Camera {

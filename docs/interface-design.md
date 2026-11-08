@@ -1,0 +1,137 @@
+# dittoCAD interface design (M2)
+
+The design the interface is rebuilt to, before it is built (plan §7, §12 M2). It follows the manifesto (§4, §5, §7),
+the owner's decisions (one app on every platform, composable elements edited in place, production grade, nothing
+faked) and, where those do not decide, this layout: panels floating over a viewport that fills the window.
+Drafted 2026-11-08 for the owner's review; nothing here is built until it is agreed.
+
+## Principles
+
+- **One environment.** No workspaces, no ribbon of tool categories, no modes that hide the rest of the app. What a
+  selection or the element being edited allows is offered where it is, and every command is in the palette.
+- **The model is the interface.** Sizes, angles and clearances are drawn on the geometry and edited there; panels hold
+  what has no place on the geometry.
+- **Keyboard first, pointer complete.** Every action is a command with a stable id and a key that can be rebound; every
+  command can also be reached by pointer from where it applies.
+- **The same conventions everywhere.** One way to enter a number, an expression or a unit; one way to select, preview,
+  confirm and undo; one way failures are shown.
+- **Calm.** No dialogs that block the model, no toasts for routine events, nothing moves unless the user moves it.
+
+## Layout
+
+```
+┌ title bar ────────────────────────────────────────────────────────────────────────────────────┐
+│ icon dittoCAD ≡ │ Bracket ×  Lid ×  +                       Commands  Ctrl+Space   ↶ ↷   – ▢ × │
+├───────────────────────────────────────────────────────────────────────────────────────────────┤
+│ ┌ elements ─────┐   Part › Bracket › Boss     (breadcrumb while editing in place)  ┌ view ┐   │
+│ │ Bracket       │                                                                  │ cube │   │
+│ │ ├ ⊕ Plate     │                                                                  └──────┘   │
+│ │ ├ ⊕ Boss  ◉   │                    viewport, the whole window                  ┌ inspector ─┐│
+│ │ │  ├ ⊕ Disc   │                                                                │ Boss       ││
+│ │ │  └ ⊖ Bore   │                 ┌─ actions by the selection ─┐                 │ parameters ││
+│ │ └ ⊖ Slots     │                 │ Push/pull  Sketch  Fillet …│                 │ targets    ││
+│ └───────────────┘                 └────────────────────────────┘                 │ code       ││
+│                                                                                  └────────────┘│
+│ ● evaluated in 4 ms · 2 faces selected                                       mm · ±0 · grid 10 │
+└───────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Title bar** (compose-lib's, done): the app's icon and name, the menu, a tab per open document with a + for the
+  start page, the command search, undo and redo, the window buttons.
+- **Viewport:** fills the window under the title bar. Panels float over it with the theme's rounded corners and can be
+  collapsed to an edge, resized and moved between left and right; their places are kept per user.
+- **Elements panel** (left): the part's composition, not a history. Each element lists what it is made of: additive
+  volumes (⊕), subtractive volumes (⊖) and further elements, with each one's state (up to date, evaluating, failed with
+  its reason), visibility and lock. Order inside an element comes from dependencies, effects and priority (plan §4);
+  where order matters it is shown, never a timeline to roll back.
+- **Inspector** (right): what is selected, or the element being edited: its parameters and expressions, its targets
+  and why each was chosen, its code for a code element, its diagnostics. With nothing selected it shows the part:
+  its parameters, units and material.
+- **View cube** (top right): the camera's orientation; a click turns to a face, an edge or a corner view.
+- **Status line** (bottom): evaluation state and time, the selection in words, the units and the snap, problems with
+  a click to the first.
+
+## Editing in place
+
+- Double-click an element, in the viewport or the panel, or press its edit button: it opens where it is. The rest of
+  the part stays drawn, dimmed and fixed; the breadcrumb at the top of the viewport says where editing is
+  (Part › Bracket › Boss); Escape or a click on the breadcrumb goes back up.
+- Inside an element, its volumes and elements are what selection reaches; new volumes are added from the palette or
+  the selection's actions (a sketch on a face, then push/pull; a primitive; code).
+- An element is a unit of caching (plan §4): what is drawn while editing is the element's own cached result, and
+  leaving it recomputes only what depends on it.
+
+## Selection and its actions
+
+- Hover highlights what a click would select; a click selects it; Shift adds or removes; Escape clears. A selection
+  filter (faces, edges, vertices, bodies, elements) narrows what clicks reach, by keys.
+- The selection's actions appear in a small bar beside it, without moving anything else, and first in the palette:
+  - a planar face: push/pull, sketch on it, offset, its sizes;
+  - a cylindrical or conical face: its diameter and axis, hole and shaft actions;
+  - an edge: fillet, chamfer, its length or radius;
+  - three points: a plane through them; several points: their midpoint, centroid;
+  - two bodies: their clearance and minimum distance, align, relate;
+  - an element: edit, isolate, hide, duplicate.
+- The right mouse button opens the same actions as a menu. No selection order is required for symmetric actions;
+  where roles matter, they are shown and can be swapped.
+
+## Sizes on the model
+
+- Lengths beside their edges, diameters across their circles, radii from their centres, angles as arcs, clearances
+  between nearest points, each with arrows, already drawn for the selection (`dittocad-viewport`'s annotations).
+- A size that a parameter or expression drives is edited on it: a click opens a field at the size, with the
+  expression as written (exact, with units); Enter evaluates and the model follows, Escape leaves it.
+- A size nothing drives is shown as measured, and offers to become driven (a constraint or a parameter).
+- Angles to the global and local axes are drawn only where they say something.
+
+## Numbers, units and expressions
+
+- One field for every number: it shows the definition as typed (`20 mm`, `thickness / 2 + 1 in`), checks it as it is
+  typed, shows the evaluated value beside it through the one formatter, and never replaces the definition with its
+  value unless the user asks (plan §2 *Numbers*).
+- Units are shown with every value; the part's units are a setting, and each field accepts any unit.
+
+## Commands, keys, menus
+
+- The palette (Ctrl+Space, compose-lib's) finds commands, elements, parameters and faces by name, the selection's
+  actions first.
+- The menu holds the same commands, grouped by what they act on.
+- A keybinding editor in Settings (a tab, as cardSTUDIO's): every command, its keys, conflicts shown as they are made,
+  kept per user.
+
+## Failures
+
+- A failed element is marked in the panel and its involved faces and edges are highlighted in the viewport; the
+  inspector says what failed, where, why, which input changed, and what would fix it (manifesto §6). Nothing blocks
+  the model: the last good result stays drawn, faded.
+
+## Code
+
+- A code element's script is edited in the inspector, which widens for it, or beside the viewport; literals are
+  controls that can be dragged or typed and rewrite the source in place; the same element can be edited in the
+  viewport, and the script follows (plan §5).
+
+## Start page and settings
+
+- A new tab opens the start page: new part, open, import, recent files, samples. Settings open
+  as a tab: units, display, keys.
+
+## Style
+
+- cardSTUDIO's roles with dittoCAD's lavender (done); panels on the theme's raised surfaces with 12 dp corners and no
+  heavy borders; Roboto; Material outlined icons; dense spacing suited to CAD, with targets no smaller than 24 dp.
+
+## What exists and what is to build
+
+| Part | State |
+|---|---|
+| Title bar, theme, palette, opening card, icons | Built; the palette finds commands, the selection's actions first, then the part's elements, features and parameters |
+| Sizes on the model (read) | Built for faces and clearances |
+| Viewport | Built (CPU renderer): the face under the pointer lit, Shift to add to the selection, orbit, pan, zoom towards the pointer |
+| Floating panels, elements panel, inspector, view cube, status line | Built: panels collapse to their edge, move sides and resize, their places kept per user; the view cube turns to 26 views with an eased turn; the elements panel reads each body's composition from what its features did, until elements are in the model |
+| Editing in place, breadcrumb | Built on the model's elements (plan §4): an element opens in place from its edit button, a double click on its row or on a face it made, or Enter; its own result is drawn with the rest of the part faded and out of reach; what is added goes into it; the path at the top and Escape go back. New elements, an element made of a feature, and deleting one are commands |
+| Actions by the selection, right-click menu | Built for what the model does today: frame, hide, isolate, select the feature that made a face, suppress, delete; actions that make geometry from a face wait for sketches and face references (plan §4) |
+| Sizes edited on the model, the one number field | Built for extrusions: a selected feature shows the sizes its definition drives (width, height or radius on the end of the sweep facing the viewer, and the distance along an edge), each with the expression that drives it; a click opens the one number field there, which checks as it is typed and keeps the expression as typed. The same field holds every number in the inspector. Measured sizes offering to become driven, and angles, are to build; exact values come with exact numbers (plan §2) |
+| Start page, settings tab, keybinding editor | Built: a new tab opens on the start page (a new part, the samples); the settings tab lists every command with its keys, rebound by pressing new ones, a clash shown before it is made, kept per user; panel places can be put back. Open, import and recent files come with open and save; units and display settings with the one formatter |
+| Failures in panel, viewport and inspector | Built: a failed feature is marked in the panel with why; the faces a failure names are lit in the error colour and a marker stands where it failed, which says what failed and the fix when pointed at and selects the feature when clicked; the inspector shows the problem and its fix; the status line names the first problem. The last good result drawn faded is to build |
+| Code element editing | With the Kotlin script host (plan §5) |

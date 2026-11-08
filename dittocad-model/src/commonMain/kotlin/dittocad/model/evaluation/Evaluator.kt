@@ -7,7 +7,6 @@ import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Tolerance
-import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.model.code.Checked
@@ -20,13 +19,13 @@ import dittocad.model.code.parseProgram
 import dittocad.model.code.readNames
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
+import dittocad.model.document.ElementId
 import dittocad.model.document.ExtrudeOperation
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Parameter
 import dittocad.model.document.ProfileDefinition
-import dittocad.model.document.SketchPlane
 import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
 import dittocad.model.units.Dimension
@@ -36,14 +35,17 @@ import kotlin.math.abs
 /**
  * Evaluates documents. Results are cached by everything that decides them, so evaluating an edited document recomputes
  * only the features whose inputs changed: a feature's own definition and parameter values, and the bodies it reads.
+ * An element's result is cached whole, by what it is composed of and the parameter values its features read, so an edit
+ * elsewhere does not even walk it.
  */
 class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT) {
     private val cache = HashMap<String, Computed>()
+    private val elementResults = HashMap<String, Model>()
     private val memos = HashMap<FeatureId, CodeMemo>()
     private var usedLastRun = emptySet<String>()
 
-    /** Cached feature results: never more than the last two evaluations used, so a long session stays bounded. */
-    val cachedResults: Int get() = cache.size
+    /** Cached feature and element results: never more than the last two evaluations used, so a long session stays bounded. */
+    val cachedResults: Int get() = cache.size + elementResults.size
 
     /** Features computed rather than taken from the cache, over this evaluator's lifetime. */
     var computations = 0
@@ -51,26 +53,74 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT) {
 
     fun evaluate(document: Document): Evaluation {
         val (parameters, parameterProblems) = parameterValues(document.parameters)
-        val (order, cyclic) = evaluationOrder(document.features)
-        val cycleProblems = cyclic.associateWith {
-            Problem("depends on itself through ${cyclic.joinToString(" and ")}", it, remedy = "remove one of the listed targets")
-        }
         val start = Model(
-            outcomes = document.features.filter { it.suppressed }.associate { it.id to FeatureOutcome.Suppressed } +
-                cycleProblems.mapValues { FeatureOutcome.Failed(it.value) },
-            problems = parameterProblems + cycleProblems.values,
+            outcomes = document.features.filter { it.suppressed }.associate { it.id to FeatureOutcome.Suppressed },
+            problems = parameterProblems,
         )
-        val end = order.fold(start) { model, id -> model.after(document.feature(id), parameters) }
+        val end = start.scope(null, document, parameters)
         cache.keys.retainAll(end.used + usedLastRun)
+        elementResults.keys.retainAll(end.used + usedLastRun)
         usedLastRun = end.used
         memos.keys.retainAll(document.features.map { it.id }.toSet())
-        return Evaluation(order, end.bodies, ParameterValues(parameters, end.declared), end.outcomes, end.tools, end.problems)
+        return Evaluation(
+            end.order,
+            end.bodies,
+            ParameterValues(parameters, end.declared),
+            end.outcomes,
+            end.tools,
+            end.problems,
+            end.elementBodies,
+        )
     }
+
+    /**
+     * The model with the scope of [element], or of the part when that is null, applied: each of its elements first, each
+     * on its own bodies alone, then its own features in their order, acting on the bodies made in this scope so far.
+     */
+    private fun Model.scope(element: ElementId?, document: Document, parameters: Map<String, Quantity>): Model {
+        val withElements = document.elements.filter { it.parent == element }.sortedBy { it.id }
+            .fold(this) { model, child -> model.including(child.id, elementResult(child.id, document, parameters)) }
+        val (order, cyclic) = evaluationOrder(document.features.filter { it.element == element })
+        val cycles = cyclic.associateWith {
+            Problem("depends on itself through ${cyclic.joinToString(" and ")}", it, remedy = "remove one of the listed targets")
+        }
+        val ready = withElements.copy(
+            outcomes = withElements.outcomes + cycles.mapValues { FeatureOutcome.Failed(it.value) },
+            problems = withElements.problems + cycles.values,
+        )
+        val end = order.fold(ready) { model, id -> model.after(document.feature(id), parameters) }
+        return end.copy(order = end.order + order)
+    }
+
+    /** What [element] makes on its own, from the cache when nothing it is composed of, nor any value its features read, changed. */
+    private fun elementResult(element: ElementId, document: Document, parameters: Map<String, Quantity>): Model {
+        val inside = document.within(element)
+        val features = document.features.filter { it.element in inside }
+        val read = features.flatMap(::referencedNames).filter {
+            it in parameters
+        }.distinct().sorted().map { "$it=${keyOf(parameters.getValue(it))}" }
+        val key = "element $element|${document.elements.filter { it.id in inside }}|$features|$read"
+        val result = elementResults.getOrPut(key) { Model().scope(element, document, parameters) }
+        return result.copy(used = result.used + key)
+    }
+
+    /** The model with what [element] made on its own added to it. */
+    private fun Model.including(element: ElementId, made: Model) = copy(
+        bodies = bodies + made.bodies,
+        identities = identities + made.identities,
+        outcomes = outcomes + made.outcomes,
+        tools = tools + made.tools,
+        declared = declared + made.declared,
+        problems = problems + made.problems,
+        used = used + made.used,
+        order = order + made.order,
+        elementBodies = elementBodies + made.elementBodies + (element to made.bodies),
+    )
 
     /** The model with [feature] applied, its result taken from the cache when nothing that decides it changed. */
     private fun Model.after(feature: Feature, parameters: Map<String, Quantity>): Model {
         val inputs = if (feature.scope == null) emptyList() else bodies.keys.sorted()
-        val read = referencedNames(feature).filter { it in parameters }.sorted().map { "$it=${parameters.getValue(it)}" }
+        val read = referencedNames(feature).filter { it in parameters }.sorted().map { "$it=${keyOf(parameters.getValue(it))}" }
         val key = "${feature.definition}|$read|${inputs.joinToString { "$it=${identities[it]}" }}"
         val computed = cache.getOrPut(key) {
             computations++
@@ -134,13 +184,10 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT) {
             val (x, y, z) = definition.origin.zip(AXIS_NAMES, ::length)
             val origin = Vec3(x, y, z)
             val distance = length(definition.distance, "distance")
-            val frame = when (definition.plane) {
-                SketchPlane.XY -> Frame(origin, Vec3.X, Vec3.Y)
-                SketchPlane.XZ -> Frame(origin, Vec3.X, Vec3.Z)
-                SketchPlane.YZ -> Frame(origin, Vec3.Y, Vec3.Z)
-            }
-            val directed = if (distance >= 0.0) frame else Frame(origin, frame.x, -frame.y)
-            return kernel(Solids.extrude(profile, directed, abs(distance), feature.id.value, tolerance))
+            val frame = frameOn(definition.plane, origin)
+            // A negative distance sweeps the profile, where it is drawn, the other way along the normal.
+            val start = if (distance >= 0.0) frame else frame.copy(origin = origin + frame.z * distance)
+            return kernel(Solids.extrude(profile, start, abs(distance), feature.id.value, tolerance))
         }
 
         private fun length(expression: String, what: String): Double {
@@ -249,7 +296,10 @@ private class Computed(
     val declared: Map<String, Quantity>? = null,
 )
 
-/** What the features applied so far have made, with each body's cache identity and the cache keys read. */
+/**
+ * What the features applied so far have made, with each body's cache identity and the cache keys read, the order the
+ * features applied in, and what each element made on its own.
+ */
 private data class Model(
     val bodies: Map<BodyId, Body> = emptyMap(),
     val identities: Map<BodyId, String> = emptyMap(),
@@ -258,7 +308,12 @@ private data class Model(
     val declared: Map<FeatureId, Map<String, Quantity>> = emptyMap(),
     val problems: List<Problem> = emptyList(),
     val used: Set<String> = emptySet(),
+    val order: List<FeatureId> = emptyList(),
+    val elementBodies: Map<ElementId, Map<BodyId, Body>> = emptyMap(),
 )
+
+/** A value as a cache key: every bit of it, so values a display would round alike never share a result. */
+private fun keyOf(value: Quantity) = "${value.value}:${value.dimension.length}:${value.dimension.angle}"
 
 /** Parameter values in dependency order; each one that cannot be evaluated is a problem, not a stop. */
 private tailrec fun parameterValues(

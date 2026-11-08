@@ -5,22 +5,47 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dittocad.model.document.Document
 
+/** What a title-bar tab shows: a part, the start page, or the settings. */
+sealed interface Tab {
+    data class Part(val session: Session) : Tab
+
+    /** A start page; each new tab is one of its own until something opens in it. */
+    class Start : Tab
+
+    data object Settings : Tab
+}
+
 /**
- * The parts open in the window, a title bar tab each, and the one in front, which commands act on. Closing the last
- * part leaves a new empty one, so there is always a part to show.
+ * The tabs open in the window and the one in front. Commands for a part act on the part in front ([front]); closing
+ * the last tab leaves a start page, so the window always shows something. The user's keys, panel places and recent
+ * files are kept in [preferences]; parts are opened and saved through the platform's [documentFiles], where it has
+ * them.
  */
-class Workspace(first: Session) {
-    var sessions: List<Session> by mutableStateOf(listOf(first))
+class Workspace(first: Session, preferences: Preferences = RunPreferences(), documentFiles: DocumentFiles? = null) {
+    var tabs: List<Tab> by mutableStateOf(listOf(Tab.Part(first)))
         private set
-    var front: Session by mutableStateOf(first)
+    var shown: Tab by mutableStateOf(tabs.first())
         private set
     var paletteOpen: Boolean by mutableStateOf(false)
 
-    val keymap = Keymap()
-    val commands: List<Command> = Commands.STANDARD
+    /** Whether a text field has the keyboard, so keys bound without Ctrl or Alt are left to it. */
+    var typing: Boolean by mutableStateOf(false)
 
-    /** Runs the command [keys] are bound to, if one is and it is available; returns whether one ran. */
-    fun runKeys(keys: String): Boolean = keymap.commandFor(keys)?.let(::runCommand) ?: false
+    /** A part with changes not saved whose tab is asked to close, until the user says what becomes of them. */
+    var closing: Tab.Part? by mutableStateOf(null)
+
+    /** Whether the window was asked to close while parts have changes not saved, until the user says what becomes of them. */
+    var quitting: Boolean by mutableStateOf(false)
+
+    val keymap = Keymap(preferences)
+    val panels = PanelPlaces(preferences)
+    val commands: List<Command> = Commands.STANDARD
+    val files: PartFiles? = documentFiles?.let { PartFiles(this, it, preferences) }
+
+    /** The part in front, if a part's tab is in front. */
+    val front: Session? get() = (shown as? Tab.Part)?.session
+
+    val parts: List<Session> get() = tabs.filterIsInstance<Tab.Part>().map { it.session }
 
     /** Runs command [id] if it is available; returns whether it ran. */
     fun runCommand(id: String): Boolean {
@@ -29,38 +54,59 @@ class Workspace(first: Session) {
         return true
     }
 
-    fun available(id: String): Boolean = commands.firstOrNull { it.id == id }?.available?.invoke(this) ?: false
-
-    /** Opens a new empty part in a tab of its own, in front. */
+    /** Opens a new empty part, in the start page in front if one is, or in a tab of its own. */
     fun newPart() {
-        val taken = sessions.map(Session::title).toSet()
+        val taken = parts.map(Session::title).toSet()
         val title = generateSequence(1) { it + 1 }.map { if (it == 1) UNTITLED else "$UNTITLED $it" }.first { it !in taken }
-        val part = Session(Document(), title)
-        sessions = sessions + part
-        front = part
+        open(Session(Document(), title))
     }
 
-    /** Closes [session]'s tab; the tab after it comes to front, or the one before when it was last. */
-    fun close(session: Session) {
-        val index = sessions.indexOf(session)
+    /** Shows [session] in the start page in front, or in a tab of its own. */
+    fun open(session: Session) = place(Tab.Part(session))
+
+    /** Opens a start page in a tab of its own. */
+    fun openStart() {
+        tabs = tabs + Tab.Start().also { shown = it }
+    }
+
+    /** Shows the settings, in their tab if it is open, or a tab of their own. */
+    fun openSettings() {
+        if (Tab.Settings !in tabs) tabs = tabs + Tab.Settings
+        shown = Tab.Settings
+    }
+
+    /** Closes [tab], first asking what becomes of its changes when it is a part with changes not saved. */
+    fun requestClose(tab: Tab) {
+        if (tab is Tab.Part && tab.session.dirty) closing = tab else close(tab)
+    }
+
+    /** Closes [tab]; the tab after it comes to front, or the one before when it was last; the last leaves a start page. */
+    fun close(tab: Tab) {
+        val index = tabs.indexOf(tab)
         if (index < 0) return
-        val rest = sessions - session
+        val rest = tabs - tab
+        if (closing == tab) closing = null
         if (rest.isEmpty()) {
-            sessions = emptyList()
-            newPart()
+            tabs = listOf(Tab.Start().also { shown = it })
             return
         }
-        sessions = rest
-        if (front === session) front = rest[index.coerceAtMost(rest.lastIndex)]
+        tabs = rest
+        if (shown == tab) shown = rest[index.coerceAtMost(rest.lastIndex)]
     }
 
-    fun show(session: Session) {
-        if (session in sessions) front = session
+    fun show(tab: Tab) {
+        if (tab in tabs) shown = tab
     }
 
     /** Moves the tab at [from] to [to], as dragging it along the title bar does. */
     fun move(from: Int, to: Int) {
-        sessions = sessions.toMutableList().apply { add(to, removeAt(from)) }
+        tabs = tabs.toMutableList().apply { add(to, removeAt(from)) }
+    }
+
+    private fun place(tab: Tab) {
+        val start = shown as? Tab.Start
+        tabs = if (start == null) tabs + tab else tabs.map { if (it == start) tab else it }
+        shown = tab
     }
 
     private companion object {

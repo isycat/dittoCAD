@@ -5,6 +5,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import dittocad.model.code.Span
 import dittocad.model.document.BodyId
+import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
 import dittocad.model.units.Quantity
 
@@ -81,7 +82,7 @@ data class ParameterValues(val document: Map<String, Quantity>, val declaredByCo
 
 /** The evaluated model. */
 class Evaluation(
-    /** Features in the order they applied: derived from dependencies, effects and priority. */
+    /** Features in the order they applied: each element's before its parent's, each scope's from dependencies, effects and priority. */
     val order: List<FeatureId>,
     val bodies: Map<BodyId, Body>,
     val parameters: ParameterValues,
@@ -89,6 +90,8 @@ class Evaluation(
     /** The volume each cutting or joining feature sweeps, kept as part of the feature. */
     val tools: Map<FeatureId, Body>,
     val problems: List<Problem>,
+    /** Each element's own result: the bodies it ends with, before the features around it act on them. */
+    val elementBodies: Map<ElementId, Map<BodyId, Body>> = emptyMap(),
 ) {
     fun targetsOf(feature: FeatureId): TargetResolution? = (outcomes[feature] as? FeatureOutcome.Done)?.targets
 

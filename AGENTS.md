@@ -49,7 +49,8 @@ still an assumption. Review each change against both before committing.
   and moonshine (engine) unless a measurement says otherwise, and the plan records that measurement.
 - Gradle provisions everything; nothing comes from PATH. Tools it downloads go in the build's folder (`build/tools`),
   not the machine's Gradle home.
-- Nothing in the build uses Node, npm or Yarn. The Wasm tests run in V8, Chrome's JavaScript engine, on its own.
+- Nothing in the build uses Node, npm, Yarn or a bundler. The Wasm tests run in V8, Chrome's JavaScript engine, on its
+  own; the browser app is served as the Kotlin compiler writes it, with what it imports taken from Maven.
 - ktlint and detekt with card-studio's settings; no `@Suppress`, no baselines.
 - One obvious command per job, listed in the README; a failure names its cause.
 

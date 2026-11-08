@@ -1,9 +1,30 @@
 package dittocad.ui
 
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
 
-/** The name the keymap gives [key]: a letter or digit as itself, F1 to F12, and the named keys; null for any other key. */
+/**
+ * The name the keymap gives [key]: a letter or digit as itself, F1 to F12, punctuation as its character, and the
+ * named keys; null for any other key, a modifier on its own among them.
+ */
 fun keyName(key: Key): String? = NAMES[key]
+
+/** Runs the command [keys] are bound to, if one is and it is available; returns whether one ran. */
+fun Workspace.runKeys(keys: String): Boolean = keymap.commandFor(keys)?.let(::runCommand) ?: false
+
+/** A key press as the keymap writes it: modifiers, then the key's name, as `Ctrl+Space`; null for a key with no name. */
+fun keysOf(event: KeyEvent): String? = keyName(event.key)?.let { name ->
+    buildString {
+        if (event.isCtrlPressed) append("Ctrl+")
+        if (event.isShiftPressed) append("Shift+")
+        if (event.isAltPressed) append("Alt+")
+        append(name)
+    }
+}
 
 private val NAMES: Map<Key, String> = buildMap {
     listOf(
@@ -29,4 +50,12 @@ private val NAMES: Map<Key, String> = buildMap {
     put(Key.DirectionDown, "Down")
     put(Key.DirectionLeft, "Left")
     put(Key.DirectionRight, "Right")
+    put(Key.Comma, ",")
+    put(Key.Period, ".")
+    put(Key.Slash, "/")
+    put(Key.Minus, "-")
+    put(Key.Equals, "=")
+    put(Key.Semicolon, ";")
+    put(Key.LeftBracket, "[")
+    put(Key.RightBracket, "]")
 }
