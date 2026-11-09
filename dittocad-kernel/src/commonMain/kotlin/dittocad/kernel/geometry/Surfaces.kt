@@ -76,6 +76,7 @@ internal fun Surface.curvatureBound(p: Vec3, reach: Double): Double = when (this
         if (spineBend * radius < 1.0) maxOf(1.0 / radius, spineBend / (1.0 - spineBend * radius)) else Double.POSITIVE_INFINITY
     }
     is Ruled -> notCrossable()
+    is SetbackPatch -> notCrossable()
 }
 
 /**

@@ -20,11 +20,12 @@ val SketchPlane.plane: Plane
 
 /**
  * The instruction this extrusion stands for, its faces named after [name]: the same instruction a script declares for
- * the same solid. Rejected, naming the field, when one of its sizes is not maths; null for the regions of a sketch,
- * which no instruction describes yet.
+ * the same solid. Rejected, naming the field, when one of its sizes is not maths; null for the regions of a sketch or
+ * of a face, which no instruction describes yet.
  */
 fun FeatureDefinition.Extrude.instruction(name: String): Checked<Solid.Extrusion>? {
-    val shape = profile.takeUnless { it is ProfileDefinition.Sketched } ?: return null
+    val shape = profile.takeUnless { it is ProfileDefinition.Sketched || it is ProfileDefinition.Face || it is ProfileDefinition.Frozen }
+        ?: return null
     return checked {
         fun maths(text: String, what: String): Expression = when (val parsed = parseMaths(text)) {
             is Checked.Accepted -> parsed.value
@@ -33,7 +34,8 @@ fun FeatureDefinition.Extrude.instruction(name: String): Checked<Solid.Extrusion
         val drawn = when (shape) {
             is ProfileDefinition.Rectangle -> Profile.Rectangle(maths(shape.width, "width"), maths(shape.height, "height"))
             is ProfileDefinition.Circle -> Profile.Circle(maths(shape.radius, "radius"))
-            is ProfileDefinition.Sketched -> error("a sketch's regions have no instruction")
+            is ProfileDefinition.Sketched, is ProfileDefinition.Face, is ProfileDefinition.Frozen ->
+                error("a sketch's regions and a face's have no instruction")
         }
         val (x, y, z) = origin.zip(AXIS_NAMES, ::maths)
         Solid.Extrusion(name, drawn, maths(distance, "distance"), plane.plane, Point(x, y, z))
@@ -45,7 +47,7 @@ val FeatureDefinition.Extrude.expressions: List<String>
     get() = listOf(distance) + when (val shape = profile) {
         is ProfileDefinition.Rectangle -> origin + listOf(shape.width, shape.height)
         is ProfileDefinition.Circle -> origin + listOf(shape.radius)
-        is ProfileDefinition.Sketched -> emptyList()
+        is ProfileDefinition.Sketched, is ProfileDefinition.Face, is ProfileDefinition.Frozen -> emptyList()
     }
 
 private val AXIS_NAMES = listOf("x", "y", "z")

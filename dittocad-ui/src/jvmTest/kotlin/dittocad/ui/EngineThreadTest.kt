@@ -1,94 +1,118 @@
 package dittocad.ui
 
 import dittocad.model.document.Part
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
+import kotlin.time.Duration
 
-/** The desktop's engine thread: the UI thread never waits longer than a frame, and only the latest result is shown. */
+/**
+ * The desktop's engine thread: the UI thread never waits longer than a frame, and only the latest result is shown. The
+ * engine's work is stepped through on the test's own thread, so what each test sees never depends on how busy the
+ * machine is.
+ */
 class EngineThreadTest {
-    // What the engine hands to the UI thread, run here when the test says.
-    private val handed = LinkedBlockingQueue<() -> Unit>()
-    private val engine = EngineThread(deliver = handed::put, patience = 20.milliseconds)
+    // What the engine hands to the UI thread, and the engine's work not yet run: each runs when the test says.
+    private val handed = ArrayDeque<() -> Unit>()
+    private val waiting = ArrayDeque<Runnable>()
+    private val engine = EngineThread(deliver = handed::addLast, patience = Duration.ZERO, engine = Executor(waiting::addLast))
 
-    private fun runHanded(count: Int) = repeat(count) { checkNotNull(handed.poll(5, TimeUnit.SECONDS)) { "nothing was handed over" }() }
+    /** Runs the engine's work in the order it was asked for, and what that work asks for in turn. */
+    private fun runEngine() {
+        while (waiting.isNotEmpty()) waiting.removeFirst().run()
+    }
+
+    /** Runs on the UI thread what the engine handed over. */
+    private fun runHanded() {
+        while (handed.isNotEmpty()) handed.removeFirst()()
+    }
 
     @Test
-    fun aQuickResultIsShownBeforeTheEditReturns() {
-        // Patient enough for a busy machine: what is tested is that a result within the patience is shown at once.
-        val patient = EngineThread(deliver = handed::put, patience = 5.seconds)
+    fun aResultReadyWithinThePatienceIsShownBeforeTheEditReturns() {
+        val atOnce = EngineThread(deliver = handed::addLast, patience = Duration.ZERO, engine = Executor(Runnable::run))
         var shown: Int? = null
-        patient.run({ 42 }) { shown = it }
+        atOnce.run({ 42 }) { shown = it }
         assertEquals(42, shown)
-        assertTrue(handed.isEmpty())
+        assertTrue(handed.isEmpty(), "nothing is left to hand over")
     }
 
     @Test
     fun aSlowResultLeavesTheUiThreadFreeAndIsHandedOverWhenItComes() {
-        val release = CountDownLatch(1)
         var shown: Int? = null
-        val start = TimeSource.Monotonic.markNow()
-        engine.run({
-            release.await()
-            7
-        }) { shown = it }
-        assertTrue(start.elapsedNow() < 1.seconds, "the edit returned after ${start.elapsedNow()}")
-        assertEquals(null, shown, "not before it is done")
-        release.countDown()
-        runHanded(1)
+        engine.run({ 7 }) { shown = it }
+        assertNull(shown, "the edit returns before the engine has run it")
+        runEngine()
+        assertNull(shown, "the engine hands it over rather than show it from its own thread")
+        assertEquals(1, handed.size)
+        runHanded()
         assertEquals(7, shown)
     }
 
     @Test
     fun onlyTheLatestOfSeveralEditsIsShownAndThoseNeverStartedAreSkipped() {
-        val release = CountDownLatch(1)
         val ran = mutableListOf<String>()
         val shown = mutableListOf<String>()
         engine.run({
-            release.await()
+            // Two more edits are asked for while the first runs.
+            engine.run({ "second".also(ran::add) }, shown::add)
+            engine.run({ "third".also(ran::add) }, shown::add)
             "first".also(ran::add)
         }, shown::add)
-        engine.run({ "second".also(ran::add) }, shown::add)
-        engine.run({ "third".also(ran::add) }, shown::add)
-        release.countDown()
-        // Only the third is handed over: the first was superseded while it ran, and the second never ran.
-        runHanded(1)
-        assertEquals(listOf("first", "third"), ran)
+        runEngine()
+        assertEquals(listOf("first", "third"), ran, "the second never ran: the third superseded it before it started")
+        assertEquals(1, handed.size, "only the third is handed over: the first was superseded while it ran")
+        runHanded()
         assertEquals(listOf("third"), shown)
-        assertEquals(null, handed.poll(100, TimeUnit.MILLISECONDS), "nothing else is handed over")
+    }
+
+    @Test
+    fun aResultSupersededAfterItWasHandedOverIsNotShown() {
+        val shown = mutableListOf<String>()
+        engine.run({ "first" }, shown::add)
+        runEngine()
+        engine.run({ "second" }, shown::add)
+        runHanded()
+        assertEquals(emptyList(), shown, "the first's hand-over comes after the second was asked for")
+        runEngine()
+        runHanded()
+        assertEquals(listOf("second"), shown)
     }
 
     @Test
     fun aFailureInTheEngineIsRaisedOnTheUiThread() {
-        val release = CountDownLatch(1)
-        engine.run({
-            release.await()
-            error("the kernel failed")
-        }) { }
-        release.countDown()
-        val raised = assertFailsWith<IllegalStateException> { runHanded(1) }
+        engine.run({ error("the kernel failed") }) { }
+        runEngine()
+        val raised = assertFailsWith<IllegalStateException> { runHanded() }
         assertEquals("the kernel failed", raised.message)
     }
 
     @Test
     fun aSessionChangesItsDocumentAtOnceAndItsEvaluationWhenTheEngineIsDone() {
-        val immediate = EngineThread(deliver = handed::put, patience = 0.milliseconds)
-        val session = Session(SampleModel.document(), SampleModel.TITLE, evaluations = immediate)
+        val session = Session(SampleModel.document(), SampleModel.TITLE, evaluations = engine)
         val before = session.evaluation
         session.change(Part())
-        assertEquals(Part(), session.document, "the edit shows at once")
-        if (session.evaluating) {
-            assertTrue(session.evaluation === before, "the last result stays until the edit's own comes")
-            runHanded(1)
-        }
+        assertEquals(Part(), session.part, "the edit shows at once")
+        assertTrue(session.evaluating)
+        assertTrue(session.evaluation === before, "the last result stays until the edit's own comes")
+        runEngine()
+        runHanded()
         assertTrue(!session.evaluating)
         assertTrue(session.evaluation.bodies.isEmpty(), "the empty part's own result")
+    }
+
+    @Test
+    fun theWorkRunsOnTheEnginesOwnThread() {
+        val handedOver = LinkedBlockingQueue<() -> Unit>()
+        val ownThread = EngineThread(deliver = handedOver::put)
+        var ranOn: String? = null
+        ownThread.run({ Thread.currentThread().name }) { ranOn = it }
+        // Shown at once, or handed over when it comes, however busy the machine is; the bound only stops a hang.
+        if (ranOn == null) checkNotNull(handedOver.poll(1, TimeUnit.MINUTES)) { "nothing was handed over" }()
+        assertEquals(EngineThread.ENGINE, ranOn)
     }
 }

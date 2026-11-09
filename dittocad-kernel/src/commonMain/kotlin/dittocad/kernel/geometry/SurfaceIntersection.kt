@@ -72,7 +72,7 @@ private fun withPlane(plane: Plane, other: Surface, tolerance: Tolerance, region
         traced(plane, other, tolerance, region)
     }
     is Cone -> if (square(plane, other.frame.z, tolerance)) planeCone(plane, other, tolerance) else traced(plane, other, tolerance, region)
-    is Pipe, is Ruled -> traced(plane, other, tolerance, region)
+    is Pipe, is Ruled, is SetbackPatch -> traced(plane, other, tolerance, region)
 }
 
 /** Whether the plane is square to [axis]. */

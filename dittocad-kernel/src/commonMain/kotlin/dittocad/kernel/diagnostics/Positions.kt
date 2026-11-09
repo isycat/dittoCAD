@@ -1,7 +1,7 @@
 package dittocad.kernel.diagnostics
 
 import dittocad.kernel.math.Vec3
-import dittocad.numbers.Notation
+import dittocad.numbers.Message
 
-/** [at] as a message writes a position: each coordinate a length, through the one formatter. */
-internal fun Notation.position(at: Vec3): String = "(${length(at.x)}, ${length(at.y)}, ${length(at.z)})"
+/** [at] as a size in a message: a point, each coordinate a length written in the reader's units. */
+internal fun pointAt(at: Vec3): Message.Size = Message.Size.Point(at.x, at.y, at.z)

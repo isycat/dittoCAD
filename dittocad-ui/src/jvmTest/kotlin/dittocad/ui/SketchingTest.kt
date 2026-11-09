@@ -12,6 +12,7 @@ import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchPointId
 import dittocad.viewport.Camera
+import dittocad.viewport.Picking
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
@@ -34,14 +35,20 @@ class SketchingTest {
         Offset(it.x.toFloat(), it.y.toFloat())
     }
 
-    private fun definition() = (part.document.feature(sketch).definition as FeatureDefinition.Sketch).sketch
+    private fun definition() = (part.part.feature(sketch).definition as FeatureDefinition.Sketch).sketch
 
     private fun solved() = part.evaluation.sketches.getValue(sketch)
 
     @Test
     fun aRectangleDrawnFromTheOriginAndDimensionedIsFullyDefinedAndSweepsIntoABody() {
         assertTrue(workspace.runCommand(SketchCommands.NEW_SKETCH))
+        assertTrue(part.view.sketch.placing, "with nothing picked, the new sketch waits for its place")
+        val aim = Aim(part.scene, Picking(part.scene), camera, size, 8f)
+        val place = placeAt(aim, pixel(5.0, 5.0), aim.planesHalf) { true }
+        assertEquals(SketchPlace.OnPlane(OriginPlane.XY), place, "looking down, the pointer is over the XY plane")
+        part.newSketchAt(checkNotNull(place))
         assertEquals(sketch, part.view.sketch.feature, "the new sketch opens")
+        assertEquals(false, part.view.sketch.placing)
         assertEquals(Vec3.Z, part.view.turning, "facing its plane")
         assertTrue(workspace.runKeys("R"))
         pointer().click(pixel(0.0, 0.0), adding = false)
@@ -104,8 +111,10 @@ class SketchingTest {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
         val top = sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.top") }
         sample.view.select(top)
-        assertTrue(Workspace(sample).runCommand(SketchCommands.NEW_SKETCH))
-        val sketch = sample.document.features.last()
+        val workspace = Workspace(sample)
+        assertTrue(workspace.selectionActions().any { it.id == SketchCommands.SKETCH_ON }, "the picked face offers a sketch on it")
+        assertTrue(workspace.runCommand(SketchCommands.SKETCH_ON))
+        val sketch = sample.part.features.last()
         assertEquals("F1.top", (sketch.definition as FeatureDefinition.Sketch).sketch.face?.value)
         val frame = sample.evaluation.sketches.getValue(sketch.id).frame
         assertTrue(abs(frame.origin.z - 20.0) < 1e-9, "on the plate's top, 20 mm up")

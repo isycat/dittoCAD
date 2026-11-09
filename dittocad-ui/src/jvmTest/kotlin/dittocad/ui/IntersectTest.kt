@@ -28,7 +28,7 @@ class IntersectTest {
         onAllNodesWithTag(VOLUME_ROW)[2].performClick()
         onNodeWithContentDescription("Intersect").performClick()
         waitForIdle()
-        val hole = session.document.feature(FeatureId("F3")).definition as FeatureDefinition.Extrude
+        val hole = session.part.feature(FeatureId("F3")).definition as FeatureDefinition.Extrude
         assertIs<Operation.Intersect>(hole.operation)
         assertEquals(emptyList(), session.evaluation.problems)
         // The hole's cylinder, radius 8 mm, stands on the plate's edge at x = 70: half of it lies in each body.
@@ -47,7 +47,7 @@ class IntersectTest {
         onAllNodesWithTag(VOLUME_ROW)[1].performClick()
         onNodeWithContentDescription("Cut").performClick()
         waitForIdle()
-        val block = session.document.features.single { it.definition is FeatureDefinition.Code }
+        val block = session.part.features.single { it.definition is FeatureDefinition.Code }
         assertIs<Operation.Cut>(block.definition.operation)
         assertEquals(emptyList(), session.evaluation.problems)
         assertTrue(session.evaluation.bodies.keys.none { it.creator == block.id }, "a script that cuts makes no body of its own")

@@ -1,0 +1,150 @@
+package dittocad.ui
+
+import dittocad.code.units.Dimension
+import dittocad.code.units.Quantity
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Pipe
+import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Containment
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.locate
+import dittocad.model.document.BlendShape
+import dittocad.model.document.Feature
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.evaluation.evaluateExpression
+import dittocad.model.evaluation.makerOf
+import dittocad.viewport.Annotation
+import dittocad.viewport.Camera
+import dittocad.viewport.Scene
+import kotlin.math.abs
+
+/**
+ * The size [feature], a blend, drives, with [parameters]' values, drawn on one of the faces it made in [scene]: a
+ * fillet's radius, from the axis or path its ball rolls along out to the face; a chamfer's distance back along a face
+ * it cuts, from the chamfer's edge on that face to where the edge it bevels was, set off out of that face. Of the
+ * places it could go, it goes on a face [view]'s onFace keeps, where a face is picked; at a place it says is seen, over
+ * what it ranks best, on a face turned most to the viewer, nearest the face's middle. None where its size does not
+ * evaluate to a length, or where none of its faces is in the scene.
+ */
+internal fun blendSizes(feature: Feature, parameters: Map<String, Quantity>, scene: Scene, view: SizeView): List<DrivenSize> {
+    val camera = view.camera
+    val blend = feature.definition as? FeatureDefinition.Blend ?: return emptyList()
+    val value = evaluateExpression(blend.size, parameters).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH } ?: return emptyList()
+    val label = sizeLabel(blend.size, value)
+    val made = scene.bodies.flatMap { body ->
+        body.mesh.faces.filter { makerOf(it.face.name) == feature.id }.map { Made(body.body, it.face, it.positions) }
+    }
+    val places = when (blend.shape) {
+        BlendShape.FILLET -> made.flatMap { filletPlaces(it, "R $label") }
+        BlendShape.CHAMFER -> {
+            val sides = blend.edges.flatMap { listOf(it.first.value, it.second.value) }.toSet()
+            made.flatMap { chamferPlaces(it, sides, value.value, label, camera) }
+        }
+    }
+    val field = if (blend.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
+    return places.filter { view.onFace?.invoke(it.at) != false }.maxByOrNull { place ->
+        view.over(place.beyond).rank * OVER_WEIGHT + (if (view.visible(place.at)) SEEN else 0.0) + (place.out dot -camera.facing) +
+            (place.out dot camera.up) * UPWARDS - place.offMiddle * MIDDLE
+    }?.let { listOf(DrivenSize(field.label, blend.size, it.annotation)) }.orEmpty()
+}
+
+/**
+ * Whether [own], one of a picked blend face's own sizes, is what [driven], the blend's size drawn on that face,
+ * stands for: a fillet's radius, or a chamfer's width across, which its distance sets.
+ */
+internal fun standsFor(driven: Annotation, own: Annotation): Boolean = when (driven) {
+    is Annotation.Radius -> own is Annotation.Radius
+    is Annotation.Span -> {
+        val along = driven.normal
+        own is Annotation.Span && along != null && abs((own.to - own.from).normalized() dot along) <= ACROSS
+    }
+    else -> false
+}
+
+/** A face a blend made, of [body], with the [points] of its mesh. */
+private class Made(val body: Body, val face: Face, val points: List<Vec3>) {
+    val middle: Vec3 = points.fold(Vec3.ZERO) { sum, point -> sum + point } / points.size.coerceAtLeast(1).toDouble()
+    val reach: Double = points.maxOfOrNull { it.distanceTo(middle) }?.takeIf { it > 0.0 } ?: 1.0
+}
+
+/**
+ * Where a blend's size can be drawn: [annotation], at the point [at] it marks, looking out of the face along [out], with
+ * what lies [beyond] where its set-off goes, [offMiddle] the share of the face's reach it is from its middle.
+ */
+private class Place(val annotation: Annotation, val at: Vec3, val out: Vec3, val beyond: Vec3, val offMiddle: Double)
+
+/**
+ * A fillet's radius on [made]: from the centre its ball rolls round out to the face, at points of the face's mesh, and
+ * along a straight fillet, the same points slid to halfway along it.
+ */
+private fun filletPlaces(made: Made, text: String): List<Place> {
+    val surface = made.face.surface
+    val step = (made.points.size / MOST_POINTS).coerceAtLeast(1)
+    val points = made.points.filterIndexed { i, _ -> i % step == 0 }
+    val halfway = (surface as? Cylinder)?.frame?.z?.let { axis -> points.map { it + axis * ((made.middle - it) dot axis) } }.orEmpty()
+    return (points + halfway + made.middle).mapNotNull { point ->
+        val on = surface.point(surface.parameters(point))
+        if (made.face.locate(on, Tolerance.DEFAULT) == Containment.OUTSIDE) return@mapNotNull null
+        val centre = centreOf(surface, on) ?: return@mapNotNull null
+        val out = made.face.normalAt(on)
+        Place(Annotation.Radius(centre, on, text), on, out, on + out * made.reach * BEYOND_SHARE, on.distanceTo(made.middle) / made.reach)
+    }
+}
+
+/** The centre of the ball a fillet's [surface] is swept by, nearest its point [on]; null for a surface no ball sweeps. */
+private fun centreOf(surface: Surface, on: Vec3): Vec3? = when (surface) {
+    is Cylinder -> surface.frame.origin + surface.frame.z * ((on - surface.frame.origin) dot surface.frame.z)
+    is Sphere -> surface.frame.origin
+    is Torus -> {
+        val offset = on - surface.frame.origin
+        val flat = offset - surface.frame.z * (offset dot surface.frame.z)
+        flat.takeIf { it.length > 0.0 }?.let { surface.frame.origin + it.normalized() * surface.major }
+    }
+    is Pipe -> surface.spine.point(surface.spine.parameter(on))
+    else -> null
+}
+
+/**
+ * A chamfer's distance on [made]: at the middle of each of its edges along a face it cut back, one of those [sides]
+ * names, from that edge square across the face, the way the chamfer leans, [distance] to where the bevelled edge was,
+ * set off out of that face; written [text].
+ */
+private fun chamferPlaces(made: Made, sides: Set<String>, distance: Double, text: String, camera: Camera): List<Place> =
+    made.face.edges.distinct().mapNotNull { edge ->
+        val beside = made.body.faces.firstOrNull { face ->
+            face !== made.face && face.name.value in sides && face.edges.any { it === edge }
+        } ?: return@mapNotNull null
+        val middle = edge.midpoint
+        val along = edge.curve.derivative((edge.start + edge.end) / 2).normalized()
+        val out = beside.normalAt(middle)
+        val square = (out cross along).normalized()
+        // Over the face, the chamfer leans towards where the edge was.
+        val back = if ((square dot (made.middle - middle)) > 0) square else -square
+        val corner = middle + back * distance
+        val seen = if ((along dot camera.facing) > 0) -along else along
+        Place(
+            Annotation.Span(middle, corner, out, text, normal = seen),
+            middle,
+            out,
+            (middle + corner) * HALF + out * distance,
+            middle.distanceTo(made.middle) / made.reach,
+        )
+    }
+
+// A place is scored as a size's place on an extrusion is: what it is drawn over first, then whether it is seen, then
+// how much its face is turned to the viewer and set off upwards; nearer a face's middle breaks ties.
+private const val SEEN = 3.0
+private const val UPWARDS = 0.5
+private const val MIDDLE = 1.0
+
+// At most about this many points of a face's mesh are tried for a fillet's radius.
+private const val MOST_POINTS = 48
+
+// A chamfer's own size runs across it where it is this near square to the bevelled edge.
+private const val ACROSS = 1e-6
+private const val HALF = 0.5

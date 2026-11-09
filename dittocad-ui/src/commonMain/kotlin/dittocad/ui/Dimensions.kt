@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -13,6 +14,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
@@ -20,6 +22,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
@@ -34,6 +37,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -51,7 +55,10 @@ import dittocad.viewport.Camera
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sign
+import kotlin.math.sin
 
 /** Marks each size a definition drives, by its field's label, and the field that edits one on the model. */
 const val DRIVEN_SIZE = "driven-size"
@@ -88,27 +95,97 @@ fun Dimensions(
     val muted = Style(colors.outline, text.copy(color = colors.onSurfaceVariant), measurer)
     val project = { p: Vec3 -> camera.project(p, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) } }
     val clear = with(density) { Clear(avoid, CLEAR.toPx(), HANDLE_REACH.toPx(), sightOf(camera)) }
+    val all = annotations + driven.map { it.annotation }
+    val styles = annotations.map { style } + driven.map { if (it.measured) muted else style }
+    val places = apart(
+        all.mapIndexed { index, annotation ->
+            val size = styles[index].size(annotation.text)
+            LabelPlacing(placeOf(annotation, project, density, size, clear), size, fixed = labelOf(annotation) != null)
+        },
+        with(density) { APART.toPx() },
+    )
     Canvas(Modifier.fillMaxSize()) {
-        annotations.forEach { drawAnnotation(it, project, style, labelled = true, clear) }
-        driven.forEach { drawAnnotation(it.annotation, project, if (it.measured) muted else style, labelled = false, clear) }
+        all.forEachIndexed { index, annotation ->
+            drawAnnotation(annotation, project, styles[index], Shown(places[index], labelled = index < annotations.size), clear)
+        }
     }
-    driven.forEach { size ->
-        val shown = if (size.measured) muted else style
-        val place = placeLabel(size.annotation, project, density, shown.size(size.annotation.text), clear) ?: return@forEach
+    driven.forEachIndexed { index, size ->
+        val place = places[annotations.size + index] ?: return@forEachIndexed
+        val centre by rememberUpdatedState(place.centre)
         Centred(place.centre) {
             if (editing == size.label) {
                 SizeEditor(size, check(size), onSet = { onSet(size, it) }, close = { edit(null) })
             } else {
                 Text(
                     size.annotation.text,
-                    style = shown.text,
-                    modifier = Modifier.rotate(place.angle).testTag("$DRIVEN_SIZE:${size.label}").pointerHoverIcon(PointerIcon.Hand)
+                    style = styles[annotations.size + index].text,
+                    modifier = Modifier.then(size.move?.let { dragged(size.label, it) { centre } } ?: Modifier)
+                        .rotate(place.angle).testTag("$DRIVEN_SIZE:${size.label}").pointerHoverIcon(PointerIcon.Hand)
                         .clickable { edit(size.label) }
                         .padding(horizontal = 2.dp),
                 )
             }
         }
     }
+}
+
+/** A size's text dragged by [move], from where it stands, [centre], as the drag starts: the whole drag one change. */
+private fun dragged(key: String, move: SizeMove, centre: () -> Offset): Modifier = Modifier.pointerInput(key) {
+    var at = Offset.Zero
+    detectDragGestures(
+        onDragStart = {
+            at = centre()
+            move.start()
+        },
+        onDragEnd = move.end,
+        onDragCancel = move.end,
+    ) { change, by ->
+        change.consume()
+        at += by
+        move.to(at)
+    }
+}
+
+/** What a size's text is to be placed at: where it reads best, [size] pixels, and whether it was put there by hand. */
+private class LabelPlacing(val place: LabelPlace?, val size: IntSize, val fixed: Boolean)
+
+/**
+ * [placings] kept apart, so no size's text is drawn over another's: those put by hand where they were put, first, then
+ * each other where it reads best or, where that is taken, moved square to its line, [step] pixels at a time beyond its
+ * own height, to the nearest place that is free; where none is near, where it reads best.
+ */
+private fun apart(placings: List<LabelPlacing>, step: Float): List<LabelPlace?> {
+    val order = placings.indices.sortedBy { !placings[it].fixed }
+    return order.fold(emptyMap<Int, LabelPlace>() to emptyList<Rect>()) { (placed, taken), index ->
+        val placing = placings[index]
+        val place = placing.place ?: return@fold placed to taken
+        val chosen = if (placing.fixed || place.printed != null) {
+            place
+        } else {
+            val radians = place.angle * PI.toFloat() / HALF_TURN
+            val square = Offset(-sin(radians), cos(radians)) * (placing.size.height + step)
+            (listOf(0) + (1..TRIES).flatMap { listOf(it, -it) }).asSequence()
+                .map { if (it == 0) place else LabelPlace(place.centre + square * it.toFloat(), place.angle, gap = false) }
+                .firstOrNull { tried -> taken.none { it.overlaps(boxOf(tried, placing.size)) } } ?: place
+        }
+        (placed + (index to chosen)) to (taken + boxOf(chosen, placing.size))
+    }.first.let { placed -> placings.indices.map { placed[it] } }
+}
+
+/** The screen's upright box round text [size] pixels at [place], turned as it is drawn. */
+private fun boxOf(place: LabelPlace, size: IntSize): Rect {
+    val radians = place.angle * PI.toFloat() / HALF_TURN
+    val (c, s) = abs(cos(radians)) to abs(sin(radians))
+    val half = Offset(c * size.width + s * size.height, s * size.width + c * size.height) / 2f
+    return Rect(place.centre - half, place.centre + half)
+}
+
+/** Where a size was dragged to, its text's place in model space; null where it reads best of itself. */
+private fun labelOf(annotation: Annotation): Vec3? = when (annotation) {
+    is Annotation.Span -> annotation.label
+    is Annotation.Radius -> annotation.label
+    is Annotation.Angle -> annotation.label
+    is Annotation.Note -> null
 }
 
 /** The one number field, open on the model at a size: focused at once; Enter takes what checks, Escape or leaving closes it. */
@@ -235,8 +312,13 @@ internal fun spanLine(span: Annotation.Span, project: (Vec3) -> Offset?, density
         // Seen nearly end on, a size is far shorter on the screen than it is, and says nothing: it is not drawn.
         val sight = facing((span.from + span.to) * HALF)
         if (((span.to - span.from).normalized() cross sight.normalized()).length < END_ON) return null
-        val away = span.away ?: return SpanLine(from, to, from, to, null)
         val square = Offset(-along.y, along.x) / length
+        // Dragged, the line runs through where its text was put, set off as far from the geometry as that is.
+        span.label?.let(project)?.let { label ->
+            val off = (label - from).let { it.x * square.x + it.y * square.y }
+            return SpanLine(from, to, from + square * off, to + square * off, if (off == 0f) null else square * sign(off))
+        }
+        val away = span.away ?: return SpanLine(from, to, from, to, null)
         val reach = span.from.distanceTo(span.to)
         val side = setOff(span, away, sight, square) { direction ->
             project(span.from + direction.normalized() * reach)?.minus(from)?.takeIf { it.getDistance() > 0f }
@@ -280,17 +362,11 @@ private fun lineOf(
 /**
  * Where a size's text goes, [size] pixels: along its line, upright, in a gap in the middle where the line is long
  * enough to hold it with room for both arrows, else beside the line, on its outer side; slid along the line off any
- * handle in the way, as far as the line lets it. A note goes where it is, kept [clear] of handles.
+ * handle in the way, as far as the line lets it. A note goes where it is, or beside its point, kept [clear] of handles.
  */
 private fun placeLabel(annotation: Annotation, project: (Vec3) -> Offset?, density: Density, size: IntSize, clear: Clear): LabelPlace? {
     if (annotation is Annotation.Angle) return anglePlace(annotation, project, density, size)
-    if (annotation is Annotation.Note) {
-        return project(annotation.at)?.let { at ->
-            val shape = printedOn(annotation, project, clear.facing, Offset.Zero)
-            val centre = clear.away(at) { along -> reachOf(shape, size, along) }
-            LabelPlace(centre, 0f, gap = false, printed = printedOn(annotation, project, clear.facing, centre))
-        }
-    }
+    if (annotation is Annotation.Note) return notePlace(annotation, project, density, size, clear)
     val (start, end, side) = lineOf(annotation, project, density, clear.facing) ?: return null
     val along = end - start
     val length = along.getDistance()
@@ -302,15 +378,63 @@ private fun placeLabel(annotation: Annotation, project: (Vec3) -> Offset?, densi
     val half = size.width / 2f + pad
     val room = 2 * (half + arrow)
     if (length >= room) return LabelPlace(clear.along(middle, unit, (length - room) / 2, half, size.height / 2f), angle, gap = true)
-    // Beside a short line: on the side it is set off to, or above it on the screen.
-    val square = side?.takeIf { it.getDistance() > MIN_SIDE }?.let { it / it.getDistance() }
-        ?: Offset(unit.y, -unit.x).let { if (it.y > 0) -it else it }
-    val beside = middle + square * (size.height / 2f + with(density) { BESIDE.toPx() })
-    return LabelPlace(clear.along(beside, unit, length / 2, half, size.height / 2f), angle, gap = false)
+    // Beside a short line: on the side it is set off to, or above it on the screen; where its arrows point in from
+    // outside, on past one of them, without sliding.
+    val (at, slide) = if (arrowsInside(length, density)) {
+        val square = side?.takeIf { it.getDistance() > MIN_SIDE }?.let { it / it.getDistance() }
+            ?: Offset(unit.y, -unit.x).let { if (it.y > 0) -it else it }
+        middle + square * (size.height / 2f + with(density) { BESIDE.toPx() }) to length / 2
+    } else {
+        pastEnd(annotation, start, end, with(density) { (ARROW_LENGTH + OUTSIDE_TAIL).toPx() } + pad + half) to 0f
+    }
+    return LabelPlace(clear.along(at, unit, slide, half, size.height / 2f), angle, gap = false)
+}
+
+/** Where text goes past a short line's arrows, [reach] pixels on: past a radius's arc, or past a length's right-hand end. */
+private fun pastEnd(annotation: Annotation, start: Offset, end: Offset, reach: Float): Offset {
+    val unit = (end - start) / (end - start).getDistance()
+    return if (annotation is Annotation.Radius || unit.x >= 0f) end + unit * reach else start - unit * reach
+}
+
+/** Where a note's text goes, [size] pixels: where its point is, or beside it, kept [clear] of handles. */
+private fun notePlace(note: Annotation.Note, project: (Vec3) -> Offset?, density: Density, size: IntSize, clear: Clear): LabelPlace? =
+    project(note.at)?.let { point ->
+        // Beside its point: its lower left corner just above and right of it.
+        val gap = with(density) { BESIDE_POINT.toPx() }
+        val at = if (note.beside) point + Offset(size.width / 2f + gap, -size.height / 2f - gap) else point
+        val shape = printedOn(note, project, clear.facing, Offset.Zero)
+        val centre = if (note.fixed) at else clear.away(at) { along -> reachOf(shape, size, along) }
+        LabelPlace(centre, 0f, gap = false, printed = printedOn(note, project, clear.facing, centre))
+    }
+
+/** Where a size's text goes, [size] pixels: where it was dragged to, else where it reads best. */
+private fun placeOf(annotation: Annotation, project: (Vec3) -> Offset?, density: Density, size: IntSize, clear: Clear): LabelPlace? =
+    labelOf(annotation)?.let(project)?.let { at ->
+        lineOf(annotation, project, density, clear.facing)?.let { (start, end, _) ->
+            draggedPlace(at, start, end, size.width / 2f + with(density) { GAP_PAD.toPx() })
+        }
+    } ?: placeLabel(annotation, project, density, size, clear)
+
+/**
+ * Where text dragged to [at] stands: there, upright along its line from [start] to [end]; in a gap in the line where
+ * it lies on it, [half] its width inside both ends.
+ */
+private fun draggedPlace(at: Offset, start: Offset, end: Offset, half: Float): LabelPlace {
+    val way = end - start
+    val length = way.getDistance()
+    val unit = if (length == 0f) Offset(1f, 0f) else way / length
+    val angle = upright((atan2(way.y, way.x) * DEGREES_PER_RADIAN / PI).toFloat())
+    val along = (at - start).let { it.x * unit.x + it.y * unit.y }
+    val across = (at - start).let { it.x * unit.y - it.y * unit.x }
+    return LabelPlace(at, angle, gap = abs(across) < ON_LINE && along - half > 0f && along + half < length)
 }
 
 /** Where an angle's text goes, [size] pixels: just outside its arc's middle, away from its vertex, upright. */
-private fun anglePlace(angle: Annotation.Angle, project: (Vec3) -> Offset?, density: Density, size: IntSize): LabelPlace? {
+private fun anglePlace(angle: Annotation.Angle, project: (Vec3) -> Offset?, density: Density, size: IntSize): LabelPlace? =
+    angle.label?.let(project)?.let { LabelPlace(it, 0f, gap = false) } ?: arcPlace(angle, project, density, size)
+
+/** Where an angle's text goes of itself, [size] pixels: just outside its arc's middle, away from its vertex, upright. */
+private fun arcPlace(angle: Annotation.Angle, project: (Vec3) -> Offset?, density: Density, size: IntSize): LabelPlace? {
     val vertex = project(angle.vertex) ?: return null
     val middle = project(angle.at(ARC_MIDDLE)) ?: return null
     val out = (middle - vertex).let { if (it.getDistance() == 0f) Offset(0f, -1f) else it / it.getDistance() }
@@ -405,18 +529,29 @@ private fun upright(degrees: Float): Float = when {
     else -> degrees
 }
 
-private fun DrawScope.drawAnnotation(annotation: Annotation, project: (Vec3) -> Offset?, style: Style, labelled: Boolean, clear: Clear) {
+/** Where a size's text is placed, and whether it is drawn with its lines or laid out on its own, to be edited. */
+private class Shown(val place: LabelPlace?, val labelled: Boolean)
+
+private fun DrawScope.drawAnnotation(annotation: Annotation, project: (Vec3) -> Offset?, style: Style, shown: Shown, clear: Clear) {
+    val place = shown.place
     val size = style.size(annotation.text)
-    val place = placeLabel(annotation, project, this, size, clear)
     // The gap left in the line for the text, where the text is: its half width with a little room either side, or none.
     val gap = place?.takeIf { it.gap }?.let { Gap(it.centre, size.width / 2f + GAP_PAD.toPx()) }
     when (annotation) {
-        is Annotation.Span -> spanLine(annotation, project, this, clear.facing)?.let { span(it, gap, style) }
-        is Annotation.Radius -> radius(annotation, project, gap, style)
+        is Annotation.Span -> spanLine(annotation, project, this, clear.facing)?.let { line ->
+            span(line, gap, style)
+            // Text dragged past either end is reached by the line drawn on to it.
+            place?.takeIf { !it.gap && annotation.label != null }?.let { beyond(line, it.centre, size, style) }
+        }
+        is Annotation.Radius -> {
+            val dragged = place?.takeIf { annotation.label != null }
+            val beyond = dragged?.takeIf { !it.gap }?.let { Gap(it.centre, size.width / 2f + GAP_PAD.toPx()) }
+            radius(annotation, project, gap, style, beyond)
+        }
         is Annotation.Note -> Unit
         is Annotation.Angle -> angle(annotation, project, style)
     }
-    if (labelled && place != null) {
+    if (shown.labelled && place != null) {
         val layout = style.measurer.measure(annotation.text, style.text)
         val printed = place.printed
         if (printed != null) {
@@ -440,9 +575,28 @@ private fun DrawScope.span(line: SpanLine, gap: Gap?, style: Style) {
         drawLine(style.line, line.from + start, line.start + overshoot, THIN.toPx())
         drawLine(style.line, line.to + start, line.end + overshoot, THIN.toPx())
     }
-    gapped(line.start, line.end, gap, style.line)
-    arrow(line.end, line.end - line.start, style.line)
-    arrow(line.start, line.start - line.end, style.line)
+    if (arrowsInside((line.end - line.start).getDistance(), this)) {
+        gapped(line.start, line.end, gap, style.line)
+        arrow(line.end, line.end - line.start, style.line)
+        arrow(line.start, line.start - line.end, style.line)
+    } else {
+        // Too short to hold its arrows: they point in from outside, on its line drawn on past both ends.
+        val out = (line.end - line.start) / (line.end - line.start).getDistance()
+        val tail = out * (ARROW_LENGTH + OUTSIDE_TAIL).toPx()
+        drawLine(style.line, line.start - tail, line.end + tail, LINE.toPx())
+        arrow(line.end, -out, style.line)
+        arrow(line.start, out, style.line)
+    }
+}
+
+/** Whether a size's line [length] pixels long holds its two arrows between its ends; else they point in from outside. */
+private fun arrowsInside(length: Float, density: Density): Boolean = with(density) { length >= (ARROW_LENGTH * 2 + ARROWS_APART).toPx() }
+
+/** An arrow from outside a short line from [other] to [tip], its tip at [tip], the line drawn on past it for its tail. */
+private fun DrawScope.pointingIn(tip: Offset, other: Offset, colour: Color) {
+    val out = (tip - other) / (tip - other).getDistance()
+    drawLine(colour, other, tip + out * (ARROW_LENGTH + OUTSIDE_TAIL).toPx(), LINE.toPx())
+    arrow(tip, -out, colour)
 }
 
 /** An angle's arc, from one arm round to the other, with an arrow at each end pointing along the arc. */
@@ -460,14 +614,36 @@ private fun DrawScope.angle(angle: Annotation.Angle, project: (Vec3) -> Offset?,
     arrow(points.last(), points.last() - points[points.size - 2], style.line)
 }
 
-/** A radius: from a dot at the centre to an arrow on the arc, open at [gap] for its text. */
-private fun DrawScope.radius(radius: Annotation.Radius, project: (Vec3) -> Offset?, gap: Gap?, style: Style) {
+/**
+ * A radius: from a dot at the centre to an arrow on the arc, open at [gap] for its text; with its text dragged off the
+ * line, past the arc, [beyond], drawn on to the text there.
+ */
+private fun DrawScope.radius(radius: Annotation.Radius, project: (Vec3) -> Offset?, gap: Gap?, style: Style, beyond: Gap?) {
     val centre = project(radius.centre) ?: return
     val to = project(radius.to) ?: return
     if ((to - centre).getDistance() < MIN_SPAN.toPx()) return
     drawCircle(style.line, CENTRE_DOT.toPx(), centre)
-    gapped(centre, to, gap, style.line)
+    if (beyond == null && !arrowsInside((to - centre).getDistance(), this)) {
+        pointingIn(to, centre, style.line)
+        return
+    }
+    val half = beyond?.half ?: 0f
+    val out = beyond?.let { it.at - centre }?.takeIf { it.getDistance() > (to - centre).getDistance() + half }
+    if (out == null) {
+        gapped(centre, to, gap, style.line)
+    } else {
+        drawLine(style.line, centre, centre + out * (1 - half / out.getDistance()), LINE.toPx())
+    }
     arrow(to, to - centre, style.line)
+}
+
+/** A line on from [line]'s nearer end to text [size] pixels at [at] dragged past it, stopping short of the text. */
+private fun DrawScope.beyond(line: SpanLine, at: Offset, size: IntSize, style: Style) {
+    val end = listOf(line.start, line.end).minBy { (it - at).getDistance() }
+    val way = at - end
+    val length = way.getDistance()
+    val short = size.width / 2f + GAP_PAD.toPx()
+    if (length > short) drawLine(style.line, end, end + way * ((length - short) / length), LINE.toPx())
 }
 
 /** A line from [from] to [to], open where there is a [gap]. */
@@ -503,14 +679,24 @@ private const val DEGREES_PER_RADIAN = 180.0
 private const val QUARTER = 90f
 private const val HALF_TURN = 180f
 
-// A size whose line on the screen is shorter than its two arrows is too small to read, and is not drawn; so is one
-// seen within this of end on (the sine of the angle between it and the line of sight), whatever its length there.
-private val MIN_SPAN = 6.dp
+// A size whose line on the screen is so short its ends cannot be told apart is not drawn; so is one seen within this
+// of end on (the sine of the angle between it and the line of sight), whatever its length there. A line too short to
+// hold its two arrows this far apart has them point in from outside, each on a tail this long past it.
+private val MIN_SPAN = 4.dp
 private const val END_ON = 0.25
 
 private val GAP = 28.dp
+
+// Text kept off other text by this much more than its own height, at most this many steps either side; dragged text
+// within this many pixels of its line is on it.
+private val APART = 2.dp
+private const val TRIES = 4
+private const val ON_LINE = 1f
 private val GAP_PAD = 4.dp
 private val BESIDE = 4.dp
+
+// How far a note beside its point keeps from it, clear of a picked vertex's dot.
+private val BESIDE_POINT = 7.dp
 
 // Seen at least this face-on (the cosine between its normal and the view) a plane holds its sizes and notes wholly;
 // below the first, they stand square to the view.
@@ -544,6 +730,8 @@ private val EXTENSION_OVERSHOOT = 6.dp
 private val THIN = 1.dp
 private val LINE = 1.2.dp
 private val ARROW_LENGTH = 8.dp
+private val ARROWS_APART = 4.dp
+private val OUTSIDE_TAIL = 6.dp
 private val ARROW_HALF_WIDTH = 3.dp
 private val CENTRE_DOT = 2.5.dp
 private val EDITOR_WIDTH = 280.dp

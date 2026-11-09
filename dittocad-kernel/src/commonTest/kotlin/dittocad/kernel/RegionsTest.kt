@@ -91,10 +91,25 @@ class RegionsTest {
     }
 
     @Test
-    fun threeCurvesAtOneCornerAreNotGuessedAt() {
+    fun aCurveWithAFreeEndBoundsNothingAndIsPassedOver() {
         val corners = square(10.0) + Vec2(20.0, 0.0)
-        val failed = assertIs<Outcome.Failed>(Regions.of(corners, lines(0, 4) + Drawn.Line(1, 4), frame)).failure
-        assertTrue(failed.message.startsWith("3 curves meet at one corner"), failed.message)
+        assertNear(100.0, volume(Regions.of(corners, lines(0, 4) + Drawn.Line(1, 4), frame)))
+    }
+
+    @Test
+    fun curvesThatBranchAtCornersBoundEachFaceTheyClose() {
+        // Two squares side by side, sharing a side: three curves meet at two corners.
+        val corners = square(10.0) + Vec2(20.0, 0.0) + Vec2(20.0, 10.0)
+        val curves = lines(0, 4) + Drawn.Line(1, 4) + Drawn.Line(4, 5) + Drawn.Line(5, 2)
+        val shared = assertIs<Outcome.Done<List<Profile>>>(Regions.of(corners, curves, frame)).value
+        assertEquals(2, shared.size)
+        assertNear(200.0, volume(Regions.of(corners, curves, frame)))
+        // Two squares touching at one corner: four curves meet there.
+        val touching = square(10.0) + square(10.0, Vec2(10.0, 10.0)).drop(1)
+        val corner = listOf(Drawn.Line(4, 5), Drawn.Line(5, 6), Drawn.Line(6, 2), Drawn.Line(2, 4))
+        val bothCurves = lines(0, 4) + corner
+        assertEquals(2, assertIs<Outcome.Done<List<Profile>>>(Regions.of(touching, bothCurves, frame)).value.size)
+        assertNear(200.0, volume(Regions.of(touching, bothCurves, frame)))
     }
 
     @Test

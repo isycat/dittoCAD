@@ -32,7 +32,7 @@ class DrivenSizesTest {
 
     @Test
     fun aBoxsSizesAreOnItsOutlineAsSeenSetOffOutwards() {
-        val sizes = drivenSizes(sample.document.feature(FeatureId("F1")), values, camera).associateBy { it.label }
+        val sizes = drivenSizes(sample.part.feature(FeatureId("F1")), values, camera).associateBy { it.label }
         val width = sizes.getValue(SizeField.WIDTH.label).annotation as Annotation.Span
         assertEquals(70.0, width.from.distanceTo(width.to), 1e-9)
         // Seen from above at the front right, the plate's width is on its top's far edge, set off away from the part.
@@ -52,7 +52,7 @@ class DrivenSizesTest {
     @Test
     fun aPickedFaceShowsOnlyItsOwnSizes() {
         val top = { point: Vec3 -> abs(point.z - 20.0) < 1e-9 }
-        val sizes = drivenSizes(sample.document.feature(FeatureId("F1")), values, camera, top).map { it.label }
+        val sizes = drivenSizes(sample.part.feature(FeatureId("F1")), values, camera, top).map { it.label }
         assertEquals(listOf(SizeField.WIDTH.label, SizeField.HEIGHT.label), sizes, "the top's width and height, not its thickness")
     }
 
@@ -60,7 +60,7 @@ class DrivenSizesTest {
     fun aPickedFacesSizesAreSetOffInItsOwnPlaneAwayFromIt() {
         // The plate's front, y = 0, picked: its sizes lie in its plane, set off away from it, never over it.
         val front = { point: Vec3 -> abs(point.y) < 1e-9 && point.x in -1e-9..70.0 + 1e-9 && point.z in -1e-9..20.0 + 1e-9 }
-        val sizes = drivenSizes(sample.document.feature(FeatureId("F1")), values, camera, front).associateBy { it.label }
+        val sizes = drivenSizes(sample.part.feature(FeatureId("F1")), values, camera, front).associateBy { it.label }
         sizes.values.map { it.annotation as Annotation.Span }.forEach { span ->
             val away = checkNotNull(span.away)
             assertEquals(0.0, away dot Vec3.Y, 1e-9, "in the front's plane: $away")
@@ -74,7 +74,7 @@ class DrivenSizesTest {
         val top = { point: Vec3 -> abs(point.z - 20.0) < 1e-9 }
         // Over the picked face everywhere but beyond the top's left edge, x < 0.
         val over = { point: Vec3 -> if (point.x < 0.0) Over.AIR else Over.PICKED }
-        val sizes = drivenSizes(sample.document.feature(FeatureId("F1")), values, camera, top, over = over).associateBy { it.label }
+        val sizes = drivenSizes(sample.part.feature(FeatureId("F1")), values, camera, top, over = over).associateBy { it.label }
         val height = sizes.getValue(SizeField.HEIGHT.label).annotation as Annotation.Span
         assertEquals(0.0, height.from.x, 1e-9, "on the left edge, its line over empty space")
         assertEquals(-Vec3.X, height.away)
@@ -94,6 +94,32 @@ class DrivenSizesTest {
                 "on an edge of its own",
             )
         }
+    }
+
+    @Test
+    fun aLongNarrowFaceShowsBothItsWaysAcross() {
+        // The plate's front is 70 long and 20 high: its height is one of its two sizes, however much shorter (report 78).
+        val front = sample.scene.faces.first { key ->
+            val plane = key.face.surface as? dittocad.kernel.geometry.Plane
+            key.body == "F1" && plane != null && abs(plane.signedDistance(Vec3(20.0, 0.0, 10.0))) < 1e-9 &&
+                key.face.normalAt(Vec3(20.0, 0.0, 10.0)).distanceTo(-Vec3.Y) < 1e-9
+        }
+        val sizes = checkNotNull(mainSizes(front, { Over.AIR }, camera.up, dittocad.numbers.Notation.ON_MODEL))
+        assertEquals(listOf("70", "20"), sizes.map { it.text })
+        val fields = sample.faceSizeFields(front)
+        assertEquals(listOf("70 mm", "20 mm"), fields.map { it.first.text })
+        assertTrue(fields.all { it.second != null }, "each edits the number of the plate that drives it")
+    }
+
+    @Test
+    fun aPickedFaceShowsItsOverallSizesUnlessTheViewShowsEveryEdge() {
+        // The plate's top, notched by the hole: its two overall sizes by default, every edge's size when chosen (report 64).
+        val top = sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.top") }
+        sample.view.select(top)
+        assertEquals(listOf("70", "40"), annotationsOf(sample).map { it.text })
+        sample.view.faceSizes = FaceSizes.EVERY_EDGE
+        val every = annotationsOf(sample).map { it.text }
+        assertTrue(every.size > 2 && "R 8" in every, "every edge's size, the notch's too: $every")
     }
 
     @Test
@@ -149,7 +175,7 @@ class DrivenSizesTest {
 
     @Test
     fun aCirclesRadiusIsFromItsCentreToItsEdgeAsSeen() {
-        val sizes = drivenSizes(sample.document.feature(FeatureId("F3")), values, camera).associateBy { it.label }
+        val sizes = drivenSizes(sample.part.feature(FeatureId("F3")), values, camera).associateBy { it.label }
         val radius = sizes.getValue(SizeField.RADIUS.label).annotation as Annotation.Radius
         assertEquals(Vec3(70.0, 20.0, 30.0), radius.centre, "on the cap the viewer sees")
         assertEquals(8.0, radius.centre.distanceTo(radius.to), 1e-9)
@@ -166,14 +192,14 @@ class DrivenSizesTest {
         val workspace = Workspace(sample)
         setContent { App(workspace) }
         sample.view.select(Selection.Feature(FeatureId("F1")))
-        val before = sample.document
+        val before = sample.part
         onNodeWithTag("$DRIVEN_SIZE:Distance").performClick()
         onModel("Distance").performTextReplacement("25")
         onModel("Distance").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         onNodeWithTag(SIZE_EDITOR).assertDoesNotExist()
         sample.undo()
-        assertEquals(before, sample.document, "one undo puts it back")
+        assertEquals(before, sample.part, "one undo puts it back")
         assertTrue(!sample.canUndo, "and nothing else was recorded")
     }
 
@@ -192,7 +218,7 @@ class DrivenSizesTest {
         onNodeWithTag(SIZE_EDITOR).assertDoesNotExist()
         assertEquals(
             "thickness",
-            (sample.document.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).distance,
+            (sample.part.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).distance,
             "an angle is not a length",
         )
         onNodeWithTag("$DRIVEN_SIZE:Distance").performClick()
@@ -201,14 +227,14 @@ class DrivenSizesTest {
         waitForIdle()
         assertEquals(
             "25 mm",
-            (sample.document.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).distance,
+            (sample.part.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).distance,
             "a bare number is a length in millimetres, kept with its unit written out",
         )
         onNodeWithTag("$DRIVEN_SIZE:Width").performClick()
         onModel("Width").performTextReplacement("thickness * 4")
         onModel("Width").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        val profile = (sample.document.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).profile
+        val profile = (sample.part.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).profile
         assertEquals(ProfileDefinition.Rectangle("thickness * 4", "40 mm"), profile)
         onNodeWithTag(SIZE_EDITOR).assertDoesNotExist()
         onNodeWithTag("$DRIVEN_SIZE:Distance").performClick()
@@ -217,7 +243,7 @@ class DrivenSizesTest {
         waitForIdle()
         assertEquals(
             "thickness + 5 mm",
-            (sample.document.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).distance,
+            (sample.part.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).distance,
             "a bare number added to a length is a length in millimetres too",
         )
     }

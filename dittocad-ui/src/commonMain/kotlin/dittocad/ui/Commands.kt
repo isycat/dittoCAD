@@ -10,6 +10,7 @@ import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.CenterFocusStrong
+import androidx.compose.material.icons.outlined.ChangeHistory
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.CropFree
@@ -21,18 +22,23 @@ import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.HorizontalRule
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.RoundedCorner
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.SaveAs
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tab
+import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined._3dRotation
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.graphics.vector.ImageVector
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.BlendShape
 import dittocad.model.document.Datum
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Operation
@@ -59,7 +65,8 @@ fun Workspace.available(id: String): Boolean = commands.firstOrNull { it.id == i
 /** The commands every view offers; the palette and the menu list them all, those not available now greyed out. */
 object Commands {
     const val NEW_TAB = "document.new-tab"
-    const val NEW_PART = "document.new-part"
+    const val NEW_DOCUMENT = "document.new"
+    const val ADD_PART = "part.add"
     const val CLOSE_TAB = "document.close"
     const val OPEN = "document.open"
     const val SAVE = "document.save"
@@ -81,12 +88,20 @@ object Commands {
     const val HIDE = "selection.hide"
     const val ISOLATE = "selection.isolate"
     const val SELECT_FEATURE = "selection.feature"
+    const val FILLET = "feature.fillet"
+    const val CHAMFER = "feature.chamfer"
     const val ADD_BOX = "create.box"
     const val ADD_CYLINDER = "create.cylinder"
     const val CUT_BOX = "create.cut-box"
     const val JOIN_BOX = "create.join-box"
     const val ADD_PLANE = "create.plane"
     const val ADD_LINE = "create.line"
+    const val EXTRUDE_FACE = "create.extrude-face"
+    const val PLANE_ON_FACE = "create.plane-on-face"
+    const val PLANE_THROUGH_POINTS = "create.plane-through-points"
+    const val LINE_ALONG_EDGE = "create.line-along-edge"
+    const val LINE_THROUGH_POINT = "create.line-through-point"
+    const val UNLINK = "element.unlink"
 
     /** The command that turns the view to look from [view]'s direction. */
     fun viewCommand(view: StandardView) = "view.${view.name.lowercase()}"
@@ -97,35 +112,74 @@ object Commands {
     private const val SELECTION = "Selection"
     private const val CREATE = "Create"
     private const val ELEMENT = "Element"
+    private const val PART = "Part"
 
-    /** Whether a part is in front and [test] holds for it. */
+    /** Whether a document is in front and [test] holds for it. */
     private fun Workspace.hasPart(test: (Session) -> Boolean = { true }) = front?.let(test) == true
 
-    /** Whether a part is in front with no sketch open in it, and [test] holds for it: the part's own selection actions. */
-    private fun Workspace.onPart(test: (Session) -> Boolean) = hasPart { part -> part.view.sketch.feature == null && test(part) }
+    /** Whether a document is in front with no sketch open in it, and [test] holds for it: its own selection actions. */
+    private fun Workspace.onPart(test: (Session) -> Boolean) = hasPart { session -> session.view.sketch.feature == null && test(session) }
 
-    /** The part in front, which a command for a part is only available with. */
-    private val Workspace.part: Session get() = checkNotNull(front) { "no part is in front" }
+    /** The document in front, which a command for one is only available with. */
+    private val Workspace.session: Session get() = checkNotNull(front) { "no document is in front" }
 
     private fun Session.selectedFeature() = (view.selection as? Selection.Feature)?.id
 
+    /** The picked edges that lie between two faces: those a blend can name. */
+    private fun Session.pickedEdges() = (view.selection as? Selection.Edges)?.edges.orEmpty().filter { it.faces.size == 2 }
+
     private fun Session.selectedElement() = (view.selection as? Selection.Element)?.id
 
-    private fun Session.sketchPicks() = if (view.sketch.feature == null) emptyList() else view.sketch.picked
+    /** The part selected, where it can be opened: any but the one being edited. */
+    private fun Session.selectedPart() = (view.selection as? Selection.Part)?.id?.takeIf { !view.inPart || it != active }
 
-    /** One step back: a curve half drawn, what is picked in the sketch, its tool, the sketch, the selection, the element open. */
-    private fun back(part: Session) {
-        val view = part.view
+    /** The part selected, where the document has another: a document keeps at least one. */
+    private fun Session.removablePart() = (view.selection as? Selection.Part)?.id?.takeIf { document.parts.size > 1 }
+
+    /**
+     * A command offered for the selection that adds the construction plane or line [datum] places from it, named after
+     * [base], and selects it; offered only where the selection places one.
+     */
+    private fun placing(id: String, title: String, icon: ImageVector, base: String, datum: (Session) -> Datum?) = Command(
+        id,
+        title,
+        CREATE,
+        icon,
+        forSelection = true,
+        available = { it.onPart { part -> part.view.sketch.feature == null && datum(part) != null } },
+    ) { it.session.add(base, FeatureDefinition.Construction(checkNotNull(datum(it.session)))) }
+
+    /**
+     * Whether what is selected holds a link that can be cut now: an extrusion that follows a face that is there, or an
+     * element with one inside.
+     */
+    private fun Session.linkedSelection(): Boolean = when (val selection = view.selection) {
+        is Selection.Feature -> canUnlink(selection.id)
+        is Selection.Element -> canUnlink(selection.id)
+        else -> false
+    }
+
+    // What Delete takes out of the open sketch: its picked points, curves and constraints. A region is what its curves
+    // close, with nothing of its own to take out.
+    private fun Session.sketchPicks() =
+        if (view.sketch.feature == null) emptyList() else view.sketch.picked.filterNot { it is SketchItem.Region }
+
+    /** One step back: a curve half drawn, what is picked in the sketch, its tool, the sketch, the selection, the element open, the part. */
+    private fun back(session: Session) {
+        val view = session.view
         val sketch = view.sketch
         val editing = view.editing
         when {
             view.reaching != null -> view.reaching = null
+            view.pickingUpTo != null -> view.pickingUpTo = null
+            sketch.placing -> sketch.place(false)
             sketch.feature != null && sketch.placed.isNotEmpty() -> sketch.placed = emptyList()
             sketch.feature != null && sketch.picked.isNotEmpty() -> sketch.pick(null, adding = false)
             sketch.feature != null && sketch.tool != SketchTool.SELECT -> sketch.use(SketchTool.SELECT)
             sketch.feature != null -> sketch.open(null)
             view.selection != Selection.Empty -> view.select(Selection.Empty)
-            editing != null -> view.enter(part.document.element(editing).parent)
+            editing != null -> view.enter(session.part.element(editing).parent)
+            view.inPart -> view.enterPart(null)
         }
     }
 
@@ -133,20 +187,21 @@ object Commands {
 
     val STANDARD: List<Command> = listOf(
         Command(NEW_TAB, "New tab", FILE, Icons.Outlined.Tab) { it.openStart() },
-        Command(NEW_PART, "New part", FILE, Icons.Outlined.Add) { it.newPart() },
+        Command(NEW_DOCUMENT, "New document", FILE, Icons.Outlined.Add) { it.newDocument() },
+        Command(ADD_PART, "Add part", PART, Icons.Outlined.ViewInAr, available = { it.hasPart() }) { it.session.addPart() },
         Command(CLOSE_TAB, "Close tab", FILE, Icons.Outlined.Close) { it.requestClose(it.shown) },
         Command(OPEN, "Open…", FILE, Icons.Outlined.FolderOpen, available = { it.files != null }) {
             checkNotNull(it.files).request(FileRequest.Open)
         },
         Command(SAVE, "Save", FILE, Icons.Outlined.Save, available = { it.files != null && it.hasPart() }) {
-            checkNotNull(it.files).request(FileRequest.Save(it.part, ask = false))
+            checkNotNull(it.files).request(FileRequest.Save(it.session, ask = false))
         },
         Command(SAVE_AS, "Save as…", FILE, Icons.Outlined.SaveAs, available = { it.files != null && it.hasPart() }) {
-            checkNotNull(it.files).request(FileRequest.Save(it.part, ask = true))
+            checkNotNull(it.files).request(FileRequest.Save(it.session, ask = true))
         },
         Command(SETTINGS, "Settings", FILE, Icons.Outlined.Settings) { it.openSettings() },
-        Command(UNDO, "Undo", EDIT, Icons.AutoMirrored.Outlined.Undo, available = { it.hasPart(Session::canUndo) }) { it.part.undo() },
-        Command(REDO, "Redo", EDIT, Icons.AutoMirrored.Outlined.Redo, available = { it.hasPart(Session::canRedo) }) { it.part.redo() },
+        Command(UNDO, "Undo", EDIT, Icons.AutoMirrored.Outlined.Undo, available = { it.hasPart(Session::canUndo) }) { it.session.undo() },
+        Command(REDO, "Redo", EDIT, Icons.AutoMirrored.Outlined.Redo, available = { it.hasPart(Session::canRedo) }) { it.session.redo() },
         Command(
             DELETE,
             "Delete",
@@ -154,22 +209,24 @@ object Commands {
             Icons.Outlined.Delete,
             forSelection = true,
             available = {
-                it.hasPart { part ->
-                    part.sketchPicks().isNotEmpty() ||
-                        (part.view.sketch.feature == null && (part.selectedFeature() != null || part.selectedElement() != null))
+                it.hasPart { session ->
+                    session.sketchPicks().isNotEmpty() ||
+                        (session.view.sketch.feature == null && (session.selectedFeature() != null || session.selectedElement() != null)) ||
+                        session.removablePart() != null
                 }
             },
         ) { workspace ->
-            val part = workspace.part
-            val sketch = part.view.sketch
+            val session = workspace.session
+            val sketch = session.view.sketch
             val open = sketch.feature
             when {
                 open != null -> {
                     val picked = sketch.picked
-                    part.editSketch(open) { it.without(picked) }
+                    session.editSketch(open) { it.without(picked) }
                     sketch.pick(null, adding = false)
                 }
-                else -> part.selectedElement()?.let(part::deleteElement) ?: part.delete(checkNotNull(part.selectedFeature()))
+                session.removablePart() != null -> session.removePart(checkNotNull(session.removablePart()))
+                else -> session.selectedElement()?.let(session::deleteElement) ?: session.delete(checkNotNull(session.selectedFeature()))
             }
         },
         Command(
@@ -178,107 +235,159 @@ object Commands {
             EDIT,
             Icons.Outlined.Block,
             forSelection = true,
-            available = { it.onPart { part -> part.selectedFeature() != null } },
-        ) { it.part.update(checkNotNull(it.part.selectedFeature())) { feature -> feature.copy(suppressed = !feature.suppressed) } },
-        Command(FRAME_ALL, "Frame all", VIEW, Icons.Outlined.FitScreen, available = { it.hasPart() }) { it.part.view.frameAll() },
+            available = { it.onPart { session -> session.selectedFeature() != null } },
+        ) { it.session.update(checkNotNull(it.session.selectedFeature())) { feature -> feature.copy(suppressed = !feature.suppressed) } },
+        Command(FRAME_ALL, "Frame all", VIEW, Icons.Outlined.FitScreen, available = { it.hasPart() }) { it.session.view.frameAll() },
         Command(
             FRAME_SELECTION,
             "Frame selection",
             VIEW,
             Icons.Outlined.CropFree,
             forSelection = true,
-            available = { it.onPart { part -> part.view.selection != Selection.Empty } },
-        ) { it.part.view.frameSelection() },
+            available = { it.onPart { session -> session.view.selection != Selection.Empty } },
+        ) { it.session.view.frameSelection() },
         Command(
             SHOW_ALL,
             "Show all volumes",
             VIEW,
             Icons.Outlined.Visibility,
-            available = { it.hasPart { part -> part.view.hidden.isNotEmpty() } },
-        ) { it.part.view.showAll() },
+            available = { it.hasPart { session -> session.view.hidden.isNotEmpty() } },
+        ) { it.session.view.showAll() },
         Command(PALETTE, "Command palette", VIEW, Icons.Outlined.Search) { it.paletteOpen = !it.paletteOpen },
         Command(
             CLEAR_SELECTION,
             "Clear selection",
             SELECTION,
             Icons.Outlined.Deselect,
-            available = { it.onPart { part -> part.view.selection != Selection.Empty } },
-        ) { it.part.view.select(Selection.Empty) },
+            available = { it.onPart { session -> session.view.selection != Selection.Empty } },
+        ) { it.session.view.select(Selection.Empty) },
         Command(
             BACK,
-            "Back: stop drawing, clear the selection, finish the sketch, then leave the element",
+            "Back: stop drawing, clear the selection, finish the sketch, then leave the element, then the part",
             SELECTION,
             Icons.AutoMirrored.Outlined.ArrowBack,
             available = {
-                it.hasPart { part ->
-                    part.view.selection != Selection.Empty || part.view.editing != null ||
-                        part.view.sketch.feature != null || part.view.reaching != null
+                it.hasPart { session ->
+                    session.view.selection != Selection.Empty || session.view.editing != null || session.view.inPart ||
+                        session.view.sketch.feature != null || session.view.reaching != null || session.view.sketch.placing ||
+                        session.view.pickingUpTo != null
                 }
             },
-        ) { workspace -> back(workspace.part) },
+        ) { workspace -> back(workspace.session) },
         Command(
             EDIT_ELEMENT,
             "Edit in place",
             ELEMENT,
             Icons.Outlined.Edit,
             forSelection = true,
-            available = { it.onPart { part -> part.selectedElement() != null } },
-        ) { it.part.view.enter(it.part.selectedElement()) },
-        Command(NEW_ELEMENT, "New element", ELEMENT, Icons.Outlined.Category, available = { it.hasPart() }) { it.part.newElement() },
+            available = { it.onPart { session -> session.selectedElement() != null || session.selectedPart() != null } },
+        ) { workspace ->
+            val session = workspace.session
+            session.selectedPart()?.let(session.view::enterPart) ?: session.view.enter(session.selectedElement())
+        },
+        Command(NEW_ELEMENT, "New element", ELEMENT, Icons.Outlined.Category, available = { it.hasPart() }) { it.session.newElement() },
+        Command(
+            EXTRUDE_FACE,
+            "Extrude from this face",
+            CREATE,
+            Icons.Outlined.Upload,
+            forSelection = true,
+            available = { it.onPart { session -> session.view.sketch.feature == null && session.flatFacePicked() != null } },
+        ) { it.session.extrudeFrom(checkNotNull(it.session.flatFacePicked())) },
+        Command(
+            UNLINK,
+            "Unlink",
+            ELEMENT,
+            Icons.Outlined.LinkOff,
+            forSelection = true,
+            available = { it.onPart { session -> session.linkedSelection() } },
+        ) {
+            when (val selection = it.session.view.selection) {
+                is Selection.Feature -> it.session.unlink(selection.id)
+                is Selection.Element -> it.session.unlink(selection.id)
+                else -> Unit
+            }
+        },
         Command(
             MAKE_ELEMENT,
             "Make an element of it",
             ELEMENT,
             Icons.Outlined.Category,
             forSelection = true,
-            available = { it.onPart { part -> part.selectedFeature() != null && part.view.selection is Selection.Feature } },
-        ) { it.part.makeElementOf(checkNotNull(it.part.selectedFeature())) },
+            available = { it.onPart { session -> session.selectedFeature() != null && session.view.selection is Selection.Feature } },
+        ) { it.session.makeElementOf(checkNotNull(it.session.selectedFeature())) },
         Command(
             HIDE,
             "Hide",
             SELECTION,
             Icons.Outlined.VisibilityOff,
             forSelection = true,
-            available = { it.onPart { part -> part.selectedBodies().isNotEmpty() } },
-        ) { it.part.selectedBodies().forEach { body -> it.part.view.setHidden(body, true) } },
+            available = { it.onPart { session -> session.selectedBodies().isNotEmpty() } },
+        ) { it.session.selectedBodies().forEach { body -> it.session.view.setHidden(body, true) } },
         Command(
             ISOLATE,
             "Isolate",
             SELECTION,
             Icons.Outlined.CenterFocusStrong,
             forSelection = true,
-            available = { it.onPart { part -> part.selectedBodies().isNotEmpty() } },
-        ) { it.part.view.isolate(it.part.selectedBodies()) },
+            available = { it.onPart { session -> session.selectedBodies().isNotEmpty() } },
+        ) { it.session.view.isolate(it.session.selectedBodies()) },
         Command(
             SELECT_FEATURE,
             "Select the feature that made it",
             SELECTION,
             Icons.Outlined.AccountTree,
             forSelection = true,
-            available = { it.onPart { part -> part.view.selection !is Selection.Feature && featureOf(part.view.selection) != null } },
-        ) { it.part.view.select(Selection.Feature(checkNotNull(featureOf(it.part.view.selection)))) },
-    ) + Primitive.entries.map { primitive ->
+            available = {
+                it.onPart { session -> session.view.selection !is Selection.Feature && featureOf(session.view.selection) != null }
+            },
+        ) { it.session.view.select(Selection.Feature(checkNotNull(featureOf(it.session.view.selection)))) },
+    ) + listOf(
+        Triple(FILLET, BlendShape.FILLET, Icons.Outlined.RoundedCorner),
+        Triple(CHAMFER, BlendShape.CHAMFER, Icons.Outlined.ChangeHistory),
+    ).map { (id, shape, icon) ->
+        Command(
+            id,
+            shape.word.replaceFirstChar(Char::uppercase),
+            CREATE,
+            icon,
+            forSelection = true,
+            available = { it.onPart { session -> session.pickedEdges().isNotEmpty() } },
+        ) { it.session.blend(it.session.pickedEdges(), shape) }
+    } + Primitive.entries.map { primitive ->
         Command(primitive.id, primitive.title, CREATE, primitive.icon, available = { it.hasPart() }) {
-            it.part.add(primitive.base, FeatureDefinition.Extrude(primitive.profile, SIZE, operation = primitive.operation))
+            it.session.add(primitive.base, FeatureDefinition.Extrude(primitive.profile, SIZE, operation = primitive.operation))
         }
     } + listOf(
         Command(ADD_PLANE, "Add construction plane", CREATE, Icons.Outlined.Layers, available = { it.hasPart() }) {
-            it.part.add("plane", FeatureDefinition.Construction(Datum.Plane()))
+            it.session.add("plane", FeatureDefinition.Construction(Datum.Plane()))
         },
         Command(ADD_LINE, "Add construction line", CREATE, Icons.Outlined.HorizontalRule, available = { it.hasPart() }) {
-            it.part.add("line", FeatureDefinition.Construction(Datum.Line()))
+            it.session.add("line", FeatureDefinition.Construction(Datum.Line()))
+        },
+        placing(PLANE_ON_FACE, "Construction plane on this face", Icons.Outlined.Layers, "plane") { part ->
+            part.pickedFace()?.let(ConstructionPicks::planeOn)
+        },
+        placing(PLANE_THROUGH_POINTS, "Construction plane through these points", Icons.Outlined.Layers, "plane") { part ->
+            ConstructionPicks.planeThrough(part.pickedPoints())
+        },
+        placing(LINE_ALONG_EDGE, "Construction line along this edge", Icons.Outlined.HorizontalRule, "line") { part ->
+            part.pickedEdge()?.let(ConstructionPicks::lineAlong)
+        },
+        placing(LINE_THROUGH_POINT, "Construction line through this point", Icons.Outlined.HorizontalRule, "line") { part ->
+            part.pickedPoints().singleOrNull()?.let(ConstructionPicks::lineThrough)
         },
     ) + StandardView.entries.map { view ->
         Command(viewCommand(view), "${view.title} view", VIEW, Icons.Outlined._3dRotation, available = { it.hasPart() }) {
-            it.part.view.turning = view.direction
+            it.session.view.turning = view.direction
         }
     } + SketchCommands.ALL
 
     /** The menu's groups, in order, a divider between each. */
     val MENU: List<List<String>> = listOf(
-        listOf(NEW_TAB, NEW_PART, OPEN, SAVE, SAVE_AS, CLOSE_TAB),
+        listOf(NEW_TAB, NEW_DOCUMENT, OPEN, SAVE, SAVE_AS, CLOSE_TAB),
         listOf(UNDO, REDO, DELETE),
-        listOf(NEW_ELEMENT, EDIT_ELEMENT, SketchCommands.NEW_SKETCH, SketchCommands.EXTRUDE, BACK),
+        listOf(ADD_PART, NEW_ELEMENT, EDIT_ELEMENT, SketchCommands.NEW_SKETCH, SketchCommands.EXTRUDE, BACK),
         listOf(ADD_BOX, ADD_CYLINDER, ADD_PLANE, ADD_LINE),
         listOf(FRAME_ALL, SHOW_ALL, PALETTE),
         listOf(SETTINGS),
@@ -374,7 +483,7 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
     companion object {
         val DEFAULTS = mapOf(
             Commands.NEW_TAB to "Ctrl+T",
-            Commands.NEW_PART to "Ctrl+N",
+            Commands.NEW_DOCUMENT to "Ctrl+N",
             Commands.CLOSE_TAB to "Ctrl+W",
             Commands.OPEN to "Ctrl+O",
             Commands.SAVE to "Ctrl+S",
@@ -393,6 +502,7 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             SketchCommands.toolCommand(SketchTool.RECTANGLE) to "R",
             SketchCommands.toolCommand(SketchTool.CIRCLE) to "C",
             SketchCommands.toolCommand(SketchTool.ARC) to "A",
+            SketchCommands.toolCommand(SketchTool.TRIM) to "T",
             SketchCommands.constraintCommand(ConstraintKind.DIMENSION) to "D",
             Commands.EDIT_ELEMENT to "Enter",
             Commands.HIDE to "H",

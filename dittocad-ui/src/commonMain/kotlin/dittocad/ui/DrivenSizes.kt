@@ -3,6 +3,7 @@ package dittocad.ui
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.Extent
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ProfileDefinition
@@ -10,15 +11,27 @@ import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.frameOn
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
+import dittocad.viewport.Scene
 
 /** The numbers of an extrusion's definition that are sizes on the model. */
 enum class SizeField(val label: String) { WIDTH("Width"), HEIGHT("Height"), RADIUS("Radius"), DISTANCE("Distance") }
 
 /**
  * A size a definition drives: which number it is, by its [label], its expression as written, and where it is drawn.
- * A [measured] one is what the geometry measures where nothing drives it yet; set, it becomes a dimension.
+ * A [measured] one is what the geometry measures where nothing drives it yet; set, it becomes a dimension. One that can
+ * be dragged to where it reads best has a [move]. Its number is of [dimension]: a length, or an angle.
  */
-class DrivenSize(val label: String, val expression: String, val annotation: Annotation, val measured: Boolean = false)
+class DrivenSize(
+    val label: String,
+    val expression: String,
+    val annotation: Annotation,
+    val measured: Boolean = false,
+    val move: SizeMove? = null,
+    val dimension: Dimension = Dimension.LENGTH,
+)
+
+/** Dragging a size's text: [start] as the drag starts, [to] each screen point it is dragged to, [end] as it ends. */
+class SizeMove(val start: () -> Unit, val to: (androidx.compose.ui.geometry.Offset) -> Unit, val end: () -> Unit)
 
 // What a size would be drawn over counts before all else; it is looked for this share of the edge beyond it.
 internal const val OVER_WEIGHT = 10.0
@@ -40,7 +53,8 @@ enum class Over {
  * The sizes [feature]'s definition drives, at the geometry they size, with [parameters]' values, as [camera] sees the
  * part: each on the edge whose size would be drawn over what is least in the way, as [over] says, then on a seen edge
  * of the outline, set off outwards; a circle's radius from its centre on the end the viewer sees. Where [onFace] is
- * given, only the sizes of that face's own edges, set off in its plane, away from it. None where a number does not
+ * given, only the sizes of that face's own edges, set off in its plane, away from it. A blend's size, a fillet's radius
+ * or a chamfer's distance, on a face it made in [scene], as [blendSizes] places it. None where a number does not
  * evaluate to a length: the feature's failure says why.
  */
 fun drivenSizes(
@@ -50,20 +64,24 @@ fun drivenSizes(
     onFace: ((Vec3) -> Boolean)? = null,
     visible: (Vec3) -> Boolean = { true },
     over: (Vec3) -> Over = { Over.AIR },
+    scene: Scene? = null,
 ): List<DrivenSize> {
+    if (feature.definition is FeatureDefinition.Blend) {
+        return scene?.let { blendSizes(feature, parameters, it, SizeView(camera, onFace, visible, over)) }.orEmpty()
+    }
     val extrude = feature.definition as? FeatureDefinition.Extrude ?: return emptyList()
     val profile = when (val shape = extrude.profile) {
         is ProfileDefinition.Rectangle -> listOf(shape.width, shape.height)
         is ProfileDefinition.Circle -> listOf(shape.radius)
-        // A sketch's sizes are its own, edited in the sketch.
-        is ProfileDefinition.Sketched -> return emptyList()
+        // A sketch's sizes are its own, edited in the sketch; a face's outline has none.
+        is ProfileDefinition.Sketched, is ProfileDefinition.Face, is ProfileDefinition.Frozen -> return emptyList()
     }
     val lengths = (extrude.origin + extrude.distance + profile).associateWith { expression ->
         evaluateExpression(expression, parameters).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH }?.value
     }
     val known = lengths.mapNotNull { (expression, value) -> value?.let { expression to it } }.toMap()
     if (known.size < lengths.size) return emptyList()
-    return Placing(extrude, known::getValue, View(camera, onFace, visible, over)) { labelOf(it, parameters) }.sizes()
+    return Placing(extrude, known::getValue, SizeView(camera, onFace, visible, over)) { labelOf(it, parameters) }.sizes()
 }
 
 /** An edge a size can be drawn on, from [from] along [along], between faces whose outward normals are [one] and [other]. */
@@ -73,13 +91,13 @@ private class Candidate(val from: Vec3, val along: Vec3, val one: Vec3, val othe
  * How sizes are placed for a view: by [camera], on the picked face [onFace] keeps, preferring sizes drawn over what
  * [over] ranks best, then edges [visible] says are seen.
  */
-private class View(val camera: Camera, val onFace: ((Vec3) -> Boolean)?, val visible: (Vec3) -> Boolean, val over: (Vec3) -> Over)
+internal class SizeView(val camera: Camera, val onFace: ((Vec3) -> Boolean)?, val visible: (Vec3) -> Boolean, val over: (Vec3) -> Over)
 
 /** Places an extrusion's sizes: each number's value given by [length], each label by [label], as [view] sees it. */
 private class Placing(
     val extrude: FeatureDefinition.Extrude,
     val length: (String) -> Double,
-    val view: View,
+    val view: SizeView,
     val label: (String) -> String,
 ) {
     private val camera = view.camera
@@ -88,6 +106,9 @@ private class Placing(
     private val start = extrude.origin.map(length).let { (x, y, z) -> Vec3(x, y, z) }
     private val frame = frameOn(extrude.plane, start)
     private val distance = length(extrude.distance)
+
+    // Its distance is a size only where it runs its distance: without end, or up to a plane or a face, it has none.
+    private val runsItsDistance = extrude.extent == Extent.Distance
     private val sweep = frame.z * distance
 
     // The end cap's outward normal, and the start's.
@@ -96,7 +117,7 @@ private class Placing(
     fun sizes(): List<DrivenSize> = when (val shape = extrude.profile) {
         is ProfileDefinition.Rectangle -> box(shape, length(shape.width), length(shape.height))
         is ProfileDefinition.Circle -> cylinder(shape, length(shape.radius))
-        is ProfileDefinition.Sketched -> emptyList()
+        is ProfileDefinition.Sketched, is ProfileDefinition.Face, is ProfileDefinition.Frozen -> emptyList()
     }
 
     private fun box(shape: ProfileDefinition.Rectangle, width: Double, height: Double): List<DrivenSize> {
@@ -110,7 +131,7 @@ private class Placing(
         return listOfNotNull(
             size(SizeField.WIDTH, shape.width, widths),
             size(SizeField.HEIGHT, shape.height, heights),
-            size(SizeField.DISTANCE, extrude.distance, lengths),
+            size(SizeField.DISTANCE, extrude.distance, lengths).takeIf { runsItsDistance },
         )
     }
 
@@ -130,12 +151,12 @@ private class Placing(
         val radiusSize = DrivenSize(SizeField.RADIUS.label, shape.radius, Annotation.Radius(cap, rim, label(shape.radius)))
         val distanceSize =
             DrivenSize(SizeField.DISTANCE.label, extrude.distance, Annotation.Span(side, side + sweep, seen, label(extrude.distance)))
-        return listOf(radiusSize, distanceSize)
+        return listOfNotNull(radiusSize, distanceSize.takeIf { runsItsDistance })
     }
 
     /**
      * [field]'s size on the best of [candidates]: the one whose line would be drawn over what is least in the way, as
-     * the view's [View.over] ranks it; then one seen; then one on the outline as seen, one face towards the viewer and
+     * the view's [SizeView.over] ranks it; then one seen; then one on the outline as seen, one face towards the viewer and
      * the other away; of those, the one set off most upwards on the screen, above or beside the part as drawings are.
      */
     private fun size(field: SizeField, expression: String, candidates: List<Candidate>): DrivenSize? {

@@ -104,6 +104,24 @@ class AssistTest {
     }
 
     @Test
+    fun afterADotComesWhatTheValueBeforeItHas() {
+        val solid = listOf("cut", "move", "rotateZ")
+        assertEquals(solid, labels("volume(\"b\", box(1.mm, 1.mm, 1.mm).move(1.mm, 0.mm, 0.mm)."), "a member's call returns a solid")
+        assertEquals(emptyList(), labels("volume(\"b\", box(1.mm, 1.mm, 1.mm))."), "volume(...) gives nothing to call on")
+        val source = "val size by param(40.mm)\nval plate = box(size, size, 2.mm)\nval block by volume(plate.cut(plate))\n"
+        assertEquals(solid, labels(source + "plate."), "a val is what it is set to")
+        assertEquals(solid, labels(source + "block."), "a volume's property reads as its solid")
+        assertEquals(emptyList(), labels(source + "size."), "a length has no members to call, nor units")
+        assertEquals(emptyList(), labels(source + "40.mm."), "a unit on a number makes a length")
+        assertEquals(listOf("pow") + UNITS_BY_KOTLIN_NAME.keys, labels("2.5."), "a decimal number has pow and the units")
+        assertEquals(UNITS_BY_KOTLIN_NAME.keys.toList(), labels("val n = 3\nn."), "a whole number the units")
+        assertEquals(listOf("pow") + UNITS_BY_KOTLIN_NAME.keys, labels("ratio.", parameters = mapOf("ratio" to Quantity.number(0.5))))
+        assertEquals(solid, labels("fun peg(r: Length): Solid = cylinder(r, 2.mm)\npeg(1.mm)."), "a function returns what it says")
+        val unknown = labels("listOf(1).first().")
+        assertTrue("move" in unknown && "mm" in unknown, "what the source does not tell keeps every member and unit: $unknown")
+    }
+
+    @Test
     fun blocksLambdasAndLoopsHaveTheirOwnNames() {
         val source = "val all = listOf(1, 2).map { (a, b) -> a }\nfor ((i, v) in all.withIndex()) {\n    \n}\nval after = 0\n"
         val inLoop = labels(source, source.indexOf("    ") + 4)

@@ -43,7 +43,7 @@ class PartFilesTest {
         files.chosen = "bracket.dittocad"
         assertTrue(workspace.runCommand(Commands.SAVE))
         partFiles.perform(FileRequest.Save(sample, ask = false))
-        assertEquals(DocumentFormat.encode(Document.of(sample.document)), files.stored["bracket.dittocad"])
+        assertEquals(DocumentFormat.encode(Document.of(sample.part)), files.stored["bracket.dittocad"])
         assertEquals("bracket", sample.title, "the part takes its file's name")
         assertEquals("bracket.dittocad", sample.place)
         assertFalse(sample.dirty)
@@ -71,9 +71,9 @@ class PartFilesTest {
         workspace.openStart()
         files.picked = "lid.dittocad"
         partFiles.perform(FileRequest.Open)
-        assertEquals(listOf(SampleModel.TITLE, "lid"), workspace.parts.map { it.title })
+        assertEquals(listOf(SampleModel.TITLE, "lid"), workspace.documents.map { it.title })
         assertEquals(2, workspace.tabs.size, "it opened in the start page's tab")
-        assertEquals(SampleModel.document(), workspace.front?.document)
+        assertEquals(SampleModel.document(), workspace.front?.part)
         workspace.show(workspace.tabs.first())
         partFiles.perform(FileRequest.OpenRecent("lid.dittocad"))
         assertEquals("lid", workspace.front?.title)
@@ -94,18 +94,32 @@ class PartFilesTest {
         files.stored["junk.dittocad"] = "not a part"
         files.picked = "junk.dittocad"
         partFiles.perform(FileRequest.Open)
-        assertTrue(checkNotNull(partFiles.failure).startsWith("junk is not a part dittoCAD can read"), partFiles.failure)
-        assertEquals(1, workspace.parts.size, "nothing opened")
-        files.stored["pair.dittocad"] = DocumentFormat.encode(Document.of(SampleModel.document()).addingPart("lid").first)
+        assertTrue(checkNotNull(partFiles.failure).startsWith("junk is not a document dittoCAD can read"), partFiles.failure)
+        assertEquals(1, workspace.documents.size, "nothing opened")
+    }
+
+    @Test
+    fun aDocumentOfSeveralPartsAndParametersOfItsOwnOpensWholeAndSavesAsItWas() = runBlocking {
+        val pair = Document.of(SampleModel.document()).addingPart("lid").first.withParameter("gap", "2 mm")
+        files.stored["pair.dittocad"] = DocumentFormat.encode(pair)
         files.picked = "pair.dittocad"
         partFiles.perform(FileRequest.Open)
-        assertTrue("holds 2 parts" in checkNotNull(partFiles.failure), partFiles.failure)
-        assertEquals(1, workspace.parts.size, "a document of two parts is refused, not cut down to one")
+        assertEquals(null, partFiles.failure)
+        val opened = checkNotNull(workspace.front)
+        assertEquals(pair, opened.document, "every part, and the document's parameters")
+        assertFalse(opened.view.inPart, "a document of several parts opens as a whole")
+        assertFalse(opened.dirty)
+        opened.addPart()
+        files.chosen = null
+        partFiles.perform(FileRequest.Save(opened, ask = false))
+        val saved = DocumentFormat.decode(checkNotNull(files.stored["pair.dittocad"]))
+        assertEquals(listOf("Part 1", "lid", "Part 2"), saved.parts.map { it.name }, "saved with the part added")
+        assertEquals(pair.parameters, saved.parameters)
     }
 
     @Test
     fun closingAPartWithChangesAsksFirstAndSavingFirstThenClosesIt() = runBlocking {
-        workspace.newPart()
+        workspace.newDocument()
         workspace.requestClose(workspace.shown)
         assertEquals(listOf(Tab.Part(sample)), workspace.tabs, "a part without changes closes without asking")
         sample.setParameter("hole", "6 mm")

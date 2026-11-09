@@ -1,16 +1,19 @@
 package dittocad.ui
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.TextFieldValue
 import dittocad.code.kotlin.KotlinScripts
 import dittocad.kernel.mesh.Tessellator
 import dittocad.model.document.BodyId
+import dittocad.model.document.Document
 import dittocad.model.document.ElementId
-import dittocad.model.document.Feature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Parameter
 import dittocad.model.document.Part
+import dittocad.model.document.PartId
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.viewport.Rgb
@@ -20,34 +23,52 @@ import kotlin.time.Duration
 import kotlin.time.TimeSource
 
 /**
- * One open part and what the user is doing with it. Every edit makes a new document and evaluates it, and can be
- * undone; how the part is looked at and what is picked is its [view]. A part opened from or saved to a file the
- * platform can find again keeps that file's [place]. Edits are evaluated by [evaluations], off the UI thread where the
- * platform has a way: the document changes at once, and the last result stays shown until the edit's own comes. The
- * state is Compose state, so whatever reads it redraws when it changes, whoever changed it.
+ * One open document and what the user is doing with it: its parts, each evaluated on its own with the document's
+ * parameters in scope, and the one being edited, [part]. Every edit makes a new document and evaluates the parts it
+ * changed, and can be undone; how the document is looked at and what is picked is its [view]. A document opened from or
+ * saved to a file the platform can find again keeps that file's [place]. Edits are evaluated by [evaluations], off the
+ * UI thread where the platform has a way: the document changes at once, and the last result stays shown until the
+ * edit's own comes. The state is Compose state, so whatever reads it redraws when it changes, whoever changed it.
  */
-class Session(document: Part, title: String, place: String? = null, private val evaluations: Evaluations = EvaluateNow) {
-    /** The language the part's code features are written in. */
+class Session(document: Document, title: String, place: String? = null, private val evaluations: Evaluations = EvaluateNow) {
+    /** A document of [part] alone. */
+    constructor(part: Part, title: String, place: String? = null, evaluations: Evaluations = EvaluateNow) :
+        this(Document.of(part), title, place, evaluations)
+
+    /** The language the document's code features are written in. */
     val scripts = KotlinScripts()
     private val evaluator = Evaluator(scripts = scripts)
     private val tessellator = Tessellator(CHORD_TOLERANCE)
 
-    var document: Part by mutableStateOf(document)
+    // There is no element outside a part: a document without one gets an empty part to work in.
+    private val opened = if (document.parts.isEmpty()) document.addingPart(firstPartName(document)).first else document
+
+    var document: Document by mutableStateOf(opened)
         private set
     var title: String by mutableStateOf(title)
         private set
     var place: String? by mutableStateOf(place)
         private set
-    private var saved: Part by mutableStateOf(document)
+    private var saved: Document by mutableStateOf(opened)
 
-    /** Whether the part has changed since it was opened or last saved; undoing back to that state counts as unchanged. */
+    /** The part edits of a part change: the one being edited, or the one last edited while the document is looked at whole. */
+    var active: PartId by mutableStateOf(opened.parts.first().id)
+        internal set
+
+    /** The part being edited, or the one last edited while the document is looked at as a whole. */
+    val part: Part get() = document.parts.firstOrNull { it.id == active } ?: document.parts.first()
+
+    /** Whether the document has changed since it was opened or last saved; undoing back to that state counts as unchanged. */
     val dirty: Boolean get() = document != saved
-    private var evaluated: Evaluated by mutableStateOf(evaluate(document))
+    private var evaluated: Evaluated by mutableStateOf(evaluate(opened, previous = null))
 
-    val evaluation: Evaluation get() = evaluated.evaluation
-    val scene: Scene get() = evaluated.scene
+    /** What evaluating [part] found. */
+    val evaluation: Evaluation get() = resultOf(active).evaluation
 
-    /** How long evaluating the document and meshing its bodies took, measured on the last edit. */
+    /** The bodies of [part], as the viewport draws them. */
+    val scene: Scene get() = resultOf(active).scene
+
+    /** How long evaluating the parts the last edit changed and meshing their bodies took. */
     val evaluationTime: Duration get() = evaluated.time
 
     /** Whether the document's latest edit is still being evaluated; [evaluation] is the one before it until then. */
@@ -58,17 +79,20 @@ class Session(document: Part, title: String, place: String? = null, private val 
     private var revision = 0
 
     // The document as it was when a drag began: everything the drag changes is one edit, undone at once.
-    private var gestureStart: Part? = null
+    private var gestureStart: Document? = null
 
     /** Whether code volumes offer their top-level vals' values as controls, as well as their parameters'. */
     var offerValues: Boolean by mutableStateOf(true)
 
-    /** Starts a drag that changes the part as it goes; [endGesture] makes all it changed one edit. */
+    /** Code typed into a code volume's editor and not run yet: kept while the selection moves, until it is run. */
+    val drafts = mutableStateMapOf<FeatureId, CodeDraft>()
+
+    /** Starts a drag that changes the document as it goes; [endGesture] makes all it changed one edit. */
     fun beginGesture() {
         gestureStart = document
     }
 
-    /** Puts the part back as it was when the drag began, the drag still under way: it has come back where it started. */
+    /** Puts the document back as it was when the drag began, the drag still under way: it has come back where it started. */
     fun backToGestureStart() {
         gestureStart?.takeIf { it != document }?.let(::show)
     }
@@ -85,44 +109,61 @@ class Session(document: Part, title: String, place: String? = null, private val 
 
     val view = PartView(this)
 
-    private var past: List<Part> by mutableStateOf(emptyList())
-    private var future: List<Part> by mutableStateOf(emptyList())
+    private var past: List<Document> by mutableStateOf(emptyList())
+    private var future: List<Document> by mutableStateOf(emptyList())
 
     val canUndo: Boolean get() = past.isNotEmpty()
     val canRedo: Boolean get() = future.isNotEmpty()
 
-    fun undo() {
-        val previous = past.lastOrNull() ?: return
-        future = (future + document).takeLast(HISTORY)
-        past = past.dropLast(1)
-        show(previous)
+    /** What undoing would undo, the next first, each in a few words; as many as a list of them shows. */
+    val undoSteps: List<String>
+        get() = past.indices.reversed().take(STEPS_LISTED).map { at -> changeBetween(past[at], past.getOrNull(at + 1) ?: document) }
+
+    /** What redoing would redo, the next first, each in a few words; as many as a list of them shows. */
+    val redoSteps: List<String>
+        get() = future.indices.reversed().take(STEPS_LISTED).map { at -> changeBetween(future.getOrNull(at + 1) ?: document, future[at]) }
+
+    /** Undoes the last [steps] edits, as many as there are at most. */
+    fun undo(steps: Int = 1) {
+        val count = steps.coerceAtMost(past.size).takeIf { it > 0 } ?: return
+        val back = past.takeLast(count)
+        future = (future + document + back.drop(1).reversed()).takeLast(HISTORY)
+        past = past.dropLast(count)
+        show(back.first())
     }
 
-    fun redo() {
-        val next = future.lastOrNull() ?: return
-        past = (past + document).takeLast(HISTORY)
-        future = future.dropLast(1)
-        show(next)
+    /** Redoes the next [steps] edits undone, as many as there are at most. */
+    fun redo(steps: Int = 1) {
+        val count = steps.coerceAtMost(future.size).takeIf { it > 0 } ?: return
+        val ahead = future.takeLast(count).reversed()
+        past = (past + document + ahead.dropLast(1)).takeLast(HISTORY)
+        future = future.dropLast(count)
+        show(ahead.last())
     }
+
+    /** Makes [next], a new state of [part], part of the document, as one edit that can be undone. */
+    fun change(next: Part) = edit(document.updatingPart(active) { next })
 
     /** Makes [next] the document, as one edit that can be undone. */
-    fun change(next: Part) = edit(next)
-
-    /** Changes [feature] as [change] says: its name, definition, priority or whether it is suppressed. */
-    fun update(feature: FeatureId, change: (Feature) -> Feature) = edit(document.updating(feature, change))
+    fun changeDocument(next: Document) = edit(next)
 
     /**
-     * What [element] looks like while it is edited in place: its own result, before the features around it act on it,
-     * with every body made outside it as the part has it. Null is the part itself.
+     * What [element] of [part] looks like while it is edited in place: its own result, before the features around it act
+     * on it, with every body made outside it as the part has it. Null is the part itself.
      */
-    fun sceneFor(element: ElementId?): Scene = if (element == null) scene else evaluated.inPlace.getOrPut(element) { inPlace(element) }
+    fun sceneFor(element: ElementId?): Scene = if (element ==
+        null
+    ) {
+        scene
+    } else {
+        resultOf(active).inPlace.getOrPut(element) { inPlace(element) }
+    }
 
     private fun inPlace(element: ElementId): Scene {
-        val inside = document.within(element)
+        val inside = part.within(element)
         val own = evaluation.elementBodies[element].orEmpty()
         val around = scene.bodies.filter {
-            document.features.firstOrNull { feature -> feature.id == BodyId(it.id).creator }?.element !in
-                inside
+            part.features.firstOrNull { feature -> feature.id == BodyId(it.id).creator }?.element !in inside
         }
         val drawn = own.map { (id, body) ->
             scene.bodies.firstOrNull { it.id == id.value && it.body === body }
@@ -131,7 +172,13 @@ class Session(document: Part, title: String, place: String? = null, private val 
         return Scene(drawn + around)
     }
 
-    private fun colourOf(body: BodyId) = PALETTE[evaluation.bodies.keys.indexOf(body).coerceAtLeast(0) % PALETTE.size]
+    private fun colourOf(body: BodyId) = PALETTE[
+        (colourStart(active) + evaluation.bodies.keys.indexOf(body).coerceAtLeast(0)) %
+            PALETTE.size,
+    ]
+
+    // Each part's colours start further along the palette, so parts side by side tell apart.
+    private fun colourStart(part: PartId) = document.parts.indexOfFirst { it.id == part }.coerceAtLeast(0)
 
     /** Marks the document as it is now as saved, in the file [title] at [place]. */
     fun markSaved(title: String, place: String?) {
@@ -140,7 +187,7 @@ class Session(document: Part, title: String, place: String? = null, private val 
         this.place = place
     }
 
-    private fun edit(next: Part) {
+    private fun edit(next: Document) {
         // What changes nothing is no edit, and nothing to undo.
         if (next == document) return
         if (gestureStart == null) {
@@ -150,11 +197,13 @@ class Session(document: Part, title: String, place: String? = null, private val 
         show(next)
     }
 
-    private fun show(next: Part) {
+    private fun show(next: Document) {
         document = next
+        if (next.parts.none { it.id == active }) active = next.parts.first().id
         val asked = ++revision
+        val before = evaluated
         evaluating = true
-        evaluations.run({ evaluate(next) }) { result ->
+        evaluations.run({ evaluate(next, before) }) { result ->
             if (asked == revision) {
                 evaluated = result
                 evaluating = false
@@ -163,21 +212,48 @@ class Session(document: Part, title: String, place: String? = null, private val 
         }
     }
 
-    private fun evaluate(next: Part): Evaluated {
+    /** What evaluating part [part] found, and its bodies as the viewport draws them. */
+    fun resultOf(part: PartId): PartResult = evaluated.parts[part] ?: unevaluated
+
+    // A part not evaluated yet, as one just added is until its result comes: nothing in it is known.
+    private val unevaluated by lazy { PartResult(Part(), emptyList(), Evaluator().evaluate(Part()), Scene(emptyList())) }
+
+    /** Evaluates every part of [next], taking from [previous] the result of each part neither it nor the document's parameters changed. */
+    private fun evaluate(next: Document, previous: Evaluated?): Evaluated {
         val start = TimeSource.Monotonic.markNow()
-        val evaluation = evaluator.evaluate(next)
-        val scene = Scene(
-            evaluation.bodies.entries.mapIndexed { index, (id, body) ->
-                SceneBody(id.value, body, tessellator.mesh(body).orThrow(), PALETTE[index % PALETTE.size])
-            },
-        )
-        return Evaluated(evaluation, scene, start.elapsedNow())
+        val parts = next.parts.mapIndexed { index, part ->
+            val kept = previous?.parts?.get(part.id)?.takeIf { it.part == part && it.shared == next.parameters && it.colours == index }
+            part.id to (kept ?: evaluatePart(next, part, index))
+        }.toMap()
+        return Evaluated(parts, start.elapsedNow())
     }
 
-    /** An evaluation and its scene, with each element's scene for editing in place made when it is first wanted: one per element at most. */
-    private class Evaluated(val evaluation: Evaluation, val scene: Scene, val time: Duration) {
-        val inPlace = HashMap<ElementId, Scene>()
+    private fun evaluatePart(document: Document, part: Part, colours: Int): PartResult {
+        val evaluation = evaluator.evaluate(document, part.id)
+        val scene = Scene(
+            evaluation.bodies.entries.mapIndexed { index, (id, body) ->
+                SceneBody(id.value, body, tessellator.mesh(body).orThrow(), PALETTE[(colours + index) % PALETTE.size])
+            },
+        )
+        return PartResult(part, document.parameters, evaluation, scene, colours)
     }
+
+    /**
+     * What evaluating [part] with the document's parameters [shared] found, and its scene, coloured from [colours] along
+     * the palette; with each element's scene for editing in place made when it is first wanted: one per element at most.
+     */
+    class PartResult internal constructor(
+        internal val part: Part,
+        internal val shared: List<Parameter>,
+        val evaluation: Evaluation,
+        val scene: Scene,
+        internal val colours: Int = 0,
+    ) {
+        internal val inPlace = HashMap<ElementId, Scene>()
+    }
+
+    /** Every part's result, and how long the run that made them took. */
+    private class Evaluated(val parts: Map<PartId, PartResult>, val time: Duration)
 
     companion object {
         /** The meshes' chord tolerance in millimetres: how far a drawn surface may stray from the exact one. */
@@ -185,6 +261,19 @@ class Session(document: Part, title: String, place: String? = null, private val 
 
         // Edits kept for undo, and undone ones kept for redo.
         private const val HISTORY = 200
+
+        // How many steps the lists under undo and redo show.
+        private const val STEPS_LISTED = 20
         private val PALETTE = listOf(Rgb(122, 162, 210), Rgb(196, 150, 110), Rgb(140, 190, 140), Rgb(180, 140, 190))
+
+        /** The first of "Part 1", "Part 2" and on that no part of [document] is called. */
+        fun firstPartName(document: Document): String =
+            generateSequence(1) { it + 1 }.map { "$PART_NAME $it" }.first { name -> document.parts.none { it.name == name } }
     }
 }
+
+/** What a part is called until the user names it, numbered. */
+const val PART_NAME = "Part"
+
+/** Code typed over a code volume's [source] and not run: it holds while the volume's code is still that [source]. */
+data class CodeDraft(val source: String, val value: TextFieldValue)

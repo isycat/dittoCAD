@@ -40,11 +40,11 @@ fun StartPage(workspace: Workspace, modifier: Modifier = Modifier) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(START_TITLE, style = MaterialTheme.typography.headlineSmall)
-            StartChoice(Icons.Outlined.Add, "New part", "An empty part", workspace.keymap.keysFor(Commands.NEW_PART)) {
-                workspace.newPart()
+            StartChoice(Icons.Outlined.Add, "New document", "One empty part", workspace.keymap.keysFor(Commands.NEW_DOCUMENT)) {
+                workspace.newDocument()
             }
             workspace.files?.let { files ->
-                StartChoice(Icons.Outlined.FolderOpen, "Open…", "A part saved before", workspace.keymap.keysFor(Commands.OPEN)) {
+                StartChoice(Icons.Outlined.FolderOpen, "Open…", "A document saved before", workspace.keymap.keysFor(Commands.OPEN)) {
                     files.request(FileRequest.Open)
                 }
                 if (files.recent.isNotEmpty()) Heading("Recent")

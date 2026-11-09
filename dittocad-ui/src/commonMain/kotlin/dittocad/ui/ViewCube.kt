@@ -38,6 +38,35 @@ import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/** How far a press on the view cube has been pulled while it is held, and whether that carries it: past [deadZone]. */
+private class Pull(private val deadZone: Float) {
+    private var pulled: Offset? = null
+    private var carried = false
+
+    fun press() {
+        pulled = Offset.Zero
+        carried = false
+    }
+
+    /** Pulled [by] more: how far in all, where that carries the cube; null where it is not held or not carried. */
+    fun by(by: Offset): Offset? {
+        val now = pulled?.plus(by) ?: return null
+        pulled = now
+        carried = carried || now.getDistance() > deadZone
+        return now.takeIf { carried }
+    }
+
+    /** Let go after a last pull [by], which carries it with [carry] where it was carried: whether it was. */
+    fun release(by: Offset, carry: Carry?): Boolean {
+        val last = by(by)
+        if (last != null) carry?.carry?.invoke(last)
+        return carried.also {
+            pulled = null
+            carried = false
+        }
+    }
+}
+
 /** Marks the view cube. */
 const val VIEW_CUBE = "view-cube"
 
@@ -59,13 +88,7 @@ data class CubeView(val x: Int, val y: Int, val z: Int) {
  * a quarter turn about the vertical, the way each points.
  */
 @Composable
-fun ViewCube(
-    camera: Camera,
-    turns: (CubeView) -> Unit,
-    spins: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-    carrying: CubeCarry? = null,
-) {
+fun ViewCube(camera: Camera, turns: (CubeView) -> Unit, spins: (Int) -> Unit, modifier: Modifier = Modifier, carrying: Carry? = null) {
     val colors = MaterialTheme.colorScheme
     val measurer = rememberTextMeasurer()
     val style = MaterialTheme.typography.labelMedium
@@ -77,41 +100,39 @@ fun ViewCube(
     val input = Modifier.pointerInput(Unit) {
         awaitPointerEventScope {
             // How far the pointer has been pulled since it was pressed, while it is; and whether that carries the cube.
-            var pulled: Offset? = null
-            var carried = false
+            val pull = Pull(CARRY_DEAD_ZONE.toPx())
             while (true) {
                 val event = awaitPointerEvent()
-                val at = event.changes.first().position
+                val change = event.changes.first()
                 val (width, height) = size.width.toFloat() to size.height.toFloat()
-                val spin = spinAt(at, width, height, shown = inside || event.type == PointerEventType.Enter)
-                val view = if (spin == null) viewAt(seen, at, width, height) else null
+                val spin = spinAt(change.position, width, height, shown = inside || event.type == PointerEventType.Enter)
+                val view = if (spin == null) viewAt(seen, change.position, width, height) else null
                 when (event.type) {
-                    PointerEventType.Press -> pulled = Offset.Zero
+                    PointerEventType.Press -> pull.press()
                     PointerEventType.Move, PointerEventType.Enter -> {
                         inside = true
                         hovered = view
                         spinHovered = spin
-                        val change = event.changes.first()
-                        val carry = carries
-                        val now = pulled?.plus(change.positionChange())
-                        pulled = now
-                        if (carry != null && now != null && change.pressed && (carried || now.getDistance() > CARRY_DEAD_ZONE.toPx())) {
-                            carried = true
-                            change.consume()
-                            hovered = null
-                            carry.carry(now)
-                        }
                     }
                     PointerEventType.Exit -> {
                         inside = false
                         hovered = null
                         spinHovered = null
                     }
-                    PointerEventType.Release -> {
-                        if (carried) carries?.letGo?.invoke() else spin?.let { spins(it.quarters(seen)) } ?: view?.let { turns(lookFrom(seen, it)) }
-                        pulled = null
-                        carried = false
+                    PointerEventType.Release -> when {
+                        // Where it is let go counts too: the last stretch may come with the release.
+                        pull.release(change.positionChange(), carries) -> carries?.letGo?.invoke()
+                        spin != null -> spins(spin.quarters(seen))
+                        view != null -> turns(lookFrom(seen, view))
                     }
+                }
+                // Pulled past the dead zone while pressed, it is carried, whatever the event: a quick pull outruns it.
+                val carry = carries
+                val far = if (event.type == PointerEventType.Press) null else pull.by(change.positionChange())
+                if (carry != null && far != null) {
+                    change.consume()
+                    hovered = null
+                    carry.carry(far)
                 }
             }
         }
@@ -166,7 +187,8 @@ internal fun lookFrom(camera: Camera, view: CubeView): CubeView =
 
 /**
  * The curved arrows by the cube's top right, each an arc round the cube between two angles, in degrees anticlockwise
- * from the right, with its head at [to]; the model is seen to turn the way it points, [onScreen] anticlockwise or not.
+ * from the right, with its head at [to]; the view turns the way it points, [onScreen] anticlockwise or not, and the
+ * model on the screen the other way, as the cube does (owner report 159).
  */
 enum class CubeSpin(val from: Float, val to: Float, val onScreen: Int) {
     ANTICLOCKWISE(SPIN_MIDDLE + SPIN_GAP, SPIN_MIDDLE + SPIN_GAP + SPIN_SWEEP, 1),
@@ -174,10 +196,10 @@ enum class CubeSpin(val from: Float, val to: Float, val onScreen: Int) {
     ;
 
     /**
-     * The quarter turns about the vertical, as [Camera.spun] takes them, that turn the model this way on the screen as
-     * [camera] sees it: seen from below, the vertical's turns look the other way round.
+     * The quarter turns about the vertical, as [Camera.spun] takes them, that turn the view this way as [camera] sees
+     * it: seen from below, the vertical's turns look the other way round.
      */
-    fun quarters(camera: Camera): Int = if (camera.facing.z < 0) onScreen else -onScreen
+    fun quarters(camera: Camera): Int = if (camera.facing.z < 0) -onScreen else onScreen
 }
 
 /** The arrow under [at] on a cube drawn [width] by [height] pixels, where the arrows are [shown]; null elsewhere. */

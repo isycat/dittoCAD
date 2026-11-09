@@ -1,6 +1,7 @@
 package dittocad.model.evaluation
 
 import dittocad.code.ControlId
+import dittocad.code.ExactQuantity
 import dittocad.code.ParameterRole
 import dittocad.code.Script
 import dittocad.code.Span
@@ -12,6 +13,8 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ProfileDefinition
+import dittocad.numbers.Message
 
 /** Why a body is or is not a target of an operation. */
 enum class TargetReason(val included: Boolean) {
@@ -54,28 +57,48 @@ data class TargetResolution(val decisions: List<TargetDecision>) {
 enum class ParameterScope { PART, DOCUMENT }
 
 /**
- * A problem found while evaluating: what failed in [message], which feature or parameter, where in model space and on
- * which faces, where in a program's source, and what change would fix it where that is known. A problem with a
- * parameter says in [parameterScope] whether the part's own parameter of that name or the document's is meant.
+ * A problem found while evaluating: what failed, [said], which feature or parameter, where in model space and on which
+ * faces, where in a program's source, and what change would fix it, [fix], where that is known. What is said keeps its
+ * sizes as sizes, for the window to write in the user's units. A problem with a parameter says in [parameterScope]
+ * whether the part's own parameter of that name or the document's is meant.
  */
 data class Problem(
-    val message: String,
+    val said: Message,
     val feature: FeatureId? = null,
     val parameter: String? = null,
     val at: List<Vec3> = emptyList(),
     val faces: List<FaceName> = emptyList(),
     val source: Span? = null,
-    val remedy: String? = null,
+    val fix: Message? = null,
     val parameterScope: ParameterScope? = null,
-)
+) {
+    constructor(
+        message: String,
+        feature: FeatureId? = null,
+        parameter: String? = null,
+        at: List<Vec3> = emptyList(),
+        faces: List<FaceName> = emptyList(),
+        source: Span? = null,
+        remedy: String? = null,
+        parameterScope: ParameterScope? = null,
+    ) : this(Message.of(message), feature, parameter, at, faces, source, remedy?.let(Message::of), parameterScope)
+
+    /** What failed, its sizes in millimetres. */
+    val message: String get() = said.toString()
+
+    /** What would fix it, its sizes in millimetres. */
+    val remedy: String? get() = fix?.toString()
+}
 
 /** What evaluating one feature did. */
 sealed interface FeatureOutcome {
+    /** [swept] is the outline an extrusion linked to a face swept, as unlinking it would keep it. */
     data class Done(
         val created: List<BodyId> = emptyList(),
         val modified: List<BodyId> = emptyList(),
         val removed: List<BodyId> = emptyList(),
         val targets: TargetResolution? = null,
+        val swept: ProfileDefinition.Frozen? = null,
     ) : FeatureOutcome
 
     data class Failed(val problem: Problem) : FeatureOutcome
@@ -89,12 +112,14 @@ data class TargetChange(val feature: FeatureId, val gained: List<BodyId>, val lo
 /**
  * Parameter values: [inScope], those the part's expressions read, its own and its document's, its own where both have
  * a name; [ofDocument], the document's own as the document's expressions read them; and those programs declare, by the
- * feature whose program declares them.
+ * feature whose program declares them. [exact] holds, for each parameter in scope that has one, its value exactly, as
+ * its definition gives it: what the window writes it from, and what resolving it keeps.
  */
 data class ParameterValues(
     val inScope: Map<String, Quantity>,
     val ofDocument: Map<String, Quantity>,
     val declaredByCode: Map<FeatureId, Map<String, Quantity>>,
+    val exact: Map<String, ExactQuantity> = emptyMap(),
 )
 
 /** What is said of a size whose expression has no finite value. */
@@ -107,8 +132,8 @@ sealed interface DatumGeometry {
     /** A plane without bounds: its frame's origin lies on it, and the frame's z is its normal. */
     data class Plane(val frame: Frame) : DatumGeometry
 
-    /** A line without bounds through [origin] along the unit [direction]. */
-    data class Line(val origin: Vec3, val direction: Vec3) : DatumGeometry
+    /** A line without bounds through [origin] along the unit [direction]; a [ray] starts at [origin] and runs along [direction] only. */
+    data class Line(val origin: Vec3, val direction: Vec3, val ray: Boolean = false) : DatumGeometry
 }
 
 /** The evaluated model. */

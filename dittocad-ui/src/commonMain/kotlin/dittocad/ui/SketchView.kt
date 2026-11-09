@@ -9,6 +9,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
@@ -16,8 +17,10 @@ import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.math.Vec2
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ShownAt
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.SolvedSketch
@@ -47,19 +50,53 @@ fun SketchOverlay(session: Session, camera: Camera, width: Int, height: Int) {
         val screen = { point: Vec2 ->
             camera.project(lifted(solved.frame, point), width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
         }
+        // The box being drawn to pick in: solid taking what it holds, dashed taking what it crosses too.
+        mode.box?.let { box ->
+            val topLeft = Offset(minOf(box.from.x, box.to.x), minOf(box.from.y, box.to.y))
+            val size = androidx.compose.ui.geometry.Size(kotlin.math.abs(box.to.x - box.from.x), kotlin.math.abs(box.to.y - box.from.y))
+            drawRect(palette.picked.copy(alpha = BOX_FILL), topLeft, size)
+            val dash = if (box.crossing) PathEffect.dashPathEffect(floatArrayOf(DASH.toPx(), DASH.toPx())) else null
+            drawRect(palette.picked, topLeft, size, style = Stroke(STROKE.toPx(), pathEffect = dash))
+        }
         val reach = AXIS_REACH
         drawLineOrNothing(screen(Vec2(-reach, 0.0)), screen(Vec2(reach, 0.0)), palette.axis, AXIS.toPx(), dashed = true)
         drawLineOrNothing(screen(Vec2(0.0, -reach)), screen(Vec2(0.0, reach)), palette.axis, AXIS.toPx(), dashed = true)
+        // Regions picked are filled, the one under the pointer faintly.
+        regionsOf(solved).forEach { region ->
+            val item = SketchItem.Region(region.name)
+            val alpha = when (item) {
+                in mode.picked -> REGION_PICKED
+                mode.hovered -> REGION_HOVERED
+                else -> return@forEach
+            }
+            val fill = Path()
+            (listOf(region.profile.outer) + region.profile.holes).map {
+                loopPoints(it).mapNotNull(screen)
+            }.filter { it.size > 2 }.forEach { loop ->
+                fill.moveTo(loop.first().x, loop.first().y)
+                loop.drop(1).forEach { fill.lineTo(it.x, it.y) }
+                fill.close()
+            }
+            fill.fillType = PathFillType.EvenOdd
+            drawPath(fill, palette.picked.copy(alpha = alpha))
+        }
         val conflicting = conflictingItems(sketch, solved)
+        // What a picked or hovered constraint holds is lit with it.
+        val held = { items: List<SketchItem> ->
+            items.filterIsInstance<SketchItem.Constraint>().flatMap { sketch.constraints.getOrNull(it.index)?.let(::itemsOf).orEmpty() }
+        }
+        val pickedHeld = held(mode.picked)
+        val hoveredHeld = held(listOfNotNull(mode.hovered))
         sketch.curves.forEach { curve ->
             val item = SketchItem.Curve(curve.id)
+            val lit = item in mode.picked || item in pickedHeld
             val colour = when {
-                item in mode.picked -> palette.picked
+                lit -> palette.picked
                 item in conflicting -> palette.conflict
                 curveIsFree(curve, solved) -> palette.free
                 else -> palette.defined
             }
-            val stroke = if (item == mode.hovered || item in mode.picked) BOLD else STROKE
+            val stroke = if (lit || item == mode.hovered || item in hoveredHeld) BOLD else STROKE
             polyline(curvePoints(curve, solved).mapNotNull(screen), colour, stroke.toPx())
         }
         (listOf(SketchPointId.ORIGIN) + sketch.points.map { it.id }).forEach { id ->
@@ -72,10 +109,9 @@ fun SketchOverlay(session: Session, camera: Camera, width: Int, height: Int) {
             }
             drawCircle(colour, (if (item == mode.hovered) DOT_HOVERED else DOT).toPx(), at)
         }
-        mode.dragged?.let { (_, to) ->
-            screen(to)?.let { drawCircle(palette.picked, DOT_HOVERED.toPx(), it, style = Stroke(STROKE.toPx())) }
-        }
         preview(mode, screen, palette.free)
+        // With the trim tool, the piece a click would take is shown in the error colour, bold.
+        mode.trimming?.let { piece -> polyline(trimmedPoints(sketch, solved, piece).mapNotNull(screen), palette.conflict, BOLD.toPx()) }
     }
 }
 
@@ -85,7 +121,7 @@ private fun DrawScope.preview(mode: SketchMode, screen: (Vec2) -> Offset?, colou
     val placed = mode.placed.map { it.at }
     val width = STROKE.toPx()
     when (mode.tool) {
-        SketchTool.SELECT -> Unit
+        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET -> Unit
         SketchTool.LINE -> placed.lastOrNull()?.let { drawLineOrNothing(screen(it), screen(pointer), colour, width, dashed = true) }
         SketchTool.RECTANGLE -> placed.firstOrNull()?.let { corner ->
             polyline(
@@ -142,7 +178,7 @@ private fun DrawScope.polyline(points: List<Offset>, colour: Color, width: Float
 }
 
 /** Whether [curve] can still move: any point it is drawn through, or its radius, is free. */
-private fun curveIsFree(curve: SketchCurve, solved: SolvedSketch): Boolean =
+internal fun curveIsFree(curve: SketchCurve, solved: SolvedSketch): Boolean =
     pointsOf(curve).any { it in solved.freedom.points } || curve.id in solved.freedom.curves
 
 /** The points and curves the constraints that cannot all hold refer to. */
@@ -155,6 +191,7 @@ fun itemsOf(constraint: SketchConstraint): List<SketchItem> = when (constraint) 
     is SketchConstraint.Horizontal -> listOf(SketchItem.Curve(constraint.line))
     is SketchConstraint.Vertical -> listOf(SketchItem.Curve(constraint.line))
     is SketchConstraint.Parallel -> listOf(SketchItem.Curve(constraint.a), SketchItem.Curve(constraint.b))
+    is SketchConstraint.Collinear -> listOf(SketchItem.Curve(constraint.a), SketchItem.Curve(constraint.b))
     is SketchConstraint.Perpendicular -> listOf(SketchItem.Curve(constraint.a), SketchItem.Curve(constraint.b))
     is SketchConstraint.Equal -> listOf(SketchItem.Curve(constraint.a), SketchItem.Curve(constraint.b))
     is SketchConstraint.OnCurve -> listOf(SketchItem.Point(constraint.point), SketchItem.Curve(constraint.curve))
@@ -164,40 +201,46 @@ fun itemsOf(constraint: SketchConstraint): List<SketchItem> = when (constraint) 
     is SketchConstraint.HorizontalDistance -> listOf(SketchItem.Point(constraint.a), SketchItem.Point(constraint.b))
     is SketchConstraint.VerticalDistance -> listOf(SketchItem.Point(constraint.a), SketchItem.Point(constraint.b))
     is SketchConstraint.Radius -> listOf(SketchItem.Curve(constraint.curve))
+    is SketchConstraint.Angle -> listOf(SketchItem.Curve(constraint.a), SketchItem.Curve(constraint.b))
 }
 
 /**
  * The sizes [sketch]'s constraints give, each drawn where it measures and edited there: a distance between its points,
- * a horizontal or vertical distance along its axis, a radius from its centre. Each is keyed by its constraint's number.
+ * a horizontal or vertical distance along its axis, a radius from its centre, an angle between two lines' arms. Each
+ * is keyed by its constraint's number.
  */
 fun sketchSizes(sketch: SketchDefinition, solved: SolvedSketch, parameters: Map<String, Quantity>): List<Pair<Int, DrivenSize>> =
     sketch.constraints.mapIndexedNotNull { index, constraint ->
         val expression = sizeOf(constraint) ?: return@mapIndexedNotNull null
-        annotationOf(constraint, sketch, solved, labelOf(expression, parameters))?.let {
+        // A radius reads "R", as the radius it measures does before it is a dimension.
+        val text = labelOf(expression, parameters).let { if (constraint is SketchConstraint.Radius) "R $it" else it }
+        val dimension = if (constraint is SketchConstraint.Angle) Dimension.ANGLE else Dimension.LENGTH
+        annotationOf(constraint, sketch, solved, text)?.let {
             index to
-                DrivenSize("Size ${index + 1}", expression, it)
+                DrivenSize("Size ${index + 1}", expression, it, dimension = dimension)
         }
     }
 
-/** Where a sizing constraint's size is drawn, reading [text]; null for one whose points are not there. */
+/**
+ * Where a sizing constraint's size is drawn, reading [text]: where it was dragged to, else where it reads best; null for
+ * one whose points are not there.
+ */
 private fun annotationOf(constraint: SketchConstraint, sketch: SketchDefinition, solved: SolvedSketch, text: String): Annotation? {
-    val points = solved.geometry.points
     val frame = solved.frame
     fun lift(point: Vec2) = lifted(frame, point)
-    fun between(a: SketchPointId, b: SketchPointId): Pair<Vec2, Vec2>? = points[a]?.let { from -> points[b]?.let { from to it } }
-    return when (constraint) {
-        is SketchConstraint.Distance -> between(constraint.a, constraint.b)?.let { (a, b) ->
-            Annotation.Span(lift(a), lift(b), aside(frame, a, b, middleOf(solved)), text)
-        }
-        is SketchConstraint.HorizontalDistance -> between(constraint.a, constraint.b)?.let { (a, b) ->
-            Annotation.Span(lift(a), lift(Vec2(b.x, a.y)), -frame.y, text)
-        }
-        is SketchConstraint.VerticalDistance -> between(constraint.a, constraint.b)?.let { (a, b) ->
-            Annotation.Span(lift(a), lift(Vec2(a.x, b.y)), -frame.x, text)
-        }
-        is SketchConstraint.Radius -> sketch.curves.firstOrNull { it.id == constraint.curve }?.let { radiusOf(it, solved, text) }
+    val (a, b) = measuredBetween(constraint, solved) ?: return when (constraint) {
+        is SketchConstraint.Radius ->
+            sketch.curves.firstOrNull { it.id == constraint.curve }?.let { radiusOf(it, solved, text, constraint.shownAt) }
+        is SketchConstraint.Angle -> angleOf(constraint, sketch, solved, text)
         else -> null
     }
+    val label = shownAtOf(constraint)?.let { lift((a + b) * HALF + Vec2(it.x, it.y)) }
+    val away = when (constraint) {
+        is SketchConstraint.HorizontalDistance -> -frame.y
+        is SketchConstraint.VerticalDistance -> -frame.x
+        else -> aside(frame, a, b, middleOf(solved))
+    }
+    return Annotation.Span(lift(a), lift(b), away, text, label = label)
 }
 
 /** The side a distance from [a] to [b] is set off to, in model space: square to it, away from [middle]. */
@@ -215,21 +258,17 @@ internal fun middleOf(solved: SolvedSketch): Vec2 {
     return points.fold(Vec2(0.0, 0.0)) { sum, point -> sum + point } * (1.0 / points.size)
 }
 
-/** A circle's or an arc's radius, from its centre along the plane's x axis. */
-internal fun radiusOf(curve: SketchCurve, solved: SolvedSketch, text: String): Annotation? {
-    val centre = when (curve) {
-        is SketchCurve.Circle -> solved.geometry.points[curve.centre]
-        is SketchCurve.Arc -> solved.geometry.points[curve.centre]
-        is SketchCurve.Line -> null
-    }
-    val radius = solved.geometry.radii[curve.id]
-    return if (centre == null ||
-        radius == null
-    ) {
-        null
-    } else {
-        Annotation.Radius(lifted(solved.frame, centre), lifted(solved.frame, centre + Vec2(radius, 0.0)), text)
-    }
+/**
+ * A circle's or an arc's radius, from its centre towards where it was dragged to, [shownAt], or else up and to the
+ * right, off the level and upright sizes that meet at a centre.
+ */
+internal fun radiusOf(curve: SketchCurve, solved: SolvedSketch, text: String, shownAt: ShownAt? = null): Annotation? {
+    val centre = centreOf(curve)?.let(solved.geometry.points::get) ?: return null
+    val radius = solved.geometry.radii[curve.id] ?: return null
+    val toward = shownAt?.let { Vec2(it.x, it.y) }?.takeIf { it.x != 0.0 || it.y != 0.0 } ?: Vec2(1.0, 1.0)
+    val rim = centre + toward * (radius / sqrt(toward.x * toward.x + toward.y * toward.y))
+    val label = shownAt?.let { lifted(solved.frame, centre + Vec2(it.x, it.y)) }
+    return Annotation.Radius(lifted(solved.frame, centre), lifted(solved.frame, rim), text, label)
 }
 
 /** The expression a sizing constraint holds, or null for a constraint with no size. */
@@ -238,6 +277,7 @@ fun sizeOf(constraint: SketchConstraint): String? = when (constraint) {
     is SketchConstraint.HorizontalDistance -> constraint.value
     is SketchConstraint.VerticalDistance -> constraint.value
     is SketchConstraint.Radius -> constraint.value
+    is SketchConstraint.Angle -> constraint.value
     else -> null
 }
 
@@ -247,13 +287,14 @@ fun resized(constraint: SketchConstraint, expression: String): SketchConstraint 
     is SketchConstraint.HorizontalDistance -> constraint.copy(value = expression)
     is SketchConstraint.VerticalDistance -> constraint.copy(value = expression)
     is SketchConstraint.Radius -> constraint.copy(value = expression)
+    is SketchConstraint.Angle -> constraint.copy(value = expression)
     else -> constraint
 }
 
 /** How a size reads: its value, after the expression that gives it where that says more. */
 private fun labelOf(expression: String, parameters: Map<String, Quantity>): String =
     dittocad.model.evaluation.evaluateExpression(expression, parameters).valueOrNull()
-        ?.takeIf { it.dimension == Dimension.LENGTH }
+        ?.takeIf { it.dimension == Dimension.LENGTH || it.dimension == Dimension.ANGLE }
         ?.let { sizeLabel(expression, it) }
         ?: expression
 
@@ -285,27 +326,39 @@ class SketchPointer(
             .minByOrNull { it.second }?.first
     }
 
-    /** The point or curve under [at]: a point first, as it is the smaller target. */
+    /** The point, curve or region under [at]: a point first, as it is the smaller target, a region last. */
     fun itemAt(at: Offset): SketchItem? {
         pointAt(at)?.let { return SketchItem.Point(it) }
         val solved = solved ?: return null
-        return sketch?.curves?.map { curve ->
-            curve to curvePoints(curve, solved).mapNotNull(::screen).zipWithNext().minOfOrNull { (a, b) -> distanceToSegment(at, a, b) }
-        }?.filter { (_, distance) ->
-            distance != null && distance <= reach
-        }?.minByOrNull { it.second ?: Float.MAX_VALUE }?.first?.let { SketchItem.Curve(it.id) }
+        return curveAt(at)?.let { SketchItem.Curve(it) } ?: onPlane(at)?.let { regionAt(solved, it) }?.let { SketchItem.Region(it) }
     }
 
-    /** Where a click at [at] places the tool: on the point within reach, or at that place on the plane. */
+    /** The curve drawn within reach of [at], the nearest. */
+    private fun curveAt(at: Offset): SketchCurveId? {
+        val solved = solved ?: return null
+        return sketch?.curves?.mapNotNull { curve ->
+            curvePoints(curve, solved).mapNotNull(::screen).zipWithNext().minOfOrNull { (a, b) -> distanceToSegment(at, a, b) }
+                ?.takeIf { it <= reach }?.let { curve.id to it }
+        }?.minByOrNull { it.second }?.first
+    }
+
+    /** Where a click at [at] places the tool: on the point within reach, else on the curve, else at that place on the plane. */
     private fun placedAt(at: Offset): Placed? {
         val solved = solved ?: return null
-        val point = pointAt(at)
-        return if (point != null) solved.geometry.points[point]?.let { Placed.OnPoint(point, it) } else onPlane(at)?.let { Placed.Free(it) }
+        pointAt(at)?.let { point -> return solved.geometry.points[point]?.let { Placed.OnPoint(point, it) } }
+        val on = onPlane(at) ?: return null
+        return curveAt(at)?.let { Placed.OnCurve(it, on) } ?: Placed.Free(on)
     }
+
+    /** [point] of the plane as a tool would place it there: on a point of the sketch drawn within reach of it, or free. */
+    private fun placedNear(point: Vec2): Placed = screen(point)?.let(::pointAt)?.let { id ->
+        solved?.geometry?.points?.get(id)?.let { Placed.OnPoint(id, it) }
+    } ?: Placed.Free(point)
 
     fun hover(at: Offset) {
         mode.pointer = (pointAt(at)?.let { solved?.geometry?.points?.get(it) }) ?: onPlane(at)
         mode.hovered = itemAt(at)
+        mode.trimming = if (mode.tool == SketchTool.TRIM) trimAt(at) else null
     }
 
     /** A click at [at]: it picks with the selection tool, and places the next point of the curve any other tool draws. */
@@ -319,13 +372,72 @@ class SketchPointer(
             SketchTool.RECTANGLE -> if (before.isEmpty()) {
                 mode.placed = listOf(placed)
             } else {
+                val first = before.first()
                 draw {
-                    it.withRectangle(before.first(), placed)
+                    it.withRectangle(first, placed, placedNear(Vec2(placed.at.x, first.at.y)), placedNear(Vec2(first.at.x, placed.at.y)))
                 }
             }
             SketchTool.CIRCLE -> if (before.isEmpty()) mode.placed = listOf(placed) else draw { it.withCircle(before.first(), placed.at) }
             SketchTool.ARC -> if (before.size < 2) mode.placed = before + placed else draw { it.withArc(before[0], before[1], placed) }
+            SketchTool.FILLET, SketchTool.TRIM -> reshape(at)
         }
+    }
+
+    /**
+     * A click at [at] with a tool that reshapes what is drawn: a fillet rounds the corner there where two lines meet, at
+     * a radius that always fits, a dimension to set; a trim takes away the piece of the curve there.
+     */
+    private fun reshape(at: Offset) {
+        val solved = solved ?: return
+        val sketch = sketch ?: return
+        if (mode.tool == SketchTool.FILLET) {
+            pointAt(at)?.let { FilletCorner.at(sketch, solved, it) }?.let { corner ->
+                val radius = startingRadius(solved, corner)
+                draw { it.filleted(solved, corner, radius, startingSize(radius)) ?: it }
+            }
+        } else {
+            trimAt(at)?.let { piece -> draw { it.trimmed(solved, piece) } }
+            mode.trimming = null
+        }
+    }
+
+    /** Whether a drag from [at] draws a box to pick in: with the selection tool, from nothing of the sketch. */
+    fun boxesFrom(at: Offset): Boolean = mode.tool == SketchTool.SELECT && solved != null && pointAt(at) == null && curveAt(at) == null
+
+    /**
+     * Picks what the box from [from] to [to] takes, [adding] it to what is picked: drawn rightwards, the points and
+     * curves wholly inside it; leftwards, also those it crosses.
+     */
+    fun boxed(from: Offset, to: Offset, adding: Boolean) {
+        mode.box = null
+        val solved = solved ?: return
+        val sketch = sketch ?: return
+        val box = SketchBox(from, to)
+        val points = solved.geometry.points.filterKeys { it != SketchPointId.ORIGIN }
+            .filterValues { point -> screen(point)?.let(box::holds) == true }.keys.map { SketchItem.Point(it) }
+        val curves = sketch.curves.filter { curve ->
+            val shown = curvePoints(curve, solved).map(::screen)
+            val crossed = box.crossing && shown.filterNotNull().zipWithNext().any { (a, b) -> box.crosses(a, b) }
+            shown.all { it != null && box.holds(it) } || crossed
+        }.map { SketchItem.Curve(it.id) }
+        val taken = curves + points
+        mode.picked = if (adding) (mode.picked + taken).distinct() else taken
+    }
+
+    /** The piece of the curve under [at] a trim there would take, or null over no curve. */
+    fun trimAt(at: Offset): TrimPiece? {
+        val solved = solved ?: return null
+        val sketch = sketch ?: return null
+        val curve = curveAt(at) ?: return null
+        return onPlane(at)?.let { trimPiece(sketch, solved, curve, it) }
+    }
+
+    /** A double click at [at] with the selection tool: everything joined to what is there, curves and their points. */
+    fun pickConnected(at: Offset) {
+        if (mode.tool != SketchTool.SELECT) return
+        val sketch = sketch ?: return
+        val start = itemAt(at) ?: return
+        mode.picked = connected(sketch, start)
     }
 
     /** The next line of a chain: from the last point placed to [placed], the chain going on unless it closed onto a point. */
@@ -337,7 +449,8 @@ class SketchPointer(
         if (from.at == placed.at) return
         var end: SketchPointId? = null
         session.editSketch(feature) { sketch -> sketch.withLine(from, placed).let { (next, id) -> next.also { end = id } } }
-        mode.placed = if (placed is Placed.OnPoint) emptyList() else listOfNotNull(end?.let { Placed.OnPoint(it, placed.at) })
+        // Ending on what is drawn already, a point or a curve, ends the chain; ending anywhere else goes on from there.
+        mode.placed = if (placed is Placed.Free) listOfNotNull(end?.let { Placed.OnPoint(it, placed.at) }) else emptyList()
     }
 
     private fun draw(change: (SketchDefinition) -> SketchDefinition) {
@@ -345,35 +458,45 @@ class SketchPointer(
         mode.placed = emptyList()
     }
 
-    /** A press at [at] that starts a drag: the sketch takes it when it lands on a point that can still move. */
+    /**
+     * A press at [at] that starts a drag: the sketch takes it with the selection tool when it lands on a point, or on a
+     * curve, that can still move; a curve moves all its points together.
+     */
     fun grab(at: Offset): Boolean {
-        val point = pointAt(at)?.takeIf { mode.tool == SketchTool.SELECT && it in solved?.freedom?.points.orEmpty() } ?: return false
-        mode.dragged = point to (solved?.geometry?.points?.get(point) ?: return false)
+        val solved = solved ?: return false
+        val sketch = sketch ?: return false
+        if (mode.tool != SketchTool.SELECT) return false
+        val moved = when (val item = itemAt(at)) {
+            is SketchItem.Point -> listOf(item.id)
+            is SketchItem.Curve -> sketch.curves.firstOrNull { it.id == item.id }?.let(::pointsOf).orEmpty()
+            else -> emptyList()
+        }.filter { it != SketchPointId.ORIGIN }
+        if (moved.none { it in solved.freedom.points }) return false
+        val from = onPlane(at) ?: return false
+        mode.dragged = SketchDrag(from, moved.mapNotNull { id -> solved.geometry.points[id]?.let { id to it } }.toMap())
+        session.beginGesture()
         return true
     }
 
+    /** Moves the dragged points as far as the pointer has come; the sketch solves from there, its constraints holding. */
     fun dragTo(at: Offset) {
-        val (point, _) = mode.dragged ?: return
-        onPlane(at)?.let { mode.dragged = point to it }
-    }
-
-    /** Lets the dragged point go where it was dragged, and the sketch solves from there. */
-    fun drop() {
-        val (point, to) = mode.dragged ?: return
-        mode.dragged = null
+        val drag = mode.dragged ?: return
+        val by = (onPlane(at) ?: return) - drag.from
         session.editSketch(feature) { sketch ->
             sketch.copy(
-                points = sketch.points.map {
-                    if (it.id ==
-                        point
-                    ) {
-                        it.copy(x = to.x, y = to.y)
-                    } else {
-                        it
-                    }
+                points = sketch.points.map { point ->
+                    drag.starts[point.id]?.let { point.copy(x = it.x + by.x, y = it.y + by.y) }
+                        ?: point
                 },
             )
         }
+    }
+
+    /** Lets the drag go: all it moved is one edit. */
+    fun drop() {
+        mode.dragged ?: return
+        mode.dragged = null
+        session.endGesture()
     }
 }
 
@@ -391,13 +514,24 @@ fun pickedPlaces(session: Session): List<dittocad.kernel.math.Vec3> {
     val sketch = sketchOf(session, mode.feature)
     val solved = mode.feature?.let { session.evaluation.sketches[it] }
     if (sketch == null || solved == null) return emptyList()
-    return mode.picked.flatMap { item ->
-        when (item) {
-            is SketchItem.Point -> listOfNotNull(solved.geometry.points[item.id])
-            is SketchItem.Curve -> sketch.curves.firstOrNull { it.id == item.id }?.let { curvePoints(it, solved) }.orEmpty()
-        }
-    }.map { lifted(solved.frame, it) }
+    fun places(item: SketchItem): List<Vec2> = when (item) {
+        is SketchItem.Point -> listOfNotNull(solved.geometry.points[item.id])
+        is SketchItem.Curve -> sketch.curves.firstOrNull { it.id == item.id }?.let { curvePoints(it, solved) }.orEmpty()
+        is SketchItem.Constraint -> sketch.constraints.getOrNull(item.index)?.let(::itemsOf).orEmpty().flatMap(::places)
+        is SketchItem.Region -> regionsOf(solved).firstOrNull { it.name == item.name }?.let { loopPoints(it.profile.outer) }.orEmpty()
+    }
+    return mode.picked.flatMap(::places).map { lifted(solved.frame, it) }
 }
+
+// What a size's place is measured from: halfway between the two ends it measures.
+private const val HALF = 0.5
+
+// How strongly a picked region, and the one under the pointer, is filled.
+private const val REGION_PICKED = 0.35f
+
+// How strongly a box drawn to pick in is filled.
+private const val BOX_FILL = 0.08f
+private const val REGION_HOVERED = 0.15f
 
 /** The colour of what is picked in a sketch, apart from the accent its free curves are drawn in. */
 val Picked = Color(0xFFFFB86B)

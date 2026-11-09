@@ -14,7 +14,6 @@ import dittocad.code.Decimal
 import dittocad.code.Diagnostic
 import dittocad.code.ParameterRole
 import dittocad.code.Span
-import dittocad.code.units.Dimension
 import dittocad.code.units.Unit
 
 /** The name a script writes a unit with, after a number: `20.mm`, `1.inch` (`in` is a Kotlin keyword), `30.deg`. */
@@ -167,8 +166,15 @@ internal class ScriptSource private constructor(val text: String, private val to
     /** The call that declares the parameter [name], of whichever role. */
     fun parameterDeclaration(name: String): SourceDeclaration? = declarations.firstOrNull { it.declarer.isParameter && it.name == name }
 
-    /** The span of the token that starts at [index], or of the one character there. */
-    fun spanAt(index: Int): Span = significant.firstOrNull { it.position.index == index }?.let { Span(index, it.endExclusive.index) }
+    /**
+     * The span of the token that starts at [index], or of the one character there; at the end of the script, where
+     * something is missing, its last token's, so the place shows.
+     */
+    fun spanAt(index: Int): Span = significant.firstOrNull { it.position.index == index && it.type != TokenType.EOF }
+        ?.let { Span(index, it.endExclusive.index) }
+        ?: significant.lastOrNull { it.type != TokenType.EOF }
+            ?.takeIf { index >= text.trimEnd().length }
+            ?.let { Span(it.position.index, it.endExclusive.index) }
         ?: Span(index.coerceIn(0, text.length), (index + 1).coerceIn(0, text.length))
 
     /** The offset of [line] (from 1) and [column] (from 1) in the text. */
@@ -336,12 +342,8 @@ internal class ScriptSource private constructor(val text: String, private val to
         fun numberTypeNamed(written: String): ControlType? = when (written) {
             "Int", "Long", "Short", "Byte" -> ControlType.Whole
             "Double", "Float" -> ControlType.DecimalNumber
-            else -> ScriptType.entries.firstOrNull {
-                it.written == written
-            }?.let { type -> SCRIPT_MEASURES[type]?.let(ControlType::Measure) }
+            else -> ScriptType.measures.firstOrNull { it.written == written }?.dimension?.let(ControlType::Measure)
         }
-
-        private val SCRIPT_MEASURES = mapOf(ScriptType.LENGTH to Dimension.LENGTH, ScriptType.ANGLE to Dimension.ANGLE)
 
         /** Stands for a number in a [shape]; the lexer refuses it in a script, so no script text contains it. */
         private const val NUMBER_MARK = '\u0000'

@@ -106,8 +106,8 @@ internal class Stroke(
             Stroke(at, to, false, capsTo, faces, turning, along.filter { !Along.endsFrom(it) }.toIntArray())
     }
 
-    /** This stroke marked as lying along [node]'s plane, painted on its [front] or back, as itself or as the [copy] for there. */
-    fun along(node: Int, front: Boolean, copy: Boolean): Stroke = marked(Along.lying(node, front, copy))
+    /** This stroke marked as lying along [node]'s plane, sorted to its [front] or its back. */
+    fun along(node: Int, front: Boolean): Stroke = marked(Along.lying(node, front))
 
     /** This stroke marked as having its start, [atFrom], or its end on [node]'s plane. */
     fun ending(node: Int, atFrom: Boolean): Stroke = marked(Along.ending(node, atFrom))
@@ -117,13 +117,13 @@ internal class Stroke(
 
 /**
  * How a stroke is placed by a plane of the partition, in one code with the plane's node. One lying along the plane is
- * painted on its front or back, as the stroke itself, on the side it is set off to, or as its copy for the plane's other
- * side: where the plane is seen edge-on, each paints the half of the line on its own side. One with a squared-off end
- * on the plane, at its start or its end, is butted there where the plane is seen edge-on, so the square does not
- * reach across the plane's line.
+ * sorted to its front and a copy of it to its back: the one on the eye's side of the plane is painted, after all that
+ * is behind the plane; where the plane is seen edge-on, each paints the half of the line on its own side. One with a
+ * squared-off end on the plane, at its start or its end, is butted there where the plane is seen edge-on, so the
+ * square does not reach across the plane's line.
  */
 internal object Along {
-    fun lying(node: Int, front: Boolean, copy: Boolean): Int = (node shl SHIFT) or (if (front) FRONT else 0) or (if (copy) COPY else 0)
+    fun lying(node: Int, front: Boolean): Int = (node shl SHIFT) or (if (front) FRONT else 0)
 
     fun ending(node: Int, atFrom: Boolean): Int = (node shl SHIFT) or (if (atFrom) FROM else TO)
 
@@ -131,13 +131,10 @@ internal object Along {
 
     fun front(code: Int): Boolean = code and FRONT != 0
 
-    fun copy(code: Int): Boolean = code and COPY != 0
-
     fun endsFrom(code: Int): Boolean = code and FROM != 0
 
     fun endsTo(code: Int): Boolean = code and TO != 0
 
-    private const val COPY = 1
     private const val FRONT = 2
     private const val FROM = 4
     private const val TO = 8

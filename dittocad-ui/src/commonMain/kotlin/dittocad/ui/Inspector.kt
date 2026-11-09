@@ -42,6 +42,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import dittocad.code.ControlValue
@@ -50,6 +51,7 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.topology.Body
 import dittocad.model.document.Axis
+import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
@@ -59,7 +61,11 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
+import dittocad.model.document.PartId
+import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RevolveAxis
+import dittocad.model.document.SketchDirection
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.TargetScope
 import dittocad.model.document.withOperation
@@ -71,19 +77,23 @@ import dittocad.viewport.Annotation
 import dittocad.viewport.annotate
 
 /**
- * The inspector's title for [selection]: the feature, the body, the faces or the element it shows, or with nothing
- * selected [PART], since the part's own name is on its tab and nowhere else.
+ * The inspector's title for [selection]: the feature, the body, the faces, the element or the part it shows, or with
+ * nothing selected the part being edited, or [DOCUMENT] while the document is looked at as a whole.
  */
 fun inspectorTitle(session: Session, selection: Selection): String = when (selection) {
-    Selection.Empty -> PART
-    is Selection.Feature -> session.document.features.firstOrNull { it.id == selection.id }?.name ?: PART
+    Selection.Empty -> if (session.view.inPart) session.part.name else DOCUMENT
+    is Selection.Part -> session.document.parts.firstOrNull { it.id == selection.id }?.name ?: PART
+    is Selection.Feature -> session.part.features.firstOrNull { it.id == selection.id }?.name ?: PART
     is Selection.Body -> bodyName(session, selection.id.value)
-    is Selection.Faces -> describe(session, selection) ?: PART
-    is Selection.Element -> session.document.elements.firstOrNull { it.id == selection.id }?.name ?: PART
+    is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed -> describe(session, selection) ?: PART
+    is Selection.Element -> session.part.elements.firstOrNull { it.id == selection.id }?.name ?: PART
 }
 
-/** What the inspector is titled with nothing selected: what it shows then, the part's own settings. */
+/** What the inspector is titled where what it shows is gone. */
 const val PART = "Part"
+
+/** What the inspector is titled with nothing selected while the document is looked at as a whole. */
+const val DOCUMENT = "Document"
 
 /**
  * The inspector: what is selected, or with nothing selected the part. A feature shows its definition, every number in
@@ -94,26 +104,43 @@ const val PART = "Part"
 fun InspectorContent(session: Session) {
     HintedColumn(MaterialTheme.colorScheme.surfaceContainer, Modifier.padding(horizontal = 14.dp)) {
         when (val selection = session.view.selection) {
-            Selection.Empty -> PartInspector(session)
-            is Selection.Feature -> session.document.features.firstOrNull { it.id == selection.id }?.let { FeatureInspector(session, it) }
+            Selection.Empty -> if (session.view.inPart) PartInspector(session, session.active) else DocumentInspector(session)
+            is Selection.Part -> PartInspector(session, selection.id)
+            is Selection.Feature -> session.part.features.firstOrNull { it.id == selection.id }?.let { FeatureInspector(session, it) }
             is Selection.Body -> BodyInspector(session, selection.id)
             is Selection.Faces -> FacesInspector(session, selection)
-            is Selection.Element -> session.document.elements.firstOrNull { it.id == selection.id }?.let { ElementInspector(session, it) }
+            is Selection.Edges -> EdgesInspector(selection)
+            is Selection.Vertices -> VerticesInspector(selection)
+            is Selection.Mixed -> MixedInspector(selection)
+            is Selection.Element -> session.part.elements.firstOrNull { it.id == selection.id }?.let { ElementInspector(session, it) }
         }
     }
 }
 
+/** A part: its name, its own parameters, its document's, and what failed in it. */
 @Composable
-private fun PartInspector(session: Session) {
-    ParametersSection(session)
-    Problems(session, session.evaluation.problems)
+private fun PartInspector(session: Session, part: PartId) {
+    val shown = session.document.parts.firstOrNull { it.id == part } ?: return
+    NameField(shown.name) { session.renamePart(part, it) }
+    ParametersSection(session, ParameterScope.OfPart(part))
+    ParametersSection(session, ParameterScope.OfDocument)
+    // A problem names a feature of its own part, which is selected only where that part is being edited.
+    Problems(session, session.resultOf(part).evaluation.problems, selectable = session.view.inPart && part == session.active)
+}
+
+/** The document as a whole: the parameters every part reads. */
+@Composable
+private fun DocumentInspector(session: Session) {
+    ParametersSection(session, ParameterScope.OfDocument)
 }
 
 @Composable
-private fun Problems(session: Session, problems: List<Problem>) {
+private fun Problems(session: Session, problems: List<Problem>, selectable: Boolean = true) {
     if (problems.isEmpty()) return
     Heading("Problems")
-    problems.forEach { problem -> ProblemCard(problem, onClick = problem.feature?.let { { session.view.select(Selection.Feature(it)) } }) }
+    problems.forEach { problem ->
+        ProblemCard(problem, onClick = problem.feature?.takeIf { selectable }?.let { { session.view.select(Selection.Feature(it)) } })
+    }
 }
 
 /** What failed, where and why, and what would fix it where that is known. */
@@ -127,22 +154,21 @@ fun ProblemCard(problem: Problem, onClick: (() -> Unit)? = null) {
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(10.dp),
     ) {
-        Text(problem.message, style = MaterialTheme.typography.bodyMedium, color = colors.error)
+        Text(Units.written(problem.said), style = MaterialTheme.typography.bodyMedium, color = colors.error)
         problem.parameter?.let { Caption("in parameter $it") }
-        problem.remedy?.let { Caption("Fix: $it", Modifier.padding(top = 4.dp)) }
+        problem.fix?.let { Caption("Fix: ${Units.written(it)}", Modifier.padding(top = 4.dp)) }
     }
 }
 
 /** An element: its name, where it is, what it is composed of, and the way into it. */
 @Composable
 private fun ElementInspector(session: Session, element: Element) {
-    val document = session.document
+    val part = session.part
     NameField(element.name) { session.renameElement(element.id, it) }
-    Caption(element.parent?.let { "In ${document.element(it).name}" } ?: "In the part", Modifier.padding(top = 2.dp))
+    Caption(element.parent?.let { "In ${part.element(it).name}" } ?: "In the part", Modifier.padding(top = 2.dp))
     Heading("Made of")
-    val elements = document.elements.filter { it.parent == element.id }
-    val features = document.features.filter { it.element == element.id }
-    if (elements.isEmpty() && features.isEmpty()) Caption("Nothing yet: edit it in place to add to it")
+    val elements = part.elements.filter { it.parent == element.id }
+    val features = part.features.filter { it.element == element.id }
     elements.forEach { inner ->
         ContentRow(inner.name, "element") { session.view.select(Selection.Element(inner.id)) }
     }
@@ -151,6 +177,9 @@ private fun ElementInspector(session: Session, element: Element) {
     }
     Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { session.view.enter(element.id) }) { Text("Edit in place") }
+        if (session.hasLinks(element.id)) {
+            OutlinedButton(onClick = { session.unlink(element.id) }, enabled = session.canUnlink(element.id)) { Text("Unlink") }
+        }
         OutlinedButton(onClick = { session.deleteElement(element.id) }) { Text("Delete") }
     }
 }
@@ -168,12 +197,15 @@ private fun ContentRow(name: String, kind: String, onClick: () -> Unit) {
 private fun FeatureInspector(session: Session, feature: Feature, named: Boolean = true) {
     if (named) NameField(feature.name) { session.update(feature.id) { current -> current.copy(name = it) } }
     (session.evaluation.outcomes[feature.id] as? FeatureOutcome.Failed)?.let { ProblemCard(it.problem) }
-    if (feature.suppressed) Caption("Suppressed: it is kept but does not apply", Modifier.padding(vertical = 4.dp))
+    if (feature.suppressed) Caption("Suppressed", Modifier.padding(vertical = 4.dp))
     when (val definition = feature.definition) {
         is FeatureDefinition.Extrude -> ExtrudeEditor(session, feature.id, definition)
         is FeatureDefinition.Code -> CodeEditor(session, feature.id, definition)
         is FeatureDefinition.Sketch -> SketchEditor(session, feature.id, definition.sketch)
         is FeatureDefinition.PressPull -> PressPullEditor(session, feature.id, definition)
+        is FeatureDefinition.Blend -> BlendEditor(session, feature.id, definition)
+        is FeatureDefinition.Revolve -> RevolveEditor(session, feature.id, definition)
+        is FeatureDefinition.Pattern -> PatternEditor(session, feature.id, definition)
         is FeatureDefinition.Construction -> ConstructionEditor(session, feature.id, definition.datum)
     }
     Heading("Order")
@@ -183,7 +215,6 @@ private fun FeatureInspector(session: Session, feature: Feature, named: Boolean 
         Text("${feature.priority}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 8.dp))
         PanelButton(Icons.Outlined.Add, "Raise priority") { session.update(feature.id) { it.copy(priority = feature.priority + 1) } }
     }
-    Caption("Where order matters, higher priority applies later")
     Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { session.update(feature.id) { it.copy(suppressed = !feature.suppressed) } }) {
             Text(if (feature.suppressed) "Apply" else "Suppress")
@@ -192,7 +223,7 @@ private fun FeatureInspector(session: Session, feature: Feature, named: Boolean 
     }
 }
 
-/** The feature's name, taken on Enter or when the field is left; an empty name is not taken. */
+/** A name, taken on Enter or when the field is left; an empty name is not taken. */
 @Composable
 private fun NameField(name: String, onRename: (String) -> Unit) {
     var text by remember(name) { mutableStateOf(name) }
@@ -229,7 +260,14 @@ private enum class Makes(val label: String, val icon: ImageVector) {
 private enum class Outline(val label: String) { RECTANGLE("Rectangle"), CIRCLE("Circle") }
 
 /** How far an extrusion runs: as far as its distance, or without end. */
-private enum class Runs(val label: String) { DISTANCE("Distance"), THROUGH_ALL("Infinite"), UP_TO("Up to plane") }
+private enum class Runs(val label: String) { DISTANCE("Distance"), THROUGH_ALL("Infinite"), UP_TO("Up to") }
+
+/** Which way a line runs from its point: both ways, or as a ray along its axis or against it. */
+private fun runsLabel(direction: Direction): String = when (direction) {
+    Direction.ALONG -> "Along"
+    Direction.AGAINST -> "Against"
+    Direction.BOTH -> "Both ways"
+}
 
 private fun directionLabel(direction: Direction): String = when (direction) {
     Direction.ALONG -> "Along"
@@ -259,19 +297,38 @@ private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: Feat
             NumberField("Radius", profile.radius, length, { set(definition.copy(profile = profile.copy(radius = it))) })
         }
         is ProfileDefinition.Sketched -> {
-            val sketch = session.document.features.firstOrNull { it.id == profile.sketch }
+            val sketch = session.part.features.firstOrNull { it.id == profile.sketch }
             Caption("Sweeps the regions of ${sketch?.name ?: profile.sketch}, on its plane", Modifier.padding(vertical = 4.dp))
             if (sketch != null) TextButton(onClick = { session.openSketch(sketch.id) }) { Text("Edit the sketch") }
         }
+        is ProfileDefinition.Face -> {
+            Caption("Sweeps ${session.describe(profile.link)}, following it", Modifier.padding(vertical = 4.dp))
+            // Unlinked, it keeps the outline it sweeps now: none while its face is gone.
+            TextButton(onClick = { session.unlink(feature) }, enabled = session.canUnlink(feature)) { Text("Unlink") }
+        }
+        is ProfileDefinition.Frozen -> Caption("Sweeps the outline it kept when unlinked", Modifier.padding(vertical = 4.dp))
     }
-    val planes = session.document.features.filter { (it.definition as? FeatureDefinition.Construction)?.datum is Datum.Plane }
-    val runs = when (definition.extent) {
-        Extent.Distance -> Runs.DISTANCE
-        is Extent.ThroughAll -> Runs.THROUGH_ALL
-        is Extent.UpTo -> Runs.UP_TO
+    // A construction plane of either kind: parallel to one of the model's planes, or through three points.
+    val planes = session.part.features.filter { feature ->
+        (feature.definition as? FeatureDefinition.Construction)?.datum.let { it is Datum.Plane || it is Datum.ThroughPoints }
     }
-    // Up to a plane is offered once the part has a construction plane to run up to.
-    Choice("Extent", Runs.entries.filter { it != Runs.UP_TO || planes.isNotEmpty() || runs == Runs.UP_TO }, runs, Runs::label) { chosen ->
+    val picking = session.view.pickingUpTo == feature
+    val runs = if (picking) {
+        Runs.UP_TO
+    } else {
+        when (definition.extent) {
+            Extent.Distance -> Runs.DISTANCE
+            is Extent.ThroughAll -> Runs.THROUGH_ALL
+            is Extent.UpTo, is Extent.UpToFace -> Runs.UP_TO
+        }
+    }
+    Choice("Extent", Runs.entries, runs, Runs::label) { chosen ->
+        // Up to: the first construction plane where the part has one, else the face picked next in the view.
+        if (chosen == Runs.UP_TO && planes.isEmpty()) {
+            session.view.pickingUpTo = feature
+            return@Choice
+        }
+        session.view.pickingUpTo = null
         val extent = when (chosen) {
             Runs.DISTANCE -> Extent.Distance
             Runs.THROUGH_ALL -> Extent.ThroughAll()
@@ -293,11 +350,20 @@ private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: Feat
         is Extent.ThroughAll -> Choice("Direction", Direction.entries, extent.direction, ::directionLabel) {
             set(definition.copy(extent = Extent.ThroughAll(it)))
         }
-        is Extent.UpTo -> Choice("Plane", planes.map { it.id }, extent.plane, { id -> planes.firstOrNull { it.id == id }?.name ?: "$id" }) {
-            set(definition.copy(extent = Extent.UpTo(it)))
+        is Extent.UpTo -> {
+            val named = { id: FeatureId -> planes.firstOrNull { it.id == id }?.name ?: "$id" }
+            Choice("Up to plane", planes.map { it.id }, extent.plane, named) { set(definition.copy(extent = Extent.UpTo(it))) }
+        }
+        is Extent.UpToFace -> Caption("Up to the plane of ${session.describe(extent.link)}", Modifier.padding(vertical = 4.dp))
+    }
+    if (runs == Runs.UP_TO) {
+        TextButton(onClick = { session.view.pickingUpTo = if (picking) null else feature }) {
+            Text(if (picking) "Picking a face" else "Pick a face")
         }
     }
-    if (definition.profile !is ProfileDefinition.Sketched) {
+    // Only a rectangle or a circle is placed by a plane and an origin: a sketch's regions and a face's outline lie where
+    // they are drawn.
+    if (definition.profile is ProfileDefinition.Rectangle || definition.profile is ProfileDefinition.Circle) {
         Choice("Plane", SketchPlane.entries, definition.plane, SketchPlane::name) { set(definition.copy(plane = it)) }
         XyzField("Origin", definition.origin, length) { index, written ->
             set(definition.copy(origin = definition.origin.mapIndexed { at, old -> if (at == index) written else old }))
@@ -316,25 +382,39 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, datum: Datu
     when (datum) {
         is Datum.Plane -> {
             Heading("Construction plane")
-            Caption("A plane without bounds, to draw sketches on and run extrusions up to")
             Choice("Parallel to", SketchPlane.entries, datum.plane, SketchPlane::name) { set(datum.copy(plane = it)) }
         }
         is Datum.Line -> {
-            Heading("Construction line")
-            Caption("A line without bounds")
+            Heading(if (datum.runs == Direction.BOTH) "Construction line" else "Construction ray")
+            Caption(if (datum.runs == Direction.BOTH) "A line without bounds" else "A ray: from its point, without end one way")
             Choice("Along", Axis.entries, datum.axis, Axis::name) { set(datum.copy(axis = it)) }
+            Choice("Runs", Direction.entries, datum.runs, ::runsLabel) { set(datum.copy(runs = it)) }
+        }
+        is Datum.ThroughPoints -> {
+            Heading("Construction plane")
+            Caption("A plane without bounds through three points")
+            datum.points.forEachIndexed { index, point ->
+                XyzField("Point ${index + 1}", point, length) { axis, written ->
+                    val moved = point.mapIndexed { at, old -> if (at == axis) written else old }
+                    set(datum.copy(points = datum.points.mapIndexed { at, old -> if (at == index) moved else old }))
+                }
+            }
         }
     }
-    AXES.forEachIndexed { index, axis ->
-        NumberField("Through $axis", datum.origin[index], length, { written ->
-            val origin = datum.origin.mapIndexed { at, old -> if (at == index) written else old }
-            set(
-                when (datum) {
-                    is Datum.Plane -> datum.copy(origin = origin)
-                    is Datum.Line -> datum.copy(origin = origin)
-                },
-            )
-        })
+    // A plane through three points is placed by its points, above; the others by a point they pass through.
+    if (datum !is Datum.ThroughPoints) {
+        AXES.forEachIndexed { index, axis ->
+            NumberField("Through $axis", datum.origin[index], length, { written ->
+                val origin = datum.origin.mapIndexed { at, old -> if (at == index) written else old }
+                set(
+                    when (datum) {
+                        is Datum.Plane -> datum.copy(origin = origin)
+                        is Datum.Line -> datum.copy(origin = origin)
+                        is Datum.ThroughPoints -> datum
+                    },
+                )
+            })
+        }
     }
 }
 
@@ -343,10 +423,73 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, datum: Datu
 private fun PressPullEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.PressPull) {
     val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
     Heading("Press-pull")
-    Caption("Moves the face ${definition.face} along its normal: out for a positive distance, in for a negative one")
+    Caption("Moves the face ${definition.face}")
     NumberField("Distance", definition.distance, length, { written ->
         session.update(feature) { it.copy(definition = definition.copy(distance = written)) }
     })
+}
+
+/** A revolve: what it makes, the axis it turns about, and how far it turns. */
+@Composable
+private fun RevolveEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Revolve) {
+    OperationChoice(session, feature, definition.operation)
+    val axes = listOf(RevolveAxis.OfSketch(SketchDirection.X), RevolveAxis.OfSketch(SketchDirection.Y)) +
+        listOfNotNull(definition.axis as? RevolveAxis.Line)
+    Choice("Axis", axes, definition.axis, ::axisName) { chosen ->
+        session.update(feature) { it.copy(definition = definition.copy(axis = chosen)) }
+    }
+    NumberField("Angle", definition.angle, expressionCheck(session.evaluation.parameters.inScope, Dimension.ANGLE), { written ->
+        session.update(feature) { it.copy(definition = definition.copy(angle = written)) }
+    })
+    Targets(session, feature, definition.operation)
+}
+
+/** A pattern: what its copies make, how many there are with the source, and how each is placed on from the last. */
+@Composable
+private fun PatternEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Pattern) {
+    val inScope = session.evaluation.parameters.inScope
+    val length = expressionCheck(inScope, Dimension.LENGTH)
+    val set = { placement: Placement -> session.update(feature) { it.copy(definition = definition.copy(placement = placement)) } }
+    OperationChoice(session, feature, definition.operation)
+    ReadOnlyRow("Repeats", definition.source.value)
+    NumberField("Count", definition.count, expressionCheck(inScope, Dimension.NONE), { written ->
+        session.update(feature) { it.copy(definition = definition.copy(count = written)) }
+    })
+    when (val placement = definition.placement) {
+        is Placement.Along -> {
+            Choice("Along", Axis.entries, placement.axis, Axis::name) { set(placement.copy(axis = it)) }
+            NumberField("Spacing", placement.spacing, length, { set(placement.copy(spacing = it)) })
+        }
+        is Placement.Around -> {
+            Choice("Around", Axis.entries, placement.axis, Axis::name) { set(placement.copy(axis = it)) }
+            AXES.forEachIndexed { index, axis ->
+                NumberField("Through $axis", placement.origin[index], length, { written ->
+                    set(placement.copy(origin = placement.origin.mapIndexed { at, old -> if (at == index) written else old }))
+                })
+            }
+            NumberField("Angle", placement.angle, expressionCheck(inScope, Dimension.ANGLE), { set(placement.copy(angle = it)) })
+        }
+    }
+    Targets(session, feature, definition.operation)
+}
+
+/** What a revolve's axis is called in its choice: the sketch's x or y, or the line picked for it. */
+private fun axisName(axis: RevolveAxis): String = when (axis) {
+    is RevolveAxis.OfSketch -> axis.direction.name
+    is RevolveAxis.Line -> "Line"
+}
+
+/** A blend: rounded or flat, and its size, a fillet's radius or a chamfer's distance along each face. */
+@Composable
+private fun BlendEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Blend) {
+    val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
+    Choice("Shape", BlendShape.entries, definition.shape, { it.word.replaceFirstChar(Char::uppercase) }) { chosen ->
+        session.update(feature) { it.copy(definition = definition.copy(shape = chosen)) }
+    }
+    NumberField(if (definition.shape == BlendShape.FILLET) "Radius" else "Distance", definition.size, length, { written ->
+        session.update(feature) { it.copy(definition = definition.copy(size = written)) }
+    })
+    ReadOnlyRow("Edges", "${definition.edges.size}")
 }
 
 /** What [feature] makes with its volume, an extrusion's or a script's, the choice keeping the targets it had. */
@@ -411,38 +554,50 @@ private fun Targets(session: Session, feature: FeatureId, operation: Operation) 
 @Composable
 private fun CodeEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Code) {
     val source = definition.source
-    var text by remember(source) { mutableStateOf(source) }
+    val drafted = session.drafts[feature]?.takeIf { it.source == source }?.value
+    var text by remember(feature, source) { mutableStateOf(drafted ?: TextFieldValue(source)) }
+    val write: (TextFieldValue) -> Unit = { value ->
+        text = value
+        if (value.text == source) session.drafts.remove(feature) else session.drafts[feature] = CodeDraft(source, value)
+    }
+    val run = {
+        session.drafts.remove(feature)
+        if (text.text != source) session.update(feature) { it.copy(definition = definition.copy(source = text.text)) }
+    }
     OperationChoice(session, feature, definition.operation)
     Targets(session, feature, definition.operation)
     ControlsSection(session, feature)
     Heading("Code")
-    Field(text, { text = it }, Modifier.fillMaxWidth().height(CODE_HEIGHT), code = true, singleLine = false)
-    Button(onClick = {
-        session.update(feature) { it.copy(definition = definition.copy(source = text)) }
-    }, enabled = text != source, modifier = Modifier.padding(vertical = 8.dp)) { Text("Run") }
+    ScriptEditor(
+        text,
+        write,
+        session.scripts,
+        session.evaluation.parameters.inScope,
+        LocalCodeTheme.current,
+        run,
+        Modifier.fillMaxWidth().height(CODE_HEIGHT),
+        toParameter = { session.goToParameter(it) },
+    )
+    Button(onClick = run, enabled = text.text != source, modifier = Modifier.padding(vertical = 8.dp)) { Text("Run") }
 }
 
-/** The controls [feature]'s code offers, each a value to set. */
+/** The controls [feature]'s code offers, each a value to set as what it holds is set. */
 @Composable
 private fun ControlsSection(session: Session, feature: FeatureId) {
     val controls = session.controls(feature)
     if (controls.isEmpty()) return
     Heading("Controls")
-    controls.forEach { control ->
-        NumberField(control.label, control.value.toString(), controlCheck(control), { written ->
-            ControlValue.parse(written)?.let { session.setControl(feature, control.id, it) }
-        })
-    }
+    controls.forEach { control -> ControlRow(control) { session.setControl(feature, control.id, it) } }
 }
 
 @Composable
 private fun BodyInspector(session: Session, body: BodyId) {
-    val composition = compositionOf(session.document, session.evaluation).firstOrNull { it.body == body } ?: return
+    val composition = compositionOf(session.part, session.evaluation).firstOrNull { it.body == body } ?: return
     val hidden = body in session.view.hidden
     Caption(if (hidden) "Hidden" else "Shown", Modifier.padding(top = 6.dp))
     Heading("Made of")
     composition.volumes.forEach { volume ->
-        val feature = session.document.features.firstOrNull { it.id == volume.feature } ?: return@forEach
+        val feature = session.part.features.firstOrNull { it.id == volume.feature } ?: return@forEach
         Row(
             Modifier.fillMaxWidth().height(30.dp).clickable { session.view.select(Selection.Feature(feature.id)) },
             verticalAlignment = Alignment.CenterVertically,
@@ -479,7 +634,7 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
         ReadOnlyRow("Outline", Units.shown.length(outlineOf(selection.faces)))
         return
     }
-    val maker = featureOf(selection)?.let { id -> session.document.features.firstOrNull { it.id == id } } ?: return
+    val maker = featureOf(selection)?.let { id -> session.part.features.firstOrNull { it.id == id } } ?: return
     val face = selection.faces.singleOrNull() ?: return
     // A code volume is the exception: its face shows all of it, its type, targets, controls and code.
     if (maker.definition is FeatureDefinition.Code) {
@@ -490,6 +645,8 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
         var side = 0
         fields.forEach { (own, driven) ->
             val label = when {
+                // A blend's size is its radius or its distance, as the blend's own inspector calls it.
+                driven != null && maker.definition is FeatureDefinition.Blend -> driven.label
                 own is Annotation.Radius -> "Radius"
                 own is Annotation.Span && own.away == null -> "Diameter"
                 // A curved face's other size runs along it: a cylinder's height.
@@ -510,6 +667,52 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
     ReadOnlyRow("Perimeter", Units.shown.length(outlineOf(listOf(face))))
 }
 
+/**
+ * What picked edges measure: one its length, and where it is round its radius and, for an arc, its angle; two straight
+ * edges the angle between them, and the distance between their lines where they do not meet.
+ */
+@Composable
+private fun EdgesInspector(selection: Selection.Edges) {
+    val units = Units.shown
+    when (selection.edges.size) {
+        1 -> {
+            val measures = measuresOf(selection.edges.single().edge)
+            measures.radius?.let { ReadOnlyRow("Radius", units.length(it)) }
+            measures.sweep?.takeIf { !selection.edges.single().edge.isClosed }?.let { ReadOnlyRow("Angle", units.angle(it)) }
+            ReadOnlyRow("Length", units.length(measures.length))
+        }
+        2 -> relationOf(selection.edges[0].edge, selection.edges[1].edge)?.let { relation ->
+            relation.angle?.let { ReadOnlyRow("Angle", units.angle(it)) }
+            if (!relation.meets()) ReadOnlyRow("Distance", units.length(relation.distance))
+        } ?: Caption("2 edges", Modifier.padding(top = 6.dp))
+        else -> Caption("${selection.edges.size} edges", Modifier.padding(top = 6.dp))
+    }
+}
+
+/** Where picked vertices are: one its x, y and z; two the distance between them. */
+@Composable
+private fun VerticesInspector(selection: Selection.Vertices) {
+    val units = Units.shown
+    when (selection.vertices.size) {
+        1 -> selection.vertices.single().vertex.position.let { at ->
+            ReadOnlyRow("X", units.length(at.x))
+            ReadOnlyRow("Y", units.length(at.y))
+            ReadOnlyRow("Z", units.length(at.z))
+        }
+        2 -> selection.vertices.map { it.vertex.position }.let { (a, b) -> ReadOnlyRow("Distance", units.length(a.distanceTo(b))) }
+        else -> Caption("${selection.vertices.size} vertices", Modifier.padding(top = 6.dp))
+    }
+}
+
+/** Picks of several kinds: for two, the angle between them where they have one, and the distance between them where it is one. */
+@Composable
+private fun MixedInspector(selection: Selection.Mixed) {
+    val picks = selection.each().takeIf { it.size == 2 } ?: return
+    val measured = between(picks[0], picks[1], Units.shown)
+    if (measured.isNotEmpty()) Heading("Measures")
+    measured.forEach { ReadOnlyRow(if (it is Annotation.Angle) "Angle" else "Distance", it.text) }
+}
+
 /** A value to read, not to edit, on the inspector's grid. */
 @Composable
 private fun ReadOnlyRow(label: String, value: String) {
@@ -526,4 +729,4 @@ private val FACE_SIDES = listOf("Width", "Height")
 const val MADE_BY = "made-by"
 
 private const val PROBLEM_ALPHA = 0.35f
-private val CODE_HEIGHT = 140.dp
+private val CODE_HEIGHT = 220.dp

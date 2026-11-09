@@ -713,14 +713,6 @@ class BlendCorpusTest {
         assertNotBuiltYet(Blends.fillet(rounded, arc, 2.0, "t"), "runs on smoothly")
     }
 
-    /** Three of a box's edges at a corner, each with a radius that changes along it: their balls meet with different radii. */
-    @Test
-    fun threeFilletsOfVaryingRadiusAtACornerAreNotBuiltYet() {
-        val body = block()
-        val three = edge(body, "box.top", "box.side0") + edge(body, "box.top", "box.side1") + edge(body, "box.side0", "box.side1")
-        assertNotBuiltYet(Blends.filletVarying(body, three, 2.0, 4.0, "f"), "of varying radius meeting another blend")
-    }
-
     /** Round a whole circle a radius running from 1 to 2 would have to jump back to 1 where it started. */
     @Test
     fun aFilletOfVaryingRadiusRoundAWholeRimIsRefusedAsInvalid() {

@@ -1,0 +1,144 @@
+package dittocad.ui
+
+import dittocad.model.document.Document
+import dittocad.model.document.Element
+import dittocad.model.document.Extent
+import dittocad.model.document.Feature
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.Operation
+import dittocad.model.document.Parameter
+import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
+
+/**
+ * What an edit from [before] to [after] did, in a few words, as Undo and Redo name it: "Set Distance of plate to 25 mm",
+ * "Add part Part 2", "Delete through hole". Read from the two documents, so every edit is named the same way wherever
+ * it was made; an edit of several things at once is named for what it changed.
+ */
+fun changeBetween(before: Document, after: Document): String =
+    partsChange(before, after) ?: parametersChange(before.parameters, after.parameters, "document parameter") ?: CHANGE
+
+private fun partsChange(before: Document, after: Document): String? {
+    val added = after.parts.filter { part -> before.parts.none { it.id == part.id } }
+    val removed = before.parts.filter { part -> after.parts.none { it.id == part.id } }
+    val changed = after.parts.mapNotNull { part -> before.parts.firstOrNull { it.id == part.id && it != part }?.let { it to part } }
+    return when {
+        added.size == 1 && removed.isEmpty() -> "Add part ${added.single().name}"
+        removed.size == 1 && added.isEmpty() -> "Remove part ${removed.single().name}"
+        added.isNotEmpty() || removed.isNotEmpty() -> "Change the parts"
+        changed.size == 1 -> changed.single().let { (old, new) -> partChange(old, new) ?: "Change ${new.name}" }
+        changed.size > 1 -> "Change ${changed.size} parts"
+        else -> null
+    }
+}
+
+private fun partChange(before: Part, after: Part): String? = when {
+    before.name != after.name -> "Rename ${before.name} to ${after.name}"
+    before.parameters != after.parameters -> parametersChange(before.parameters, after.parameters, "parameter")
+    before.elements != after.elements && before.features == after.features -> elementsChange(before.elements, after.elements)
+    else -> featuresChange(before, after)
+}
+
+/** A change to the parameters, [what] they are: one added, removed or set. */
+private fun parametersChange(before: List<Parameter>, after: List<Parameter>, what: String): String? {
+    if (before == after) return null
+    val added = after.filter { parameter -> before.none { it.name == parameter.name } }
+    val removed = before.filter { parameter -> after.none { it.name == parameter.name } }
+    val set = after.filter { parameter -> before.any { it.name == parameter.name && it.expression != parameter.expression } }
+    return when {
+        added.size == 1 && removed.isEmpty() && set.isEmpty() -> added.single().let { "Add $what ${it.name} = ${it.expression}" }
+        removed.size == 1 && added.isEmpty() && set.isEmpty() -> "Remove $what ${removed.single().name}"
+        set.size == 1 && added.isEmpty() && removed.isEmpty() -> set.single().let { "Set ${it.name} to ${it.expression}" }
+        else -> "Change ${what}s"
+    }
+}
+
+private fun elementsChange(before: List<Element>, after: List<Element>): String {
+    val added = after.filter { element -> before.none { it.id == element.id } }
+    val removed = before.filter { element -> after.none { it.id == element.id } }
+    val renamed = after.mapNotNull { element ->
+        before.firstOrNull { it.id == element.id && it.name != element.name }?.let { it to element }
+    }
+    return when {
+        added.size == 1 && removed.isEmpty() -> "Add ${added.single().name}"
+        removed.size == 1 && added.isEmpty() -> "Delete ${removed.single().name}"
+        renamed.size == 1 -> renamed.single().let { (old, new) -> "Rename ${old.name} to ${new.name}" }
+        else -> "Change elements"
+    }
+}
+
+private fun featuresChange(before: Part, after: Part): String? {
+    val added = after.features.filter { feature -> before.features.none { it.id == feature.id } }
+    val removed = before.features.filter { feature -> after.features.none { it.id == feature.id } }
+    val changed = after.features.mapNotNull { feature ->
+        before.features.firstOrNull { it.id == feature.id && it != feature }?.let {
+            it to
+                feature
+        }
+    }
+    val madeElement = after.elements.filter { element -> before.elements.none { it.id == element.id } }
+    return when {
+        added.size == 1 && removed.isEmpty() -> "Add ${added.single().name}"
+        removed.isNotEmpty() && added.isEmpty() -> removed.singleOrNull()?.let { "Delete ${it.name}" } ?: "Delete ${removed.size} volumes"
+        madeElement.size == 1 && changed.size == 1 -> "Make an element of ${changed.single().second.name}"
+        changed.size == 1 -> changed.single().let { (old, new) -> featureChange(old, new) }
+        changed.size > 1 -> "Change ${changed.size} volumes"
+        else -> null
+    }
+}
+
+private fun featureChange(before: Feature, after: Feature): String {
+    val name = after.name
+    return when {
+        before.name != after.name -> "Rename ${before.name} to ${after.name}"
+        before.suppressed != after.suppressed -> if (after.suppressed) "Suppress $name" else "Apply $name"
+        before.element != after.element -> "Move $name"
+        before.priority != after.priority -> "Reorder $name"
+        else -> definitionChange(before.definition, after.definition, name)
+    }
+}
+
+private fun definitionChange(before: FeatureDefinition, after: FeatureDefinition, name: String): String = when {
+    before is FeatureDefinition.Extrude && after is FeatureDefinition.Extrude -> extrudeChange(before, after, name)
+    before is FeatureDefinition.PressPull && after is FeatureDefinition.PressPull && before.distance != after.distance ->
+        "Set Distance of $name to ${after.distance}"
+    before is FeatureDefinition.Code && after is FeatureDefinition.Code ->
+        if (before.operation != after.operation) operationChange(before.operation, after.operation, name) else "Edit the code of $name"
+    before is FeatureDefinition.Sketch && after is FeatureDefinition.Sketch -> "Edit $name"
+    else -> "Change $name"
+}
+
+private fun extrudeChange(before: FeatureDefinition.Extrude, after: FeatureDefinition.Extrude, name: String): String = when {
+    before.distance != after.distance -> "Set Distance of $name to ${after.distance}"
+    before.profile != after.profile -> profileChange(before.profile, after.profile, name)
+    before.operation != after.operation -> operationChange(before.operation, after.operation, name)
+    before.extent != after.extent -> when (val extent = after.extent) {
+        Extent.Distance -> "Run $name its distance"
+        is Extent.ThroughAll -> "Run $name without end"
+        is Extent.UpTo -> "Run $name up to a plane"
+        is Extent.UpToFace -> "Run $name up to a face"
+    }
+    before.plane != after.plane -> "Put $name on ${after.plane}"
+    before.origin != after.origin -> "Move $name"
+    else -> "Change $name"
+}
+
+private fun profileChange(before: ProfileDefinition, after: ProfileDefinition, name: String): String = when {
+    before is ProfileDefinition.Rectangle && after is ProfileDefinition.Rectangle && before.width != after.width ->
+        "Set Width of $name to ${after.width}"
+    before is ProfileDefinition.Rectangle && after is ProfileDefinition.Rectangle -> "Set Height of $name to ${after.height}"
+    before is ProfileDefinition.Circle && after is ProfileDefinition.Circle -> "Set Radius of $name to ${after.radius}"
+    after is ProfileDefinition.Circle -> "Make $name round"
+    after is ProfileDefinition.Rectangle -> "Make $name a rectangle"
+    else -> "Change the profile of $name"
+}
+
+private fun operationChange(before: Operation, after: Operation, name: String): String = when {
+    before::class == after::class -> "Change what $name acts on"
+    after is Operation.NewBody -> "Make $name a volume of its own"
+    after is Operation.Cut -> "Make $name a cut"
+    after is Operation.Join -> "Make $name a join"
+    else -> "Make $name an intersection"
+}
+
+private const val CHANGE = "Change"

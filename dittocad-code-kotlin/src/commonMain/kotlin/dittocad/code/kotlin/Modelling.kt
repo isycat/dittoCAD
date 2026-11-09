@@ -40,21 +40,36 @@ import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.code.units.Unit
 
-/** A length or an angle in a script: the expression that defines it, exactly, and its value now. */
+/** A length, an angle, an area or a volume in a script: the expression that defines it, exactly, and its value now. */
 internal data class Measure(val expression: Expression, val quantity: Quantity)
 
 /** Why a script's use of the modelling API cannot go on, and where the call is written. */
 internal class ScriptFailure(val reason: String, val position: SourcePosition) : RuntimeException(reason)
 
-/** The kinds of value the modelling API gives scripts, as the interpreter names their classes. */
-internal enum class ScriptType(val written: String) {
-    LENGTH("Length"),
-    ANGLE("Angle"),
+/**
+ * The kinds of value the modelling API gives scripts, as the interpreter names their classes; a measure's with the
+ * [dimension] it has.
+ */
+internal enum class ScriptType(val written: String, val dimension: Dimension? = null) {
+    LENGTH("Length", Dimension.LENGTH),
+    ANGLE("Angle", Dimension.ANGLE),
     SOLID("Solid"),
 
     /** What `param(20.mm)` gives: a length parameter to declare by delegation, `val size by param(20.mm)`. */
     LENGTH_PARAMETER("LengthParameter"),
     ANGLE_PARAMETER("AngleParameter"),
+
+    /** A length times a length, `width * depth`; its square root is a length again. */
+    AREA("Area", Dimension.AREA),
+
+    /** A cubic measure, an area times a length; its cube root is a length again. */
+    VOLUME("Volume", Dimension.VOLUME),
+
+    /** An outline on the XY plane to revolve: `rectangle(10.mm, 30.mm).at(10.mm, 0.mm)`. */
+    PROFILE("Profile"),
+
+    /** What `volume(box(...))` gives: a volume of the model to declare by delegation, `val block by volume(...)`. */
+    VOLUME_DECLARATION("DeclaredVolume"),
     ;
 
     val clazz = ProvidedClassDefinition(
@@ -67,11 +82,11 @@ internal enum class ScriptType(val written: String) {
     )
 
     companion object {
-        fun of(dimension: Dimension): ScriptType? = when (dimension) {
-            Dimension.LENGTH -> LENGTH
-            Dimension.ANGLE -> ANGLE
-            else -> null
-        }
+        /** The measure of [dimension], or null for a dimension scripts have no type for. */
+        fun of(dimension: Dimension): ScriptType? = entries.firstOrNull { it.dimension == dimension }
+
+        /** The measures, whose arithmetic is the same: lengths, angles, areas and volumes. */
+        val measures: List<ScriptType> get() = entries.filter { it.dimension != null }
     }
 }
 
@@ -200,6 +215,7 @@ internal class ScriptRun(
 /** [solid] with its primitives named `<body>.<kind><n>` from [first] on, and the next free number. */
 private fun renamed(solid: Solid, body: String, first: Int): Pair<Solid, Int> = when (solid) {
     is Solid.Extrusion -> solid.copy(name = "$body.${primitiveKind(solid.profile)}$first") to first + 1
+    is Solid.Revolution -> solid.copy(name = "$body.revolve$first") to first + 1
     is Solid.Moved -> renamed(solid.solid, body, first).let { (inner, next) -> solid.copy(solid = inner) to next }
     is Solid.Rotated -> renamed(solid.solid, body, first).let { (inner, next) -> solid.copy(solid = inner) to next }
     is Solid.Union -> renamedAll(solid.solids, body, first).let { (all, next) -> Solid.Union(all) to next }
@@ -231,18 +247,49 @@ internal class RunSlot {
 }
 
 /**
+ * What a model parameter is to a script that reads it: a length, an angle, an area or a volume, as the script's own
+ * are; a plain number that is whole, an `Int`; any other plain number, a `Double` that is the parameter itself, so the
+ * model reads it by name, exactly. A quantity of any other dimension (a length to the fourth) a script cannot read.
+ */
+internal enum class ModelKind(val written: String, val measure: ScriptType?) {
+    LENGTH("Length", ScriptType.LENGTH),
+    ANGLE("Angle", ScriptType.ANGLE),
+    AREA("Area", ScriptType.AREA),
+    VOLUME("Volume", ScriptType.VOLUME),
+    WHOLE("Int", null),
+    DECIMAL("Double", null),
+    ;
+
+    companion object {
+        /** The kind [value] is to a script, or null for one it cannot read. */
+        fun of(value: Quantity): ModelKind? = when (value.dimension) {
+            Dimension.NONE -> if (isWhole(value.value)) WHOLE else DECIMAL
+            else -> entries.firstOrNull { it.measure?.dimension == value.dimension }
+        }
+
+        /** Whether [value] is a whole number an `Int` holds. */
+        private fun isWhole(value: Double) = value == kotlin.math.floor(value) && kotlin.math.abs(value) <= Int.MAX_VALUE
+    }
+}
+
+/**
  * The model's parameters a script reads, named in [model] with their kinds, as global properties of one compilation:
  * each reads its value from the run in [slot].
  */
-internal fun modelParameters(slot: RunSlot, model: Map<String, ScriptType>): List<GlobalProperty> = model.map { (name, type) ->
-    GlobalProperty(API_POSITION, name, type.written, isMutable = false, getter = { interpreter ->
-        wrap(type, slot.run.modelValue(name), interpreter)
+internal fun modelParameters(slot: RunSlot, model: Map<String, ModelKind>): List<GlobalProperty> = model.map { (name, kind) ->
+    GlobalProperty(API_POSITION, name, kind.written, isMutable = false, getter = { interpreter ->
+        val value = slot.run.modelValue(name)
+        when (kind) {
+            ModelKind.WHOLE -> IntValue(value.quantity.value.toInt(), interpreter.symbolTable())
+            ModelKind.DECIMAL -> DoubleValue(value.quantity.value, interpreter.symbolTable(), definition = value.expression)
+            ModelKind.LENGTH, ModelKind.ANGLE, ModelKind.AREA, ModelKind.VOLUME -> wrap(checkNotNull(kind.measure), value, interpreter)
+        }
     })
 }
 
 /**
- * The modelling API scripts call: units on numbers, lengths and angles, solids, the declarations of a model, and maths
- * ([ScriptMaths]). One instance serves every compilation of a front end; it acts on the run in [slot].
+ * The modelling API scripts call: units on numbers, lengths, angles, areas and volumes, solids, the declarations of a
+ * model, and maths ([ScriptMaths]). One instance serves every compilation of a front end; it acts on the run in [slot].
  */
 internal class ModellingModule(private val slot: RunSlot) : LibraryModule("dittoCAD") {
     private val run: ScriptRun get() = slot.run
@@ -266,9 +313,9 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
 
     override val globalProperties: List<GlobalProperty> = maths.constants
 
-    override val functions: List<CustomFunctionDefinition> = arithmetic() + solids() + declarations() + maths.functions
+    override val functions: List<CustomFunctionDefinition> = arithmetic() + products() + solids() + declarations() + maths.functions
 
-    private fun arithmetic(): List<CustomFunctionDefinition> = listOf(ScriptType.LENGTH, ScriptType.ANGLE).flatMap { type ->
+    private fun arithmetic(): List<CustomFunctionDefinition> = ScriptType.measures.flatMap { type ->
         val t = type.written
         listOf(
             operator(t, "plus", t, t) { i, a, args -> wrap(type, combine(Operator.PLUS, measure(a), measure(args[0]), i), i) },
@@ -295,6 +342,29 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
             }
     }
 
+    /**
+     * Measures times and over each other, as far as scripts have types for: a length times a length is an area, an
+     * area times a length a volume, and back by dividing.
+     */
+    private fun products(): List<CustomFunctionDefinition> {
+        val (length, area, volume) = listOf(ScriptType.LENGTH, ScriptType.AREA, ScriptType.VOLUME)
+        return listOf(
+            Product(length, Operator.TIMES, length, area),
+            Product(length, Operator.TIMES, area, volume),
+            Product(area, Operator.TIMES, length, volume),
+            Product(area, Operator.DIVIDE, length, length),
+            Product(volume, Operator.DIVIDE, length, area),
+            Product(volume, Operator.DIVIDE, area, length),
+        ).map { (left, operator, right, result) ->
+            val name = if (operator == Operator.TIMES) "times" else "div"
+            operator(left.written, name, result.written, right.written) { i, a, args ->
+                wrap(result, combine(operator, measure(a), measure(args[0]), i), i)
+            }
+        }
+    }
+
+    private data class Product(val left: ScriptType, val operator: Operator, val right: ScriptType, val result: ScriptType)
+
     private fun solids(): List<CustomFunctionDefinition> {
         val (l, a, s) = ScriptType.entries.map { it.written }
         fun lengths(args: List<RuntimeValue>, kind: String, vararg roles: String) = args.zip(roles).map { (arg, role) ->
@@ -318,6 +388,23 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
             },
             operator(s, "plus", s, s) { i, subject, args -> solid(Solid.Union(listOf(solidOf(subject), solidOf(args[0]))), i) },
             operator(s, "minus", s, s) { i, subject, args -> solid(Solid.Subtraction(solidOf(subject), listOf(solidOf(args[0]))), i) },
+            global("rectangle", ScriptType.PROFILE.written, listOf("width" to l, "height" to l)) { i, args ->
+                val (width, height) = lengths(args, "rectangle", "width", "height")
+                profile(Outline(Profile.Rectangle(width.expression, height.expression)), i)
+            },
+            global("circle", ScriptType.PROFILE.written, listOf("radius" to l)) { i, args ->
+                val (radius) = lengths(args, "circle", "radius")
+                profile(Outline(Profile.Circle(radius.expression)), i)
+            },
+            member(ScriptType.PROFILE.written, "at", ScriptType.PROFILE.written, listOf("x" to l, "y" to l)) { i, subject, args ->
+                val (x, y) = lengths(args, "at", "x", "y")
+                profile(outlineOf(subject).copy(x = x.expression, y = y.expression), i)
+            },
+            global("revolve", s, listOf("profile" to ScriptType.PROFILE.written, "angle" to a)) { i, args ->
+                val outline = outlineOf(args[0])
+                val angle = measure(args[1]).also { run.role(it, "revolve.angle") }
+                solid(Solid.Revolution("", outline.profile, outline.x, outline.y, angle.expression), i)
+            },
             global("union", s, listOf("solids" to s), vararg = true) { i, args -> solid(Solid.Union(solids(args[0], i)), i) },
             global("union", s, listOf("solids" to "List<$s>")) { i, args -> solid(Solid.Union(solids(args[0], i)), i) },
             global("intersect", s, listOf("solids" to s), vararg = true) { i, args -> solid(Solid.Intersection(solids(args[0], i)), i) },
@@ -358,9 +445,30 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
         global(written, ScriptType.LENGTH_PARAMETER.written, listOf("value" to ScriptType.LENGTH.written)) { i, args ->
             parameterOf(ScriptType.LENGTH_PARAMETER, Pending(measure(args[0]), role), i)
         }
-    } + global("volume", "Unit", listOf("name" to "String", "solid" to ScriptType.SOLID.written)) { i, args ->
-        run.declareBody((args[0] as StringValue).value, solidOf(args[1]), i)
-        UnitValue
+    } + volumes()
+
+    /**
+     * `val block by volume(box(...))` declares the volume `block`: `volume` gives a declaration to delegate to, its
+     * `provideDelegate` declares the volume under the property's name, and `getValue` reads its solid. A volume named
+     * as it is made, in a loop, is declared by its name written out: `volume("b$i", box(...))`.
+     */
+    private fun volumes(): List<CustomFunctionDefinition> {
+        val (s, d) = ScriptType.SOLID.written to ScriptType.VOLUME_DECLARATION.written
+        return listOf(
+            global(Declarer.VOLUME.written, "Unit", listOf("name" to "String", "solid" to s)) { i, args ->
+                run.declareBody((args[0] as StringValue).value, solidOf(args[1]), i)
+                UnitValue
+            },
+            global(Declarer.VOLUME.written, d, listOf("solid" to s)) { i, args ->
+                DelegatedValue(solidOf(args[0]), ScriptType.VOLUME_DECLARATION.clazz, symbolTable = i.symbolTable())
+            },
+            operator(d, "provideDelegate", d, "Any?", "KProperty<*>") { i, subject, args ->
+                @Suppress("UNCHECKED_CAST")
+                run.declareBody((args[1] as KotlinValueHolder<String>).value, solidOf(subject), i)
+                subject
+            },
+            operator(d, "getValue", s, "Any?", "KProperty<*>") { i, subject, _ -> solid(solidOf(subject), i) },
+        )
     }
 
     private fun combine(operator: Operator, a: Measure, b: Measure, interpreter: Interpreter) =
@@ -420,6 +528,14 @@ private fun parameterOf(type: ScriptType, pending: Pending, interpreter: Interpr
 private fun pendingOf(value: RuntimeValue?): Pending = (value as KotlinValueHolder<*>).value as Pending
 
 private fun solidOf(value: RuntimeValue?): Solid = (value as KotlinValueHolder<*>).value as Solid
+
+/** A profile a script draws on the XY plane, its origin moved to ([x], [y]). */
+private data class Outline(val profile: Profile, val x: Expression = Expression.ZERO_LENGTH, val y: Expression = Expression.ZERO_LENGTH)
+
+private fun profile(outline: Outline, interpreter: Interpreter): RuntimeValue =
+    DelegatedValue(outline, ScriptType.PROFILE.clazz, symbolTable = interpreter.symbolTable())
+
+private fun outlineOf(value: RuntimeValue?): Outline = (value as KotlinValueHolder<*>).value as Outline
 
 internal fun definition(
     receiver: String?,

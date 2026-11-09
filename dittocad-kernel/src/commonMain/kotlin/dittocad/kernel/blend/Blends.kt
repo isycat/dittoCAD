@@ -23,7 +23,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
-import dittocad.numbers.Notation
+import dittocad.numbers.Message
 import dittocad.numbers.Rational
 import dittocad.numbers.Real
 import kotlin.math.ceil
@@ -179,7 +179,7 @@ private class BlendBuild(
         if (findings.isNotEmpty()) {
             fail(
                 FailureKind.INVALID_RESULT,
-                "the blend produced an invalid solid: ${findings.joinToString("; ") { it.message }}",
+                Message.of("the blend produced an invalid solid: ") + Message.joined(findings.map { it.said }, "; "),
                 findings.mapNotNull { it.at },
                 findings.flatMap { it.faces },
             )
@@ -298,7 +298,11 @@ private class BlendBuild(
     private fun reEnd(edge: Edge): Edge {
         val from = joints[edge.startVertex]?.ends?.get(edge) ?: edge.startVertex
         val to = joints[edge.endVertex]?.ends?.get(edge) ?: edge.endVertex
-        return Edge(edge.curve, edge.curve.parameter(from.position), edge.curve.parameter(to.position), from, to)
+        val period =
+            edge.curve.period ?: return Edge(edge.curve, edge.curve.parameter(from.position), edge.curve.parameter(to.position), from, to)
+        // Round a closed curve the span runs on from its start the way the edge did, through zero if the edge did.
+        val start = wrapped(edge.curve.parameter(from.position), edge.start - period / 2, period)
+        return Edge(edge.curve, start, start + wrapped(edge.curve.parameter(to.position) - start, 0.0, period), from, to)
     }
 
     /** Every shortened edge keeps a length; lengths fall linearly with the blend's size, so the largest size that fits is exact. */
@@ -316,9 +320,13 @@ private class BlendBuild(
             .map { (was, now) -> section.size * was / (was - now) } + rimLimits.values
         fail(
             FailureKind.INVALID_INPUT,
-            "the ${section.noun} is too large for these edges: the blend runs past ${crowded.size + crowdedRims.size} edges beside it",
+            Message.of(
+                "the ${section.noun} is too large for these edges: the blend runs past ${crowded.size + crowdedRims.size} edges beside it",
+            ),
             crowded.map { it.first.midpoint } + crowdedRims.map { it.edge.midpoint },
-            remedy = fitting(largest.min())?.let { "use a ${section.noun} of at most $it" } ?: "use a smaller ${section.noun}",
+            fix =
+            fitting(largest.min())?.let { Message.say("use a ${section.noun} of at most {}", it) }
+                ?: Message.of("use a smaller ${section.noun}"),
         )
     }
 
@@ -409,9 +417,9 @@ private class BlendBuild(
 }
 
 /** The largest whole number of micrometres below [limit], as a length, or null when there is none: a size that fits typed back. */
-private fun fitting(limit: Double): String? {
+private fun fitting(limit: Double): Message.Size? {
     val micrometres = ceil(limit * MICROMETRES_PER_MILLIMETRE - HALF).toLong() - 1
-    return if (micrometres <= 0) null else Notation.DEFAULT.length(Real.of(Rational.of(micrometres, MICROMETRES_PER_MILLIMETRE.toLong())))
+    return if (micrometres <= 0) null else Message.Size.ExactLength(Real.of(Rational.of(micrometres, MICROMETRES_PER_MILLIMETRE.toLong())))
 }
 
 private const val MICROMETRES_PER_MILLIMETRE = 1000.0

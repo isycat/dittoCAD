@@ -15,7 +15,24 @@ import dittocad.code.bindsLooser
 /** A script that declares [declarations]: each parameter as a property delegated to `param`, then each volume. */
 internal fun kotlinOf(declarations: Declarations): String =
     declarations.parameters.joinToString("") { "val ${it.name} by ${declarerOf(it).written}(${kotlinOf(it.value)})\n" } +
-        declarations.bodies.joinToString("") { "${Declarer.VOLUME.written}(\"${it.name}\", ${kotlinOf(it.solid)})\n" }
+        declarations.bodies.joinToString("") { volumeOf(it.name, kotlinOf(it.solid)) + "\n" }
+
+/**
+ * A volume as a script declares it: a property delegated to `volume`, `val block by volume(...)`, unless its name is a
+ * word Kotlin or the modelling API has taken, `volume("box", ...)`.
+ */
+private fun volumeOf(name: String, solid: String): String = if (name in KEYWORDS || name in API_NAMES) {
+    "${Declarer.VOLUME.written}(\"$name\", $solid)"
+} else {
+    "val $name by ${Declarer.VOLUME.written}($solid)"
+}
+
+/** The names the modelling API gives scripts: its functions, constants and units. */
+private val API_NAMES: Set<String> by lazy {
+    ModellingModule(RunSlot()).let { api ->
+        api.functions.map { it.functionName } + api.globalProperties.map { it.declaredName } + api.properties.map { it.declaredName }
+    }.toSet()
+}
 
 /** The declarer a parameter is written with: its role's, unless its name already says the role. */
 private fun declarerOf(parameter: DeclaredParameter): Declarer =
@@ -59,6 +76,18 @@ private fun argumentOf(expression: Expression): String =
     }
 
 internal fun kotlinOf(solid: Solid): String = when (solid) {
+    is Solid.Revolution -> {
+        val profile = when (val shape = solid.profile) {
+            is Profile.Rectangle -> "rectangle(${kotlinOf(shape.width)}, ${kotlinOf(shape.height)})"
+            is Profile.Circle -> "circle(${kotlinOf(shape.radius)})"
+        }
+        val placed = if (solid.x == Expression.ZERO_LENGTH && solid.y == Expression.ZERO_LENGTH) {
+            profile
+        } else {
+            "$profile.at(${kotlinOf(solid.x)}, ${kotlinOf(solid.y)})"
+        }
+        "revolve($placed, ${kotlinOf(solid.angle)})"
+    }
     is Solid.Extrusion -> {
         require(solid.plane == Plane.XY) { "Kotlin scripts make extrusions on the XY plane, not ${solid.plane}" }
         val primitive = when (val profile = solid.profile) {

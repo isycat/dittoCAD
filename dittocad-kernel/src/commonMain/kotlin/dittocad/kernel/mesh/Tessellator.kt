@@ -16,14 +16,17 @@ import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.MitreSeam
 import dittocad.kernel.geometry.NormalFoot
+import dittocad.kernel.geometry.Parabola
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.SectionAcross
+import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TorusSection
 import dittocad.kernel.geometry.TouchingBranch
+import dittocad.kernel.geometry.chords
 import dittocad.kernel.geometry.contactLength
 import dittocad.kernel.geometry.curvatureBound
 import dittocad.kernel.geometry.wrapped
@@ -33,7 +36,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
-import dittocad.numbers.Notation
+import dittocad.numbers.Message
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -73,11 +76,17 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
             is Ellipse -> ceil(span / turnFor(curve.major))
             is TorusSection -> ceil(span / turnFor(curve.minor))
             is MitreSeam -> ceil(span / turnFor(curve.radius))
-            is TouchingBranch -> ceil(span / (curve.leastRadius * turnFor(curve.leastRadius)))
+            is TouchingBranch -> ceil(curve.chords(edge.start, edge.end, ::chordsFor))
             is NormalFoot -> ceil(span / (curve.reach / FOOT_STEPS_PER_TURN))
             is SectionAcross -> ceil(span * SECTION_STEPS)
             is ConicalSpiral -> ceil(span / turnFor(curve.rho + abs(curve.rhoRate) * maxOf(abs(edge.start), abs(edge.end))))
-            is IntersectionCurve -> ceil(span / (curve.leastRadius * turnFor(curve.leastRadius)))
+            is IntersectionCurve -> ceil(curve.chords(edge.start, edge.end, ::chordsFor))
+            // Its speed is least between its ends, so the span times the faster end's speed bounds its length.
+            is Parabola -> {
+                val radius = 1.0 / curve.curvatureBound
+                val length = abs(span) * maxOf(curve.derivative(edge.start).length, curve.derivative(edge.end).length)
+                if (radius.isInfinite()) 1.0 else ceil(length / (radius * turnFor(radius)))
+            }
             is ContactCurve -> {
                 val radius = 1.0 / curve.curvatureBound()
                 val length = curve.contactLength(edge.start, edge.end)
@@ -87,10 +96,20 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
         return max(1.0, steps)
     }
 
+    /** How many chords within the tolerance an arc of [length] bending by [curvature] takes. */
+    private fun chordsFor(length: Double, curvature: Double): Double = if (curvature <=
+        0.0
+    ) {
+        1.0
+    } else {
+        length / ((1.0 / curvature) * turnFor(1.0 / curvature))
+    }
+
     private fun turnFor(radius: Double): Double =
         if (chordTolerance >= radius) maxTurn else minOf(maxTurn, 2.0 * acos(1.0 - chordTolerance / radius))
 
     private fun meshFace(face: Face): FaceMesh {
+        apexFan(face)?.let { return it }
         val chart = Chart.of(face)
         requireWithinBudget(face, face.edges.sumOf(::steps), "on its boundary")
         val loops = face.loops.map { loop -> chart.unwrap(loop.coedges.flatMap(::coedgePoints)) }
@@ -117,6 +136,26 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
         val positions = used.map { chart.point(triangulation.points[it]) }
         val indices = triangles.flatten().map(renumbered::getValue).toIntArray()
         return FaceMesh(face, positions, positions.map(face::normalAt), indices)
+    }
+
+    /**
+     * A cone's face bounded by one whole circle round its axis, reaching its apex: a fan from the circle's chords to the
+     * apex. Its rulings are straight, so each triangle strays from the cone no more than its chord does from the circle,
+     * least at the apex; each triangle's corner there takes its own ruling's normal. Null for any other face.
+     */
+    private fun apexFan(face: Face): FaceMesh? {
+        val cone = face.surface as? Cone ?: return null
+        val ring = face.loops.singleOrNull()?.coedges?.singleOrNull()?.takeIf { it.edge.isClosed } ?: return null
+        if (cone.slope == 0.0) return null
+        val apex = cone.frame.origin - cone.frame.z * (cone.radius / cone.slope)
+        val points = coedgePoints(ring)
+        val positions = points + points.indices.map { apex }
+        val normals = points.map(face::normalAt) + points.indices.map { i ->
+            face.normalAt((points[i] + points[(i + 1) % points.size]) * HALF)
+        }
+        // The loop has the face on its left about the outward normal, so the apex lies left of each chord.
+        val triangles = points.indices.flatMap { i -> listOf(i, (i + 1) % points.size, points.size + i) }.toIntArray()
+        return FaceMesh(face, positions, normals, triangles)
     }
 
     private fun coedgePoints(coedge: Coedge): List<Vec3> {
@@ -168,11 +207,14 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
         if (needed <= MAX_FACE_POINTS) return
         fail(
             FailureKind.INVALID_INPUT,
-            "a mesh of ${face.name} within ${Notation.DEFAULT.length(chordTolerance)} of the surface needs about " +
-                "${needed.toLong()} points $where, more than the $MAX_FACE_POINTS one face's mesh may hold",
+            Message.say(
+                "a mesh of ${face.name} within {} of the surface needs about " +
+                    "${needed.toLong()} points $where, more than the $MAX_FACE_POINTS one face's mesh may hold",
+                Message.Size.Length(chordTolerance),
+            ),
             at = listOf(face.bounds.center),
             faces = listOf(face.name),
-            remedy = "mesh with a coarser chord tolerance",
+            fix = Message.of("mesh with a coarser chord tolerance"),
         )
     }
 
@@ -184,11 +226,14 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
             is Sphere -> surface.radius * turnFor(surface.radius)
             is Torus -> minOf(surface.major * turnFor(surface.major + surface.minor), surface.minor * turnFor(surface.minor))
             is Cone -> {
-                val widest = listOf(heights.start, heights.endInclusive).maxOf { abs(surface.radius + surface.slope * it / chart.scaleV) }
-                surface.radius * turnFor(widest)
+                val radii = listOf(heights.start, heights.endInclusive).map { abs(surface.radius + surface.slope * it / chart.scaleV) }
+                // A face reaching its apex bends without bound there: its edges' pieces measure it instead.
+                if (radii.min() <= chordTolerance) 0.0 else chart.scaleU * turnFor(radii.max())
             }
             // A ruled surface runs straight from one curve to the other, so it bends no more than they do.
             is Ruled -> reachAt(1.0 / maxOf(surface.first.curvatureBound(), surface.second.curvatureBound()))
+            // A set-back corner gives no bound on its bending: its edges' pieces measure it instead.
+            is SetbackPatch -> 0.0
             // Measured on the chart's own points: the face's bounds would trace its edges' extremes.
             is Pipe -> if (surface.rate == 0.0) {
                 reachAt(1.0 / surface.curvatureBound(chart.point(points.first()), points.maxOf { it.distanceTo(points.first()) }))
@@ -216,7 +261,7 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
 
     private fun refinementFailed(face: Face, limit: Int): Nothing = fail(
         FailureKind.LIMIT_EXCEEDED,
-        "the mesh of ${face.name} did not come within ${Notation.DEFAULT.length(chordTolerance)} of the surface in $limit points",
+        Message.say("the mesh of ${face.name} did not come within {} of the surface in $limit points", Message.Size.Length(chordTolerance)),
         at = listOf(face.bounds.center),
         faces = listOf(face.name),
     )
@@ -235,6 +280,7 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
         /** Pieces across a chamfer's end, from its contact on one face to the other. */
         const val SECTION_STEPS = 8.0
         const val TRIANGLE = 3
+        const val HALF = 0.5
         const val REFINEMENT_ALLOWANCE = 4.0
 
         /** The most points one face's mesh may hold: some two million triangles, past what a display can use. */
@@ -305,9 +351,11 @@ private class Chart(
 
     /** The loops as closed polygons; two rings around a periodic surface become one polygon joined by a cut. */
     fun polygons(loops: List<List<Vec2>>, face: Face, chordTolerance: Double): List<List<Vec2>> {
-        val rings = loops.filter { turns(it) != 0 }
+        val found = loops.filter { turns(it) != 0 }
         val patches = loops.filter { turns(it) == 0 }
-        if (rings.isEmpty()) return aligned(patches)
+        if (found.isEmpty()) return aligned(patches)
+        // One ring round a cone's apex bounds the face with the apex: the apex is its other ring, a line in the chart.
+        val rings = found.singleOrNull()?.let { ring -> apexRing(ring)?.let { listOf(ring, it) } } ?: found
         if (rings.size != 2 || period == null || rings.any { abs(turns(it)) != 1 }) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
@@ -317,6 +365,14 @@ private class Chart(
         }
         val (a, b) = rings.map { if (turns(it) > 0) it else it.asReversed() }
         return joined(Rings(a, b, period), patches, face, chordTolerance)
+    }
+
+    /** The line in the chart where a cone's apex lies, at each of [ring]'s turns round it, running the way the ring does. */
+    private fun apexRing(ring: List<Vec2>): List<Vec2>? {
+        val cone = face.surface as? Cone ?: return null
+        if (cone.slope == 0.0 || abs(turns(ring)) != 1) return null
+        val apex = -cone.radius / cone.slope * scaleV
+        return ring.map { Vec2(it.x, apex) }
     }
 
     /** Moves every loop to the period that starts at [from], so loops on one face share coordinates. */
@@ -409,7 +465,10 @@ private class Chart(
             is Cylinder -> Chart(face, surface.radius, surface.radius * surface.periodU, RULED_SHORTENING)
             is Sphere -> Chart(face, surface.radius, surface.radius * surface.periodU, surface.radius)
             is Torus -> Chart(face, surface.major, surface.major * surface.periodU, surface.minor)
-            is Cone -> Chart(face, surface.radius, surface.radius * surface.periodU, RULED_SHORTENING)
+            // Measured at its own radius, or, where that is its apex, at the face's widest.
+            is Cone -> (surface.radius.takeIf { abs(it) > 0.0 } ?: widestAbout(face, surface)).let { scale ->
+                Chart(face, scale, scale * surface.periodU, RULED_SHORTENING)
+            }
             is Ruled -> {
                 val speed = face.edges.maxOf { edge -> edge.curve.derivative((edge.start + edge.end) / 2).length }
                 val width = surface.first.point(0.0).distanceTo(surface.second.point(0.0))
@@ -419,7 +478,13 @@ private class Chart(
                 val speed = face.edges.maxOf { edge -> edge.curve.derivative((edge.start + edge.end) / 2).length }
                 Chart(face, speed, surface.periodU?.let { it * speed }, surface.radius, curved = true)
             }
+            is SetbackPatch -> Chart(face, surface.scale, null, surface.scale, curved = true)
         }
+
+        /** How far from its cone's axis the face's edges reach, at their ends and middles. */
+        private fun widestAbout(face: Face, cone: Cone): Double = face.edges.flatMap { edge ->
+            listOf(edge.start, edge.end, (edge.start + edge.end) * HALF).map(edge.curve::point)
+        }.maxOf { p -> (p - cone.frame.origin).let { (it - cone.frame.z * (it dot cone.frame.z)).length } }
 
         /** How much shorter a ruled surface's chart is drawn along its rulings. */
         const val RULED_SHORTENING = 1.0 / 64

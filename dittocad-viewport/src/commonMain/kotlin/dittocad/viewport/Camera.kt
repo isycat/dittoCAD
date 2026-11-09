@@ -5,10 +5,12 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.round
+import kotlin.math.sign
 import kotlin.math.sin
 import kotlin.math.tan
 
@@ -44,6 +46,8 @@ data class Camera(
     val turnedToFace: Boolean = false,
     /** Whether, with ortho faces, coming face-on any other way, as by orbiting, makes the view parallel too. */
     val orthoWhenFaceOn: Boolean = false,
+    /** How far off looking straight along an axis, in radians, orbiting locks the view to it, where [orthoWhenFaceOn]. */
+    val faceOnWithin: Double = 0.0,
 ) {
     /** The direction from the target to the eye. */
     val facing: Vec3 get() = Vec3(cos(pitch) * cos(yaw), cos(pitch) * sin(yaw), sin(pitch))
@@ -55,6 +59,9 @@ data class Camera(
         Projection.PERSPECTIVE_WITH_ORTHO_FACES -> (turnedToFace || orthoWhenFaceOn) &&
             facing.let { maxOf(abs(it.x), abs(it.y), abs(it.z)) >= 1 - SQUARE }
     }
+
+    /** How far, in radians, the view looks off the axis nearest the way it looks. */
+    val offAxis: Double get() = acos(facing.let { maxOf(abs(it.x), abs(it.y), abs(it.z)) }.coerceIn(-1.0, 1.0))
 
     /** Where the view is seen from: the eye, or for a parallel view, afar the way the eye is. */
     val viewer: Viewer get() = if (orthographic) Viewer.afar(facing) else Viewer.at(eye)
@@ -183,3 +190,29 @@ data class Camera(
 }
 
 data class Projected(val pixel: Vec2, val depth: Double)
+
+/**
+ * As it is, or locked to look straight along the axis nearest the way it looks, turned about [pivot]: where, with ortho
+ * faces, coming face-on by orbiting makes the view parallel and it looks no further than [Camera.faceOnWithin] off that
+ * axis. The pivot stays where it is on the screen but for the change to a parallel view.
+ */
+fun Camera.lockedAbout(pivot: Vec3): Camera {
+    val locks = projection == Projection.PERSPECTIVE_WITH_ORTHO_FACES && orthoWhenFaceOn && offAxis <= faceOnWithin
+    if (!locks) return this
+    val square = turnedTo(nearestAxis(facing))
+    // The shorter way round to the axis's bearing.
+    val yawBy = (square.yaw - yaw).let { it - FULL_TURN * round(it / FULL_TURN) }
+    return orbitedAbout(pivot, yawBy, square.pitch - pitch)
+}
+
+private const val FULL_TURN = 2 * PI
+
+/** The axis, either way along it, nearest [direction]. */
+private fun nearestAxis(direction: Vec3): Vec3 {
+    val (x, y, z) = Triple(abs(direction.x), abs(direction.y), abs(direction.z))
+    return when {
+        z >= x && z >= y -> Vec3(0.0, 0.0, sign(direction.z))
+        x >= y -> Vec3(sign(direction.x), 0.0, 0.0)
+        else -> Vec3(0.0, sign(direction.y), 0.0)
+    }
+}

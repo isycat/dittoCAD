@@ -50,7 +50,9 @@ const val DRAG_HANDLE = "drag-handle"
 class HandleActions(val set: (List<Change>) -> Unit, val pick: (Handle) -> Unit)
 
 /**
- * The [handles] on the model, as arrows pointing the way their faces move out. Pressing one shows its size beside it at
+ * The [handles] on the model, as arrows pointing the way their faces move out; the move handle at an origin as
+ * moonshine's is, an arrow along each of X, Y and Z from the origin in the axis's colour, the same length on the screen
+ * however near or far, shortened only as an axis turns towards the viewer. Pressing one shows its size beside it at
  * once. Moving the pointer past a few pixels drags it along its arrow, setting the size as the pointer goes: one edit
  * of [session] that undoes at once. The size snaps to round steps for the zoom, to steps ten times larger while Ctrl
  * is held, and not at all while Shift is. A press let go without moving past the dead zone is a click: it picks the
@@ -68,18 +70,58 @@ fun DragHandles(
 ) {
     val colors = MaterialTheme.colorScheme
     val arrow = with(LocalDensity.current) { ARROW.toPx() }
+    val gizmo = with(LocalDensity.current) { GIZMO_LENGTH.toPx() }
     val placed = handles.mapNotNull { handle -> onScreen(handle, camera, width, height)?.let { handle to it } }
+    // A move handle's arrow, from the origin to its head's tip, where it is drawn at all.
+    val gizmoArrows = placed.filter { it.first.gizmoAxis != null }.associate { (handle, screen) ->
+        val tip = gizmoReach(handle, camera, width, height, gizmo)?.let { reach ->
+            camera.project(handle.at + handle.direction * reach, width, height)?.pixel
+        }
+        handle.name to tip?.let { screen.at to Offset(it.x.toFloat(), it.y.toFloat()) }
+    }
     val waiting = session.view.reaching?.handle?.name
     Canvas(Modifier.fillMaxSize()) {
         placed.forEach { (handle, screen) ->
-            // Near the pointer only: full close by, fading out over a zone, and gone further off, unless held.
-            val fade = if (near && session.view.dragging == null) nearness(session.view.pointer, screen, arrow) else 1f
-            if (fade <= 0f) return@forEach
-            val colour = (if (handle.name == waiting) colors.tertiary else colors.primary).let { it.copy(alpha = it.alpha * fade) }
-            drawHandle(screen, arrow, colour, footOf(handle, camera, width, height, FOOT_SQUARE.toPx()))
+            val axis = handle.gizmoAxis
+            if (axis == null) {
+                // Near the pointer only: full close by, fading out over a zone, and gone further off, unless held.
+                val fade = if (near && session.view.dragging == null) nearness(session.view.pointer, screen, arrow) else 1f
+                if (fade <= 0f) return@forEach
+                val colour = (if (handle.name == waiting) colors.tertiary else colors.primary).let { it.copy(alpha = it.alpha * fade) }
+                drawHandle(screen, arrow, colour, footOf(handle, camera, width, height, FOOT_SQUARE.toPx()))
+            } else {
+                // The move handle shows whole wherever the pointer is, as moonshine's gizmo does.
+                gizmoArrows[handle.name]?.let { (from, to) ->
+                    val colour = if (handle.name == waiting) colors.tertiary else GIZMO_COLOURS[axis]
+                    val facing = kotlin.math.abs(handle.direction dot camera.facing).toFloat()
+                    drawGizmoArrow(from, to, if (facing > END_ON_FACING) colour.copy(alpha = END_ON_ALPHA) else colour)
+                }
+            }
         }
+        // The origin the move handle stands on.
+        placed.firstOrNull { it.first.gizmoAxis != null }?.let { (_, screen) -> drawCircle(colors.onSurface, PIVOT.toPx(), screen.at) }
     }
-    placed.forEach { (handle, screen) -> Grip(session, handle, screen, actions) }
+    placed.forEach { (handle, screen) ->
+        val centre = if (handle.gizmoAxis == null) {
+            screen.at + screen.along * (arrow / 2)
+        } else {
+            // On the arrow towards its head, where it is long enough to hold the grip clear of the origin.
+            gizmoArrows[handle.name]?.let { (from, to) -> from + (to - from) * GIZMO_GRIP_AT }
+                ?.takeIf { (it - screen.at).getDistance() >= gizmo * GIZMO_SHORTEST }
+        }
+        centre?.let { Grip(session, handle, screen, actions, it) }
+    }
+}
+
+/**
+ * How far along [handle], in millimetres, [pixels] on the screen reach at its foot as [camera] shows it in a [width] by
+ * [height] image, as if the handle were seen square on: so its arrow is the same length on the screen however near.
+ */
+fun gizmoReach(handle: Handle, camera: Camera, width: Int, height: Int, pixels: Float): Double? {
+    val foot = camera.project(handle.at, width, height)?.pixel ?: return null
+    val aside = camera.project(handle.at + camera.right, width, height)?.pixel ?: return null
+    val perMillimetre = (aside - foot).length.takeIf { it > 0.0 } ?: return null
+    return pixels / perMillimetre
 }
 
 /** How much a handle at [screen], its arrow [arrow] pixels long, shows with the pointer at [pointer]: 1 close by, 0 far off. */
@@ -107,10 +149,9 @@ fun onScreen(handle: Handle, camera: Camera, width: Int, height: Int): ScreenHan
 }
 
 @Composable
-private fun Grip(session: Session, handle: Handle, screen: ScreenHandle, actions: HandleActions) {
+private fun Grip(session: Session, handle: Handle, screen: ScreenHandle, actions: HandleActions, middle: Offset) {
     val density = LocalDensity.current
-    val (arrow, grip, deadZone) = with(density) { Triple(ARROW.toPx(), GRIP.toPx(), DEAD_ZONE.toPx()) }
-    val middle = screen.at + screen.along * (arrow / 2)
+    val (grip, deadZone) = with(density) { GRIP.toPx() to DEAD_ZONE.toPx() }
     val place = IntOffset((middle.x - grip / 2).roundToInt(), (middle.y - grip / 2).roundToInt())
     // Where the grip stays while it is held, so the pointer is measured against something that does not move.
     var held by remember { mutableStateOf<IntOffset?>(null) }
@@ -235,6 +276,52 @@ private fun DrawScope.drawHandle(screen: ScreenHandle, length: Float, colour: Co
     }
     drawPath(arrowhead, colour)
 }
+
+/**
+ * An arrow of the move handle, as moonshine draws its gizmo's: from [from], the origin, to its head's tip at [to], its
+ * shaft starting a little way out so the three arrows do not crowd the origin, its head the last fifth.
+ */
+private fun DrawScope.drawGizmoArrow(from: Offset, to: Offset, colour: Color) {
+    val along = to - from
+    val length = along.getDistance()
+    if (length < GIZMO_SHORTEST_PIXELS.toPx()) return
+    val unit = along / length
+    val square = Offset(-unit.y, unit.x) * GIZMO_HEAD_HALF_WIDTH.toPx()
+    val base = from + along * GIZMO_HEAD_FROM
+    drawLine(colour, from + along * GIZMO_SHAFT_FROM, base, GIZMO_SHAFT.toPx())
+    val head = Path().apply {
+        moveTo(to.x, to.y)
+        lineTo(base.x + square.x, base.y + square.y)
+        lineTo(base.x - square.x, base.y - square.y)
+        close()
+    }
+    drawPath(head, colour)
+}
+
+/** The length of the move handle's arrows on the screen, as moonshine's gizmo has them. */
+val GIZMO_LENGTH = 110.dp
+
+/** How far out, as a share of an arrow's length, a coordinate being typed stands: past its head. */
+const val GIZMO_LABEL_AT = 1.25f
+
+// The arrows in the model's axes' colours, as the view cube draws them; faded where one points at the viewer within
+// this cosine, as moonshine fades its own.
+private val GIZMO_COLOURS = listOf(X_AXIS, Y_AXIS, Z_AXIS)
+private const val END_ON_FACING = 0.97f
+private const val END_ON_ALPHA = 0.25f
+
+// Each arrow's shaft from this share of its length to its head, which starts at that share; how wide and thick.
+private const val GIZMO_SHAFT_FROM = 0.15f
+private const val GIZMO_HEAD_FROM = 0.8f
+private val GIZMO_HEAD_HALF_WIDTH = 6.dp
+private val GIZMO_SHAFT = 3.dp
+
+// Where on an arrow its grip is, as a share of its length; an arrow shorter than a share of its full length, or than
+// so many pixels, is seen too nearly end on to hold or draw.
+private const val GIZMO_GRIP_AT = 0.62f
+private const val GIZMO_SHORTEST = 0.3f
+private val GIZMO_SHORTEST_PIXELS = 6.dp
+private val PIVOT = 3.dp
 
 // Near the pointer only, a handle shows fully within the first distance of it and fades out by the second.
 private val NEAR_FULL = 56.dp

@@ -22,6 +22,8 @@ fun HeadsUp(session: Session, modifier: Modifier) {
     val dragging = view.dragging
     val reaching = view.reaching
     when {
+        view.sketch.placing -> Readout(placingText(view.sketch.aimed), null, modifier)
+        view.pickingUpTo != null -> Readout(UP_TO_FACE, null, modifier)
         dragging != null -> Readout(
             signed(dragging.change),
             when (dragging.snap) {
@@ -34,6 +36,9 @@ fun HeadsUp(session: Session, modifier: Modifier) {
         reaching != null -> reaching.toward?.takeIf { it.reachable }?.let { Readout(sizeText(reaching.handle, it.length), null, modifier) }
     }
 }
+
+// What an extrusion waiting for a face to run up to shows.
+private const val UP_TO_FACE = "Up to a flat face"
 
 /** A change written with its sign and unit, as +12 mm or −3 mm; no change as 0 mm. */
 fun signed(change: Double): String {

@@ -2,6 +2,7 @@ package dittocad.ui
 
 import java.awt.EventQueue
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -13,11 +14,14 @@ import kotlin.time.Duration.Companion.milliseconds
  * The engine's thread on the desktop (docs/threads.md): evaluations run there one at a time, so the window never
  * waits on the kernel. The UI thread waits up to [patience] for a result, so an edit that evaluates within a frame
  * shows its result in that frame; a slower result is handed to the UI thread by [deliver] when it comes. A run started
- * later supersedes the earlier ones: one not yet started is skipped, and the result of one under way is dropped.
+ * later supersedes the earlier ones: one not yet started is skipped, and the result of one under way is dropped. The
+ * work runs on [engine], the engine's own thread unless a test steps through it.
  */
-class EngineThread(private val deliver: (() -> Unit) -> Unit = { EventQueue.invokeLater(it) }, private val patience: Duration = PATIENCE) :
-    Evaluations {
-    private val engine = Executors.newSingleThreadExecutor { Thread(it, "dittoCAD engine").apply { isDaemon = true } }
+class EngineThread(
+    private val deliver: (() -> Unit) -> Unit = { EventQueue.invokeLater(it) },
+    private val patience: Duration = PATIENCE,
+    private val engine: Executor = Executors.newSingleThreadExecutor { Thread(it, ENGINE).apply { isDaemon = true } },
+) : Evaluations {
     private val latest = AtomicLong()
 
     override fun <T : Any> run(work: () -> T, done: (T) -> Unit) {
@@ -44,8 +48,11 @@ class EngineThread(private val deliver: (() -> Unit) -> Unit = { EventQueue.invo
         }
     }
 
-    private companion object {
+    companion object {
+        /** The name of the engine's thread. */
+        const val ENGINE = "dittoCAD engine"
+
         // A little under a frame at 60 Hz: an edit that evaluates in this time shows its result in the same frame.
-        val PATIENCE = 12.milliseconds
+        private val PATIENCE = 12.milliseconds
     }
 }

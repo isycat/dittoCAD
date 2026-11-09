@@ -41,7 +41,9 @@ fun FailureMarkers(session: Session, camera: Camera, width: Int, height: Int) {
     Layout(
         content = {
             placed.forEach { (problem, _) ->
-                HoverTooltip(tooltip = { Tip(problem.message + problem.remedy?.let { ". Fix: $it" }.orEmpty()) }) {
+                HoverTooltip(tooltip = {
+                    Tip(Units.written(problem.said) + problem.fix?.let { ". Fix: ${Units.written(it)}" }.orEmpty())
+                }) {
                     Surface(
                         onClick = { problem.feature?.let { session.view.select(Selection.Feature(it)) } },
                         shape = CircleShape,
@@ -51,7 +53,7 @@ fun FailureMarkers(session: Session, camera: Camera, width: Int, height: Int) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Icon(
                                 Icons.Outlined.PriorityHigh,
-                                problem.message,
+                                Units.written(problem.said),
                                 Modifier.size(MARKER_ICON),
                                 tint = MaterialTheme.colorScheme.onError,
                             )

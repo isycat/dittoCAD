@@ -157,9 +157,10 @@ internal class Partition(private val scene: Scene) {
 
     /**
      * Sorts a stroke by [node]'s [plane]. One that lies along the plane, set off a hair, goes to the side it is on, and
-     * a copy of it to the other side: where the plane is seen edge-on, the line drawn along it shows on both sides on
-     * the screen, and each half is painted in its own place in the order, over what is behind it and under what is in
-     * front of it on that side.
+     * a copy of it to the other side. The one on the eye's side is painted: so an edge is painted after the faces it
+     * bounds, over both, even where one of them is turned away and the side it is set off to is the far one; and under
+     * whatever is in front of it on the eye's side. Where the plane is seen edge-on, the line drawn along it shows on
+     * both sides on the screen, and each half is painted in its own place in the order.
      */
     private fun sortStroke(index: Int, plane: PlaneOf, node: Int, sides: Sides) {
         val stroke = strokes[index]
@@ -169,7 +170,7 @@ internal class Partition(private val scene: Scene) {
             a == 0.0 && b == 0.0 -> sides.on.add(-1 - index)
             abs(a) <= alongside && abs(b) <= alongside -> {
                 val front = a + b >= 0.0
-                twoWays(index, stroke.along(node, front, copy = false), stroke.along(node, !front, copy = true), front, sides)
+                twoWays(index, stroke.along(node, front), stroke.along(node, !front), front, sides)
             }
             a >= 0.0 && b >= 0.0 -> sides.frontStrokes.add(endingOn(index, a, b, node))
             a <= 0.0 && b <= 0.0 -> sides.backStrokes.add(endingOn(index, a, b, node))

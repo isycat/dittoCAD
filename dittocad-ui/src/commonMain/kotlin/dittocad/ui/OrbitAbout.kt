@@ -19,9 +19,7 @@ enum class OrbitAbout { SELECTION, CENTRE, CURSOR }
  */
 fun orbitPivot(session: Session, aim: Aim, about: OrbitAbout, at: Offset? = null): Vec3 {
     val shown = session.view.shown
-    val picked = highlightedFaces(session, session.view.selection).mapNotNull { key ->
-        shown.bodies.firstOrNull { it.id == key.body }?.mesh?.faces?.firstOrNull { it.face == key.face }
-    }.flatMap { it.positions }
+    val picked = pickedPoints(session, session.view.selection)
     val selected = picked.takeIf { about == OrbitAbout.SELECTION && it.isNotEmpty() }?.map { Aabb(it, it) }?.reduce(Aabb::union)?.center
     val (width, height) = aim.size
     val through = at?.takeIf { about == OrbitAbout.CURSOR }?.let { it.x.toDouble() to it.y.toDouble() } ?: (width / 2.0 to height / 2.0)

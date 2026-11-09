@@ -1,20 +1,29 @@
 package dittocad.model.evaluation
 
+import dittocad.model.document.Extent
+import dittocad.model.document.FaceLink
+import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
+import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.TargetScope
 
 /** How a feature changes the model, which decides its place where dependencies leave a choice. */
-private enum class Effect { CREATES, ADDS, INTERSECTS, REMOVES }
+private enum class Effect { CREATES, ADDS, INTERSECTS, REMOVES, BLENDS }
 
 // A sketch makes nothing and is solved before any feature applies; it never takes a place among them. A press-pull
-// moves a face where the features it depends on left it, with what adds material, before cuts take any away.
+// moves a face where the features it depends on left it, with what adds material, before cuts take any away. A blend
+// rounds the edges the rest left: after everything else.
 private val Feature.effect: Effect
     get() = when (definition.operation) {
         Operation.NewBody -> Effect.CREATES
-        null -> if (definition is FeatureDefinition.PressPull) Effect.ADDS else Effect.CREATES
+        null -> when (definition) {
+            is FeatureDefinition.PressPull -> Effect.ADDS
+            is FeatureDefinition.Blend -> Effect.BLENDS
+            else -> Effect.CREATES
+        }
         is Operation.Join -> Effect.ADDS
         is Operation.Intersect -> Effect.INTERSECTS
         is Operation.Cut -> Effect.REMOVES
@@ -24,12 +33,25 @@ private val Feature.effect: Effect
 internal val Feature.scope: TargetScope? get() = definition.operation?.targets
 
 /** Whether the feature acts on bodies other features made, so its result depends on them. */
-internal val Feature.readsBodies: Boolean get() = scope != null || definition is FeatureDefinition.PressPull
+internal val Feature.readsBodies: Boolean
+    get() = scope != null || definition is FeatureDefinition.PressPull || definition is FeatureDefinition.Blend || link != null ||
+        definition is FeatureDefinition.Pattern ||
+        (definition as? FeatureDefinition.Extrude)?.extent is Extent.UpToFace
 
-/** Features this one reads: the creators of the bodies it lists, and those that made and split a face it moves. */
+/** The face an extrusion's profile is linked to, if it is. */
+internal val Feature.link: FaceLink? get() = ((definition as? FeatureDefinition.Extrude)?.profile as? ProfileDefinition.Face)?.link
+
+/**
+ * Features this one reads: the creators of the bodies it lists, those that made and split a face it moves, those that
+ * made and split the faces of the edges it blends, and for an extrusion linked to a face, those that made and split
+ * that face and the creator of its body.
+ */
 internal fun Feature.dependencies(): Set<FeatureId> = scope?.include?.map {
     it.creator
-}?.toSet().orEmpty() + (definition as? FeatureDefinition.PressPull)?.face?.let(::featuresIn).orEmpty() -
+}?.toSet().orEmpty() + (definition as? FeatureDefinition.PressPull)?.face?.let(::featuresIn).orEmpty() +
+    (definition as? FeatureDefinition.Blend)?.edges?.flatMap { featuresIn(it.first) + featuresIn(it.second) }.orEmpty() +
+    link?.let { featuresIn(FaceReference(it.made)) + it.body.creator }.orEmpty() +
+    listOfNotNull((definition as? FeatureDefinition.Pattern)?.source) -
     id
 
 /**

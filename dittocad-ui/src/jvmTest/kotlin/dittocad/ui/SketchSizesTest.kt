@@ -35,7 +35,7 @@ class SketchSizesTest {
         Offset(it.x.toFloat(), it.y.toFloat())
     }
 
-    private fun definition() = (part.document.feature(sketch).definition as FeatureDefinition.Sketch).sketch
+    private fun definition() = (part.part.feature(sketch).definition as FeatureDefinition.Sketch).sketch
 
     private fun shown() = sketchSizesShown(definition(), part.evaluation.sketches.getValue(sketch), emptyMap()).map { it.shown }
 

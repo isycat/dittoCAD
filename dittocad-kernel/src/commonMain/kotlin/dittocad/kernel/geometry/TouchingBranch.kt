@@ -165,6 +165,38 @@ class TouchingBranch internal constructor(
     /** The span the parameter runs over. */
     val span: Double get() = total
 
+    /**
+     * How many chords divide the branch from [from] to [to]: the traced part piece by piece as [IntersectionCurve.chords]
+     * counts it, each cap as the traced piece beside it bends.
+     */
+    internal fun chords(from: Double, to: Double, perPiece: (Double, Double) -> Double): Double {
+        val (low, high) = minOf(from, to) to maxOf(from, to)
+        val covered = { a: Double, b: Double -> (minOf(high, b) - maxOf(low, a)).coerceAtLeast(0.0) }
+        val pieces = tail.trace.pieces
+        val head = covered(0.0, start.length).let {
+            if (it <=
+                0.0
+            ) {
+                0.0
+            } else {
+                perPiece(start.length, pieces.first().curvature) * it / start.length
+            }
+        }
+        val middle = tail.chords((low - start.length).coerceIn(0.0, tailLength), (high - start.length).coerceIn(0.0, tailLength), perPiece)
+        val tip = end?.let { cap ->
+            covered(start.length + tailLength, total).let {
+                if (it <=
+                    0.0
+                ) {
+                    0.0
+                } else {
+                    perPiece(cap.length, pieces.last().curvature) * it / cap.length
+                }
+            }
+        } ?: 0.0
+        return head + middle + tip
+    }
+
     /** Where the parts join, for integrating piece by piece. */
     val joins: List<Double> get() = listOf(start.length) + tail.knots.drop(1).map { start.length + it } +
         listOfNotNull(end?.let { start.length + tailLength })

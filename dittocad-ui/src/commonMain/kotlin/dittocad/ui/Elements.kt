@@ -13,7 +13,7 @@ fun freeName(base: String, taken: Collection<String>): String =
 
 /** Makes an empty element in the element being edited, and opens it for editing in place. */
 fun Session.newElement() {
-    val (next, id) = document.addingElement(freeName(ELEMENT, document.elements.map { it.name }), view.editing)
+    val (next, id) = part.addingElement(freeName(ELEMENT, part.elements.map { it.name }), view.editing)
     change(next)
     view.enter(id)
 }
@@ -23,27 +23,27 @@ fun Session.newElement() {
  * after the feature: nothing in an element is its primary part.
  */
 fun Session.makeElementOf(feature: FeatureId) {
-    val made = document.feature(feature)
-    val (next, id) = document.addingElement(freeName(ELEMENT, document.elements.map { it.name }), made.element)
+    val made = part.feature(feature)
+    val (next, id) = part.addingElement(freeName(ELEMENT, part.elements.map { it.name }), made.element)
     change(next.updating(feature) { it.copy(element = id) })
     view.select(Selection.Element(id))
 }
 
 fun Session.renameElement(element: ElementId, name: String) =
-    change(document.copy(elements = document.elements.map { if (it.id == element) it.copy(name = name) else it }))
+    change(part.copy(elements = part.elements.map { if (it.id == element) it.copy(name = name) else it }))
 
 /** Removes [element] and what it is composed of; editing in place inside it goes back to where it was. */
 fun Session.deleteElement(element: ElementId) {
-    if (view.editing?.let { it in document.within(element) } == true) view.enter(document.element(element).parent)
-    change(document.removingElement(element))
+    if (view.editing?.let { it in part.within(element) } == true) view.enter(part.element(element).parent)
+    change(part.removingElement(element))
 }
 
 /** The bodies made inside [element]: by its features and those of the elements in it. */
 fun Session.bodiesMadeIn(element: ElementId): Set<BodyId> {
-    val inside = document.within(element)
+    val inside = part.within(element)
     return scene.bodies.map {
         BodyId(it.id)
-    }.filter { body -> document.features.firstOrNull { it.id == body.creator }?.element in inside }.toSet()
+    }.filter { body -> part.features.firstOrNull { it.id == body.creator }?.element in inside }.toSet()
 }
 
 /** Whether [feature] is in [element] or in an element inside it; every feature is in the part, which is null. */

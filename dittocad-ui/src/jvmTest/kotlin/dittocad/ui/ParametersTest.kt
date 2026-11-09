@@ -37,7 +37,7 @@ class ParametersTest {
         onNodeWithText("= 40 mm").assertExists()
         onNodeWithTag(NEW_PARAMETER_VALUE).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        assertEquals(Parameter("width", "40 mm"), session.document.parameters.last())
+        assertEquals(Parameter("width", "40 mm"), session.part.parameters.last())
         onNodeWithTag("$PARAMETER_ROW:width").assertExists()
         onNodeWithTag(NEW_PARAMETER_NAME).assertDoesNotExist()
     }
@@ -57,13 +57,13 @@ class ParametersTest {
         onNodeWithTag(NEW_PARAMETER_VALUE).performTextInput("4")
         onNodeWithTag(NEW_PARAMETER_VALUE).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        assertEquals(listOf(Parameter("tilt", "15 deg"), Parameter("count", "4")), session.document.parameters.takeLast(2))
+        assertEquals(listOf(Parameter("tilt", "15 deg"), Parameter("count", "4")), session.part.parameters.takeLast(2))
     }
 
     @Test
     fun aNameTakesOnlyWhatANameMayHoldAndOneAlreadyTakenIsRefused() = runComposeUiTest {
         setContent { App(Workspace(session)) }
-        val before = session.document.parameters
+        val before = session.part.parameters
         onNodeWithContentDescription("Add parameter").performClick()
         onNodeWithTag(NEW_PARAMETER_NAME).performTextInput("2 wall width!")
         onNodeWithText("wall_width").assertExists()
@@ -72,10 +72,10 @@ class ParametersTest {
         onNodeWithTag(NEW_PARAMETER_VALUE).performTextInput("3")
         onNodeWithTag(NEW_PARAMETER_VALUE).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        assertEquals(before, session.document.parameters, "nothing is added")
+        assertEquals(before, session.part.parameters, "nothing is added")
         onNodeWithTag(NEW_PARAMETER_VALUE).performKeyInput { pressKey(Key.Escape) }
         onNodeWithTag(NEW_PARAMETER_NAME).assertDoesNotExist()
-        assertEquals(before, session.document.parameters, "Escape adds nothing")
+        assertEquals(before, session.part.parameters, "Escape adds nothing")
     }
 
     @Test
@@ -94,12 +94,28 @@ class ParametersTest {
         onNodeWithTag("$NUMBER_FIELD:thickness").performTextReplacement("25")
         onNodeWithTag("$NUMBER_FIELD:thickness").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        assertEquals("25 mm", session.document.parameters.first { it.name == "thickness" }.expression)
+        assertEquals("25 mm", session.part.parameters.first { it.name == "thickness" }.expression)
         onNodeWithContentDescription("Remove hole").assertDoesNotExist()
         onNodeWithTag("$PARAMETER_ROW:hole").performMouseInput { moveTo(center) }
         onNodeWithContentDescription("Remove hole").performClick()
         waitForIdle()
-        assertTrue(session.document.parameters.none { it.name == "hole" })
+        assertTrue(session.part.parameters.none { it.name == "hole" })
+    }
+
+    @Test
+    fun aParameterIsResolvedToTheNumberItIsExactlyFromTheButtonUnderThePointer() = runComposeUiTest {
+        session.setParameter("third", "1 in / 3")
+        setContent { App(Workspace(session)) }
+        onNodeWithText("= 8.467 mm").assertExists()
+        onNodeWithTag("$PARAMETER_ROW:thickness").performMouseInput { moveTo(center) }
+        onNodeWithContentDescription("Remove thickness").assertExists()
+        onNodeWithContentDescription("Resolve thickness").assertDoesNotExist()
+        onNodeWithTag("$PARAMETER_ROW:third").performMouseInput { moveTo(center) }
+        onNodeWithContentDescription("Resolve third").performClick()
+        waitForIdle()
+        assertEquals("8.46666666666667 mm", session.part.parameters.first { it.name == "third" }.expression)
+        session.undo()
+        assertEquals("1 in / 3", session.part.parameters.first { it.name == "third" }.expression, "undone as any edit")
     }
 
     @Test
@@ -151,7 +167,7 @@ class ParametersTest {
         onNodeWithTag("$XYZ_FIELD:Origin:x").performTextReplacement("72")
         onNodeWithTag("$XYZ_FIELD:Origin:x").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        val cut = session.document.feature(
+        val cut = session.part.feature(
             dittocad.model.document.FeatureId("F3"),
         ).definition as dittocad.model.document.FeatureDefinition.Extrude
         assertEquals("72 mm", cut.origin[0], "a bare number is a length in the unit")

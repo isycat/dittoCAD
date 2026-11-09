@@ -68,6 +68,8 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.isycat.compose.components.HoverTooltip
 import dittocad.code.Checked
+import dittocad.code.ExactQuantity
+import dittocad.code.exactly
 import dittocad.code.parseMaths
 import dittocad.code.toMaths
 import dittocad.code.units.Dimension
@@ -296,7 +298,8 @@ fun NumberField(
         val now = check(value.text) as? FieldCheck.Valid ?: return
         // Taken once: leaving the field after Enter, before the new definition comes back, takes nothing again.
         val changed = now.definition != definition && now.definition != taken
-        if (changed || (entered && takesUnchanged && taken == null)) {
+        val again = entered && takesUnchanged && taken == null
+        if (changed || again) {
             taken = now.definition
             onCommit(now.definition)
         }
@@ -416,7 +419,11 @@ private const val GO_LIFT = -64
 const val NUMBER_FIELD = "number-field"
 
 /** Checks an expression against [parameters], wanting a quantity of [dimension], or of any dimension when that is null. */
-fun expressionCheck(parameters: Map<String, Quantity>, dimension: Dimension?): (String) -> FieldCheck = { text ->
+fun expressionCheck(
+    parameters: Map<String, Quantity>,
+    dimension: Dimension?,
+    exact: Map<String, ExactQuantity> = emptyMap(),
+): (String) -> FieldCheck = { text ->
     val definition = definitionOf(text, dimension, parameters)
     when (val evaluated = evaluateExpression(definition, parameters)) {
         is Checked.Rejected -> FieldCheck.Invalid(evaluated.diagnostics.first().message)
@@ -424,7 +431,12 @@ fun expressionCheck(parameters: Map<String, Quantity>, dimension: Dimension?): (
             val value = evaluated.value
             when {
                 dimension != null && value.dimension != dimension -> FieldCheck.Invalid("this is ${value.dimension}; $dimension is wanted")
-                else -> FieldCheck.Valid(value.written(Units.shown).takeIf { it != text.trim() }, definition)
+                else -> {
+                    // Written from the exact value where there is one, the parameters' from [exact]: 0.1 + 0.2 is 0.3.
+                    val exactly = parseMaths(definition).valueOrNull()?.exactly(exact::get)
+                    val shown = exactly?.written(Units.shown) ?: value.written(Units.shown)
+                    FieldCheck.Valid(shown.takeIf { it != text.trim() }, definition)
+                }
             }
         }
     }

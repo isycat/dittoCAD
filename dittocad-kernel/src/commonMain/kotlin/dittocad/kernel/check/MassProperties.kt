@@ -73,7 +73,11 @@ private fun Face.coedgeIntegral(coedge: Coedge): Integrals {
         sum + gauss(a, b, along) { t ->
             val uv = surface.parameters(curve.point(t))
             val du = surface.uRate(uv, curve.derivative(t))
-            if (du == 0.0) Integrals.ZERO else gauss(0.0, uv.y, across) { v -> integrands(Vec2(uv.x, v)) } * du
+            when {
+                du == 0.0 -> Integrals.ZERO
+                surface.linearInV -> gauss(0.0, uv.y, across) { v -> integrands(Vec2(uv.x, v)) } * du
+                else -> acrossTo(uv.y, across) { v -> integrands(Vec2(uv.x, v)) } * du
+            }
         }
     }
 }
@@ -117,6 +121,15 @@ private fun breaks(curve: Curve, from: Double, to: Double): List<Double> = when 
 private const val SPACE_DIMENSIONS = 3.0
 private const val CONTACT_PIECES_PER_TURN = 64.0
 private const val MAX_PIECE_ANGLE = PI / 4.0
+
+/**
+ * The integral of [f] from 0 to [to] by [rule], in pieces of at most [MAX_PIECE_ANGLE]: a torus's tube angle or a
+ * sphere's latitude can run most of a turn, further than one rule integrates their sines and cosines exactly.
+ */
+private fun acrossTo(to: Double, rule: List<Pair<Double, Double>>, f: (Double) -> Integrals): Integrals {
+    val pieces = max(1, ceil(abs(to) / MAX_PIECE_ANGLE).toInt())
+    return (0 until pieces).fold(Integrals.ZERO) { sum, k -> sum + gauss(to * k / pieces, to * (k + 1) / pieces, rule, f) }
+}
 
 /** The integral of [f] from [a] to [b] by the symmetric Gauss–Legendre [rule]. */
 private fun gauss(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: (Double) -> Integrals): Integrals {

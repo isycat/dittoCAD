@@ -1,27 +1,34 @@
 package dittocad.ui
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.outlined.Adjust
+import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Commit
+import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.CropSquare
 import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Height
 import androidx.compose.material.icons.outlined.HorizontalRule
+import androidx.compose.material.icons.outlined.LinearScale
 import androidx.compose.material.icons.outlined.Looks
 import androidx.compose.material.icons.outlined.NearMe
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RadioButtonChecked
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.RoundedCorner
 import androidx.compose.material.icons.outlined.SquareFoot
 import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.ui.graphics.vector.ImageVector
 import dittocad.kernel.geometry.Plane
+import dittocad.model.document.Datum
 import dittocad.model.document.FaceReference
+import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
@@ -33,7 +40,10 @@ import dittocad.model.evaluation.baseOf
 /** The commands that make, draw and constrain sketches. */
 object SketchCommands {
     const val NEW_SKETCH = "sketch.new"
+    const val SKETCH_ON = "sketch.on"
     const val EXTRUDE = "sketch.extrude"
+    const val CUT = "sketch.cut"
+    const val REVOLVE = "sketch.revolve"
     const val FINISH = "sketch.finish"
 
     /** The command that draws with [tool]. */
@@ -42,28 +52,50 @@ object SketchCommands {
     /** The command that adds [kind] of constraint to what is picked. */
     fun constraintCommand(kind: ConstraintKind) = "sketch.constrain.${kind.name.lowercase()}"
 
+    /** The commands that sweep a sketch into a volume or a cut. */
+    val SWEEPS = setOf(EXTRUDE, CUT, REVOLVE)
+
     private const val SKETCH = "Sketch"
     private const val CREATE = "Create"
 
     /** The sketch open in the part in front, with the part. */
-    private fun Workspace.openSketch(): Pair<Session, FeatureId>? = front?.let { part -> part.view.sketch.feature?.let { part to it } }
-
-    /** The sketch to sweep: the one open, or the one selected. */
-    private fun Workspace.sketchToSweep(): Pair<Session, FeatureId>? = openSketch() ?: front?.let { part ->
-        (part.view.selection as? Selection.Feature)?.id?.takeIf { sketchOf(part, it) != null }?.let { part to it }
+    private fun Workspace.openSketch(): Pair<Session, FeatureId>? = front?.let { session ->
+        session.view.sketch.feature?.let { session to it }
     }
 
-    val ALL: List<Command> = listOf(
-        Command(NEW_SKETCH, "New sketch", CREATE, Icons.Outlined.Draw, available = { it.front != null && it.openSketch() == null }) {
-            val part = checkNotNull(it.front)
-            part.newSketch(face = flatFaceOf(part.view.selection))
-        },
-        Command(EXTRUDE, "Extrude the sketch", CREATE, Icons.Outlined.Upload, forSelection = true, available = {
-            it.sketchToSweep() != null
-        }) {
+    /** The sketch to sweep: the one open, or the one selected. */
+    private fun Workspace.sketchToSweep(): Pair<Session, FeatureId>? = openSketch() ?: front?.let { session ->
+        (session.view.selection as? Selection.Feature)?.id?.takeIf { sketchOf(session, it) != null }?.let { session to it }
+    }
+
+    /** Where the selection would put a new sketch: on the flat face picked, or on the construction plane selected. */
+    private fun Session.sketchPlaceOfSelection(): (() -> Unit)? {
+        flatFaceOf(view.selection)?.let { face -> return { newSketch(face = face) } }
+        val feature = (view.selection as? Selection.Feature)?.id ?: return null
+        val datum = (part.features.firstOrNull { it.id == feature }?.definition as? FeatureDefinition.Construction)?.datum
+        return if (datum is Datum.Plane) ({ newSketch(on = feature) }) else null
+    }
+
+    private fun Workspace.placingAllowed() = front?.let { it.view.sketch.feature == null } == true
+
+    private fun sweep(sweep: Sweep, icon: ImageVector, id: String) =
+        Command(id, "${sweep.title} the sketch", CREATE, icon, forSelection = true, available = { it.sketchToSweep() != null }) {
             val (part, sketch) = checkNotNull(it.sketchToSweep())
-            part.extrudeSketch(sketch)
+            part.sweepSketch(sketch, sweep)
+        }
+
+    val ALL: List<Command> = listOf(
+        // A sketch goes where the selection says, else on the plane or face picked next in the view.
+        Command(NEW_SKETCH, "New sketch", CREATE, Icons.Outlined.Draw, available = { it.placingAllowed() }) {
+            val part = checkNotNull(it.front)
+            part.sketchPlaceOfSelection()?.invoke() ?: part.view.sketch.place(!part.view.sketch.placing)
         },
+        Command(SKETCH_ON, "Sketch on it", CREATE, Icons.Outlined.Draw, forSelection = true, available = {
+            it.placingAllowed() && it.front?.sketchPlaceOfSelection() != null
+        }) { checkNotNull(checkNotNull(it.front).sketchPlaceOfSelection()).invoke() },
+        sweep(Sweep.EXTRUDE, Icons.Outlined.Upload, EXTRUDE),
+        sweep(Sweep.CUT, Icons.Outlined.ContentCut, CUT),
+        sweep(Sweep.REVOLVE, Icons.Outlined.Autorenew, REVOLVE),
         Command(FINISH, "Finish the sketch", SKETCH, Icons.Outlined.Check, available = { it.openSketch() != null }) {
             checkNotNull(it.front).view.sketch.open(null)
         },
@@ -77,13 +109,10 @@ object SketchCommands {
             kind.title,
             SKETCH,
             kind.icon,
-            forSelection = true,
             available = { workspace -> workspace.openSketch()?.let { (part, sketch) -> constraintFor(kind, part, sketch) } != null },
         ) { workspace ->
             val (part, sketch) = checkNotNull(workspace.openSketch())
-            val constraint = checkNotNull(constraintFor(kind, part, sketch))
-            part.editSketch(sketch) { it.constrained(constraint) }
-            part.view.sketch.pick(null, adding = false)
+            part.constrain(sketch, checkNotNull(constraintFor(kind, part, sketch)))
         }
     }
 
@@ -93,13 +122,16 @@ object SketchCommands {
         SketchTool.RECTANGLE -> Icons.Outlined.CropSquare
         SketchTool.CIRCLE -> Icons.Outlined.RadioButtonUnchecked
         SketchTool.ARC -> Icons.Outlined.Looks
+        SketchTool.TRIM -> Icons.AutoMirrored.Outlined.Backspace
+        SketchTool.FILLET -> Icons.Outlined.RoundedCorner
     }
 
     /** The flat face picked on its own, by the name its feature gave it, for a new sketch to be drawn on. */
     private fun flatFaceOf(selection: Selection): FaceReference? =
         (selection as? Selection.Faces)?.faces?.singleOrNull()?.takeIf { it.face.surface is Plane }?.let { baseOf(it.face.name) }
 
-    private fun constraintFor(kind: ConstraintKind, part: Session, feature: FeatureId): SketchConstraint? {
+    /** The constraint of [kind] on what is picked in sketch [feature] of [part], or null where the picks do not take it. */
+    fun constraintFor(kind: ConstraintKind, part: Session, feature: FeatureId): SketchConstraint? {
         val sketch = sketchOf(part, feature) ?: return null
         val solved = part.evaluation.sketches[feature] ?: return null
         return kind.of(Picks(part.view.sketch.picked, sketch), solved)
@@ -125,6 +157,9 @@ enum class ConstraintKind(val title: String, val icon: ImageVector) {
     },
     PARALLEL("Parallel", Icons.Outlined.Pause) {
         override fun of(picks: Picks, solved: SolvedSketch) = picks.twoLines()?.let { (a, b) -> SketchConstraint.Parallel(a.id, b.id) }
+    },
+    COLLINEAR("In line", Icons.Outlined.LinearScale) {
+        override fun of(picks: Picks, solved: SolvedSketch) = picks.twoLines()?.let { (a, b) -> SketchConstraint.Collinear(a.id, b.id) }
     },
     PERPENDICULAR("Square to each other", Icons.Outlined.SquareFoot) {
         override fun of(picks: Picks, solved: SolvedSketch) = picks.twoLines()?.let { (a, b) -> SketchConstraint.Perpendicular(a.id, b.id) }
@@ -173,6 +208,8 @@ enum class ConstraintKind(val title: String, val icon: ImageVector) {
                 solved.geometry.radii[round.id]?.let { SketchConstraint.Radius(round.id, startingSize(it)) }
             }
             picks.count == 2 && picks.points.size == 2 -> distance(picks.points[0], picks.points[1], solved)
+            // Two lines: the angle between their arms, as it is now.
+            picks.count == 2 && picks.lines.size == 2 -> angle(picks.lines[0], picks.lines[1], solved)
             else -> null
         }
     },
@@ -191,6 +228,19 @@ private fun distance(a: SketchPointId, b: SketchPointId, solved: SolvedSketch): 
     return if (from == null || to == null) null else SketchConstraint.Distance(a, b, startingSize(from.distanceTo(to)))
 }
 
+/** The angle between lines [a] and [b] that starts at the angle between their arms now; none between parallel lines. */
+private fun angle(a: SketchCurve.Line, b: SketchCurve.Line, solved: SolvedSketch): SketchConstraint? =
+    armsOf(a, b, solved)?.takeIf { it.vertex != null }?.let { SketchConstraint.Angle(a.id, b.id, startingAngle(it.between)) }
+
 private fun Picks.twoLines(): Pair<SketchCurve.Line, SketchCurve.Line>? = lines.takeIf {
     count == 2 && it.size == 2
 }?.let { it[0] to it[1] }
+
+/**
+ * What the selection offers, in the status line and first in the right button's menu. While a sketch is open its bar
+ * offers what can be done in it, so nothing of the sketch's is offered twice.
+ */
+fun Workspace.selectionActions(): List<Command> {
+    val sketching = front?.view?.sketch?.feature != null
+    return commands.filter { it.forSelection && it.available(this) && !(sketching && it.id in SketchCommands.SWEEPS) }
+}

@@ -1,5 +1,6 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
@@ -25,18 +26,36 @@ object Prisms {
      * `<name>.bottom` when pushed. The face must be flat and bounded by lines and circular arcs.
      */
     fun of(face: Face, distance: Double, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
+        val (frame, profile) = outlineOf(face)
+        swept(frame, profile, distance, name, tolerance)
+    }
+
+    /**
+     * The flat [face]'s region as a profile in its own plane: the frame of the face's axes, its normal pointing out of the
+     * body, and the face's largest loop outside, the others its holes, as lines and circular arcs.
+     */
+    fun outline(face: Face): Outcome<Pair<Frame, Profile>> = outcomeOf { outlineOf(face) }
+
+    /** The prism [profile], drawn in [frame], sweeps along the frame's normal by [distance], either way. */
+    fun of(frame: Frame, profile: Profile, distance: Double, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
+        outcomeOf { swept(frame, profile, distance, name, tolerance) }
+
+    private fun outlineOf(face: Face): Pair<Frame, Profile> {
         val plane = face.surface as? Plane ?: fail(
             FailureKind.INVALID_INPUT,
-            "only a flat face can be pressed or pulled, and ${face.name} is curved",
+            "only a flat face can be pressed, pulled or extruded from, and ${face.name} is curved",
             faces = listOf(face.name),
         )
         // The face's own axes, the normal pointing out of the body.
         val frame = if (face.forward) plane.frame else Frame(plane.frame.origin, plane.frame.x, -plane.frame.y)
-        val profile = profileOf(face, frame)
+        return frame to profileOf(face, frame)
+    }
+
+    private fun swept(frame: Frame, profile: Profile, distance: Double, name: String, tolerance: Tolerance): Body {
         val start = if (distance >= 0.0) frame else frame.copy(origin = frame.origin + frame.z * distance)
-        when (val made = Solids.extrude(profile, start, abs(distance), name, tolerance)) {
+        return when (val made = Solids.extrude(profile, start, abs(distance), name, tolerance)) {
             is Outcome.Done -> made.value
-            is Outcome.Failed -> fail(made.failure.kind, made.failure.message, made.failure.at, made.failure.faces, made.failure.remedy)
+            is Outcome.Failed -> throw FailureException(made.failure)
         }
     }
 

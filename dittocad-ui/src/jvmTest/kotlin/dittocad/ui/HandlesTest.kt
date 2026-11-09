@@ -36,13 +36,13 @@ class HandlesTest {
     private val holeDepth = HandleName.START
 
     private fun handles(feature: FeatureId = plate) = handlesOf(
-        sample.document.feature(feature),
+        sample.part.feature(feature),
         sample.evaluation.parameters.inScope,
         sample.evaluation.sketches,
         sample.view.camera.right,
     )
 
-    private fun distanceOf(feature: FeatureId) = (sample.document.feature(feature).definition as FeatureDefinition.Extrude).distance
+    private fun distanceOf(feature: FeatureId) = (sample.part.feature(feature).definition as FeatureDefinition.Extrude).distance
 
     @Test
     fun everyFaceOfARectangleExtrusionHasAHandle() {

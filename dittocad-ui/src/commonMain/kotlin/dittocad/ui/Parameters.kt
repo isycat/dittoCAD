@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -46,36 +47,48 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
+import dittocad.code.ExactQuantity
+import dittocad.code.Expression
+import dittocad.code.parseMaths
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.model.document.Parameter
+import dittocad.model.document.PartId
 
 /**
- * The part's parameters as one table on the inspector's grid: each a name and its expression, edited where it is and
- * showing what it comes to, removed from the button that shows in its field under the pointer. [ADD_PARAMETER] opens a
- * row like the others under them, a name and a value, with the name ready for typing; it goes again once added, on
- * Escape, or when left with nothing in it. A bare number in the value is taken in the unit its chip shows, millimetres
- * unless the chip is clicked to degrees or a plain number.
+ * The parameters of [scope] as one table on the inspector's grid: each a name and its expression, edited where it is
+ * and showing what it comes to, removed from the button that shows in its field under the pointer. [ADD_PARAMETER]
+ * opens a row like the others under them, a name and a value, with the name ready for typing; it goes again once added,
+ * on Escape, or when left with nothing in it. A bare number in the value is taken in the unit its chip shows,
+ * millimetres unless the chip is clicked to degrees or a plain number.
  */
 @Composable
-fun ParametersSection(session: Session) {
-    val values = session.evaluation.parameters.inScope
-    var adding by remember { mutableStateOf(false) }
+fun ParametersSection(session: Session, scope: ParameterScope = ParameterScope.OfPart(session.active)) {
+    val values = session.valuesFor(scope)
+    val exact = session.exactFor(scope)
+    var adding by remember(scope) { mutableStateOf(false) }
     val naming = remember { FocusRequester() }
+    val ofDocument = scope == ParameterScope.OfDocument
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Heading("Parameters", Modifier.weight(1f))
-        Box(Modifier.testTag(ADD_PARAMETER)) {
-            PanelButton(Icons.Outlined.Add, "Add parameter") {
+        Heading(if (ofDocument) "Document parameters" else "Parameters", Modifier.weight(1f))
+        Box(Modifier.testTag(if (ofDocument) ADD_DOCUMENT_PARAMETER else ADD_PARAMETER)) {
+            PanelButton(Icons.Outlined.Add, if (ofDocument) "Add document parameter" else "Add parameter") {
                 if (adding) naming.requestFocus() else adding = true
             }
         }
     }
-    session.document.parameters.forEach { ParameterRow(session, it, values) }
-    if (adding) NewParameterRow(session, values, naming) { adding = false }
+    session.parametersOf(scope).forEach { ParameterRow(session, scope, it, values, exact) }
+    if (adding) NewParameterRow(session, scope, values, exact, naming) { adding = false }
 }
 
 @Composable
-private fun ParameterRow(session: Session, parameter: Parameter, values: Map<String, Quantity>) {
+private fun ParameterRow(
+    session: Session,
+    scope: ParameterScope,
+    parameter: Parameter,
+    values: Map<String, Quantity>,
+    exact: Map<String, ExactQuantity>,
+) {
     val pointer = remember { MutableInteractionSource() }
     val pointed by pointer.collectIsHoveredAsState()
     val focus = remember { FocusRequester() }
@@ -91,11 +104,22 @@ private fun ParameterRow(session: Session, parameter: Parameter, values: Map<Str
             parameter.name,
             parameter.expression,
             // A bare number keeps the parameter what it is: a length stays a length.
-            expressionCheck(values - parameter.name, values[parameter.name]?.dimension?.takeIf { it != Dimension.NONE }),
-            { session.setParameter(parameter.name, it) },
+            expressionCheck(
+                values - parameter.name,
+                values[parameter.name]?.dimension?.takeIf { it != Dimension.NONE },
+                exact - parameter.name,
+            ),
+            { session.setParameter(scope, parameter.name, it) },
             Modifier.focusRequester(focus),
             action = {
-                if (pointed) InFieldButton(Icons.Outlined.Close, "Remove ${parameter.name}") { session.removeParameter(parameter.name) }
+                if (pointed && !isNumber(parameter.expression)) {
+                    InFieldButton(Icons.Outlined.Calculate, "Resolve ${parameter.name}") { session.resolveParameter(scope, parameter.name) }
+                }
+                if (pointed) {
+                    InFieldButton(Icons.Outlined.Close, "Remove ${parameter.name}") {
+                        session.removeParameter(scope, parameter.name)
+                    }
+                }
             },
         )
     }
@@ -118,22 +142,29 @@ private enum class NewUnit(val dimension: Dimension?) {
  * in it, [closes] it; leaving it filled in adds it where it can be added.
  */
 @Composable
-private fun NewParameterRow(session: Session, values: Map<String, Quantity>, naming: FocusRequester, closes: () -> Unit) {
+private fun NewParameterRow(
+    session: Session,
+    scope: ParameterScope,
+    values: Map<String, Quantity>,
+    exact: Map<String, ExactQuantity>,
+    naming: FocusRequester,
+    closes: () -> Unit,
+) {
     var name by remember { mutableStateOf("") }
     var value by remember { mutableStateOf("") }
     var unit by remember { mutableIntStateOf(0) }
     val valuing = remember { FocusRequester() }
     LaunchedEffect(Unit) { naming.requestFocus() }
     val kind = NewUnit.entries[unit]
-    val check = value.takeIf { it.isNotBlank() }?.let { expressionCheck(values, kind.dimension)(it) }
+    val check = value.takeIf { it.isNotBlank() }?.let { expressionCheck(values, kind.dimension, exact)(it) }
     val problem = when {
-        session.document.parameters.any { it.name == name } -> "$name is already a parameter"
+        session.parametersOf(scope).any { it.name == name } -> "$name is already a parameter"
         else -> (check as? FieldCheck.Invalid)?.reason
     }
     fun add() {
         val valid = check as? FieldCheck.Valid ?: return
         if (name.isEmpty() || problem != null) return
-        session.setParameter(name, valid.definition)
+        session.setParameter(scope, name, valid.definition)
         closes()
     }
     fun keys(enter: () -> Unit) = Modifier.onPreviewKeyEvent { event ->
@@ -156,7 +187,7 @@ private fun NewParameterRow(session: Session, values: Map<String, Quantity>, nam
                 { typed -> name = nameFrom(typed) },
                 Modifier.width(LABEL_WIDTH).padding(end = 8.dp).focusRequester(naming).testTag(NEW_PARAMETER_NAME)
                     .then(keys { valuing.requestFocus() }),
-                invalid = session.document.parameters.any { it.name == name },
+                invalid = session.parametersOf(scope).any { it.name == name },
                 placeholder = "Name",
             )
             Field(
@@ -214,9 +245,13 @@ private fun UnitChip(unit: NewUnit, onClick: () -> Unit) {
     }
 }
 
-/** Marks each parameter's row, by its name; the button that adds one; a new one's name and value; and its unit's chip. */
+/**
+ * Marks each parameter's row, by its name; the buttons that add a part's and a document's; a new one's name and value;
+ * and its unit's chip.
+ */
 const val PARAMETER_ROW = "parameter-row"
 const val ADD_PARAMETER = "add-parameter"
+const val ADD_DOCUMENT_PARAMETER = "add-document-parameter"
 const val NEW_PARAMETER_NAME = "new-parameter-name"
 const val NEW_PARAMETER_VALUE = "new-parameter-value"
 const val UNIT_CHIP = "unit-chip"
@@ -224,3 +259,8 @@ const val UNIT_CHIP = "unit-chip"
 private val CHIP_HEIGHT = 22.dp
 private val IN_FIELD = 20.dp
 private val IN_FIELD_ICON = 14.dp
+
+/** Whether [expression] is a number as typed, with its unit and sign: nothing is left to resolve in it. */
+private fun isNumber(expression: String): Boolean = parseMaths(expression).valueOrNull().let { read ->
+    read is Expression.Literal || (read is Expression.Negation && read.operand is Expression.Literal)
+}

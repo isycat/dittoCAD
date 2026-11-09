@@ -20,6 +20,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -106,16 +107,20 @@ class SizeSidesTest {
     }
 
     @Test
-    fun aSizeTooShortOnTheScreenToReadIsNotDrawn() {
-        // From the right, the front's width runs straight along the view; a line shorter than its two arrows is not drawn.
+    fun onlyASizeTooShortOnTheScreenToTellItsEndsApartIsLeftOut() {
+        // From the right, the front's width runs straight along the view, and is not drawn.
         val camera = sample.view.camera.turnedTo(Vec3.X)
         val project = projectorOf(camera)
         val along = Annotation.Span(Vec3(0.0, 0.0, 0.0), Vec3(70.0, 0.0, 0.0), -Vec3.Z, "70", -Vec3.Y)
         assertNull(spanLine(along, project, Density(1f), sightOf(camera)))
+        // Shorter than its two arrows, a size is still drawn (owner report 150), its arrows pointing in from outside.
         val short = Annotation.Span(Vec3(0.0, 0.0, 0.0), Vec3(0.0, 0.0, 2.0), -Vec3.Y, "2", -Vec3.X)
         val length = project(short.to)!! - project(short.from)!!
-        assertTrue(length.getDistance() in 1f..MIN_PX, "a 2 mm line is ${length.getDistance()} px here")
-        assertNull(spanLine(short, project, Density(1f), sightOf(camera)))
+        assertTrue(length.getDistance() in MIN_PX..ARROWS_PX, "a 2 mm line is ${length.getDistance()} px here")
+        assertNotNull(spanLine(short, project, Density(1f), sightOf(camera)))
+        val speck = Annotation.Span(Vec3(0.0, 0.0, 0.0), Vec3(0.0, 0.0, 0.2), -Vec3.Y, "0.2", -Vec3.X)
+        assertTrue((project(speck.to)!! - project(speck.from)!!).getDistance() < MIN_PX)
+        assertNull(spanLine(speck, project, Density(1f), sightOf(camera)), "its ends a pixel or so apart")
     }
 
     @Test
@@ -152,7 +157,7 @@ class SizeSidesTest {
         val onFace = { point: Vec3 ->
             abs(plane.signedDistance(point)) <= ON_FACE && face.face.locate(point, Tolerance.DEFAULT) != Containment.OUTSIDE
         }
-        val feature = sample.document.features.first { it.id.value == "F1" }
+        val feature = sample.part.features.first { it.id.value == "F1" }
         val driven = drivenSizes(feature, values, camera, onFace, aim::visible, over).map { it.annotation }
         val sizes = driven.ifEmpty { mainSizes(face, over, camera.up, Notation.ON_MODEL).orEmpty() }
         val project = projectorOf(camera)
@@ -207,7 +212,8 @@ class SizeSidesTest {
 
         // The set-off and the shortest line drawn, in pixels at a density of one; how near counts as on a line.
         const val GAP_PX = 28f
-        const val MIN_PX = 16f
+        const val MIN_PX = 4f
+        const val ARROWS_PX = 20f
         const val PIXEL = 1f
     }
 }

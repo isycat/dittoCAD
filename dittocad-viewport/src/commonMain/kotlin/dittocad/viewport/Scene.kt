@@ -2,7 +2,10 @@ package dittocad.viewport
 
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Vertex
 
 /** A colour as 8-bit red, green and blue. */
 data class Rgb(val red: Int, val green: Int, val blue: Int) {
@@ -26,6 +29,15 @@ class SceneBody(val id: String, val body: Body, val mesh: BodyMesh, val color: R
 
 /** One face of one scene body: what a pick returns and a selection holds. */
 data class FaceKey(val body: String, val face: Face)
+
+/**
+ * One edge of one scene body, as a pick of an edge returns it and a selection holds it, with the names of the [faces]
+ * it bounds: by them it is found again once an edit has made the body anew.
+ */
+data class EdgeKey(val body: String, val edge: Edge, val faces: Set<FaceName>)
+
+/** One vertex of one scene body, as a pick of a vertex returns it and a selection holds it, with the [faces] that meet there. */
+data class VertexKey(val body: String, val vertex: Vertex, val faces: Set<FaceName>)
 
 /** Everything the viewport draws, with every face numbered for the identity buffer (0 is the background). */
 class Scene(val bodies: List<SceneBody>) {

@@ -115,20 +115,6 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
 
         // A plane this near edge-on to the view, as the cosine of its normal to it, is aimed at by its line.
         const val GRAZING = 0.05
-
-        /** The point of segment [a] to [b] nearest the line through [origin] along unit [direction]. */
-        fun closestToRay(a: Vec3, b: Vec3, origin: Vec3, direction: Vec3): Vec3? {
-            val along = b - a
-            val squared = along dot along
-            if (squared == 0.0) return null
-            val toOrigin = origin - a
-            val dirAlong = direction dot along
-            val dirTo = direction dot toOrigin
-            val alongTo = along dot toOrigin
-            val denominator = squared - dirAlong * dirAlong
-            val t = if (denominator <= PARALLEL * squared) 0.0 else ((alongTo - dirAlong * dirTo) / denominator).coerceIn(0.0, 1.0)
-            return a + along * t
-        }
     }
 }
 

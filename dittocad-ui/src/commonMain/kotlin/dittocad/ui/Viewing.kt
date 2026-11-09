@@ -33,6 +33,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
+import dittocad.code.Checked
+import dittocad.code.units.Dimension
+import dittocad.model.evaluation.evaluateExpression
 import dittocad.viewport.Projection
 
 /**
@@ -69,6 +72,22 @@ class Viewing(private val preferences: Preferences) {
     fun orthoWhenFaceOn(on: Boolean, parts: List<Session>) {
         orthoWhenFaceOn = on
         preferences[ORTHO_FACE_ON] = if (on) "on" else "off"
+        parts.forEach(::applyTo)
+    }
+
+    /** How far off face-on orbiting still locks the view, as the user wrote it; [ORTHO_WITHIN_FIRST] at first. */
+    var orthoWithin: String by mutableStateOf(
+        preferences[ORTHO_WITHIN]?.takeIf {
+            orthoWithinCheck(it) is FieldCheck.Valid
+        } ?: ORTHO_WITHIN_FIRST,
+    )
+        private set
+
+    /** Makes [definition] how far off face-on orbiting locks the view, in every one of [parts] and those opened after. */
+    fun orthoWithin(definition: String, parts: List<Session>) {
+        if (orthoWithinCheck(definition) !is FieldCheck.Valid) return
+        orthoWithin = definition
+        preferences[ORTHO_WITHIN] = definition
         parts.forEach(::applyTo)
     }
 
@@ -136,7 +155,11 @@ class Viewing(private val preferences: Preferences) {
 
     /** Has [session]'s view project, size faces and turn as chosen. */
     fun applyTo(session: Session) {
-        session.view.camera = session.view.camera.copy(projection = projection, orthoWhenFaceOn = orthoWhenFaceOn)
+        session.view.camera = session.view.camera.copy(
+            projection = projection,
+            orthoWhenFaceOn = orthoWhenFaceOn,
+            faceOnWithin = angleOf(orthoWithin) ?: 0.0,
+        )
         session.view.faceSizes = faceSizes
         session.view.orbitAbout = orbitAbout
         session.view.grid = grid
@@ -152,10 +175,39 @@ class Viewing(private val preferences: Preferences) {
         const val GRID = "view.grid"
         const val THROUGH = "view.selection-through"
         const val ORTHO_FACE_ON = "view.ortho-face-on"
+        const val ORTHO_WITHIN = "view.ortho-within"
         const val HANDLES = "view.handles"
         const val VALUES = "code.values"
     }
 }
+
+/** How far off face-on orbiting locks the view to ortho, until the user says otherwise. */
+val ORTHO_WITHIN_FIRST = definitionOf("5", Dimension.ANGLE)
+
+// More than this off every axis is no view: past it, a view between two faces would lock to one of them.
+private val MOST_OFF = definitionOf("45", Dimension.ANGLE)
+
+/** Whether [text] says how far off face-on to lock: an angle from none up to [MOST_OFF]. */
+fun orthoWithinCheck(text: String): FieldCheck = when (val checked = expressionCheck(emptyMap(), Dimension.ANGLE)(text)) {
+    is FieldCheck.Invalid -> checked
+    is FieldCheck.Valid -> {
+        val angle = angleOf(checked.definition) ?: 0.0
+        val most = angleOf(MOST_OFF) ?: 0.0
+        when {
+            angle < 0 -> FieldCheck.Invalid("at least ${written(definitionOf("0", Dimension.ANGLE))}")
+            angle > most -> FieldCheck.Invalid("at most ${written(MOST_OFF)}")
+            else -> checked
+        }
+    }
+}
+
+/** [definition] as the interface writes what it comes to. */
+private fun written(definition: String): String =
+    (evaluateExpression(definition, emptyMap()) as? Checked.Accepted)?.value?.written(Units.shown) ?: definition
+
+/** The angle [definition] comes to, in radians; null where it is no angle. */
+private fun angleOf(definition: String): Double? =
+    (evaluateExpression(definition, emptyMap()) as? Checked.Accepted)?.value?.takeIf { it.dimension == Dimension.ANGLE }?.value
 
 /**
  * The eye at the end of the status line: a menu of how the views project the model, the one in use ticked; whether a
@@ -174,37 +226,37 @@ fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             PROJECTIONS.forEach { (projection, title) ->
                 Choice(title, workspace.viewing.projection == projection, projection.name) {
-                    workspace.viewing.choose(projection, workspace.parts)
+                    workspace.viewing.choose(projection, workspace.documents)
                     open = false
                 }
             }
             if (workspace.viewing.projection == Projection.PERSPECTIVE_WITH_ORTHO_FACES) {
                 Choice("Ortho when orbited face-on", workspace.viewing.orthoWhenFaceOn, ORTHO_FACE_ON_CHOICE) {
-                    workspace.viewing.orthoWhenFaceOn(!workspace.viewing.orthoWhenFaceOn, workspace.parts)
+                    workspace.viewing.orthoWhenFaceOn(!workspace.viewing.orthoWhenFaceOn, workspace.documents)
                     open = false
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             val significant = workspace.viewing.faceSizes == FaceSizes.OVERALL
             Choice("Show only significant sizes", significant, SIGNIFICANT) {
-                workspace.viewing.choose(if (significant) FaceSizes.EVERY_EDGE else FaceSizes.OVERALL, workspace.parts)
+                workspace.viewing.choose(if (significant) FaceSizes.EVERY_EDGE else FaceSizes.OVERALL, workspace.documents)
                 open = false
             }
             OrbitRow(workspace.viewing.orbitAbout) { about ->
-                workspace.viewing.choose(about, workspace.parts)
+                workspace.viewing.choose(about, workspace.documents)
                 open = false
             }
             PillRow(HANDLES_TITLE, HANDLE_SHOWS, workspace.viewing.handleShow, { "$VIEW_MENU:HANDLES:${it.name}" }) { show ->
-                workspace.viewing.choose(show, workspace.parts)
+                workspace.viewing.choose(show, workspace.documents)
                 open = false
             }
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             Choice("Selection through objects", workspace.viewing.selectionThrough, THROUGH_CHOICE) {
-                workspace.viewing.showSelectionThrough(!workspace.viewing.selectionThrough, workspace.parts)
+                workspace.viewing.showSelectionThrough(!workspace.viewing.selectionThrough, workspace.documents)
                 open = false
             }
             Choice("Grid", workspace.viewing.grid, GRID_CHOICE) {
-                workspace.viewing.showGrid(!workspace.viewing.grid, workspace.parts)
+                workspace.viewing.showGrid(!workspace.viewing.grid, workspace.documents)
                 open = false
             }
             Choice("Reset view", chosen = false, name = RESET) {

@@ -1,0 +1,66 @@
+package dittocad.ui
+
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.v2.runComposeUiTest
+import dittocad.kernel.blend.Blends
+import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BlendShape
+import dittocad.model.document.BodyId
+import dittocad.model.document.EdgeReference
+import dittocad.model.document.FaceReference
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
+import dittocad.viewport.EdgeKey
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** Picked edges filleted or chamfered from the selection's actions, the blend's size then edited in the inspector. */
+@OptIn(ExperimentalTestApi::class)
+class BlendCommandTest {
+    private val session = Session(
+        Part().adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first,
+        "block",
+    )
+    private val workspace = Workspace(session)
+
+    private fun pickTopEdge() {
+        val faces = setOf(FaceName("F1.top"), FaceName("F1.side0"))
+        val edge = Blends.edgesBetween(session.evaluation.bodies.getValue(BodyId("F1")), FaceName("F1.top"), FaceName("F1.side0")).single()
+        session.view.select(Selection.Edges(listOf(EdgeKey("F1", edge, faces))))
+    }
+
+    @Test
+    fun pickedEdgesAreFilletedFromTheSelectionsActionsAndTheRadiusIsEditedInTheInspector() = runComposeUiTest {
+        assertFalse(workspace.available(Commands.FILLET), "not without edges picked")
+        pickTopEdge()
+        assertTrue(workspace.runCommand(Commands.FILLET))
+        val blend = session.part.features.last()
+        val edge = EdgeReference(FaceReference("F1.side0"), FaceReference("F1.top"))
+        assertEquals(FeatureDefinition.Blend(listOf(edge), "2 mm", BlendShape.FILLET), blend.definition)
+        assertEquals(Selection.Feature(blend.id), session.view.selection, "selected, for its size to be set")
+        assertEquals(emptyList(), session.evaluation.problems)
+        assertEquals("fillet", kindOf(blend))
+        setContent { App(workspace) }
+        onNodeWithTag("$NUMBER_FIELD:Radius").performTextReplacement("3")
+        onNodeWithTag("$NUMBER_FIELD:Radius").performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        assertEquals("3 mm", (session.part.features.last().definition as FeatureDefinition.Blend).size)
+        assertEquals(emptyList(), session.evaluation.problems)
+    }
+
+    @Test
+    fun aChamferIsTheSameActionCutFlat() {
+        pickTopEdge()
+        assertTrue(workspace.runCommand(Commands.CHAMFER))
+        assertEquals(BlendShape.CHAMFER, (session.part.features.last().definition as FeatureDefinition.Blend).shape)
+        assertEquals(emptyList(), session.evaluation.problems)
+    }
+}

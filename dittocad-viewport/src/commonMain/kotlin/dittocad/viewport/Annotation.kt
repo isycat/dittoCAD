@@ -24,24 +24,48 @@ sealed interface Annotation {
      * The distance from [from] to [to]. With [away] it is drawn beside them, on the side [away] points to, with
      * extension lines back to the geometry; without, it is drawn on them, as a diameter across its circle. [normal],
      * where a face of a part is set off in, is that face's normal out of the part: seen nearly edge-on, where [away]
-     * no longer shows, the size is set off to the side [normal] points to, off the part.
+     * no longer shows, the size is set off to the side [normal] points to, off the part. With a [label], where it was
+     * dragged to, its text stands there and its line passes through it.
      */
-    data class Span(val from: Vec3, val to: Vec3, val away: Vec3?, override val text: String, val normal: Vec3? = null) : Annotation
+    data class Span(
+        val from: Vec3,
+        val to: Vec3,
+        val away: Vec3?,
+        override val text: String,
+        val normal: Vec3? = null,
+        val label: Vec3? = null,
+    ) : Annotation
 
-    /** An arc's radius: an arrow from its [centre] to the arc at [to]. */
-    data class Radius(val centre: Vec3, val to: Vec3, override val text: String) : Annotation
+    /** An arc's radius: an arrow from its [centre] to the arc at [to]; with a [label], its text there, the arrow towards it. */
+    data class Radius(val centre: Vec3, val to: Vec3, override val text: String, val label: Vec3? = null) : Annotation
 
     /**
      * A size with no line to draw, as a face's area, written at [at]; on a face, [along] the face's longest straight
-     * edge in a plane whose [normal] it has, so it can be written along the face as it is seen.
+     * edge in a plane whose [normal] it has, so it can be written along the face as it is seen. One [beside] its point,
+     * as a vertex's place, is written just above and to the right of it, leaving the point itself in view. One [fixed]
+     * stands where it is put, where another would make way for a handle there.
      */
-    data class Note(val at: Vec3, override val text: String, val along: Vec3? = null, val normal: Vec3? = null) : Annotation
+    data class Note(
+        val at: Vec3,
+        override val text: String,
+        val along: Vec3? = null,
+        val normal: Vec3? = null,
+        val beside: Boolean = false,
+        val fixed: Boolean = false,
+    ) : Annotation
 
     /**
      * The angle at [vertex] from the unit direction [from] round to the unit direction [to], drawn as an arc of
-     * [radius] between them with an arrow at each end.
+     * [radius] between them with an arrow at each end; its text at [label] where it was dragged there.
      */
-    data class Angle(val vertex: Vec3, val from: Vec3, val to: Vec3, val radius: Double, override val text: String) : Annotation {
+    data class Angle(
+        val vertex: Vec3,
+        val from: Vec3,
+        val to: Vec3,
+        val radius: Double,
+        override val text: String,
+        val label: Vec3? = null,
+    ) : Annotation {
         /** The point [share] of the way round the arc, from [from] to [to]. */
         fun at(share: Double): Vec3 {
             val turn = kotlin.math.acos((from dot to).coerceIn(-1.0, 1.0)) * share

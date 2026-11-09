@@ -109,7 +109,7 @@ class DualAuthoringTest {
         val (document, id) = Part().withParameter("w", "30 mm").withParameter("h", "8 mm").adding("plate", extrude)
         val parameters = evaluator().evaluate(document).parameters.inScope
         val code = assertIs<Conversion.Converted>(Conversions(scripts).toCode(document.feature(id), parameters)).definition
-        assertEquals(FeatureDefinition.Code("volume(\"plate\", box(w, 40.mm, h / 2).move(5.mm, 0.mm, w))\n"), code)
+        assertEquals(FeatureDefinition.Code("val plate by volume(box(w, 40.mm, h / 2).move(5.mm, 0.mm, w))\n"), code)
         val back = assertIs<Conversion.Converted>(Conversions(scripts).toVisual(code as FeatureDefinition.Code, parameters))
         assertEquals(extrude, back.definition)
         val visual = evaluator().evaluate(document).bodies.getValue(BodyId("F1"))

@@ -61,6 +61,6 @@ class VisibleTextTest {
         val solved = part.evaluation.sketches.getValue(FeatureId("F1"))
         val labels = sketchSizes(sketch, solved, part.evaluation.parameters.inScope).map { it.second.annotation.text }
         labels.forEach { assertEquals(emptyList(), floatingPointArtifacts(it), it) }
-        assertEquals(listOf("width / 3 = 6.667", "0.1 mm + 0.2 mm = 0.3"), labels)
+        assertEquals(listOf("width / 3 = 6.667", "R 0.1 mm + 0.2 mm = 0.3"), labels)
     }
 }

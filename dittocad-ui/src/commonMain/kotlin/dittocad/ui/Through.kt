@@ -10,8 +10,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -64,10 +64,10 @@ fun ThroughList(session: Session, through: Through) {
 
 /**
  * The face pointed at in the list of faces under a held press, drawn over everything in front of it as [camera] shows
- * it in a [width] by [height] image: filled in the accent where it faces the viewer, striped where it faces away.
+ * it: filled in the accent where it faces the viewer, striped where it faces away.
  */
 @Composable
-fun ThroughHighlight(session: Session, camera: Camera, width: Int, height: Int) {
+fun ThroughHighlight(session: Session, camera: Camera) {
     if (session.view.through == null) return
     val face = (session.view.pointing as? Selection.Faces)?.faces?.singleOrNull() ?: return
     val colour = MaterialTheme.colorScheme.primary
@@ -96,31 +96,40 @@ private fun DrawScope.drawOver(session: Session, faces: List<FaceKey>, camera: C
     val (width, height) = size.width.roundToInt().coerceAtLeast(1) to size.height.roundToInt().coerceAtLeast(1)
     fun pixel(point: Vec3) = camera.project(point, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
     faces.forEach { face ->
-        val mesh = session.view.shown.bodies.firstOrNull { it.id == face.body }?.mesh?.faces?.firstOrNull { it.face == face.face } ?: return@forEach
+        val mesh =
+            session.view.shown.bodies.firstOrNull { it.id == face.body }?.mesh?.faces?.firstOrNull { it.face == face.face }
+                ?: return@forEach
         val path = Path()
         for (t in mesh.triangles.indices step CORNERS) {
-            val corners = (0 until CORNERS).mapNotNull { pixel(mesh.positions[mesh.triangles[t + it]]) }
-            if (corners.size == CORNERS) {
-                path.moveTo(corners[0].x, corners[0].y)
-                corners.drop(1).forEach { path.lineTo(it.x, it.y) }
-                path.close()
-            }
+            (0 until CORNERS).mapNotNull {
+                pixel(mesh.positions[mesh.triangles[t + it]])
+            }.takeIf { it.size == CORNERS }?.let(path::triangle)
         }
         // Facing away where its normals, on the whole, point away from the viewer.
         val away = (mesh.normals.fold(Vec3.ZERO) { sum, normal -> sum + normal } dot camera.facing) < 0
         if (away) {
             drawPath(path, colour.copy(alpha = strength.behind))
-            clipPath(path) {
-                val gap = STRIPE_GAP.toPx()
-                var x = -size.height
-                while (x < size.width) {
-                    drawLine(colour.copy(alpha = strength.stripe), Offset(x, 0f), Offset(x + size.height, size.height), STRIPE_WIDTH.toPx())
-                    x += gap
-                }
-            }
+            clipPath(path) { stripes(colour.copy(alpha = strength.stripe)) }
         } else {
             drawPath(path, colour.copy(alpha = strength.fill))
         }
+    }
+}
+
+/** Adds the triangle between [corners] to the path. */
+private fun Path.triangle(corners: List<Offset>) {
+    moveTo(corners[0].x, corners[0].y)
+    corners.drop(1).forEach { lineTo(it.x, it.y) }
+    close()
+}
+
+/** Slanted stripes in [colour] across the whole drawing. */
+private fun DrawScope.stripes(colour: Color) {
+    val gap = STRIPE_GAP.toPx()
+    var x = -size.height
+    while (x < size.width) {
+        drawLine(colour, Offset(x, 0f), Offset(x + size.height, size.height), STRIPE_WIDTH.toPx())
+        x += gap
     }
 }
 

@@ -3,6 +3,7 @@ package dittocad.code.units
 import dittocad.numbers.AngleUnit
 import dittocad.numbers.LengthUnit
 import dittocad.numbers.Notation
+import dittocad.numbers.Real
 import kotlin.math.abs
 
 /** The physical dimension of a quantity, as powers of length and angle. */
@@ -31,9 +32,10 @@ data class Dimension(val length: Int, val angle: Int) {
 
 /**
  * A unit a quantity can be written in, and its size in the model's base units (millimetres and radians): the exact
- * units of `dittocad-numbers`, their symbols and sizes, with the size as the double evaluation caches.
+ * units of `dittocad-numbers`, their symbols and [exact] sizes (an inch is 127/5 mm, a degree π/180), with the size
+ * as the double evaluation caches.
  */
-enum class Unit(val symbol: String, val dimension: Dimension, val size: Double) {
+enum class Unit(val symbol: String, val dimension: Dimension, val exact: Real) {
     MILLIMETRE(LengthUnit.MILLIMETRE),
     CENTIMETRE(LengthUnit.CENTIMETRE),
     METRE(LengthUnit.METRE),
@@ -43,9 +45,12 @@ enum class Unit(val symbol: String, val dimension: Dimension, val size: Double) 
     RADIAN(AngleUnit.RADIAN),
     ;
 
-    constructor(length: LengthUnit) : this(length.symbol, Dimension.LENGTH, length.millimetres.toDouble())
+    constructor(length: LengthUnit) : this(length.symbol, Dimension.LENGTH, Real.of(length.millimetres))
 
-    constructor(angle: AngleUnit) : this(angle.symbol, Dimension.ANGLE, angle.radians.toDouble())
+    constructor(angle: AngleUnit) : this(angle.symbol, Dimension.ANGLE, angle.radians)
+
+    /** The size as the double evaluation caches: the nearest double to [exact]. */
+    val size: Double = exact.toDouble()
 
     companion object {
         fun bySymbol(symbol: String): Unit? = entries.firstOrNull { it.symbol == symbol }

@@ -36,6 +36,8 @@ internal val Rim.ending: Ending get() = Ending(edge, plane, wall, { if (it === p
 
 internal val RollingBall.ending: Ending get() = Ending(edge, first, second, ::contactOn, surface, size)
 
+internal val Sweep.ending: Ending get() = Ending(edge, forward, backward, ::contact, surface, section.size)
+
 internal val VaryingSweep.ending: Ending get() = Ending(edge, forward, backward, ::contact, surface, size)
 
 internal val ChamferBand.ending: Ending get() = Ending(edge, first, second, ::contactOn, surface, distance)

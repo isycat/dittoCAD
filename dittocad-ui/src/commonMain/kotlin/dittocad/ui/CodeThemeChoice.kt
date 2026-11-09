@@ -1,0 +1,76 @@
+package dittocad.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import com.isycat.compose.code.CodeTheme
+import com.isycat.compose.code.CodeThemes
+
+/** The code theme scripts are edited in, as the window provides it; null until it is made. */
+val LocalCodeTheme = staticCompositionLocalOf<CodeTheme?> { null }
+
+/**
+ * The code theme scripts are edited in, as moonshine's IDE offers them ([CodeThemes]): One Dark Pro Night Flat at first,
+ * One Dark Pro, moonshine Dark, Darcula, the themes this machine's JetBrains IDEs and VS Code have (on the desktop),
+ * and themes imported from files. The choice, and every theme imported, are kept in [preferences].
+ */
+class CodeThemeChoice(private val preferences: Preferences) {
+    /** The id of the theme chosen. */
+    var chosen: String by mutableStateOf(preferences[KEY] ?: CodeThemes.DEFAULT_ID)
+        private set
+
+    /** The theme chosen, once made. */
+    var theme: CodeTheme? by mutableStateOf(null)
+        private set
+
+    /** The themes to choose among, as last looked for: the bundled and imported ones until the machine's have been. */
+    var choices: List<CodeThemes.Choice> by mutableStateOf(CodeThemes.builtIn + imported())
+        private set
+
+    private fun importedNames(): List<String> = preferences[IMPORTED]?.lines()?.filter(String::isNotBlank).orEmpty()
+
+    private fun imported(): List<CodeThemes.Choice> =
+        importedNames().mapNotNull { name -> preferences["$IMPORTED.$name"]?.let { text -> CodeThemes.imported(name, text) } }
+
+    /** Looks for every theme to choose among again, the machine's IDEs' too. */
+    suspend fun look() {
+        choices = CodeThemes.choices(imported())
+    }
+
+    /** Makes the theme chosen; where it cannot be made any more (an IDE's theme since removed), the default. */
+    suspend fun load() {
+        val choice = choices.firstOrNull { it.id == chosen } ?: run {
+            look()
+            choices.firstOrNull { it.id == chosen }
+        }
+        theme = runCatching { checkNotNull(choice).load() }.getOrElse { CodeThemes.builtIn.first().load() }
+    }
+
+    /** Edits scripts in [choice] from now on. */
+    suspend fun choose(choice: CodeThemes.Choice) {
+        theme = choice.load()
+        chosen = choice.id
+        preferences[KEY] = choice.id
+    }
+
+    /**
+     * Imports the theme the file [fileName] holds as [text]: a JetBrains scheme, a VS Code theme or VS Code settings;
+     * kept, listed among the others and chosen. Throws where the file is none of them, and keeps nothing then.
+     */
+    suspend fun import(fileName: String, text: String) {
+        val made = CodeThemes.load(fileName, text)
+        preferences["$IMPORTED.$fileName"] = text
+        preferences[IMPORTED] = (importedNames() - fileName + fileName).joinToString("\n")
+        val choice = CodeThemes.imported(fileName, text)
+        choices = choices.filterNot { it.id == choice.id } + choice
+        theme = made
+        chosen = choice.id
+        preferences[KEY] = choice.id
+    }
+
+    private companion object {
+        const val KEY = "code.theme"
+        const val IMPORTED = "code.theme.imported"
+    }
+}

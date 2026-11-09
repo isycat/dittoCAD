@@ -31,3 +31,18 @@ val bench by tasks.registering(JavaExec::class) {
     outputs.file(output)
     outputs.upToDateWhen { false }
 }
+
+/** Times the scripts alone, compiling and running: `gradlew :dittocad-bench:scriptBench`. Results go to build/bench. */
+val scriptBench by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Times compiling and running Kotlin scripts and writes build/bench/scripts.md."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dittocad.bench.BenchmarksKt")
+    val output = layout.buildDirectory.file("bench/scripts.md").get().asFile
+    args(output.path, "scripts")
+    // `-PbenchJvmArgs=...` passes JVM options, as a flight recording to profile with.
+    jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
+    maxHeapSize = "1g"
+    outputs.file(output)
+    outputs.upToDateWhen { false }
+}

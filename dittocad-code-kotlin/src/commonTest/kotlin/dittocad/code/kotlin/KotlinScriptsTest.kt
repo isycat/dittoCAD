@@ -17,6 +17,7 @@ import dittocad.code.units.Unit
 import dittocad.numbers.floatingPointArtifacts
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -96,11 +97,75 @@ class KotlinScriptsTest {
     }
 
     @Test
+    fun aScriptReadsTheModelsPlainNumbersAsWholeOrDecimal() {
+        val source = "for (i in 0 until count) volume(\"b\$i\", box(10.mm * ratio, 10.mm, 10.mm).move((i * 20).mm, 0.mm, 0.mm))"
+        val scripts = KotlinScripts()
+        fun run(count: Double, ratio: Double) =
+            accepted(scripts.run(source, mapOf("count" to Quantity.number(count), "ratio" to Quantity.number(ratio)))).declarations.bodies
+        val volumes = run(3.0, 0.25)
+        assertEquals(listOf("b0", "b1", "b2"), volumes.map { it.name }, "a whole number counts, as an Int")
+        val width = ((volumes.first().solid as Solid.Moved).solid as Solid.Extrusion).profile as Profile.Rectangle
+        assertEquals(
+            Expression.Binary(
+                dittocad.code.Operator.TIMES,
+                Expression.Literal(Decimal.of(10), Unit.MILLIMETRE, ControlId("b\$i#0")),
+                Expression.Name("ratio"),
+            ),
+            width.width,
+            "a decimal is the parameter itself, read exactly by the model",
+        )
+        assertEquals(4, run(4.0, 0.5).size)
+        assertEquals(1, scripts.compilations, "other values of the same kinds run on one compilation")
+        run(4.0, 2.0)
+        assertEquals(2, scripts.compilations, "a decimal turning whole is another kind: compiled again")
+    }
+
+    @Test
     fun aRunawayLoopStopsAtTheStepLimitAndSaysWhere() {
         val source = "var i = 0\nwhile (true) { i++ }"
         val diagnostic = rejected(KotlinScripts(ExecutionLimits(steps = 10_000)).run(source, emptyMap()))
         assertEquals("the script ran for more than 10000 steps", diagnostic.message)
         assertTrue(diagnostic.span.start >= source.indexOf("while"), "at ${diagnostic.span}")
+    }
+
+    @Test
+    fun aRefusalPointsAtTheMistakeAndSaysWhatToWriteInstead() {
+        fun told(source: String) = rejected(scripts.run(source, emptyMap())).let { it.message to it.span.of(source) }
+        assertEquals(
+            "`box` takes `Length` as `width`, not `Int`: write `12.mm`" to "12",
+            told("volume(\"b\", box(12, 1.mm, 1.mm))"),
+        )
+        assertEquals(
+            "`Int` and `Length` cannot be combined with `+`: give the number its unit, as `1.mm`" to "+",
+            told("volume(\"b\", box(1 + 1.mm, 1.mm, 1.mm))"),
+        )
+        assertEquals(
+            "`widht` is not declared; did you mean `width`?" to "widht",
+            told("val width = 4.mm\nvolume(\"b\", box(widht, 1.mm, 1.mm))"),
+        )
+        assertEquals(
+            "`box` takes (width: Length, depth: Length, height: Length), not (Length, Length)" to "box",
+            told("volume(\"b\", box(1.mm, 1.mm))"),
+        )
+        assertEquals("Expected `,` or `)`" to ")", told("volume(\"b\", box(1.mm, 1.mm, 1.mm)"), "the end, where `)` is missing")
+        assertEquals("Expected `,` or `)`" to "2", told("volume(\"b\", box(1.mm 2.mm, 1.mm))"))
+        assertEquals("This string is not closed: end it with `\"`" to "\"", told("volume(\"b, box(1.mm, 1.mm, 1.mm))"))
+        assertEquals(
+            "An `if` that gives a value needs an `else` branch" to "if",
+            told("val h = if (true) 1.mm\nvolume(\"b\", box(h, h, h))"),
+        )
+    }
+
+    @Test
+    fun aFailureAsTheScriptRunsIsRefusedWhereItHappens() {
+        fun told(source: String) = rejected(scripts.run(source, emptyMap())).let { it.message to it.span.of(source) }
+        assertEquals("Division by zero" to "/", told("fun teeth(n: Int) = 12 / n\nval t = teeth(0)\nvolume(\"b\", box(1.mm, 1.mm, 1.mm))"))
+        assertEquals(
+            "w is too small" to "require",
+            told("val w = 3\nrequire(w > 5) { \"w is too small\" }\nvolume(\"b\", box(1.mm, 1.mm, 1.mm))"),
+        )
+        assertEquals("too wide" to "error", told("error(\"too wide\")\nvolume(\"b\", box(1.mm, 1.mm, 1.mm))"))
+        assertEquals("[", told("val x = listOf(1)[3]\nvolume(\"b\", box(x.mm, 1.mm, 1.mm))").second)
     }
 
     @Test
@@ -183,7 +248,7 @@ class KotlinScriptsTest {
     fun scriptsSumReduceAndSortConcisely() {
         val source = """
             val counts = listOf(3, 1, 2)
-            val widest = counts.sortedWith(reverseOrder<Int>()).first()
+            val widest = counts.sortedWith(compareByDescending { it }).first()
             val steps = counts.runningFold(0) { acc, n -> acc + n }
             val gaps = steps.zipWithNext { a, b -> b - a }
             volume("b", box(counts.sum().mm, widest.mm, (steps.last() + gaps.sumOf { it * 2 }).mm))
@@ -192,6 +257,78 @@ class KotlinScriptsTest {
         val profile = box.profile as Profile.Rectangle
         assertEquals(listOf(Decimal.of(6), Decimal.of(3)), listOf(profile.width, profile.height).map { (it as Expression.Literal).number })
         assertEquals(Decimal.of(18), (box.distance as Expression.Literal).number)
+    }
+
+    @Test
+    fun aBuilderInfersWhatItHolds() {
+        val source = """
+            val sizes = buildList { for (i in 1..3) add((i * 10).mm) }
+            volume("b", box(sizes.first(), sizes.last(), 1.mm))
+        """.trimIndent()
+        val box = accepted(scripts.run(source, emptyMap())).declarations.bodies.single().solid as Solid.Extrusion
+        val profile = box.profile as Profile.Rectangle
+        val sides = listOf(profile.width, profile.height).map { (it as Expression.Literal).number }
+        assertEquals(listOf(Decimal.of(10), Decimal.of(30)), sides)
+    }
+
+    @Test
+    fun scriptsDeclareAsKotlinDoes() {
+        val source = """
+            data class Hole(val x: Int, val depth: Int)
+            sealed class Part
+            class Peg(val height: Int) : Part()
+            object Plate {
+                val thickness = 4
+            }
+            val Int.doubled: Int get() = this * 2
+            fun heightOf(p: Part?): Int {
+                if (p == null) return 0
+                return if (p is Peg) p.height else 1
+            }
+            val floor = Plate.thickness
+            val (x, depth) = Hole(3, 10).copy(depth = 12)
+            volume("b", box((x + depth).mm, heightOf(Peg(7)).doubled.mm, floor.mm))
+        """.trimIndent()
+        val box = accepted(scripts.run(source, emptyMap())).declarations.bodies.single().solid as Solid.Extrusion
+        val profile = box.profile as Profile.Rectangle
+        val sides = listOf(profile.width, profile.height, box.distance).map { (it as Expression.Literal).number }
+        assertEquals(listOf(Decimal.of(15), Decimal.of(14), Decimal.of(4)), sides)
+    }
+
+    @Test
+    fun aScriptsClassComputesLazily() {
+        val source = """
+            class Plate(val w: Int, val h: Int) {
+                val area by lazy { w * h }
+            }
+            val plate = Plate(3, 4)
+            volume("b", box(plate.area.mm, 1.mm, 1.mm))
+        """.trimIndent()
+        val box = accepted(scripts.run(source, emptyMap())).declarations.bodies.single().solid as Solid.Extrusion
+        assertEquals(Decimal.of(12), ((box.profile as Profile.Rectangle).width as Expression.Literal).number)
+    }
+
+    @Test
+    fun aScriptReadsASequenceAsFarAsItNeeds() {
+        val source = """
+            val steps = generateSequence(10) { it * 2 }.takeWhile { it < 100 }.toList()
+            volume("b", box(steps.first().mm, steps.last().mm, steps.asSequence().sum().mm))
+        """.trimIndent()
+        val box = accepted(scripts.run(source, emptyMap())).declarations.bodies.single().solid as Solid.Extrusion
+        val profile = box.profile as Profile.Rectangle
+        val sides = listOf(profile.width, profile.height, box.distance).map { (it as Expression.Literal).number }
+        assertEquals(listOf(Decimal.of(10), Decimal.of(80), Decimal.of(150)), sides)
+    }
+
+    @Test
+    fun aScriptsClassKeepsALambda() {
+        val source = """
+            class Spacing<T>(val gap: (T) -> Int)
+            val spacing = Spacing<Int> { it * 10 }
+            volume("b", box(spacing.gap(2).mm, 1.mm, 1.mm))
+        """.trimIndent()
+        val box = accepted(scripts.run(source, emptyMap())).declarations.bodies.single().solid as Solid.Extrusion
+        assertEquals(Expression.Literal(Decimal.of(20), Unit.MILLIMETRE), (box.profile as Profile.Rectangle).width)
     }
 
     @Test
@@ -221,6 +358,29 @@ class KotlinScriptsTest {
     }
 
     @Test
+    fun areasAndVolumesAreMeasuresAndTheModelsAreRead() {
+        val source = """
+            val side = sqrt(floor)
+            val base: Area = side * 10.mm
+            val ratio = floor / base
+            volume("b", box(side, base / side * ratio, tank / base).move(cbrt(tank), 0.mm, 0.mm))
+        """.trimIndent()
+        val model = mapOf("floor" to Quantity(400.0, Dimension.AREA), "tank" to Quantity(8000.0, Dimension.VOLUME))
+        val moved = accepted(scripts.run(source, model)).declarations.bodies.single().solid as Solid.Moved
+        val box = moved.solid as Solid.Extrusion
+        val profile = box.profile as Profile.Rectangle
+        assertEquals("sqrt(floor)", kotlinOf(profile.width), "the side of an area is a length")
+        assertEquals("sqrt(floor) * 10.mm / sqrt(floor) * (floor / (sqrt(floor) * 10.mm))", kotlinOf(profile.height))
+        assertEquals("tank / (sqrt(floor) * 10.mm)", kotlinOf(box.distance), "a volume over an area is a length")
+        assertEquals("cbrt(tank)", kotlinOf(moved.offset.x), "the side of a volume is a length")
+        fun value(expression: Expression) = (expression.evaluate { model[it] } as Evaluated.Value).quantity
+        val sizes = listOf(profile.width, profile.height, box.distance, moved.offset.x)
+        assertEquals(listOf(20.0, 20.0, 40.0, 20.0), sizes.map { value(it).value })
+        val mixed = rejected(scripts.run("val wrong = floor + 1.mm", model))
+        assertTrue("Area" in mixed.message && "Length" in mixed.message, mixed.message)
+    }
+
+    @Test
     fun mathsComputesFreelyButOnlyExactNumbersReachTheModel() {
         val computed = rejected(scripts.run("val k = sqrt(2.0) * 2.0\nvolume(\"b\", box(k.mm, 1.mm, 1.mm))", emptyMap()))
         assertTrue(computed.message.startsWith("this number is binary floating point"), computed.message)
@@ -228,6 +388,46 @@ class KotlinScriptsTest {
         val width = ((count.declarations.bodies.single().solid as Solid.Extrusion).profile as Profile.Rectangle).width
         assertEquals(Expression.Literal(Decimal.of(3), Unit.MILLIMETRE), width, "a whole number is exact however it was computed")
         accepted(scripts.run("val r = sqrt(-1.0)", emptyMap())) // NaN, as Kotlin's: a size it reaches is a problem of what reads it
+    }
+
+    @Test
+    fun aVolumeIsDeclaredByDelegationAndItsSolidReadsOn() {
+        val source = """
+            val plate by volume(box(40.mm, 20.mm, 5.mm))
+            val holed by volume(plate.cut(cylinder(3.mm, 10.mm).move(10.mm, 10.mm, -1.mm)))
+            for (i in 0 until 2) volume("peg${'$'}i", cylinder(2.mm, 8.mm).move((i * 10).mm, 30.mm, 0.mm))
+        """.trimIndent()
+        val script = accepted(scripts.run(source, emptyMap()))
+        val bodies = script.declarations.bodies
+        assertEquals(listOf("plate", "holed", "peg0", "peg1"), bodies.map { it.name })
+        assertEquals(source.lines()[0], source.substring(bodies[0].span.start, bodies[0].span.end), "the declaration is its place")
+        val holed = bodies[1].solid as Solid.Subtraction
+        assertEquals((bodies[0].solid as Solid.Extrusion).copy(name = ""), (holed.target as Solid.Extrusion).copy(name = ""))
+        assertEquals(listOf("plate#0", "plate#1", "plate#2"), script.controls.take(3).map { it.id.value })
+        val written = scripts.write(script.declarations)
+        assertTrue(written.lines().take(2).all { it.startsWith("val ") && " by volume(" in it }, written)
+        assertEquals(written, scripts.write(accepted(scripts.run(written, emptyMap())).declarations), "it reads back as written")
+        val taken = scripts.write(accepted(scripts.run("volume(\"box\", box(1.mm, 1.mm, 1.mm))", emptyMap())).declarations)
+        assertEquals("volume(\"box\", box(1.mm, 1.mm, 1.mm))\n", taken, "a name the API has taken is written out")
+    }
+
+    @Test
+    fun aProfileIsRevolvedAboutTheYAxisAndReadsBackAsWritten() {
+        val source = "val ring by volume(revolve(rectangle(10.mm, 30.mm).at(10.mm, 0.mm), 270.deg))\n"
+        val script = accepted(scripts.run(source, emptyMap()))
+        val revolution = script.declarations.bodies.single().solid as Solid.Revolution
+        assertEquals("ring.revolve0", revolution.name)
+        assertEquals(
+            listOf("10.mm", "30.mm"),
+            (revolution.profile as Profile.Rectangle).let {
+                listOf(kotlinOf(it.width), kotlinOf(it.height))
+            },
+        )
+        assertEquals(listOf("10.mm", "0.mm", "270.deg"), listOf(revolution.x, revolution.y, revolution.angle).map(::kotlinOf))
+        assertEquals(source, scripts.write(script.declarations), "it reads back as written")
+        assertTrue(script.controls.any { it.label.endsWith("revolve.angle") }, script.controls.map { it.label }.toString())
+        val torus = accepted(scripts.run("volume(\"t\", revolve(circle(5.mm).at(15.mm, 10.mm), 360.deg))", emptyMap()))
+        assertIs<Profile.Circle>((torus.declarations.bodies.single().solid as Solid.Revolution).profile)
     }
 
     @Test
@@ -244,7 +444,7 @@ class KotlinScriptsTest {
 
     @Test
     fun scriptsWrittenFromStructuresReadBackToTheSameStructures() {
-        val source = "val size by param(40.mm)\nvolume(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm).rotateZ(-15.deg))\n"
+        val source = "val size by param(40.mm)\nval block by volume(box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm).rotateZ(-15.deg))\n"
         val declarations = accepted(scripts.run(source, emptyMap())).declarations
         assertEquals(source, scripts.write(declarations))
         val again = accepted(scripts.run(scripts.write(declarations), emptyMap())).declarations

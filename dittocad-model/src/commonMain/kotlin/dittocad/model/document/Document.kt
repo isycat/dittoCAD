@@ -89,10 +89,69 @@ sealed interface ProfileDefinition {
     @SerialName("circle")
     data class Circle(val radius: String) : ProfileDefinition
 
-    /** The regions a sketch feature's closed loops bound, on the sketch's own plane: the extrusion's plane and origin do not apply. */
+    /**
+     * The regions a sketch feature's closed loops bound, on the sketch's own plane: the extrusion's plane and origin do
+     * not apply. Only those [regions] names, by the corners or the circle that bound them, or all of them when null.
+     */
     @Serializable
     @SerialName("sketched")
-    data class Sketched(val sketch: FeatureId) : ProfileDefinition
+    data class Sketched(val sketch: FeatureId, val regions: List<String>? = null) : ProfileDefinition
+
+    /**
+     * The region of the flat face [link] finds, found again each evaluation, swept along the face's outward normal: an
+     * extrusion from a picked face that follows the face as edits move it, and waits while it is not there.
+     */
+    @Serializable
+    @SerialName("face")
+    data class Face(val link: FaceLink) : ProfileDefinition
+
+    /**
+     * The regions a linked face had when its extrusion was unlinked, frozen there: each region's loops, its outside
+     * first, in millimetres in the plane through [origin] whose x axis is [x] and whose normal, which the extrusion runs
+     * along, is [normal].
+     */
+    @Serializable
+    @SerialName("frozen")
+    data class Frozen(val origin: List<Double>, val x: List<Double>, val normal: List<Double>, val regions: List<List<FrozenLoop>>) :
+        ProfileDefinition
+}
+
+/**
+ * A lasting link to a face by how it was made: [made] is the name the face took from the feature face that made it,
+ * `F3.side0` for face side0 of feature F3 (a cutter's wall, say), and [body] the body it lies on. It names no face of
+ * one evaluation: each evaluation finds the faces of [body] made so, and none while an edit has made the face vanish,
+ * so the link waits, unchanged, and holds again when an edit brings the face back.
+ */
+@Serializable
+data class FaceLink(val body: BodyId, val made: String)
+
+/** A closed loop of a frozen outline, in millimetres in its plane. */
+@Serializable
+sealed interface FrozenLoop {
+    /** From [start] along [segments], back to [start]. */
+    @Serializable
+    @SerialName("path")
+    data class Path(val start: List<Double>, val segments: List<FrozenSegment>) : FrozenLoop
+
+    /** A whole circle about [centre], turning counterclockwise seen along the normal where [counterclockwise]. */
+    @Serializable
+    @SerialName("round")
+    data class Round(val centre: List<Double>, val radius: Double, val counterclockwise: Boolean) : FrozenLoop
+}
+
+/** One piece of a frozen loop, from where the one before it ends to [to]. */
+@Serializable
+sealed interface FrozenSegment {
+    val to: List<Double>
+
+    @Serializable
+    @SerialName("line")
+    data class Line(override val to: List<Double>) : FrozenSegment
+
+    /** An arc about [centre], counterclockwise seen along the normal where [counterclockwise]. */
+    @Serializable
+    @SerialName("arc")
+    data class Arc(override val to: List<Double>, val centre: List<Double>, val counterclockwise: Boolean) : FrozenSegment
 }
 
 /** Whether target bodies are found from the geometry or only those listed are used. */
@@ -167,10 +226,27 @@ sealed interface Datum {
     @SerialName("plane")
     data class Plane(val plane: SketchPlane = SketchPlane.XY, override val origin: List<String> = listOf("0 mm", "0 mm", "0 mm")) : Datum
 
-    /** The line along [axis] through [origin], without bounds. */
+    /**
+     * The line along [axis] through [origin]: without bounds where it [runs] both ways, a ray from [origin] where it runs
+     * along the axis or against it.
+     */
     @Serializable
     @SerialName("line")
-    data class Line(val axis: Axis = Axis.Z, override val origin: List<String> = listOf("0 mm", "0 mm", "0 mm")) : Datum
+    data class Line(
+        val axis: Axis = Axis.Z,
+        override val origin: List<String> = listOf("0 mm", "0 mm", "0 mm"),
+        val runs: Direction = Direction.BOTH,
+    ) : Datum
+
+    /**
+     * The plane through three points, each as expressions for x, y and z, without bounds: the first is its [origin], the
+     * second sets its x axis, and its normal is the one the three turn counterclockwise about.
+     */
+    @Serializable
+    @SerialName("points")
+    data class ThroughPoints(val points: List<List<String>>) : Datum {
+        override val origin: List<String> get() = points.first()
+    }
 }
 
 /** Which way an extrusion without end runs from its profile: along its plane's normal, against it, or both ways. */
@@ -194,10 +270,18 @@ sealed interface Extent {
     @SerialName("through-all")
     data class ThroughAll(val direction: Direction = Direction.ALONG) : Extent
 
-    /** Up to the construction plane [plane], which must be parallel to the profile, whichever side of it the plane lies. */
+    /**
+     * Up to the construction plane [plane], whichever side of the profile it lies: where it is parallel to the profile the
+     * extrusion ends on it flat, and where it is slanted it ends where the plane cuts it.
+     */
     @Serializable
     @SerialName("up-to")
     data class UpTo(val plane: FeatureId) : Extent
+
+    /** Up to the plane of the flat face [link] finds, as up to a construction plane, waiting while the face is not there. */
+    @Serializable
+    @SerialName("up-to-face")
+    data class UpToFace(val link: FaceLink) : Extent
 }
 
 /** How a feature is defined. Visual and code-defined features share identities, parameters and evaluation. */
@@ -235,6 +319,43 @@ sealed interface FeatureDefinition {
     @SerialName("press-pull")
     data class PressPull(val face: FaceReference, val distance: String) : FeatureDefinition
 
+    /**
+     * Copies of the volume feature [source] made or acted with, [count] in all with the source's own, each moved one more
+     * step of [placement] than the last, acting as [operation] says: new bodies, or joined to, cut from or intersected
+     * with the bodies they meet.
+     */
+    @Serializable
+    @SerialName("pattern")
+    data class Pattern(
+        val source: FeatureId,
+        val placement: Placement,
+        val count: String = "2",
+        override val operation: Operation = Operation.NewBody,
+    ) : FeatureDefinition
+
+    /**
+     * A sketch's regions turned [angle] about [axis], a line in the sketch's plane: a full turn closes on itself, less
+     * leaves the profile as a face at each end. What the turn sweeps is the feature's volume, made, cut, joined or
+     * intersected as [operation] says.
+     */
+    @Serializable
+    @SerialName("revolve")
+    data class Revolve(
+        val profile: ProfileDefinition.Sketched,
+        val axis: RevolveAxis = RevolveAxis.OfSketch(SketchDirection.Y),
+        val angle: String = "360 deg",
+        override val operation: Operation = Operation.NewBody,
+    ) : FeatureDefinition
+
+    /**
+     * Rounds or bevels [edges] of the volumes they lie on: a fillet of radius [size], or a chamfer [size] back along each
+     * face. Each edge is named by the two faces it lies between, so every piece of it those faces share is blended,
+     * however the features after them split it.
+     */
+    @Serializable
+    @SerialName("blend")
+    data class Blend(val edges: List<EdgeReference>, val size: String, val shape: BlendShape = BlendShape.FILLET) : FeatureDefinition
+
     /** Construction geometry without bounds: it makes no body, and is there for sketches and extents to use. */
     @Serializable
     @SerialName("construction")
@@ -246,11 +367,69 @@ sealed interface FeatureDefinition {
     data class Sketch(val sketch: SketchDefinition) : FeatureDefinition
 }
 
-/** The definition with [operation] in place of its own; a sketch or a press-pull, which take none, stay as they are. */
+/** The definition with [operation] in place of its own; a sketch, a press-pull or a blend, which take none, stay as they are. */
 fun FeatureDefinition.withOperation(operation: Operation): FeatureDefinition = when (this) {
     is FeatureDefinition.Extrude -> copy(operation = operation)
     is FeatureDefinition.Code -> copy(operation = operation)
-    is FeatureDefinition.Sketch, is FeatureDefinition.PressPull, is FeatureDefinition.Construction -> this
+    is FeatureDefinition.Revolve -> copy(operation = operation)
+    is FeatureDefinition.Pattern -> copy(operation = operation)
+    is FeatureDefinition.Sketch, is FeatureDefinition.PressPull, is FeatureDefinition.Blend, is FeatureDefinition.Construction -> this
+}
+
+/** How a pattern places its copies, each one more step on from the last. */
+@Serializable
+sealed interface Placement {
+    /** Each a further [spacing] along [axis], against it for a negative spacing. */
+    @Serializable
+    @SerialName("along")
+    data class Along(val axis: Axis = Axis.X, val spacing: String = "10 mm") : Placement
+
+    /**
+     * Round the line along [axis] through [origin]: spread evenly round a whole turn, or over less from the source to the
+     * last copy, [angle] in all.
+     */
+    @Serializable
+    @SerialName("around")
+    data class Around(val axis: Axis = Axis.Z, val origin: List<String> = listOf("0 mm", "0 mm", "0 mm"), val angle: String = "360 deg") :
+        Placement
+}
+
+/** The line a revolve turns its profile about: a straight line of its sketch, or the sketch's own x or y axis. */
+@Serializable
+sealed interface RevolveAxis {
+    /** The sketch's own axis along [direction], through its origin. */
+    @Serializable
+    @SerialName("sketch-axis")
+    data class OfSketch(val direction: SketchDirection) : RevolveAxis
+
+    /** The line [line] of the sketch, as it is solved, taken on without end. */
+    @Serializable
+    @SerialName("sketch-line")
+    data class Line(val line: SketchCurveId) : RevolveAxis
+}
+
+/** One of a sketch's own axes, in its plane. */
+@Serializable
+enum class SketchDirection {
+    @SerialName("x")
+    X,
+
+    @SerialName("y")
+    Y,
+}
+
+/** An edge of the part by the two faces it lies between, each by the name its feature gave it, as `F1.top` and `F1.side0`. */
+@Serializable
+data class EdgeReference(val first: FaceReference, val second: FaceReference)
+
+/** How a blend shapes an edge: rounded, a fillet, or cut flat, a chamfer. */
+@Serializable
+enum class BlendShape(val word: String) {
+    @SerialName("fillet")
+    FILLET("fillet"),
+
+    @SerialName("chamfer")
+    CHAMFER("chamfer"),
 }
 
 /**
@@ -362,8 +541,14 @@ data class Document(
         // sketches on faces; version 5 makes code features Kotlin scripts, and every file names its version; version 6
         // adds intersections, version 7 operations on code features, version 8 extrusions without end, version 9
         // press-pulls, version 10 construction planes and lines, sketches on them and extrusions up to them, and
-        // version 11 parts: a document of several, and parameters of its own, an older file being one part.
-        const val VERSION = 11
+        // version 11 parts: a document of several, and parameters of its own, an older file being one part, version 12
+        // extrusions of some of a sketch's regions, version 13 a sketch's sizes where they were dragged to, and version 14
+        // extrusions linked to a face by how it was made, and the outlines they keep when unlinked, version 15 blends:
+        // fillets and chamfers on edges named by their faces, version 16 rays, planes through three points and
+        // extrusions up to a face, version 17 revolves: a sketch's regions turned about an axis in its plane, version 18
+        // lines held on one straight line in a sketch, version 19 angles between a sketch's lines, and version 20
+        // patterns.
+        const val VERSION = 20
 
         /** A document of [part] alone, without parameters of its own. */
         fun of(part: Part): Document = Document(

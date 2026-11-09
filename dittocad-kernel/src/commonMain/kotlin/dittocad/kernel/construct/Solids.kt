@@ -20,7 +20,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
-import dittocad.numbers.Notation
+import dittocad.numbers.Message
 import kotlin.math.atan2
 
 /** The roles of the faces an extrusion makes; a face is named `<prefix>.<role>`. */
@@ -61,12 +61,90 @@ object Solids {
             if (distance <= tolerance.linear) {
                 fail(
                     FailureKind.INVALID_INPUT,
-                    "an extrusion of ${Notation.DEFAULT.length(distance)} has no thickness",
-                    remedy = "use a distance larger than ${Notation.DEFAULT.length(tolerance.linear)}",
+                    Message.say("an extrusion of {} has no thickness", Message.Size.Length(distance)),
+                    fix = Message.say("use a distance larger than {}", Message.Size.Length(tolerance.linear)),
                 )
             }
             Extrusion(frame, distance, name, tolerance).build(profile)
         }
+
+    /**
+     * [profile], drawn in [frame]'s xy plane on one side of [axis], a line in that plane, turned [angle] radians about the
+     * axis, right-handed about its direction: a whole turn at 2π closes the solid, and any less is closed by the profile
+     * where the turn starts and where it ends ([RevolutionRoles]). A piece on the axis sweeps nothing; a profile across it
+     * is refused.
+     */
+    fun revolve(
+        profile: Profile,
+        frame: Frame,
+        axis: Axis2,
+        angle: Double,
+        name: String,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+    ): Outcome<Body> = outcomeOf {
+        val finite = angle.isFinite() && axis.point.isFinite && axis.direction.isFinite && profile.loops.all { it.isFinite }
+        if (!finite || axis.direction.length <= tolerance.linear) {
+            fail(
+                FailureKind.INVALID_INPUT,
+                "a revolution's angle, axis or profile is not a finite number",
+                at = listOf(frame.origin),
+                remedy = "check its sizes and its axis",
+            )
+        }
+        if (angle <= tolerance.angular || angle > TWO_PI + tolerance.angular) {
+            fail(FailureKind.INVALID_INPUT, "a revolution turns more than nothing and at most a whole turn", at = listOf(frame.origin))
+        }
+        val along = axis.direction * (1.0 / axis.direction.length)
+        val left = Vec2(-along.y, along.x)
+        val reach = profile.loops.flatMap { it.points() }.map { (it - axis.point) dot left }
+        // The profile's side of the axis becomes the turn's x; across the axis is refused as the turn is built.
+        val toward = if ((reach.maxOrNull() ?: 0.0) > tolerance.linear) left else left * -1.0
+        val mirrored = (toward cross along) < 0.0
+        val local = { p: Vec2 -> (p - axis.point).let { Vec2(it dot toward, it dot along) } }
+        val turned = Frame(
+            frame.origin + frame.x * axis.point.x + frame.y * axis.point.y,
+            frame.x * toward.x + frame.y * toward.y,
+            frame.x * along.x + frame.y * along.y,
+        )
+        Revolution(turned, angle.coerceAtMost(TWO_PI), name, tolerance).build(profile.mapped(local, mirrored))
+    }
+}
+
+/** A line in a profile's plane, in its frame's xy coordinates: through [point], along [direction]. */
+data class Axis2(val point: Vec2, val direction: Vec2)
+
+/** The loop's points: its corners, and a circle's centre and the ends of its across. */
+private fun ProfileLoop.points(): List<Vec2> = when (this) {
+    is ProfileLoop.Path -> listOf(start) + segments.flatMap { segment ->
+        when (segment) {
+            is Segment.LineTo -> listOf(segment.end)
+            is Segment.ArcTo -> listOf(segment.end, segment.centre)
+        }
+    }
+    is ProfileLoop.Round -> listOf(
+        centre,
+        centre + Vec2(radius, 0.0),
+        centre - Vec2(radius, 0.0),
+        centre + Vec2(0.0, radius),
+        centre - Vec2(0.0, radius),
+    )
+}
+
+/** The profile with every point moved by [map], its arcs turning the other way where [mirrored]. */
+private fun Profile.mapped(map: (Vec2) -> Vec2, mirrored: Boolean): Profile {
+    fun loop(loop: ProfileLoop): ProfileLoop = when (loop) {
+        is ProfileLoop.Round -> ProfileLoop.Round(map(loop.centre), loop.radius, loop.counterclockwise != mirrored)
+        is ProfileLoop.Path -> ProfileLoop.Path(
+            map(loop.start),
+            loop.segments.map { segment ->
+                when (segment) {
+                    is Segment.LineTo -> Segment.LineTo(map(segment.end))
+                    is Segment.ArcTo -> Segment.ArcTo(map(segment.end), map(segment.centre), segment.counterclockwise != mirrored)
+                }
+            },
+        )
+    }
+    return Profile(loop(outer), holes.map(::loop))
 }
 
 private class Extrusion(val frame: Frame, val distance: Double, val prefix: String, val tolerance: Tolerance) {
@@ -97,7 +175,7 @@ private class Extrusion(val frame: Frame, val distance: Double, val prefix: Stri
 
     private fun sweepRound(loop: ProfileLoop.Round, index: Int): Swept {
         if (loop.radius <= tolerance.linear) {
-            fail(FailureKind.INVALID_INPUT, "a circle of radius ${Notation.DEFAULT.length(loop.radius)} is a point")
+            fail(FailureKind.INVALID_INPUT, Message.say("a circle of radius {} is a point", Message.Size.Length(loop.radius)))
         }
         val centre = point(loop.centre)
         val (bottomEdge, topEdge) = listOf(centre, centre + up).map { at ->

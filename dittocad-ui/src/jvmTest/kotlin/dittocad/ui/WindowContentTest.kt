@@ -56,7 +56,7 @@ class WindowContentTest {
         assertEquals(ElementId("E1"), bracket.view.editing)
         onNodeWithTag(EDITING_PATH).assertExists()
         assertEquals(listOf("disc extrude", "bore cut"), texts(VOLUME_ROW), "the panel shows what the element is composed of")
-        onNode(hasText(PART) and hasAnyAncestor(hasTestTag(EDITING_PATH))).performClick()
+        onNode(hasText("Part 1") and hasAnyAncestor(hasTestTag(EDITING_PATH))).performClick()
         assertEquals(null, bracket.view.editing, "the path goes back to the part")
         onNodeWithTag(EDITING_PATH).assertDoesNotExist()
     }
@@ -66,13 +66,13 @@ class WindowContentTest {
         setContent { App(workspace()) }
         onAllNodesWithText(SampleModel.TITLE).assertCountEquals(1)
         onNode(hasText("Elements") and hasAnyAncestor(hasTestTag("$PANEL:Elements"))).assertExists()
-        onNode(hasText(PART) and hasAnyAncestor(hasTestTag("$PANEL:Inspector"))).assertExists()
+        onNode(hasText("Part 1") and hasAnyAncestor(hasTestTag("$PANEL_TITLE:Inspector"))).assertExists()
     }
 
     @Test
     fun aPanelTooShortForWhatItHoldsShowsThatThereIsMoreBelowAndScrollsToIt() = runComposeUiTest {
         val workspace = workspace()
-        val many = (1..30).fold(workspace.front!!.document) { document, n -> document.withParameter("length$n", "$n mm") }
+        val many = (1..30).fold(workspace.front!!.part) { part, n -> part.withParameter("length$n", "$n mm") }
         workspace.front!!.change(many)
         setContent { App(workspace) }
         onAllNodesWithContentDescription("Scroll up").assertCountEquals(0)
@@ -126,7 +126,7 @@ class WindowContentTest {
     }
 
     private fun circle(session: Session) =
-        ((session.document.feature(FeatureId("F3")).definition as FeatureDefinition.Extrude).profile as ProfileDefinition.Circle)
+        ((session.part.feature(FeatureId("F3")).definition as FeatureDefinition.Extrude).profile as ProfileDefinition.Circle)
 
     @Test
     fun keysBoundWithoutAModifierLeaveTypingAlone() = runComposeUiTest {
@@ -206,14 +206,14 @@ class WindowContentTest {
         val workspace = workspace()
         setContent { App(workspace) }
         onNodeWithTag(START_LIST).assertDoesNotExist()
-        workspace.newPart()
+        workspace.newDocument()
         waitForIdle()
         onNodeWithTag(START_LIST).assertExists()
         onNodeWithText("Add box").performClick()
         waitForIdle()
-        assertTrue(checkNotNull(workspace.front).document.features.isNotEmpty(), "a box is added")
+        assertTrue(checkNotNull(workspace.front).part.features.isNotEmpty(), "a box is added")
         onNodeWithTag(START_LIST).assertDoesNotExist()
-        workspace.newPart()
+        workspace.newDocument()
         waitForIdle()
         onNodeWithContentDescription("Dismiss").performClick()
         onNodeWithTag(START_LIST).assertDoesNotExist()
@@ -267,7 +267,7 @@ class WindowContentTest {
         setContent { App(workspace) }
         onNodeWithText("Infinite").performClick()
         waitForIdle()
-        val cut = session.document.feature(plate).definition as dittocad.model.document.FeatureDefinition.Extrude
+        val cut = session.part.feature(plate).definition as dittocad.model.document.FeatureDefinition.Extrude
         assertTrue(cut.operation is dittocad.model.document.Operation.Cut, "an infinite plate cuts: ${cut.operation}")
         assertTrue(session.evaluation.problems.none { "without end" in it.message }, "${session.evaluation.problems}")
     }
@@ -291,7 +291,7 @@ class WindowContentTest {
         assertTrue(session.view.camera.orthographic, "the view is parallel")
         session.view.frameAll()
         assertEquals(Projection.ORTHOGRAPHIC, session.view.camera.projection, "framing keeps the choice")
-        workspace.newPart()
+        workspace.newDocument()
         assertEquals(Projection.ORTHOGRAPHIC, checkNotNull(workspace.front).view.camera.projection, "a new part takes the choice")
         assertEquals(FaceSizes.OVERALL, session.view.faceSizes, "a face shows its overall sizes at first")
         onNodeWithTag(VIEW_MENU).performClick()
@@ -336,10 +336,10 @@ class WindowContentTest {
         val workspace = workspace()
         setContent { App(workspace) }
         workspace.paletteOpen = true
-        onNodeWithTag(COMMAND_PALETTE_FIELD).performTextInput("new part")
+        onNodeWithTag(COMMAND_PALETTE_FIELD).performTextInput("new document")
         onNodeWithTag(COMMAND_PALETTE_FIELD).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        assertEquals(2, workspace.parts.size, "New part ran")
+        assertEquals(2, workspace.documents.size, "New document ran")
         assertTrue(!workspace.paletteOpen)
     }
 
@@ -351,7 +351,7 @@ class WindowContentTest {
         assertTrue(workspace.shown is Tab.Start)
         onAllNodesWithTag(START_CHOICE)[0].performClick()
         assertEquals(2, workspace.tabs.size, "the part opens in the start page's own tab")
-        assertEquals(listOf(SampleModel.TITLE, "Untitled part"), workspace.parts.map { it.title })
+        assertEquals(listOf(SampleModel.TITLE, "Untitled"), workspace.documents.map { it.title })
     }
 
     @Test
@@ -359,6 +359,8 @@ class WindowContentTest {
         val workspace = workspace()
         setContent { App(workspace) }
         workspace.openSettings()
+        waitForIdle()
+        onNodeWithText("Keybindings").performClick()
         onNodeWithText("F").performClick()
         onNodeWithTag(KEY_RECORDER).performKeyInput { pressKey(Key.G) }
         waitForIdle()
@@ -429,7 +431,7 @@ class WindowContentTest {
     fun theMenuListsTheCommandsWithTheirKeys() = runComposeUiTest {
         setContent { App(workspace()) }
         onNodeWithContentDescription("Menu").performClick()
-        onNodeWithText("New part").assertExists()
+        onNodeWithText("New document").assertExists()
         onNodeWithText("Ctrl+T").assertExists()
         onNodeWithText("Close tab").assertExists()
     }

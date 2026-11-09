@@ -68,14 +68,23 @@ fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?)
             shortcut = workspace.keymap.keysFor(Commands.PALETTE),
             hidden = workspace.paletteOpen,
         ),
-        undoRedo = TitleBarUndoRedo(
-            canUndo = front?.canUndo == true,
-            canRedo = front?.canRedo == true,
-            onUndo = { front?.undo() },
-            onRedo = { front?.redo() },
-            undoTooltip = withKeys("Undo", Commands.UNDO),
-            redoTooltip = withKeys("Redo", Commands.REDO),
-        ),
+        undoRedo = front.let { session ->
+            val undoSteps = session?.undoSteps.orEmpty()
+            val redoSteps = session?.redoSteps.orEmpty()
+            TitleBarUndoRedo(
+                canUndo = session?.canUndo == true,
+                canRedo = session?.canRedo == true,
+                onUndo = { session?.undo() },
+                onRedo = { session?.redo() },
+                // Each names what it would do: "Undo Set Distance of plate to 25 mm".
+                undoTooltip = withKeys(listOfNotNull("Undo", undoSteps.firstOrNull()).joinToString(" "), Commands.UNDO),
+                redoTooltip = withKeys(listOfNotNull("Redo", redoSteps.firstOrNull()).joinToString(" "), Commands.REDO),
+                undoSteps = undoSteps,
+                redoSteps = redoSteps,
+                onUndoSteps = { session?.undo(it) },
+                onRedoSteps = { session?.redo(it) },
+            )
+        },
         onNewTab = workspace::openStart,
         onMoveTab = workspace::move,
         newTabDescription = withKeys("New tab", Commands.NEW_TAB),

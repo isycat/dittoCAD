@@ -1,5 +1,7 @@
 package dittocad.kernel.topology
 
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.ConicalSpiral
@@ -11,17 +13,20 @@ import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.MitreSeam
 import dittocad.kernel.geometry.NormalFoot
+import dittocad.kernel.geometry.Parabola
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Scan
 import dittocad.kernel.geometry.SectionAcross
+import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TorusSection
 import dittocad.kernel.geometry.TouchingBranch
+import dittocad.kernel.geometry.chords
 import dittocad.kernel.geometry.monotoneRoot
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
@@ -79,6 +84,7 @@ internal val Face.extent: Aabb
             Vec3(widest, widest, widest).let { swell -> Aabb(bounds.min - swell * 2.0, bounds.max + swell * 2.0) }
         }
         is Ruled -> bounds
+        is SetbackPatch -> shape.box
     }
 
 private fun box(centre: Vec3, half: Vec3) = Aabb(centre - half, centre + half)
@@ -87,6 +93,8 @@ private fun box(centre: Vec3, half: Vec3) = Aabb(centre - half, centre + half)
 fun Face.locate(p: Vec3, tolerance: Tolerance): Containment {
     if (edges.any { it.bounds.contains(p, tolerance.linear) && it.distanceTo(p) <= tolerance.linear }) return Containment.BOUNDARY
     val uv = surface.parameters(p)
+    // A set-back corner's face is its whole patch.
+    (surface as? SetbackPatch)?.let { return if (it.inside(uv)) Containment.INSIDE else Containment.OUTSIDE }
     val scan = surface.scan(surface.scanLevel(uv))
     val height = scan.height(p)
     val above = edges.filterNot { scan.clears(it.bounds, tolerance.linear) }.sumOf { edge -> edge.crossings(scan).count { it > height } }
@@ -98,6 +106,7 @@ fun Face.locate(p: Vec3, tolerance: Tolerance): Containment {
  * across the face, then its thirds, so a face whose middles all lie on one line still has points off it.
  */
 internal fun Face.interiorPoints(): List<Vec3> {
+    (surface as? SetbackPatch)?.let { return it.interior() }
     val (low, high) = scanRange()
     return LEVEL_ORDER.flatMap { fraction ->
         val scan = surface.scan(low + (high - low) * fraction)
@@ -130,7 +139,14 @@ private val LEVEL_ORDER = listOf(0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875, 0.
 internal fun Loop.parameterPolyline(surface: Surface): List<Vec2> {
     val samples = coedges.flatMap { coedge ->
         val span = coedge.endParameter - coedge.startParameter
-        val steps = coedge.edge.curve.polylineSteps(span)
+        val steps = coedge.edge.curve.polylineSteps(coedge.startParameter, coedge.endParameter)
+        if (steps > MAX_POLYLINE_STEPS) {
+            fail(
+                FailureKind.LIMIT_EXCEEDED,
+                "an edge along a ${coedge.edge.curve::class.simpleName} would be drawn in $steps pieces, more than $MAX_POLYLINE_STEPS",
+                listOf(coedge.edge.midpoint),
+            )
+        }
         (0 until steps).map { surface.parameters(coedge.edge.curve.point(coedge.startParameter + span * it / steps)) }
     }
     val period = surface.periodU ?: return samples + samples.first()
@@ -140,20 +156,30 @@ internal fun Loop.parameterPolyline(surface: Surface): List<Vec2> {
     }
 }
 
-private fun Curve.polylineSteps(span: Double): Int = when (this) {
+private fun Curve.polylineSteps(from: Double, to: Double): Int = polylineSteps(to - from, from, to)
+
+private fun Curve.polylineSteps(span: Double, from: Double, to: Double): Int = when (this) {
     is Line -> 1
     is Circle, is Ellipse, is TorusSection, is MitreSeam, is NormalFoot, is SectionAcross, is ConicalSpiral -> max(
         MIN_ARC_STEPS,
         ceil(abs(span) / (PI / ARC_STEPS_PER_HALF_TURN)).toInt(),
     )
-    is IntersectionCurve -> max(MIN_ARC_STEPS, ceil(abs(span) / (leastRadius * PI / ARC_STEPS_PER_HALF_TURN)).toInt())
-    is TouchingBranch -> max(MIN_ARC_STEPS, ceil(abs(span) / (leastRadius * PI / ARC_STEPS_PER_HALF_TURN)).toInt())
+    is IntersectionCurve -> max(MIN_ARC_STEPS, ceil(chords(from, to, ::arcSteps)).toInt())
+    is TouchingBranch -> max(MIN_ARC_STEPS, ceil(chords(from, to, ::arcSteps)).toInt())
     is ContactCurve -> max(MIN_ARC_STEPS, ceil(abs(span) / (period ?: abs(span)) * CONTACT_STEPS_PER_TURN).toInt())
+    is Parabola -> max(MIN_ARC_STEPS, ceil(abs(span) * PARABOLA_STEPS).toInt())
 }
+
+/** As many steps along [length] as an arc of its [curvature] takes at [ARC_STEPS_PER_HALF_TURN] a half turn. */
+private fun arcSteps(length: Double, curvature: Double): Double = length * curvature * ARC_STEPS_PER_HALF_TURN / PI
 
 private const val MIN_ARC_STEPS = 4
 private const val ARC_STEPS_PER_HALF_TURN = 16
 private const val CONTACT_STEPS_PER_TURN = 128
+private const val PARABOLA_STEPS = 16
+
+/** The most pieces one edge of a loop is drawn in to find the loop's shape in surface parameters. */
+private const val MAX_POLYLINE_STEPS = 1 shl 14
 
 /** The number of turns this loop makes around a periodic surface: zero for a loop that can shrink to a point. */
 internal fun List<Vec2>.windings(period: Double?): Int = if (period == null) 0 else round((last().x - first().x) / period).toInt()

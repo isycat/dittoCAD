@@ -62,6 +62,15 @@ data class Suggestion(val label: String, val insert: String, val signature: Stri
 /** What may be written at a caret: [items], best first, each replacing [replacing], the part of a name typed there. */
 data class Suggestions(val replacing: Span, val items: List<Suggestion>)
 
+/** Where a name in a script leads: to where the script declares it, or to the model's parameter of that name. */
+sealed interface Declaration {
+    /** Declared in the script, the name written at [span]. */
+    data class InSource(val span: Span) : Declaration
+
+    /** The model's parameter [name]. */
+    data class OfModel(val name: String) : Declaration
+}
+
 /** Help in editing a language's scripts, cheap enough for every keystroke and never stopped by half-typed code. */
 interface Assist {
     /** [source]'s tokens in order, with the model's [parameters] coloured as parameters; never fails. */
@@ -74,4 +83,17 @@ interface Assist {
      * there, in any case; none inside a string or a comment.
      */
     fun suggestions(source: String, caret: Int, parameters: Map<String, Quantity> = emptyMap()): Suggestions
+
+    /**
+     * Where the name at [caret] in [source] leads: the declaration in scope there that it reads, or the model's
+     * parameter of that name among [parameters]; null for any other name, or none at the caret.
+     */
+    fun declarationAt(source: String, caret: Int, parameters: Set<String> = emptySet()): Declaration? = null
+
+    /**
+     * [source] with the name at [caret], which the source declares, and every use of that declaration renamed [name];
+     * null where there is no such name, [name] is not a name, or it is one already declared where the renamed one is
+     * read.
+     */
+    fun renamed(source: String, caret: Int, name: String): String? = null
 }

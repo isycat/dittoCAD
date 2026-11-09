@@ -49,6 +49,19 @@ class CodeOperationsTest {
     private val pinsInPlate = 2 * PI * 25.0 * 20.0
 
     @Test
+    fun aScriptRevolvesAsTheWindowDoesByPappus() {
+        val source = "volume(\"ring\", revolve(rectangle(10.mm, 30.mm).at(10.mm, 0.mm), 360.deg))\n" +
+            "volume(\"torus\", revolve(circle(5.mm).at(15.mm, 10.mm), 180.deg).move(100.mm, 0.mm, 0.mm))"
+        val evaluation = evaluate(Part().adding("turned", FeatureDefinition.Code(source)).first)
+        assertNear(
+            PI * (20.0 * 20.0 - 10.0 * 10.0) * 30.0,
+            volume(evaluation, BodyId("F1/ring")),
+            "the ring: area times the centroid's path",
+        )
+        assertNear(PI * PI * 15.0 * 25.0, volume(evaluation, BodyId("F1/torus")), "half a torus, π²·R·r²")
+    }
+
+    @Test
     fun aScriptThatMakesANewBodyStillMakesItsOwnBodies() {
         val evaluation = evaluate(document(Operation.NewBody))
         assertEquals(setOf(plate, BodyId("F2/a"), BodyId("F2/b")), evaluation.bodies.keys)
@@ -81,7 +94,7 @@ class CodeOperationsTest {
         }
         val evaluation = Evaluator(scripts = scripts).evaluate(document)
         val problem = assertIs<FeatureOutcome.Failed>(evaluation.outcomes[FeatureId("F2")]).problem
-        assertTrue("declares no body" in problem.message, problem.message)
+        assertTrue("declares no volume" in problem.message, problem.message)
     }
 
     @Test

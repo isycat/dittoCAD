@@ -3,6 +3,8 @@ package dittocad.kernel.geometry
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -208,3 +210,26 @@ private fun casteljau(controls: List<Vec3>, s: Double): Vec3 =
     generateSequence(controls) { level -> level.zipWithNext { a, b -> a + (b - a) * s }.takeIf { it.isNotEmpty() } }.last().single()
 
 private fun differences(controls: List<Vec3>): List<Vec3> = controls.zipWithNext { a, b -> b - a }
+
+/**
+ * How many chords divide the curve from [from] to [to], each piece of its trace taking what [perPiece] gives for its
+ * length and its own curvature bound, in proportion to how much of the piece the span covers: a piece that bends
+ * sharply elsewhere on the branch costs the span nothing.
+ */
+internal fun IntersectionCurve.chords(from: Double, to: Double, perPiece: (Double, Double) -> Double): Double {
+    val (low, high) = minOf(from, to) to maxOf(from, to)
+    val period = trace.period
+    val shifts = if (period ==
+        null
+    ) {
+        listOf(0.0)
+    } else {
+        ((floor(low / period).toInt() - 1)..(ceil(high / period).toInt() + 1)).map { it * period }
+    }
+    return trace.pieces.sumOf { piece ->
+        shifts.sumOf { shift ->
+            val overlap = minOf(high, piece.to + shift) - maxOf(low, piece.from + shift)
+            if (overlap <= 0.0 || piece.length <= 0.0) 0.0 else perPiece(piece.length, piece.curvature) * overlap / piece.length
+        }
+    }
+}

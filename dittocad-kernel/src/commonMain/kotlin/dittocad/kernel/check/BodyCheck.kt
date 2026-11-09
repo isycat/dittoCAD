@@ -5,11 +5,16 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FaceName
-import dittocad.numbers.Notation
+import dittocad.numbers.Message
 import kotlin.math.abs
 
 /** A defect the structural check found, with where it is. */
-data class Finding(val message: String, val at: Vec3? = null, val faces: List<FaceName> = emptyList())
+data class Finding(val said: Message, val at: Vec3? = null, val faces: List<FaceName> = emptyList()) {
+    constructor(message: String, at: Vec3? = null, faces: List<FaceName> = emptyList()) : this(Message.of(message), at, faces)
+
+    /** What is wrong, its sizes in millimetres. */
+    val message: String get() = said.toString()
+}
 
 /** Structural and geometric checks every solid must pass. An empty list means the body is a valid closed solid. */
 object BodyCheck {
@@ -60,7 +65,7 @@ object BodyCheck {
     private fun geometry(body: Body, tolerance: Tolerance): List<Finding> = body.faces.flatMap { face ->
         face.edges.mapNotNull { edge ->
             val gap = abs(face.surface.signedDistance(edge.midpoint))
-            Finding("an edge lies ${Notation.DEFAULT.length(gap)} off ${face.name}", edge.midpoint, listOf(face.name))
+            Finding(Message.say("an edge lies {} off ${face.name}", Message.Size.Length(gap)), edge.midpoint, listOf(face.name))
                 .takeIf { gap > tolerance.linear }
         }
     }
@@ -80,6 +85,12 @@ object BodyCheck {
 
     private fun orientation(body: Body): List<Finding> {
         val volume = MassProperties.of(body).volume
-        return if (volume > 0.0) emptyList() else listOf(Finding("the body encloses a volume of ${Notation.DEFAULT.volume(volume)}"))
+        return if (volume >
+            0.0
+        ) {
+            emptyList()
+        } else {
+            listOf(Finding(Message.say("the body encloses a volume of {}", Message.Size.Volume(volume))))
+        }
     }
 }

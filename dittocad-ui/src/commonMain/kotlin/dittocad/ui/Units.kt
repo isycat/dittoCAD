@@ -1,9 +1,13 @@
 package dittocad.ui
 
+import dittocad.code.ExactQuantity
 import dittocad.code.units.Dimension
+import dittocad.code.units.Quantity
 import dittocad.numbers.AngleUnit
 import dittocad.numbers.LengthUnit
+import dittocad.numbers.Message
 import dittocad.numbers.Notation
+import dittocad.numbers.Precision
 import dittocad.code.units.Unit as MeasureUnit
 
 /**
@@ -21,6 +25,20 @@ object Units {
 
     /** How numbers are written with their units. */
     val shown: Notation get() = Notation(lengthUnit = length, angleUnit = angle)
+
+    /** How a value is written back as typed, in the units shown: to the 15 significant digits a double holds. */
+    private val typedNotation: Notation get() = shown.copy(precision = Precision.TYPED)
+
+    /** [value] written as a value is typed, as `25.4 mm`; null for a kind of value typing has no unit for, an area. */
+    fun typed(value: ExactQuantity): String? = value.takeIf { it.dimension in TYPED_DIMENSIONS }?.written(typedNotation)
+
+    /** [value] written as typed, from its double, where it has no exact value. */
+    fun typed(value: Quantity): String? = value.takeIf { it.dimension in TYPED_DIMENSIONS }?.written(typedNotation)
+
+    private val TYPED_DIMENSIONS = setOf(Dimension.LENGTH, Dimension.ANGLE, Dimension.NONE)
+
+    /** [message] as the user reads it: its sizes in the units shown. */
+    fun written(message: Message): String = message.written(shown)
 
     /** How lengths are written on the model, where the unit is stated once and each length goes without it. */
     val onModel: Notation get() = shown.copy(lengthUnitShown = false)

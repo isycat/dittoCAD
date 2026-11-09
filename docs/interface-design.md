@@ -69,17 +69,40 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
 - **View cube** (top right): the camera's orientation, with the X, Y and Z axes from its corner at the origin; a
   click turns to a face, an edge or a corner view, and a click on the view already shown turns to the opposite one.
   Looking straight down or up keeps the view's turn about the vertical, to the nearest quarter. While the pointer is
-  over the cube, two curved arrows by its top right turn the view a quarter turn about the vertical, the model turning
-  on the screen the way each points. The camera never rolls: Z stays up.
+  over the cube, two curved arrows by its top right turn the view a quarter turn about the vertical, the way each
+  points, the model turning on the screen the other way. The camera never rolls: Z stays up.
+- **Move handle** (on the model): a selected volume with an origin of its own (an extrusion of a rectangle or a
+  circle, a sketch placed by its own origin, a construction plane or line) shows moonshine's move gizmo at that origin:
+  an arrow along each of X, Y and Z in the axis's colour, the same length on the screen at any zoom. Dragging one
+  moves the origin along its axis, snapping as every handle does, its coordinate drawn live from the axis's zero, as
+  one edit that undoes at once; a click waits for a target to bring the origin to, and opens the coordinate for
+  typing past the arrow's head. What has no origin of its own (a script, a sketched extrusion, which starts on its
+  sketch, a sketch on a face or plane, an element, the part) shows none: never one at a centre.
+- **Extrude from a face** (a picked flat face's actions): a new volume swept out from the face, 10 mm to start, linked
+  to the face by how it was made, so it follows the face through edits and waits while an edit makes it vanish; its
+  distance drags from its end. Its inspector says what it follows in the part's words. **Unlink**, on such a volume or
+  on an element holding one, keeps the outline it sweeps now and lets the face go; offered only where the face is
+  there to keep.
+- **Construction geometry** (over the model): construction planes, lines and rays drawn where they pass the model, a
+  plane as a faint square as wide as the model, a line dashed across it, a ray from its point with an arrow its way;
+  the selected one in the accent. A picked flat face, three points, a straight edge along an axis or a point offer a
+  plane or a line placed there, by the numbers read off the geometry now. A line runs both ways or, as a ray, along or
+  against its axis; a plane through three points edits its points. An extrusion runs up to a construction plane, or up
+  to a flat face picked in the view, which it follows.
 - **Status line** (bottom): evaluation state and time, the selection in words, the units, problems with a click to
   the first, and at its right end the eye: the view menu (orthographic, perspective, or perspective with ortho faces,
   the default; overall sizes or every edge's; what the view turns about; reset the view).
 
 ## Editing in place
 
+- A document is an assembly of parts, and everything made is in a part. A new document starts in its one part. The
+  part being edited is what selection reaches; the other parts stay drawn, dimmed and fixed. Escape out of a part, or a
+  click on the document in the breadcrumb, looks at the document whole: there a click picks a part as a whole, on the
+  model or in the elements panel, and a double click opens it.
 - Double-click an element, in the viewport or the panel, or press its edit button: it opens where it is. The rest of
   the part stays drawn, dimmed and fixed; the breadcrumb at the top of the viewport says where editing is
-  (Part › Bracket › Boss); Escape or a click on the breadcrumb goes back up.
+  (Bracket › Part 1 › Boss, shown while an element is open or the document has several parts); Escape or a click on
+  the breadcrumb goes back up.
 - Inside an element, its volumes and elements are what selection reaches; new volumes are added from the palette or
   the selection's actions (a sketch on a face, then push/pull; a primitive; code).
 - An element is a unit of caching (plan §4): what is drawn while editing is the element's own cached result, and
@@ -151,7 +174,7 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
 |---|---|
 | Title bar, theme, palette, opening card, icons | Built; the palette finds commands, the selection's actions first, then the part's elements, features and parameters |
 | Sizes on the model (read) | Built for faces and clearances |
-| Viewport | Built, painted on the GPU through Skia in an exact back-to-front order: the face under the pointer lit, Shift to add to the selection, orbit, pan, zoom towards the pointer |
+| Viewport | Built, painted on the GPU through Skia in an exact back-to-front order: the vertex, edge or face under the pointer lit, a vertex first within a few pixels, then an edge, then the face; Shift to add to the selection; a picked edge shows its length or radius, a vertex where it is, two edges their angle or distance, two vertices theirs; orbit, pan, zoom towards the pointer |
 | Floating panels, elements panel, inspector, view cube, status line | Built: panels collapse to their edge, move sides and resize, their places kept per user; the view cube turns to 26 views with an eased turn; the elements panel reads each body's composition from what its features did, until elements are in the model |
 | Editing in place, breadcrumb | Built on the model's elements (plan §4): an element opens in place from its edit button, a double click on its row or on a face it made, or Enter; its own result is drawn with the rest of the part faded and out of reach; what is added goes into it; the path at the top and Escape go back. New elements, an element made of a feature, and deleting one are commands |
 | Actions by the selection, right-click menu | Built for what the model does today: frame, hide, isolate, select the feature that made a face, suppress, delete; actions that make geometry from a face wait for sketches and face references (plan §4) |

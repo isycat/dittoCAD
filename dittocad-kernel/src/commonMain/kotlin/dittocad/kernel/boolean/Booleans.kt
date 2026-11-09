@@ -12,10 +12,9 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
-import dittocad.kernel.topology.extent
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
-import dittocad.numbers.Notation
+import dittocad.numbers.Message
 import kotlin.math.abs
 
 enum class BooleanKind { UNION, SUBTRACTION, INTERSECTION }
@@ -54,7 +53,7 @@ private class BooleanOperation(val kind: BooleanKind, val target: Body, val tool
         if (findings.isNotEmpty()) {
             fail(
                 FailureKind.INVALID_RESULT,
-                "the ${kind.name.lowercase()} produced an invalid solid: ${findings.joinToString("; ") { it.message }}",
+                Message.of("the ${kind.name.lowercase()} produced an invalid solid: ") + Message.joined(findings.map { it.said }, "; "),
                 at = findings.mapNotNull { it.at },
                 faces = findings.flatMap { it.faces },
             )
@@ -111,11 +110,8 @@ private class BooleanOperation(val kind: BooleanKind, val target: Body, val tool
      * a face of the other only touches this one there, on a surface it does not share.
      */
     private fun sideAt(face: Face, point: Vec3, other: Body): Side? {
-        val sharing = other.faces
-            .filter {
-                it.extent.contains(point, tolerance.linear) &&
-                    abs(it.surface.signedDistance(point)) <= tolerance.linear
-            }
+        val sharing = other.faceTree.holding(point, tolerance.linear).map(other.faces::get)
+            .filter { abs(it.surface.signedDistance(point)) <= tolerance.linear }
             .map { it to it.locate(point, tolerance) }
             .filter { it.second != Containment.OUTSIDE }
         val touching = sharing.any { (other, _) -> !other.surface.coincidesWith(face.surface, tolerance, point) }
@@ -140,10 +136,10 @@ private class BooleanOperation(val kind: BooleanKind, val target: Body, val tool
         if (crowded.isEmpty()) return
         fail(
             FailureKind.NON_MANIFOLD_RESULT,
-            "the result would meet itself along ${crowded.size} edge(s), where more than two faces share an edge",
+            Message.of("the result would meet itself along ${crowded.size} edge(s), where more than two faces share an edge"),
             at = crowded.keys.map { it.midpoint },
             faces = crowded.values.flatten().map { it.first.name }.distinct(),
-            remedy = "move the operands so they overlap by more than ${Notation.DEFAULT.length(tolerance.linear)} or stay apart",
+            fix = Message.say("move the operands so they overlap by more than {} or stay apart", Message.Size.Length(tolerance.linear)),
         )
     }
 

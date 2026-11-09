@@ -1,20 +1,30 @@
 package dittocad.ui
 
 import dittocad.code.units.Quantity
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
+import dittocad.model.document.FeatureId
+import dittocad.model.document.ShownAt
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.viewport.Annotation
+import dittocad.viewport.Camera
 import kotlin.math.abs
 
 /**
  * A size shown on an open sketch, and what setting it does: [set] is the sketch with the size made an expression. A
- * dimension the sketch has is edited in place; what an element measures, where it has no dimension, becomes one.
+ * dimension the sketch has is edited in place; what an element measures, where it has no dimension, becomes one. A
+ * dimension is dragged to where it reads best: [place] is the sketch with it shown at a point of its plane.
  */
-class SketchSize(val shown: DrivenSize, val set: (SketchDefinition, String) -> SketchDefinition)
+class SketchSize(
+    val shown: DrivenSize,
+    val place: ((SketchDefinition, Vec2) -> SketchDefinition)? = null,
+    val set: (SketchDefinition, String) -> SketchDefinition,
+)
 
 /**
  * Every size an open sketch shows: its dimensions, and what each element without one measures, so no element's size
@@ -24,21 +34,32 @@ class SketchSize(val shown: DrivenSize, val set: (SketchDefinition, String) -> S
  */
 fun sketchSizesShown(sketch: SketchDefinition, solved: SolvedSketch, parameters: Map<String, Quantity>): List<SketchSize> {
     val dimensions = sketchSizes(sketch, solved, parameters).map { (index, size) ->
-        SketchSize(size) { definition, expression ->
-            definition.copy(
-                constraints = definition.constraints.mapIndexed { at, old ->
-                    if (at ==
-                        index
-                    ) {
-                        resized(old, expression)
-                    } else {
-                        old
-                    }
-                },
-            )
-        }
+        fun changed(definition: SketchDefinition, change: (SketchConstraint) -> SketchConstraint) =
+            definition.copy(constraints = definition.constraints.mapIndexed { at, old -> if (at == index) change(old) else old })
+        val middle = sizeMiddle(sketch.constraints[index], sketch, solved)
+        SketchSize(
+            size,
+            set = { definition, expression -> changed(definition) { resized(it, expression) } },
+            place = middle?.let { from ->
+                { definition, at -> changed(definition) { shownAt(it, ShownAt(at.x - from.x, at.y - from.y)) } }
+            },
+        )
     }
     return dimensions + measuredSizes(sketch, solved)
+}
+
+/**
+ * The size as shown on sketch [feature] seen through [camera], an image [size] pixels: a dimension dragged on the screen
+ * to a point of the sketch's plane, [frame], is shown there, the whole drag one step of undo.
+ */
+fun SketchSize.dragged(session: Session, feature: FeatureId, camera: Camera, frame: Frame, size: Pair<Int, Int>): DrivenSize {
+    val place = place ?: return shown
+    val move = SizeMove(start = session::beginGesture, end = session::endGesture, to = { at ->
+        onPlane(camera, frame, Vec2(at.x.toDouble(), at.y.toDouble()), size.first, size.second)?.let { point ->
+            session.editSketch(feature) { place(it, point) }
+        }
+    })
+    return DrivenSize(shown.label, shown.expression, shown.annotation, shown.measured, move, shown.dimension)
 }
 
 private fun measuredSizes(sketch: SketchDefinition, solved: SolvedSketch): List<SketchSize> {
@@ -115,6 +136,54 @@ private fun measuredRadius(curve: SketchCurve, solved: SolvedSketch): SketchSize
     }
 }
 
+/** The two ends of what a distance measures, on the sketch's plane: a level or upright one's along its axis. */
+internal fun measuredBetween(constraint: SketchConstraint, solved: SolvedSketch): Pair<Vec2, Vec2>? {
+    val points = solved.geometry.points
+    fun between(a: SketchPointId, b: SketchPointId): Pair<Vec2, Vec2>? = points[a]?.let { from -> points[b]?.let { from to it } }
+    return when (constraint) {
+        is SketchConstraint.Distance -> between(constraint.a, constraint.b)
+        is SketchConstraint.HorizontalDistance -> between(constraint.a, constraint.b)?.let { (a, b) -> a to Vec2(b.x, a.y) }
+        is SketchConstraint.VerticalDistance -> between(constraint.a, constraint.b)?.let { (a, b) -> a to Vec2(a.x, b.y) }
+        else -> null
+    }
+}
+
+/**
+ * What a size's place is measured from, on the sketch's plane: the middle of what it measures, a radius's centre, an
+ * angle's vertex, where its lines meet.
+ */
+fun sizeMiddle(constraint: SketchConstraint, sketch: SketchDefinition, solved: SolvedSketch): Vec2? =
+    measuredBetween(constraint, solved)?.let { (a, b) -> (a + b) * MIDDLE }
+        ?: (constraint as? SketchConstraint.Radius)?.let { radius -> sketch.curves.firstOrNull { it.id == radius.curve } }
+            ?.let(::centreOf)?.let(solved.geometry.points::get)
+        ?: (constraint as? SketchConstraint.Angle)?.let { angleVertex(it, sketch, solved) }
+
+/** Where a sizing constraint's size was dragged to, or null. */
+fun shownAtOf(constraint: SketchConstraint): ShownAt? = when (constraint) {
+    is SketchConstraint.Distance -> constraint.shownAt
+    is SketchConstraint.HorizontalDistance -> constraint.shownAt
+    is SketchConstraint.VerticalDistance -> constraint.shownAt
+    is SketchConstraint.Radius -> constraint.shownAt
+    is SketchConstraint.Angle -> constraint.shownAt
+    else -> null
+}
+
+/** [constraint] with its size shown [at]; one with no size as it is. */
+fun shownAt(constraint: SketchConstraint, at: ShownAt): SketchConstraint = when (constraint) {
+    is SketchConstraint.Distance -> constraint.copy(shownAt = at)
+    is SketchConstraint.HorizontalDistance -> constraint.copy(shownAt = at)
+    is SketchConstraint.VerticalDistance -> constraint.copy(shownAt = at)
+    is SketchConstraint.Radius -> constraint.copy(shownAt = at)
+    is SketchConstraint.Angle -> constraint.copy(shownAt = at)
+    else -> constraint
+}
+
+internal fun centreOf(curve: SketchCurve): SketchPointId? = when (curve) {
+    is SketchCurve.Circle -> curve.centre
+    is SketchCurve.Arc -> curve.centre
+    is SketchCurve.Line -> null
+}
+
 /**
  * A size the curve being drawn has so far, from [from] to [to] in the sketch's plane, reading [text]: a [radius] from
  * its centre, or a length, set off towards [away] where that is given.
@@ -131,7 +200,7 @@ fun liveSizes(mode: SketchMode): List<LiveSize> {
     fun length(a: Vec2, b: Vec2, away: Vec2? = null) = LiveSize(a, b, Units.onModel.length(a.distanceTo(b)), away = away)
     fun radius(centre: Vec2, rim: Vec2) = LiveSize(centre, rim, "R ${Units.onModel.length(centre.distanceTo(rim))}", radius = true)
     return when (mode.tool) {
-        SketchTool.SELECT -> emptyList()
+        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET -> emptyList()
         SketchTool.LINE -> listOfNotNull(placed.lastOrNull()?.let { length(it, pointer) })
         // Each side set off away from the rectangle, outside the shape it measures.
         SketchTool.RECTANGLE -> placed.firstOrNull()?.let { corner ->
@@ -145,6 +214,9 @@ fun liveSizes(mode: SketchMode): List<LiveSize> {
         SketchTool.ARC -> listOfNotNull(placed.firstOrNull()?.let { centre -> radius(centre, placed.getOrNull(1) ?: pointer) })
     }.filter { it.from != it.to }
 }
+
+// What a size's place is measured from: halfway between the two ends it measures.
+private const val MIDDLE = 0.5
 
 // Two lengths this close, relative to their size, are one length: the solver's own tolerance is far finer.
 private const val SAME = 1e-9

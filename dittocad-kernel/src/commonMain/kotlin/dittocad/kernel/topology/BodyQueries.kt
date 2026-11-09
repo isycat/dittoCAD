@@ -23,7 +23,7 @@ private val RAY_DIRECTIONS = listOf(
 /** Whether [p] lies inside this solid, on its boundary or outside it. */
 fun Body.locate(p: Vec3, tolerance: Tolerance): Containment {
     if (isEmpty || !bounds.contains(p, tolerance.linear)) return Containment.OUTSIDE
-    val onBoundary = faces.any { face ->
+    val onBoundary = faceTree.holding(p, tolerance.linear).map(faces::get).any { face ->
         face.bounds.contains(p, tolerance.linear) &&
             abs(face.surface.signedDistance(p)) <= tolerance.linear &&
             face.locate(p, tolerance) != Containment.OUTSIDE
@@ -38,7 +38,7 @@ fun Body.locate(p: Vec3, tolerance: Tolerance): Containment {
 private fun Body.rayCrossings(p: Vec3, direction: Vec3, tolerance: Tolerance): Int? {
     val reach = bounds.size.length + p.distanceTo(bounds.center) + 1.0
     val ray = Line(p, direction)
-    return faces.filter { it.extent.meetsSegment(p, direction, reach, tolerance.linear) }.sumOf { face ->
+    return faceTree.meeting(p, direction, reach, tolerance.linear).map(faces::get).sumOf { face ->
         face.rayHits(ray, reach, tolerance)
             ?: return null
     }

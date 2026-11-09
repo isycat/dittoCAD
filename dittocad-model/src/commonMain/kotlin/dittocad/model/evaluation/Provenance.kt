@@ -14,8 +14,12 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
 
-/** The feature whose geometry [face] came from: every face the model makes is named after its feature's id first. */
-fun makerOf(face: FaceName): FeatureId = FeatureId(face.value.takeWhile { it != BODY_SEPARATOR && it != ROLE_SEPARATOR })
+/**
+ * The feature whose geometry [face] came from: every face the model makes is named after its feature's id first, a
+ * blend's as `<feature>[<faces it lies between>]`.
+ */
+fun makerOf(face: FaceName): FeatureId =
+    FeatureId(face.value.takeWhile { it != BODY_SEPARATOR && it != ROLE_SEPARATOR && it != CUTTERS_OPEN })
 
 /** Every feature [reference] names: the one that made the face, and each whose face split it on the way. */
 fun featuresIn(reference: FaceReference): Set<FeatureId> = reference.value
@@ -47,8 +51,9 @@ fun evaluateExpression(expression: String, parameters: Map<String, Quantity>): C
         }
     }
 
-// A program's faces are named `<feature>/<body>.<role>`, an extrusion's `<feature>.<role>`; a Boolean adds `~` and the
-// face it was cut by to a face it splits, and `#` and a number to each piece.
+// A program's faces are named `<feature>/<body>.<role>`, an extrusion's `<feature>.<role>`, a blend's
+// `<feature>[<face>|<face>]`; a Boolean adds `~` and the face it was cut by to a face it splits, and `#` and a number to
+// each piece.
 private const val SPLIT = '~'
 private const val PIECE = '#'
 private const val CUTTERS_OPEN = '['

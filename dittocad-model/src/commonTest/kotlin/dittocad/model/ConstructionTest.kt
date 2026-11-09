@@ -84,11 +84,11 @@ class ConstructionTest {
     }
 
     @Test
-    fun aPlaneThatIsSlantedToTheProfileOrRunsThroughItOrIsGoneIsAProblem() {
-        val slanted = planes.adding("block", block(Extent.UpTo(plane), plane = SketchPlane.XZ))
+    fun aPlaneThatRunsAlongsideTheProfileOrThroughItOrIsGoneIsAProblem() {
+        val alongside = planes.adding("block", block(Extent.UpTo(plane), plane = SketchPlane.XZ))
         val through = planes.withParameter("h", "0 mm").adding("block", block(Extent.UpTo(plane)))
         val gone = planes.updating(plane) { it.copy(suppressed = true) }.adding("block", block(Extent.UpTo(plane)))
-        listOf(slanted to "not parallel", through to "passes through", gone to "is not there").forEach { (case, said) ->
+        listOf(alongside to "runs alongside", through to "passes through", gone to "is not there").forEach { (case, said) ->
             val (document, block) = case
             val problem = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(document).outcomes[block]).problem
             assertTrue(said in problem.message, problem.message)

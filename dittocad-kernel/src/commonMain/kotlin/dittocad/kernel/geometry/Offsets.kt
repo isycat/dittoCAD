@@ -19,6 +19,7 @@ internal fun Surface.offset(distance: Double): Surface = when (this) {
     is Cone -> Cone(frame, radius + distance * sqrt(1.0 + slope * slope), slope)
     is Pipe -> copy(radius = positive(radius + distance))
     is Ruled -> notCrossable()
+    is SetbackPatch -> notCrossable()
 }
 
 private fun positive(size: Double): Double = size.takeIf { it > 0.0 } ?: fail(
@@ -44,6 +45,7 @@ internal fun Surface.hessian(p: Vec3): Matrix3 = when (this) {
     is Cone -> around(frame, p).let { (radial, distance) -> circling(frame.z, radial, 1.0 / (distance * sqrt(1.0 + slope * slope))) }
     is Pipe -> pipeHessian(this, p)
     is Ruled -> notCrossable()
+    is SetbackPatch -> notCrossable()
 }
 
 /** The unit direction from [frame]'s z axis to [p], square to the axis, with the distance. */
@@ -109,6 +111,7 @@ internal fun Curve.curvature(t: Double): Vec3 = when (this) {
     is Circle -> (point(t) - frame.origin) * (-1.0 / (radius * radius))
     is Ellipse -> bending(derivative(t), (point(t) - frame.origin) * -1.0)
     is TorusSection -> bending(derivative(t), secondDerivative(t))
+    is Parabola -> bending(derivative(t), bend)
     is MitreSeam -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along two blends' seam is not built yet")
     is NormalFoot -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along a chamfer's edge is not built yet")
     is ConicalSpiral -> bending(derivative(t), secondDerivative(t))

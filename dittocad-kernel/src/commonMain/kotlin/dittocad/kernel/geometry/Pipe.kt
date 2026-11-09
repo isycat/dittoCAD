@@ -273,6 +273,7 @@ internal fun Curve.curvatureBound(): Double = when (this) {
     is Ellipse -> maxOf(major / (minor * minor), minor / (major * major))
     is TorusSection, is MitreSeam, is NormalFoot, is TouchingBranch, is SectionAcross -> Double.POSITIVE_INFINITY
     is ConicalSpiral -> curvatureBound
+    is Parabola -> curvatureBound
     is IntersectionCurve -> 1.0 / leastRadius
     is ContactCurve -> pieces().maxOf { (from, to, bend) -> bend / (point(from).distanceTo(point(to)) * ARC_PER_CHORD) }
 }

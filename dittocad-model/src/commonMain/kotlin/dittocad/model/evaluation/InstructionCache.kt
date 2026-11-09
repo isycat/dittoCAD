@@ -13,23 +13,28 @@ import dittocad.code.toMaths
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.transformed
+import dittocad.numbers.Message
 import kotlin.math.abs
 import dittocad.kernel.construct.Profile as KernelProfile
 
 /** One instruction in one scope, with the values of the names it reads: everything that decides its solid. */
 private data class InstructionKey(val scope: String, val solid: Solid, val values: Map<String, Quantity?>)
 
-/** Why an instruction made no solid: a value it could not evaluate, or the kernel's failure. */
-internal class InstructionFailure(val reason: String, val failure: Failure? = null) : RuntimeException(reason)
+/** Why an instruction made no solid, [said]: a value it could not evaluate, or the kernel's failure. */
+internal class InstructionFailure(val said: Message, val failure: Failure? = null) : RuntimeException(said.toString()) {
+    constructor(reason: String) : this(Message.of(reason))
+}
 
 /**
  * Builds instructions into the kernel's bodies, caching every instruction's solid by the instruction and the values of
@@ -73,14 +78,15 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         fun length(expression: Expression, what: String) = measure(expression, Dimension.LENGTH, what, values)
         return when (solid) {
             is Solid.Extrusion -> extrusion(scope, solid, ::length)
+            is Solid.Revolution -> revolution(scope, solid, ::length) { measure(it, Dimension.ANGLE, "angle", values) }
             is Solid.Moved -> part(solid.solid).transformed(
                 Transform.translation(Vec3(length(solid.offset.x, "x"), length(solid.offset.y, "y"), length(solid.offset.z, "z"))),
             )
             is Solid.Rotated -> part(solid.solid).transformed(
                 Transform.rotation(axisOf(solid.axis), measure(solid.angle, Dimension.ANGLE, "angle", values)),
             )
-            is Solid.Union -> solid.parts.map(::part).reduce { a, b -> kernel("union", Booleans.union(a, b, tolerance)) }
-            is Solid.Subtraction -> solid.parts.map(::part).reduce { a, b -> kernel("subtract", Booleans.subtract(a, b, tolerance)) }
+            is Solid.Union -> solid.parts.map(::part).reduce { a, b -> kernel("join", Booleans.union(a, b, tolerance)) }
+            is Solid.Subtraction -> solid.parts.map(::part).reduce { a, b -> kernel("cut", Booleans.subtract(a, b, tolerance)) }
             is Solid.Intersection -> solid.parts.map(::part).reduce { a, b -> kernel("intersect", Booleans.intersect(a, b, tolerance)) }
         }
     }
@@ -102,10 +108,26 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         return kernel(null, Solids.extrude(profile, start, abs(distance), scope + solid.name, tolerance))
     }
 
+    /** [solid]'s profile, drawn on the XY plane at its offset, turned about the Y axis. */
+    private fun revolution(
+        scope: String,
+        solid: Solid.Revolution,
+        length: (Expression, String) -> Double,
+        angle: (Expression) -> Double,
+    ): Body {
+        val at = Vec2(length(solid.x, "x"), length(solid.y, "y"))
+        val profile = when (val shape = solid.profile) {
+            is Profile.Rectangle -> KernelProfile.rectangle(length(shape.width, "width"), length(shape.height, "height"), corner = at)
+            is Profile.Circle -> KernelProfile.circle(length(shape.radius, "radius"), centre = at)
+        }
+        val yAxis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+        return kernel(null, Solids.revolve(profile, Frame.WORLD, yAxis, angle(solid.angle), scope + solid.name, tolerance))
+    }
+
     private fun kernel(operation: String?, outcome: Outcome<Body>): Body = when (outcome) {
         is Outcome.Done -> outcome.value
         is Outcome.Failed -> throw InstructionFailure(
-            listOfNotNull(operation?.let { "$it failed" }, outcome.failure.message).joinToString(": "),
+            operation?.let { Message.of("$it failed: ") + outcome.failure.said } ?: outcome.failure.said,
             outcome.failure,
         )
     }

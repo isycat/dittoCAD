@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.JoinInner
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
@@ -64,7 +65,8 @@ import dittocad.model.evaluation.FeatureOutcome
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
-/** Marks each element's row in the elements panel, and each volume's. */
+/** Marks each part's row in the elements panel, each element's, and each volume's. */
+const val PART_ROW = "part-row"
 const val ELEMENT_ROW = "element-row"
 const val VOLUME_ROW = "volume-row"
 
@@ -78,8 +80,8 @@ data class Composition(val body: BodyId, val volumes: List<Volume>)
  * The part's bodies, each with the volumes it is made of, read from what each feature did when it applied: the volume
  * that made it, those joined to it, with what the bodies a join merged into it were made of, and those cut from it.
  */
-fun compositionOf(document: Part, evaluation: Evaluation): List<Composition> {
-    val features = document.features.associateBy { it.id }
+fun compositionOf(part: Part, evaluation: Evaluation): List<Composition> {
+    val features = part.features.associateBy { it.id }
     val made = evaluation.order.fold(emptyMap<BodyId, List<Volume>>()) { volumes, id ->
         val done = evaluation.outcomes[id] as? FeatureOutcome.Done ?: return@fold volumes
         val joins = features[id]?.let(::joins) == true
@@ -101,9 +103,13 @@ fun kindOf(feature: Feature): String = when (val definition = feature.definition
     is FeatureDefinition.Code -> "code"
     is FeatureDefinition.Sketch -> "sketch"
     is FeatureDefinition.PressPull -> "press-pull"
+    is FeatureDefinition.Blend -> definition.shape.word
+    is FeatureDefinition.Revolve -> "revolve"
+    is FeatureDefinition.Pattern -> "pattern"
     is FeatureDefinition.Construction -> when (definition.datum) {
         is Datum.Plane -> "plane"
         is Datum.Line -> "line"
+        is Datum.ThroughPoints -> "plane"
     }
     is FeatureDefinition.Extrude -> when (definition.operation) {
         Operation.NewBody -> "extrude"
@@ -125,36 +131,57 @@ private fun intersects(feature: Feature): Boolean = feature.definition.operation
 val LocalRowMenu = staticCompositionLocalOf<(Offset) -> Unit> { {} }
 
 /**
- * The elements panel: what the part, or the element being edited in place, is composed of, not its history. Its
- * elements come first, each opened in place with its edit button or a double click, then its own volumes in the order
- * they apply, those that add and those that take away, each with its state. Bodies can be hidden by the element or the
- * volume that made them. Pointing at a row lights what it stands for in the viewport, and a click selects it.
+ * The elements panel: the document's parts, and under the one being edited what it, or the element being edited in
+ * place, is composed of, not its history. Each part is opened for editing with its edit button or a double click. Its
+ * elements come first, each opened in place the same way, then its own volumes in the order they apply, those that add
+ * and those that take away, each with its state. Bodies can be hidden by the part, the element or the volume that made
+ * them. Pointing at a row lights what it stands for in the viewport, and a click selects it.
  */
 @Composable
 fun ElementsContent(session: Session) {
     val folded = remember { mutableStateMapOf<ElementId, Boolean>() }
     HintedColumn(MaterialTheme.colorScheme.surfaceContainer, Modifier.padding(horizontal = 6.dp)) {
-        val scope = session.view.editing
-        ScopeRows(session, scope, depth = 0, folded)
+        session.document.parts.forEach { part ->
+            val editing = session.view.inPart && part.id == session.active
+            PartRow(session, part, editing)
+            if (editing) ScopeRows(session, session.view.editing, depth = 1, folded)
+        }
+    }
+}
+
+@Composable
+private fun PartRow(session: Session, part: Part, editing: Boolean) {
+    val bodies = session.view.drawing.bodiesOf(part.id)
+    val hidden = bodies.isNotEmpty() && bodies.all { it in session.view.hidden }
+    val colors = MaterialTheme.colorScheme
+    TreeRow(session, Selection.Part(part.id), PART_ROW, opens = { session.view.enterPart(part.id) }) {
+        RowIcon(Icons.Outlined.ViewInAr, if (editing) colors.primary else colors.onSurfaceVariant)
+        RowText(part.name, Modifier.weight(1f), dim = hidden)
+        if (!editing) PanelButton(Icons.Outlined.Edit, "Edit") { session.view.enterPart(part.id) }
+        if (bodies.isNotEmpty()) Visibility(session, bodies, hidden)
     }
 }
 
 @Composable
 private fun ScopeRows(session: Session, scope: ElementId?, depth: Int, folded: MutableMap<ElementId, Boolean>) {
-    val document = session.document
-    val elements = document.elements.filter { it.parent == scope }
+    val part = session.part
+    val elements = part.elements.filter { it.parent == scope }
     elements.sortedBy { it.id }.forEach { element ->
         val open = folded[element.id] != true
         ElementRow(session, element, depth, open) { folded[element.id] = open }
         if (open) ScopeRows(session, element.id, depth + 1, folded)
     }
-    val own = document.features.filter { it.element == scope }
+    val own = part.features.filter { it.element == scope }
     // Sketches first: they are solved before any feature applies, and the features after them sweep them.
     val sketches = own.filter { it.definition is FeatureDefinition.Sketch }
     val applied = session.evaluation.order.mapNotNull { id -> own.firstOrNull { it.id == id } }
     // Volumes line up under their elements' icons where elements fold beside them, and with the panel's title where none do.
     val under = INDENT * depth + if (elements.isEmpty()) 0.dp else FOLD_SPACE
-    (sketches + applied + own.filterNot { it in applied || it in sketches }).forEach { VolumeRow(session, it, under) }
+    (sketches + applied + own.filterNot { it in applied || it in sketches }).forEach {
+        VolumeRow(session, it, under)
+        // The sketch open lists what it is composed of under its own row.
+        SketchElementRows(session, it.id, under)
+    }
 }
 
 @Composable
@@ -179,7 +206,7 @@ private fun ElementRow(session: Session, element: Element, depth: Int, open: Boo
 private fun VolumeRow(session: Session, feature: Feature, indent: Dp) {
     val outcome = session.evaluation.outcomes[feature.id]
     val why = when {
-        outcome is FeatureOutcome.Failed -> outcome.problem.message
+        outcome is FeatureOutcome.Failed -> Units.written(outcome.problem.said)
         feature.suppressed -> "suppressed"
         outcome == null -> "not applied"
         else -> null

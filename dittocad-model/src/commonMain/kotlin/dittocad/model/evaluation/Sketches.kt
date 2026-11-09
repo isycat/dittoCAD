@@ -11,6 +11,7 @@ import dittocad.constraints.SketchSolver
 import dittocad.constraints.SketchSystem
 import dittocad.kernel.construct.Drawn
 import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Regions
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.exact.Predicates
@@ -22,12 +23,17 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
+import kotlin.math.PI
+import kotlin.math.atan2
 
 /** Where a solved sketch's points and the radii of its circles and arcs are, in its plane. */
 class SketchGeometry(val points: Map<SketchPointId, Vec2>, val radii: Map<SketchCurveId, Double>)
 
 /** How far a solved sketch is from fully defined: the ways it can still move, and the points and curves that can. */
 class SketchFreedom(val count: Int, val points: Set<SketchPointId>, val curves: Set<SketchCurveId>)
+
+/** A region a sketch's curves bound, by its [name]: its corners' ids round its outside, or its circle's id. */
+class SketchRegion(val name: String, val profile: Profile)
 
 /**
  * A sketch as solved: its plane's [frame], where everything is, how much can still move, the constraints, by index, that
@@ -39,7 +45,7 @@ class SolvedSketch(
     val freedom: SketchFreedom,
     val redundant: Set<Int>,
     val conflicting: Set<Int>,
-    val regions: Outcome<List<Profile>>,
+    val regions: Outcome<List<SketchRegion>>,
 ) {
     /** What is wrong with the sketch as a whole: constraints that cannot all hold. */
     val problem: Problem? get() = conflicting.takeIf { it.isNotEmpty() }?.let { constraints ->
@@ -137,17 +143,25 @@ private fun valueOf(constraint: SketchConstraint): String? = when (constraint) {
     is SketchConstraint.HorizontalDistance -> constraint.value
     is SketchConstraint.VerticalDistance -> constraint.value
     is SketchConstraint.Radius -> constraint.value
+    is SketchConstraint.Angle -> constraint.value
     else -> null
 }
 
 private fun namesIn(expression: String): Set<String> = parseMaths(expression).valueOrNull()?.readNames().orEmpty()
 
 private fun length(expression: String, what: String, parameters: Map<String, Quantity>): Double =
+    measure(expression, what, parameters, Dimension.LENGTH)
+
+/** [expression]'s value with [parameters], in radians, for [what]; a setup failure where it is not an angle. */
+private fun angle(expression: String, what: String, parameters: Map<String, Quantity>): Double =
+    measure(expression, what, parameters, Dimension.ANGLE)
+
+private fun measure(expression: String, what: String, parameters: Map<String, Quantity>, dimension: Dimension): Double =
     when (val value = evaluateExpression(expression, parameters)) {
         is Checked.Rejected -> throw SketchSetupFailure(Problem("$what '$expression': ${value.diagnostics.first().message}"))
-        is Checked.Accepted -> value.value.takeIf { it.dimension == Dimension.LENGTH }?.value
+        is Checked.Accepted -> value.value.takeIf { it.dimension == dimension }?.value
             ?.also { if (!it.isFinite()) throw SketchSetupFailure(Problem(notFinite(what, expression), remedy = NOT_FINITE_REMEDY)) }
-            ?: throw SketchSetupFailure(Problem("$what '$expression' is ${value.value.dimension}, not a length"))
+            ?: throw SketchSetupFailure(Problem("$what '$expression' is ${value.value.dimension}, not $dimension"))
     }
 
 /** A sketch turned into the solver's terms: points and radii by index, and each relation with the constraint it came from. */
@@ -226,6 +240,11 @@ private class Setup(private val sketch: SketchDefinition, private val parameters
             val (c, d) = line(constraint.b, index)
             listOf(SketchRelation.Parallel(a, b, c, d))
         }
+        is SketchConstraint.Collinear -> {
+            val (a, b) = line(constraint.a, index)
+            val (c, d) = line(constraint.b, index)
+            listOf(SketchRelation.OnLine(c, a, b), SketchRelation.OnLine(d, a, b))
+        }
         is SketchConstraint.Perpendicular -> {
             val (a, b) = line(constraint.a, index)
             val (c, d) = line(constraint.b, index)
@@ -256,6 +275,12 @@ private class Setup(private val sketch: SketchDefinition, private val parameters
         is SketchConstraint.VerticalDistance ->
             listOf(SketchRelation.VerticalDistance(point(constraint.a, index), point(constraint.b, index), size(constraint.value, index)))
         is SketchConstraint.Radius -> listOf(SketchRelation.Radius(round(constraint.curve, index).second, size(constraint.value, index)))
+        is SketchConstraint.Angle -> {
+            val (a, b) = line(constraint.a, index)
+            val (c, d) = line(constraint.b, index)
+            val value = angle(constraint.value, "constraint #${index + 1}", parameters)
+            listOf(SketchRelation.Angle(a, b, c, d, turnFor(drawn[a], drawn[b], drawn[c], drawn[d], value)))
+        }
     }
 
     private fun equal(constraint: SketchConstraint.Equal, index: Int): SketchRelation {
@@ -275,15 +300,17 @@ private class Setup(private val sketch: SketchDefinition, private val parameters
 }
 
 /**
- * The regions [sketch]'s curves bound once solved: corners are its points, those its coincidences join counting as
- * one, so the loops close where the constraints say, never where points merely happen to lie close.
+ * The regions [sketch]'s curves bound once solved, with each one's name: corners are its points, those its
+ * coincidences join counting as one, so the loops close where the constraints say, never where points merely happen to
+ * lie close. A region is named by the corners round its outside, or by its circle, which last through edits that move
+ * them.
  */
 private fun regionsOf(
     sketch: SketchDefinition,
     points: Map<SketchPointId, Vec2>,
     radii: Map<SketchCurveId, Double>,
     frame: Frame,
-): Outcome<List<Profile>> {
+): Outcome<List<SketchRegion>> {
     val ids = points.keys.toList()
     val joined = sketch.constraints.filterIsInstance<SketchConstraint.Coincident>()
         .fold(ids.associateWith { it }) { roots, joint ->
@@ -292,15 +319,91 @@ private fun regionsOf(
         }
     val corners = ids.map { rootOf(joined, it) }.distinct()
     val cornerOf = { id: SketchPointId -> corners.indexOf(rootOf(joined, id)) }
-    val drawn = sketch.curves.map { curve ->
-        when (curve) {
-            is SketchCurve.Line -> Drawn.Line(cornerOf(curve.start), cornerOf(curve.end))
-            is SketchCurve.Arc -> Drawn.Arc(cornerOf(curve.start), cornerOf(curve.end), points.getValue(curve.centre))
-            is SketchCurve.Circle -> Drawn.Circle(points.getValue(curve.centre), radii.getValue(curve.id))
+    val places = corners.map(points::getValue)
+    // A point held on a curve is a corner of it: the curve is drawn in pieces between the corners on it.
+    val held = sketch.constraints.filterIsInstance<SketchConstraint.OnCurve>().groupBy({ it.curve }, { cornerOf(it.point) })
+    val pieces = sketch.curves.map { curve -> Split(curve, held[curve.id].orEmpty().distinct(), cornerOf, points, radii, places) }
+    // A circle with one corner on it is split there and across from there, at a corner of its own.
+    val across = pieces.mapNotNull { it.across }
+    val all = places + across
+    val drawn = pieces.flatMap { it.drawn(all, places.size + across.indexOf(it.across)) }
+    val circles = sketch.curves.filterIsInstance<SketchCurve.Circle>()
+    fun nameOf(region: Profile): String = when (val outer = region.outer) {
+        is ProfileLoop.Path -> (listOf(outer.start) + outer.segments.map { it.end }).mapNotNull { at ->
+            places.indexOf(at).takeIf { it >= 0 }?.let { corners[it].value }
+        }.distinct().sorted().joinToString(CORNERS)
+        is ProfileLoop.Round -> circles.firstOrNull {
+            points[it.centre] == outer.centre && radii[it.id] == outer.radius
+        }?.id?.value.orEmpty()
+    }
+    return when (val regions = Regions.of(all, drawn, frame)) {
+        is Outcome.Done -> Outcome.Done(regions.value.map { SketchRegion(nameOf(it), it) })
+        is Outcome.Failed -> regions
+    }
+}
+
+/**
+ * [curve] as it is drawn for its regions, cut at [on], the corners held on it ([cornerOf] gives a point's): a line
+ * between its ends and those corners in order along it, an arc from its start round through them to its end, and a
+ * circle round through them, or with no corner on it whole.
+ */
+private class Split(
+    private val curve: SketchCurve,
+    on: List<Int>,
+    private val cornerOf: (SketchPointId) -> Int,
+    private val points: Map<SketchPointId, Vec2>,
+    radii: Map<SketchCurveId, Double>,
+    places: List<Vec2>,
+) {
+    private val ends = when (curve) {
+        is SketchCurve.Line -> setOf(cornerOf(curve.start), cornerOf(curve.end))
+        is SketchCurve.Arc -> setOf(cornerOf(curve.start), cornerOf(curve.end))
+        is SketchCurve.Circle -> emptySet()
+    }
+    private val inside = on.filterNot { it in ends }
+    private val radius = radii[curve.id]
+
+    /** Where a circle with one corner on it is cut a second time: across from that corner. */
+    val across: Vec2? = (curve as? SketchCurve.Circle)?.takeIf { inside.size == 1 }?.let { circle ->
+        val centre = points.getValue(circle.centre)
+        centre + (centre - places[inside.single()])
+    }
+
+    /** The pieces, among [places], the corners where [acrossAt] is the second cut of a circle with one corner. */
+    fun drawn(places: List<Vec2>, acrossAt: Int): List<Drawn> = when (curve) {
+        is SketchCurve.Line -> {
+            val (from, to) = cornerOf(curve.start) to cornerOf(curve.end)
+            val way = places[to] - places[from]
+            val along = inside.sortedBy { (places[it] - places[from]) dot way }
+            (listOf(from) + along + to).zipWithNext { a, b -> Drawn.Line(a, b) }
+        }
+        is SketchCurve.Arc -> {
+            val centre = points.getValue(curve.centre)
+            val (from, to) = cornerOf(curve.start) to cornerOf(curve.end)
+            val round = inside.sortedBy { turnFrom(places[from], places[it], centre) }
+            (listOf(from) + round + to).zipWithNext { a, b -> Drawn.Arc(a, b, centre) }
+        }
+        is SketchCurve.Circle -> {
+            val centre = points.getValue(curve.centre)
+            val cuts = if (inside.size == 1) inside + acrossAt else inside
+            if (cuts.isEmpty()) {
+                listOf(Drawn.Circle(centre, checkNotNull(radius)))
+            } else {
+                val round = cuts.sortedBy { turnFrom(places[cuts.first()], places[it], centre) }
+                (round + round.first()).zipWithNext { a, b -> Drawn.Arc(a, b, centre) }
+            }
         }
     }
-    return Regions.of(corners.map(points::getValue), drawn, frame)
 }
+
+/** How far round counterclockwise from [start] [point] is, about [centre], from none up to a whole turn. */
+private fun turnFrom(start: Vec2, point: Vec2, centre: Vec2): Double {
+    val turn = atan2(point.y - centre.y, point.x - centre.x) - atan2(start.y - centre.y, start.x - centre.x)
+    return (turn + 2 * PI) % (2 * PI)
+}
+
+// What joins the corners in a region's name.
+private const val CORNERS = "+"
 
 private tailrec fun rootOf(roots: Map<SketchPointId, SketchPointId>, id: SketchPointId): SketchPointId {
     val up = roots[id] ?: return id

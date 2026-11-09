@@ -18,6 +18,18 @@ class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
     override suspend fun pick(): OpenedFile? =
         NativeFileDialogs.openFiles(owner(), "Open part", filters = listOf(PARTS)).firstOrNull()?.let { read(it.path) }
 
+    override suspend fun pickText(title: String, kind: String, extensions: List<String>): PickedText? {
+        val file =
+            NativeFileDialogs.openFiles(owner(), title, filters = listOf(FileTypeFilter(kind, extensions))).firstOrNull() ?: return null
+        return withContext(Dispatchers.IO) {
+            try {
+                PickedText(file.name, file.readText())
+            } catch (failed: IOException) {
+                throw FileFailure("${file.path} could not be read: ${failed.message}", failed)
+            }
+        }
+    }
+
     override suspend fun read(place: String): OpenedFile = withContext(Dispatchers.IO) {
         val file = File(place)
         if (!file.isFile) throw FileFailure("${file.path} is not there any more")

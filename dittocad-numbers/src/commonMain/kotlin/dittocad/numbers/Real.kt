@@ -113,6 +113,9 @@ class Real private constructor(internal val terms: Terms?, computed: Constructiv
 
         /** The exact value of [value]. */
         fun of(value: Double): Real = of(Rational.of(value))
+
+        /** The value [node] approximates, held as that constructive real. */
+        internal fun computed(node: Constructive): Real = Real(null, node)
     }
 }
 

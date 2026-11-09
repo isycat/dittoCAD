@@ -71,7 +71,7 @@ class Conversions(private val scripts: Frontend) {
 
     private fun visualOf(script: Script, operation: Operation): Conversion {
         val body = script.declarations.bodies.singleOrNull()
-            ?: return Conversion.NotConvertible("the script declares ${script.declarations.bodies.size} bodies; an extrusion makes one")
+            ?: return Conversion.NotConvertible("the script declares ${script.declarations.bodies.size} volumes; an extrusion makes one")
         val (extrusion, origin) = when (val solid = body.solid) {
             is Solid.Extrusion -> solid.takeIf { it.plane == Plane.XY }?.let { it to it.origin }
             is Solid.Moved -> (solid.solid as? Solid.Extrusion)?.takeIf { it.plane == Plane.XY && it.origin == Point.ORIGIN }?.let {

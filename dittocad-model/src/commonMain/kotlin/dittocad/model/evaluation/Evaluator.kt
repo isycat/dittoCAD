@@ -3,6 +3,7 @@ package dittocad.model.evaluation
 import dittocad.code.Checked
 import dittocad.code.Decimal
 import dittocad.code.Evaluated
+import dittocad.code.ExactQuantity
 import dittocad.code.Expression
 import dittocad.code.Frontend
 import dittocad.code.ParameterRole
@@ -11,30 +12,41 @@ import dittocad.code.Script
 import dittocad.code.Solid
 import dittocad.code.Span
 import dittocad.code.evaluate
+import dittocad.code.exactly
 import dittocad.code.parseMaths
 import dittocad.code.readNames
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
+import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.Prisms
 import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.ProfileLoop
+import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.renamed
+import dittocad.kernel.topology.transformed
 import dittocad.model.document.Axis
+import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.Document
 import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
+import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
@@ -43,14 +55,21 @@ import dittocad.model.document.Operation
 import dittocad.model.document.Parameter
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
+import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RevolveAxis
+import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchDirection
 import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
 import dittocad.model.document.expressions
 import dittocad.model.document.instruction
+import dittocad.numbers.Message
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sign
 import dittocad.code.units.Unit as MeasureUnit
 
 /**
@@ -187,7 +206,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         return Evaluation(
             end.order,
             end.bodies,
-            ParameterValues(scope.inScope, scope.ofDocument, end.declared),
+            ParameterValues(scope.inScope, scope.ofDocument, end.declared, scope.exact),
             end.outcomes,
             end.tools,
             end.problems,
@@ -221,8 +240,11 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         val superseded: () -> Boolean,
     ) {
         /** Where the construction plane [feature] runs up to lies, so a change to it recomputes the feature. */
-        fun datumKeyOf(feature: Feature): String? =
-            ((feature.definition as? FeatureDefinition.Extrude)?.extent as? Extent.UpTo)?.let { "${datums[it.plane]}" }
+        fun datumKeyOf(feature: Feature): String? = when (val extent = (feature.definition as? FeatureDefinition.Extrude)?.extent) {
+            is Extent.UpTo -> "${datums[extent.plane]}"
+            is Extent.UpToFace -> "${extent.link}"
+            else -> null
+        }
 
         private val features = part.features.associateBy { it.id }
 
@@ -239,21 +261,28 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         }
 
         /** The sketch [feature] sweeps, if it sweeps one. */
-        fun sketchOf(feature: Feature): FeatureId? =
-            ((feature.definition as? FeatureDefinition.Extrude)?.profile as? ProfileDefinition.Sketched)?.sketch
+        fun sketchOf(feature: Feature): FeatureId? = when (val definition = feature.definition) {
+            is FeatureDefinition.Extrude -> (definition.profile as? ProfileDefinition.Sketched)?.sketch
+            is FeatureDefinition.Revolve -> definition.profile.sketch
+            else -> null
+        }
 
         /** The plane sketch [sketch] lies in: its own, or its face's among [bodies]. */
         fun frameOf(sketch: FeatureId, bodies: Map<BodyId, Body>): Frame? = sketches[sketch]?.let { computed ->
             computed.plane ?: computed.face?.let { planeOf(it, bodies.values) }
         }
 
-        /** The feature that made the face sketch [feature] sweeps is drawn on: it applies first. */
+        /** The feature that made the face sketch [feature] sweeps is drawn on, or the face it runs up to: it applies first. */
         fun faceMakerOf(feature: Feature): FeatureId? = sketchOf(feature)?.let { sketches[it]?.face }?.let { makerOf(FaceName(it.value)) }
+            ?: ((feature.definition as? FeatureDefinition.Extrude)?.extent as? Extent.UpToFace)?.let { makerOf(FaceName(it.link.made)) }
 
         /** The cache key of the sketch [feature] sweeps and of the plane it lies in, so a change to either recomputes the feature. */
         fun sketchKeyOf(feature: Feature, bodies: Map<BodyId, Body>): String? =
             sketchOf(feature)?.let { sketch -> "${sketches[sketch]?.key}@${frameOf(sketch, bodies)}" }
     }
+
+    /** How far an extrusion up to a plane runs, and the plane that cuts its far end where that plane is slanted to it. */
+    private class Reach(val distance: Double, val cut: Frame?)
 
     /** A sketch as solved, or why it could not be set up, with its plane or face and the cache key it was kept under. */
     private class SketchComputed(
@@ -276,13 +305,37 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
                 val origin = Vec3(x, y, z)
                 val geometry = when (datum) {
                     is Datum.Plane -> DatumGeometry.Plane(frameOn(datum.plane, origin))
-                    is Datum.Line -> DatumGeometry.Line(origin, AXES.getValue(datum.axis))
+                    is Datum.Line -> AXES.getValue(datum.axis).let { axis ->
+                        when (datum.runs) {
+                            Direction.BOTH -> DatumGeometry.Line(origin, axis)
+                            Direction.ALONG -> DatumGeometry.Line(origin, axis, ray = true)
+                            Direction.AGAINST -> DatumGeometry.Line(origin, -axis, ray = true)
+                        }
+                    }
+                    is Datum.ThroughPoints -> DatumGeometry.Plane(throughPoints(origin, datum.points.drop(1), parameters))
                 }
                 geometry to null
             } catch (failure: FeatureFailure) {
                 null to failure.problem
             }
         }.toMap()
+
+    /** The plane through [origin] and the two [others], its x axis towards the first; a problem where the three lie on one line. */
+    private fun throughPoints(origin: Vec3, others: List<List<String>>, parameters: Map<String, Quantity>): Frame {
+        val (a, b) = others.mapIndexed { index, point ->
+            val (x, y, z) = point.zip(AXIS_NAMES) { expression, axis -> measuredLength(expression, "point ${index + 2} $axis", parameters) }
+            Vec3(x, y, z)
+        }
+        val (along, across) = (a - origin) to (b - origin)
+        val normal = along cross across
+        if (normal.length <= tolerance.linear * maxOf(along.length, across.length, 1.0)) {
+            throw FeatureFailure(
+                Problem("its three points lie on one line, so they fix no plane", remedy = "move one of them off the line"),
+            )
+        }
+        val x = along.normalized()
+        return Frame(origin, x, normal.normalized() cross x)
+    }
 
     /** Every sketch that is not suppressed, solved, or taken from the cache when nothing that decides it changed. */
     private fun sketchesOf(
@@ -363,13 +416,15 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
     private fun Ledger.after(feature: Feature, run: Run) {
         val inputs = if (feature.readsBodies) bodies.keys.sorted() else emptyList()
         val read = referencedNames(feature, run).filter { it in run.parameters }.sorted().map { "$it=${run.parameters.getValue(it).key}" }
+        // A pattern repeats what its source made, so it is recomputed when that is.
+        val repeated = (feature.definition as? FeatureDefinition.Pattern)?.let { resultOf(it.source) }.orEmpty()
         val key = "${feature.definition}|$read|${inputs.joinToString { "$it=${identityOf(it)}" }}|" +
-            "${run.sketchKeyOf(feature, bodies).orEmpty()}|${run.datumKeyOf(feature).orEmpty()}"
+            "${run.sketchKeyOf(feature, bodies).orEmpty()}|${run.datumKeyOf(feature).orEmpty()}|$repeated"
         run.checkWanted()
         run.consulted += key
         val computed = cache.getOrPut(key) {
             computations++
-            Computation(feature, run, bodies.toMap()).result()
+            Computation(feature, run, bodies.toMap(), ::volumesOf).result()
         }
         record(feature.id, computed, "${key.hashCode()}")
         used += key
@@ -385,13 +440,24 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
                 is FeatureDefinition.Code -> scripts?.readNames(definition.source).orEmpty()
                 is FeatureDefinition.Sketch -> namesIn(definition.sketch)
                 is FeatureDefinition.PressPull -> namesIn(definition.distance)
+                is FeatureDefinition.Blend -> namesIn(definition.size)
+                is FeatureDefinition.Revolve -> namesIn(definition.angle)
+                is FeatureDefinition.Pattern -> namesIn(definition.count) + when (val placement = definition.placement) {
+                    is Placement.Along -> namesIn(placement.spacing)
+                    is Placement.Around -> namesIn(placement.angle) + placement.origin.flatMap(::namesIn)
+                }
                 is FeatureDefinition.Construction -> definition.datum.origin.flatMap(::namesIn).toSet()
             }
         }
     }
 
     /** One feature computed against the parameter values and the bodies the features before it left. */
-    private inner class Computation(private val feature: Feature, private val run: Run, private val bodies: Map<BodyId, Body>) {
+    private inner class Computation(
+        private val feature: Feature,
+        private val run: Run,
+        private val bodies: Map<BodyId, Body>,
+        private val volumesOf: (FeatureId) -> List<Body> = { emptyList() },
+    ) {
         private val parameters = run.parameters
 
         fun result(): Computed = try {
@@ -400,6 +466,9 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
                 is FeatureDefinition.Extrude -> extrude(definition)
                 is FeatureDefinition.Sketch -> error("a sketch is solved before features apply, never as one")
                 is FeatureDefinition.PressPull -> pressPull(definition)
+                is FeatureDefinition.Blend -> blend(definition)
+                is FeatureDefinition.Revolve -> revolve(definition)
+                is FeatureDefinition.Pattern -> pattern(definition)
                 is FeatureDefinition.Construction -> error("construction geometry is placed before features apply, never as one")
             }
         } catch (failure: FeatureFailure) {
@@ -429,8 +498,8 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         private fun volumeOf(bodies: Collection<Body>, operation: Operation): Body =
             bodies.reduceOrNull { joined, next -> kernel(Booleans.union(joined, next, tolerance)) } ?: throw FeatureFailure(
                 Problem(
-                    "the script declares no body, and its bodies are the volume it ${verbOf(operation)}s with",
-                    remedy = "declare a volume with volume(\"name\", ...)",
+                    "the script declares no volume, so there is nothing to ${verbOf(operation)} with",
+                    remedy = "declare one, as val block by volume(box(...))",
                 ),
             )
 
@@ -445,7 +514,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         } catch (failure: InstructionFailure) {
             val kernel = failure.failure
             throw FeatureFailure(
-                Problem(failure.reason, at = kernel?.at.orEmpty(), faces = kernel?.faces.orEmpty(), source = span, remedy = kernel?.remedy),
+                Problem(failure.said, at = kernel?.at.orEmpty(), faces = kernel?.faces.orEmpty(), source = span, fix = kernel?.fix),
                 failure,
             )
         }
@@ -454,18 +523,59 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             if (definition.extent is Extent.ThroughAll && definition.operation.let { it is Operation.NewBody || it is Operation.Join }) {
                 throw FeatureFailure(
                     Problem(
-                        "an extrusion without end can cut or intersect, but not make or join a body: a body has an end",
+                        "an extrusion without end can cut or intersect, but not make or join a volume: a volume has an end",
                         remedy = "give it a distance, or make it cut or intersect",
                     ),
                 )
             }
-            val solid = sweep(definition)
-            return when (val operation = definition.operation) {
+            val (solid, swept) = when (val profile = definition.profile) {
+                is ProfileDefinition.Face -> linked(profile.link, definition)
+                is ProfileDefinition.Frozen -> prisms(profile.profiles(), definition) to null
+                else -> sweep(definition) to null
+            }
+            val computed = when (val operation = definition.operation) {
                 Operation.NewBody -> BodyId.of(feature.id).let { id ->
                     Computed(mapOf(id to solid), emptyList(), FeatureOutcome.Done(created = listOf(id)))
                 }
                 else -> operate(operation, solid)
             }
+            return if (swept == null) computed else computed.sweeping(swept)
+        }
+
+        /**
+         * The flat face [link] finds among the bodies so far, in all the pieces later features split it into, swept by
+         * [definition]'s distance along its outward normal; with the outline it swept, as unlinking would keep it. While
+         * the face is not there the extrusion waits, its link as it was.
+         */
+        private fun linked(link: FaceLink, definition: FeatureDefinition.Extrude): Pair<Body, ProfileDefinition.Frozen> {
+            val faces = link.faces(bodies)
+            if (faces.isEmpty()) {
+                throw FeatureFailure(
+                    Problem(
+                        "the face ${link.made} of ${link.body} it extrudes is not there now",
+                        remedy = "bring the face back, or unlink the extrusion to keep its shape where it last was",
+                    ),
+                )
+            }
+            val outlines = faces.map { kernel(Prisms.outline(it)) }
+            val frozen = frozen(outlines)
+            return prisms(frozen.profiles(), definition) to frozen
+        }
+
+        /** The regions of [outline] swept by [definition]'s distance along their plane's normal, joined. */
+        private fun prisms(outline: Pair<Frame, List<Profile>>, definition: FeatureDefinition.Extrude): Body {
+            if (definition.extent != Extent.Distance) {
+                throw FeatureFailure(
+                    Problem(
+                        "an extrusion from a face runs its own distance; without end or up to a plane are not built for it yet",
+                        remedy = "give it a distance",
+                    ),
+                )
+            }
+            val distance = length(definition.distance, "distance")
+            val (frame, profiles) = outline
+            return profiles.map { kernel(Prisms.of(frame, it, distance, feature.id.value, tolerance)) }
+                .reduce { joined, next -> kernel(Booleans.union(joined, next, tolerance)) }
         }
 
         /**
@@ -512,6 +622,99 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             )
         }
 
+        /** Rounds or bevels the edges the feature names, on every body they lie on. */
+        private fun blend(definition: FeatureDefinition.Blend): Computed {
+            val size = length(definition.size, if (definition.shape == BlendShape.FILLET) "radius" else "distance")
+            val blending = bodies.mapValues { (_, body) ->
+                definition.edges.flatMap { Blends.edgesBetween(body, FaceName(it.first.value), FaceName(it.second.value)) }.distinct()
+            }.filterValues { it.isNotEmpty() }
+            if (blending.isEmpty()) {
+                throw FeatureFailure(
+                    Problem(
+                        "none of the edges it ${definition.shape.word}s is there",
+                        remedy = "pick edges the part has, or restore the features that made their faces",
+                    ),
+                )
+            }
+            val results = blending.mapValues { (id, edges) ->
+                val body = bodies.getValue(id)
+                kernel(
+                    when (definition.shape) {
+                        BlendShape.FILLET -> Blends.fillet(body, edges, size, feature.id.value, tolerance)
+                        BlendShape.CHAMFER -> Blends.chamfer(body, edges, size, feature.id.value, tolerance)
+                    },
+                )
+            }
+            return Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList()))
+        }
+
+        /**
+         * Copies of what feature [definition]'s source made or acted with, moved by each step of its placement, made
+         * into new bodies, or joined into one volume that acts as its operation says. Each copy's faces are named after
+         * the pattern and its place in it, then the source's own names.
+         */
+        private fun pattern(definition: FeatureDefinition.Pattern): Computed {
+            val made = volumesOf(definition.source)
+            if (made.isEmpty()) {
+                throw FeatureFailure(
+                    Problem(
+                        "the feature ${definition.source} it repeats made nothing to repeat",
+                        remedy = "repeat a feature that makes or acts with a volume",
+                    ),
+                )
+            }
+            val volume = joined(made)
+            val copies = steps(definition.placement, copiesOf(definition.count)).mapIndexed { index, step ->
+                val place = index + 2
+                volume.transformed(step).renamed { FaceName("${feature.id.value}.$place.${it.value}") }
+            }
+            return when (val operation = definition.operation) {
+                Operation.NewBody -> copies.mapIndexed { index, copy ->
+                    BodyId.of(feature.id, "${index + 2}") to copy
+                }.toMap().let { bodies ->
+                    Computed(bodies, emptyList(), FeatureOutcome.Done(created = bodies.keys.toList()))
+                }
+                else -> operate(operation, joined(copies))
+            }
+        }
+
+        /**
+         * [bodies] joined into one in pairs, then pairs of those: each joining meets a body no bigger than its share, where
+         * joining each into all before it would make a ring of overlapping copies cost the square of their count.
+         */
+        private fun joined(bodies: List<Body>): Body = bodies.singleOrNull()
+            ?: joined(bodies.chunked(2).map { pair -> pair.reduce { first, second -> kernel(Booleans.union(first, second, tolerance)) } })
+
+        /** How many a pattern holds with its source: a whole number from 2 to [MAX_COPIES]. */
+        private fun copiesOf(expression: String): Int {
+            val count = measured(expression, "count", Dimension.NONE, parameters)
+            if (count != kotlin.math.floor(count) || count < 2.0 || count > MAX_COPIES) {
+                throw FeatureFailure(
+                    Problem(
+                        "the count '$expression' is not a whole number from 2 to $MAX_COPIES",
+                        remedy = "count the source and its copies, 2 or more",
+                    ),
+                )
+            }
+            return count.toInt()
+        }
+
+        /** The motion of each copy from the source, the first copy's first. */
+        private fun steps(placement: Placement, count: Int): List<Transform> = when (placement) {
+            is Placement.Along -> {
+                val step = AXES.getValue(placement.axis) * length(placement.spacing, "spacing")
+                (1 until count).map { Transform.translation(step * it.toDouble()) }
+            }
+            is Placement.Around -> {
+                val (x, y, z) = placement.origin.zip(AXIS_NAMES) { expression, axis -> length(expression, "origin $axis") }
+                val turn = angle(placement.angle, "angle")
+                // Round a whole turn the copies share it evenly; over less, the last lands at its end.
+                val whole = abs(abs(turn) - FULL_TURN) <= tolerance.angular
+                val step = if (whole) turn / count else turn / (count - 1)
+                (1 until count).map { Transform.rotation(AXES.getValue(placement.axis), step * it, Vec3(x, y, z)) }
+            }
+        }
+
         /** [operation] applied with [tool] as the feature's volume to the targets its scope picks. */
         private fun operate(operation: Operation, tool: Body): Computed = when (operation) {
             Operation.NewBody -> error("a new body acts on no targets")
@@ -522,17 +725,19 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
 
         /** The solid the extrusion sweeps: its instruction, built as a script's would be, or the regions of its sketch. */
         private fun sweep(definition: FeatureDefinition.Extrude): Body = when (val read = definition.instruction(feature.id.value)) {
-            is Checked.Accepted -> build("", reaching(definition, read.value), null) { parameters[it] }
+            is Checked.Accepted -> {
+                val reach = targetOf(definition.extent)?.let { reachTo(extrusionFrame(definition), it, footprintOf(definition)) }
+                cutBeyond(build("", reaching(definition, read.value, reach), null) { parameters[it] }, reach)
+            }
             is Checked.Rejected -> throw FeatureFailure(Problem(read.diagnostics.first().message))
             null -> sketched((definition.profile as ProfileDefinition.Sketched).sketch, definition)
         }
 
         /** [extrusion] as far as [definition]'s extent takes it: its own distance, up to a construction plane, or past every body there. */
-        private fun reaching(definition: FeatureDefinition.Extrude, extrusion: Solid.Extrusion): Solid {
+        private fun reaching(definition: FeatureDefinition.Extrude, extrusion: Solid.Extrusion, reach: Reach?): Solid {
             val extent = definition.extent.takeUnless { it == Extent.Distance } ?: return extrusion
-            val (x, y, z) = definition.origin.zip(AXIS_NAMES) { expression, axis -> length(expression, "origin $axis") }
-            val frame = frameOn(definition.plane, Vec3(x, y, z))
-            if (extent is Extent.UpTo) return extrusion.copy(distance = exactly(upTo(frame, extent.plane)))
+            if (reach != null) return extrusion.copy(distance = exactly(reach.distance))
+            val frame = extrusionFrame(definition)
             val (offset, distance) = unbounded(frame, (extent as Extent.ThroughAll).direction)
             val swept = extrusion.copy(distance = millimetres(distance))
             val moved = frame.z * offset.toDouble()
@@ -553,43 +758,128 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             }
         }
 
-        /** The signed distance along [frame]'s normal from its origin to the construction plane [plane], parallel to it. */
-        private fun upTo(frame: Frame, plane: FeatureId): Double {
-            val target = (run.datums[plane] as? DatumGeometry.Plane)?.frame ?: throw FeatureFailure(
-                Problem("the construction plane $plane it runs up to is not there", remedy = "choose another plane, or restore that one"),
-            )
-            val distance = (target.origin - frame.origin) dot frame.z
-            val problem = when {
-                (target.z cross frame.z).length > tolerance.angular -> Problem(
-                    "the construction plane $plane is not parallel to its profile; running up to a slanted plane is not built yet",
-                    remedy = "choose a plane parallel to the profile",
-                )
-                abs(distance) <= tolerance.linear -> Problem(
-                    "the construction plane $plane passes through its profile, so it would run no distance",
-                    remedy = "choose a plane apart from the profile",
-                )
-                else -> return distance
+        /** The plane an extrusion's profile is drawn in. */
+        private fun extrusionFrame(definition: FeatureDefinition.Extrude): Frame {
+            val (x, y, z) = definition.origin.zip(AXIS_NAMES) { expression, axis -> length(expression, "origin $axis") }
+            return frameOn(definition.plane, Vec3(x, y, z))
+        }
+
+        /** Points round a rectangle's or a circle's profile: its corners, or the corners of the square round the circle. */
+        private fun footprintOf(definition: FeatureDefinition.Extrude): List<Vec3> {
+            val frame = extrusionFrame(definition)
+            val flat = when (val profile = definition.profile) {
+                is ProfileDefinition.Rectangle -> (length(profile.width, "width") to length(profile.height, "height")).let { (w, h) ->
+                    listOf(Vec2(0.0, 0.0), Vec2(w, 0.0), Vec2(w, h), Vec2(0.0, h))
+                }
+                is ProfileDefinition.Circle -> length(profile.radius, "radius").let { r ->
+                    listOf(Vec2(-r, -r), Vec2(r, -r), Vec2(r, r), Vec2(-r, r))
+                }
+                else -> listOf(Vec2(0.0, 0.0))
             }
-            throw FeatureFailure(problem)
+            return flat.map { frame.toWorld(Vec3(it.x, it.y, 0.0)) }
+        }
+
+        /** The plane an extent runs up to: a construction plane, or a linked flat face's; null for one that runs its distance or without end. */
+        private fun targetOf(extent: Extent): Pair<Frame, String>? = when (extent) {
+            Extent.Distance, is Extent.ThroughAll -> null
+            is Extent.UpTo -> (
+                (run.datums[extent.plane] as? DatumGeometry.Plane)?.frame ?: throw FeatureFailure(
+                    Problem(
+                        "the construction plane ${extent.plane} it runs up to is not there",
+                        remedy = "choose another plane, or restore that one",
+                    ),
+                )
+                ) to "the construction plane ${extent.plane}"
+            is Extent.UpToFace -> {
+                val faces = extent.link.faces(bodies)
+                val what = "the face ${extent.link.made} of ${extent.link.body}"
+                val plane = faces.firstOrNull()?.surface as? dittocad.kernel.geometry.Plane ?: throw FeatureFailure(
+                    if (faces.isEmpty()) {
+                        Problem("$what it runs up to is not there now", remedy = "bring the face back, or run up to another")
+                    } else {
+                        Problem(
+                            "$what it runs up to is not flat; running up to a curved face is not built yet",
+                            remedy = "run up to a flat face",
+                        )
+                    },
+                )
+                plane.frame to what
+            }
+        }
+
+        /**
+         * How far an extrusion from [frame], whose profile spans [footprint], runs up to [target]: where the plane is parallel
+         * to the profile, the distance to it, and the end is flat on it; where it is slanted, past its farthest point over
+         * the profile, the plane then cutting the far end off. A plane that the profile meets, or that runs alongside the
+         * extrusion, is a problem.
+         */
+        private fun reachTo(frame: Frame, target: Pair<Frame, String>, footprint: List<Vec3>): Reach {
+            val (plane, what) = target
+            val rate = plane.z dot frame.z
+            if (abs(rate) <= tolerance.angular) {
+                throw FeatureFailure(
+                    Problem("$what runs alongside the extrusion, so it never reaches it", remedy = "choose a plane across it"),
+                )
+            }
+            val reaches = footprint.map { ((plane.origin - it) dot plane.z) / rate }
+            if (reaches.any { abs(it) <= tolerance.linear } || (reaches.any { it > 0.0 } && reaches.any { it < 0.0 })) {
+                throw FeatureFailure(
+                    Problem(
+                        "$what passes through its profile, so it would run no distance",
+                        remedy = "choose a plane apart from the profile",
+                    ),
+                )
+            }
+            if ((plane.z cross frame.z).length <= tolerance.angular) return Reach(reaches.first(), null)
+            val far = if (reaches.first() > 0.0) reaches.max() else reaches.min()
+            // The cut's normal points away from the profile, which lies on its other side.
+            val away = if (((frame.origin - plane.origin) dot plane.z) < 0.0) plane.z else -plane.z
+            return Reach(far + far.sign * (abs(far) * PAST_SHARE + PAST), Frame.fromZ(plane.origin, away))
+        }
+
+        /** [body] with everything beyond [reach]'s cutting plane taken away; [body] itself where it ends flat. */
+        private fun cutBeyond(body: Body, reach: Reach?): Body {
+            val cut = reach?.cut ?: return body
+            val size = body.bounds.size.length + abs(reach.distance) + PAST
+            val centre = cut.toLocal(body.bounds.center)
+            val square = ProfileLoop.Path(
+                Vec2(centre.x - size, centre.y - size),
+                listOf(
+                    Segment.LineTo(Vec2(centre.x + size, centre.y - size)),
+                    Segment.LineTo(Vec2(centre.x + size, centre.y + size)),
+                    Segment.LineTo(Vec2(centre.x - size, centre.y + size)),
+                    Segment.LineTo(Vec2(centre.x - size, centre.y - size)),
+                ),
+            )
+            val beyond = kernel(Solids.extrude(Profile(square), cut, size, "${feature.id.value}.end", tolerance))
+            return kernel(Booleans.subtract(body, beyond, tolerance))
         }
 
         /** The regions sketch [sketch] bounds, swept along its plane's normal as far as [definition]'s extent takes them. */
         private fun sketched(sketch: FeatureId, definition: FeatureDefinition.Extrude): Body {
-            val (regions, frame) = regionsOf(sketch)
+            val (found, frame) = regionsOf(sketch)
+            val chosen = (definition.profile as? ProfileDefinition.Sketched)?.regions
+            val regions = found.filter { chosen == null || it.name in chosen }.map { it.profile }
+            if (regions.isEmpty()) {
+                throw FeatureFailure(
+                    Problem("none of the regions of the sketch $sketch it sweeps is there any more", remedy = "pick the regions again"),
+                )
+            }
+            val reach = targetOf(definition.extent)?.let { target -> reachTo(frame, target, regions.flatMap { footprintOf(it, frame) }) }
             val (offset, distance) = when (val extent = definition.extent) {
                 Extent.Distance -> 0L to length(definition.distance, "distance")
                 is Extent.ThroughAll -> unbounded(frame, extent.direction).let { (from, along) -> from to along.toDouble() }
-                is Extent.UpTo -> 0L to upTo(frame, extent.plane)
+                is Extent.UpTo, is Extent.UpToFace -> 0L to checkNotNull(reach).distance
             }
-            return swept(regions, frame.copy(origin = frame.origin + frame.z * offset.toDouble()), distance)
+            return cutBeyond(swept(regions, frame.copy(origin = frame.origin + frame.z * offset.toDouble()), distance), reach)
         }
 
-        /** The regions sketch [sketch] bounds and its plane, or the problem that keeps it from being swept. */
-        private fun regionsOf(sketch: FeatureId): Pair<List<Profile>, Frame> {
+        /** The regions sketch [sketch] bounds, each with its name, and its plane, or the problem that keeps it from being swept. */
+        private fun regionsOf(sketch: FeatureId): Pair<List<SketchRegion>, Frame> {
             val computed = run.sketches[sketch]
             val frame = run.frameOf(sketch, bodies)
             val solved = computed?.solve?.takeIf { frame != null }?.on(checkNotNull(frame)) ?: throw FeatureFailure(
-                computed?.problem?.let { Problem("the sketch $sketch it sweeps could not be solved: ${it.message}", remedy = it.remedy) }
+                computed?.problem?.let { Problem(Message.of("the sketch $sketch it sweeps could not be solved: ") + it.said, fix = it.fix) }
                     ?: computed?.face?.let {
                         Problem(
                             "the face $it the sketch $sketch is drawn on is not there, or is not flat",
@@ -613,6 +903,91 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             return (found as Outcome.Done).value to solved.frame
         }
 
+        /** Points round [profile] drawn in [frame]: its loops' points, and the corners of the square round each arc's circle. */
+        private fun footprintOf(profile: Profile, frame: Frame): List<Vec3> {
+            fun round(centre: Vec2, radius: Double) =
+                listOf(Vec2(-radius, -radius), Vec2(radius, -radius), Vec2(radius, radius), Vec2(-radius, radius)).map { centre + it }
+            val flat = (listOf(profile.outer) + profile.holes).flatMap { loop ->
+                when (loop) {
+                    is ProfileLoop.Round -> round(loop.centre, loop.radius)
+                    is ProfileLoop.Path -> listOf(loop.start) + loop.segments.flatMap { segment ->
+                        when (segment) {
+                            is Segment.LineTo -> listOf(segment.end)
+                            is Segment.ArcTo -> listOf(segment.end) + round(segment.centre, segment.end.distanceTo(segment.centre))
+                        }
+                    }
+                }
+            }
+            return flat.map { frame.toWorld(Vec3(it.x, it.y, 0.0)) }
+        }
+
+        /**
+         * The sketch's regions, those it picks or all, turned about its axis by its angle: one solid of them all, made,
+         * cut, joined or intersected as its operation says.
+         */
+        private fun revolve(definition: FeatureDefinition.Revolve): Computed {
+            val sketch = definition.profile.sketch
+            val (found, frame) = regionsOf(sketch)
+            val chosen = definition.profile.regions
+            val regions = found.filter { chosen == null || it.name in chosen }.map { it.profile }
+            if (regions.isEmpty()) {
+                throw FeatureFailure(
+                    Problem("none of the regions of the sketch $sketch it turns is there any more", remedy = "pick the regions again"),
+                )
+            }
+            val angle = angle(definition.angle, "angle")
+            if (angle <= 0.0 || angle > FULL_TURN + tolerance.angular) {
+                throw FeatureFailure(
+                    Problem(
+                        "the angle '${definition.angle}' turns it ${if (angle <= 0.0) "no way" else "past a full turn"}",
+                        remedy = "turn it by more than nothing and at most a full turn, 360 deg",
+                    ),
+                )
+            }
+            val (point, direction) = axisIn(sketch, definition.axis)
+            val solid = revolved(regions, frame, point, direction, min(angle, FULL_TURN))
+            return when (val operation = definition.operation) {
+                Operation.NewBody -> BodyId.of(feature.id).let { id ->
+                    Computed(mapOf(id to solid), emptyList(), FeatureOutcome.Done(created = listOf(id)))
+                }
+                else -> operate(operation, solid)
+            }
+        }
+
+        /** Where [axis] lies in sketch [sketch]'s plane: a point on it and its direction, in the sketch's coordinates. */
+        private fun axisIn(sketch: FeatureId, axis: RevolveAxis): Pair<Vec2, Vec2> = when (axis) {
+            is RevolveAxis.OfSketch -> ORIGIN_2D to if (axis.direction == SketchDirection.X) Vec2(1.0, 0.0) else Vec2(0.0, 1.0)
+            is RevolveAxis.Line -> {
+                val drawn = (run.part.features.firstOrNull { it.id == sketch }?.definition as? FeatureDefinition.Sketch)?.sketch
+                val line = drawn?.curves?.firstOrNull { it.id == axis.line } as? SketchCurve.Line
+                val points = run.sketches[sketch]?.solve?.geometry?.points
+                val start = line?.let { points?.get(it.start) }
+                val end = line?.let { points?.get(it.end) }
+                if (start == null || end == null || (end - start).length <= tolerance.linear) {
+                    throw FeatureFailure(
+                        Problem(
+                            "the line ${axis.line} it turns about is not a line of the sketch $sketch",
+                            remedy = "turn it about one of the sketch's lines, or its x or y axis",
+                        ),
+                    )
+                }
+                start to (end - start)
+            }
+        }
+
+        /**
+         * [profiles] drawn in [frame] turned [angle] about the line through [point] along [direction], in the frame's
+         * coordinates: one solid of them all, each region's faces named after the feature, and after the region where
+         * there are several.
+         */
+        private fun revolved(profiles: List<Profile>, frame: Frame, point: Vec2, direction: Vec2, angle: Double): Body {
+            val solids = profiles.mapIndexed { index, profile ->
+                val name = if (profiles.size == 1) feature.id.value else "${feature.id.value}.r$index"
+                kernel(Solids.revolve(profile, frame, Axis2(point, direction), angle, name, tolerance))
+            }
+            return solids.reduce { joined, next -> kernel(Booleans.union(joined, next, tolerance)) }
+        }
+
         /** [profiles] drawn in [frame] swept [distance] along its normal, one solid of them all. */
         private fun swept(profiles: List<Profile>, frame: Frame, distance: Double): Body {
             // A negative distance sweeps the profile, where it is drawn, the other way along the normal.
@@ -625,6 +1000,8 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         }
 
         private fun length(expression: String, what: String): Double = measuredLength(expression, what, parameters)
+
+        private fun angle(expression: String, what: String): Double = measured(expression, what, Dimension.ANGLE, parameters)
 
         /** The targets [scope] picks for [tool], and the volume each body found overlapping it shares with it. */
         private inner class Resolved(val resolution: TargetResolution, val shared: Map<BodyId, Body>)
@@ -696,9 +1073,9 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             if (chosen.isEmpty()) {
                 throw FeatureFailure(
                     Problem(
-                        "the join meets no body to join to",
+                        "the join meets no volume to join to",
                         at = listOf(tool.bounds.center),
-                        remedy = "move it onto a body or list a target",
+                        remedy = "move it onto a volume or list a target",
                     ),
                 )
             }
@@ -712,20 +1089,24 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             )
         }
 
-        private fun kernel(outcome: Outcome<Body>): Body = when (outcome) {
+        private fun <T> kernel(outcome: Outcome<T>): T = when (outcome) {
             is Outcome.Done -> outcome.value
             is Outcome.Failed -> throw FeatureFailure(problemOf(outcome.failure))
         }
     }
 
     /** The length [expression] gives with [parameters]; a problem, as [FeatureFailure], where it gives none. */
-    private fun measuredLength(expression: String, what: String, parameters: Map<String, Quantity>): Double {
+    private fun measuredLength(expression: String, what: String, parameters: Map<String, Quantity>): Double =
+        measured(expression, what, Dimension.LENGTH, parameters)
+
+    /** The [dimension] [expression] gives with [parameters], in the model's units; a problem where it gives none. */
+    private fun measured(expression: String, what: String, dimension: Dimension, parameters: Map<String, Quantity>): Double {
         val quantity = when (val value = evaluateExpression(expression, parameters)) {
             is Checked.Accepted -> value.value
             is Checked.Rejected -> throw FeatureFailure(Problem("$what '$expression': ${value.diagnostics.first().message}"))
         }
         val problem = when {
-            quantity.dimension != Dimension.LENGTH -> Problem("$what '$expression' is ${quantity.dimension}, not a length")
+            quantity.dimension != dimension -> Problem("$what '$expression' is ${quantity.dimension}, not $dimension")
             !quantity.value.isFinite() -> Problem(notFinite(what, expression), remedy = NOT_FINITE_REMEDY)
             else -> return quantity.value
         }
@@ -739,10 +1120,20 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
 
         const val MIN_OVERLAP = 1e-9
 
+        /** The most a pattern may hold with its source: its loop is bounded. */
+        const val MAX_COPIES = 1000
+
+        // How far past a slanted plane's farthest point over the profile an extrusion up to it runs, before the plane cuts it.
+        const val PAST_SHARE = 0.01
+
         // How far, in millimetres, an extrusion without end reaches past the farthest body, so its ends meet none.
         const val PAST = 1.0
 
         val AXES = mapOf(Axis.X to Vec3.X, Axis.Y to Vec3.Y, Axis.Z to Vec3.Z)
+
+        val ORIGIN_2D = Vec2(0.0, 0.0)
+
+        const val FULL_TURN = 2 * kotlin.math.PI
 
         /** A length in millimetres as an expression, written exactly as the double it is. */
         fun exactly(millimetres: Double): Expression {
@@ -757,7 +1148,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             return if (whole < 0) Expression.Negation(written) else written
         }
 
-        fun problemOf(failure: Failure) = Problem(failure.message, at = failure.at, faces = failure.faces, remedy = failure.remedy)
+        fun problemOf(failure: Failure) = Problem(failure.said, at = failure.at, faces = failure.faces, fix = failure.fix)
     }
 }
 
@@ -774,6 +1165,10 @@ private class Computed(
     /** The same result with the parameters a script declared, the script itself and its parameters' handles. */
     fun with(declared: Map<String, Quantity>, script: Script, handles: List<ScriptHandle>) =
         Computed(bodies, removed, outcome, tool, declared, script, handles)
+
+    /** The same result, its outcome saying which outline a linked extrusion swept. */
+    fun sweeping(swept: ProfileDefinition.Frozen) =
+        Computed(bodies, removed, (outcome as? FeatureOutcome.Done)?.copy(swept = swept) ?: outcome, tool, declared, script, handles)
 }
 
 /** What [operation] does with its volume, as a verb. */
@@ -801,6 +1196,7 @@ private data class Model(
     val order: List<FeatureId>,
     val elementBodies: Map<ElementId, Map<BodyId, Body>>,
     val featureBodies: Map<FeatureId, Map<BodyId, Body>>,
+    val results: Map<FeatureId, String>,
 )
 
 /**
@@ -821,6 +1217,13 @@ private class Ledger {
     val order = ArrayList<FeatureId>()
     private val elementBodies = LinkedHashMap<ElementId, Map<BodyId, Body>>()
     private val featureBodies = LinkedHashMap<FeatureId, Map<BodyId, Body>>()
+    private val results = LinkedHashMap<FeatureId, String>()
+
+    /** What feature [id] acted with, or the bodies it made: the volume a pattern of it repeats. */
+    fun volumesOf(id: FeatureId): List<Body> = tools[id]?.let(::listOf) ?: featureBodies[id]?.values?.toList().orEmpty()
+
+    /** The cache identity of what feature [id] did, which a pattern of it keys its own result with. */
+    fun resultOf(id: FeatureId): String? = results[id]
 
     /** The cache identity of body [id], which a feature reading it keys its own result with. */
     fun identityOf(id: BodyId): String? = identities[id]
@@ -839,6 +1242,7 @@ private class Ledger {
         computed.script?.let { scripts[feature] = it }
         computed.handles?.let { handles[feature] = it }
         featureBodies[feature] = computed.bodies
+        results[feature] = key
         (computed.outcome as? FeatureOutcome.Failed)?.problem?.let { problems += it }
     }
 
@@ -857,6 +1261,7 @@ private class Ledger {
         elementBodies.putAll(made.elementBodies)
         elementBodies[element] = made.bodies
         featureBodies.putAll(made.featureBodies)
+        results.putAll(made.results)
     }
 
     fun made() = Model(
@@ -872,11 +1277,20 @@ private class Ledger {
         order.toList(),
         elementBodies.toMap(),
         featureBodies.toMap(),
+        results.toMap(),
     )
 }
 
-/** The values a part's expressions read, with those of its document's own, and the problems found evaluating them. */
-private class Scope(val inScope: Map<String, Quantity>, val ofDocument: Map<String, Quantity>, val problems: List<Problem>)
+/**
+ * The values a part's expressions read, with those of its document's own, and the problems found evaluating them; and
+ * [exact], each value in scope that has one exactly.
+ */
+private class Scope(
+    val inScope: Map<String, Quantity>,
+    val ofDocument: Map<String, Quantity>,
+    val problems: List<Problem>,
+    val exact: Map<String, ExactQuantity>,
+)
 
 /**
  * The values [part]'s expressions read: [shared], the document's parameters, evaluated among themselves, then the
@@ -896,7 +1310,25 @@ private fun scopeOf(part: Part, shared: List<Parameter>): Scope {
             parameterScope = ParameterScope.PART,
         )
     }
-    return Scope(inScope, ofDocument, documentProblems + clashes + partProblems)
+    val ofDocumentExactly = exactValues(shared, ofDocument.keys, emptyMap())
+    val exact = exactValues(part.parameters, inScope.keys, ofDocumentExactly - own)
+    return Scope(inScope, ofDocument, documentProblems + clashes + partProblems, exact)
+}
+
+/**
+ * Each of [parameters] exactly, in the order [evaluated] gives their values, each reading those before it and [known]:
+ * a parameter whose definition has no exact value is left out, and so is each that reads it.
+ */
+private fun exactValues(
+    parameters: List<Parameter>,
+    evaluated: Set<String>,
+    known: Map<String, ExactQuantity>,
+): Map<String, ExactQuantity> {
+    val definitions = parameters.associate { it.name to it.expression }
+    return evaluated.filter { it in definitions }.fold(known) { values, name ->
+        val exact = parseMaths(definitions.getValue(name)).valueOrNull()?.exactly(values::get)
+        if (exact != null) values + (name to exact) else values
+    }
 }
 
 /** Parameter values in dependency order; each one that cannot be evaluated is a problem, not a stop. */

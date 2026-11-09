@@ -1,0 +1,121 @@
+package dittocad.ui
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.v2.runComposeUiTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+
+/** Where the view cube and the docked panels stand, and the view menu's showing of the selection, driven as a user would. */
+@OptIn(ExperimentalTestApi::class)
+class PlacementTest {
+    private val preferences = RunPreferences()
+
+    private fun workspace() = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
+
+    /** Presses [node] at its middle, carries it to [to] in the window, and lets go. */
+    private fun ComposeUiTest.carry(node: SemanticsNodeInteraction, to: Offset) {
+        val from = node.fetchSemanticsNode().boundsInRoot.center
+        node.performMouseInput {
+            moveTo(center)
+            press()
+            moveBy(to - from)
+            release()
+        }
+        waitForIdle()
+    }
+
+    @Test
+    fun theViewCubeIsCarriedToACornerOrAnEdgesMiddleStandsThereAndIsKeptAndAClickStillTurnsTheView() = runComposeUiTest {
+        val workspace = workspace()
+        val session = checkNotNull(workspace.front)
+        setContent { App(workspace) }
+        val area = onNodeWithContentDescription("model view").fetchSemanticsNode().boundsInRoot
+        assertEquals(Anchor.TOP_RIGHT, workspace.panels.cube, "it starts at the top right")
+        val camera = session.view.camera
+        carry(onNodeWithTag(VIEW_CUBE), Offset(area.left + area.width * 0.1f, area.bottom - area.height * 0.1f))
+        assertEquals(Anchor.BOTTOM_LEFT, workspace.panels.cube)
+        assertEquals(camera, session.view.camera, "letting go after carrying it turns nothing")
+        val cube = onNodeWithTag(VIEW_CUBE).fetchSemanticsNode().boundsInRoot
+        assertTrue(cube.left < area.left + area.width / 2 && cube.top > area.top + area.height / 2, "it stands at the bottom left: $cube")
+        carry(onNodeWithTag(VIEW_CUBE), Offset(area.center.x, area.top + area.height * 0.1f))
+        assertEquals(Anchor.TOP_CENTRE, workspace.panels.cube)
+        val centred = onNodeWithTag(VIEW_CUBE).fetchSemanticsNode().boundsInRoot
+        assertEquals(area.center.x, centred.center.x, 1f, "it stands in the top's middle")
+        assertEquals(Anchor.TOP_CENTRE, workspace().panels.cube, "kept")
+        onNodeWithTag(VIEW_CUBE).performMouseInput { click(center) }
+        waitForIdle()
+        assertNotEquals(camera, session.view.camera, "a click turns the view as ever")
+        workspace.panels.reset()
+        assertEquals(Anchor.TOP_RIGHT, workspace().panels.cube, "and it is put back with the panels")
+    }
+
+    @Test
+    fun oneActionBarHoldsWhatFitsAtTheBottomsMiddleAndIsCarriedByItsGripAndKept() = runComposeUiTest {
+        val workspace = workspace()
+        val session = checkNotNull(workspace.front)
+        setContent { App(workspace) }
+        onNodeWithTag(CREATE_BAR).assertExists()
+        onNodeWithTag(SELECTION_ACTIONS).assertDoesNotExist()
+        session.view.select(Selection.Feature(dittocad.model.document.FeatureId("F1")))
+        waitForIdle()
+        onNodeWithTag(SELECTION_ACTIONS).assertExists()
+        assertEquals(1, onAllNodesWithTag(ACTION_BAR).fetchSemanticsNodes().size, "one bar")
+        assertEquals(Anchor.BOTTOM_CENTRE, workspace.panels.bar, "it stands at the bottom's middle at first")
+        val area = onNodeWithContentDescription("model view").fetchSemanticsNode().boundsInRoot
+        val at = onNodeWithTag(ACTION_BAR).fetchSemanticsNode().boundsInRoot
+        assertEquals(area.center.x, at.center.x, 1f, "in the middle")
+        assertTrue(at.bottom > area.bottom - area.height / 4, "at the bottom: $at")
+        carry(onNodeWithTag(ACTION_BAR_GRIP), Offset(area.left + area.width * 0.1f, area.top + area.height * 0.1f))
+        assertEquals(Anchor.TOP_LEFT, workspace.panels.bar)
+        assertEquals(Anchor.TOP_LEFT, workspace().panels.bar, "kept")
+        session.view.select(Selection.Empty)
+        assertTrue(workspace.runCommand(SketchCommands.NEW_SKETCH))
+        waitForIdle()
+        workspace.panels.reset()
+        assertEquals(Anchor.BOTTOM_CENTRE, workspace().panels.bar, "put back with the panels")
+    }
+
+    @Test
+    fun aDockedPanelGoesWhereThePointerDropsItTheTopIncluded() = runComposeUiTest {
+        preferences["panel.elements"] = "left,collapsed,272"
+        preferences["panel.inspector"] = "left,open,320"
+        val workspace = workspace()
+        setContent { App(workspace) }
+        assertEquals(listOf(Panel.ELEMENTS, Panel.INSPECTOR), workspace.panels.order)
+        val elements = onNodeWithTag("$PANEL_TITLE:${Panel.ELEMENTS.title}").fetchSemanticsNode().boundsInRoot
+        val inspector = onNodeWithTag("$PANEL_TITLE:${Panel.INSPECTOR.title}")
+        // Just above the folded Elements' title's middle, which the Inspector's own middle stays far below.
+        carry(inspector, Offset(inspector.fetchSemanticsNode().boundsInRoot.center.x, elements.center.y - 4f))
+        assertEquals(listOf(Panel.INSPECTOR, Panel.ELEMENTS), workspace.panels.order, "the Inspector goes first")
+        assertEquals(Side.LEFT, workspace.panels[Panel.INSPECTOR].side, "still docked at the left")
+        assertEquals(null, workspace.panels[Panel.INSPECTOR].at)
+    }
+
+    @Test
+    fun theViewMenuShowsTheSelectionThroughObjectsOrNotAndKeepsTheChoice() = runComposeUiTest {
+        val workspace = workspace()
+        val session = checkNotNull(workspace.front)
+        setContent { App(workspace) }
+        assertTrue(session.view.selectionThrough, "the selection shows through at first")
+        onNodeWithTag(VIEW_MENU).performClick()
+        onNodeWithTag("$VIEW_MENU:SELECTION_THROUGH").performClick()
+        assertTrue(!session.view.selectionThrough, "the view menu turns it off")
+        assertTrue(!checkNotNull(workspace().front).view.selectionThrough, "and that is kept")
+        workspace.newDocument()
+        assertTrue(!checkNotNull(workspace.front).view.selectionThrough, "a new part takes the choice")
+        onNodeWithTag(VIEW_MENU).performClick()
+        onNodeWithTag("$VIEW_MENU:SELECTION_THROUGH").performClick()
+        assertTrue(checkNotNull(workspace.front).view.selectionThrough, "and on again")
+    }
+}

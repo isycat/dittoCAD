@@ -157,6 +157,27 @@ class PaintingTest {
     }
 
     @Test
+    fun orbitingWithinTheLockAngleOfAFaceLocksTheViewToItAboutThePivot() {
+        val degree = PI / 180
+        val front = Camera.framing(block.bounds).turnedTo(-Vec3.Y)
+        val pivot = Vec3(10.0, 5.0, 3.0)
+        val near = front.orbitedAbout(pivot, 3 * degree, -2 * degree).copy(orthoWhenFaceOn = true, faceOnWithin = 5 * degree)
+        assertTrue(!near.orthographic, "a few degrees off the front, it is in perspective")
+        val locked = near.lockedAbout(pivot)
+        assertTrue(locked.orthographic, "locked, it looks straight along the axis and is parallel")
+        assertEquals(0.0, (locked.facing - (-Vec3.Y)).length, 1e-12, "along the axis it was nearest")
+        // Seen in perspective still, the pivot is where it was on the screen.
+        val before = checkNotNull(near.project(pivot, width, height)).pixel
+        val after = checkNotNull(locked.copy(orthoWhenFaceOn = false).project(pivot, width, height)).pixel
+        assertEquals(0.0, (after - before).length, 1e-6, "the pivot stays put")
+        val far = front.orbited(7 * degree, 0.0).copy(orthoWhenFaceOn = true, faceOnWithin = 5 * degree)
+        assertEquals(far, far.lockedAbout(pivot), "further off than the angle, nothing locks")
+        assertEquals(near.copy(orthoWhenFaceOn = false), near.copy(orthoWhenFaceOn = false).lockedAbout(pivot), "nor without the option")
+        val above = front.orbited(0.4, Camera.MAX_PITCH - 4 * degree).copy(orthoWhenFaceOn = true, faceOnWithin = 5 * degree)
+        assertTrue(above.lockedAbout(pivot).orthographic, "looking nearly straight down locks to the top")
+    }
+
+    @Test
     fun aCameraInsideABodyPaintsOnlyWhatIsInFrontOfIt() {
         val scene = scene("block" to block)
         val inside = Camera(Vec3(15.0, 15.0, 15.0), 5.0, 0.4, 0.3)

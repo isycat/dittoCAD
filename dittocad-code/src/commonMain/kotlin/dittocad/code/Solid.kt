@@ -39,6 +39,13 @@ sealed interface Solid {
         val origin: Point = Point.ORIGIN,
     ) : Solid
 
+    /**
+     * [profile] drawn on the XY plane with its origin moved to ([x], [y]), turned [angle] about the Y axis, as a
+     * right hand turns about it: a full turn closes on itself, less leaves the profile as a face at each end. Its faces
+     * are named after [name].
+     */
+    data class Revolution(val name: String, val profile: Profile, val x: Expression, val y: Expression, val angle: Expression) : Solid
+
     data class Moved(val solid: Solid, val offset: Point) : Solid
 
     data class Rotated(val solid: Solid, val axis: Axis, val angle: Expression) : Solid
@@ -53,7 +60,7 @@ sealed interface Solid {
 /** The solids this one is made from directly. */
 val Solid.parts: List<Solid>
     get() = when (this) {
-        is Solid.Extrusion -> emptyList()
+        is Solid.Extrusion, is Solid.Revolution -> emptyList()
         is Solid.Moved -> listOf(solid)
         is Solid.Rotated -> listOf(solid)
         is Solid.Union -> solids
@@ -64,13 +71,18 @@ val Solid.parts: List<Solid>
 /** The expressions this instruction itself reads, not those of its parts. */
 val Solid.expressions: List<Expression>
     get() = when (this) {
-        is Solid.Extrusion -> listOf(distance) + origin.coordinates + when (profile) {
-            is Profile.Rectangle -> listOf(profile.width, profile.height)
-            is Profile.Circle -> listOf(profile.radius)
-        }
+        is Solid.Extrusion -> listOf(distance) + origin.coordinates + profile.sizes
+        is Solid.Revolution -> listOf(x, y, angle) + profile.sizes
         is Solid.Moved -> offset.coordinates
         is Solid.Rotated -> listOf(angle)
         is Solid.Union, is Solid.Subtraction, is Solid.Intersection -> emptyList()
+    }
+
+/** The sizes a profile is drawn with. */
+val Profile.sizes: List<Expression>
+    get() = when (this) {
+        is Profile.Rectangle -> listOf(width, height)
+        is Profile.Circle -> listOf(radius)
     }
 
 /** Every extrusion in the instruction, in the order a reader meets them. */

@@ -2,6 +2,8 @@ package dittocad.constraints
 
 import dittocad.kernel.math.Vec2
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * A relation among a sketch's points and radii, each given by its index in the [SketchSystem]. A line is the two
@@ -41,6 +43,9 @@ sealed interface SketchRelation {
     data class Tangent(val a: Int, val b: Int, val centre: Int, val radius: Int, val left: Boolean) : SketchRelation
 
     data class Pinned(val point: Int, val at: Vec2) : SketchRelation
+
+    /** The line from [a] to [b] turned [turn] radians, anticlockwise, to the line from [c] to [d], or a half turn more. */
+    data class Angle(val a: Int, val b: Int, val c: Int, val d: Int, val turn: Double) : SketchRelation
 }
 
 /** A sketch to solve: its points where they are now, its radii, the points that stay where they are, and the relations. */
@@ -279,6 +284,10 @@ private fun termsOf(relation: SketchRelation, c: Coordinates): List<Term> = when
     is SketchRelation.OnCircle -> listOf(c.span(relation.centre, relation.point) - c.radius(relation.radius))
     is SketchRelation.Tangent ->
         listOf(sideTerm(relation.centre, relation.a, relation.b, c) - c.radius(relation.radius) * (if (relation.left) 1.0 else -1.0))
+    is SketchRelation.Angle -> listOf(
+        angleTerm(relation.a to relation.b, relation.c to relation.d, c, parallel = true) * cos(relation.turn) -
+            angleTerm(relation.a to relation.b, relation.c to relation.d, c, parallel = false) * sin(relation.turn),
+    )
     is SketchRelation.Pinned -> {
         val point = c.point(relation.point)
         listOf(
@@ -290,7 +299,8 @@ private fun termsOf(relation: SketchRelation, c: Coordinates): List<Term> = when
 
 /**
  * The sine of the angle between two lines for parallel, its cosine for perpendicular: zero where they hold, at any
- * length, so long lines weigh no more than short ones.
+ * length, so long lines weigh no more than short ones. An angle's term is the sine of how far the turn between them is
+ * from the one asked for, made of the two: as steep at every angle, so a small angle is held as firmly as a large one.
  */
 private fun angleTerm(first: Pair<Int, Int>, second: Pair<Int, Int>, c: Coordinates, parallel: Boolean): Term {
     val v = c.point(first.second) - c.point(first.first)

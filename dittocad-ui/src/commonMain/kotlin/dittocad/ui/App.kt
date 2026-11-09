@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Layers
@@ -91,7 +92,6 @@ val LocalHome = staticCompositionLocalOf<FocusRequester?> { null }
 
 /** Marks the status line, and the selection's actions beside it. */
 const val STATUS_LINE = "status-line"
-const val SELECTION_ACTIONS = "selection-actions"
 
 /**
  * The window's content, the same on every platform: the title bar (the window's own on the desktop, given [window], with
@@ -105,8 +105,10 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
     val home = remember { FocusRequester() }
     LaunchedEffect(home) { home.requestFocus() }
     workspace.files?.let { files -> LaunchedEffect(files) { files.serve() } }
+    // The code theme is made once, as the window opens, and again only when another is chosen.
+    LaunchedEffect(workspace.codeThemes) { workspace.codeThemes.load() }
     DittoTheme {
-        CompositionLocalProvider(LocalTyping provides typing, LocalHome provides home) {
+        CompositionLocalProvider(LocalTyping provides typing, LocalHome provides home, LocalCodeTheme provides workspace.codeThemes.theme) {
             val keys = Modifier.focusRequester(home).focusable().onKeyEvent { handleKey(workspace, it) }
             Surface(Modifier.fillMaxSize().testTag(APP_ROOT).then(keys), color = MaterialTheme.colorScheme.background) {
                 Box {
@@ -170,7 +172,7 @@ private fun ColumnScope.PartScreen(workspace: Workspace, session: Session) {
         }
     }
     val area = remember { PanelArea() }
-    val names = session.document.parameters.map { it.name }.toSet()
+    val names = (session.part.parameters + session.document.parameters).map { it.name }.toSet()
     val rowMenu = { inWindow: Offset -> menuAt = inWindow - area.origin }
     CompositionLocalProvider(
         LocalGoToParameter provides goTo,
@@ -192,41 +194,50 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
             area.size = it.size
         },
     ) {
-        // A double click on a face opens what made it; on nothing, it goes back up one level of editing in place.
+        // A double click on a face opens what made it; on nothing, it goes back up one level: out of the element being
+        // edited in place, or out of the part to the document as a whole.
         Viewport(session, menu = menu, opens = { face ->
-            if (face != null) {
-                open(session, face)
-            } else {
-                session.view.editing?.let { session.view.enter(session.document.element(it).parent) }
+            when {
+                face != null -> open(session, face)
+                !session.view.inPart -> Unit
+                else -> session.view.editing?.let { session.view.enter(session.part.element(it).parent) } ?: session.view.enterPart(null)
             }
         }, modifier = Modifier.fillMaxSize())
         StartList(workspace, session, Modifier.align(Alignment.Center))
-        val cube = workspace.panels.cube
-        Row(Modifier.fillMaxSize().padding(PANEL_GAP)) {
-            // A panel or the view cube carried out of a column is drawn over the other column.
-            val carried = area.moving?.let { workspace.panels[it].side } ?: cube.side?.takeIf { area.cubeSlot != null }
-            Side.entries.forEach { side ->
-                if (side == Side.RIGHT) Spacer(Modifier.weight(1f))
-                PanelColumn(side, workspace.panels, Modifier.zIndex(if (carried == side) 1f else 0f), ends = { top ->
-                    if (cube.at(side, top)) PlacedViewCube(session, workspace.panels)
-                }) { panel ->
-                    PanelFor(panel, workspace, session)
-                }
+        val (cube, bar) = workspace.panels.cube to workspace.panels.bar
+        // What stands at an edge's end: the view cube right at the edge, the action bar inside it.
+        val anchored = @Composable { side: Side?, top: Boolean ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(PANEL_GAP)) {
+                if (top && cube.at(side, top = true)) PlacedViewCube(session, workspace.panels)
+                if (bar.at(side, top)) DockedActionBar(workspace, session)
+                if (!top && cube.at(side, top = false)) PlacedViewCube(session, workspace.panels)
             }
         }
-        if (cube.side == null) Box(Modifier.align(cube.alignment).padding(PANEL_GAP)) { PlacedViewCube(session, workspace.panels) }
-        CubeSlot()
-        FloatingPanels(workspace.panels, maxWidth, maxHeight) { panel -> PanelFor(panel, workspace, session) }
-        // What stands at the top's middle stands under the view cube where that is there.
-        val underCube = if (cube == CubePlace.TOP_CENTRE) CUBE_SIZE + PANEL_GAP else 0.dp
-        val top = Modifier.align(Alignment.TopCenter).padding(top = PANEL_GAP + underCube)
-        if (session.view.sketch.feature !=
-            null
-        ) {
-            SketchBar(workspace, session, top)
-        } else {
-            EditingPath(session, workspace.keymap.keysFor(Commands.BACK), top)
+        Row(Modifier.fillMaxSize().padding(PANEL_GAP)) {
+            // A panel, the view cube or the action bar carried out of a column is drawn over the other column.
+            val carried = area.moving?.let { workspace.panels[it].side } ?: area.anchorSlot?.from
+            Side.entries.forEach { side ->
+                if (side == Side.RIGHT) Spacer(Modifier.weight(1f))
+                val atBottom = cube.at(side, top = false) || bar.at(side, top = false)
+                PanelColumn(
+                    side,
+                    workspace.panels,
+                    Modifier.zIndex(if (carried == side) 1f else 0f),
+                    top = { anchored(side, true) },
+                    bottom = (@Composable { anchored(side, false) }).takeIf { atBottom },
+                ) { panel -> PanelFor(panel, workspace, session) }
+            }
         }
+        listOf(true, false).forEach { top ->
+            Box(Modifier.align(if (top) Alignment.TopCenter else Alignment.BottomCenter).padding(PANEL_GAP)) { anchored(null, top) }
+        }
+        AnchorSlotShown()
+        FloatingPanels(workspace.panels, maxWidth, maxHeight) { panel -> PanelFor(panel, workspace, session) }
+        // What stands at the top's middle stands under the view cube and the action bar where they are there.
+        val underCube = (if (cube == Anchor.TOP_CENTRE) CUBE_SIZE + PANEL_GAP else 0.dp) +
+            (if (bar == Anchor.TOP_CENTRE && actionBarShows(workspace, session)) ACTION_BAR_HEIGHT + PANEL_GAP else 0.dp)
+        val top = Modifier.align(Alignment.TopCenter).padding(top = PANEL_GAP + underCube)
+        EditingPath(session, workspace.keymap.keysFor(Commands.BACK), top)
         HeadsUp(session, Modifier.align(Alignment.TopCenter).padding(top = HEADS_UP_TOP + underCube))
         menuAt?.let { at -> ContextMenu(workspace, at) { menu(null) } }
     }
@@ -238,20 +249,23 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
  * was made in, for editing in place; or, for a face made by one of its own features, that feature in the inspector.
  */
 private fun open(session: Session, face: FaceKey) {
+    if (!session.view.inPart) return session.view.enterPart(session.view.drawing.partOf(face.body))
     val feature = makerOf(face.face.name)
-    val element = session.document.childOf(session.view.editing, feature)
+    val element = session.part.childOf(session.view.editing, feature)
     if (element == null) session.view.select(Selection.Feature(feature)) else session.view.enter(element)
 }
 
 /**
- * Where editing in place is, at the top of the viewport: the part, then each element down to the one being edited, a
- * click on any going back to it, and a button that goes back up one, as [keys] do.
+ * Where editing is, at the top of the viewport, while an element is edited in place or one part of several is: the
+ * document, the part, then each element down to the one being edited, a click on any going back to it, and a button
+ * that goes back up one, as [keys] do.
  */
 @Composable
 private fun EditingPath(session: Session, keys: String?, modifier: Modifier) {
-    val editing = session.view.editing ?: return
-    val document = session.document
-    val path = (listOf(editing) + document.ancestors(editing)).reversed()
+    val editing = session.view.editing
+    if (!session.view.inPart || (editing == null && session.document.parts.size < 2)) return
+    val part = session.part
+    val path = editing?.let { (listOf(it) + part.ancestors(it)).reversed() }.orEmpty()
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -259,23 +273,29 @@ private fun EditingPath(session: Session, keys: String?, modifier: Modifier) {
         modifier = modifier.testTag(EDITING_PATH),
     ) {
         Row(Modifier.padding(start = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Crumb(PART, current = false) { session.view.enter(null) }
+            Crumb(session.title, current = false) { session.view.enterPart(null) }
+            PathArrow()
+            Crumb(part.name, current = editing == null) { session.view.enter(null) }
             path.forEach { id ->
-                Icon(
-                    Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                    null,
-                    Modifier.size(PATH_ARROW),
-                    tint = MaterialTheme.colorScheme.outline,
-                )
-                Crumb(document.element(id).name, current = id == editing) { session.view.enter(id) }
+                PathArrow()
+                Crumb(part.element(id).name, current = id == editing) { session.view.enter(id) }
             }
-            val up = document.element(editing).parent?.let { document.element(it).name } ?: PART
+            val parent = editing?.let { part.element(it).parent }
+            val up = when {
+                editing == null -> session.title
+                parent == null -> part.name
+                else -> part.element(parent).name
+            }
             PanelButton(Icons.Outlined.Close, "Back to $up" + keys?.let { " ($it)" }.orEmpty()) {
-                session.view.enter(document.element(editing).parent)
+                if (editing == null) session.view.enterPart(null) else session.view.enter(parent)
             }
         }
     }
 }
+
+@Composable
+private fun PathArrow() =
+    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(PATH_ARROW), tint = MaterialTheme.colorScheme.outline)
 
 @Composable
 private fun Crumb(text: String, current: Boolean, onClick: () -> Unit) {
@@ -290,59 +310,6 @@ private fun Crumb(text: String, current: Boolean, onClick: () -> Unit) {
     )
 }
 
-/**
- * The open sketch's tools at the top of the viewport: its name, each drawing tool with its keys, the one drawing lit,
- * how defined the sketch is, and the ways out: sweeping it, or finishing.
- */
-@Composable
-private fun SketchBar(workspace: Workspace, session: Session, modifier: Modifier) {
-    val mode = session.view.sketch
-    val feature = mode.feature ?: return
-    val solved = session.evaluation.sketches[feature]
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = colors.surfaceContainerHigh,
-        shadowElevation = BAR_SHADOW,
-        modifier = modifier.testTag(SKETCH_BAR),
-    ) {
-        Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                session.document.feature(feature).name,
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(horizontal = 8.dp),
-            )
-            SketchTool.entries.forEach { tool ->
-                val keys = workspace.keymap.keysFor(SketchCommands.toolCommand(tool))?.let { " ($it)" }.orEmpty()
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = if (mode.tool ==
-                        tool
-                    ) {
-                        colors.secondaryContainer
-                    } else {
-                        Color.Transparent
-                    },
-                ) {
-                    PanelButton(SketchCommands.toolIcon(tool), tool.title + keys) { mode.use(tool) }
-                }
-            }
-            val state = when {
-                solved == null -> "not solved"
-                solved.conflicting.isNotEmpty() -> "conflict"
-                solved.freedom.count == 0 -> "fully defined"
-                else -> "${solved.freedom.count} free"
-            }
-            Caption(state, Modifier.padding(horizontal = 10.dp))
-            TextButton(onClick = { session.extrudeSketch(feature) }) { Text("Extrude") }
-            TextButton(onClick = { mode.open(null) }) { Text("Finish") }
-        }
-    }
-}
-
-/** Marks the open sketch's tools. */
-const val SKETCH_BAR = "sketch-bar"
-
 /** Marks where editing in place is, at the top of the viewport. */
 const val EDITING_PATH = "editing-path"
 
@@ -351,7 +318,12 @@ private fun ColumnScope.PanelFor(panel: Panel, workspace: Workspace, session: Se
     val share = Modifier.weight(1f, fill = false)
     when (panel) {
         // Titled by what it shows: the part's name is on its tab, and where editing in place is, in the path above.
-        Panel.ELEMENTS -> FloatingPanel(panel, workspace.panels, share) { ElementsContent(session) }
+        Panel.ELEMENTS -> FloatingPanel(
+            panel,
+            workspace.panels,
+            share,
+            actions = { PanelButton(Icons.Outlined.Add, "Add part") { session.addPart() } },
+        ) { ElementsContent(session) }
         Panel.INSPECTOR -> FloatingPanel(
             panel,
             workspace.panels,
@@ -377,7 +349,6 @@ private fun StatusLine(workspace: Workspace, session: Session) {
         ).background(colors.surfaceContainerLow).padding(start = 16.dp, end = 4.dp).testTag(STATUS_LINE),
     ) {
         Status(session, Modifier.align(Alignment.CenterStart).fillMaxWidth(STATUS_SHARE))
-        SelectionActions(workspace, Modifier.align(Alignment.Center))
         Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
             ViewMenu(workspace)
         }
@@ -415,26 +386,6 @@ private fun Status(session: Session, modifier: Modifier) {
     }
 }
 
-/**
- * The selection's actions, in the middle of the status line: below the viewport, never over the model, each with its
- * keys in its tooltip. They are the keys' second way in, not where work happens.
- */
-@Composable
-private fun SelectionActions(workspace: Workspace, modifier: Modifier) {
-    val actions = workspace.commands.filter { it.forSelection && it.available(workspace) }
-    Row(modifier.testTag(SELECTION_ACTIONS), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        actions.forEach { command ->
-            val keys = workspace.keymap.keysFor(command.id)?.let { " ($it)" }.orEmpty()
-            val icon = checkNotNull(command.icon) { "${command.id} is offered by the selection without an icon" }
-            HoverTooltip(tooltip = { Tip(command.title + keys) }) {
-                IconButton(onClick = { workspace.runCommand(command.id) }, modifier = Modifier.size(ACTION_BUTTON)) {
-                    Icon(icon, command.title + keys, Modifier.size(ACTION_ICON), tint = MaterialTheme.colorScheme.onSurface)
-                }
-            }
-        }
-    }
-}
-
 /** A short duration in whole milliseconds, which is as fine as the status line needs. */
 private fun duration(time: Duration): String = time.inWholeMilliseconds.let { if (it == 0L) "under 1 ms" else "$it ms" }
 
@@ -442,9 +393,9 @@ private fun duration(time: Duration): String = time.inWholeMilliseconds.let { if
 @Composable
 private fun ContextMenu(workspace: Workspace, at: Offset, close: () -> Unit) {
     val groups = listOf(
-        workspace.commands.filter { it.forSelection && it.available(workspace) },
+        workspace.selectionActions(),
         listOf(Commands.FRAME_ALL, Commands.SHOW_ALL, Commands.CLEAR_SELECTION).map { id -> workspace.commands.first { it.id == id } },
-        listOf(Commands.ADD_BOX, Commands.ADD_CYLINDER).map { id -> workspace.commands.first { it.id == id } },
+        listOf(SketchCommands.NEW_SKETCH, Commands.ADD_BOX, Commands.ADD_CYLINDER).map { id -> workspace.commands.first { it.id == id } },
     ).filter { it.isNotEmpty() }
     Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
         DropdownMenu(expanded = true, onDismissRequest = close) {
@@ -488,7 +439,7 @@ private fun ClosingDialog(workspace: Workspace, tab: Tab.Part) {
 /** Asks before the window closes on parts with changes not saved. */
 @Composable
 private fun QuittingDialog(workspace: Workspace, quit: () -> Unit) {
-    val unsaved = workspace.parts.filter { it.dirty }.joinToString { it.title }
+    val unsaved = workspace.documents.filter { it.dirty }.joinToString { it.title }
     Confirmation("Quit with changes not saved?", "Changes to $unsaved are lost if you quit now.", { workspace.quitting = false }) {
         TextButton(onClick = { workspace.quitting = false }) { Text("Cancel") }
         Button(onClick = quit) { Text("Quit without saving") }
@@ -566,27 +517,27 @@ private fun Palette(workspace: Workspace) {
  * open in place when what is chosen is outside it, and its parameters, which it shows in the part's inspector.
  */
 private fun partItems(session: Session): List<PaletteItem> {
-    val document = session.document
+    val part = session.part
     val view = session.view
     fun reach(element: ElementId?) {
         val open = view.editing
-        if (open != null && (element == null || element !in document.within(open))) view.enter(null)
+        if (open != null && (element == null || element !in part.within(open))) view.enter(null)
     }
-    val elements = document.elements.map { element ->
+    val elements = part.elements.map { element ->
         PaletteItem(element.name, detail = "Element", kind = "Element", icon = Icons.Outlined.Category, verb = "selects") {
             reach(element.id)
             view.select(Selection.Element(element.id))
         }
     }
-    val features = document.features.map { feature ->
-        val inside = feature.element?.let { " in ${document.element(it).name}" }.orEmpty()
+    val features = part.features.map { feature ->
+        val inside = feature.element?.let { " in ${part.element(it).name}" }.orEmpty()
         PaletteItem(feature.name, detail = kindOf(feature) + inside, kind = "Feature", icon = Icons.Outlined.Layers, verb = "selects") {
             reach(feature.element)
             view.select(Selection.Feature(feature.id))
         }
     }
     val values = session.evaluation.parameters.inScope
-    val parameters = document.parameters.map { parameter ->
+    val parameters = part.parameters.map { parameter ->
         val value = values[parameter.name]?.let { " = $it" }.orEmpty()
         PaletteItem(parameter.name, detail = parameter.expression + value, kind = "Parameter", icon = Icons.Outlined.Tune, verb = "shows") {
             view.enter(null)
@@ -600,14 +551,12 @@ private val STATUS_HEIGHT = 40.dp
 // The share of the status line its words may take, so they never run under the actions in its middle.
 private const val STATUS_SHARE = 0.38f
 
-// Where the heads-up readout sits: at the very top of the viewport.
-private val HEADS_UP_TOP = 6.dp
+// Where the heads-up readout sits: at the top of the viewport, under the bar there.
+private val HEADS_UP_TOP = 56.dp
 private val DIALOG_WIDTH = 460.dp
 private val DIALOG_SHADOW = 12.dp
 private const val SCRIM = 0.45f
 private val STATUS_DOT = 8.dp
 private val STATUS_SPINNER = 10.dp
-private val ACTION_BUTTON = 34.dp
-private val ACTION_ICON = 20.dp
-private val BAR_SHADOW = 6.dp
+internal val BAR_SHADOW = 6.dp
 private val PATH_ARROW = 18.dp

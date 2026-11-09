@@ -1,9 +1,8 @@
 package dittocad.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -52,6 +51,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -61,6 +61,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntSize
@@ -124,17 +125,26 @@ class PanelPlaces(private val preferences: Preferences) {
     )
         private set
 
-    private var cubeAt: CubePlace by mutableStateOf(
-        preferences[CUBE]?.let { kept -> CubePlace.entries.firstOrNull { it.name.lowercase() == kept } } ?: CubePlace.TOP_RIGHT,
-    )
+    private var cubeAt: Anchor by mutableStateOf(kept(CUBE) ?: Anchor.TOP_RIGHT)
+    private var barAt: Anchor by mutableStateOf(kept(BAR) ?: Anchor.BOTTOM_CENTRE)
 
     /** Where the view cube stands; kept as it changes. */
-    var cube: CubePlace
+    var cube: Anchor
         get() = cubeAt
         set(place) {
             cubeAt = place
             preferences[CUBE] = place.name.lowercase()
         }
+
+    /** Where the action bar stands; kept as it changes. */
+    var bar: Anchor
+        get() = barAt
+        set(place) {
+            barAt = place
+            preferences[BAR] = place.name.lowercase()
+        }
+
+    private fun kept(key: String): Anchor? = preferences[key]?.let { kept -> Anchor.entries.firstOrNull { it.name.lowercase() == kept } }
 
     /** Puts [panel] just before [before] in the order, or last where that is null. */
     fun move(panel: Panel, before: Panel?) {
@@ -159,8 +169,10 @@ class PanelPlaces(private val preferences: Preferences) {
         }
         order = Panel.entries
         preferences[ORDER] = null
-        cubeAt = CubePlace.TOP_RIGHT
+        cubeAt = Anchor.TOP_RIGHT
         preferences[CUBE] = null
+        barAt = Anchor.BOTTOM_CENTRE
+        preferences[BAR] = null
     }
 
     private fun key(panel: Panel) = "panel.${panel.name.lowercase()}"
@@ -168,6 +180,7 @@ class PanelPlaces(private val preferences: Preferences) {
     private companion object {
         const val ORDER = "panel.order"
         const val CUBE = "panel.view-cube"
+        const val BAR = "panel.action-bar"
     }
 }
 
@@ -188,8 +201,8 @@ class PanelArea {
     /** While a panel is carried to an edge with other panels, the height in the window it would go in among them. */
     var slot: Float? by mutableStateOf(null)
 
-    /** While the view cube is carried, where it would stand if let go now. */
-    var cubeSlot: CubePlace? by mutableStateOf(null)
+    /** While the view cube or the action bar is carried, where it would stand if let go now. */
+    var anchorSlot: AnchorSlot? by mutableStateOf(null)
 
     /** Where each panel is drawn in the window, as it last stood still. */
     val bounds = mutableStateMapOf<Panel, Rect>()
@@ -302,7 +315,9 @@ private fun rememberCarrying(panel: Panel, places: PanelPlaces): Carrying {
     fun let() {
         val (at, side) = dropped(shift)
         // Docked, it goes before the first panel of that edge whose middle is below the pointer.
-        if (side != null) places.move(panel, docked(side).firstOrNull { other -> area.bounds[other]?.let { it.center.y > pointer() } == true })
+        side?.let {
+            places.move(panel, docked(it).firstOrNull { other -> area.bounds[other]?.let { b -> b.center.y > pointer() } == true })
+        }
         places[panel] = places[panel].copy(side = side ?: places[panel].side, at = if (side == null) at else null)
         shift = Offset.Zero
         area.moving = null
@@ -328,11 +343,16 @@ private fun rememberCarrying(panel: Panel, places: PanelPlaces): Carrying {
             try {
                 while (true) {
                     val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    // Where it is let go counts too: the last stretch may come with the release.
+                    pulled += change.positionChange()
                     if (!change.pressed) {
-                        if (!carried && !change.isConsumed) places[panel] = places[panel].let { it.copy(collapsed = !it.collapsed) }
+                        if (carried) {
+                            shift = pulled
+                        } else if (!change.isConsumed) {
+                            places[panel] = places[panel].let { it.copy(collapsed = !it.collapsed) }
+                        }
                         break
                     }
-                    pulled += change.positionChange()
                     if (!carried && pulled.getDistance() > deadZone) {
                         carried = true
                         area.moving = panel
@@ -382,23 +402,38 @@ fun Tip(text: String) = Surface(
     Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
 }
 
-/** The panels on one [side], top to bottom, sharing the height between them; [ends] at the top, then at the bottom. */
+/**
+ * The panels on one [side], top to bottom, sharing the height between them; [top] goes first, and [bottom], where there
+ * is one, stands at the very bottom, the panels sharing what height it leaves.
+ */
 @Composable
 fun PanelColumn(
     side: Side,
     places: PanelPlaces,
     modifier: Modifier = Modifier,
-    ends: @Composable (top: Boolean) -> Unit = {},
+    top: @Composable () -> Unit = {},
+    bottom: (@Composable () -> Unit)? = null,
     panel: @Composable ColumnScope.(Panel) -> Unit,
 ) {
     Column(
         modifier.fillMaxHeight(),
         horizontalAlignment = if (side == Side.LEFT) Alignment.Start else Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(PANEL_GAP),
+        verticalArrangement = if (bottom == null) Arrangement.spacedBy(PANEL_GAP) else LastAtBottom,
     ) {
-        ends(true)
+        top()
         places.order.filter { places[it].side == side && places[it].at == null }.forEach { panel(it) }
-        ends(false)
+        bottom?.invoke()
+    }
+}
+
+/** Spaced by [PANEL_GAP] from the top, but for the last, which stands at the bottom. */
+private object LastAtBottom : Arrangement.Vertical {
+    override val spacing = PANEL_GAP
+
+    override fun Density.arrange(totalSize: Int, sizes: IntArray, outPositions: IntArray) {
+        val gap = spacing.roundToPx()
+        sizes.indices.forEach { index -> outPositions[index] = if (index == 0) 0 else outPositions[index - 1] + sizes[index - 1] + gap }
+        if (sizes.isNotEmpty()) outPositions[sizes.lastIndex] = totalSize - sizes.last()
     }
 }
 

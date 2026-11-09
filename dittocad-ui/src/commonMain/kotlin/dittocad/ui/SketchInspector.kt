@@ -1,6 +1,5 @@
 package dittocad.ui
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -9,7 +8,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,12 +16,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dittocad.code.units.Dimension
+import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPlane
-import dittocad.model.evaluation.Problem
+import dittocad.model.evaluation.SketchRegion
 
 /** Marks each constraint's row in a sketch's inspector. */
 const val CONSTRAINT_ROW = "constraint-row"
@@ -42,20 +41,11 @@ fun SketchEditor(session: Session, feature: FeatureId, sketch: SketchDefinition)
             solved == null -> "Not solved"
             solved.conflicting.isNotEmpty() -> "Its constraints cannot all hold"
             solved.freedom.count == 0 -> "Fully defined"
-            else -> "${solved.freedom.count} ${if (solved.freedom.count == 1) "way" else "ways"} it can still move, shown in the accent"
+            else -> "${solved.freedom.count} free"
         },
     )
-    (solved?.regions as? Outcome.Failed)?.let { failed ->
-        ProblemCard(Problem(failed.failure.message, at = failed.failure.at, remedy = failed.failure.remedy))
-    }
-    Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (open) {
-            Button(onClick = { session.view.sketch.open(null) }) { Text("Finish") }
-        } else {
-            Button(onClick = { session.openSketch(feature) }) { Text("Edit sketch") }
-        }
-        OutlinedButton(onClick = { session.extrudeSketch(feature) }) { Text("Extrude") }
-    }
+    solved?.let { Caption(regionsText(it.regions)) }
+    if (!open) Button(onClick = { session.openSketch(feature) }, Modifier.padding(vertical = 8.dp)) { Text("Edit sketch") }
     val face = sketch.face
     if (face != null) {
         Caption("Drawn on the face $face, which it follows as the part changes", Modifier.padding(vertical = 4.dp))
@@ -72,13 +62,14 @@ fun SketchEditor(session: Session, feature: FeatureId, sketch: SketchDefinition)
         }
     }
     Heading("Constraints")
-    if (sketch.constraints.isEmpty()) Caption("None yet: pick curves and points to constrain them")
+    if (sketch.constraints.isEmpty()) Caption("None")
+    val names = SketchNames(sketch, solved)
     sketch.constraints.forEachIndexed { index, constraint ->
         val conflicting = solved?.conflicting?.contains(index) == true
         val redundant = solved?.redundant?.contains(index) == true
         Row(Modifier.fillMaxWidth().heightIn(min = 30.dp).testTag(CONSTRAINT_ROW), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "${index + 1}. ${describe(constraint)}",
+                "${index + 1}. ${names.constraint(constraint)}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (conflicting) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
@@ -91,21 +82,23 @@ fun SketchEditor(session: Session, feature: FeatureId, sketch: SketchDefinition)
     }
 }
 
-/** A constraint in words, with the size it holds. */
-fun describe(constraint: SketchConstraint): String = when (constraint) {
-    is SketchConstraint.Coincident -> "${constraint.a} on ${constraint.b}"
-    is SketchConstraint.Horizontal -> "${constraint.line} level"
-    is SketchConstraint.Vertical -> "${constraint.line} upright"
-    is SketchConstraint.Parallel -> "${constraint.a} parallel to ${constraint.b}"
-    is SketchConstraint.Perpendicular -> "${constraint.a} square to ${constraint.b}"
-    is SketchConstraint.Equal -> "${constraint.a} equal to ${constraint.b}"
-    is SketchConstraint.OnCurve -> "${constraint.point} on ${constraint.curve}"
-    is SketchConstraint.Tangent -> "${constraint.line} touching ${constraint.curve}"
-    is SketchConstraint.Fixed -> "${constraint.point} fixed"
-    is SketchConstraint.Distance -> "${constraint.a} to ${constraint.b}: ${constraint.value}"
-    is SketchConstraint.HorizontalDistance -> "${constraint.a} to ${constraint.b} across: ${constraint.value}"
-    is SketchConstraint.VerticalDistance -> "${constraint.a} to ${constraint.b} up: ${constraint.value}"
-    is SketchConstraint.Radius -> "${constraint.curve} radius: ${constraint.value}"
-}
-
 private val AXES = listOf("x", "y", "z")
+
+/**
+ * What a sketch's curves enclose, in words: how many regions, or that none is closed yet, which is how every drawing
+ * starts; a drawing whose loops branch or cross says so, as what is not built yet for it.
+ */
+fun regionsText(regions: Outcome<List<SketchRegion>>): String = when (regions) {
+    is Outcome.Done -> when (val count = regions.value.size) {
+        0 -> "Nothing drawn yet"
+        1 -> "Encloses one region"
+        else -> "Encloses $count regions"
+    }
+    is Outcome.Failed -> if (regions.failure.kind ==
+        FailureKind.OPEN_BOUNDARY
+    ) {
+        "Open: encloses no region yet"
+    } else {
+        Units.written(regions.failure.said)
+    }
+}

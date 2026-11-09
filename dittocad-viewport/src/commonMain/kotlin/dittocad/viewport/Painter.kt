@@ -114,21 +114,25 @@ class Painter(private val order: DepthOrder) {
 }
 
 /**
- * Which part of each stroke a view paints. A stroke along a plane of the partition is painted whole, and its copy for
- * the plane's other side not at all, unless the view sees the plane edge-on: so near it that points of the plane across
- * the whole scene show less than half a line's width apart. The line drawn along the plane then shows on both of its
- * sides on the screen, and each copy paints the half on its own side, in its own place in the order: so an edge behind
- * a face that the plane cuts in two is hidden by both halves of the face, and an edge in view shows its full width.
+ * Which part of each stroke a view paints. Of a stroke along a plane of the partition and its copy for the plane's
+ * other side, the one on the eye's side is painted whole, after all that is behind the plane: so an edge is drawn over
+ * both faces it bounds, at its full width, even where one of them is turned away. Where the view sees the plane
+ * edge-on, so near it that points of the plane across the whole scene show less than half a line's width apart, the
+ * line drawn along the plane shows on both of its sides on the screen, and each copy paints the half on its own side,
+ * in its own place in the order: so an edge behind a face that the plane cuts in two is hidden by both halves of the
+ * face, and an edge in view shows its full width.
  */
 internal class Halves(private val order: DepthOrder, camera: Camera, view: View, lineWidth: Double) {
     private val orthographic = camera.orthographic
     private val facing = camera.facing
     private val eye = camera.eye
+    private val viewer = camera.viewer
 
     // Pixels to a unit of the model at the target, and how close a plane's points must show to be seen edge-on.
     private val perUnit = view.scale / camera.distance
     private val within = lineWidth / 2
     private val seen = ByteArray(order.nodes)
+    private val sides = ByteArray(order.nodes)
 
     /** For the stroke last [shows] said is painted: the way out of a plane on the side whose half is, or zero for all of it. */
     var side: Vec3 = Vec3.ZERO
@@ -155,9 +159,15 @@ internal class Halves(private val order: DepthOrder, camera: Camera, view: View,
             Along.endsFrom(code) -> capsFrom = capsFrom && !edgeOn
             Along.endsTo(code) -> capsTo = capsTo && !edgeOn
             edgeOn -> side = checkNotNull(order.plane(Along.node(code))).normal.let { if (Along.front(code)) it else -it }
-            else -> return !Along.copy(code)
+            else -> return Along.front(code) == eyeInFront(Along.node(code))
         }
         return true
+    }
+
+    /** Whether the eye is in front of [node]'s plane. */
+    private fun eyeInFront(node: Int): Boolean {
+        if (sides[node] == UNSEEN) sides[node] = if (viewer.over(checkNotNull(order.plane(node))) >= 0.0) FRONT else BACK
+        return sides[node] == FRONT
     }
 
     private fun edgeOn(node: Int): Boolean {
@@ -174,6 +184,8 @@ internal class Halves(private val order: DepthOrder, camera: Camera, view: View,
         const val UNSEEN: Byte = 0
         const val EDGE_ON: Byte = 1
         const val SLANTED: Byte = 2
+        const val FRONT: Byte = 1
+        const val BACK: Byte = 2
     }
 }
 

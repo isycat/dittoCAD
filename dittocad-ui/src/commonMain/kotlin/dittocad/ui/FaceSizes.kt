@@ -24,8 +24,8 @@ enum class FaceSizes { OVERALL, EVERY_EDGE }
 /**
  * A flat face's main sizes, measured on its own edges, never a size of what it came from. Its straight edges are
  * grouped by the way they run and its arcs by their circle; each group counts for as much of the outline as it takes,
- * a straight group by its longest edge, a circle by its arcs' length. The groups that count for at least half as much
- * as the first, two at most, are its main sizes: usually its two ways across, one where it is round. A straight one is
+ * a straight group by its longest edge, a circle by its arcs' length. The two groups that count for most are its main
+ * sizes, however much shorter the second is: usually its two ways across, one where it is round. A straight one is
  * drawn on its longest edge, set off outwards in the face's plane, where [over] ranks its line best, then higher on
  * the screen, [up]. Null for a face that is not flat.
  */
@@ -87,9 +87,7 @@ private fun mainGroups(key: FaceKey, notation: Notation): List<MainSize>? {
             }
             MainSize(circle.radius * sweep, listOf(null to size))
         }
-    val ranked = (straight + round).sortedByDescending { it.counts }
-    val first = ranked.firstOrNull()?.counts ?: return emptyList()
-    return ranked.filter { it.counts >= first * SIGNIFICANT }.take(MOST)
+    return (straight + round).sortedByDescending { it.counts }.take(MOST)
 }
 
 /**
@@ -131,8 +129,7 @@ private const val SHARED_WEIGHT = 15.0
 private const val PARALLEL = 1e-9
 private const val SAME = 1e-9
 
-// A group counts as a main size when it counts for this share of the first; a face has at most this many.
-private const val SIGNIFICANT = 0.5
+// A face has at most this many main sizes.
 private const val MOST = 2
 
 // How far across an edge, as a share of its length, its outside is looked for; how finely keys are rounded.
@@ -153,8 +150,9 @@ internal fun sameSize(a: Annotation, b: Annotation.Span): Boolean {
 
 /** Sets the number [size] stands for, of extrusion [feature], to [expression]. */
 internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, expression: String) = update(feature) {
-    val field = SizeField.entries.first { field -> field.label == size.label }
-    it.copy(definition = (it.definition as FeatureDefinition.Extrude).withSize(field, expression))
+    val target = HandleName.ORIGIN.indexOf(size.label).takeIf { it >= 0 }?.let(Target::Origin)
+        ?: Target.Size(SizeField.entries.first { field -> field.label == size.label })
+    it.copy(definition = it.definition.withNumber(target, expression))
 }
 
 /**
@@ -162,10 +160,15 @@ internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, express
  * feature that drives it, where one does; measured, where none does. Its area is not one of them.
  */
 fun Session.faceSizeFields(face: FaceKey): List<Pair<Annotation, DrivenSize?>> {
-    val feature = document.features.firstOrNull { it.id == makerOf(face.face.name) }
-    val driven = feature?.let { drivenSizes(it, evaluation.parameters.inScope, view.camera, onFaceOf(face)) }.orEmpty()
+    val feature = part.features.firstOrNull { it.id == makerOf(face.face.name) }
+    val driven = feature?.let { drivenSizes(it, evaluation.parameters.inScope, view.camera, onFaceOf(face), scene = view.shown) }.orEmpty()
     // A curved face's sizes are those of its feature that lie on it: a cylinder's radius and height.
     val own = mainSizes(face, { Over.AIR }, view.camera.up, Units.shown) ?: return driven.map { it.annotation to it }
+    // A blend's face: the blend's size, then the face's own sizes it does not stand for.
+    if (feature?.definition is FeatureDefinition.Blend) {
+        return driven.map { it.annotation to it } +
+            own.filterNot { size -> driven.any { standsFor(it.annotation, size) } }.map { it to null }
+    }
     return own.map { size -> size to (size as? Annotation.Span)?.let { span -> driven.firstOrNull { sameSize(it.annotation, span) } } }
 }
 

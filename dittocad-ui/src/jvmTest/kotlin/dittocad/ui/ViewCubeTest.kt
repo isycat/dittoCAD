@@ -82,15 +82,16 @@ class ViewCubeTest {
     }
 
     @Test
-    fun eachArrowTurnsTheModelTheWayItPointsAQuarterTurn() {
-        // How far round the screen, anticlockwise, the X axis is drawn.
+    fun eachArrowTurnsTheViewTheWayItPointsAQuarterTurn() {
+        // How far round the screen, anticlockwise, the X axis is drawn: the view turning anticlockwise turns what it
+        // shows clockwise on the screen, as turning a camera does (owner report 159).
         fun xAngle(camera: Camera) = camera.onScreen(Vec3.X).let { atan2(it.y, it.x) }
         val bottom = front.turnedTo(-Vec3.Z)
         for (camera in listOf(top, bottom)) {
             CubeSpin.entries.forEach { spin ->
                 val turned = camera.spun(spin.quarters(camera))
                 val by = (xAngle(turned) - xAngle(camera) + 3 * PI) % (2 * PI) - PI
-                assertEquals(spin.onScreen * PI / 2, by, 1e-9, "$spin from ${if (camera == top) "above" else "below"}")
+                assertEquals(-spin.onScreen * PI / 2, by, 1e-9, "$spin from ${if (camera == top) "above" else "below"}")
             }
         }
     }

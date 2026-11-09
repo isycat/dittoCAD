@@ -1,0 +1,116 @@
+package dittocad.ui
+
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
+import dittocad.model.document.ProfileDefinition
+import dittocad.model.evaluation.FeatureOutcome
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+/**
+ * A volume extruded from a picked face, linked to it by how it was made (owner report 134): it follows the face
+ * through edits; Unlink, on the volume or on an element holding it, keeps the outline it sweeps and lets the face go.
+ */
+class FaceLinksTest {
+    private val sample = Session(SampleModel.document(), SampleModel.TITLE)
+    private val workspace = Workspace(sample)
+    private val plate = FeatureId("F1")
+
+    private fun face(body: String, name: String) = sample.scene.faces.first { it.body == body && it.face.name.value.startsWith(name) }
+
+    private fun extruded(): FeatureId {
+        sample.view.select(face("F1", "F1.top"))
+        assertTrue(workspace.runCommand(Commands.EXTRUDE_FACE), "a flat face offers to be extruded")
+        return (sample.view.selection as Selection.Feature).id
+    }
+
+    /** Where the end of [feature]'s extrusion is: its distance handle. */
+    private fun endOf(feature: FeatureId) = handlesShownFor(feature).single { it.name == HandleName.DISTANCE }
+
+    private fun handlesShownFor(feature: FeatureId): List<Handle> = handlesOf(
+        sample.part.feature(feature),
+        sample.evaluation.parameters.inScope,
+        sample.evaluation.sketches,
+        sample.view.camera.right,
+        sample.sweptBy(feature),
+    )
+
+    @Test
+    fun aPickedFaceIsExtrudedAsANewVolumeLinkedToItAndSelected() {
+        val id = extruded()
+        val made = sample.part.feature(id)
+        assertEquals("extrusion", made.name)
+        val profile = assertIs<ProfileDefinition.Face>((made.definition as FeatureDefinition.Extrude).profile)
+        assertEquals("F1", profile.link.body.value, "on the plate's body")
+        assertEquals("F1.top", profile.link.made, "by the face the plate's own top made")
+        assertIs<FeatureOutcome.Done>(sample.evaluation.outcomes[id], "it evaluates")
+        val end = endOf(id)
+        assertTrue(end.at.distanceTo(Vec3(35.0, 20.0, 30.0)) < 1e-6, "its end stands 10 mm over the top's middle: ${end.at}")
+        assertEquals(Vec3.Z, end.direction)
+        assertTrue(end.drags, "its distance drags")
+        assertEquals("a face of plate", sample.describe(profile.link), "the inspector names it in the part's words")
+    }
+
+    @Test
+    fun itFollowsTheFaceAndWaitsWhileItIsGone() {
+        val id = extruded()
+        sample.setParameter("thickness", "30 mm")
+        assertEquals(40.0, endOf(id).at.z, 1e-6, "the top rose 10 mm, and the extrusion with it")
+        sample.update(plate) { it.copy(suppressed = true) }
+        assertIs<FeatureOutcome.Failed>(sample.evaluation.outcomes[id], "with its face gone, it waits")
+        sample.update(plate) { it.copy(suppressed = false) }
+        assertIs<FeatureOutcome.Done>(sample.evaluation.outcomes[id], "and holds again when the face is back")
+        assertEquals(40.0, endOf(id).at.z, 1e-6)
+    }
+
+    @Test
+    fun unlinkKeepsTheOutlineItSweepsAndLetsTheFaceGo() {
+        val id = extruded()
+        assertTrue(Commands.UNLINK in workspace.selectionActions().map { it.id }, "a linked volume offers Unlink")
+        assertTrue(workspace.runCommand(Commands.UNLINK))
+        assertIs<ProfileDefinition.Frozen>((sample.part.feature(id).definition as FeatureDefinition.Extrude).profile)
+        assertFalse(sample.isLinked(id))
+        assertFalse(Commands.UNLINK in workspace.selectionActions().map { it.id }, "nothing is left to unlink")
+        sample.setParameter("thickness", "30 mm")
+        assertEquals(30.0, endOf(id).at.z, 1e-6, "it stays where it was as the plate grows")
+        sample.undo()
+        sample.undo()
+        assertTrue(sample.isLinked(id), "one undo each: the link is back")
+    }
+
+    @Test
+    fun anElementUnlinksWhatItHolds() {
+        // The plate in an element, extruded from inside it: an element's volumes act on its own bodies.
+        sample.makeElementOf(plate)
+        val element = checkNotNull(sample.part.feature(plate).element)
+        sample.view.enter(element)
+        val id = extruded()
+        assertEquals(element, sample.part.feature(id).element, "made in the element being edited")
+        sample.view.enter(null)
+        sample.view.select(Selection.Element(element))
+        assertTrue(sample.hasLinks(element))
+        assertTrue(Commands.UNLINK in workspace.selectionActions().map { it.id }, "an element with a link offers Unlink")
+        assertTrue(workspace.runCommand(Commands.UNLINK))
+        assertFalse(sample.hasLinks(element))
+    }
+
+    @Test
+    fun onlyAFlatFaceOffersToBeExtrudedAndOnlyALinkOffersUnlink() {
+        val wall = sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F3.") }
+        sample.view.select(wall)
+        assertFalse(Commands.EXTRUDE_FACE in workspace.selectionActions().map { it.id }, "the hole's round wall is not flat")
+        sample.view.select(Selection.Feature(plate))
+        assertFalse(Commands.EXTRUDE_FACE in workspace.selectionActions().map { it.id }, "a volume is not a face")
+        assertFalse(Commands.UNLINK in workspace.selectionActions().map { it.id }, "the plate follows no face")
+    }
+
+    @Test
+    fun aLinkToAFaceACutMadeIsNamedByTheCutAndTheBodyItIsOn() {
+        val link = dittocad.model.evaluation.linkTo(dittocad.model.document.BodyId("F1"), face("F1", "F3.").face.name)
+        assertEquals("a face through hole made on plate", sample.describe(link))
+    }
+}

@@ -45,13 +45,28 @@ class Workspace(
     val keymap = Keymap(preferences)
     val panels = PanelPlaces(preferences)
     val viewing = Viewing(preferences)
+    val codeThemes = CodeThemeChoice(preferences)
+    private val documentFiles = documentFiles
     val commands: List<Command> = Commands.STANDARD
     val files: PartFiles? = documentFiles?.let { PartFiles(this, it, preferences) }
+
+    /**
+     * Asks for a code theme's file, a JetBrains scheme, a VS Code theme or VS Code settings, and imports it; why it
+     * could not be imported, or null when it was or the user cancelled.
+     */
+    suspend fun importCodeTheme(): String? {
+        val picked = runCatching { documentFiles?.pickText("Import a code theme", "Code themes", THEME_EXTENSIONS) }
+            .getOrElse { return it.message ?: "the file could not be read" } ?: return null
+        return runCatching {
+            codeThemes.import(picked.name, picked.text)
+        }.exceptionOrNull()?.let { "${picked.name} is not a theme: ${it.message}" }
+    }
 
     /** The part in front, if a part's tab is in front. */
     val front: Session? get() = (shown as? Tab.Part)?.session
 
-    val parts: List<Session> get() = tabs.filterIsInstance<Tab.Part>().map { it.session }
+    /** The documents open, one per tab. */
+    val documents: List<Session> get() = tabs.filterIsInstance<Tab.Part>().map { it.session }
 
     /** Runs command [id] if it is available; returns whether it ran. */
     fun runCommand(id: String): Boolean {
@@ -60,9 +75,9 @@ class Workspace(
         return true
     }
 
-    /** Opens a new empty part, in the start page in front if one is, or in a tab of its own. */
-    fun newPart() {
-        val taken = parts.map(Session::title).toSet()
+    /** Opens a new document of one empty part, in the start page in front if one is, or in a tab of its own. */
+    fun newDocument() {
+        val taken = documents.map(Session::title).toSet()
         val title = generateSequence(1) { it + 1 }.map { if (it == 1) UNTITLED else "$UNTITLED $it" }.first { it !in taken }
         open(Session(Part(), title, evaluations = evaluations))
     }
@@ -121,6 +136,9 @@ class Workspace(
     }
 
     private companion object {
-        const val UNTITLED = "Untitled part"
+        const val UNTITLED = "Untitled"
+
+        // What a code theme's file is: a JetBrains scheme, or VS Code's theme or settings.
+        val THEME_EXTENSIONS = listOf("icls", "xml", "json", "jsonc")
     }
 }

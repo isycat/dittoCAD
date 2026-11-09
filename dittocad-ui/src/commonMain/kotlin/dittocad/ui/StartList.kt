@@ -23,8 +23,9 @@ import androidx.compose.ui.unit.dp
  */
 @Composable
 fun StartList(workspace: Workspace, session: Session, modifier: Modifier = Modifier) {
-    val empty = session.document.features.isEmpty() && session.document.elements.isEmpty()
-    if (!empty || session.view.startDismissed || session.view.sketch.feature != null) return
+    val empty = session.part.features.isEmpty() && session.part.elements.isEmpty()
+    val offered = empty && session.view.inPart
+    if (!offered || session.view.startDismissed || session.view.sketch.feature != null) return
     val colors = MaterialTheme.colorScheme
     Surface(
         shape = MaterialTheme.shapes.medium,

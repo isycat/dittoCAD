@@ -4,6 +4,7 @@ import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Vec3
 
 /**
@@ -130,6 +131,9 @@ class Body(val faces: List<Face>) {
     val isEmpty: Boolean get() = faces.isEmpty()
 
     val bounds: Aabb by cached { faces.map(Face::bounds).reduce(Aabb::union) }
+
+    /** The boxes holding each whole face, in a tree, to find the faces near a point or a ray without testing them all. */
+    internal val faceTree: BoxTree by cached { BoxTree(faces.map { it.extent }) }
 
     /** Faces grouped by connection through shared edges. */
     val shells: List<List<Face>> by cached {

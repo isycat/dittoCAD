@@ -5,8 +5,10 @@ import com.sunnychung.lib.multiplatform.kotlite.Parser
 import com.sunnychung.lib.multiplatform.kotlite.SemanticAnalyzer
 import com.sunnychung.lib.multiplatform.kotlite.error.EvaluateRuntimeException
 import com.sunnychung.lib.multiplatform.kotlite.error.ExecutionLimitException
+import com.sunnychung.lib.multiplatform.kotlite.error.OperatorMismatchException
 import com.sunnychung.lib.multiplatform.kotlite.error.ParseException
 import com.sunnychung.lib.multiplatform.kotlite.error.SemanticException
+import com.sunnychung.lib.multiplatform.kotlite.error.TypeMismatchException
 import com.sunnychung.lib.multiplatform.kotlite.lexer.Lexer
 import com.sunnychung.lib.multiplatform.kotlite.model.ASTNode
 import com.sunnychung.lib.multiplatform.kotlite.model.ExecutionEnvironment
@@ -20,6 +22,7 @@ import dittocad.code.Control
 import dittocad.code.ControlId
 import dittocad.code.ControlType
 import dittocad.code.ControlValue
+import dittocad.code.Declaration
 import dittocad.code.Declarations
 import dittocad.code.Diagnostic
 import dittocad.code.Frontend
@@ -82,7 +85,7 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
 
     private fun run(source: ScriptSource, parameters: Map<String, Quantity>): Checked<Script> {
         val model = parameters.filterKeys { it in source.identifiers }
-            .mapNotNull { (name, value) -> ScriptType.of(value.dimension)?.let { name to it } }
+            .mapNotNull { (name, value) -> ModelKind.of(value)?.let { name to it } }
             .toMap()
         val cached = take(CompileKey(source.shape, shaped = true, model))
             ?: take(CompileKey(source.text, shaped = false, model))
@@ -100,7 +103,7 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
         if (cache.size > CACHED) cache.remove(cache.keys.first())
     }
 
-    private fun compile(source: ScriptSource, model: Map<String, ScriptType>): Compilation {
+    private fun compile(source: ScriptSource, model: Map<String, ModelKind>): Compilation {
         compilations++
         val environment = library.forProgram(modelParameters(slot, model))
         return try {
@@ -112,9 +115,9 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
             val shaped = analyzer.literalsRead.isEmpty() && parser.literalPositions == source.numbers.map { it.start }.toSet()
             Compilation.Compiled(source, tree, environment, shaped)
         } catch (failure: ParseException) {
-            Compilation.Failed(source, rejected(source, failure.message.orEmpty(), failure.position?.index))
+            Compilation.Failed(source, rejected(source, failure.detail, failure.position?.index))
         } catch (failure: SemanticException) {
-            Compilation.Failed(source, rejected(source, failure.detail, failure.position.index))
+            Compilation.Failed(source, rejected(source, failure.detail + unitHint(source, failure), failure.position.index))
         }
     }
 
@@ -207,18 +210,23 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
     override fun suggestions(source: String, caret: Int, parameters: Map<String, Quantity>): Suggestions =
         KotlinSuggestions(catalogue).at(source, caret, parameters)
 
+    override fun declarationAt(source: String, caret: Int, parameters: Set<String>): Declaration? =
+        KotlinNavigation.declarationAt(source, caret, parameters)
+
+    override fun renamed(source: String, caret: Int, name: String): String? = KotlinNavigation.renamed(source, caret, name)
+
     /**
      * What a compilation is reused for: every text of a [shaped] text's shape, or only the exact [text], with the
      * kinds of the model parameters it reads, which the type-check depends on. Their values it does not.
      */
-    private data class CompileKey(val text: String, val shaped: Boolean, val model: Map<String, ScriptType>)
+    private data class CompileKey(val text: String, val shaped: Boolean, val model: Map<String, ModelKind>)
 
     /** A script parsed and type-checked from [source], or the diagnostic that stopped it. */
     private sealed interface Compilation {
         val source: ScriptSource
 
         /** The key this compilation is cached under. */
-        fun key(model: Map<String, ScriptType>): CompileKey
+        fun key(model: Map<String, ModelKind>): CompileKey
 
         class Compiled(
             override val source: ScriptSource,
@@ -227,13 +235,13 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
             val environment: ExecutionEnvironment,
             private val shaped: Boolean,
         ) : Compilation {
-            override fun key(model: Map<String, ScriptType>) =
+            override fun key(model: Map<String, ModelKind>) =
                 if (shaped) CompileKey(source.shape, shaped = true, model) else CompileKey(source.text, shaped = false, model)
         }
 
         /** A diagnostic of a parse or type-check, only ever for the exact text it was found in. */
         class Failed(override val source: ScriptSource, val diagnostic: Checked.Rejected) : Compilation {
-            override fun key(model: Map<String, ScriptType>) = CompileKey(source.text, shaped = false, model)
+            override fun key(model: Map<String, ModelKind>) = CompileKey(source.text, shaped = false, model)
         }
     }
 
@@ -244,8 +252,33 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
         /** How many compiled shapes are kept: enough for every script of a part, and for undoing between versions. */
         const val CACHED = 32
 
-        /** A position at the end of a stack trace line: `name (script:3:14)`. */
-        private val STACK_POSITION = Regex("""\($FILE_NAME:(\d+):(\d+)\)""")
+        /** Where a stack trace's line says a failure happened: `script:3:9`, or `f (script:3:9)` for a call's. */
+        private val STACK_POSITION = Regex("""$FILE_NAME:(\d+):(\d+)""")
+
+        /**
+         * ": write `3.mm`", where a plain number stands where a length or an angle is needed: the number with its unit,
+         * or, where the number is computed, how a number gets one.
+         */
+        private fun unitHint(source: ScriptSource, failure: SemanticException): String {
+            val (measure, number) = when (failure) {
+                is TypeMismatchException -> failure.expected to failure.actual
+                is OperatorMismatchException -> listOf(failure.left, failure.right).let { sides ->
+                    (sides.firstOrNull { it in UNIT_OF_MEASURE } ?: return "") to (sides.firstOrNull { it in PLAIN_NUMBERS } ?: return "")
+                }
+                else -> return ""
+            }
+            val unit = UNIT_OF_MEASURE[measure] ?: return ""
+            if (number !in PLAIN_NUMBERS) return ""
+            val written = source.spanAt(failure.position.index).of(source.text)
+            return if (failure is TypeMismatchException && written.firstOrNull()?.isDigit() == true) {
+                ": write `$written.$unit`"
+            } else {
+                ": give the number its unit, as `1.$unit`"
+            }
+        }
+
+        private val UNIT_OF_MEASURE = mapOf(ScriptType.LENGTH.written to "mm", ScriptType.ANGLE.written to "deg")
+        private val PLAIN_NUMBERS = setOf("Int", "Long", "Double")
 
         private fun rejected(source: ScriptSource, message: String, index: Int?) =
             Checked.Rejected(listOf(Diagnostic(message, source.spanAt(index ?: 0))))

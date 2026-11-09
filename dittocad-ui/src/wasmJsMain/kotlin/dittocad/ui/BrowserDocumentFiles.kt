@@ -11,6 +11,13 @@ class BrowserDocumentFiles : DocumentFiles {
         OpenedFile(file.name.removeSuffix(".$PART_EXTENSION"), file.bytes.decodeToString(), place = null)
     }
 
+    override suspend fun pickText(title: String, kind: String, extensions: List<String>): PickedText? = BrowserFiles.pick(
+        extensions.joinToString(",") {
+            ".$it"
+        },
+        multiple = false,
+    ).firstOrNull()?.let { PickedText(it.name, it.bytes.decodeToString()) }
+
     override suspend fun write(text: String, name: String, place: String?): SavedFile {
         BrowserFiles.download("$name.$PART_EXTENSION", text.encodeToByteArray(), JSON)
         return SavedFile(name, place = null)

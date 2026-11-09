@@ -65,7 +65,7 @@ fun main(args: Array<String>) {
         val state = rememberWindowStateIn(kept.resolve("window"), DpSize(1440.dp, 900.dp))
         val icon = rememberAppIcon()
         // Closing the window asks first when a part has changes not saved.
-        val close = { if (workspace.parts.none(Session::dirty)) exitApplication() else workspace.quitting = true }
+        val close = { if (workspace.documents.none(Session::dirty)) exitApplication() else workspace.quitting = true }
         // Keys nothing in the window took, should the keyboard rest outside its content, still reach the keymap.
         val keys = { event: KeyEvent -> handleKey(workspace, event) }
         Window(onCloseRequest = close, title = APP_NAME, icon = icon, state = state, onKeyEvent = keys) {

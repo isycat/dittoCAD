@@ -3,16 +3,21 @@ package dittocad.ui
 import dittocad.kernel.math.Vec2
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
-import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 
-/** The point a tool was placed at: the sketch's own where it was placed on one, else a new point there. */
+/**
+ * The point a tool was placed at: the sketch's own where it was placed on one, else a new point there, held on the
+ * curve it was placed on.
+ */
 fun SketchDefinition.pointAt(placed: Placed): Pair<SketchDefinition, SketchPointId> = when (placed) {
     is Placed.OnPoint -> this to placed.id
+    is Placed.OnCurve -> addingPoint(placed.at.x, placed.at.y).let { (next, id) ->
+        next.constrained(SketchConstraint.OnCurve(id, placed.curve)) to id
+    }
     is Placed.Free -> addingPoint(placed.at.x, placed.at.y)
 }
 
@@ -31,26 +36,33 @@ fun SketchDefinition.withLine(from: Placed, to: Placed): Pair<SketchDefinition, 
     return (held?.let(withLine::constrained) ?: withLine) to end
 }
 
-/** A rectangle with opposite corners at [first] and [second], its sides held level and upright. */
-fun SketchDefinition.withRectangle(first: Placed, second: Placed): SketchDefinition {
+/**
+ * A rectangle with opposite corners at [first] and [second], and its other two at [across] and [up], each on a point of
+ * the sketch where one is there; its sides held level and upright. A side the sketch already has, between the same two
+ * points, is not drawn again.
+ */
+fun SketchDefinition.withRectangle(
+    first: Placed,
+    second: Placed,
+    across: Placed = Placed.Free(Vec2(second.at.x, first.at.y)),
+    up: Placed = Placed.Free(Vec2(first.at.x, second.at.y)),
+): SketchDefinition {
     val (withA, a) = pointAt(first)
-    val (withB, b) = withA.addingPoint(second.at.x, first.at.y)
+    val (withB, b) = withA.pointAt(across)
     val (withC, c) = withB.pointAt(second)
-    val (withD, d) = withC.addingPoint(first.at.x, second.at.y)
+    val (withD, d) = withC.pointAt(up)
     val corners = listOf(a, b, c, d)
-    val (drawn, sides) = (0 until RECTANGLE_SIDES).fold(withD to emptyList<SketchCurveId>()) { (sketch, lines), side ->
-        sketch.addingCurve { SketchCurve.Line(it, corners[side], corners[(side + 1) % RECTANGLE_SIDES]) }.let { (next, line) ->
-            next to
-                lines + line
+    return (0 until RECTANGLE_SIDES).fold(withD) { sketch, side ->
+        val (from, to) = corners[side] to corners[(side + 1) % RECTANGLE_SIDES]
+        val there = sketch.curves.filterIsInstance<SketchCurve.Line>().any { setOf(it.start, it.end) == setOf(from, to) }
+        if (there) {
+            sketch
+        } else {
+            sketch.addingCurve { SketchCurve.Line(it, from, to) }.let { (next, line) ->
+                next.constrained(if (side % 2 == 0) SketchConstraint.Horizontal(line) else SketchConstraint.Vertical(line))
+            }
         }
     }
-    val (bottom, right, top, left) = sides
-    return listOf(
-        SketchConstraint.Horizontal(bottom),
-        SketchConstraint.Vertical(right),
-        SketchConstraint.Horizontal(top),
-        SketchConstraint.Vertical(left),
-    ).fold(drawn, SketchDefinition::constrained)
 }
 
 /** A circle around [centre] through [rim]. */

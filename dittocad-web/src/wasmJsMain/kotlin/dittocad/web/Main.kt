@@ -16,6 +16,6 @@ import kotlinx.browser.window
 fun main() {
     val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), StoragePreferences(), BrowserDocumentFiles())
     // Leaving the page asks first, as the browser does, when a part has changes not saved.
-    window.addEventListener("beforeunload") { event -> if (workspace.parts.any(Session::dirty)) event.preventDefault() }
+    window.addEventListener("beforeunload") { event -> if (workspace.documents.any(Session::dirty)) event.preventDefault() }
     ComposeViewport(checkNotNull(document.body) { "The page has no body" }) { App(workspace) }
 }

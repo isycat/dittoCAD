@@ -48,12 +48,11 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
             .groupBy(Coedge::startVertex)
             .mapValues { (_, leaving) -> sortedCounterclockwise(leaving) }
         val next = uses.associateWith { nextUse(it, fans.getValue(it.endVertex), inUse) }
-        return generateSequence(uses.toSet() to emptyList<Loop>()) { (unvisited, loops) ->
-            unvisited.firstOrNull()?.let { start ->
-                val loop = loopFrom(start, next, unvisited)
-                unvisited - loop.coedges.toSet() to loops + loop
-            }
-        }.last().second
+        // Taken from in place: a face a pattern of holes splits closes thousands of loops.
+        val unvisited = LinkedHashSet(uses)
+        return generateSequence { unvisited.firstOrNull() }
+            .map { start -> loopFrom(start, next, unvisited).also { unvisited.removeAll(it.coedges.toSet()) } }
+            .toList()
     }
 
     /** The loop [next] closes from [start]; every use on it must be one no other loop took. */
@@ -96,20 +95,24 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         return planeAngle(use.startVertex, near - use.startVertex.position)
     }
 
-    private class Traced(val loop: Loop, val windings: Int, val area: Double)
+    /** A loop with its windings round a periodic u, its signed parameter area, and the corners of its parameter box. */
+    private class Traced(val loop: Loop, val windings: Int, val area: Double, val low: Vec2, val high: Vec2)
 
     /** Loops grouped into faces: each band of rings or outer loop, with the holes whose innermost region it is. */
     private fun group(loops: List<Loop>): List<List<Loop>> {
         val sign = if (forward) 1 else -1
         val traced = loops.map { loop ->
             val polyline = loop.parameterPolyline(surface)
-            Traced(loop, polyline.windings(surface.periodU) * sign, parameterArea(polyline) * sign)
+            val low = Vec2(polyline.minOf { it.x }, polyline.minOf { it.y })
+            val high = Vec2(polyline.maxOf { it.x }, polyline.maxOf { it.y })
+            Traced(loop, polyline.windings(surface.periodU) * sign, parameterArea(polyline) * sign, low, high)
         }
         val (rings, contractible) = traced.partition { it.windings != 0 }
         val (outers, holes) = contractible.partition { it.area > 0.0 }
         val regions = pairRings(rings) + outers.map { listOf(it) }
         val homes = holes.groupBy { hole ->
             regions.indices
+                .filter { regions[it].singleOrNull()?.let { outer -> mayHold(outer, hole) } ?: true }
                 .filter { holeLiesIn(hole.loop, regions[it].map(Traced::loop)) }
                 .minByOrNull { regions[it].sumOf(Traced::area) }
                 ?: fail(
@@ -146,6 +149,17 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
             }
             listOf(lower, upper)
         }
+    }
+
+    /**
+     * Whether [hole]'s parameter box lies within [outer]'s, widened by half its size for the chords both are drawn with:
+     * a hole outside it cannot lie in the region, so a face cut by many holes is not located against every one of its
+     * pieces. Across a periodic u, where a loop's box depends on where it was unwrapped, any may.
+     */
+    private fun mayHold(outer: Traced, hole: Traced): Boolean {
+        val margin = maxOf(outer.high.x - outer.low.x, outer.high.y - outer.low.y) * HALF + tolerance.linear
+        val alongU = surface.periodU != null || (hole.low.x >= outer.low.x - margin && hole.high.x <= outer.high.x + margin)
+        return alongU && hole.low.y >= outer.low.y - margin && hole.high.y <= outer.high.y + margin
     }
 
     /** Whether [hole] lies in the face [region] bounds, judged at the first of its edges not on that face's boundary. */

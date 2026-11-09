@@ -85,6 +85,11 @@ sealed interface SketchConstraint {
     @SerialName("parallel")
     data class Parallel(val a: SketchCurveId, val b: SketchCurveId) : SketchConstraint
 
+    /** Lines [a] and [b] on one straight line: both ends of [b] on the line through [a]. */
+    @Serializable
+    @SerialName("collinear")
+    data class Collinear(val a: SketchCurveId, val b: SketchCurveId) : SketchConstraint
+
     @Serializable
     @SerialName("perpendicular")
     data class Perpendicular(val a: SketchCurveId, val b: SketchCurveId) : SketchConstraint
@@ -109,24 +114,43 @@ sealed interface SketchConstraint {
     @SerialName("fixed")
     data class Fixed(val point: SketchPointId) : SketchConstraint
 
+    /** [a] and [b] [value] apart; its size shown at [shownAt]. */
     @Serializable
     @SerialName("distance")
-    data class Distance(val a: SketchPointId, val b: SketchPointId, val value: String) : SketchConstraint
+    data class Distance(val a: SketchPointId, val b: SketchPointId, val value: String, val shownAt: ShownAt? = null) : SketchConstraint
 
-    /** [b] lies [value] to the right of [a]: a negative value is to the left. */
+    /** [b] lies [value] to the right of [a]: a negative value is to the left. Its size is shown at [shownAt]. */
     @Serializable
     @SerialName("horizontal-distance")
-    data class HorizontalDistance(val a: SketchPointId, val b: SketchPointId, val value: String) : SketchConstraint
+    data class HorizontalDistance(val a: SketchPointId, val b: SketchPointId, val value: String, val shownAt: ShownAt? = null) :
+        SketchConstraint
 
-    /** [b] lies [value] above [a]: a negative value is below. */
+    /** [b] lies [value] above [a]: a negative value is below. Its size is shown at [shownAt]. */
     @Serializable
     @SerialName("vertical-distance")
-    data class VerticalDistance(val a: SketchPointId, val b: SketchPointId, val value: String) : SketchConstraint
+    data class VerticalDistance(val a: SketchPointId, val b: SketchPointId, val value: String, val shownAt: ShownAt? = null) :
+        SketchConstraint
 
+    /** [curve], a circle or an arc, [value] in radius; its size shown at [shownAt]. */
     @Serializable
     @SerialName("radius")
-    data class Radius(val curve: SketchCurveId, val value: String) : SketchConstraint
+    data class Radius(val curve: SketchCurveId, val value: String, val shownAt: ShownAt? = null) : SketchConstraint
+
+    /**
+     * Lines [a] and [b] at [value] to each other: the angle between their arms, each from where their lines meet
+     * towards the line's far end, as [dittocad.model.evaluation.angleArms] finds them; its size shown at [shownAt].
+     */
+    @Serializable
+    @SerialName("angle")
+    data class Angle(val a: SketchCurveId, val b: SketchCurveId, val value: String, val shownAt: ShownAt? = null) : SketchConstraint
 }
+
+/**
+ * Where a sketch's size is shown, where it was dragged to: in the sketch's plane, [x] across and [y] up from the middle
+ * of what it measures, a radius's from its centre. None, it is shown where it reads best of itself.
+ */
+@Serializable
+data class ShownAt(val x: Double, val y: Double)
 
 /**
  * A sketch: points and curves on a plane through [origin], on the planar [face] when it has one, or on the construction

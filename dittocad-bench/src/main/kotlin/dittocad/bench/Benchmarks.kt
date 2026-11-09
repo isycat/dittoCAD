@@ -178,6 +178,67 @@ private fun styleTimings(): List<Timing> {
     }
 }
 
+/** Scripts as the tests write them: classes, smart casts, data classes, objects, maths, sequences and builders. */
+private val RICH_SCRIPTS = mapOf(
+    "declarations" to """
+        data class Hole(val x: Int, val depth: Int)
+        sealed class Part
+        class Peg(val height: Int) : Part()
+        object Plate {
+            val thickness = 4
+        }
+        val Int.doubled: Int get() = this * 2
+        fun heightOf(p: Part?): Int {
+            if (p == null) return 0
+            return if (p is Peg) p.height else 1
+        }
+        val (x, depth) = Hole(3, 10).copy(depth = 12)
+        volume("b", box((x + depth).mm, heightOf(Peg(7)).doubled.mm, Plate.thickness.mm))
+    """.trimIndent(),
+    "maths" to """
+        val diagonal = hypot(3.mm, 4.mm)
+        val ratio = diagonal / 5.mm
+        val side by param(10.mm * sin(30.deg))
+        volume("b", box(side, diagonal * ratio, sqrt(2.0).mm + 2.0.pow(3).mm).rotateZ(atan2(3.mm, 4.mm) + PI.rad))
+    """.trimIndent(),
+    "collections" to """
+        val counts = listOf(3, 1, 2)
+        val widest = counts.sortedWith(compareByDescending { it }).first()
+        val steps = counts.runningFold(0) { acc, n -> acc + n }
+        val sizes = buildList { for (i in 1..3) add((i * 10).mm) }
+        val seq = generateSequence(10) { it * 2 }.takeWhile { it < 100 }.toList()
+        volume("b", box(counts.sum().mm, sizes.last(), (steps.last() + seq.size + widest).mm))
+    """.trimIndent(),
+)
+
+/**
+ * Compiling a script: the richer scripts the tests write, and scripts of growing size, to see how the parse and the
+ * type check scale. Each run is a structure new to the front end's cache, so each is compiled.
+ */
+private fun compileTimings(): List<Timing> {
+    val scripts = KotlinScripts()
+    val salts = generateSequence(1) { it + 1 }.iterator()
+    fun fresh(source: String) = "val salt${salts.next()} = 0\n$source"
+    return RICH_SCRIPTS.map { (name, source) ->
+        scripts.run(fresh(source), emptyMap())
+        time("compile and run the $name script, a structure new to the front end", warmups = 5, runs = 15) {
+            scripts.run(fresh(source), emptyMap())
+        }
+    } + RICH_SCRIPTS.map { (name, source) ->
+        scripts.run(source, emptyMap())
+        time("run the $name script, compiled") { scripts.run(source, emptyMap()) }
+    } + listOf(25, 100, 400).map { size ->
+        time("compile and run a script of $size functions and values, new to the front end", warmups = 3, runs = 9) {
+            scripts.run(fresh(generated(size)), emptyMap())
+        }
+    }
+}
+
+/** [size] small functions and values that call them, as a long script writes them. */
+private fun generated(size: Int): String = (0 until size).joinToString("\n") { i ->
+    "fun step$i(x: Int): Int = x * ${i + 1} + 1\nval value$i = listOf(1, 2, 3).map { step$i(it) }.sum()"
+} + "\nvolume(\"b\", box(value0.mm, 1.mm, 1.mm))"
+
 /** [count] blocks in a row, written as code or drawn as extrusions, and a hole of [radius] through the first. */
 private fun blocks(count: Int, code: Boolean, radius: String): Part = (0 until count).fold(Part()) { document, i ->
     val definition = if (code) {
@@ -246,11 +307,19 @@ private fun solverTimings(): List<Timing> {
     return listOf(time("place a hinged lid (6 unknowns)") { AssemblySolver().place(hinge) })
 }
 
-/** Times the slice's operations and prints a table; the first argument, if any, is a file to write it to as well. */
+/**
+ * Times the slice's operations and prints a table; the first argument, if any, is a file to write it to as well, and a
+ * second argument `scripts` times the scripts alone.
+ */
 fun main(args: Array<String>) {
     val cold = coldScriptTiming()
-    val timings = kernelTimings() + modelTimings() + scaleTimings() + listOf(cold) + scriptTimings() + styleTimings() + viewportTimings() +
-        solverTimings() + numberTimings()
+    val scriptsAlone = args.getOrNull(1) == "scripts"
+    val timings = if (scriptsAlone) {
+        listOf(cold) + scriptTimings() + styleTimings() + compileTimings()
+    } else {
+        kernelTimings() + modelTimings() + scaleTimings() + listOf(cold) + scriptTimings() + styleTimings() + compileTimings() +
+            viewportTimings() + solverTimings() + numberTimings()
+    }
     val report = buildString {
         appendLine("| Operation | Runs | Median ms | Best ms |")
         appendLine("|---|---:|---:|---:|")

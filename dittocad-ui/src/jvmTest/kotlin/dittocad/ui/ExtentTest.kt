@@ -28,7 +28,7 @@ class ExtentTest {
         onNodeWithText("Infinite").performClick()
         onNodeWithText("Against").performClick()
         waitForIdle()
-        val hole = session.document.feature(FeatureId("F3")).definition as FeatureDefinition.Extrude
+        val hole = session.part.feature(FeatureId("F3")).definition as FeatureDefinition.Extrude
         assertEquals(Extent.ThroughAll(Direction.AGAINST), hole.extent)
         assertEquals(emptyList(), session.evaluation.problems)
         before.forEach { (body, volume) ->
@@ -43,12 +43,12 @@ class ExtentTest {
         val workspace = Workspace(session)
         setContent { App(workspace) }
         assertTrue(workspace.runCommand(Commands.ADD_PLANE))
-        val plane = session.document.features.last()
+        val plane = session.part.features.last()
         assertEquals(FeatureDefinition.Construction(Datum.Plane()), plane.definition, "a plane through the origin, parallel to XY")
         onAllNodesWithTag(VOLUME_ROW)[2].performClick()
-        onNodeWithText("Up to plane").performClick()
+        onNodeWithText("Up to").performClick()
         waitForIdle()
-        val hole = session.document.feature(FeatureId("F3")).definition as FeatureDefinition.Extrude
+        val hole = session.part.feature(FeatureId("F3")).definition as FeatureDefinition.Extrude
         assertEquals(Extent.UpTo(plane.id), hole.extent)
         assertEquals(emptyList(), session.evaluation.problems, "the hole runs down from 30 mm to the plane at 0")
     }

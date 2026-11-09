@@ -6,13 +6,14 @@ import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
-import dittocad.kernel.diagnostics.position
+import dittocad.kernel.diagnostics.pointAt
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.numbers.LengthUnit
 import dittocad.numbers.Notation
 import dittocad.numbers.floatingPointArtifacts
 import kotlin.test.Test
@@ -66,7 +67,19 @@ class FailureTextTest {
 
     @Test
     fun positionsAreWrittenAsLengths() {
-        assertEquals("(0 mm, 10.5 mm, -0.0001 mm)", Notation.DEFAULT.position(Vec3(0.0, 10.5, -0.0001)))
-        assertEquals("(0.3 mm, 3 mm, 0 mm)", Notation.DEFAULT.position(Vec3(0.1 + 0.2, 2.9999999999997, -1e-17)))
+        assertEquals("(0 mm, 10.5 mm, -0.0001 mm)", pointAt(Vec3(0.0, 10.5, -0.0001)).written(Notation.DEFAULT))
+        assertEquals("(0.3 mm, 3 mm, 0 mm)", pointAt(Vec3(0.1 + 0.2, 2.9999999999997, -1e-17)).written(Notation.DEFAULT))
+    }
+
+    @Test
+    fun aFailureKeepsItsSizesForTheReadersUnits() {
+        val inches = Notation(lengthUnit = LengthUnit.INCH)
+        val backwards = failureOf(Solids.extrude(Profile.rectangle(1.0, 1.0), Frame.WORLD, -25.4, "backwards"))
+        assertEquals("an extrusion of -25.4 mm has no thickness", backwards.message, "in millimetres where no reader says")
+        assertEquals("an extrusion of -1 in has no thickness", backwards.said.written(inches))
+        assertEquals("use a distance larger than 0.000000004 in", backwards.fix?.written(inches))
+        val body = box(40.0, 30.0, 20.0)
+        val top = (0..3).flatMap { Blends.edgesBetween(body, FaceName("box.top"), FaceName("box.side$it")) }
+        assertEquals("use a radius of at most 0.591 in", failureOf(Blends.fillet(body, top, 20.0, "f")).fix?.written(inches))
     }
 }

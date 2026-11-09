@@ -24,8 +24,8 @@ class SessionTest {
     @Test
     fun aCodeVolumeOffersItsParametersAndItsValsOnlyWhenAskedAndItsRolesHaveHandles() {
         val source = "val width by param(40.mm)\nval gap = 2.mm\nvolume(\"b\", box(width, 30.mm, 20.mm).move(gap, 0.mm, 0.mm))\n"
-        val (document, id) = dittocad.model.document.Part().adding("b", FeatureDefinition.Code(source))
-        val session = Session(document, "code")
+        val (part, id) = dittocad.model.document.Part().adding("b", FeatureDefinition.Code(source))
+        val session = Session(part, "code")
         assertEquals(2, session.controls(id).size, "its vals too, at first")
         session.offerValues = false
         assertEquals(listOf("width"), session.controls(id).map { it.label }, "a parameter's value only, with vals off")
@@ -37,7 +37,7 @@ class SessionTest {
         assertEquals("width", handle.name)
         assertEquals(40.0, handle.length, 1e-9)
         session.dragTo(id, checkNotNull(handle.drag(55.0)))
-        val written = (session.document.feature(id).definition as FeatureDefinition.Code).source
+        val written = (session.part.feature(id).definition as FeatureDefinition.Code).source
         assertTrue("param(55" in written, "the drag writes the parameter's value: $written")
     }
 
@@ -53,7 +53,7 @@ class SessionTest {
             )
         }
         session.setControl(block, ControlId("size"), assertNotNull(ControlValue.parse("50 mm")))
-        val code = session.document.feature(block).definition as FeatureDefinition.Code
+        val code = session.part.feature(block).definition as FeatureDefinition.Code
         assertTrue(code.operation is dittocad.model.document.Operation.Join, "still a join: ${code.operation}")
     }
 
@@ -63,7 +63,7 @@ class SessionTest {
         selectHoleWall(session)
         val wall = (session.view.selection as Selection.Faces).faces.single().face.name
         session.setControl(FeatureId("F2"), ControlId("size"), assertNotNull(ControlValue.parse("50 mm")))
-        val code = session.document.feature(FeatureId("F2")).definition as FeatureDefinition.Code
+        val code = session.part.feature(FeatureId("F2")).definition as FeatureDefinition.Code
         assertEquals("val size by param(50.mm)", code.source.lines().first())
         assertEquals(
             wall,
@@ -103,7 +103,9 @@ class SessionTest {
         selectHoleWall(session)
         assertTrue(workspace.runKeys("Escape"))
         assertEquals(Selection.Empty, session.view.selection)
-        assertTrue(!workspace.runKeys("Escape"), "clearing an empty selection is not available")
+        assertTrue(workspace.runKeys("Escape"), "with nothing selected, Escape leaves the part")
+        assertTrue(!session.view.inPart, "for the document as a whole")
+        assertTrue(!workspace.runKeys("Escape"), "nothing is left to go back from")
         workspace.keymap.bind("view.frame-all", "Ctrl+Space")
         session.view.camera = session.view.camera.orbited(1.0, 0.2)
         workspace.runKeys("Ctrl+Space")
@@ -120,14 +122,14 @@ class SessionTest {
     fun undoAndRedoStepThroughEditsAndANewEditDropsWhatWasUndone() {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val session = checkNotNull(workspace.front)
-        val original = session.document
+        val original = session.part
         assertTrue(!workspace.runKeys("Ctrl+Z"), "nothing to undo before an edit")
         session.setParameter("hole", "6 mm")
-        val edited = session.document
+        val edited = session.part
         assertTrue(workspace.runKeys("Ctrl+Z"))
-        assertEquals(original, session.document)
+        assertEquals(original, session.part)
         assertTrue(workspace.runKeys("Ctrl+Y"))
-        assertEquals(edited, session.document)
+        assertEquals(edited, session.part)
         session.undo()
         session.setParameter("thickness", "10 mm")
         assertTrue(!session.canRedo, "an edit after an undo drops the undone edit")
@@ -139,16 +141,16 @@ class SessionTest {
         val workspace = Workspace(sample)
         assertTrue(workspace.runKeys("Ctrl+T"))
         assertTrue(workspace.shown is Tab.Start, "a new tab opens on the start page")
-        workspace.newPart()
+        workspace.newDocument()
         assertEquals(2, workspace.tabs.size, "a new part opens in the start page's tab")
-        workspace.newPart()
-        assertEquals(listOf(SampleModel.TITLE, "Untitled part", "Untitled part 2"), workspace.parts.map { it.title })
+        workspace.newDocument()
+        assertEquals(listOf(SampleModel.TITLE, "Untitled", "Untitled 2"), workspace.documents.map { it.title })
         assertTrue(checkNotNull(workspace.front).scene.bodies.isEmpty(), "a new part is empty")
         workspace.show(workspace.tabs[1])
         workspace.close(workspace.shown)
-        assertEquals("Untitled part 2", workspace.front?.title, "the tab after the closed one comes to front")
+        assertEquals("Untitled 2", workspace.front?.title, "the tab after the closed one comes to front")
         workspace.move(1, 0)
-        assertEquals(listOf("Untitled part 2", SampleModel.TITLE), workspace.parts.map { it.title })
+        assertEquals(listOf("Untitled 2", SampleModel.TITLE), workspace.documents.map { it.title })
         assertTrue(workspace.runKeys("Ctrl+,"))
         assertEquals(Tab.Settings, workspace.shown)
         assertTrue(workspace.runKeys("Ctrl+,"))

@@ -27,6 +27,8 @@ enum class SketchTool(val title: String) {
     RECTANGLE("Rectangle"),
     CIRCLE("Circle"),
     ARC("Arc"),
+    TRIM("Trim"),
+    FILLET("Fillet"),
 }
 
 /** A point or a curve of a sketch, as picked or under the pointer. */
@@ -34,6 +36,40 @@ sealed interface SketchItem {
     data class Point(val id: SketchPointId) : SketchItem
 
     data class Curve(val id: SketchCurveId) : SketchItem
+
+    /** A constraint, by its place among the sketch's constraints. */
+    data class Constraint(val index: Int) : SketchItem
+
+    /** A region the curves enclose, by its name. */
+    data class Region(val name: String) : SketchItem
+}
+
+/** A drag of points across a sketch's plane: where it started, and where each point it moves was then. */
+class SketchDrag(val from: Vec2, val starts: Map<SketchPointId, Vec2>)
+
+/** A box drawn over a sketch to pick in, [from] where the drag began [to] where it is, on the screen. */
+data class SketchBox(val from: androidx.compose.ui.geometry.Offset, val to: androidx.compose.ui.geometry.Offset) {
+    /** Drawn leftwards, it takes what it crosses as well as what it holds. */
+    val crossing: Boolean get() = to.x < from.x
+
+    fun holds(point: androidx.compose.ui.geometry.Offset): Boolean =
+        point.x in minOf(from.x, to.x)..maxOf(from.x, to.x) && point.y in minOf(from.y, to.y)..maxOf(from.y, to.y)
+
+    /** Whether the straight piece from [a] to [b] passes through the box anywhere. */
+    fun crosses(a: androidx.compose.ui.geometry.Offset, b: androidx.compose.ui.geometry.Offset): Boolean {
+        if (holds(a) || holds(b)) return true
+        val (left, right) = minOf(from.x, to.x) to maxOf(from.x, to.x)
+        val (top, bottom) = minOf(from.y, to.y) to maxOf(from.y, to.y)
+        // Clipped to the box's span across and then its span down, the piece keeps some length only if it passes through.
+        val (enter, leave) = listOf(a.x to b.x to (left to right), a.y to b.y to (top to bottom)).fold(0f to 1f) { (low, high), span ->
+            val (ends, limits) = span
+            val (p, q) = ends
+            if (p == q) return@fold if (p in limits.first..limits.second) low to high else 1f to 0f
+            val (one, other) = (limits.first - p) / (q - p) to (limits.second - p) / (q - p)
+            maxOf(low, minOf(one, other)) to minOf(high, maxOf(one, other))
+        }
+        return enter <= leave
+    }
 }
 
 /** Where a drawing tool was clicked: on a point of the sketch, which the new curve then shares, or at a new place. */
@@ -41,6 +77,9 @@ sealed interface Placed {
     val at: Vec2
 
     data class OnPoint(val id: SketchPointId, override val at: Vec2) : Placed
+
+    /** On [curve] of the sketch, a new point held on it, at [at] or wherever on the curve the solver puts it. */
+    data class OnCurve(val curve: SketchCurveId, override val at: Vec2) : Placed
 
     data class Free(override val at: Vec2) : Placed
 }
@@ -61,12 +100,35 @@ class SketchMode {
     var hovered: SketchItem? by mutableStateOf(null)
     var picked: List<SketchItem> by mutableStateOf(emptyList())
 
-    /** A point being dragged, and where to, until it is let go and the sketch solves from there. */
-    var dragged: Pair<SketchPointId, Vec2>? by mutableStateOf(null)
+    /** Points being dragged, a point or a curve's, with where the drag and each point started. */
+    var dragged: SketchDrag? by mutableStateOf(null)
+
+    /** With the trim tool, the piece of the curve under the pointer a click would take. */
+    var trimming: TrimPiece? by mutableStateOf(null)
+
+    /** The box being drawn to pick in, while it is drawn. */
+    var box: SketchBox? by mutableStateOf(null)
+
+    /** The constraint just added, by its place in the sketch, until its conflict, if it makes one, is settled. */
+    var added: Int? by mutableStateOf(null)
+
+    /** Whether a new sketch is waiting for its place: a plane through the origin or a flat face, picked in the view. */
+    var placing: Boolean by mutableStateOf(false)
+
+    /** The place a click would give the new sketch, as the pointer is now. */
+    var aimed: SketchPlace? by mutableStateOf(null)
+
+    /** Waits for a new sketch's place, or with [waiting] false stops waiting. */
+    fun place(waiting: Boolean) {
+        placing = waiting
+        aimed = null
+    }
 
     /** Opens [sketch] for editing, or with null closes the one open; each starts picking, with nothing picked. */
     fun open(sketch: FeatureId?) {
         feature = sketch
+        place(false)
+        added = null
         use(SketchTool.SELECT)
         picked = emptyList()
     }
@@ -76,6 +138,7 @@ class SketchMode {
         tool = next
         placed = emptyList()
         hovered = null
+        trimming = null
     }
 
     /** Picks [item], or with [adding] adds it to what is picked or takes it out; null picks nothing. */
@@ -90,7 +153,7 @@ class SketchMode {
 
 /** The sketch [feature] defines in [session]'s document, if it is a sketch. */
 fun sketchOf(session: Session, feature: FeatureId?): SketchDefinition? =
-    session.document.features.firstOrNull { it.id == feature }?.let { (it.definition as? FeatureDefinition.Sketch)?.sketch }
+    session.part.features.firstOrNull { it.id == feature }?.let { (it.definition as? FeatureDefinition.Sketch)?.sketch }
 
 /** Where the ray through [pixel] meets the plane of [frame], in the plane's own coordinates; null where it runs along it. */
 fun onPlane(camera: Camera, frame: Frame, pixel: Vec2, width: Int, height: Int): Vec2? {

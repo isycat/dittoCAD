@@ -2,6 +2,7 @@ package dittocad.kernel.diagnostics
 
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
+import dittocad.numbers.Message
 
 /** Why an operation could not finish. Each kind is a cause the kernel established, not a guess. */
 enum class FailureKind {
@@ -28,16 +29,32 @@ enum class FailureKind {
 }
 
 /**
- * A failed operation: [message] says what failed and why, [at] where in model space, and [faces] which faces took part.
- * [remedy] says what change would let the operation succeed, where that is known.
+ * A failed operation: [said] says what failed and why, [at] where in model space, and [faces] which faces took part.
+ * [fix] says what change would let the operation succeed, where that is known. Both keep their sizes as sizes, for a
+ * reader to write in its own units.
  */
 data class Failure(
     val kind: FailureKind,
-    val message: String,
+    val said: Message,
     val at: List<Vec3> = emptyList(),
     val faces: List<FaceName> = emptyList(),
-    val remedy: String? = null,
-)
+    val fix: Message? = null,
+) {
+    constructor(
+        kind: FailureKind,
+        message: String,
+        at: List<Vec3> = emptyList(),
+        faces: List<FaceName> = emptyList(),
+        remedy: String? = null,
+    ) :
+        this(kind, Message.of(message), at, faces, remedy?.let(Message::of))
+
+    /** What failed and why, its sizes in millimetres. */
+    val message: String get() = said.toString()
+
+    /** What would let the operation succeed, its sizes in millimetres. */
+    val remedy: String? get() = fix?.toString()
+}
 
 /** Carries a [Failure] out of the algorithm's depths to the operation's public entry point. */
 internal class FailureException(val failure: Failure) : RuntimeException(failure.message)
@@ -48,7 +65,16 @@ internal fun fail(
     at: List<Vec3> = emptyList(),
     faces: List<FaceName> = emptyList(),
     remedy: String? = null,
-): Nothing = throw FailureException(Failure(kind, message, at, faces, remedy))
+): Nothing = fail(kind, Message.of(message), at, faces, remedy?.let(Message::of))
+
+/** Fails with a message that has sizes in it, written in the reader's units. */
+internal fun fail(
+    kind: FailureKind,
+    said: Message,
+    at: List<Vec3> = emptyList(),
+    faces: List<FaceName> = emptyList(),
+    fix: Message? = null,
+): Nothing = throw FailureException(Failure(kind, said, at, faces, fix))
 
 /** A value or the reason there is none. */
 sealed interface Outcome<out T> {

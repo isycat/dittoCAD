@@ -49,10 +49,10 @@ fun curveSurfaceContact(curve: Curve, start: Double, end: Double, surface: Surfa
             is Line -> lineSphereRoots(curve, surface, tolerance)
             is Circle -> circleSphereRoots(curve, surface)
             is Ellipse, is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot, is TouchingBranch,
-            is SectionAcross, is ConicalSpiral,
+            is SectionAcross, is ConicalSpiral, is Parabola,
             -> null
         }
-        is Torus, is Cone, is Pipe, is Ruled -> null
+        is Torus, is Cone, is Pipe, is Ruled, is SetbackPatch -> null
     } ?: numericRoots(curve, start, end, surface, tolerance)
     return CurveContact(withinSpan(roots, curve, start, end, tolerance).sorted(), false)
 }
@@ -85,6 +85,9 @@ private fun planeRoots(curve: Curve, plane: Plane): List<Double>? {
             height,
         )
 
+        // The height along a parabola is a quadratic in its parameter.
+        is Parabola -> quadraticRoots((curve.bend dot normal) / 2.0, curve.derivative(0.0) dot normal, height)
+
         is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot, is TouchingBranch, is SectionAcross,
         is ConicalSpiral,
         -> null
@@ -96,6 +99,7 @@ private fun curveCentre(curve: Curve): Vec3? = when (curve) {
     is Circle -> curve.frame.origin
     is Ellipse -> curve.frame.origin
     is TorusSection -> curve.origin
+    is Parabola -> curve.start
     is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot, is TouchingBranch, is SectionAcross, is ConicalSpiral -> null
 }
 
@@ -325,3 +329,18 @@ private fun settled(a: Double, b: Double, fa: Double, fb: Double): Boolean =
     fa == 0.0 || fb == 0.0 || abs(b - a) <= ROOT_PRECISION * (1.0 + abs(a) + abs(b))
 
 private const val ROOT_PRECISION = 1e-15
+
+/** The real roots of a t² + b t + c. */
+private fun quadraticRoots(a: Double, b: Double, c: Double): List<Double> = when {
+    a == 0.0 -> if (b == 0.0) emptyList() else listOf(-c / b)
+    else -> {
+        val discriminant = b * b - 4.0 * a * c
+        if (discriminant < 0.0) {
+            emptyList()
+        } else {
+            // The root away from cancellation first, the other from their product.
+            val far = (-b - (if (b < 0.0) -1.0 else 1.0) * kotlin.math.sqrt(discriminant)) / (2.0 * a)
+            if (far == 0.0) listOf(0.0) else listOf(far, c / (a * far))
+        }
+    }
+}

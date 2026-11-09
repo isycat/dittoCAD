@@ -32,7 +32,7 @@ internal class ScriptMaths(private val slot: RunSlot) {
         })
     }
 
-    val functions: List<CustomFunctionDefinition> = numbers() + wholeNumbers() + angles() + lengths()
+    val functions: List<CustomFunctionDefinition> = numbers() + wholeNumbers() + angles() + lengths() + areasAndVolumes()
 
     /** Kotlin's functions of plain numbers, a `Double` each. */
     private fun numbers(): List<CustomFunctionDefinition> = PLAIN.map { function ->
@@ -78,7 +78,21 @@ internal class ScriptMaths(private val slot: RunSlot) {
         ) + ratio(ScriptType.LENGTH) + sign(ScriptType.LENGTH)
     }
 
-    /** `a / b` of two lengths or two angles: the plain number one is of the other, exactly. */
+    /** The side of an area, `sqrt(area)`, and of a volume, `cbrt(volume)`, both lengths; the ratio of two of either. */
+    private fun areasAndVolumes(): List<CustomFunctionDefinition> = listOf(
+        MathFunction.SQRT to ScriptType.AREA,
+        MathFunction.CBRT to ScriptType.VOLUME,
+    ).flatMap { (root, type) ->
+        listOf(
+            global(root.written, ScriptType.LENGTH.written, listOf("x" to type.written)) { i, args ->
+                wrap(ScriptType.LENGTH, measured(root, args, i), i)
+            },
+            ratio(type),
+            sign(type),
+        )
+    }
+
+    /** `a / b` of two measures alike, two lengths or two areas: the plain number one is of the other, exactly. */
     private fun ratio(type: ScriptType) = operator(type.written, "div", DOUBLE, type.written) { i, a, args ->
         val (top, bottom) = measure(a) to measure(args[0])
         val value = evaluated(Operator.DIVIDE.apply(top.quantity, bottom.quantity), i)

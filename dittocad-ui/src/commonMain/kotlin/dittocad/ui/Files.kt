@@ -16,6 +16,9 @@ class OpenedFile(val name: String, val text: String, val place: String?)
 /** Where a part was saved: the file's name without the extension, and its place where the platform can find it again. */
 class SavedFile(val name: String, val place: String?)
 
+/** A file the user picked to read as text: its [name] with its extension, and what it holds. */
+class PickedText(val name: String, val text: String)
+
 /** Why a file could not be read or written, in words for the user. */
 class FileFailure(message: String, cause: Throwable? = null) : Exception(message, cause)
 
@@ -26,6 +29,12 @@ interface DocumentFiles {
 
     /** Writes [text] to [place], or where the user chooses when [place] is null, suggesting [name]; null when the user cancels. */
     suspend fun write(text: String, name: String, place: String?): SavedFile?
+
+    /**
+     * Asks, under [title], for a file of one of [extensions], described as [kind], to read as text: a theme to import;
+     * null when the user cancels or the platform has no way to ask.
+     */
+    suspend fun pickText(title: String, kind: String, extensions: List<String>): PickedText? = null
 }
 
 /** Files the platform can find again by their place, as the desktop's are: recent files, and saving where a part came from. */
@@ -86,7 +95,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
 
     private suspend fun openRecent(place: String) {
         val placed = files as? PlacedFiles ?: return
-        workspace.parts.firstOrNull { it.place == place }?.let { open -> return workspace.show(Tab.Part(open)) }
+        workspace.documents.firstOrNull { it.place == place }?.let { open -> return workspace.show(Tab.Part(open)) }
         try {
             show(placed.read(place))
         } catch (failed: FileFailure) {
@@ -97,7 +106,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
 
     private suspend fun save(session: Session, ask: Boolean): Boolean {
         val place = session.place.takeUnless { ask || files !is PlacedFiles }
-        val saved = files.write(DocumentFormat.encode(Document.of(session.document)), session.title, place) ?: return false
+        val saved = files.write(DocumentFormat.encode(session.document), session.title, place) ?: return false
         session.markSaved(saved.name, saved.place)
         saved.place?.let(::remember)
         return true
@@ -107,14 +116,12 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         val document = try {
             DocumentFormat.decode(file.text)
         } catch (unreadable: IllegalArgumentException) {
-            throw FileFailure("${file.name} is not a part dittoCAD can read: ${unreadable.message}", unreadable)
+            throw FileFailure("${file.name} is not a document dittoCAD can read: ${unreadable.message}", unreadable)
         }
-        // The window shows one part, and no parameters but the part's own: a document with more is refused, not cut down.
-        val part = document.parts.singleOrNull()?.takeIf { document.parameters.isEmpty() } ?: throw FileFailure(
-            "${file.name} holds ${document.parts.size} parts and ${document.parameters.size} document parameters; " +
-                "this build opens a document of one part without parameters of its own",
-        )
-        workspace.open(Session(part, file.name, file.place, workspace.evaluations))
+        val session = Session(document, file.name, file.place, workspace.evaluations)
+        // A document of several parts opens as a whole; one of a single part opens in that part.
+        if (session.document.parts.size > 1) session.view.enterPart(null)
+        workspace.open(session)
         file.place?.let(::remember)
     }
 
