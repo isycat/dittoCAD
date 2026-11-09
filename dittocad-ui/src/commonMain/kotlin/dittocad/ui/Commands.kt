@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Deselect
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FitScreen
+import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.HorizontalRule
 import androidx.compose.material.icons.outlined.Layers
@@ -30,8 +31,8 @@ import androidx.compose.material.icons.outlined.SaveAs
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tab
-import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.ViewInAr
+import androidx.compose.material.icons.outlined.ViewWeek
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined._3dRotation
@@ -41,6 +42,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.BlendShape
 import dittocad.model.document.Datum
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
 
@@ -90,13 +92,16 @@ object Commands {
     const val SELECT_FEATURE = "selection.feature"
     const val FILLET = "feature.fillet"
     const val CHAMFER = "feature.chamfer"
+    const val PATTERN = "feature.pattern"
+    const val CUT_WITH_PLANE = "feature.cut-with-plane"
+    const val CUT_WITH_FACE = "feature.cut-with-face"
+    const val MIRROR = "feature.mirror"
     const val ADD_BOX = "create.box"
     const val ADD_CYLINDER = "create.cylinder"
     const val CUT_BOX = "create.cut-box"
-    const val JOIN_BOX = "create.join-box"
+    const val ADD_TO_BOX = "create.add-box"
     const val ADD_PLANE = "create.plane"
     const val ADD_LINE = "create.line"
-    const val EXTRUDE_FACE = "create.extrude-face"
     const val PLANE_ON_FACE = "create.plane-on-face"
     const val PLANE_THROUGH_POINTS = "create.plane-through-points"
     const val LINE_ALONG_EDGE = "create.line-along-edge"
@@ -125,8 +130,15 @@ object Commands {
 
     private fun Session.selectedFeature() = (view.selection as? Selection.Feature)?.id
 
+    /** The feature whose volume is picked, as a body or as the feature itself, where it made or acted with one. */
+    private fun Session.pickedVolume(): FeatureId? = when (val selection = view.selection) {
+        is Selection.Body, is Selection.Feature -> featureOf(selection)?.takeIf { volumesOf(it).isNotEmpty() }
+        else -> null
+    }
+
     /** The picked edges that lie between two faces: those a blend can name. */
-    private fun Session.pickedEdges() = (view.selection as? Selection.Edges)?.edges.orEmpty().filter { it.faces.size == 2 }
+    private fun Session.pickedEdges() =
+        (view.selection as? Selection.Edges)?.edges.orEmpty().filter { it.faces.size == 2 && toolOf(it.body) == null }
 
     private fun Session.selectedElement() = (view.selection as? Selection.Element)?.id
 
@@ -171,7 +183,7 @@ object Commands {
         val editing = view.editing
         when {
             view.reaching != null -> view.reaching = null
-            view.pickingUpTo != null -> view.pickingUpTo = null
+            view.pickingFace != null -> view.pickingFace = null
             sketch.placing -> sketch.place(false)
             sketch.feature != null && sketch.placed.isNotEmpty() -> sketch.placed = emptyList()
             sketch.feature != null && sketch.picked.isNotEmpty() -> sketch.pick(null, adding = false)
@@ -271,7 +283,7 @@ object Commands {
                 it.hasPart { session ->
                     session.view.selection != Selection.Empty || session.view.editing != null || session.view.inPart ||
                         session.view.sketch.feature != null || session.view.reaching != null || session.view.sketch.placing ||
-                        session.view.pickingUpTo != null
+                        session.view.pickingFace != null
                 }
             },
         ) { workspace -> back(workspace.session) },
@@ -287,14 +299,6 @@ object Commands {
             session.selectedPart()?.let(session.view::enterPart) ?: session.view.enter(session.selectedElement())
         },
         Command(NEW_ELEMENT, "New element", ELEMENT, Icons.Outlined.Category, available = { it.hasPart() }) { it.session.newElement() },
-        Command(
-            EXTRUDE_FACE,
-            "Extrude from this face",
-            CREATE,
-            Icons.Outlined.Upload,
-            forSelection = true,
-            available = { it.onPart { session -> session.view.sketch.feature == null && session.flatFacePicked() != null } },
-        ) { it.session.extrudeFrom(checkNotNull(it.session.flatFacePicked())) },
         Command(
             UNLINK,
             "Unlink",
@@ -355,6 +359,31 @@ object Commands {
             forSelection = true,
             available = { it.onPart { session -> session.pickedEdges().isNotEmpty() } },
         ) { it.session.blend(it.session.pickedEdges(), shape) }
+    } + listOf(
+        Command(
+            CUT_WITH_PLANE,
+            "Cut with this plane",
+            CREATE,
+            Icons.Outlined.ContentCut,
+            forSelection = true,
+            available = { it.onPart { session -> session.selectedPlane() != null } },
+        ) { it.session.cutWith(checkNotNull(it.session.selectedPlane())) },
+        Command(
+            CUT_WITH_FACE,
+            "Cut with this face",
+            CREATE,
+            Icons.Outlined.ContentCut,
+            forSelection = true,
+            available = { it.onPart { session -> session.flatFacePicked() != null } },
+        ) { it.session.cutWith(checkNotNull(it.session.flatFacePicked())) },
+    ) + listOf(
+        Triple(PATTERN, "Pattern", Icons.Outlined.ViewWeek) to Session::pattern,
+        Triple(MIRROR, "Mirror", Icons.Outlined.Flip) to Session::mirror,
+    ).map { (command, repeat) ->
+        val (id, title, icon) = command
+        Command(id, title, CREATE, icon, forSelection = true, available = { it.onPart { session -> session.pickedVolume() != null } }) {
+            repeat(it.session, checkNotNull(it.session.pickedVolume()))
+        }
     } + Primitive.entries.map { primitive ->
         Command(primitive.id, primitive.title, CREATE, primitive.icon, available = { it.hasPart() }) {
             it.session.add(primitive.base, FeatureDefinition.Extrude(primitive.profile, SIZE, operation = primitive.operation))
@@ -425,7 +454,7 @@ private enum class Primitive(
         ProfileDefinition.Rectangle(SIZE, SIZE),
         Operation.Cut(),
     ),
-    BOSS(Commands.JOIN_BOX, "Join a box", Icons.Outlined.AddBox, "boss", ProfileDefinition.Rectangle(SIZE, SIZE), Operation.Join()),
+    BOSS(Commands.ADD_TO_BOX, "Add a box onto it", Icons.Outlined.AddBox, "boss", ProfileDefinition.Rectangle(SIZE, SIZE), Operation.Add()),
 }
 
 /** The views a command or the view cube turns to, each by the direction it looks from. */
@@ -498,12 +527,14 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             Commands.FRAME_SELECTION to "Shift+F",
             Commands.SHOW_ALL to "Shift+H",
             Commands.BACK to "Escape",
+            SketchCommands.EXTRUDE to "E",
             SketchCommands.toolCommand(SketchTool.SELECT) to "S",
             SketchCommands.toolCommand(SketchTool.LINE) to "L",
             SketchCommands.toolCommand(SketchTool.RECTANGLE) to "R",
             SketchCommands.toolCommand(SketchTool.CIRCLE) to "C",
             SketchCommands.toolCommand(SketchTool.ARC) to "A",
             SketchCommands.toolCommand(SketchTool.TRIM) to "T",
+            SketchCommands.CONSTRUCTION to "X",
             SketchCommands.constraintCommand(ConstraintKind.DIMENSION) to "D",
             Commands.EDIT_ELEMENT to "Enter",
             Commands.HIDE to "H",

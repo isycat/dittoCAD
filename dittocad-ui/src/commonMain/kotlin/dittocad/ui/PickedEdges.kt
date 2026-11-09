@@ -17,7 +17,8 @@ import kotlin.math.ceil
 
 /**
  * The picked edges and vertices drawn over the model in the accent, and the edge or vertex under the pointer, [hovered],
- * fainter: an edge where it is seen, hidden where faces lie in front of it; a vertex as a dot, where it is seen.
+ * fainter: an edge where it is seen, a vertex as a dot; where faces lie in front of what is picked, faintly, as the view
+ * menu shows the selection through, else not at all.
  */
 @Composable
 fun PickedEdges(session: Session, pickables: Pickables, aim: Aim, hovered: Pick?) {
@@ -30,52 +31,70 @@ fun PickedEdges(session: Session, pickables: Pickables, aim: Aim, hovered: Pick?
         listOfNotNull((hovered as? Pick.OnVertex)?.key?.takeIf { it !in vertices }?.let { it to false })
     if (shownEdges.isEmpty() && shownVertices.isEmpty()) return
     val accent = MaterialTheme.colorScheme.primary
+    val through = session.view.selectionThrough
     val lines = remember(shownEdges, aim, pickables) {
-        shownEdges.mapNotNull { (key, strong) -> pickables.drawn(key)?.let { seenRuns(it.points, aim) to strong } }
+        shownEdges.mapNotNull { (key, strong) -> pickables.drawn(key)?.let { runsOf(it.points, aim) to strong } }
     }
     val dots = remember(shownVertices, aim) {
         shownVertices.mapNotNull { (key, strong) ->
-            key.vertex.position.takeIf(aim::visible)?.let { at -> onScreen(at, aim)?.let { it to strong } }
+            val at = key.vertex.position
+            onScreen(at, aim)?.let { Triple(it, aim.visible(at), strong) }
         }
+    }
+
+    // What is hidden of a picked edge or vertex shows faintly; of one under the pointer, never.
+    fun colourOf(seen: Boolean, strong: Boolean) = when {
+        seen -> if (strong) accent else accent.copy(alpha = HOVERED_ALPHA)
+        strong && through -> accent.copy(alpha = HIDDEN_ALPHA)
+        else -> null
     }
     Canvas(Modifier.fillMaxSize()) {
         lines.forEach { (runs, strong) ->
-            val colour = if (strong) accent else accent.copy(alpha = HOVERED_ALPHA)
             val width = (if (strong) PICKED_WIDTH else HOVERED_WIDTH).toPx()
-            runs.forEach { run ->
+            // The hidden runs first, so where the line comes into view its seen run is drawn over their round ends.
+            runs.sortedBy { it.seen }.forEach { run ->
+                val colour = colourOf(run.seen, strong) ?: return@forEach
                 val path = Path().apply {
-                    moveTo(run.first().x, run.first().y)
-                    run.drop(1).forEach { lineTo(it.x, it.y) }
+                    moveTo(run.points.first().x, run.points.first().y)
+                    run.points.drop(1).forEach { lineTo(it.x, it.y) }
                 }
                 drawPath(path, colour, style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }
-        dots.forEach { (at, strong) ->
-            drawCircle(if (strong) accent else accent.copy(alpha = HOVERED_ALPHA), (if (strong) PICKED_DOT else HOVERED_DOT).toPx(), at)
+        dots.forEach { (at, seen, strong) ->
+            colourOf(seen, strong)?.let { drawCircle(it, (if (strong) PICKED_DOT else HOVERED_DOT).toPx(), at) }
         }
     }
 }
 
+/** A run of an edge as it is drawn on the screen, through [points], all of it [seen] or all of it hidden. */
+internal class Run(val points: List<Offset>, val seen: Boolean)
+
 /**
- * The parts of the line through [points] that [aim] sees, each as the points it is drawn through on the screen: the
- * line is cut into pieces a few pixels long, and each piece is seen where its middle is.
+ * The line through [points] as [aim] shows it, in runs each seen or hidden, each as the points it is drawn through on
+ * the screen: the line is cut into pieces a few pixels long, and each piece is seen where its middle is.
  */
-private fun seenRuns(points: List<Vec3>, aim: Aim): List<List<Offset>> {
+internal fun runsOf(points: List<Vec3>, aim: Aim): List<Run> {
     // Every piece: its ends on the screen and whether it is seen; null where it is not on the screen.
     val pieces = points.zipWithNext().flatMap { (a, b) ->
         val ends = onScreen(a, aim)?.let { pa -> onScreen(b, aim)?.let { pb -> pa to pb } }
         val count = ends?.let { (pa, pb) -> ceil((pb - pa).getDistance() / PIECE).toInt().coerceIn(1, MOST_PIECES) } ?: 1
         (0 until count).map { i -> ends?.let { piece(a to b, it, i.toFloat() / count to (i + 1).toFloat() / count, aim) } }
     }
-    // Runs of seen pieces, each drawn through its pieces' ends.
-    return pieces.fold(mutableListOf(mutableListOf<Offset>())) { runs, piece ->
+    // Runs of pieces seen alike, each drawn through its pieces' ends; a piece off the screen ends a run.
+    val runs = mutableListOf<Pair<MutableList<Offset>, Boolean>>()
+    var open = false
+    for (piece in pieces) {
         when {
-            piece == null || !piece.third -> if (runs.last().isNotEmpty()) runs += mutableListOf<Offset>()
-            runs.last().isEmpty() -> runs.last() += listOf(piece.first, piece.second)
-            else -> runs.last() += piece.second
+            piece == null -> open = false
+            open && runs.last().second == piece.third -> runs.last().first += piece.second
+            else -> {
+                runs += mutableListOf(piece.first, piece.second) to piece.third
+                open = true
+            }
         }
-        runs
-    }.filter { it.size >= 2 }
+    }
+    return runs.map { (drawn, seen) -> Run(drawn, seen) }
 }
 
 /**
@@ -101,6 +120,9 @@ private fun onScreen(point: Vec3, aim: Aim): Offset? =
 private val PICKED_WIDTH = 3.dp
 private val HOVERED_WIDTH = 2.5.dp
 private const val HOVERED_ALPHA = 0.55f
+
+// What is hidden of a picked edge or vertex: plainly there, plainly behind.
+private const val HIDDEN_ALPHA = 0.4f
 private val PICKED_DOT = 4.5.dp
 private val HOVERED_DOT = 4.dp
 

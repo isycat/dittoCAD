@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.code.ControlValue
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
@@ -148,11 +149,17 @@ internal fun sameSize(a: Annotation, b: Annotation.Span): Boolean {
     return abs(one.length - other.length) <= SAME * maxOf(1.0, other.length) && (one.normalized() cross other.normalized()).length <= SAME
 }
 
-/** Sets the number [size] stands for, of extrusion [feature], to [expression]. */
-internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, expression: String) = update(feature) {
-    val target = HandleName.ORIGIN.indexOf(size.label).takeIf { it >= 0 }?.let(Target::Origin)
-        ?: Target.Size(SizeField.entries.first { field -> field.label == size.label })
-    it.copy(definition = it.definition.withNumber(target, expression))
+/** Sets the number [size] stands for, of extrusion [feature], or the literal of code volume [feature]'s script, to [expression]. */
+internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, expression: String) {
+    size.control?.let { control ->
+        ControlValue.parse(expression)?.let { setControl(feature, control, it) }
+        return
+    }
+    update(feature) {
+        val target = HandleName.ORIGIN.indexOf(size.label).takeIf { it >= 0 }?.let(Target::Origin)
+            ?: Target.Size(SizeField.entries.first { field -> field.label == size.label })
+        it.copy(definition = it.definition.withNumber(target, expression))
+    }
 }
 
 /**

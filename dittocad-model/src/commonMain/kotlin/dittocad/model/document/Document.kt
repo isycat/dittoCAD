@@ -112,9 +112,43 @@ sealed interface ProfileDefinition {
      */
     @Serializable
     @SerialName("frozen")
-    data class Frozen(val origin: List<Double>, val x: List<Double>, val normal: List<Double>, val regions: List<List<FrozenLoop>>) :
-        ProfileDefinition
+    data class Frozen(
+        val origin: List<Double>,
+        val x: List<Double>,
+        val normal: List<Double>,
+        val regions: List<List<FrozenLoop>>,
+        val from: Link? = null,
+    ) : ProfileDefinition
 }
+
+/**
+ * What a feature reads from other geometry and follows as that changes: a sketch's regions, a face, a construction
+ * plane. Unlinking freezes what it read where it was, naming the link it came from, so the link can be put back.
+ */
+@Serializable
+sealed interface Link {
+    /** Sketch [sketch]'s regions, those [regions] names or all, and for a revolve the [axis] it turns about. */
+    @Serializable
+    @SerialName("sketch")
+    data class Sketch(val sketch: FeatureId, val regions: List<String>? = null, val axis: RevolveAxis? = null) : Link
+
+    /** The faces [face] finds. */
+    @Serializable
+    @SerialName("face")
+    data class Face(val face: FaceLink) : Link
+
+    /** The construction plane [plane]. */
+    @Serializable
+    @SerialName("plane")
+    data class Plane(val plane: FeatureId) : Link
+}
+
+/**
+ * A plane frozen as numbers in millimetres: through [origin], with x axis [x] and normal [normal]; [from] is the link it
+ * was read through, when it was one.
+ */
+@Serializable
+data class FixedPlane(val origin: List<Double>, val x: List<Double>, val normal: List<Double>, val from: Link? = null)
 
 /**
  * A lasting link to a face by how it was made: [made] is the name the face took from the feature face that made it,
@@ -193,10 +227,10 @@ sealed interface Operation {
         override fun withTargets(scope: TargetScope) = copy(targets = scope)
     }
 
-    /** Adds the volume to its targets, merging them into the first. */
+    /** Adds the volume to its targets, merging them into the first; meeting none, it is a volume of its own. */
     @Serializable
-    @SerialName("join")
-    data class Join(override val targets: TargetScope = TargetScope()) : Operation {
+    @SerialName("add")
+    data class Add(override val targets: TargetScope = TargetScope()) : Operation {
         override fun withTargets(scope: TargetScope) = copy(targets = scope)
     }
 
@@ -282,6 +316,11 @@ sealed interface Extent {
     @Serializable
     @SerialName("up-to-face")
     data class UpToFace(val link: FaceLink) : Extent
+
+    /** Up to [plane], fixed where a plane or face it was linked to lay, as up to a construction plane. */
+    @Serializable
+    @SerialName("up-to-fixed")
+    data class UpToFixed(val plane: FixedPlane) : Extent
 }
 
 /** How a feature is defined. Visual and code-defined features share identities, parameters and evaluation. */
@@ -304,7 +343,7 @@ sealed interface FeatureDefinition {
 
     /**
      * A Kotlin script whose `param` declarations become parameters and whose `body` declarations become bodies, or, for
-     * an [operation] other than a new body, together the volume it cuts, joins or intersects its targets with.
+     * an [operation] other than a new body, together the volume it cuts, adds to or intersects its targets with.
      */
     @Serializable
     @SerialName("code")
@@ -321,7 +360,7 @@ sealed interface FeatureDefinition {
 
     /**
      * Copies of the volume feature [source] made or acted with, [count] in all with the source's own, each moved one more
-     * step of [placement] than the last, acting as [operation] says: new bodies, or joined to, cut from or intersected
+     * step of [placement] than the last, acting as [operation] says: new bodies, or added to, cut from or intersected
      * with the bodies they meet.
      */
     @Serializable
@@ -335,7 +374,7 @@ sealed interface FeatureDefinition {
 
     /**
      * The volume feature [source] made or acted with, reflected in [plane], acting as [operation] says: a new body, or
-     * joined to, cut from or intersected with the bodies it meets.
+     * added to, cut from or intersected with the bodies it meets.
      */
     @Serializable
     @SerialName("mirror")
@@ -347,13 +386,13 @@ sealed interface FeatureDefinition {
 
     /**
      * A sketch's regions turned [angle] about [axis], a line in the sketch's plane: a full turn closes on itself, less
-     * leaves the profile as a face at each end. What the turn sweeps is the feature's volume, made, cut, joined or
+     * leaves the profile as a face at each end. What the turn sweeps is the feature's volume, made, cut, added or
      * intersected as [operation] says.
      */
     @Serializable
     @SerialName("revolve")
     data class Revolve(
-        val profile: ProfileDefinition.Sketched,
+        val profile: ProfileDefinition,
         val axis: RevolveAxis = RevolveAxis.OfSketch(SketchDirection.Y),
         val angle: String = "360 deg",
         override val operation: Operation = Operation.NewBody,
@@ -367,6 +406,16 @@ sealed interface FeatureDefinition {
     @Serializable
     @SerialName("blend")
     data class Blend(val edges: List<EdgeReference>, val size: String, val shape: BlendShape = BlendShape.FILLET) : FeatureDefinition
+
+    /**
+     * Cuts its targets with the construction plane [plane]: what lies in front of it, along its normal, is cut away, and
+     * what lies behind it kept, or the other way where [flipped]. Its targets are the bodies the side cut away meets, as
+     * a cut's are those its volume meets, unless its [operation]'s scope says otherwise.
+     */
+    @Serializable
+    @SerialName("plane-cut")
+    data class PlaneCut(val plane: FeatureId, val flipped: Boolean = false, override val operation: Operation.Cut = Operation.Cut()) :
+        FeatureDefinition
 
     /** Construction geometry without bounds: it makes no body, and is there for sketches and extents to use. */
     @Serializable
@@ -386,6 +435,8 @@ fun FeatureDefinition.withOperation(operation: Operation): FeatureDefinition = w
     is FeatureDefinition.Revolve -> copy(operation = operation)
     is FeatureDefinition.Pattern -> copy(operation = operation)
     is FeatureDefinition.Mirror -> copy(operation = operation)
+    // A cut by a plane only cuts: another operation leaves it as it is.
+    is FeatureDefinition.PlaneCut -> (operation as? Operation.Cut)?.let { copy(operation = it) } ?: this
     is FeatureDefinition.Sketch, is FeatureDefinition.PressPull, is FeatureDefinition.Blend, is FeatureDefinition.Construction -> this
 }
 
@@ -406,6 +457,11 @@ sealed interface MirrorPlane {
     @Serializable
     @SerialName("face")
     data class Face(val link: FaceLink) : MirrorPlane
+
+    /** A plane fixed where a plane or face it was linked to lay. */
+    @Serializable
+    @SerialName("fixed")
+    data class Fixed(val plane: FixedPlane) : MirrorPlane
 }
 
 /** The feature whose volume a pattern or a mirror repeats; null for any other. */
@@ -432,6 +488,22 @@ sealed interface Placement {
     @SerialName("around")
     data class Around(val axis: Axis = Axis.Z, val origin: List<String> = listOf("0 mm", "0 mm", "0 mm"), val angle: String = "360 deg") :
         Placement
+
+    /**
+     * Along the path [curves] of sketch [sketch] make, joined end to end, from the free end the first listed has, or
+     * from the other end where [reversed]: spread evenly over the whole path, round a closed one sharing it, or over
+     * less from the source to the last copy, [distance] along it. Each copy moves as the path's start would to its
+     * place; where [follows], it also turns there about the sketch's normal as the path has turned from its start.
+     */
+    @Serializable
+    @SerialName("path")
+    data class Path(
+        val sketch: FeatureId,
+        val curves: List<SketchCurveId>,
+        val distance: String? = null,
+        val reversed: Boolean = false,
+        val follows: Boolean = false,
+    ) : Placement
 }
 
 /** The line a revolve turns its profile about: a straight line of its sketch, or the sketch's own x or y axis. */
@@ -446,6 +518,11 @@ sealed interface RevolveAxis {
     @Serializable
     @SerialName("sketch-line")
     data class Line(val line: SketchCurveId) : RevolveAxis
+
+    /** The line through [point] along [direction], in millimetres in the plane of a frozen outline. */
+    @Serializable
+    @SerialName("fixed")
+    data class Fixed(val point: List<Double>, val direction: List<Double>) : RevolveAxis
 }
 
 /** One of a sketch's own axes, in its plane. */
@@ -588,8 +665,11 @@ data class Document(
         // extrusions up to a face, version 17 revolves: a sketch's regions turned about an axis in its plane, version 18
         // lines held on one straight line in a sketch, version 19 angles between a sketch's lines, version 20
         // patterns, version 21 points held mirrored about a sketch's line, version 22 a sketch's curves held offset
-        // from others, and version 23 mirrors.
-        const val VERSION = 23
+        // from others, version 23 mirrors, version 24 patterns along a path, version 25 a sketch's construction curves,
+        // which bound no region, version 26 adds, which earlier versions called joins, version 27 sketches within
+        // sketches, sketches linked to faces that last, and links that unlink to frozen copies naming them, and version 30
+        // cuts by a plane (28 and 29 are reserved in docs/format-versions.md).
+        const val VERSION = 30
 
         /** A document of [part] alone, without parameters of its own. */
         fun of(part: Part): Document = Document(

@@ -1,7 +1,10 @@
 package dittocad.model.document
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -10,7 +13,7 @@ import kotlinx.serialization.json.jsonPrimitive
 object DocumentFormat {
     private val json = Json {
         prettyPrint = true
-        classDiscriminator = "kind"
+        classDiscriminator = KIND_KEY
         encodeDefaults = false
         ignoreUnknownKeys = false
     }
@@ -34,10 +37,12 @@ object DocumentFormat {
         }
         val format = tree[FORMAT_KEY]?.jsonPrimitive?.content ?: Document.FORMAT
         require(format == Document.FORMAT) { "not a dittoCAD document (format '$format')" }
+        // An add was called a join before version ADDS; no other kind was ever named "join".
+        val read = if (written < ADDS) renamed(tree, "join", "add") as JsonObject else tree
         val document = if (written < PARTS) {
-            Document.of(json.decodeFromJsonElement(Part.serializer(), JsonObject(tree - VERSION_KEY - FORMAT_KEY)))
+            Document.of(json.decodeFromJsonElement(Part.serializer(), JsonObject(read - VERSION_KEY - FORMAT_KEY)))
         } else {
-            json.decodeFromJsonElement(Document.serializer(), tree)
+            json.decodeFromJsonElement(Document.serializer(), read)
         }
         val features = document.parts.flatMap { it.features }
         val programs = features.filter { it.definition is FeatureDefinition.Code }.takeIf { written < SCRIPTS }.orEmpty()
@@ -48,6 +53,17 @@ object DocumentFormat {
         return document.copy(version = Document.VERSION)
     }
 
+    /** [element] with every object of kind [from] made of kind [to]. */
+    private fun renamed(element: JsonElement, from: String, to: String): JsonElement = when (element) {
+        is JsonObject -> JsonObject(
+            element.mapValues { (key, value) ->
+                if (key == KIND_KEY && value == JsonPrimitive(from)) JsonPrimitive(to) else renamed(value, from, to)
+            },
+        )
+        is JsonArray -> JsonArray(element.map { renamed(it, from, to) })
+        else -> element
+    }
+
     private const val VERSION_KEY = "version"
     private const val FORMAT_KEY = "format"
 
@@ -56,4 +72,9 @@ object DocumentFormat {
 
     /** The version whose documents hold parts. */
     private const val PARTS = 11
+
+    /** The version whose adds were no longer called joins. */
+    private const val ADDS = 26
+
+    private const val KIND_KEY = "kind"
 }

@@ -40,19 +40,40 @@ value class SketchCurveId(val value: String) {
 @Serializable
 data class SketchPoint(val id: SketchPointId, val x: Double, val y: Double)
 
-/** A curve of a sketch, by the points it is drawn through. */
+/**
+ * A curve of a sketch, by the points it is drawn through. A [construction] curve guides the drawing, constrained and
+ * constraining as any other, but bounds no region and is drawn dashed.
+ */
 @Serializable
 sealed interface SketchCurve {
     val id: SketchCurveId
+    val construction: Boolean
+
+    /** [this] curve made a construction curve, or a curve that bounds regions again. */
+    fun asConstruction(construction: Boolean): SketchCurve = when (this) {
+        is Line -> copy(construction = construction)
+        is Circle -> copy(construction = construction)
+        is Arc -> copy(construction = construction)
+    }
 
     @Serializable
     @SerialName("line")
-    data class Line(override val id: SketchCurveId, val start: SketchPointId, val end: SketchPointId) : SketchCurve
+    data class Line(
+        override val id: SketchCurveId,
+        val start: SketchPointId,
+        val end: SketchPointId,
+        override val construction: Boolean = false,
+    ) : SketchCurve
 
     /** A circle around [centre]; [radius] is where it was last placed or solved, as a point's place is. */
     @Serializable
     @SerialName("circle")
-    data class Circle(override val id: SketchCurveId, val centre: SketchPointId, val radius: Double) : SketchCurve
+    data class Circle(
+        override val id: SketchCurveId,
+        val centre: SketchPointId,
+        val radius: Double,
+        override val construction: Boolean = false,
+    ) : SketchCurve
 
     /** An arc around [centre], counterclockwise from [start] to [end], both on the circle of [radius]. */
     @Serializable
@@ -63,6 +84,7 @@ sealed interface SketchCurve {
         val start: SketchPointId,
         val end: SketchPointId,
         val radius: Double,
+        override val construction: Boolean = false,
     ) : SketchCurve
 }
 
@@ -166,10 +188,12 @@ sealed interface SketchConstraint {
 data class ShownAt(val x: Double, val y: Double)
 
 /**
- * A sketch: points and curves on a plane through [origin], on the planar [face] when it has one, or on the construction
- * plane [on] when it has that, held in shape by its constraints. Its closed loops bound the regions a feature sweeps.
- * On a face, the sketch's axes are the face's, its normal points out of the body, and it moves with the face as the part
- * changes; on a construction plane, it moves with the plane.
+ * A sketch: points and curves held in shape by its constraints, whose closed loops bound the regions a feature sweeps.
+ * It lies on the principal [plane] through [origin]; or, with [origin] read in that frame's axes as where it is moved
+ * to, in its [parent] sketch's frame, on the frozen plane [fixed], on the flat face [faceLink] finds (or, as older files
+ * name it, [face]), or on the construction plane [on]. On a face, the sketch's axes are the face's and its normal points
+ * out of the body. It follows what it lies on as the part changes: a child sketch moves with its parent, which never
+ * reads its children nor they each other.
  */
 @Serializable
 data class SketchDefinition(
@@ -181,6 +205,9 @@ data class SketchDefinition(
     val constraints: List<SketchConstraint> = emptyList(),
     val nextId: Int = 1,
     val on: FeatureId? = null,
+    val parent: FeatureId? = null,
+    val faceLink: FaceLink? = null,
+    val fixed: FixedPlane? = null,
 ) {
     /** A new point at ([x], [y]); returns the sketch and the point's id. */
     fun addingPoint(x: Double, y: Double): Pair<SketchDefinition, SketchPointId> {

@@ -128,9 +128,10 @@ fun surfaceKind(face: FaceKey): String = when (face.face.surface) {
     is SetbackPatch -> "corner"
 }
 
-/** A body's name as the user knows it: the name its program declared, or the name of the feature that made it. */
+/** A body's name as the user knows it: the name its program declared, or the name of the feature that made it, or whose tool volume it is. */
 fun bodyName(session: Session, body: String): String {
     val id = BodyId(body)
     val declared = body.substringAfter('/', "")
-    return declared.ifEmpty { session.part.features.firstOrNull { it.id == id.creator }?.name ?: body }
+    val maker = toolOf(body) ?: id.creator
+    return declared.ifEmpty { session.part.features.firstOrNull { it.id == maker }?.name ?: body }
 }

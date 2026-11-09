@@ -16,9 +16,10 @@ import kotlin.math.abs
  * A size waiting for the model to be clicked, after a plain click on its handle: [handle] of [feature]'s. The next
  * click brings the size to what the pointer is on: a vertex within a few pixels of it, else an edge, else the point
  * on the face; while [planes] is held (Ctrl), the planes through the origin show and are what it reaches instead.
- * [toward] is where it would go from where the pointer is now, at [pointer].
+ * [toward] is where it would go from where the pointer is now, at [pointer]. After a click on the move handle's origin
+ * point, its three arrows wait [together]: the origin goes to the point clicked, in all three axes at once.
  */
-class Reaching(val feature: FeatureId, val handle: Handle) {
+class Reaching(val feature: FeatureId, val handle: Handle, val together: List<Handle> = listOf(handle)) {
     var toward: Reach? by mutableStateOf(null)
     var pointer: Offset? by mutableStateOf(null)
     var planes: Boolean by mutableStateOf(false)
@@ -29,11 +30,18 @@ enum class Snapped { VERTEX, EDGE, FACE, PLANE }
 
 /**
  * Where a click would bring a size: the [point] on the model, where it is on the screen, the size that reaches it, and
- * what it is [on]; on a plane through the origin, which [plane].
+ * what it is [on]; on a plane through the origin, which [plane]. A [free] one sets a position rather than a size.
  */
-class Reach(val point: Vec3, val pixel: Offset, val length: Double, val on: Snapped, val plane: OriginPlane? = null) {
-    /** Whether the size can go there: a size is never zero or less. */
-    val reachable: Boolean get() = length > 0.0
+class Reach(
+    val point: Vec3,
+    val pixel: Offset,
+    val length: Double,
+    val on: Snapped,
+    val plane: OriginPlane? = null,
+    val free: Boolean = false,
+) {
+    /** Whether it can go there: a size is never zero or less; a position, such as an origin's, goes anywhere. */
+    val reachable: Boolean get() = free || length > 0.0
 }
 
 /**
@@ -41,10 +49,13 @@ class Reach(val point: Vec3, val pixel: Offset, val length: Double, val on: Snap
  * vertex or an edge it must be, [snap] pixels, to aim at it rather than at the face beneath.
  */
 class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: Pair<Int, Int>, val snap: Float) {
-    private val vertices = scene.bodies.flatMap { body ->
-        body.body.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }
-    }.distinct()
-    private val segments = scene.bodies.flatMap { body -> body.mesh.edges.flatMap { it.points.zipWithNext() } }
+    // Each body's corners and the pieces of its edges as drawn, by the body's id in the scene.
+    private val vertexOf = scene.bodies.flatMap { body ->
+        body.body.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.distinct().map { body.id to it }
+    }
+    private val segmentOf = scene.bodies.flatMap { body -> body.mesh.edges.flatMap { it.points.zipWithNext() }.map { body.id to it } }
+    private val vertices = vertexOf.map { it.second }.distinct()
+    private val segments = segmentOf.map { it.second }
 
     /** How far out from the origin the planes through it reach, as they are drawn. */
     val planesHalf: Double by lazy { originPlanesHalf(scene) }
@@ -68,7 +79,22 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
             hit != null -> hit to Snapped.FACE
             else -> return null
         }
-        return Reach(point, onScreen(point) ?: pixel, handle.lengthReaching(point), on)
+        return Reach(point, onScreen(point) ?: pixel, handle.lengthReaching(point), on, free = handle.free)
+    }
+
+    /**
+     * The corner within [snap] pixels of [pixel], else the nearest point of an edge within them, of the bodies [keep]
+     * takes by their ids in the scene, where it is seen; null where none is that near.
+     */
+    fun snapAt(pixel: Offset, keep: (String) -> Boolean): Pair<Vec3, Snapped>? {
+        val ray = camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), size.first, size.second)
+        val vertex = vertexOf.filter { keep(it.first) }.mapNotNull { near(it.second, pixel) }.filter { visible(it.first) }
+            .minByOrNull { it.second }
+        val edge = segmentOf.filter {
+            keep(it.first)
+        }.mapNotNull { (_, ends) -> closestToRay(ends.first, ends.second, ray.origin, ray.direction) }
+            .mapNotNull { near(it, pixel) }.filter { visible(it.first) }.minByOrNull { it.second }
+        return vertex?.let { it.first to Snapped.VERTEX } ?: edge?.let { it.first to Snapped.EDGE }
     }
 
     private fun planeReachAt(handle: Handle, pixel: Offset): Reach? {
@@ -87,7 +113,7 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
             Triple(plane, point, distance).takeIf { distance >= ray.from && plane.holds(point, planesHalf) }
         }.minByOrNull { it.third }
         val (plane, point) = (line ?: over)?.let { it.first to it.second } ?: return null
-        return Reach(point, onScreen(point) ?: pixel, handle.lengthReaching(point), Snapped.PLANE, plane)
+        return Reach(point, onScreen(point) ?: pixel, handle.lengthReaching(point), Snapped.PLANE, plane, handle.free)
     }
 
     /** The face drawn where [point] is on the screen, in front of it or behind it; null where only the background is. */
@@ -118,7 +144,11 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
     }
 }
 
-/** The step that brings [reaching]'s size to [reach], written to the micrometre: as far as the place picked is. */
+/**
+ * The step that brings [reaching]'s size to [reach], written to the micrometre: as far as the place picked is; with
+ * its arrows together, each coordinate of the origin to the place picked's.
+ */
 fun stepReaching(reaching: Reaching, reach: Reach): List<Change>? = reach.takeIf { it.reachable }?.let {
-    reaching.handle.drag(it.length) { length -> Units.shown.length(length) }
+    reaching.together.flatMap { handle -> handle.drag(handle.lengthReaching(it.point)) { length -> Units.shown.length(length) }.orEmpty() }
+        .takeIf { changes -> changes.isNotEmpty() }
 }

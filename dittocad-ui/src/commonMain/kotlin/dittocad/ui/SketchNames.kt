@@ -17,13 +17,15 @@ class SketchNames(private val sketch: SketchDefinition, private val solved: Solv
     fun curve(id: SketchCurveId): String {
         val curve = sketch.curves.firstOrNull { it.id == id } ?: return "A curve no longer there"
         val points = solved?.geometry?.points.orEmpty()
-        return when (curve) {
+        val named = when (curve) {
             is SketchCurve.Line ->
                 "Line" +
                     points[curve.start]?.let { a -> points[curve.end]?.let { b -> " ${length(a.distanceTo(b))}" } }.orEmpty()
             is SketchCurve.Circle -> "Circle" + radius(id)
             is SketchCurve.Arc -> "Arc" + radius(id)
         }
+        // A construction curve is named as one: "Construction line 30 mm".
+        return if (curve.construction) "Construction " + named.replaceFirstChar(Char::lowercase) else named
     }
 
     /** A point, as "Origin" or "Point at 10 mm, 5 mm". */

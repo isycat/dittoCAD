@@ -101,7 +101,25 @@ internal fun kotlinOf(solid: Solid): String = when (solid) {
         require(solid.axis == Axis.Z) { "Kotlin scripts rotate about the Z axis, not ${solid.axis}" }
         "${kotlinOf(solid.solid)}.rotateZ(${kotlinOf(solid.angle)})"
     }
+    is Solid.Pattern -> "${kotlinOf(solid.solid)}.pattern(${kotlinOf(solid.count)}, ${kotlinOf(solid.step)})"
+    is Solid.Mirrored -> {
+        val offset = if (solid.offset == Expression.ZERO_LENGTH) "" else ", ${kotlinOf(solid.offset)}"
+        "${kotlinOf(solid.solid)}.mirror(${solid.plane.name}$offset)"
+    }
+    is Solid.CutByPlane -> {
+        val offset = if (solid.offset == Expression.ZERO_LENGTH) "" else ", ${kotlinOf(solid.offset)}"
+        "${kotlinOf(solid.solid)}.cut(${if (solid.flipped) "-" else ""}${solid.plane.name}$offset)"
+    }
     is Solid.Union -> "union(${solid.solids.joinToString { kotlinOf(it) }})"
     is Solid.Subtraction -> "cut(${(listOf(solid.target) + solid.tools).joinToString { kotlinOf(it) }})"
     is Solid.Intersection -> "intersect(${solid.solids.joinToString { kotlinOf(it) }})"
+}
+
+/** How a pattern places its copies, as a script writes it: `along(X, 15.mm)`, `around(Z, 90.deg).at(10.mm, 0.mm, 0.mm)`. */
+private fun kotlinOf(step: Solid.Pattern.Step): String = when (step) {
+    is Solid.Pattern.Step.Along -> "along(${step.axis.name}, ${kotlinOf(step.spacing)})"
+    is Solid.Pattern.Step.Around -> {
+        val around = "around(${step.axis.name}, ${kotlinOf(step.angle)})"
+        if (step.origin == Point.ORIGIN) around else "$around.at(${step.origin.coordinates.joinToString { kotlinOf(it) }})"
+    }
 }

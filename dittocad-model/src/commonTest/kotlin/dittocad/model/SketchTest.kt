@@ -156,7 +156,7 @@ class SketchTest {
             .adding("boss sketch", FeatureDefinition.Sketch(disc)).first
             .adding(
                 "boss",
-                FeatureDefinition.Extrude(ProfileDefinition.Sketched(FeatureId("F2")), "10 mm", operation = Operation.Join()),
+                FeatureDefinition.Extrude(ProfileDefinition.Sketched(FeatureId("F2")), "10 mm", operation = Operation.Add()),
             ).first
     }
 

@@ -105,7 +105,13 @@ class AssistTest {
 
     @Test
     fun afterADotComesWhatTheValueBeforeItHas() {
-        val solid = listOf("cut", "move", "rotateZ")
+        // `cut` by solids or a plane, and by a plane beside it; `mirror` in a plane, and in a plane beside it.
+        val solid = listOf("cut", "cut", "mirror", "mirror", "move", "pattern", "rotateZ")
+        assertEquals(
+            listOf("at"),
+            labels("volume(\"b\", box(1.mm, 1.mm, 1.mm).pattern(3, around(Z, 90.deg)."),
+            "a placement is moved by `at`",
+        )
         assertEquals(solid, labels("volume(\"b\", box(1.mm, 1.mm, 1.mm).move(1.mm, 0.mm, 0.mm)."), "a member's call returns a solid")
         assertEquals(emptyList(), labels("volume(\"b\", box(1.mm, 1.mm, 1.mm))."), "volume(...) gives nothing to call on")
         val source = "val size by param(40.mm)\nval plate = box(size, size, 2.mm)\nval block by volume(plate.cut(plate))\n"

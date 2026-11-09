@@ -82,7 +82,7 @@ class MirrorTest {
     fun aBlockReflectedInItsOwnSideAndJoinedIsTwiceAsLong() {
         val (part, source) = block()
         val side = FaceLink(BodyId(source.value), "${source.value}.side1")
-        val (joined, _) = part.adding("image", FeatureDefinition.Mirror(source, MirrorPlane.Face(side), Operation.Join()))
+        val (joined, _) = part.adding("image", FeatureDefinition.Mirror(source, MirrorPlane.Face(side), Operation.Add()))
         val mass = massOf(evaluate(joined), BodyId(source.value))
         assertNear(12000.0, mass.volume, "the block and its image")
         assertNear(Vec3(15.0, 10.0, 15.0), mass.centroid, "about the side at x = 15")

@@ -9,6 +9,7 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Operation
 import dittocad.model.document.withOperation
 import dittocad.viewport.EdgeKey
 
@@ -59,7 +60,7 @@ internal fun FeatureDefinition.withNumber(target: Target, expression: String): F
                 },
             )
             is FeatureDefinition.Code, is FeatureDefinition.PressPull, is FeatureDefinition.Blend, is FeatureDefinition.Revolve,
-            is FeatureDefinition.Pattern, is FeatureDefinition.Mirror,
+            is FeatureDefinition.Pattern, is FeatureDefinition.Mirror, is FeatureDefinition.PlaneCut,
             -> this
         }
         is Target.Parameter, is Target.Control -> this

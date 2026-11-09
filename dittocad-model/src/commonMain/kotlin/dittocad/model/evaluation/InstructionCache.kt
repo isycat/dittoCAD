@@ -23,6 +23,8 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.renamed
 import dittocad.kernel.topology.transformed
 import dittocad.numbers.Message
 import kotlin.math.abs
@@ -85,7 +87,11 @@ internal class InstructionCache(private val tolerance: Tolerance) {
             is Solid.Rotated -> part(solid.solid).transformed(
                 Transform.rotation(axisOf(solid.axis), measure(solid.angle, Dimension.ANGLE, "angle", values)),
             )
-            is Solid.Union -> solid.parts.map(::part).reduce { a, b -> kernel("join", Booleans.union(a, b, tolerance)) }
+            is Solid.Pattern -> pattern(scope, solid, part(solid.solid), values)
+            is Solid.Mirrored -> part(solid.solid).transformed(reflectionIn(solid.plane, length(solid.offset, "offset")))
+                .renamed { named(scope, solid.name, it) }
+            is Solid.CutByPlane -> cutByPlane(scope, solid, part(solid.solid), length(solid.offset, "offset"))
+            is Solid.Union -> solid.parts.map(::part).reduce { a, b -> kernel("add", Booleans.union(a, b, tolerance)) }
             is Solid.Subtraction -> solid.parts.map(::part).reduce { a, b -> kernel("cut", Booleans.subtract(a, b, tolerance)) }
             is Solid.Intersection -> solid.parts.map(::part).reduce { a, b -> kernel("intersect", Booleans.intersect(a, b, tolerance)) }
         }
@@ -124,6 +130,40 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         return kernel(null, Solids.revolve(profile, Frame.WORLD, yAxis, angle(solid.angle), scope + solid.name, tolerance))
     }
 
+    /**
+     * [source] and its copies by [solid]'s steps, joined into one volume in pairs: each copy's faces named after the
+     * pattern, its place from 2 on, then the source's own names.
+     */
+    private fun pattern(scope: String, solid: Solid.Pattern, source: Body, values: (String) -> Quantity?): Body {
+        val count = measure(solid.count, Dimension.NONE, "count", values)
+        if (!Repeats.isCount(count)) {
+            throw InstructionFailure("count '${solid.count.toMaths()}' is not a whole number from 2 to ${Repeats.MAX_COPIES}")
+        }
+        fun length(expression: Expression, what: String) = measure(expression, Dimension.LENGTH, what, values)
+        val steps = when (val step = solid.step) {
+            is Solid.Pattern.Step.Along -> Repeats.along(axisOf(step.axis), length(step.spacing, "spacing"), count.toInt())
+            is Solid.Pattern.Step.Around -> {
+                val (x, y, z) = step.origin.coordinates.zip(listOf("x", "y", "z")) { expression, what -> length(expression, what) }
+                val turn = measure(step.angle, Dimension.ANGLE, "angle", values)
+                Repeats.around(axisOf(step.axis), Vec3(x, y, z), turn, count.toInt(), tolerance.angular)
+            }
+        }
+        val copies = steps.mapIndexed { index, motion ->
+            source.transformed(motion).renamed { named(scope, "${solid.name}.${index + 2}", it) }
+        }
+        return Repeats.joined(listOf(source) + copies) { a, b -> kernel("add", Booleans.union(a, b, tolerance)) }
+    }
+
+    /** [body] less what lies beyond [solid]'s plane, [offset] along its axis: a box past it there, cut away. */
+    private fun cutByPlane(scope: String, solid: Solid.CutByPlane, body: Body, offset: Double): Body {
+        val axis = normalOf(solid.plane)
+        val tool =
+            kernel(null, HalfSpace.beyond(axis * offset, if (solid.flipped) -axis else axis, listOf(body), scope + solid.name, tolerance))
+        val kept = kernel("cut", Booleans.subtract(body, tool, tolerance))
+        if (kept.isEmpty) throw InstructionFailure("the cut by ${if (solid.flipped) "-" else ""}${solid.plane} leaves nothing of the solid")
+        return kept
+    }
+
     private fun kernel(operation: String?, outcome: Outcome<Body>): Body = when (outcome) {
         is Outcome.Done -> outcome.value
         is Outcome.Failed -> throw InstructionFailure(
@@ -133,6 +173,19 @@ internal class InstructionCache(private val tolerance: Tolerance) {
     }
 
     private companion object {
+        /** [face] renamed under [name] in [scope]: `F1/` and `a.pattern1.2` make `F1/a.box0.top` into `F1/a.pattern1.2.a.box0.top`. */
+        fun named(scope: String, name: String, face: FaceName) = FaceName("$scope$name.${face.value.removePrefix(scope)}")
+
+        /** The reflection in the plane parallel to [plane] that lies [offset] along its normal from the origin. */
+        fun reflectionIn(plane: Plane, offset: Double): Transform = normalOf(plane).let { Transform.reflection(it * offset, it) }
+
+        /** The axis a principal plane is named without: Z for XY, Y for XZ, X for YZ. */
+        fun normalOf(plane: Plane): Vec3 = when (plane) {
+            Plane.XY -> Vec3.Z
+            Plane.XZ -> Vec3.Y
+            Plane.YZ -> Vec3.X
+        }
+
         fun axisOf(axis: Axis) = when (axis) {
             Axis.X -> Vec3.X
             Axis.Y -> Vec3.Y

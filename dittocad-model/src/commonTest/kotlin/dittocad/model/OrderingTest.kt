@@ -23,7 +23,7 @@ class OrderingTest {
         ProfileDefinition.Rectangle("10 mm", "10 mm"),
         "10 mm",
         origin = listOf("15 mm", "15 mm", "10 mm"),
-        operation = Operation.Join(),
+        operation = Operation.Add(),
     )
     private val hole = FeatureDefinition.Extrude(
         ProfileDefinition.Circle("3 mm"),
@@ -58,7 +58,7 @@ class OrderingTest {
     @Test
     fun aDependencyCycleIsNamedAndBlocksOnlyItsMembers() {
         val listing = { id: String ->
-            Operation.Join(TargetScope(TargetMode.LISTED, include = listOf(BodyId(id))))
+            Operation.Add(TargetScope(TargetMode.LISTED, include = listOf(BodyId(id))))
         }
         val document = Part()
             .adding("plate", plate).first

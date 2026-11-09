@@ -14,6 +14,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.FilterNone
 import androidx.compose.material.icons.outlined.Flip
+import androidx.compose.material.icons.outlined.LineStyle
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -59,6 +60,9 @@ fun RowScope.SketchActions(workspace: Workspace, session: Session) {
         ToolButton(kind.icon, kind.title + keysOf(workspace, command), lit = false, enabled = constraint != null) {
             constraint?.let { session.constrain(feature, it) }
         }
+    }
+    ToolButton(Icons.Outlined.LineStyle, "Construction" + keysOf(workspace, SketchCommands.CONSTRUCTION), lit = mode.construction) {
+        workspace.runCommand(SketchCommands.CONSTRUCTION)
     }
     listOf(SketchCommands.OFFSET to Icons.Outlined.FilterNone, SketchCommands.MIRROR to Icons.Outlined.Flip).forEach { (id, icon) ->
         val command = workspace.commands.firstOrNull { it.id == id }

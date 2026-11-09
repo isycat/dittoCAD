@@ -13,9 +13,9 @@ import dittocad.model.evaluation.linkTo
 import dittocad.model.evaluation.unlinked
 import dittocad.viewport.FaceKey
 
-/** The flat face picked on its own, which a volume can be extruded from; null for anything else. */
+/** The flat face of a body picked on its own, which a volume can be extruded from; null for anything else. */
 internal fun Session.flatFacePicked(): FaceKey? =
-    (view.selection as? Selection.Faces)?.faces?.singleOrNull()?.takeIf { it.face.surface is Plane }
+    (view.selection as? Selection.Faces)?.faces?.singleOrNull()?.takeIf { it.face.surface is Plane && toolOf(it.body) == null }
 
 /**
  * Extrudes [face] [DEPTH] out along its outward normal as a new volume, in the element being edited, linked to the face

@@ -113,15 +113,15 @@ fun Dimensions(
         val place = places[annotations.size + index] ?: return@forEachIndexed
         val centre by rememberUpdatedState(place.centre)
         Centred(place.centre) {
-            if (editing == size.label) {
+            if (editing == size.key) {
                 SizeEditor(size, check(size), onSet = { onSet(size, it) }, close = { edit(null) })
             } else {
                 Text(
                     size.annotation.text,
                     style = styles[annotations.size + index].text,
-                    modifier = Modifier.then(size.move?.let { dragged(size.label, it) { centre } } ?: Modifier)
-                        .rotate(place.angle).testTag("$DRIVEN_SIZE:${size.label}").pointerHoverIcon(PointerIcon.Hand)
-                        .clickable { edit(size.label) }
+                    modifier = Modifier.then(size.move?.let { dragged(size.key, it) { centre } } ?: Modifier)
+                        .rotate(place.angle).testTag("$DRIVEN_SIZE:${size.key}").pointerHoverIcon(PointerIcon.Hand)
+                        .clickable { edit(size.key) }
                         .padding(horizontal = 2.dp),
                 )
             }

@@ -44,12 +44,31 @@ class PartView(internal val session: Session) {
         private set
 
     /**
+     * The operation whose tool volume is drawn: the one being edited in its context, else a cut, join or intersection
+     * selected, or the one whose tool volume something picked is on.
+     */
+    private val toolShown: FeatureId? by derivedStateOf {
+        when {
+            !inPart -> null
+            operation != null -> operation
+            else -> when (val picked = selection) {
+                is Selection.Feature -> picked.id.takeIf { session.part.isOperation(it) }
+                is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed -> picked.picks.let { picks ->
+                    val bodies = picks.faces.map { it.body } + picks.edges.map { it.body } + picks.vertices.map { it.body }
+                    bodies.firstNotNullOfOrNull(::toolOf)
+                }
+                else -> null
+            }
+        }
+    }
+
+    /**
      * Every part's bodies as the viewport draws them: the part being edited with the element being edited in its place,
-     * and the other parts' bodies around it, each under an id of its own.
+     * the other parts' bodies around it, each under an id of its own, and the tool volume of an operation shown.
      */
     val drawing: Drawing by derivedStateOf {
-        val (tools, own) = session.sceneFor(editing.takeIf { inPart }, operation.takeIf { inPart }).bodies.partition {
-            it.id.startsWith(Session.TOOL)
+        val (tools, own) = session.sceneFor(editing.takeIf { inPart }, operation.takeIf { inPart }, toolShown).bodies.partition {
+            toolOf(it.id) != null
         }
         val theirs = session.document.parts.filter { it.id != session.active }.flatMap { part ->
             session.resultOf(part.id).scene.bodies.map {
@@ -59,7 +78,7 @@ class PartView(internal val session: Session) {
         }
         val all = own + theirs.map { it.first }
         Drawing(
-            Scene(if (hidden.isEmpty()) all else all.filter { BodyId(it.id) !in hidden }),
+            Scene((if (hidden.isEmpty()) all else all.filter { BodyId(it.id) !in hidden }) + tools),
             all,
             theirs.associate { (body, part) -> body.id to part },
             session.active,
@@ -70,10 +89,18 @@ class PartView(internal val session: Session) {
     /** The scene as the viewport draws it: every part, the element being edited in its place, and every body not hidden. */
     val shown: Scene get() = drawing.scene
 
-    /** Whether [face] can be picked: any face of any part while the document is looked at whole, else one made in what is being edited. */
+    /**
+     * Whether [face] can be picked: any face of any part while the document is looked at whole, else one of the tool
+     * volume drawn or one made in what is being edited: in an operation's context, what the operation changed.
+     */
     fun reaches(face: FaceKey): Boolean {
         val inOperation = operation?.let { BodyId(face.body) in session.evaluation.featureBodies[it].orEmpty() }
-        return !inPart || (!drawing.ofAnother(face.body) && (inOperation ?: session.part.reaches(face, editing)))
+        return when {
+            !inPart -> true
+            drawing.ofAnother(face.body) -> false
+            toolOf(face.body) != null -> true
+            else -> inOperation ?: session.part.reaches(face, editing)
+        }
     }
 
     /** What the pointer is on in a panel, lit in the viewport as a face under the pointer is. */
@@ -91,11 +118,17 @@ class PartView(internal val session: Session) {
     /** A handle clicked: the next click on the model brings its size to what it picks; null while nothing waits. */
     var reaching: Reaching? by mutableStateOf(null)
 
-    /** An extrusion whose extent waits for a flat face: the next click on one runs it up to that face's plane. */
-    var pickingUpTo: FeatureId? by mutableStateOf(null)
+    /**
+     * A feature waiting for a flat face: the next click on one runs an extrusion up to that face's plane, or has a mirror
+     * reflect in it.
+     */
+    var pickingFace: FeatureId? by mutableStateOf(null)
 
     /** The handle being held, and the size it sets now, while it is: shown heads-up and drawn as a dimension. */
     var dragging: LiveDrag? by mutableStateOf(null)
+
+    /** The handle the pointer is on, by its name, lit whole and taking a press before the model; null while none is. */
+    var overHandle: String? by mutableStateOf(null)
 
     /** The size open for typing on the model, by its label; null while none is. */
     var editingSize: String? by mutableStateOf(null)
@@ -233,9 +266,12 @@ class Drawing(
     val every: List<SceneBody>,
     private val others: Map<String, PartId>,
     private val active: PartId,
-    /** The tool volume of the operation being edited in its context, drawn see-through, never painted or picked. */
+    /** The tool volume of an operation shown: painted see-through, and picked like any body. */
     val tools: List<SceneBody> = emptyList(),
 ) {
+    /** Whether the body [body] of the scene is painted see-through: a tool volume. */
+    fun seeThrough(body: String): Boolean = tools.any { it.id == body }
+
     /** The part the body [body] of the scene is of. */
     fun partOf(body: String): PartId = others[body] ?: active
 
@@ -245,6 +281,9 @@ class Drawing(
     /** The bodies of [part], hidden or not. */
     fun bodiesOf(part: PartId): Set<BodyId> = every.filter { partOf(it.id) == part }.map { BodyId(it.id) }.toSet()
 }
+
+/** The operation whose tool volume the body [body] of the scene is, or null for any other body. */
+fun toolOf(body: String): FeatureId? = body.takeIf { it.startsWith(Session.TOOL) }?.let { FeatureId(it.removePrefix(Session.TOOL)) }
 
 // Between a part's id and its body's in the ids of the bodies of parts not being edited.
 private const val PART_MARK = ":"

@@ -48,13 +48,13 @@ class SessionTest {
         session.update(block) {
             it.copy(
                 definition = (it.definition as FeatureDefinition.Code).copy(
-                    operation = dittocad.model.document.Operation.Join(dittocad.model.document.TargetScope()),
+                    operation = dittocad.model.document.Operation.Add(dittocad.model.document.TargetScope()),
                 ),
             )
         }
         session.setControl(block, ControlId("size"), assertNotNull(ControlValue.parse("50 mm")))
         val code = session.part.feature(block).definition as FeatureDefinition.Code
-        assertTrue(code.operation is dittocad.model.document.Operation.Join, "still a join: ${code.operation}")
+        assertTrue(code.operation is dittocad.model.document.Operation.Add, "still an add: ${code.operation}")
     }
 
     @Test

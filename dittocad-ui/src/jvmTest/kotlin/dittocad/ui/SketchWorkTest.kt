@@ -401,6 +401,42 @@ class SketchWorkTest {
     }
 
     @Test
+    fun aConstructionLineGuidesTheDrawingButBoundsNoRegion() {
+        rectangle()
+        val corners = solved().geometry.points.values
+        val (low, high) = corners.minOf { it.y } to corners.maxOf { it.y }
+        workspace.runKeys("X")
+        assertTrue(part.view.sketch.construction, "X with nothing picked draws construction curves from here on")
+        workspace.runKeys("L")
+        pointer().click(pixel(12.0, low), adding = false)
+        pointer().click(pixel(12.0, high), adding = false)
+        val across = definition().curves.last()
+        assertTrue(across.construction, "the line drawn is a construction line")
+        assertEquals("Encloses one region", regionsText(solved().regions), "and splits nothing")
+        assertTrue(SketchNames(definition(), solved()).curve(across.id).startsWith("Construction line"))
+        // Picked, X makes it a line that bounds regions again.
+        workspace.runKeys("S")
+        part.view.sketch.pick(SketchItem.Curve(across.id), adding = false)
+        workspace.runKeys("X")
+        assertTrue(!definition().curves.last().construction)
+        assertEquals("Encloses 2 regions", regionsText(solved().regions))
+    }
+
+    @Test
+    fun twoOverlappingCirclesInASketchMakeThreeRegionsToPick() {
+        part.newSketch()
+        part.editSketch(sketch) { it.withCircle(Placed.Free(Vec2(0.0, 0.0)), Vec2(10.0, 0.0)) }
+        part.editSketch(sketch) { it.withCircle(Placed.Free(Vec2(12.0, 0.0)), Vec2(22.0, 0.0)) }
+        assertEquals("Encloses 3 regions", regionsText(solved().regions), "nothing about circles that cross is an error")
+        val names = regionsOf(solved()).map { it.name }
+        assertEquals(3, names.toSet().size, "each named apart: $names")
+        // The lens they share is picked by a click inside it, and swept alone.
+        val lens = assertNotNull(regionAt(solved(), Vec2(6.0, 0.0)))
+        pointer().click(pixel(6.0, 0.0), adding = false)
+        assertEquals(listOf<SketchItem>(SketchItem.Region(lens)), part.view.sketch.picked)
+    }
+
+    @Test
     fun anOffsetCircleSharesItsCentre() {
         part.newSketch()
         part.editSketch(sketch) { it.withCircle(Placed.Free(Vec2(0.0, 0.0)), Vec2(10.0, 0.0)) }

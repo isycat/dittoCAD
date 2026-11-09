@@ -105,11 +105,11 @@ class PatternTest {
             ProfileDefinition.Circle("3 mm"),
             "5 mm",
             origin = listOf("90 mm", "10 mm", "10 mm"),
-            operation = Operation.Join(),
+            operation = Operation.Add(),
         )
         val (bossed, source) = plate.adding("boss", boss)
         // A negative spacing steps against the axis: copies at x = 70, 50 and 30.
-        val (part, _) = bossed.adding("bosses", FeatureDefinition.Pattern(source, Placement.Along(Axis.X, "-20 mm"), "4", Operation.Join()))
+        val (part, _) = bossed.adding("bosses", FeatureDefinition.Pattern(source, Placement.Along(Axis.X, "-20 mm"), "4", Operation.Add()))
         val mass = massOf(evaluate(part), BodyId(block.value))
         assertNear(100.0 * 20.0 * 10.0 + 4 * PI * 3.0 * 3.0 * 5.0, mass.volume, "four bosses")
         // Each boss's centroid is 2.5 mm above the plate's top, at y = 10 and x = 90, 70, 50 and 30.

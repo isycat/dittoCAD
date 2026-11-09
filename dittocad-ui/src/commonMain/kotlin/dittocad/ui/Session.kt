@@ -11,6 +11,7 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Operation
 import dittocad.model.document.Parameter
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
@@ -149,17 +150,21 @@ class Session(document: Document, title: String, place: String? = null, private 
 
     /**
      * What [element] of [part] looks like while it is edited in place: its own result, before the features around it act
-     * on it, with every body made outside it as the part has it. Null is the part itself.
+     * on it, with every body made outside it as the part has it. Null is the part itself. With [operation], what that
+     * operation changed as it left it; with [tool], that operation's tool volume too.
      */
-    fun sceneFor(element: ElementId?, operation: FeatureId? = null): Scene = when {
-        operation != null -> resultOf(active).inOperation.getOrPut(operation) { inOperation(operation) }
-        element != null -> resultOf(active).inPlace.getOrPut(element) { inPlace(element) }
-        else -> scene
+    fun sceneFor(element: ElementId?, operation: FeatureId? = null, tool: FeatureId? = null): Scene {
+        val scene = when {
+            operation != null -> resultOf(active).inOperation.getOrPut(operation) { inOperation(operation) }
+            element != null -> resultOf(active).inPlace.getOrPut(element) { inPlace(element) }
+            else -> scene
+        }
+        return tool?.let(::toolOf)?.let { Scene(scene.bodies + it) } ?: scene
     }
 
     /**
-     * What [feature], an operation, looks like in its edit context: the bodies it made or changed as it left them, its
-     * tool volume under an id of its own ([TOOL]), and every other body as the part has it.
+     * What [feature], an operation, looks like in its edit context: the bodies it made or changed as it left them, and
+     * every other body as the part has it.
      */
     private fun inOperation(feature: FeatureId): Scene {
         val own = evaluation.featureBodies[feature].orEmpty()
@@ -168,8 +173,21 @@ class Session(document: Document, title: String, place: String? = null, private 
                 ?: SceneBody(id.value, body, tessellator.mesh(body).orThrow(), colourOf(id))
         }
         val around = scene.bodies.filter { BodyId(it.id) !in own }
-        val tool = evaluation.tools[feature]?.let { SceneBody(TOOL + feature.value, it, tessellator.mesh(it).orThrow(), TOOL_COLOUR) }
-        return Scene(drawn + around + listOfNotNull(tool))
+        return Scene(drawn + around)
+    }
+
+    /**
+     * The tool volume of [feature], an operation of the part being edited, as the viewport draws it, under an id of its
+     * own ([TOOL]): green for an add, red for a cut or an intersection, as the elements panel marks them; null where it
+     * has none.
+     */
+    private fun toolOf(feature: FeatureId): SceneBody? {
+        val tools = resultOf(active).tools
+        tools[feature]?.let { return it }
+        val body = evaluation.tools[feature] ?: return null
+        val adds = part.features.firstOrNull { it.id == feature }?.definition?.operation is Operation.Add
+        return SceneBody(TOOL + feature.value, body, tessellator.mesh(body).orThrow(), if (adds) ADD_COLOUR else TOOL_COLOUR)
+            .also { tools[feature] = it }
     }
 
     private fun inPlace(element: ElementId): Scene {
@@ -264,6 +282,7 @@ class Session(document: Document, title: String, place: String? = null, private 
     ) {
         internal val inPlace = HashMap<ElementId, Scene>()
         internal val inOperation = HashMap<FeatureId, Scene>()
+        internal val tools = HashMap<FeatureId, SceneBody>()
     }
 
     /** Every part's result, and how long the run that made them took. */
@@ -279,8 +298,10 @@ class Session(document: Document, title: String, place: String? = null, private 
         /** What starts the id of an operation's tool volume in its edit context's scene. */
         const val TOOL = "tool:"
 
-        // A tool volume's colour; it is drawn see-through over the rest, never painted as a body.
+        // The colours of a tool volume, painted see-through: a cut's or an intersection's, and an add's, the elements
+        // panel's colour for what adds.
         private val TOOL_COLOUR = Rgb(220, 80, 80)
+        private val ADD_COLOUR = Rgb(159, 217, 168)
 
         // How many steps the lists under undo and redo show.
         private const val STEPS_LISTED = 20

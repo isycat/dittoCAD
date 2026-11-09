@@ -46,3 +46,17 @@ val scriptBench by tasks.registering(JavaExec::class) {
     outputs.file(output)
     outputs.upToDateWhen { false }
 }
+
+/** Times the kernel's operations and the scale cases alone: `gradlew :dittocad-bench:kernelBench`. Results go to build/bench. */
+val kernelBench by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Times Booleans, meshing and the scale cases and writes build/bench/kernel.md."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dittocad.bench.BenchmarksKt")
+    val output = layout.buildDirectory.file("bench/kernel.md").get().asFile
+    args(output.path, "kernel")
+    jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
+    maxHeapSize = "1g"
+    outputs.file(output)
+    outputs.upToDateWhen { false }
+}

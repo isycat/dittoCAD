@@ -8,6 +8,7 @@ import dittocad.kernel.exact.Predicates
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -40,6 +41,127 @@ object Regions {
         }
         nested(drawingsOf(corners, curves.filterNot { it is Drawn.Circle }, frame, circles.isEmpty()) + circles)
     }
+}
+
+/**
+ * A drawing cut where its curves cross: [corners], the drawing's own first and then one for each crossing, and
+ * [curves], each a piece of one of the drawing's between its corners, [from] giving which, by its place among them.
+ * [crossings] names each new corner by the two curves that cross there, by their places, in the order the corners
+ * were added.
+ */
+class Cut(val corners: List<Vec2>, val curves: List<Drawn>, val from: List<Int>, val crossings: List<Pair<Int, Int>>)
+
+/**
+ * [curves] with their corners at [corners], cut where any two cross: each
+ * crossing a corner the pieces either side share, the corner there where one is within a millionth of the drawing's
+ * size, else a new one. A curve with an end on another's middle cuts that one at its end. A circle crossed once is
+ * also cut across from there, so it is always two pieces or more. Nothing about curves that cross is an error.
+ */
+fun Regions.cut(corners: List<Vec2>, curves: List<Drawn>): Cut {
+    val pieces = curves.map { pieceOfDrawn(it, corners) }
+    val margin = (pieces.maxOfOrNull(::extent) ?: return Cut(corners, curves, curves.indices.toList(), emptyList())) * SIZE_MARGIN
+    val ends = curves.map(::endsOfDrawn)
+    data class Found(val i: Int, val j: Int, val at: Vec2)
+    // Where two curves touch at a corner they share, as a fillet's arc its line, their double root lands within the
+    // square root of the drawing's error of it: that is the corner, no crossing.
+    val touching = margin / sqrt(SIZE_MARGIN)
+    val found = pieces.indices.flatMap { i ->
+        pieces.indices.drop(i + 1).flatMap { j ->
+            val shared = (ends[i] intersect ends[j]).map { corners[it] }
+            meetingsOf(pieces[i], pieces[j], margin)
+                .filter { it.x.isFinite() && it.y.isFinite() && shared.none { corner -> corner.distanceTo(it) <= touching } }
+                .map { Found(i, j, it) }
+        }
+    }
+    // Each meeting is a corner: one there already, or a new one, and the curves it lies inside are cut there.
+    val start = Triple(corners, List(curves.size) { emptySet<Int>() }, emptyList<Pair<Int, Int>>())
+    val (all, cuts, crossings) = found.fold(start) { (places, cutAt, named), meeting ->
+        val there = places.indexOfFirst { it.distanceTo(meeting.at) <= margin }
+        val (next, index, more) = if (there >=
+            0
+        ) {
+            Triple(places, there, named)
+        } else {
+            Triple(places + meeting.at, places.size, named + (meeting.i to meeting.j))
+        }
+        val cutHere = cutAt.mapIndexed { k, set -> if ((k == meeting.i || k == meeting.j) && index !in ends[k]) set + index else set }
+        Triple(next, cutHere, more)
+    }
+    // A circle crossed once is cut across from there too, at a corner of its own.
+    val (withAcross, finalCuts) = curves.indices.fold(all to cuts) { (places, cutAt), k ->
+        val curve = curves[k]
+        if (curve is Drawn.Circle && cutAt[k].size == 1) {
+            val at = curve.centre + (curve.centre - places[cutAt[k].single()])
+            (places + at) to cutAt.mapIndexed { m, set -> if (m == k) set + places.size else set }
+        } else {
+            places to cutAt
+        }
+    }
+    val split = curves.mapIndexed { k, curve -> splitAt(curve, finalCuts[k], withAcross).map { it to k } }.flatten()
+    return Cut(withAcross, split.map { it.first }, split.map { it.second }, crossings)
+}
+
+private fun pieceOfDrawn(curve: Drawn, corners: List<Vec2>): Piece = when (curve) {
+    is Drawn.Line -> Piece.Straight(corners[curve.from], corners[curve.to])
+    is Drawn.Arc -> Piece.Turn(corners[curve.from], corners[curve.to], curve.centre, counterclockwise = true, full = curve.from == curve.to)
+    is Drawn.Circle -> (curve.centre + Vec2(curve.radius, 0.0)).let {
+        Piece.Turn(it, it, curve.centre, counterclockwise = true, full = true)
+    }
+}
+
+private fun endsOfDrawn(curve: Drawn): Set<Int> = when (curve) {
+    is Drawn.Line -> setOf(curve.from, curve.to)
+    is Drawn.Arc -> setOf(curve.from, curve.to)
+    is Drawn.Circle -> emptySet()
+}
+
+/** Every place [a] and [b] meet, ends included: straight spans' crossing, a span's end on the other, and any turn's meetings. */
+private fun meetingsOf(a: Piece, b: Piece, margin: Double): List<Vec2> = when {
+    a is Piece.Straight && b is Piece.Straight -> {
+        val direction = a.to - a.from
+        val other = b.to - b.from
+        val across = direction cross other
+        if (across == 0.0) {
+            emptyList()
+        } else {
+            val t = ((b.from - a.from) cross other) / across
+            val u = ((b.from - a.from) cross direction) / across
+            val tolerance = margin / maxOf(sqrt(direction dot direction), sqrt(other dot other), margin)
+            listOfNotNull(
+                (a.from + direction * t).takeIf {
+                    t >= -tolerance && t <= 1 + tolerance && u >= -tolerance && u <= 1 + tolerance
+                },
+            )
+        }
+    }
+    else -> candidates(a, b).filter { near(a, it, margin) && near(b, it, margin) }
+}
+
+/** [curve] cut at [cuts], corners among [places] inside it: a line in order along it, an arc or a circle round from its start. */
+private fun splitAt(curve: Drawn, cuts: Set<Int>, places: List<Vec2>): List<Drawn> {
+    if (cuts.isEmpty()) return listOf(curve)
+    return when (curve) {
+        is Drawn.Line -> {
+            val way = places[curve.to] - places[curve.from]
+            val along = cuts.sortedBy { (places[it] - places[curve.from]) dot way }
+            (listOf(curve.from) + along + curve.to).zipWithNext { p, q -> Drawn.Line(p, q) }
+        }
+        is Drawn.Arc -> {
+            val round = cuts.sortedBy { turnFrom(places[curve.from], places[it], curve.centre) }
+            (listOf(curve.from) + round + curve.to).zipWithNext { p, q -> Drawn.Arc(p, q, curve.centre) }
+        }
+        is Drawn.Circle -> {
+            val first = cuts.first()
+            val round = cuts.sortedBy { turnFrom(places[first], places[it], curve.centre) }
+            (round + round.first()).zipWithNext { p, q -> Drawn.Arc(p, q, curve.centre) }
+        }
+    }
+}
+
+/** How far round counterclockwise from [start] [point] is, about [centre], from none up to a whole turn. */
+private fun turnFrom(start: Vec2, point: Vec2, centre: Vec2): Double {
+    val turn = atan2(point.y - centre.y, point.x - centre.x) - atan2(start.y - centre.y, start.x - centre.x)
+    return (turn + 2 * PI) % (2 * PI)
 }
 
 /** A piece of drawing: the faces its curves close, each counterclockwise, and the outline round them all. */

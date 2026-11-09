@@ -9,11 +9,13 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
+import dittocad.kernel.topology.touches
 import dittocad.numbers.Message
 import kotlin.math.abs
 
@@ -31,19 +33,31 @@ object Booleans {
 
     fun apply(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
         outcomeOf { BooleanOperation(kind, target, tool, tolerance).run() }
+
+    /** The Boolean with every split face classified by a point of its own, to check that spreading changes nothing. */
+    internal fun classifyingEachFace(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
+        outcomeOf { BooleanOperation(kind, target, tool, tolerance, spreading = false).run() }
 }
 
 /** Where a split face of one operand lies relative to the other operand. */
 private enum class Side { INSIDE, OUTSIDE, SHARED_SAME, SHARED_OPPOSITE }
 
-private class BooleanOperation(val kind: BooleanKind, val target: Body, val tool: Body, val tolerance: Tolerance) {
+private class BooleanOperation(
+    val kind: BooleanKind,
+    val target: Body,
+    val tool: Body,
+    val tolerance: Tolerance,
+    val spreading: Boolean = true,
+) {
     fun run(): Body {
         if (target.isEmpty || tool.isEmpty || !target.bounds.overlaps(tool.bounds, tolerance.linear)) return disjoint()
         val arrangement = Arrangement(target, tool, tolerance)
-        val fromTarget = target.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }
-            .filter { (piece, _) -> keepsTargetFace(side(piece, tool)) }
-        val fromTool = tool.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }
-            .mapNotNull { (piece, parent) -> toolFace(piece, side(piece, target))?.let { it to parent } }
+        val targetPieces = target.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }
+        val toolPieces = tool.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }
+        val targetSides = sides(targetPieces.map { it.first }, tool, arrangement.cutEdges)
+        val toolSides = sides(toolPieces.map { it.first }, target, arrangement.cutEdges)
+        val fromTarget = targetPieces.filter { (piece, _) -> keepsTargetFace(targetSides.getValue(piece)) }
+        val fromTool = toolPieces.mapNotNull { (piece, parent) -> toolFace(piece, toolSides.getValue(piece))?.let { it to parent } }
         val kept = withParentNames(fromTarget + fromTool)
         if (kept.isEmpty()) return Body.EMPTY
         val manifold = separateAtSharedEdges(kept)
@@ -94,16 +108,54 @@ private class BooleanOperation(val kind: BooleanKind, val target: Body, val tool
         else -> null
     }
 
-    /** Classifies a split face by a point of its interior, against the other operand. */
-    private fun side(face: Face, other: Body): Side {
-        val samples = face.interiorPoints().take(SAMPLE_LIMIT)
-        return samples.firstNotNullOfOrNull { sideAt(face, it, other) } ?: fail(
-            FailureKind.UNCLASSIFIABLE_REGION,
-            "no interior point of ${face.name} could be classified without touching the other solid's boundary",
-            at = samples.take(1),
-            faces = listOf(face.name),
-        )
+    /**
+     * Where each of one operand's split faces lies relative to [other]. A face classified by a point of its own passes an
+     * inside or outside on to the faces it meets across an edge that neither a cut nor [other]'s boundary touches: near
+     * such an edge [other] lies wholly to one side, so the faces on both sides of it lie alike. One point classifies each
+     * stretch of faces no cut crosses.
+     */
+    private fun sides(pieces: List<Face>, other: Body, cuts: Set<Edge>): Map<Face, Side> {
+        val byEdge = HashMap<Edge, MutableList<Face>>()
+        pieces.forEach { piece -> piece.edges.forEach { byEdge.getOrPut(it) { ArrayList(2) } += piece } }
+        val clear = HashMap<Edge, Boolean>()
+        val sides = HashMap<Face, Side>()
+        fun spread(seed: Face, side: Side) {
+            sides[seed] = side
+            val frontier = ArrayDeque(listOf(seed))
+            while (frontier.isNotEmpty()) {
+                frontier.removeFirst().edges
+                    .filter { edge -> clear.getOrPut(edge) { edge !in cuts && !other.touches(edge.midpoint, tolerance) } }
+                    .flatMap(byEdge::getValue)
+                    .filter { it !in sides }
+                    .forEach { next ->
+                        sides[next] = side
+                        frontier += next
+                    }
+            }
+        }
+        val unproven = ArrayList<Face>()
+        pieces.forEach { seed ->
+            if (seed in sides) return@forEach
+            when (val side = sideOf(seed, other)) {
+                null -> unproven += seed
+                Side.INSIDE, Side.OUTSIDE -> if (spreading) spread(seed, side) else sides[seed] = side
+                else -> sides[seed] = side
+            }
+        }
+        unproven.firstOrNull { it !in sides }?.let(::unclassifiable)
+        return sides
     }
+
+    /** Classifies a split face by a point of its interior, against the other operand, or null where no point proves it. */
+    private fun sideOf(face: Face, other: Body): Side? =
+        face.interiorPoints().take(SAMPLE_LIMIT).firstNotNullOfOrNull { sideAt(face, it, other) }
+
+    private fun unclassifiable(face: Face): Nothing = fail(
+        FailureKind.UNCLASSIFIABLE_REGION,
+        "no interior point of ${face.name} could be classified without touching the other solid's boundary",
+        at = face.interiorPoints().take(1),
+        faces = listOf(face.name),
+    )
 
     /**
      * Where [point] of [face] lies relative to [other], or null where it proves nothing: on the other's boundary, or where

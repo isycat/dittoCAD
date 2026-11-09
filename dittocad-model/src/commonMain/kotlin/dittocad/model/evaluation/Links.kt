@@ -11,14 +11,22 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
+import dittocad.model.document.Extent
 import dittocad.model.document.FaceLink
+import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.FixedPlane
 import dittocad.model.document.FrozenLoop
 import dittocad.model.document.FrozenSegment
+import dittocad.model.document.Link
+import dittocad.model.document.MirrorPlane
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RevolveAxis
+import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchDefinition
 
 /** The lasting link to [face] of body [body]: by the name it took from the feature face that made it, whatever split it since. */
 fun linkTo(body: BodyId, face: FaceName): FaceLink = FaceLink(body, baseOf(face).value)
@@ -43,17 +51,23 @@ fun Part.isLinked(feature: FeatureId): Boolean =
     ((feature(feature).definition as? FeatureDefinition.Extrude)?.profile is ProfileDefinition.Face)
 
 /**
- * The part with [feature]'s link cut: its extrusion keeps the outline it swept in [evaluation], frozen there, and no
- * longer follows the face. Null where it swept none there: it is not linked, or its face was not there.
+ * The part with every link of [feature] cut, each freezing what it read in [evaluation]. Null where none could be cut:
+ * it has none, or what each links to was not there.
  */
-fun Part.unlinked(feature: FeatureId, evaluation: Evaluation): Part? {
-    val definition = feature(feature).definition as? FeatureDefinition.Extrude ?: return null
-    if (definition.profile !is ProfileDefinition.Face) return null
-    val swept = (evaluation.outcomes[feature] as? FeatureOutcome.Done)?.swept ?: return null
-    return updating(feature) { it.copy(definition = definition.copy(profile = swept)) }
+fun Part.unlinked(feature: FeatureId, evaluation: Evaluation): Part? =
+    linksOf(feature).fold(null as Part?) { part, link -> (part ?: this).unlinking(feature, link, evaluation) ?: part }
+
+/**
+ * The plane of the flat face [link] finds among [bodies], as a sketch drawn on it sees it: the face's own axes, its
+ * normal pointing out of the body. Null where no such face is there, or the face is not flat.
+ */
+internal fun planeOf(link: FaceLink, bodies: Map<BodyId, Body>): Frame? {
+    val face = link.faces(bodies).firstOrNull() ?: return null
+    val frame = (face.surface as? dittocad.kernel.geometry.Plane)?.frame ?: return null
+    return if (face.forward) frame else Frame(frame.origin, frame.x, -frame.y)
 }
 
-/** Every linked extrusion in [element] and the elements inside it unlinked; one whose face was not there stays linked. */
+/** Every link in [element] and the elements inside it cut; one whose geometry was not there stays linked. */
 fun Part.unlinked(element: ElementId, evaluation: Evaluation): Part {
     val inside = within(element)
     return features.filter { it.element in inside }.fold(this) { part, feature -> part.unlinked(feature.id, evaluation) ?: part }

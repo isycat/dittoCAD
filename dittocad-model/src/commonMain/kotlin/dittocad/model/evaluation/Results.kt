@@ -36,10 +36,10 @@ enum class TargetReason(val included: Boolean) {
     /** The body's bounds do not meet the operation's volume. */
     APART(false),
 
-    /** A join's volume shares a face with the body without overlapping it, as a boss standing on a plate. */
+    /** An add's volume shares a face with the body without overlapping it, as a boss standing on a plate. */
     SHARES_FACE(true),
 
-    /** The body meets the operation's volume without sharing any of it, or for a join, any face either. */
+    /** The body meets the operation's volume without sharing any of it, or for an add, any face either. */
     TOUCHES_ONLY(false),
 }
 
@@ -143,7 +143,7 @@ class Evaluation(
     val bodies: Map<BodyId, Body>,
     val parameters: ParameterValues,
     val outcomes: Map<FeatureId, FeatureOutcome>,
-    /** The volume each cutting, joining or intersecting feature acts with, kept as part of the feature. */
+    /** The volume each cutting, adding or intersecting feature acts with, kept as part of the feature. */
     val tools: Map<FeatureId, Body>,
     val problems: List<Problem>,
     /** Each element's own result: the bodies it ends with, before the features around it act on them. */

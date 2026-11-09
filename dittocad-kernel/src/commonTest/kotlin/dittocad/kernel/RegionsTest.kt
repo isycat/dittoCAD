@@ -7,6 +7,7 @@ import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Regions
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.construct.cut
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Frame
@@ -149,5 +150,36 @@ class RegionsTest {
             Solids.extrude(Profile(ProfileLoop.Round(Vec2(0.0, 0.0), 5.0)), frame, Double.NaN, "deep"),
         ).failure
         assertEquals(FailureKind.INVALID_INPUT, deep.kind, deep.message)
+    }
+
+    private fun regionsCut(corners: List<Vec2>, curves: List<Drawn>): List<Profile> {
+        val cut = Regions.cut(corners, curves)
+        return assertIs<Outcome.Done<List<Profile>>>(Regions.of(cut.corners, cut.curves, frame)).value
+    }
+
+    @Test
+    fun twoOverlappingCirclesMakeThreeRegions() {
+        val regions = regionsCut(emptyList(), listOf(Drawn.Circle(Vec2(0.0, 0.0), 5.0), Drawn.Circle(Vec2(6.0, 0.0), 5.0)))
+        assertEquals(3, regions.size, "each circle's own part and the lens they share")
+        // Together they cover the two circles once each, the lens once.
+        val total = regions.sumOf { MassProperties.of(Solids.extrude(it, frame, 1.0, "r").orThrow()).volume }
+        // Two circles of radius 5, 6 apart, overlap in a lens of 2 r² acos(d / 2r) - (d / 2) √(4r² - d²).
+        val lens = 2 * 25 * kotlin.math.acos(6.0 / 10.0) - 3.0 * kotlin.math.sqrt(100.0 - 36.0)
+        assertTrue(abs(total - (2 * PI * 25 - lens)) < 1e-6, "the union's area: $total")
+    }
+
+    @Test
+    fun aLineAcrossACircleSplitsItInTwo() {
+        val regions = regionsCut(listOf(Vec2(-10.0, 1.0), Vec2(10.0, 1.0)), listOf(Drawn.Circle(Vec2(0.0, 0.0), 5.0), Drawn.Line(0, 1)))
+        assertEquals(2, regions.size)
+    }
+
+    @Test
+    fun twoCrossingRectanglesMakeFiveRegions() {
+        // A wide one and a tall one crossing in a plus: the middle they share, and two arms of each.
+        val wide = listOf(Vec2(0.0, 4.0), Vec2(20.0, 4.0), Vec2(20.0, 8.0), Vec2(0.0, 8.0))
+        val tall = listOf(Vec2(8.0, 0.0), Vec2(12.0, 0.0), Vec2(12.0, 12.0), Vec2(8.0, 12.0))
+        val regions = regionsCut(wide + tall, lines(0, 4) + lines(4, 4))
+        assertEquals(5, regions.size)
     }
 }

@@ -18,10 +18,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Cylinders joined to the app's sample part, as the window makes them: added as a new body, then switched to a join,
- * each result evaluated and meshed at the window's chord tolerance.
+ * Cylinders added to the app's sample part, as the window makes them: made as a new body, then switched to an add, each
+ * result evaluated and meshed at the window's chord tolerance; and an add that meets nothing, a volume of its own.
  */
-class JoinTest {
+class AddTest {
     /** A 70 x 40 x 20 plate, a 40 mm block beside it, and a hole of radius 8 mm at (70, 20) through both. */
     private val sample = Part()
         .withParameter("thickness", "20 mm")
@@ -40,7 +40,7 @@ class JoinTest {
             ),
         ).first
 
-    private fun joined(radius: Double, centre: Pair<Double, Double>, bottom: Double, top: Double): Evaluation {
+    private fun added(radius: Double, centre: Pair<Double, Double>, bottom: Double, top: Double): Evaluation {
         val (document, cylinder) = sample.adding(
             "cylinder",
             FeatureDefinition.Extrude(
@@ -53,7 +53,7 @@ class JoinTest {
         evaluator.evaluate(document)
         return evaluator.evaluate(
             document.updating(cylinder) {
-                it.copy(definition = (it.definition as FeatureDefinition.Extrude).copy(operation = Operation.Join()))
+                it.copy(definition = (it.definition as FeatureDefinition.Extrude).copy(operation = Operation.Add()))
             },
         )
     }
@@ -77,8 +77,25 @@ class JoinTest {
     }
 
     @Test
-    fun aCylinderOnThePlatesCornerAndTallerThanItJoinsAndMeshes() {
-        val evaluation = joined(10.0, 0.0 to 0.0, 0.0, 30.0)
+    fun anAddThatMeetsNothingIsAVolumeOfItsOwn() {
+        val stray = FeatureDefinition.Extrude(
+            ProfileDefinition.Rectangle("10 mm", "10 mm"),
+            "10 mm",
+            origin = listOf("0 mm", "0 mm", "60 mm"),
+            operation = Operation.Add(),
+        )
+        val (document, boss) = sample.adding("stray boss", stray)
+        val evaluation = Evaluator().evaluate(document)
+        assertEquals(emptyList(), evaluation.problems, "an add needs nothing to add to")
+        val made = evaluation.bodies.getValue(BodyId(boss.value))
+        assertEquals(1000.0, MassProperties.of(made).volume, 1e-9, "its own volume, as a new body's")
+        assertEquals(60.0, made.bounds.min.z, 1e-9)
+        assertEquals(3, evaluation.bodies.size, "the plate and the block as before, and the add's own")
+    }
+
+    @Test
+    fun aCylinderOnThePlatesCornerAndTallerThanItAddsAndMeshes() {
+        val evaluation = added(10.0, 0.0 to 0.0, 0.0, 30.0)
         assertEquals(emptyList(), evaluation.problems)
         val plate = evaluation.bodies.getValue(BodyId("F1"))
         // The plate less the half of the hole inside it, and the cylinder less the quarter of it inside the plate.
@@ -103,7 +120,7 @@ class JoinTest {
             val (radius, x, y) = placement
             spans.forEach { (bottom, top) ->
                 val what = "$name from $bottom to $top"
-                val evaluation = joined(radius, x to y, bottom, top)
+                val evaluation = added(radius, x to y, bottom, top)
                 assertEquals(emptyList(), evaluation.problems, what)
                 assertMeshes(evaluation, what)
             }

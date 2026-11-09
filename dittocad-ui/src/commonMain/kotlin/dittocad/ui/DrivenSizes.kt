@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.code.ControlId
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.math.Vec3
@@ -19,7 +20,9 @@ enum class SizeField(val label: String) { WIDTH("Width"), HEIGHT("Height"), RADI
 /**
  * A size a definition drives: which number it is, by its [label], its expression as written, and where it is drawn.
  * A [measured] one is what the geometry measures where nothing drives it yet; set, it becomes a dimension. One that can
- * be dragged to where it reads best has a [move]. Its number is of [dimension]: a length, or an angle.
+ * be dragged to where it reads best has a [move]. Its number is of [dimension]: a length, or an angle. One a code
+ * volume's script writes is that script's [control]. Its [key] tells it from the others shown, which a number that
+ * drives two sizes shares its label with.
  */
 class DrivenSize(
     val label: String,
@@ -28,7 +31,23 @@ class DrivenSize(
     val measured: Boolean = false,
     val move: SizeMove? = null,
     val dimension: Dimension = Dimension.LENGTH,
+    val control: ControlId? = null,
+    val key: String = label,
 )
+
+/** [sizes] each with a key of its own: where several share one, as two sizes one number drives, the second on numbered. */
+internal fun keyedApart(sizes: List<DrivenSize>): List<DrivenSize> {
+    val seen = HashMap<String, Int>()
+    return sizes.map { size ->
+        val count = (seen[size.key] ?: 0) + 1
+        seen[size.key] = count
+        if (count == 1) {
+            size
+        } else {
+            with(size) { DrivenSize(label, expression, annotation, measured, move, dimension, control, "$key $count") }
+        }
+    }
+}
 
 /** Dragging a size's text: [start] as the drag starts, [to] each screen point it is dragged to, [end] as it ends. */
 class SizeMove(val start: () -> Unit, val to: (androidx.compose.ui.geometry.Offset) -> Unit, val end: () -> Unit)

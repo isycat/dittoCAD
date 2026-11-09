@@ -60,12 +60,14 @@ import dittocad.model.document.Extent
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Link
 import dittocad.model.document.MirrorPlane
 import dittocad.model.document.Operation
 import dittocad.model.document.PartId
 import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
+import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDirection
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.TargetScope
@@ -208,6 +210,7 @@ private fun FeatureInspector(session: Session, feature: Feature, named: Boolean 
         is FeatureDefinition.Revolve -> RevolveEditor(session, feature.id, definition)
         is FeatureDefinition.Pattern -> PatternEditor(session, feature.id, definition)
         is FeatureDefinition.Mirror -> MirrorEditor(session, feature.id, definition)
+        is FeatureDefinition.PlaneCut -> PlaneCutEditor(session, feature.id, definition)
         is FeatureDefinition.Construction -> ConstructionEditor(session, feature.id, definition.datum)
     }
     Heading("Order")
@@ -251,10 +254,10 @@ private fun NameField(name: String, onRename: (String) -> Unit) {
     }
 }
 
-/** What a feature makes, each drawn as its icon: the elements panel's for joining and cutting, and their kin. */
+/** What a feature makes, each drawn as its icon: the elements panel's for adding and cutting, and their kin. */
 private enum class Makes(val label: String, val icon: ImageVector) {
     NEW_BODY("New volume", Icons.Outlined.ViewInAr),
-    JOIN("Join", Icons.Outlined.AddCircleOutline),
+    ADD("Add", Icons.Outlined.AddCircleOutline),
     CUT("Cut", Icons.Outlined.RemoveCircleOutline),
     INTERSECT("Intersect", Icons.Outlined.JoinInner),
 }
@@ -310,34 +313,31 @@ private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: Feat
         }
         is ProfileDefinition.Frozen -> Caption("Sweeps the outline it kept when unlinked", Modifier.padding(vertical = 4.dp))
     }
-    // A construction plane of either kind: parallel to one of the model's planes, or through three points.
-    val planes = session.part.features.filter { feature ->
-        (feature.definition as? FeatureDefinition.Construction)?.datum.let { it is Datum.Plane || it is Datum.ThroughPoints }
-    }
-    val picking = session.view.pickingUpTo == feature
+    val planes = session.constructionPlanes()
+    val picking = session.view.pickingFace == feature
     val runs = if (picking) {
         Runs.UP_TO
     } else {
         when (definition.extent) {
             Extent.Distance -> Runs.DISTANCE
             is Extent.ThroughAll -> Runs.THROUGH_ALL
-            is Extent.UpTo, is Extent.UpToFace -> Runs.UP_TO
+            is Extent.UpTo, is Extent.UpToFace, is Extent.UpToFixed -> Runs.UP_TO
         }
     }
     Choice("Extent", Runs.entries, runs, Runs::label) { chosen ->
         // Up to: the first construction plane where the part has one, else the face picked next in the view.
         if (chosen == Runs.UP_TO && planes.isEmpty()) {
-            session.view.pickingUpTo = feature
+            session.view.pickingFace = feature
             return@Choice
         }
-        session.view.pickingUpTo = null
+        session.view.pickingFace = null
         val extent = when (chosen) {
             Runs.DISTANCE -> Extent.Distance
             Runs.THROUGH_ALL -> Extent.ThroughAll()
             Runs.UP_TO -> Extent.UpTo(planes.first().id)
         }
         // A volume without end can only take away: one that would add becomes a cut.
-        val adds = definition.operation == Operation.NewBody || definition.operation is Operation.Join
+        val adds = definition.operation == Operation.NewBody || definition.operation is Operation.Add
         val operation = if (chosen == Runs.THROUGH_ALL &&
             adds
         ) {
@@ -357,9 +357,10 @@ private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: Feat
             Choice("Up to plane", planes.map { it.id }, extent.plane, named) { set(definition.copy(extent = Extent.UpTo(it))) }
         }
         is Extent.UpToFace -> Caption("Up to the plane of ${session.describe(extent.link)}", Modifier.padding(vertical = 4.dp))
+        is Extent.UpToFixed -> Caption("Up to a plane fixed where it was", Modifier.padding(vertical = 4.dp))
     }
     if (runs == Runs.UP_TO) {
-        TextButton(onClick = { session.view.pickingUpTo = if (picking) null else feature }) {
+        TextButton(onClick = { session.view.pickingFace = if (picking) null else feature }) {
             Text(if (picking) "Picking a face" else "Pick a face")
         }
     }
@@ -457,6 +458,17 @@ private fun PatternEditor(session: Session, feature: FeatureId, definition: Feat
     NumberField("Count", definition.count, expressionCheck(inScope, Dimension.NONE), { written ->
         session.update(feature) { it.copy(definition = definition.copy(count = written)) }
     })
+    val sketches = session.part.features.filter { it.definition is FeatureDefinition.Sketch }
+    val spreads = listOf(Spread.ALONG, Spread.AROUND) + if (sketches.isEmpty()) emptyList() else listOf(Spread.PATH)
+    Choice("Placed", spreads, spreadOf(definition.placement), Spread::label) { chosen ->
+        set(
+            when (chosen) {
+                Spread.ALONG -> Placement.Along()
+                Spread.AROUND -> Placement.Around()
+                Spread.PATH -> session.pathAlong(sketches.first().id)
+            },
+        )
+    }
     when (val placement = definition.placement) {
         is Placement.Along -> {
             Choice("Along", Axis.entries, placement.axis, Axis::name) { set(placement.copy(axis = it)) }
@@ -471,6 +483,22 @@ private fun PatternEditor(session: Session, feature: FeatureId, definition: Feat
             }
             NumberField("Angle", placement.angle, expressionCheck(inScope, Dimension.ANGLE), { set(placement.copy(angle = it)) })
         }
+        is Placement.Path -> {
+            val named = { id: FeatureId -> sketches.firstOrNull { it.id == id }?.name ?: "$id" }
+            Choice("Sketch", sketches.map { it.id }, placement.sketch, named) { chosen ->
+                set(
+                    session.pathAlong(
+                        chosen,
+                    ).copy(distance = placement.distance, reversed = placement.reversed, follows = placement.follows),
+                )
+            }
+            Choice("Over", listOf(false, true), placement.distance != null, { if (it) "Distance" else "Whole path" }) { chosen ->
+                set(placement.copy(distance = if (chosen) PATH_DISTANCE else null))
+            }
+            placement.distance?.let { distance -> NumberField("Distance", distance, length, { set(placement.copy(distance = it)) }) }
+            Choice("From", listOf(false, true), placement.reversed, { if (it) "End" else "Start" }) { set(placement.copy(reversed = it)) }
+            Choice("Turns", listOf(false, true), placement.follows, { if (it) "With path" else "No" }) { set(placement.copy(follows = it)) }
+        }
     }
     Targets(session, feature, definition.operation)
 }
@@ -482,6 +510,40 @@ private fun MirrorEditor(session: Session, feature: FeatureId, definition: Featu
     val set = { plane: MirrorPlane -> session.update(feature) { it.copy(definition = definition.copy(plane = plane)) } }
     OperationChoice(session, feature, definition.operation)
     ReadOnlyRow("Reflects", definition.source.value)
+    val planes = session.constructionPlanes()
+    val picking = session.view.pickingFace == feature
+    val reflectsIn = if (picking) {
+        ReflectsIn.Face
+    } else {
+        when (val plane = definition.plane) {
+            is MirrorPlane.Principal -> ReflectsIn.Principal
+            is MirrorPlane.Construction -> ReflectsIn.Construction(plane.feature)
+            is MirrorPlane.Face -> ReflectsIn.Face
+            // A plane fixed when its link was cut shows what it was read from.
+            is MirrorPlane.Fixed -> when (val from = plane.plane.from) {
+                is Link.Plane -> ReflectsIn.Construction(from.plane)
+                is Link.Face -> ReflectsIn.Face
+                is Link.Sketch, null -> ReflectsIn.Principal
+            }
+        }
+    }
+    val options = listOf(ReflectsIn.Principal) + planes.map { ReflectsIn.Construction(it.id) } + ReflectsIn.Face
+    val named = { option: ReflectsIn ->
+        when (option) {
+            ReflectsIn.Principal -> "Plane"
+            ReflectsIn.Face -> "Face"
+            is ReflectsIn.Construction -> planes.firstOrNull { it.id == option.plane }?.name ?: "${option.plane}"
+        }
+    }
+    Choice("In", options, reflectsIn, named) { chosen ->
+        session.view.pickingFace = null
+        when (chosen) {
+            ReflectsIn.Principal -> if (definition.plane !is MirrorPlane.Principal) set(MirrorPlane.Principal())
+            is ReflectsIn.Construction -> set(MirrorPlane.Construction(chosen.plane))
+            // The face picked next in the view.
+            ReflectsIn.Face -> if (definition.plane !is MirrorPlane.Face) session.view.pickingFace = feature
+        }
+    }
     when (val plane = definition.plane) {
         is MirrorPlane.Principal -> {
             Choice("Parallel to", SketchPlane.entries, plane.plane, SketchPlane::name) { set(plane.copy(plane = it)) }
@@ -491,16 +553,66 @@ private fun MirrorEditor(session: Session, feature: FeatureId, definition: Featu
                 })
             }
         }
-        is MirrorPlane.Construction -> ReadOnlyRow("In", plane.feature.value)
-        is MirrorPlane.Face -> ReadOnlyRow("In", "${plane.link.made} of ${plane.link.body.value}")
+        is MirrorPlane.Construction -> Unit
+        is MirrorPlane.Face -> Caption("In the plane of ${session.describe(plane.link)}", Modifier.padding(vertical = 4.dp))
+        is MirrorPlane.Fixed -> Caption("In a plane fixed where it was", Modifier.padding(vertical = 4.dp))
+    }
+    if (reflectsIn == ReflectsIn.Face) {
+        TextButton(onClick = { session.view.pickingFace = if (picking) null else feature }) {
+            Text(if (picking) "Picking a face" else "Pick a face")
+        }
     }
     Targets(session, feature, definition.operation)
+}
+
+/** How a pattern places its copies, as its inspector offers it. */
+private enum class Spread(val label: String) { ALONG("Along"), AROUND("Around"), PATH("Path") }
+
+private fun spreadOf(placement: Placement): Spread = when (placement) {
+    is Placement.Along -> Spread.ALONG
+    is Placement.Around -> Spread.AROUND
+    is Placement.Path -> Spread.PATH
+}
+
+/** Along the path sketch [sketch] draws: its lines and arcs joined end to end, or its circle where it draws only circles. */
+private fun Session.pathAlong(sketch: FeatureId): Placement.Path {
+    val curves = (part.feature(sketch).definition as FeatureDefinition.Sketch).sketch.curves
+    return Placement.Path(sketch, curves.filterNot { it is SketchCurve.Circle }.ifEmpty { curves.take(1) }.map { it.id })
+}
+
+/** How far along its path a pattern set to spread over less than the whole of it starts at. */
+private const val PATH_DISTANCE = "10 mm"
+
+/** A cut with a plane: the construction plane it cuts with, the side it keeps, and its targets. */
+@Composable
+private fun PlaneCutEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.PlaneCut) {
+    val planes = session.constructionPlanes()
+    val named = { id: FeatureId -> planes.firstOrNull { it.id == id }?.name ?: "$id" }
+    val set = { next: FeatureDefinition.PlaneCut -> session.update(feature) { it.copy(definition = next) } }
+    Choice("Plane", (planes.map { it.id } + definition.plane).distinct(), definition.plane, named) { set(definition.copy(plane = it)) }
+    Choice("Keeps", listOf(false, true), definition.flipped, { if (it) "In front" else "Behind" }) { set(definition.copy(flipped = it)) }
+    Targets(session, feature, definition.operation)
+}
+
+/** What a mirror reflects in, as its inspector offers it: a plane parallel to the model's, a construction plane, or a face. */
+private sealed interface ReflectsIn {
+    data object Principal : ReflectsIn
+
+    data class Construction(val plane: FeatureId) : ReflectsIn
+
+    data object Face : ReflectsIn
+}
+
+/** The part's construction planes of either kind: parallel to one of the model's planes, or through three points. */
+private fun Session.constructionPlanes() = part.features.filter { feature ->
+    (feature.definition as? FeatureDefinition.Construction)?.datum.let { it is Datum.Plane || it is Datum.ThroughPoints }
 }
 
 /** What a revolve's axis is called in its choice: the sketch's x or y, or the line picked for it. */
 private fun axisName(axis: RevolveAxis): String = when (axis) {
     is RevolveAxis.OfSketch -> axis.direction.name
     is RevolveAxis.Line -> "Line"
+    is RevolveAxis.Fixed -> "Fixed"
 }
 
 /** A blend: rounded or flat, and its size, a fillet's radius or a chamfer's distance along each face. */
@@ -522,7 +634,7 @@ private fun OperationChoice(session: Session, feature: FeatureId, operation: Ope
     val makes = when (operation) {
         Operation.NewBody -> Makes.NEW_BODY
         is Operation.Cut -> Makes.CUT
-        is Operation.Join -> Makes.JOIN
+        is Operation.Add -> Makes.ADD
         is Operation.Intersect -> Makes.INTERSECT
     }
     Choice("Type", Makes.entries, makes, Makes::label, Makes::icon) { chosen ->
@@ -530,13 +642,13 @@ private fun OperationChoice(session: Session, feature: FeatureId, operation: Ope
         val next = when (chosen) {
             Makes.NEW_BODY -> Operation.NewBody
             Makes.CUT -> Operation.Cut(scope)
-            Makes.JOIN -> Operation.Join(scope)
+            Makes.ADD -> Operation.Add(scope)
             Makes.INTERSECT -> Operation.Intersect(scope)
         }
         session.update(feature) {
             // What adds has an end: an infinite extrusion made to add runs a distance instead.
             val changed = it.definition.withOperation(next)
-            val adds = next == Operation.NewBody || next is Operation.Join
+            val adds = next == Operation.NewBody || next is Operation.Add
             val ended = (changed as? FeatureDefinition.Extrude)?.takeIf {
                 adds && it.extent is Extent.ThroughAll
             }?.copy(extent = Extent.Distance)

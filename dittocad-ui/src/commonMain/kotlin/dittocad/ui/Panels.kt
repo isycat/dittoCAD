@@ -439,23 +439,26 @@ private object LastAtBottom : Arrangement.Vertical {
 
 /**
  * The panels that float, each where it was let go, kept within [width] by [height] of room; and, while a panel is
- * carried near an edge, where it would dock there.
+ * carried near an edge, where it would dock there: only where docked panels go, clear of what is [anchored] at that
+ * edge's top and bottom (the view cube, the action bar).
  */
 @Composable
-fun FloatingPanels(places: PanelPlaces, width: Dp, height: Dp, panel: @Composable ColumnScope.(Panel) -> Unit) {
+fun FloatingPanels(
+    places: PanelPlaces,
+    width: Dp,
+    height: Dp,
+    anchored: (side: Side, top: Boolean) -> Dp,
+    panel: @Composable ColumnScope.(Panel) -> Unit,
+) {
     val area = LocalPanelArea.current
     area.docking?.let { (side, wide) ->
         val colors = MaterialTheme.colorScheme
-        // Where docked panels go at that edge: clear of the view cube where it stands there.
-        val cube = CUBE_SIZE + PANEL_GAP
         Box(Modifier.fillMaxHeight().width(width).padding(PANEL_GAP)) {
             Box(
                 Modifier.align(if (side == Side.LEFT) Alignment.TopStart else Alignment.TopEnd)
-                    .padding(
-                        top = if (places.cube.at(side, top = true)) cube else 0.dp,
-                        bottom = if (places.cube.at(side, top = false)) cube else 0.dp,
-                    )
+                    .padding(top = anchored(side, true), bottom = anchored(side, false))
                     .width(wide).fillMaxHeight()
+                    .testTag(DOCK_PLACE)
                     .background(colors.primary.copy(alpha = DOCK_FILL), MaterialTheme.shapes.medium)
                     .border(1.dp, colors.primary.copy(alpha = DOCK_EDGE), MaterialTheme.shapes.medium),
             )
@@ -478,6 +481,9 @@ fun FloatingPanels(places: PanelPlaces, width: Dp, height: Dp, panel: @Composabl
         Column(Modifier.offset(x, y).heightIn(max = (height - y - PANEL_GAP).coerceAtLeast(HEADER))) { panel(floating) }
     }
 }
+
+/** Marks where a carried panel would dock if let go now. */
+const val DOCK_PLACE = "dock-place"
 
 private val HEADER = 40.dp
 private val BUTTON = 28.dp

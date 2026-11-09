@@ -1,0 +1,129 @@
+package dittocad.model.evaluation
+
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BodyId
+import dittocad.model.document.Extent
+import dittocad.model.document.FaceLink
+import dittocad.model.document.FaceReference
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
+import dittocad.model.document.FixedPlane
+import dittocad.model.document.Link
+import dittocad.model.document.MirrorPlane
+import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RevolveAxis
+import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchDefinition
+
+/**
+ * The part with [feature]'s [link] cut, freezing what it read in [evaluation] where it read it: a sketch's regions (and a
+ * revolve's axis) as a frozen outline, a face's outline likewise, a plane or face it runs up to or reflects in as a
+ * fixed plane, the face or plane a sketch is drawn on as its fixed plane. Each frozen copy names [link], to link again.
+ * Null where [feature] has no such link, or what it links to was not there.
+ */
+fun Part.unlinking(feature: FeatureId, link: Link, evaluation: Evaluation): Part? =
+    frozenDefinition(feature, link, evaluation)?.takeIf { link in linksOf(feature) }?.let { frozen ->
+        updating(feature) { it.copy(definition = frozen) }
+    }
+
+private fun Part.frozenDefinition(feature: FeatureId, link: Link, evaluation: Evaluation): FeatureDefinition? {
+    val fixed by lazy { planeRead(link, evaluation)?.let { fixedPlane(it, link) } }
+    return when (val definition = feature(feature).definition) {
+        is FeatureDefinition.Extrude -> if (link == linkOf(definition.profile, null)) {
+            frozenOutline(feature, link, evaluation)?.let { definition.copy(profile = it) }
+        } else {
+            fixed?.let { definition.copy(extent = Extent.UpToFixed(it)) }
+        }
+        is FeatureDefinition.Revolve -> frozenOutline(feature, link, evaluation)?.let { outline ->
+            (link as? Link.Sketch)?.let {
+                fixedAxis(definition.axis, it.sketch, evaluation)
+            }?.let { definition.copy(profile = outline, axis = it) }
+        }
+        is FeatureDefinition.Mirror -> fixed?.let { definition.copy(plane = MirrorPlane.Fixed(it)) }
+        is FeatureDefinition.Sketch -> fixed?.let {
+            definition.copy(sketch = definition.sketch.copy(face = null, faceLink = null, on = null, fixed = it))
+        }
+        else -> null
+    }
+}
+
+/** What [feature] read through [link] that unlinking froze, and is frozen still: the links it can take again. */
+fun Part.frozenOf(feature: FeatureId): List<Link> = when (val definition = feature(feature).definition) {
+    is FeatureDefinition.Extrude -> listOfNotNull(
+        (definition.profile as? ProfileDefinition.Frozen)?.from,
+        (definition.extent as? Extent.UpToFixed)?.plane?.from,
+    )
+    is FeatureDefinition.Revolve -> listOfNotNull((definition.profile as? ProfileDefinition.Frozen)?.from)
+    is FeatureDefinition.Mirror -> listOfNotNull((definition.plane as? MirrorPlane.Fixed)?.plane?.from)
+    is FeatureDefinition.Sketch -> listOfNotNull(definition.sketch.fixed?.from)
+    else -> emptyList()
+}
+
+/**
+ * The part with [feature] linked again through [link], which a frozen copy of it names, the copy dropped: it follows
+ * what it links to from the next evaluation, and waits, saying so, while that is not there. Null where nothing of it
+ * was frozen from [link].
+ */
+fun Part.relinking(feature: FeatureId, link: Link): Part? =
+    linkedDefinition(feature(feature).definition, link)?.takeIf { link in frozenOf(feature) }?.let { linked ->
+        updating(feature) { it.copy(definition = linked) }
+    }
+
+private fun linkedDefinition(definition: FeatureDefinition, link: Link): FeatureDefinition? = when (definition) {
+    is FeatureDefinition.Extrude -> if ((definition.profile as? ProfileDefinition.Frozen)?.from == link) {
+        profileOf(link)?.let { definition.copy(profile = it) }
+    } else {
+        when (link) {
+            is Link.Plane -> Extent.UpTo(link.plane)
+            is Link.Face -> Extent.UpToFace(link.face)
+            is Link.Sketch -> null
+        }?.let { definition.copy(extent = it) }
+    }
+    is FeatureDefinition.Revolve -> profileOf(link)?.let {
+        definition.copy(profile = it, axis = (link as? Link.Sketch)?.axis ?: definition.axis)
+    }
+    is FeatureDefinition.Mirror -> when (link) {
+        is Link.Plane -> MirrorPlane.Construction(link.plane)
+        is Link.Face -> MirrorPlane.Face(link.face)
+        is Link.Sketch -> null
+    }?.let { definition.copy(plane = it) }
+    is FeatureDefinition.Sketch -> when (link) {
+        is Link.Plane -> definition.sketch.copy(fixed = null, on = link.plane)
+        is Link.Face -> definition.sketch.copy(fixed = null, faceLink = link.face)
+        is Link.Sketch -> null
+    }?.let { definition.copy(sketch = it) }
+    else -> null
+}
+
+private fun profileOf(link: Link): ProfileDefinition? = when (link) {
+    is Link.Sketch -> ProfileDefinition.Sketched(link.sketch, link.regions)
+    is Link.Face -> ProfileDefinition.Face(link.face)
+    is Link.Plane -> null
+}
+
+/** The outline [feature] swept through [link] in [evaluation], frozen and naming it; null where it swept none there. */
+private fun frozenOutline(feature: FeatureId, link: Link, evaluation: Evaluation): ProfileDefinition.Frozen? = when (link) {
+    is Link.Face -> (evaluation.outcomes[feature] as? FeatureOutcome.Done)?.swept
+    is Link.Sketch -> evaluation.sketches[link.sketch]?.let { solved ->
+        val regions = (solved.regions as? Outcome.Done)?.value.orEmpty().filter { link.regions == null || it.name in link.regions }
+        regions.takeIf { it.isNotEmpty() }?.let { found -> frozen(found.map { solved.frame to it.profile }) }
+    }
+    is Link.Plane -> null
+}?.copy(from = link)
+
+/** A revolve's [axis] in sketch [sketch]'s plane, fixed: its own axes stay as they are, a line of it is fixed where it was solved. */
+private fun Part.fixedAxis(axis: RevolveAxis, sketch: FeatureId, evaluation: Evaluation): RevolveAxis? = when (axis) {
+    is RevolveAxis.OfSketch, is RevolveAxis.Fixed -> axis
+    is RevolveAxis.Line -> {
+        val drawn = (features.firstOrNull { it.id == sketch }?.definition as? FeatureDefinition.Sketch)?.sketch
+        val line = drawn?.curves?.firstOrNull { it.id == axis.line } as? SketchCurve.Line
+        val points = evaluation.sketches[sketch]?.geometry?.points
+        val start = line?.let { points?.get(it.start) }
+        val end = line?.let { points?.get(it.end) }
+        if (start == null || end == null) null else RevolveAxis.Fixed(listOf(start.x, start.y), listOf(end.x - start.x, end.y - start.y))
+    }
+}

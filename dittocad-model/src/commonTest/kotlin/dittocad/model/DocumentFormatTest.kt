@@ -3,6 +3,7 @@ package dittocad.model
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import kotlin.test.Test
@@ -32,6 +33,18 @@ class DocumentFormatTest {
             val read = DocumentFormat.decode(saved)
             assertEquals(Document.VERSION, read.version)
             assertEquals(plate, read.parts.single().features.single().definition)
+        }
+    }
+
+    @Test
+    fun aJoinSavedBeforeAddsWereCalledSoReadsAsAnAdd() {
+        val boss = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("10 mm", "10 mm"), "5 mm", operation = Operation.Add())
+        val saved = DocumentFormat.encode(Document.of(Part().adding("boss", boss).first))
+        assertTrue("\"kind\": \"add\"" in saved, saved)
+        val older = saved.replace("\"kind\": \"add\"", "\"kind\": \"join\"").replace("\"version\": ${Document.VERSION}", "\"version\": 24")
+        assertEquals(boss, DocumentFormat.decode(older).parts.single().features.single().definition)
+        assertFailsWith<IllegalArgumentException> {
+            DocumentFormat.decode(saved.replace("\"kind\": \"add\"", "\"kind\": \"join\""))
         }
     }
 

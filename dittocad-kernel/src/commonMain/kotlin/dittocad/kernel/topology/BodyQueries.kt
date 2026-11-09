@@ -2,11 +2,15 @@ package dittocad.kernel.topology
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.CurveContact
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.curveSurfaceContact
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 /** Ray directions with no simple relation to model axes, tried in turn until a ray meets faces only in their interior. */
 private val RAY_DIRECTIONS = listOf(
@@ -23,15 +27,29 @@ private val RAY_DIRECTIONS = listOf(
 /** Whether [p] lies inside this solid, on its boundary or outside it. */
 fun Body.locate(p: Vec3, tolerance: Tolerance): Containment {
     if (isEmpty || !bounds.contains(p, tolerance.linear)) return Containment.OUTSIDE
-    val onBoundary = faceTree.holding(p, tolerance.linear).map(faces::get).any { face ->
-        face.bounds.contains(p, tolerance.linear) &&
-            abs(face.surface.signedDistance(p)) <= tolerance.linear &&
-            face.locate(p, tolerance) != Containment.OUTSIDE
-    }
-    if (onBoundary) return Containment.BOUNDARY
+    if (touches(p, tolerance)) return Containment.BOUNDARY
     val crossings = RAY_DIRECTIONS.firstNotNullOfOrNull { rayCrossings(p, it, tolerance) }
         ?: fail(FailureKind.UNCLASSIFIABLE_REGION, "every test ray from the point grazes an edge or a surface", at = listOf(p))
     return if (crossings % 2 == 1) Containment.INSIDE else Containment.OUTSIDE
+}
+
+/** Whether [p] lies on this solid's boundary, within tolerance. */
+internal fun Body.touches(p: Vec3, tolerance: Tolerance): Boolean = faceTree.holding(p, tolerance.linear).map(faces::get).any { face ->
+    face.bounds.contains(p, tolerance.linear) &&
+        abs(face.surface.signedDistance(p)) <= tolerance.linear &&
+        face.locate(p, tolerance) != Containment.OUTSIDE
+}
+
+/**
+ * Whether [face] of this solid faces outward at [p], a point of its interior: a ray leaving [p] on the face's outward side
+ * crosses the boundary an even number of times. Null when no ray proves it, each grazing an edge or a surface or passing
+ * another face within tolerance of [p].
+ */
+internal fun Body.facesOutwardAt(face: Face, p: Vec3, tolerance: Tolerance): Boolean? {
+    val normal = face.normalAt(p)
+    val directions = listOf(normal) + RAY_DIRECTIONS.filter { (it dot normal) > LEAVING }
+    val crossings = directions.firstNotNullOfOrNull { leavingCrossings(face, p, it, tolerance) } ?: return null
+    return crossings % 2 == 0
 }
 
 /** How many faces the ray from [p] passes through, or null when it grazes an edge or a surface and proves nothing. */
@@ -39,14 +57,59 @@ private fun Body.rayCrossings(p: Vec3, direction: Vec3, tolerance: Tolerance): I
     val reach = bounds.size.length + p.distanceTo(bounds.center) + 1.0
     val ray = Line(p, direction)
     return faceTree.meeting(p, direction, reach, tolerance.linear).map(faces::get).sumOf { face ->
-        face.rayHits(ray, reach, tolerance)
+        val (from, to) = spanNear(face.extent, p, direction, reach, tolerance) ?: return@sumOf 0
+        face.rayHits(ray, curveSurfaceContact(ray, from, to, face.surface, tolerance), tolerance)
             ?: return null
     }
 }
 
-/** How many times [ray] passes through this face's interior, or null when it touches the boundary or grazes. */
-private fun Face.rayHits(ray: Line, reach: Double, tolerance: Tolerance): Int? {
-    val contact = curveSurfaceContact(ray, 0.0, reach, surface, tolerance)
+/**
+ * How many faces the ray from [p], a point of [start], passes through after leaving it, or null when it grazes, or meets
+ * another face where it leaves.
+ */
+private fun Body.leavingCrossings(start: Face, p: Vec3, direction: Vec3, tolerance: Tolerance): Int? {
+    val reach = bounds.size.length + p.distanceTo(bounds.center) + 1.0
+    val ray = Line(p, direction)
+    return faceTree.meeting(p, direction, reach, tolerance.linear).map(faces::get).sumOf { face ->
+        val (from, to) = spanNear(face.extent, p, direction, reach, tolerance) ?: return@sumOf 0
+        val contact = curveSurfaceContact(ray, from, to, face.surface, tolerance)
+        val (leaving, beyond) = contact.parameters.partition { it <= tolerance.linear }
+        if (leaving.isNotEmpty() && face !== start) return null
+        face.rayHits(ray, CurveContact(beyond, contact.liesOnSurface), tolerance) ?: return null
+    }
+}
+
+/**
+ * The stretch of the ray from [origin] along [direction], up to [reach], near [box], a face's: inside it grown by its own
+ * diagonal, so a flat face's box still holds a stretch well off its plane. A face is met only there, and its surface is
+ * asked about no point far from it, where a patch located by its parameters has no defined side.
+ */
+private fun spanNear(box: Aabb, origin: Vec3, direction: Vec3, reach: Double, tolerance: Tolerance): Pair<Double, Double>? =
+    spanWithin(box, origin, direction, reach, box.size.length + tolerance.linear)
+
+/** The stretch of the ray from [origin] along [direction], up to [reach], inside [box] grown by [margin]; null where it misses. */
+private fun spanWithin(box: Aabb, origin: Vec3, direction: Vec3, reach: Double, margin: Double): Pair<Double, Double>? {
+    val slabs = listOf(
+        Triple(origin.x, direction.x, box.min.x to box.max.x),
+        Triple(origin.y, direction.y, box.min.y to box.max.y),
+        Triple(origin.z, direction.z, box.min.z to box.max.z),
+    )
+    val (near, far) = slabs.fold(0.0 to reach) { (near, far), (from, along, slab) ->
+        val (low, high) = slab.first - margin to slab.second + margin
+        when {
+            along != 0.0 -> {
+                val (a, b) = (low - from) / along to (high - from) / along
+                max(near, min(a, b)) to min(far, max(a, b))
+            }
+            from in low..high -> near to far
+            else -> return null
+        }
+    }
+    return (near to far).takeIf { near <= far }
+}
+
+/** How many times [ray] passes through this face's interior at [contact], or null when it touches the boundary or grazes. */
+private fun Face.rayHits(ray: Line, contact: CurveContact, tolerance: Tolerance): Int? {
     if (contact.liesOnSurface) return null
     val hits = contact.parameters.map(ray::point)
         .filter { bounds.contains(it, tolerance.linear) }
@@ -57,3 +120,6 @@ private fun Face.rayHits(ray: Line, reach: Double, tolerance: Tolerance): Int? {
 }
 
 private const val GRAZING = 1e-9
+
+/** The least cosine between a face's normal and a ray that leaves the face on its outward side: within 70 degrees of it. */
+private const val LEAVING = 0.34

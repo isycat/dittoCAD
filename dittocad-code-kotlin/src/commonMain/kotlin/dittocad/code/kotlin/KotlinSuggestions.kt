@@ -75,10 +75,15 @@ internal class Catalogue(private val functions: List<CustomFunctionDefinition>, 
         definitions.groupBy { Triple(it.receiverType, it.functionName, it.parameterTypes.size) }.values
             .map { overloads ->
                 val first = overloads.first()
+                // Overloads of one arity share a suggestion: each place lists what each takes there, `vararg tools: Solid | plane: Plane`.
                 val parameters = first.parameterTypes.indices.joinToString(", ") { index ->
-                    val parameter = first.parameterTypes[index]
-                    val types = overloads.map { it.parameterTypes[index].type }.distinct().joinToString(" | ")
-                    (if ("vararg" in parameter.modifiers) "vararg " else "") + "${parameter.name}: $types"
+                    overloads.map { it.parameterTypes[index] }
+                        .map { parameter ->
+                            (if ("vararg" in parameter.modifiers) "vararg " else "") +
+                                "${parameter.name}: ${parameter.type}"
+                        }
+                        .distinct()
+                        .joinToString(" | ")
                 }
                 val returns = overloads.map { it.returnType }.distinct().joinToString(" | ")
                 val receiver = first.receiverType?.let { "$it." }.orEmpty()

@@ -103,6 +103,32 @@ class PlacementTest {
     }
 
     @Test
+    fun whereAPanelWouldDockShowsOnlyBelowTheViewCubeAndTheActionBarAtThatEdge() = runComposeUiTest {
+        val workspace = workspace()
+        workspace.panels.bar = Anchor.TOP_RIGHT
+        setContent { App(workspace) }
+        val area = onNodeWithContentDescription("model view").fetchSemanticsNode().boundsInRoot
+        val bar = onNodeWithTag(ACTION_BAR).fetchSemanticsNode().boundsInRoot
+        val cube = onNodeWithTag(VIEW_CUBE).fetchSemanticsNode().boundsInRoot
+        assertTrue(bar.top >= cube.bottom, "the bar stands under the cube at the top right: $bar, $cube")
+        val elements = onNodeWithTag("$PANEL_TITLE:${Panel.ELEMENTS.title}")
+        val from = elements.fetchSemanticsNode().boundsInRoot.center
+        elements.performMouseInput {
+            moveTo(center)
+            press()
+            moveBy(Offset(area.right - 40f, area.center.y) - from)
+        }
+        waitForIdle()
+        val place = onNodeWithTag(DOCK_PLACE).fetchSemanticsNode().boundsInRoot
+        assertTrue(place.top >= bar.bottom, "it starts below the bar, not at the top: $place, $bar")
+        assertTrue(place.right > area.center.x, "at the right")
+        elements.performMouseInput { release() }
+        waitForIdle()
+        onNodeWithTag(DOCK_PLACE).assertDoesNotExist()
+        assertEquals(Side.RIGHT, workspace.panels[Panel.ELEMENTS].side)
+    }
+
+    @Test
     fun theViewMenuShowsTheSelectionThroughObjectsOrNotAndKeepsTheChoice() = runComposeUiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)

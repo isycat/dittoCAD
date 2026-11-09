@@ -16,6 +16,7 @@ import androidx.compose.material.icons.outlined.FilterNone
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.Height
 import androidx.compose.material.icons.outlined.HorizontalRule
+import androidx.compose.material.icons.outlined.LineStyle
 import androidx.compose.material.icons.outlined.LinearScale
 import androidx.compose.material.icons.outlined.Looks
 import androidx.compose.material.icons.outlined.NearMe
@@ -39,6 +40,7 @@ import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.baseOf
+import dittocad.viewport.FaceKey
 
 /** The commands that make, draw and constrain sketches. */
 object SketchCommands {
@@ -50,6 +52,7 @@ object SketchCommands {
     const val FINISH = "sketch.finish"
     const val MIRROR = "sketch.mirror"
     const val OFFSET = "sketch.offset"
+    const val CONSTRUCTION = "sketch.construction"
 
     /** The command that draws with [tool]. */
     fun toolCommand(tool: SketchTool) = "sketch.tool.${tool.name.lowercase()}"
@@ -99,6 +102,11 @@ object SketchCommands {
         return if (datum is Datum.Plane) ({ newSketch(on = feature) }) else null
     }
 
+    /** The flat face picked in the part in front, outside a sketch, to extrude. */
+    private fun Workspace.faceToExtrude(): Pair<Session, FaceKey>? = front?.takeIf { it.view.sketch.feature == null }?.let { session ->
+        session.flatFacePicked()?.let { session to it }
+    }
+
     private fun Workspace.placingAllowed() = front?.let { it.view.sketch.feature == null } == true
 
     private fun sweep(sweep: Sweep, icon: ImageVector, id: String) =
@@ -116,9 +124,30 @@ object SketchCommands {
         Command(SKETCH_ON, "Sketch on it", CREATE, Icons.Outlined.Draw, forSelection = true, available = {
             it.placingAllowed() && it.front?.sketchPlaceOfSelection() != null
         }) { checkNotNull(checkNotNull(it.front).sketchPlaceOfSelection()).invoke() },
-        sweep(Sweep.EXTRUDE, Icons.Outlined.Upload, EXTRUDE),
+        // The sketch open or selected, else the flat face picked, its new volume following the face.
+        Command(EXTRUDE, Sweep.EXTRUDE.title, CREATE, Icons.Outlined.Upload, forSelection = true, available = {
+            it.sketchToSweep() != null || it.faceToExtrude() != null
+        }) { workspace ->
+            workspace.sketchToSweep()?.let { (part, sketch) -> part.sweepSketch(sketch, Sweep.EXTRUDE) }
+                ?: checkNotNull(workspace.faceToExtrude()).let { (part, face) -> part.extrudeFrom(face) }
+        },
         sweep(Sweep.CUT, Icons.Outlined.ContentCut, CUT),
         sweep(Sweep.REVOLVE, Icons.Outlined.Autorenew, REVOLVE),
+        // The curves picked made construction curves, or back; with none picked, construction drawing on or off.
+        Command(CONSTRUCTION, "Construction", SKETCH, Icons.Outlined.LineStyle, available = { it.openSketch() != null }) { workspace ->
+            val (part, sketch) = checkNotNull(workspace.openSketch())
+            val mode = part.view.sketch
+            val picked = mode.picked.filterIsInstance<SketchItem.Curve>().map { it.id }.toSet()
+            if (picked.isEmpty()) {
+                mode.construction = !mode.construction
+            } else {
+                part.editSketch(sketch) { definition ->
+                    // All picked become construction curves, unless all already are: then all bound regions again.
+                    val all = definition.curves.filter { it.id in picked }.all { it.construction }
+                    definition.copy(curves = definition.curves.map { if (it.id in picked) it.asConstruction(!all) else it })
+                }
+            }
+        },
         // The curves picked drawn again alongside, outward, held that far off them.
         Command(OFFSET, "Offset", SKETCH, Icons.Outlined.FilterNone, available = { it.offsetPicked() != null }) { workspace ->
             val (part, sketch) = checkNotNull(workspace.openSketch())
@@ -167,7 +196,8 @@ object SketchCommands {
 
     /** The flat face picked on its own, by the name its feature gave it, for a new sketch to be drawn on. */
     private fun flatFaceOf(selection: Selection): FaceReference? =
-        (selection as? Selection.Faces)?.faces?.singleOrNull()?.takeIf { it.face.surface is Plane }?.let { baseOf(it.face.name) }
+        (selection as? Selection.Faces)?.faces?.singleOrNull()?.takeIf { it.face.surface is Plane && toolOf(it.body) == null }
+            ?.let { baseOf(it.face.name) }
 
     /** The constraint of [kind] on what is picked in sketch [feature] of [part], or null where the picks do not take it. */
     fun constraintFor(kind: ConstraintKind, part: Session, feature: FeatureId): SketchConstraint? {

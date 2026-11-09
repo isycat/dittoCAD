@@ -4,7 +4,10 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesOutwardAt
+import dittocad.kernel.topology.interiorPoints
 import dittocad.numbers.Message
 import kotlin.math.abs
 
@@ -24,7 +27,7 @@ object BodyCheck {
             edgeUses(body, tolerance) +
             geometry(body, tolerance) +
             euler(body) +
-            orientation(body)
+            orientation(body, tolerance)
     }
 
     private fun closedLoops(body: Body): List<Finding> = body.faces.flatMap { face ->
@@ -83,14 +86,34 @@ object BodyCheck {
         }
     }
 
-    private fun orientation(body: Body): List<Finding> {
-        val volume = MassProperties.of(body).volume
-        return if (volume >
-            0.0
-        ) {
-            emptyList()
-        } else {
-            listOf(Finding(Message.say("the body encloses a volume of {}", Message.Size.Volume(volume))))
+    /**
+     * Every shell faces outward. Each edge used once in each direction ties a face's orientation to its neighbours', so one
+     * face decides its shell: a ray leaving it on its outward side crosses the boundary an even number of times. Where no
+     * ray proves anything, the volume decides, integrated over every face.
+     */
+    private fun orientation(body: Body, tolerance: Tolerance): List<Finding> {
+        val shells = body.shells.map { shell -> shell to outwardSample(body, shell, tolerance) }
+        if (shells.any { it.second == null }) return volume(body)
+        return shells.mapNotNull { (shell, sample) ->
+            val (at, outward) = checkNotNull(sample)
+            Finding("a shell is inside out", at, shell.map(Face::name)).takeIf { !outward }
         }
     }
+
+    /** A point of [shell] and whether the shell faces outward there, from its faces with the fewest edges first. */
+    private fun outwardSample(body: Body, shell: List<Face>, tolerance: Tolerance): Pair<Vec3, Boolean>? =
+        shell.sortedBy { it.edges.size }.take(SAMPLED_FACES).firstNotNullOfOrNull { face ->
+            face.interiorPoints().take(SAMPLED_POINTS).firstNotNullOfOrNull { p ->
+                body.facesOutwardAt(face, p, tolerance)?.let { p to it }
+            }
+        }
+
+    private fun volume(body: Body): List<Finding> {
+        val volume = MassProperties.of(body).volume
+        if (volume > 0.0) return emptyList()
+        return listOf(Finding(Message.say("the body encloses a volume of {}", Message.Size.Volume(volume))))
+    }
+
+    private const val SAMPLED_FACES = 4
+    private const val SAMPLED_POINTS = 4
 }

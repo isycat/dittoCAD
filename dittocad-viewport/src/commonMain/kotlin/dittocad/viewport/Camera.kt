@@ -80,13 +80,7 @@ data class Camera(
      * The pixel a point projects to in a [width] by [height] image, with its depth along the view from the eye, or null
      * behind the eye; nothing is behind a parallel view.
      */
-    fun project(p: Vec3, width: Int, height: Int): Projected? {
-        val offset = p - eye
-        val depth = offset dot forward
-        if (!orthographic && depth <= NEAR) return null
-        val scale = height / (2.0 * tan(fieldOfView / 2) * (if (orthographic) distance else depth))
-        return Projected(Vec2(width / 2.0 + (offset dot right) * scale, height / 2.0 - (offset dot up) * scale), depth)
-    }
+    fun project(p: Vec3, width: Int, height: Int): Projected? = Projector(this, width, height).project(p)
 
     /** The ray through the centre of pixel ([x], [y]): from the eye, or for a parallel view along the view's line there. */
     fun ray(x: Double, y: Double, width: Int, height: Int): Ray {
@@ -159,7 +153,7 @@ data class Camera(
 
     companion object {
         const val DEFAULT_FIELD_OF_VIEW = 0.7
-        private const val NEAR = 1e-3
+        internal const val NEAR = 1e-3
         const val MAX_PITCH = PI / 2
         const val QUARTER_TURN = PI / 2
 

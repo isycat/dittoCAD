@@ -106,6 +106,9 @@ class SketchMode {
     /** Points being dragged, a point or a curve's, with where the drag and each point started. */
     var dragged: SketchDrag? by mutableStateOf(null)
 
+    /** Whether the curves drawn from here on are construction curves, which bound no region. */
+    var construction: Boolean by mutableStateOf(false)
+
     /** With the trim tool, the piece of the curve under the pointer a click would take. */
     var trimming: TrimPiece? by mutableStateOf(null)
 
@@ -134,6 +137,7 @@ class SketchMode {
         added = null
         use(SketchTool.SELECT)
         picked = emptyList()
+        construction = false
     }
 
     /** Draws with [next] from here on, from its first click. */

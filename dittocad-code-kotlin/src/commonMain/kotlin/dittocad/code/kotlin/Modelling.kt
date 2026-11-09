@@ -30,6 +30,7 @@ import dittocad.code.Expression
 import dittocad.code.MathFunction
 import dittocad.code.Operator
 import dittocad.code.ParameterRole
+import dittocad.code.Plane
 import dittocad.code.Point
 import dittocad.code.Profile
 import dittocad.code.Script
@@ -70,6 +71,15 @@ internal enum class ScriptType(val written: String, val dimension: Dimension? = 
 
     /** What `volume(box(...))` gives: a volume of the model to declare by delegation, `val block by volume(...)`. */
     VOLUME_DECLARATION("DeclaredVolume"),
+
+    /** One of the model's axes, `X`, `Y` or `Z`, to pattern along or round. */
+    AXIS("Axis"),
+
+    /** One of the model's principal planes, `XY`, `XZ` or `YZ`, to mirror in or cut with; `-XY` faces the other way. */
+    PLANE("Plane"),
+
+    /** How a pattern places each copy from the last: `along(X, 15.mm)`, `around(Z, 360.deg)`. */
+    PLACEMENT("Placement"),
     ;
 
     val clazz = ProvidedClassDefinition(
@@ -218,6 +228,17 @@ private fun renamed(solid: Solid, body: String, first: Int): Pair<Solid, Int> = 
     is Solid.Revolution -> solid.copy(name = "$body.revolve$first") to first + 1
     is Solid.Moved -> renamed(solid.solid, body, first).let { (inner, next) -> solid.copy(solid = inner) to next }
     is Solid.Rotated -> renamed(solid.solid, body, first).let { (inner, next) -> solid.copy(solid = inner) to next }
+    is Solid.Pattern -> renamed(solid.solid, body, first).let { (inner, next) ->
+        solid.copy(name = "$body.pattern$next", solid = inner) to
+            next + 1
+    }
+    is Solid.Mirrored -> renamed(solid.solid, body, first).let { (inner, next) ->
+        solid.copy(name = "$body.mirror$next", solid = inner) to
+            next + 1
+    }
+    is Solid.CutByPlane -> renamed(solid.solid, body, first).let { (inner, next) ->
+        solid.copy(name = "$body.cut$next", solid = inner) to next + 1
+    }
     is Solid.Union -> renamedAll(solid.solids, body, first).let { (all, next) -> Solid.Union(all) to next }
     is Solid.Intersection -> renamedAll(solid.solids, body, first).let { (all, next) -> Solid.Intersection(all) to next }
     is Solid.Subtraction -> renamedAll(listOf(solid.target) + solid.tools, body, first).let { (all, next) ->
@@ -311,9 +332,20 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
         }
     }
 
-    override val globalProperties: List<GlobalProperty> = maths.constants
+    override val globalProperties: List<GlobalProperty> = maths.constants +
+        Axis.entries.map { axis ->
+            GlobalProperty(API_POSITION, axis.name, ScriptType.AXIS.written, isMutable = false, getter = { interpreter ->
+                DelegatedValue(axis, ScriptType.AXIS.clazz, symbolTable = interpreter.symbolTable())
+            })
+        } +
+        Plane.entries.map { plane ->
+            GlobalProperty(API_POSITION, plane.name, ScriptType.PLANE.written, isMutable = false, getter = { interpreter ->
+                DelegatedValue(Facing(plane), ScriptType.PLANE.clazz, symbolTable = interpreter.symbolTable())
+            })
+        }
 
-    override val functions: List<CustomFunctionDefinition> = arithmetic() + products() + solids() + declarations() + maths.functions
+    override val functions: List<CustomFunctionDefinition> =
+        arithmetic() + products() + solids() + repeats() + declarations() + maths.functions
 
     private fun arithmetic(): List<CustomFunctionDefinition> = ScriptType.measures.flatMap { type ->
         val t = type.written
@@ -365,11 +397,13 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
 
     private data class Product(val left: ScriptType, val operator: Operator, val right: ScriptType, val result: ScriptType)
 
+    /** [args] read as lengths, each noting the role its literal plays, `<kind>.<role>`. */
+    private fun lengths(args: List<RuntimeValue>, kind: String, vararg roles: String) = args.zip(roles).map { (arg, role) ->
+        measure(arg).also { run.role(it, "$kind.$role") }
+    }
+
     private fun solids(): List<CustomFunctionDefinition> {
         val (l, a, s) = ScriptType.entries.map { it.written }
-        fun lengths(args: List<RuntimeValue>, kind: String, vararg roles: String) = args.zip(roles).map { (arg, role) ->
-            measure(arg).also { run.role(it, "$kind.$role") }
-        }
         return listOf(
             global("box", s, listOf("width" to l, "depth" to l, "height" to l)) { i, args ->
                 val (width, depth, height) = lengths(args, "box", "width", "depth", "height")
@@ -413,6 +447,65 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
             },
             global("cut", s, listOf("target" to s, "tools" to s), vararg = true) { i, args ->
                 solid(Solid.Subtraction(solidOf(args[0]), solids(args[1], i)), i)
+            },
+        )
+    }
+
+    /**
+     * A solid and its copies, `solid.pattern(4, along(X, 15.mm))` or `pattern(6, around(Z, 360.deg).at(...))`, and a solid
+     * reflected, `solid.mirror(YZ)` or `mirror(YZ, 20.mm)`.
+     */
+    private fun repeats(): List<CustomFunctionDefinition> {
+        val (l, a, s) = ScriptType.entries.map { it.written }
+        return listOf(
+            member(s, "pattern", s, listOf("count" to "Int", "placement" to ScriptType.PLACEMENT.written)) { i, subject, args ->
+                val (count, value) = run.number(args[0], i)
+                if (!(value == kotlin.math.floor(value) && value >= 2.0 && value <= Solid.Pattern.MAX_COUNT)) {
+                    throw ScriptFailure(
+                        "a pattern holds 2 to ${Solid.Pattern.MAX_COUNT} with its source, not ${kotlinOf(count)}",
+                        i.providedCallPosition,
+                    )
+                }
+                run.role(Measure(count, Quantity.number(value)), "pattern.count")
+                solid(Solid.Pattern("", solidOf(subject), count, placementOf(args[1])), i)
+            },
+            global("along", ScriptType.PLACEMENT.written, listOf("axis" to ScriptType.AXIS.written, "spacing" to l)) { i, args ->
+                val spacing = measure(args[1]).also { run.role(it, "along.spacing") }
+                placement(Solid.Pattern.Step.Along(axisOf(args[0]), spacing.expression), i)
+            },
+            global("around", ScriptType.PLACEMENT.written, listOf("axis" to ScriptType.AXIS.written, "angle" to a)) { i, args ->
+                val angle = measure(args[1]).also { run.role(it, "around.angle") }
+                placement(Solid.Pattern.Step.Around(axisOf(args[0]), angle.expression), i)
+            },
+            member(ScriptType.PLACEMENT.written, "at", ScriptType.PLACEMENT.written, listOf("x" to l, "y" to l, "z" to l)) {
+                    i,
+                    subject,
+                    args,
+                ->
+                val around = placementOf(subject) as? Solid.Pattern.Step.Around
+                    ?: throw ScriptFailure("a pattern along an axis has no centre to move: move the solid", i.providedCallPosition)
+                val (x, y, z) = lengths(args, "at", "x", "y", "z")
+                placement(around.copy(origin = Point(x.expression, y.expression, z.expression)), i)
+            },
+            operator(ScriptType.PLANE.written, "unaryMinus", ScriptType.PLANE.written) { i, subject, _ ->
+                val facing = facingOf(subject)
+                DelegatedValue(facing.copy(flipped = !facing.flipped), ScriptType.PLANE.clazz, symbolTable = i.symbolTable())
+            },
+            member(s, "cut", s, listOf("plane" to ScriptType.PLANE.written)) { i, subject, args ->
+                val facing = facingOf(args[0])
+                solid(Solid.CutByPlane("", solidOf(subject), facing.plane, flipped = facing.flipped), i)
+            },
+            member(s, "cut", s, listOf("plane" to ScriptType.PLANE.written, "offset" to l)) { i, subject, args ->
+                val facing = facingOf(args[0])
+                val offset = measure(args[1]).also { run.role(it, "cut.offset") }
+                solid(Solid.CutByPlane("", solidOf(subject), facing.plane, offset.expression, facing.flipped), i)
+            },
+            member(s, "mirror", s, listOf("plane" to ScriptType.PLANE.written)) { i, subject, args ->
+                solid(Solid.Mirrored("", solidOf(subject), planeOf(args[0])), i)
+            },
+            member(s, "mirror", s, listOf("plane" to ScriptType.PLANE.written, "offset" to l)) { i, subject, args ->
+                val offset = measure(args[1]).also { run.role(it, "mirror.offset") }
+                solid(Solid.Mirrored("", solidOf(subject), planeOf(args[0]), offset.expression), i)
             },
         )
     }
@@ -536,6 +629,20 @@ private fun profile(outline: Outline, interpreter: Interpreter): RuntimeValue =
     DelegatedValue(outline, ScriptType.PROFILE.clazz, symbolTable = interpreter.symbolTable())
 
 private fun outlineOf(value: RuntimeValue?): Outline = (value as KotlinValueHolder<*>).value as Outline
+
+private fun placement(step: Solid.Pattern.Step, interpreter: Interpreter): RuntimeValue =
+    DelegatedValue(step, ScriptType.PLACEMENT.clazz, symbolTable = interpreter.symbolTable())
+
+private fun placementOf(value: RuntimeValue?): Solid.Pattern.Step = (value as KotlinValueHolder<*>).value as Solid.Pattern.Step
+
+private fun axisOf(value: RuntimeValue?): Axis = (value as KotlinValueHolder<*>).value as Axis
+
+/** A principal plane as a script names it: `XY`, or `-XY` facing the other way. */
+private data class Facing(val plane: Plane, val flipped: Boolean = false)
+
+private fun facingOf(value: RuntimeValue?): Facing = (value as KotlinValueHolder<*>).value as Facing
+
+private fun planeOf(value: RuntimeValue?): Plane = facingOf(value).plane
 
 internal fun definition(
     receiver: String?,

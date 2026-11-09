@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.model.document.Document
 import dittocad.model.document.Element
+import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
@@ -59,10 +60,14 @@ private fun elementsChange(before: List<Element>, after: List<Element>): String 
     val renamed = after.mapNotNull { element ->
         before.firstOrNull { it.id == element.id && it.name != element.name }?.let { it to element }
     }
+    val moved = after.mapNotNull { element ->
+        before.firstOrNull { it.id == element.id && it.parent != element.parent }?.let { it to element }
+    }
     return when {
         added.size == 1 && removed.isEmpty() -> "Add ${added.single().name}"
         removed.size == 1 && added.isEmpty() -> "Delete ${removed.single().name}"
         renamed.size == 1 -> renamed.single().let { (old, new) -> "Rename ${old.name} to ${new.name}" }
+        moved.size == 1 -> moved.single().let { (old, new) -> move(new.name, old.parent, new.parent, after) }
         else -> "Change elements"
     }
 }
@@ -81,7 +86,9 @@ private fun featuresChange(before: Part, after: Part): String? {
         added.size == 1 && removed.isEmpty() -> "Add ${added.single().name}"
         removed.isNotEmpty() && added.isEmpty() -> removed.singleOrNull()?.let { "Delete ${it.name}" } ?: "Delete ${removed.size} volumes"
         madeElement.size == 1 && changed.size == 1 -> "Make an element of ${changed.single().second.name}"
-        changed.size == 1 -> changed.single().let { (old, new) -> featureChange(old, new) }
+        changed.size == 1 -> changed.single().let { (old, new) ->
+            if (old.element != new.element) move(new.name, old.element, new.element, after.elements) else featureChange(old, new)
+        }
         changed.size > 1 -> "Change ${changed.size} volumes"
         else -> null
     }
@@ -92,7 +99,6 @@ private fun featureChange(before: Feature, after: Feature): String {
     return when {
         before.name != after.name -> "Rename ${before.name} to ${after.name}"
         before.suppressed != after.suppressed -> if (after.suppressed) "Suppress $name" else "Apply $name"
-        before.element != after.element -> "Move $name"
         before.priority != after.priority -> "Reorder $name"
         else -> definitionChange(before.definition, after.definition, name)
     }
@@ -117,6 +123,7 @@ private fun extrudeChange(before: FeatureDefinition.Extrude, after: FeatureDefin
         is Extent.ThroughAll -> "Run $name without end"
         is Extent.UpTo -> "Run $name up to a plane"
         is Extent.UpToFace -> "Run $name up to a face"
+        is Extent.UpToFixed -> "Run $name up to a fixed plane"
     }
     before.plane != after.plane -> "Put $name on ${after.plane}"
     before.origin != after.origin -> "Move $name"
@@ -137,8 +144,14 @@ private fun operationChange(before: Operation, after: Operation, name: String): 
     before::class == after::class -> "Change what $name acts on"
     after is Operation.NewBody -> "Make $name a volume of its own"
     after is Operation.Cut -> "Make $name a cut"
-    after is Operation.Join -> "Make $name a join"
+    after is Operation.Add -> "Make $name an add"
     else -> "Make $name an intersection"
+}
+
+/** A move of [name] from the element [from] to [to], either the part's own level where null, named by [elements]. */
+private fun move(name: String, from: ElementId?, to: ElementId?, elements: List<Element>): String {
+    fun named(id: ElementId) = elements.firstOrNull { it.id == id }?.name
+    return to?.let(::named)?.let { "Move $name into $it" } ?: from?.let(::named)?.let { "Move $name out of $it" } ?: "Move $name"
 }
 
 private const val CHANGE = "Change"

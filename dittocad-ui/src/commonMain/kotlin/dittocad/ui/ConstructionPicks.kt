@@ -10,6 +10,7 @@ import dittocad.model.document.Direction
 import dittocad.model.document.Extent
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.MirrorPlane
 import dittocad.model.document.SketchPlane
 import dittocad.model.evaluation.linkTo
 import dittocad.numbers.Precision
@@ -83,14 +84,19 @@ internal object ConstructionPicks {
 }
 
 /**
- * Runs extrusion [feature] up to the plane of [face], linked to the face by how it was made so it follows the face; a
- * face that is not flat has no plane to run up to, and changes nothing.
+ * Runs extrusion [feature] up to the plane of [face], or mirrors [feature] in it, linked to the face by how it was made
+ * so it follows the face; a face that is not flat has no plane, and one of a tool volume is no body's to follow: either
+ * changes nothing.
  */
-fun Session.runUpTo(feature: FeatureId, face: FaceKey) {
-    if (face.face.surface !is Plane) return
+fun Session.facePicked(feature: FeatureId, face: FaceKey) {
+    if (face.face.surface !is Plane || toolOf(face.body) != null) return
+    val link = linkTo(BodyId(face.body), face.face.name)
     update(feature) { current ->
-        val extrude = current.definition as? FeatureDefinition.Extrude ?: return@update current
-        current.copy(definition = extrude.copy(extent = Extent.UpToFace(linkTo(BodyId(face.body), face.face.name))))
+        when (val definition = current.definition) {
+            is FeatureDefinition.Extrude -> current.copy(definition = definition.copy(extent = Extent.UpToFace(link)))
+            is FeatureDefinition.Mirror -> current.copy(definition = definition.copy(plane = MirrorPlane.Face(link)))
+            else -> current
+        }
     }
 }
 

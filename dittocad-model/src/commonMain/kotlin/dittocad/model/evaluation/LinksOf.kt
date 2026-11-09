@@ -1,0 +1,81 @@
+package dittocad.model.evaluation
+
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BodyId
+import dittocad.model.document.Extent
+import dittocad.model.document.FaceLink
+import dittocad.model.document.FaceReference
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
+import dittocad.model.document.FixedPlane
+import dittocad.model.document.Link
+import dittocad.model.document.MirrorPlane
+import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RevolveAxis
+import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchDefinition
+
+/**
+ * What [feature] reads from other geometry and follows: the sketch an extrusion or a revolve sweeps, the face an
+ * extrusion sweeps or runs up to, the plane it runs up to, the face or plane a mirror reflects in, the face or plane a
+ * sketch is drawn on. A child sketch's place in its parent is not a link: it moves with it until taken out.
+ */
+fun Part.linksOf(feature: FeatureId): List<Link> = when (val definition = feature(feature).definition) {
+    is FeatureDefinition.Extrude -> listOfNotNull(linkOf(definition.profile, null), linkOf(definition.extent))
+    is FeatureDefinition.Revolve -> listOfNotNull(linkOf(definition.profile, definition.axis))
+    is FeatureDefinition.Mirror -> listOfNotNull(
+        when (val plane = definition.plane) {
+            is MirrorPlane.Construction -> Link.Plane(plane.feature)
+            is MirrorPlane.Face -> Link.Face(plane.link)
+            is MirrorPlane.Principal, is MirrorPlane.Fixed -> null
+        },
+    )
+    is FeatureDefinition.Sketch -> listOfNotNull(linkOf(definition.sketch))
+    else -> emptyList()
+}
+
+/** The link a sweep of [profile] reads, with a revolve's [axis]; null for a profile of its own. */
+internal fun linkOf(profile: ProfileDefinition, axis: RevolveAxis?): Link? = when (profile) {
+    is ProfileDefinition.Sketched -> Link.Sketch(profile.sketch, profile.regions, axis)
+    is ProfileDefinition.Face -> Link.Face(profile.link)
+    else -> null
+}
+
+private fun linkOf(extent: Extent): Link? = when (extent) {
+    is Extent.UpTo -> Link.Plane(extent.plane)
+    is Extent.UpToFace -> Link.Face(extent.link)
+    else -> null
+}
+
+// An older file names a sketch's face by its name alone: the body its maker made carries it.
+private fun linkOf(sketch: SketchDefinition): Link? = sketch.faceLink?.let(Link::Face)
+    ?: sketch.face?.let { Link.Face(legacyLink(it)) }
+    ?: sketch.on?.let(Link::Plane)
+
+private fun legacyLink(face: FaceReference): FaceLink =
+    FaceLink(BodyId(makerOf(FaceName(face.value)).value), baseOf(FaceName(face.value)).value)
+
+/** The plane [link] reads in [evaluation]: a construction plane, or the flat face's; null where it is not there. */
+internal fun planeRead(link: Link, evaluation: Evaluation): Frame? = when (link) {
+    is Link.Plane -> (evaluation.datums[link.plane] as? DatumGeometry.Plane)?.frame
+    is Link.Face -> planeOf(link.face, evaluation.bodies)
+    is Link.Sketch -> null
+}
+
+/** [frame] frozen as numbers, read through [from]. */
+internal fun fixedPlane(frame: Frame, from: Link?): FixedPlane = FixedPlane(
+    listOf(frame.origin.x, frame.origin.y, frame.origin.z),
+    listOf(frame.x.x, frame.x.y, frame.x.z),
+    listOf(frame.z.x, frame.z.y, frame.z.z),
+    from,
+)
+
+/** The frozen plane's frame: through its origin, its x axis its own, square to its normal. */
+fun FixedPlane.frame(): Frame {
+    val (o, x, n) = listOf(origin, this.x, normal).map { Vec3(it[0], it[1], it[2]) }
+    return Frame(o, x, n cross x)
+}

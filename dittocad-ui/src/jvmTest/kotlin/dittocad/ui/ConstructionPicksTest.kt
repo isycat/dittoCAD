@@ -138,14 +138,14 @@ class ConstructionPicksTest {
         val pin = sample.part.features.last().id
         val top = sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.top") }
         sample.view.select(Selection.Feature(pin))
-        sample.view.pickingUpTo = pin
+        sample.view.pickingFace = pin
         setContent { App(workspace) }
         onNodeWithContentDescription("model view").performMouseInput {
             val at = sample.view.camera.project(Vec3(20.0, 20.0, 20.0), width, height)!!.pixel
             click(Offset(at.x.toFloat(), at.y.toFloat()))
         }
         waitForIdle()
-        assertNull(sample.view.pickingUpTo, "it stops waiting")
+        assertNull(sample.view.pickingFace, "it stops waiting")
         val extent = assertIs<Extent.UpToFace>((sample.part.feature(pin).definition as FeatureDefinition.Extrude).extent)
         assertEquals("F1.top", extent.link.made)
         assertIs<FeatureOutcome.Done>(sample.evaluation.outcomes[pin])

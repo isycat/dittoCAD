@@ -31,14 +31,17 @@ class OperationContextTest {
     }
 
     @Test
-    fun aCutsContextDrawsItsToolApartAndReachesOnlyWhatTheCutLeft() {
+    fun aCutsContextPaintsItsToolSeeThroughAndReachesItAndWhatTheCutLeft() {
         bracket.view.enter(null, slots)
         val drawing = bracket.view.drawing
-        assertEquals(listOf(Session.TOOL + slots.value), drawing.tools.map { it.id }, "the slots' tool, drawn on its own")
-        assertTrue(drawing.scene.bodies.none { it.id.startsWith(Session.TOOL) }, "the tool is never painted or picked")
-        assertEquals(setOf("F1", "F2"), drawing.scene.bodies.map { it.id }.toSet(), "the plate as the slots left it, the disc around it")
+        val tool = Session.TOOL + slots.value
+        assertEquals(listOf(tool), drawing.tools.map { it.id }, "the slots' tool")
+        val bodies = drawing.scene.bodies.map { it.id }.toSet()
+        assertEquals(setOf("F1", "F2", tool), bodies, "the plate as the slots left it, the disc, the tool")
+        assertTrue(drawing.seeThrough(tool), "painted see-through")
+        assertFalse(drawing.seeThrough("F1"))
         val reached = drawing.scene.faces.filter { bracket.view.reaches(it) }.map { it.body }.toSet()
-        assertEquals(setOf("F1"), reached, "only the faces of what the cut changed")
+        assertEquals(setOf("F1", tool), reached, "the tool's faces, and those of what the cut changed")
         assertTrue(
             drawing.scene.faces.any { it.body == "F1" && it.face.name.value.startsWith("F4.") },
             "the faces the slots made are there to work on",
@@ -49,7 +52,7 @@ class OperationContextTest {
     fun aCutInsideAnElementOpensWithinItAndBackLeavesTheCutThenTheElement() {
         bracket.view.enter(boss, bore)
         val reached = bracket.view.shown.faces.filter { bracket.view.reaches(it) }.map { it.body }.toSet()
-        assertEquals(setOf("F2"), reached, "the bore changed the disc alone")
+        assertEquals(setOf("F2", Session.TOOL + bore.value), reached, "the bore changed the disc alone; its tool is reached too")
         assertTrue(workspace.runKeys("Escape"))
         assertEquals(null, bracket.view.operation)
         assertEquals(boss, bracket.view.editing, "Back leaves the cut first, to the element it is in")
@@ -68,16 +71,15 @@ class OperationContextTest {
     }
 
     @Test
-    fun theViewportDrawsTheToolAndThePathNamesTheCut() = runComposeUiTest {
+    fun thePathNamesTheCut() = runComposeUiTest {
         setContent { App(workspace) }
-        onNodeWithTag(OPERATION_TOOL).assertDoesNotExist()
         bracket.view.enter(boss, bore)
         waitForIdle()
-        onNodeWithTag(OPERATION_TOOL).assertExists()
         onNodeWithTag(EDITING_PATH).assertExists()
         assertTrue(workspace.runKeys("Escape"))
+        assertTrue(workspace.runKeys("Escape"))
         waitForIdle()
-        onNodeWithTag(OPERATION_TOOL).assertDoesNotExist()
+        onNodeWithTag(EDITING_PATH).assertDoesNotExist()
     }
 
     @Test

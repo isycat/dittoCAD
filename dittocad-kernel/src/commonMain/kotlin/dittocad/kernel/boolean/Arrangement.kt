@@ -42,6 +42,9 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
     private val interiors = cuts.groupBy({ it.face }, { it.edge }).mapValues { (_, edges) -> edges.toSet() }
     private val cutters = cuts.groupBy({ it.face to it.edge }, { it.by }).mapValues { (_, names) -> names.toSet() }
 
+    /** The edges along which one solid's boundary cuts the other's faces. */
+    val cutEdges: Set<Edge> = cuts.mapTo(HashSet()) { it.edge }
+
     /** A point where an edge is to be split, at parameter [at]. */
     private class Split(val edge: Edge, val vertex: Vertex, val at: Double)
 

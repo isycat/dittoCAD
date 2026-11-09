@@ -28,12 +28,12 @@ private val Feature.effect: Effect
             is FeatureDefinition.Blend -> Effect.BLENDS
             else -> Effect.CREATES
         }
-        is Operation.Join -> Effect.ADDS
+        is Operation.Add -> Effect.ADDS
         is Operation.Intersect -> Effect.INTERSECTS
         is Operation.Cut -> Effect.REMOVES
     }
 
-/** The bodies a cut, join or intersection chooses among; null for features that only make bodies. */
+/** The bodies a cut, add or intersection chooses among; null for features that only make bodies. */
 internal val Feature.scope: TargetScope? get() = definition.operation?.targets
 
 /** Whether the feature acts on bodies other features made, so its result depends on them. */

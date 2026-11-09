@@ -90,7 +90,7 @@ class ThroughAllTest {
 
     @Test
     fun aBodyCannotRunWithoutEndSoNeitherANewBodyNorAJoinDoes() {
-        listOf(Operation.NewBody, Operation.Join()).forEach { operation ->
+        listOf(Operation.NewBody, Operation.Add()).forEach { operation ->
             val (document, pin) = plates.adding("pin", hole("50 mm", Direction.AGAINST, operation))
             val problem = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(document).outcomes[pin]).problem
             assertTrue("without end" in problem.message, problem.message)

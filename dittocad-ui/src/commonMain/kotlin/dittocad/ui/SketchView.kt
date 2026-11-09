@@ -97,7 +97,7 @@ fun SketchOverlay(session: Session, camera: Camera, width: Int, height: Int) {
                 else -> palette.defined
             }
             val stroke = if (lit || item == mode.hovered || item in hoveredHeld) BOLD else STROKE
-            polyline(curvePoints(curve, solved).mapNotNull(screen), colour, stroke.toPx())
+            polyline(curvePoints(curve, solved).mapNotNull(screen), colour, stroke.toPx(), dashed = curve.construction)
         }
         (listOf(SketchPointId.ORIGIN) + sketch.points.map { it.id }).forEach { id ->
             val at = solved.geometry.points[id]?.let(screen) ?: return@forEach
@@ -456,14 +456,21 @@ class SketchPointer(
         }
         if (from.at == placed.at) return
         var end: SketchPointId? = null
-        session.editSketch(feature) { sketch -> sketch.withLine(from, placed).let { (next, id) -> next.also { end = id } } }
+        session.editSketch(feature) { sketch -> marked(sketch, sketch.withLine(from, placed).let { (next, id) -> next.also { end = id } }) }
         // Ending on what is drawn already, a point or a curve, ends the chain; ending anywhere else goes on from there.
         mode.placed = if (placed is Placed.Free) listOfNotNull(end?.let { Placed.OnPoint(it, placed.at) }) else emptyList()
     }
 
     private fun draw(change: (SketchDefinition) -> SketchDefinition) {
-        session.editSketch(feature, change)
+        session.editSketch(feature) { before -> marked(before, change(before)) }
         mode.placed = emptyList()
+    }
+
+    /** [after], drawn from [before]: while construction drawing is on, the curves drawn are construction curves. */
+    private fun marked(before: SketchDefinition, after: SketchDefinition): SketchDefinition {
+        if (!mode.construction) return after
+        val old = before.curves.map { it.id }.toSet()
+        return after.copy(curves = after.curves.map { if (it.id in old) it else it.asConstruction(true) })
     }
 
     /**

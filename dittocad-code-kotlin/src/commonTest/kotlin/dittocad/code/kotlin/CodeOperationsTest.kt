@@ -22,7 +22,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-/** A code feature that cuts, joins or intersects with the bodies its script declares, as an extrusion does with its volume. */
+/** A code feature that cuts, adds to or intersects with the bodies its script declares, as an extrusion does with its volume. */
 class CodeOperationsTest {
     private val scripts = KotlinScripts()
     private val plate = BodyId("F1")
@@ -62,6 +62,65 @@ class CodeOperationsTest {
     }
 
     @Test
+    fun aScriptPatternsAlongAndRoundAnAxisExactly() {
+        val source = "volume(\"apart\", box(10.mm, 10.mm, 10.mm).pattern(4, along(X, 15.mm)))\n" +
+            "volume(\"overlapping\", box(10.mm, 10.mm, 10.mm).pattern(4, along(Y, -5.mm)).move(0.mm, 0.mm, 50.mm))\n" +
+            "volume(\"ring\", cylinder(2.mm, 10.mm).move(20.mm, 0.mm, 0.mm).pattern(6, around(Z, 360.deg)).move(0.mm, 0.mm, 100.mm))\n" +
+            "volume(\"arc\", cylinder(2.mm, 10.mm).move(30.mm, 0.mm, 0.mm).pattern(3, around(Z, 90.deg).at(10.mm, 0.mm, 0.mm)))\n" +
+            "volume(\"pins\", cylinder(3.mm, 10.mm).move(14.mm, 0.mm, 0.mm).pattern(12, around(Z, 360.deg).at(6.mm, 0.mm, 0.mm)))"
+        val evaluation = evaluate(Part().adding("patterned", FeatureDefinition.Code(source)).first)
+        fun of(name: String) = evaluation.bodies.getValue(BodyId("F1/$name"))
+        assertNear(4 * 1000.0, volume(evaluation, BodyId("F1/apart")), "four boxes apart")
+        assertNear(25.0 * 10.0 * 10.0, volume(evaluation, BodyId("F1/overlapping")), "four boxes 5 mm apart make one 25 mm long")
+        assertNear(6 * PI * 4.0 * 10.0, volume(evaluation, BodyId("F1/ring")), "six pins round a whole turn")
+        assertNear(3 * PI * 4.0 * 10.0, volume(evaluation, BodyId("F1/arc")), "three pins over a quarter turn")
+        val arc = of("arc").bounds
+        assertNear(10.0 - 2.0, arc.min.x, "the last pin a quarter turn round (10, 0) lands at (10, 20)")
+        assertNear(20.0 + 2.0, arc.max.y, "the last pin's far side")
+        val pins = volume(evaluation, BodyId("F1/pins"))
+        assertTrue(pins > PI * 9.0 * 10.0 && pins < 12 * PI * 9.0 * 10.0, "a ring of overlapping pins joins into one: $pins")
+        val names = of("apart").faces.map { it.name.value }
+        assertEquals(names.size, names.toSet().size, "every copy's faces have their own names: $names")
+        assertTrue("F1/apart.pattern1.4.apart.box0.top" in names, "$names")
+    }
+
+    @Test
+    fun aScriptMirrorsInAPlaneExactly() {
+        val source = "val half by volume(box(10.mm, 10.mm, 10.mm).move(5.mm, 0.mm, 0.mm))\n" +
+            "volume(\"image\", half.mirror(YZ))\n" +
+            "volume(\"far\", half.mirror(YZ, 20.mm))\n" +
+            "volume(\"both\", (box(10.mm, 10.mm, 10.mm) + box(10.mm, 10.mm, 10.mm).mirror(YZ)).move(0.mm, 50.mm, 0.mm))\n" +
+            "volume(\"bowl\", revolve(rectangle(10.mm, 5.mm).at(5.mm, 0.mm), 360.deg).mirror(XZ, 30.mm))"
+        val evaluation = evaluate(Part().adding("mirrored", FeatureDefinition.Code(source)).first)
+        fun bounds(name: String) = evaluation.bodies.getValue(BodyId("F1/$name")).bounds
+        assertNear(1000.0, volume(evaluation, BodyId("F1/image")), "a reflection keeps its volume, outward")
+        assertNear(-15.0, bounds("image").min.x, "reflected in the YZ plane")
+        assertNear(-5.0, bounds("image").max.x, "reflected in the YZ plane")
+        assertNear(25.0, bounds("far").min.x, "in the plane 20 mm along X")
+        assertNear(2000.0, volume(evaluation, BodyId("F1/both")), "a box and its image, meeting at the plane, join")
+        assertNear(PI * (15.0 * 15.0 - 5.0 * 5.0) * 5.0, volume(evaluation, BodyId("F1/bowl")), "a turned ring reflected")
+        assertNear(55.0, bounds("bowl").min.y, "the ring's 0 to 5 mm reflected in y = 30 mm")
+    }
+
+    @Test
+    fun aScriptCutsASolidWithAPlaneKeepingOneSideExactly() {
+        val source = "volume(\"low\", box(10.mm, 10.mm, 10.mm).cut(XY, 4.mm))\n" +
+            "volume(\"high\", box(10.mm, 10.mm, 10.mm).cut(-XY, 4.mm).move(20.mm, 0.mm, 0.mm))\n" +
+            "volume(\"half\", cylinder(5.mm, 10.mm).cut(YZ).move(40.mm, 0.mm, 0.mm))\n" +
+            "volume(\"side\", box(10.mm, 10.mm, 10.mm).cut(-XZ, 3.mm).move(60.mm, 0.mm, 0.mm))"
+        val evaluation = evaluate(Part().adding("cut", FeatureDefinition.Code(source)).first)
+        assertNear(400.0, volume(evaluation, BodyId("F1/low")), "below z = 4 kept")
+        assertNear(600.0, volume(evaluation, BodyId("F1/high")), "-XY keeps above z = 4")
+        assertNear(PI * 25.0 * 10.0 / 2, volume(evaluation, BodyId("F1/half")), "a cylinder halved by the YZ plane")
+        assertNear(700.0, volume(evaluation, BodyId("F1/side")), "-XZ keeps beyond y = 3")
+        val faces = evaluation.bodies.getValue(BodyId("F1/low")).faces.map { it.name.value }
+        assertTrue(faces.any { it.startsWith("F1/low.cut1.") }, "the cut face is named after the cut: $faces")
+        val gone = Part().adding("gone", FeatureDefinition.Code("volume(\"b\", box(1.mm, 1.mm, 1.mm).cut(-XY, 2.mm))")).first
+        val problem = Evaluator(scripts = scripts).evaluate(gone).problems.single()
+        assertTrue("leaves nothing" in problem.message, problem.message)
+    }
+
+    @Test
     fun aScriptThatMakesANewBodyStillMakesItsOwnBodies() {
         val evaluation = evaluate(document(Operation.NewBody))
         assertEquals(setOf(plate, BodyId("F2/a"), BodyId("F2/b")), evaluation.bodies.keys)
@@ -79,10 +138,10 @@ class CodeOperationsTest {
     }
 
     @Test
-    fun aScriptThatJoinsOrIntersectsActsWithAllItsBodiesAsOneVolume() {
-        val joined = evaluate(document(Operation.Join()))
-        assertEquals(setOf(plate), joined.bodies.keys)
-        assertNear(plateVolume + 2 * PI * 25.0 * 10.0, volume(joined, plate), "the plate with both pins standing out 5 mm each way")
+    fun aScriptThatAddsOrIntersectsActsWithAllItsBodiesAsOneVolume() {
+        val added = evaluate(document(Operation.Add()))
+        assertEquals(setOf(plate), added.bodies.keys)
+        assertNear(plateVolume + 2 * PI * 25.0 * 10.0, volume(added, plate), "the plate with both pins standing out 5 mm each way")
         val intersected = evaluate(document(Operation.Intersect()))
         assertNear(pinsInPlate, volume(intersected, plate), "the plate keeps only the pins within it")
     }

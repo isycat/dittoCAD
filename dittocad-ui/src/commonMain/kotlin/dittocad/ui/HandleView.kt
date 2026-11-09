@@ -1,25 +1,15 @@
 package dittocad.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -27,36 +17,48 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEvent
-import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.isycat.compose.components.HoverTooltip
 import dittocad.kernel.math.Vec3
-import dittocad.numbers.Notation
 import dittocad.viewport.Camera
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Marks each drag handle on the model, by what it moves. */
+/** Marks each drag handle on the model where it shows, by what it moves, at the place a press takes it. */
 const val DRAG_HANDLE = "drag-handle"
 
-/** What the handles of one feature do: [set] what a drag changes; [pick] a handle to bring to what is clicked next. */
-class HandleActions(val set: (List<Change>) -> Unit, val pick: (Handle) -> Unit)
+/**
+ * What the handles of one feature do: [set] what a drag changes; [pick] handles to bring to what is clicked next, one
+ * arrow, or the move handle's three together; [snap] finds the corner or edge of anything else under the pointer, for
+ * the move handle's origin point to drop on.
+ */
+class HandleActions(val set: (List<Change>) -> Unit, val pick: (List<Handle>) -> Unit, val snap: (Offset) -> Vec3? = { null })
 
 /**
- * The [handles] on the model, as arrows pointing the way their faces move out; the move handle at an origin as
- * moonshine's is, an arrow along each of X, Y and Z from the origin in the axis's colour, the same length on the screen
- * however near or far, shortened only as an axis turns towards the viewer. Pressing one shows its size beside it at
- * once. Moving the pointer past a few pixels drags it along its arrow, setting the size as the pointer goes: one edit
- * of [session] that undoes at once. The size snaps to round steps for the zoom, to steps ten times larger while Ctrl
- * is held, and not at all while Shift is. A press let go without moving past the dead zone is a click: it picks the
- * handle, so the next click on the model brings its face there.
+ * The [handles] on the model, in one layer over everything else in the view: the pointer finds a handle, anywhere on
+ * it, before whatever is in front of or behind it, and lights it whole. Face handles are arrows pointing the way their
+ * faces move out. The move handle at an origin is moonshine's: an arrow along each of X, Y and Z from the origin in
+ * the axis's colour, a square in each plane of two of them and a point at the origin, the same size on the screen
+ * however near or far, an arrow faded as it turns to the viewer and a square put away as it turns edge on. Pressing a handle shows its size
+ * beside it at once. Moving the pointer past a few pixels drags it, an arrow along itself, a square across its plane,
+ * setting the numbers as the pointer goes: one edit of [session] that undoes at once. The numbers snap to round steps
+ * for the zoom, to steps ten times larger while Ctrl is held, and not at all while Shift is. A press on an arrow let go
+ * without moving past the dead zone is a click: it picks the handle, so the next click on the model brings its face
+ * there. With [near], the face handles show only near the pointer, and while one is held the others stay as they were.
  */
 @Composable
 fun DragHandles(
@@ -66,51 +68,477 @@ fun DragHandles(
     width: Int,
     height: Int,
     actions: HandleActions,
+    grips: HandleGrips,
     near: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
-    val arrow = with(LocalDensity.current) { ARROW.toPx() }
-    val gizmo = with(LocalDensity.current) { GIZMO_LENGTH.toPx() }
-    val placed = handles.mapNotNull { handle -> onScreen(handle, camera, width, height)?.let { handle to it } }
-    // A move handle's arrow, from the origin to its head's tip, where it is drawn at all.
-    val gizmoArrows = placed.filter { it.first.gizmoAxis != null }.associate { (handle, screen) ->
-        val tip = gizmoReach(handle, camera, width, height, gizmo)?.let { reach ->
-            camera.project(handle.at + handle.direction * reach, width, height)?.pixel
+    val density = LocalDensity.current
+    val view = session.view
+    val held = view.dragging
+    val heldKey = held?.let(::keyOf)
+    // Where the pointer was as the drag began: the handles not held show as they did then, whatever the drag passes.
+    val pressedAt = remember(heldKey) { view.pointer }
+    val drawn = with(density) { drawnHandles(handles, Seen(camera, width, height)) }
+    val nearness = with(density) { Nearness(NEAR_FULL.toPx(), NEAR_GONE.toPx()) }
+    val shown = drawn.mapNotNull { handle ->
+        val fade = when {
+            handle.key == heldKey || (held == null && handle.key == view.overHandle) -> 1f
+            handle.grab !is Grab.Along || handle.grab.handle.gizmoAxis != null -> handle.shown
+            !near -> 1f
+            else -> nearness.of(if (held != null) pressedAt else view.pointer, handle)
         }
-        handle.name to tip?.let { screen.at to Offset(it.x.toFloat(), it.y.toFloat()) }
+        handle.takeIf { fade > 0f }?.let { it to fade }
     }
-    val waiting = session.view.reaching?.handle?.name
+    val waiting = view.reaching?.handle?.name
+    val lit = heldKey ?: view.overHandle
     Canvas(Modifier.fillMaxSize()) {
-        placed.forEach { (handle, screen) ->
-            val axis = handle.gizmoAxis
-            if (axis == null) {
-                // Near the pointer only: full close by, fading out over a zone, and gone further off, unless held.
-                val fade = if (near && session.view.dragging == null) nearness(session.view.pointer, screen, arrow) else 1f
-                if (fade <= 0f) return@forEach
-                val colour = (if (handle.name == waiting) colors.tertiary else colors.primary).let { it.copy(alpha = it.alpha * fade) }
-                drawHandle(screen, arrow, colour, footOf(handle, camera, width, height, FOOT_SQUARE.toPx()))
-            } else {
-                // The move handle shows whole wherever the pointer is, as moonshine's gizmo does.
-                gizmoArrows[handle.name]?.let { (from, to) ->
-                    val colour = if (handle.name == waiting) colors.tertiary else GIZMO_COLOURS[axis]
-                    val facing = kotlin.math.abs(handle.direction dot camera.facing).toFloat()
-                    drawGizmoArrow(from, to, if (facing > END_ON_FACING) colour.copy(alpha = END_ON_ALPHA) else colour)
+        // The move handle's squares under its arrows, the lit handle over every other.
+        shown.sortedBy { (handle, _) -> layerOf(handle, lit) }.forEach { (handle, fade) ->
+            val base = when (val grab = handle.grab) {
+                is Grab.Across -> GIZMO_COLOURS[grab.normal]
+                is Grab.Centre -> colors.onSurface
+                is Grab.Along -> when {
+                    grab.handle.name == waiting -> colors.tertiary
+                    grab.handle.gizmoAxis != null -> GIZMO_COLOURS[grab.handle.gizmoAxis]
+                    else -> colors.primary
+                }
+            }
+            val colour = if (handle.key == lit) HANDLE_LIT else base
+            draw(handle, colour.copy(alpha = colour.alpha * fade * handle.endOn), handle.key == lit)
+        }
+        // The origin the move handle stands on.
+        // The origin the move handle stands on, where its point does not show.
+        val pivot = drawn.firstOrNull { (it.grab as? Grab.Along)?.handle?.gizmoAxis != null }?.origin
+        if (pivot != null && drawn.none { it.grab is Grab.Centre }) drawCircle(colors.onSurface, PIVOT.toPx(), pivot)
+    }
+    // Every handle drawn is there to be found: one under the pointer shows whole, however near the others are.
+    SideEffect { grips.now = Grips(drawn, actions, Seen(camera, width, height)) }
+    DisposableEffect(grips) { onDispose { grips.now = null } }
+    // Each handle, named where a press takes it, for whatever reads the view without seeing it.
+    val grip = with(density) { GRIP.toPx() }
+    drawn.forEach { handle ->
+        val place = IntOffset((handle.grip.x - grip / 2).roundToInt(), (handle.grip.y - grip / 2).roundToInt())
+        Box(Modifier.offset { place }.size(GRIP).testTag("$DRAG_HANDLE:${handle.key}").semantics { contentDescription = handle.key })
+    }
+}
+
+/** Which layer [handle] is drawn in: the move handle's squares under the arrows, the [lit] handle over every other. */
+private fun layerOf(handle: DrawnHandle, lit: String?): Int = when {
+    handle.key == lit -> 2
+    handle.grab is Grab.Across -> 0
+    else -> 1
+}
+
+/** How the handles are seen: by [camera], in a [width] by [height] image. */
+internal class Seen(val camera: Camera, val width: Int, val height: Int)
+
+/** The handles drawn now, what dragging them does, and how they are seen. */
+internal class Grips(val drawn: List<DrawnHandle>, val actions: HandleActions, val seen: Seen)
+
+/** The handles the view shows now, for the pointer to find before anything else in the view; none while none show. */
+class HandleGrips {
+    internal var now: Grips? = null
+}
+
+/**
+ * The pointer over [session]'s handles, ahead of everything in the view this is on: lighting the one it is on, and
+ * holding one pressed until it is let go. It sees each event before what is under it does, and takes those that are
+ * the handles', so the model, sizes and marks under a handle never do.
+ */
+fun Modifier.handleGrips(session: Session, grips: HandleGrips): Modifier = pointerInput(session, grips) {
+    val (reach, deadZone) = HIT.toPx() to DEAD_ZONE.toPx()
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val change = event.changes.firstOrNull() ?: continue
+            val now = grips.now
+            val on = now?.let { grabAt(it.drawn, change.position, reach) }
+            when (event.type) {
+                PointerEventType.Move, PointerEventType.Enter -> {
+                    session.view.overHandle = on?.key
+                    // The model under a handle is not what the pointer is on.
+                    if (on != null) change.consume()
+                }
+                PointerEventType.Exit -> session.view.overHandle = null
+                PointerEventType.Press -> {
+                    val taken = on?.takeIf { event.buttons.isPrimaryPressed && !change.isConsumed }
+                    if (now != null && taken != null) {
+                        change.consume()
+                        when (val grab = taken.grab) {
+                            is Grab.Along -> holdAlong(session, grab, change, now.actions, deadZone)
+                            is Grab.Across -> holdAcross(session, grab, change, now, deadZone)
+                            is Grab.Centre -> holdCentre(session, grab, change, now, deadZone)
+                        }
+                        session.view.overHandle = grips.now?.let { grabAt(it.drawn, currentEvent.changes.first().position, reach) }?.key
+                    }
                 }
             }
         }
-        // The origin the move handle stands on.
-        placed.firstOrNull { it.first.gizmoAxis != null }?.let { (_, screen) -> drawCircle(colors.onSurface, PIVOT.toPx(), screen.at) }
     }
-    placed.forEach { (handle, screen) ->
-        val centre = if (handle.gizmoAxis == null) {
-            screen.at + screen.along * (arrow / 2)
-        } else {
-            // On the arrow towards its head, where it is long enough to hold the grip clear of the origin.
-            gizmoArrows[handle.name]?.let { (from, to) -> from + (to - from) * GIZMO_GRIP_AT }
-                ?.takeIf { (it - screen.at).getDistance() >= gizmo * GIZMO_SHORTEST }
+}
+
+/**
+ * Holds a handle pressed at [down] until it is let go, taking every event of it, the release too, so nothing under it
+ * takes them as its own: once the pointer has moved past [deadZone] it drags, [step] given each event and the pointer's
+ * place, as one edit of [session]. Whether it dragged, and when it was let go.
+ */
+private suspend fun AwaitPointerEventScope.hold(
+    session: Session,
+    down: PointerInputChange,
+    deadZone: Float,
+    step: (PointerEvent, Offset) -> Unit,
+): Pair<Boolean, Long> {
+    var moving = false
+    var letGo = down.uptimeMillis
+    while (true) {
+        val event = awaitPointerEvent(PointerEventPass.Initial)
+        val change = event.changes.firstOrNull { it.id == down.id }?.also { it.consume() }
+        letGo = change?.uptimeMillis ?: letGo
+        if (change == null || !change.pressed) break
+        if (!moving && (change.position - down.position).getDistance() > deadZone) {
+            moving = true
+            session.beginGesture()
         }
-        centre?.let { Grip(session, handle, screen, actions, it) }
+        if (moving) step(event, change.position)
     }
+    session.view.dragging = null
+    if (moving) session.endGesture()
+    return moving to letGo
+}
+
+/** What a drag sets, each time it changes: [set] the numbers, or back where the drag began, nothing. */
+private class Setting(private val session: Session, private val set: (List<Change>) -> Unit) {
+    private var last: List<Change>? = null
+
+    fun to(next: List<Change>?) {
+        if (next == last) return
+        last = next
+        if (next == null) session.backToGestureStart() else set(next)
+    }
+}
+
+/** Holds the arrow [grab] pressed at [down]: drags it along itself past [deadZone], or is a click that picks it. */
+private suspend fun AwaitPointerEventScope.holdAlong(
+    session: Session,
+    grab: Grab.Along,
+    down: PointerInputChange,
+    actions: HandleActions,
+    deadZone: Float,
+) {
+    // Measured along the arrow as it was pressed, from the size it had then.
+    val along = grab.screen
+    val pressed = grab.handle
+    val start = pressed.length
+    session.view.dragging = LiveDrag(pressed, start, Snap.ZOOM)
+    val setting = Setting(session, actions.set)
+    val (moved, letGo) = hold(session, down, deadZone) { event, at ->
+        val snap = snapOf(event)
+        val step = stepFor(1.0 / along.pixelsPerMillimetre, snap)
+        val travel = at - down.position
+        // The change snaps, not the size: back where it was pressed, the size is exactly what it was.
+        val delta = stepped(((travel.x * along.along.x + travel.y * along.along.y) / along.pixelsPerMillimetre).toDouble(), step)
+        // A size never goes below one step; a position goes where it is dragged.
+        val length = (start + delta).let { if (pressed.free) it else it.coerceAtLeast(step) }
+        session.view.dragging = LiveDrag(pressed, length, snap)
+        setting.to(if (length == start) null else pressed.drag(length))
+    }
+    // A click picks the handle for a target; a press held still and let go is no click, and changes nothing.
+    if (!moved && letGo - down.uptimeMillis <= viewConfiguration.longPressTimeoutMillis) actions.pick(listOf(pressed))
+}
+
+/**
+ * Holds the move handle's origin point [grab] pressed at [down]: past [deadZone], the origin goes where the pointer
+ * takes it across the view, each coordinate snapped as an arrow's is, and exactly onto a corner or an edge of anything
+ * else the pointer comes within a few pixels of, all three coordinates as one edit; a click waits for the place to
+ * bring it to.
+ */
+private suspend fun AwaitPointerEventScope.holdCentre(
+    session: Session,
+    grab: Grab.Centre,
+    down: PointerInputChange,
+    now: Grips,
+    deadZone: Float,
+) {
+    val arrows = grab.arrows
+    val camera = now.seen.camera
+    val plane = PlaneSeen(arrows.first().at, camera.facing, now.seen)
+    val from = plane.at(down.position) ?: return
+    val millimetresPerPixel = gizmoReach(arrows.first(), camera, now.seen.width, now.seen.height, 1f) ?: return
+    fun held(lengths: List<Double>, snap: Snap) =
+        arrows.zip(lengths).reversed().fold(null as LiveDrag?) { across, (arrow, length) -> LiveDrag(arrow, length, snap, across) }
+    session.view.dragging = held(arrows.map { it.length }, Snap.ZOOM)
+    val setting = Setting(session, now.actions.set)
+    val (moved, letGo) = hold(session, down, deadZone) { event, at ->
+        val snap = snapOf(event)
+        val onto = now.actions.snap(at)
+        val lengths = if (onto != null) {
+            arrows.map { it.lengthReaching(onto) }
+        } else {
+            val to = plane.at(at) ?: return@hold
+            val step = stepFor(millimetresPerPixel, snap)
+            arrows.map { it.length + stepped((to - from) dot it.direction, step) }
+        }
+        session.view.dragging = held(lengths, snap)
+        // Dropped on a corner or an edge, exactly there, to the micrometre; else to the step.
+        val write: (Double) -> String = if (onto != null) ({ Units.shown.length(it) }) else ::startingSize
+        val unchanged = arrows.zip(lengths).all { (arrow, length) -> length == arrow.length }
+        setting.to(if (unchanged) null else arrows.zip(lengths).flatMap { (arrow, length) -> arrow.drag(length, write).orEmpty() })
+    }
+    if (!moved && letGo - down.uptimeMillis <= viewConfiguration.longPressTimeoutMillis) now.actions.pick(arrows)
+}
+
+/**
+ * Holds the move handle's square [grab] pressed at [down]: past [deadZone], the origin goes where the pointer takes the
+ * point of the square's plane it was pressed on, each coordinate snapped as an arrow's is, as one edit.
+ */
+private suspend fun AwaitPointerEventScope.holdAcross(
+    session: Session,
+    grab: Grab.Across,
+    down: PointerInputChange,
+    now: Grips,
+    deadZone: Float,
+) {
+    val (first, second) = grab.first to grab.second
+    val plane = PlaneSeen(first.at, AXIS_DIRECTIONS[grab.normal], now.seen)
+    val from = plane.at(down.position) ?: return
+    val millimetresPerPixel = gizmoReach(first, now.seen.camera, now.seen.width, now.seen.height, 1f) ?: return
+    session.view.dragging = LiveDrag(first, first.length, Snap.ZOOM, LiveDrag(second, second.length, Snap.ZOOM))
+    val setting = Setting(session, now.actions.set)
+    hold(session, down, deadZone) { event, at ->
+        val to = plane.at(at) ?: return@hold
+        val snap = snapOf(event)
+        val step = stepFor(millimetresPerPixel, snap)
+        val (a, b) = listOf(first, second).map { it.length + stepped((to - from) dot AXIS_DIRECTIONS[checkNotNull(it.gizmoAxis)], step) }
+        session.view.dragging = LiveDrag(first, a, snap, LiveDrag(second, b, snap))
+        setting.to(if (a == first.length && b == second.length) null else first.drag(a).orEmpty() + second.drag(b).orEmpty())
+    }
+}
+
+/** The plane through [origin] square to [normal], as [seen]: where the pointer at a place on the screen meets it. */
+private class PlaneSeen(val origin: Vec3, val normal: Vec3, val seen: Seen) {
+    fun at(pointer: Offset): Vec3? {
+        val ray = seen.camera.ray(pointer.x.toDouble(), pointer.y.toDouble(), seen.width, seen.height)
+        val towards = ray.direction dot normal
+        return if (abs(towards) < GRAZING) null else ray.origin + ray.direction * (((origin - ray.origin) dot normal) / towards)
+    }
+}
+
+/** The key of what [drag] holds: its arrow's name, or for two arrows held together, their square's. */
+private fun keyOf(drag: LiveDrag): String {
+    if (drag.all.size == AXES_COUNT) return HandleName.ORIGIN_POINT
+    val across = drag.across ?: return drag.handle.name
+    return HandleName.MOVE_IN[AXES_COUNT - checkNotNull(drag.handle.gizmoAxis) - checkNotNull(across.handle.gizmoAxis)]
+}
+
+/** What a press takes hold of: one handle, dragged along its arrow, or a square of the move handle, across its plane. */
+internal sealed interface Grab {
+    class Along(val handle: Handle, val screen: ScreenHandle) : Grab
+
+    /** The move handle's square across axis [normal], moving its origin along [first]'s and [second]'s axes together. */
+    class Across(val normal: Int, val first: Handle, val second: Handle) : Grab
+
+    /** The move handle's origin point, moving its origin along all three of its [arrows] at once. */
+    class Centre(val arrows: List<Handle>) : Grab
+}
+
+/**
+ * A handle as it is drawn, in pixels: what a press takes hold of, named [key]; the [origin] it stands on; its [shaft]
+ * from one end to the other; the [outlines] filled at its foot and head, or its square; the [grip] where a press
+ * surely takes it; how much of it [shown], as its square turns edge on, and drawn, as its arrow turns end on.
+ */
+internal class DrawnHandle(
+    val grab: Grab,
+    val key: String,
+    val origin: Offset,
+    val shaft: Pair<Offset, Offset>?,
+    val outlines: List<List<Offset>>,
+    val grip: Offset,
+    val shown: Float = 1f,
+    val endOn: Float = 1f,
+) {
+    /** How far [point] is from this handle, in pixels: nothing on an outline or the shaft's middle line. */
+    fun distanceTo(point: Offset): Float {
+        val toShaft = shaft?.let { (from, to) -> distanceToSegment(point, from, to) } ?: Float.MAX_VALUE
+        val toOutline =
+            outlines.minOfOrNull { if (inside(point, it)) 0f else it.edges().minOf { (a, b) -> distanceToSegment(point, a, b) } }
+                ?: Float.MAX_VALUE
+        return minOf(toShaft, toOutline)
+    }
+}
+
+/**
+ * The handle [point] is on, within [reach] pixels, the nearest where several are. Where a face's arrow and the move
+ * handle's lie together, the face's, the shorter, is taken, and a square only where no arrow is as near; on the move
+ * handle's origin point, that point.
+ */
+private fun grabAt(handles: List<DrawnHandle>, point: Offset, reach: Float): DrawnHandle? = handles
+    .map { handle ->
+        val behind = when (val grab = handle.grab) {
+            is Grab.Across -> reach / 2
+            // The origin point is taken over a face's arrow standing on it: it is where the pointer is aimed.
+            is Grab.Centre -> -TIE
+            is Grab.Along -> if (grab.handle.gizmoAxis != null) TIE else 0f
+        }
+        Triple(handle, handle.distanceTo(point), behind)
+    }
+    .filter { (_, distance) -> distance <= reach }
+    .minByOrNull { (_, distance, behind) -> distance + behind }?.first
+
+/** The pointer's nearness to a face handle: the handle shows fully within [full] pixels of it, and is gone by [gone]. */
+private class Nearness(val full: Float, val gone: Float) {
+    fun of(pointer: Offset?, handle: DrawnHandle): Float {
+        val distance = handle.distanceTo(pointer ?: return 0f)
+        val t = ((gone - distance) / (gone - full)).coerceIn(0f, 1f)
+        return t * t * (1 + 2 * (1 - t))
+    }
+}
+
+/** [handles] as [seen], with the move handle's squares where its arrows are. */
+private fun Density.drawnHandles(handles: List<Handle>, seen: Seen): List<DrawnHandle> {
+    val (arrow, gizmo) = FACE_ARROW.toPx() to GIZMO_LENGTH.toPx()
+    val along = handles.mapNotNull { handle ->
+        val screen = onScreen(handle, seen.camera, seen.width, seen.height) ?: return@mapNotNull null
+        if (handle.gizmoAxis == null) faceHandle(handle, screen, seen, arrow) else gizmoArrow(handle, screen, seen, gizmo)
+    }
+    // A square for each plane of two of the move handle's arrows, where both drag.
+    val arrows = handles.filter { it.gizmoAxis != null && it.drags }.associateBy { checkNotNull(it.gizmoAxis) }
+    val squares = (0 until AXES_COUNT).mapNotNull { normal ->
+        val (a, b) = (normal + 1) % AXES_COUNT to (normal + 2) % AXES_COUNT
+        val first = arrows[minOf(a, b)] ?: return@mapNotNull null
+        val second = arrows[maxOf(a, b)] ?: return@mapNotNull null
+        square(Grab.Across(normal, first, second), seen, gizmo)
+    }
+    // The point the three arrows stand on, where all three drag.
+    val centre = (0 until AXES_COUNT).mapNotNull { arrows[it] }.takeIf { it.size == AXES_COUNT }?.let { centre(it, seen) }
+    return along + squares + listOfNotNull(centre)
+}
+
+/** The move handle's origin point, a square about where its [arrows] stand, as moonshine's centre is. */
+private fun Density.centre(arrows: List<Handle>, seen: Seen): DrawnHandle? {
+    val at = seen.camera.project(arrows.first().at, seen.width, seen.height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+        ?: return null
+    val half = CENTRE_HALF.toPx()
+    val corners = listOf(Offset(-half, -half), Offset(half, -half), Offset(half, half), Offset(-half, half)).map { at + it }
+    return DrawnHandle(Grab.Centre(arrows), HandleName.ORIGIN_POINT, at, null, listOf(corners), at)
+}
+
+/** A face's handle: an arrow from [screen]'s foot, [length] pixels long, with a square at its foot lying on the face. */
+private fun Density.faceHandle(handle: Handle, screen: ScreenHandle, seen: Seen, length: Float): DrawnHandle {
+    val tip = screen.at + screen.along * length
+    val foot = footOf(handle, seen.camera, seen.width, seen.height, FOOT_SQUARE.toPx())
+    return DrawnHandle(
+        Grab.Along(handle, screen),
+        handle.name,
+        screen.at,
+        screen.at to tip,
+        listOfNotNull(foot, head(tip, screen.along, HEAD.toPx(), HEAD.toPx() / 2)),
+        screen.at + screen.along * (length / 2),
+    )
+}
+
+/** An arrow of the move handle, as moonshine draws its gizmo's: [length] pixels from its origin seen square on. */
+private fun Density.gizmoArrow(handle: Handle, screen: ScreenHandle, seen: Seen, length: Float): DrawnHandle? {
+    val camera = seen.camera
+    val from = screen.at
+    // One seen too nearly end on is too short to draw or hold.
+    val to = gizmoReach(handle, camera, seen.width, seen.height, length)
+        ?.let { reach -> camera.project(handle.at + handle.direction * reach, seen.width, seen.height)?.pixel }
+        ?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+        ?.takeIf { (it - from).getDistance() >= maxOf(length * GIZMO_SHORTEST, GIZMO_SHORTEST_PIXELS.toPx()) }
+        ?: return null
+    val unit = (to - from) / (to - from).getDistance()
+    val facing = abs(handle.direction dot camera.facing).toFloat()
+    return DrawnHandle(
+        Grab.Along(handle, screen),
+        handle.name,
+        from,
+        from + (to - from) * GIZMO_SHAFT_FROM to to,
+        listOf(head(to, unit, (to - from).getDistance() * (1 - GIZMO_HEAD_FROM), GIZMO_HEAD_HALF_WIDTH.toPx())),
+        from + (to - from) * GIZMO_GRIP_AT,
+        endOn = if (facing > END_ON_FACING) END_ON_ALPHA else 1f,
+    )
+}
+
+/**
+ * The move handle's square [across], between its two arrows, as moonshine's, [length] being an arrow's on the screen:
+ * from a fifth to nearly half an arrow's length out along each; put away seen edge on, fading in as it turns to the
+ * viewer.
+ */
+private fun square(across: Grab.Across, seen: Seen, length: Float): DrawnHandle? {
+    val (first, second, camera) = Triple(across.first, across.second, seen.camera)
+    val facing = abs(AXIS_DIRECTIONS[across.normal] dot camera.facing)
+    val shown = ((facing - PLANE_EDGE_ON) / (PLANE_FADED_IN - PLANE_EDGE_ON)).coerceIn(0.0, 1.0).toFloat()
+    val reach = gizmoReach(first, camera, seen.width, seen.height, length)?.takeIf { shown > 0f } ?: return null
+    val (u, v) = first.direction * reach to second.direction * reach
+    val middle = (SQUARE_FROM + SQUARE_TO) / 2
+    // Its origin, its middle, then its corners.
+    val points = listOf(
+        0.0 to 0.0,
+        middle to middle,
+        SQUARE_FROM to SQUARE_FROM,
+        SQUARE_TO to SQUARE_FROM,
+        SQUARE_TO to SQUARE_TO,
+        SQUARE_FROM to SQUARE_TO,
+    ).map { (a, b) ->
+        camera.project(first.at + u * a + v * b, seen.width, seen.height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+    }
+    val placed = points.filterNotNull().takeIf { it.size == points.size } ?: return null
+    return DrawnHandle(across, HandleName.MOVE_IN[across.normal], placed[0], null, listOf(placed.drop(2)), placed[1], shown)
+}
+
+/** Draws [handle] in [colour], its shaft wider and its fills stronger where [lit]. */
+private fun DrawScope.draw(handle: DrawnHandle, colour: Color, lit: Boolean) {
+    val grab = handle.grab
+    if (grab is Grab.Across || grab is Grab.Centre) {
+        val square = pathOf(handle.outlines.single())
+        drawPath(square, colour.copy(alpha = colour.alpha * if (lit) SQUARE_LIT_FILL else SQUARE_FILL))
+        drawPath(square, colour, style = Stroke(SQUARE_EDGE.toPx()))
+        return
+    }
+    val gizmo = (grab as Grab.Along).handle.gizmoAxis != null
+    val head = handle.outlines.last()
+    // The shaft runs to the middle of the head's back edge.
+    handle.shaft?.let { (from, _) ->
+        drawLine(colour, from, (head[1] + head[2]) / 2f, (if (gizmo) GIZMO_SHAFT else SHAFT).toPx() * if (lit) LIT_WIDER else 1f)
+    }
+    drawPath(pathOf(head), colour)
+    if (gizmo) return
+    val foot = handle.outlines.dropLast(1).firstOrNull()?.let(::pathOf)
+    if (foot == null) {
+        drawCircle(colour, FOOT.toPx(), handle.origin)
+    } else {
+        drawPath(foot, colour.copy(alpha = colour.alpha * if (lit) FOOT_LIT_FILL else FOOT_FILL))
+        drawPath(foot, colour, style = Stroke(SHAFT.toPx() / 2))
+    }
+}
+
+/** An arrowhead with its tip at [tip], pointing along [unit], [length] long and [halfWidth] each side at its base. */
+private fun head(tip: Offset, unit: Offset, length: Float, halfWidth: Float): List<Offset> {
+    val base = tip - unit * length
+    val square = Offset(-unit.y, unit.x) * halfWidth
+    return listOf(tip, base + square, base - square)
+}
+
+private fun pathOf(points: List<Offset>) = Path().apply {
+    moveTo(points[0].x, points[0].y)
+    points.drop(1).forEach { lineTo(it.x, it.y) }
+    close()
+}
+
+private fun List<Offset>.edges(): List<Pair<Offset, Offset>> = indices.map { this[it] to this[(it + 1) % size] }
+
+/** Whether [point] is inside the convex outline [corners], whichever way round they go. */
+private fun inside(point: Offset, corners: List<Offset>): Boolean {
+    val sides = corners.edges().map { (a, b) -> (b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x) }
+    return sides.all { it >= 0f } || sides.all { it <= 0f }
+}
+
+private fun distanceToSegment(point: Offset, from: Offset, to: Offset): Float {
+    val along = to - from
+    val squared = along.x * along.x + along.y * along.y
+    if (squared == 0f) return (point - from).getDistance()
+    val t = (((point - from).x * along.x + (point - from).y * along.y) / squared).coerceIn(0f, 1f)
+    return (point - (from + along * t)).getDistance()
 }
 
 /**
@@ -124,17 +552,6 @@ fun gizmoReach(handle: Handle, camera: Camera, width: Int, height: Int, pixels: 
     return pixels / perMillimetre
 }
 
-/** How much a handle at [screen], its arrow [arrow] pixels long, shows with the pointer at [pointer]: 1 close by, 0 far off. */
-private fun DrawScope.nearness(pointer: Offset?, screen: ScreenHandle, arrow: Float): Float {
-    val at = pointer ?: return 0f
-    val tip = screen.at + screen.along * arrow
-    val along = ((at - screen.at).x * screen.along.x + (at - screen.at).y * screen.along.y).coerceIn(0f, arrow)
-    val distance = (at - (screen.at + screen.along * along)).getDistance()
-    val (full, gone) = NEAR_FULL.toPx() to NEAR_GONE.toPx()
-    val t = ((gone - distance) / (gone - full)).coerceIn(0f, 1f)
-    return if (tip == at) 1f else t * t * (1 + 2 * (1 - t))
-}
-
 /** Where a handle is on the screen: its foot, the unit direction its arrow points, and how many pixels a millimetre along it is. */
 class ScreenHandle(val at: Offset, val along: Offset, val pixelsPerMillimetre: Float)
 
@@ -146,81 +563,6 @@ fun onScreen(handle: Handle, camera: Camera, width: Int, height: Int): ScreenHan
     val step = ahead - foot
     val pixels = step.getDistance()
     return if (pixels < END_ON) null else ScreenHandle(foot, step / pixels, pixels)
-}
-
-@Composable
-private fun Grip(session: Session, handle: Handle, screen: ScreenHandle, actions: HandleActions, middle: Offset) {
-    val density = LocalDensity.current
-    val (grip, deadZone) = with(density) { GRIP.toPx() to DEAD_ZONE.toPx() }
-    val place = IntOffset((middle.x - grip / 2).roundToInt(), (middle.y - grip / 2).roundToInt())
-    // Where the grip stays while it is held, so the pointer is measured against something that does not move.
-    var held by remember { mutableStateOf<IntOffset?>(null) }
-    // The gesture below lives as long as the handle does: it reads each of these as it is now, never as it first was.
-    val current by rememberUpdatedState(handle)
-    val shown by rememberUpdatedState(screen)
-    val placed by rememberUpdatedState(place)
-    val doing by rememberUpdatedState(actions)
-    val pointer = remember { MutableInteractionSource() }
-    val pointed by pointer.collectIsHoveredAsState()
-    val gesture = Modifier.pointerHoverIcon(PointerIcon.Hand).pointerInput(handle.name) {
-        awaitEachGesture {
-            val down = awaitFirstDown()
-            down.consume()
-            // Measured along the arrow as it was pressed, from the size it had then; the grip stays put meanwhile.
-            val along = shown
-            val pressed = current
-            val start = pressed.length
-            held = placed
-            session.view.dragging = LiveDrag(pressed, start, Snap.ZOOM)
-            var moving = false
-            var last: List<Change>? = null
-            var pressing = true
-            while (pressing) {
-                val event = awaitPointerEvent()
-                // The release is the handle's too: nothing under it takes the click as its own.
-                event.changes.firstOrNull { it.id == down.id && !it.pressed }?.consume()
-                val change = event.changes.firstOrNull { it.id == down.id }?.takeIf { it.pressed }
-                pressing = change != null
-                val travel = change?.let { it.position - down.position } ?: Offset.Zero
-                if (change != null && !moving && travel.getDistance() > deadZone) {
-                    moving = true
-                    session.beginGesture()
-                }
-                if (change != null && moving) {
-                    change.consume()
-                    val snap = snapOf(event)
-                    val step = stepFor(1.0 / along.pixelsPerMillimetre, snap)
-                    // The change snaps, not the size: back where it was pressed, the size is exactly what it was.
-                    val delta =
-                        stepped(((travel.x * along.along.x + travel.y * along.along.y) / along.pixelsPerMillimetre).toDouble(), step)
-                    // A size never goes below one step; a position goes where it is dragged.
-                    val length = (start + delta).let { if (pressed.free) it else it.coerceAtLeast(step) }
-                    session.view.dragging = LiveDrag(pressed, length, snap)
-                    val next = if (length == start) null else pressed.drag(length)
-                    if (next != last) {
-                        last = next
-                        if (next == null) session.backToGestureStart() else doing.set(next)
-                    }
-                }
-            }
-            session.view.dragging = null
-            held = null
-            // A click picks the handle for a target; a press held still and let go is no click, and changes nothing.
-            val quick =
-                (currentEvent.changes.firstOrNull()?.uptimeMillis ?: down.uptimeMillis) - down.uptimeMillis <=
-                    viewConfiguration.longPressTimeoutMillis
-            if (moving) {
-                session.endGesture()
-            } else if (quick) {
-                doing.pick(current)
-            }
-        }
-    }
-    Box(Modifier.offset { held ?: place }.size(GRIP).testTag("$DRAG_HANDLE:${handle.name}").hoverable(pointer).then(gesture)) {
-        if (pointed && held == null) {
-            Canvas(Modifier.fillMaxSize()) { drawCircle(Color.White.copy(alpha = GLOW), size.minDimension / 2) }
-        }
-    }
 }
 
 /** How the keys held while dragging snap the size. */
@@ -243,59 +585,11 @@ private fun footOf(handle: Handle, camera: Camera, width: Int, height: Int, pixe
     // On the face, square to its own edges: along its longest straight edge, or else the model's axis that lies
     // flattest on it, never turned to the screen.
     val normal = handle.direction.normalized()
-    val along = handle.lying ?: listOf(Vec3.X, Vec3.Y, Vec3.Z).minBy { kotlin.math.abs(it dot normal) }
+    val along = handle.lying ?: listOf(Vec3.X, Vec3.Y, Vec3.Z).minBy { abs(it dot normal) }
     val u = (along - normal * (along dot normal)).normalized()
     val v = normal cross u
     val corners = listOf(u + v, u - v, -u - v, -u + v).map { pixel(handle.at + it * half.toDouble()) }
     return corners.takeIf { list -> list.all { it != null } }?.map { it!! }
-}
-
-/** An arrow from [screen]'s foot along its direction, [length] pixels long, with the square [foot] at its foot. */
-private fun DrawScope.drawHandle(screen: ScreenHandle, length: Float, colour: Color, foot: List<Offset>?) {
-    val tip = screen.at + screen.along * length
-    val square = Offset(-screen.along.y, screen.along.x)
-    val head = HEAD.toPx()
-    val base = tip - screen.along * head
-    if (foot != null) {
-        val outline = Path().apply {
-            moveTo(foot[0].x, foot[0].y)
-            foot.drop(1).forEach { lineTo(it.x, it.y) }
-            close()
-        }
-        drawPath(outline, colour.copy(alpha = FOOT_FILL))
-        drawPath(outline, colour, style = Stroke(SHAFT.toPx() / 2))
-    } else {
-        drawCircle(colour, FOOT.toPx(), screen.at)
-    }
-    drawLine(colour, screen.at, base, SHAFT.toPx())
-    val arrowhead = Path().apply {
-        moveTo(tip.x, tip.y)
-        lineTo(base.x + square.x * head / 2, base.y + square.y * head / 2)
-        lineTo(base.x - square.x * head / 2, base.y - square.y * head / 2)
-        close()
-    }
-    drawPath(arrowhead, colour)
-}
-
-/**
- * An arrow of the move handle, as moonshine draws its gizmo's: from [from], the origin, to its head's tip at [to], its
- * shaft starting a little way out so the three arrows do not crowd the origin, its head the last fifth.
- */
-private fun DrawScope.drawGizmoArrow(from: Offset, to: Offset, colour: Color) {
-    val along = to - from
-    val length = along.getDistance()
-    if (length < GIZMO_SHORTEST_PIXELS.toPx()) return
-    val unit = along / length
-    val square = Offset(-unit.y, unit.x) * GIZMO_HEAD_HALF_WIDTH.toPx()
-    val base = from + along * GIZMO_HEAD_FROM
-    drawLine(colour, from + along * GIZMO_SHAFT_FROM, base, GIZMO_SHAFT.toPx())
-    val head = Path().apply {
-        moveTo(to.x, to.y)
-        lineTo(base.x + square.x, base.y + square.y)
-        lineTo(base.x - square.x, base.y - square.y)
-        close()
-    }
-    drawPath(head, colour)
 }
 
 /** The length of the move handle's arrows on the screen, as moonshine's gizmo has them. */
@@ -304,9 +598,15 @@ val GIZMO_LENGTH = 110.dp
 /** How far out, as a share of an arrow's length, a coordinate being typed stands: past its head. */
 const val GIZMO_LABEL_AT = 1.25f
 
+/** The colour a handle under the pointer, or held, lights whole in: moonshine's highlight. */
+internal val HANDLE_LIT = Color(0xFFFFD94C)
+private const val LIT_WIDER = 1.3f
+
 // The arrows in the model's axes' colours, as the view cube draws them; faded where one points at the viewer within
 // this cosine, as moonshine fades its own.
 private val GIZMO_COLOURS = listOf(X_AXIS, Y_AXIS, Z_AXIS)
+private val AXIS_DIRECTIONS = listOf(Vec3.X, Vec3.Y, Vec3.Z)
+private const val AXES_COUNT = 3
 private const val END_ON_FACING = 0.97f
 private const val END_ON_ALPHA = 0.25f
 
@@ -316,29 +616,51 @@ private const val GIZMO_HEAD_FROM = 0.8f
 private val GIZMO_HEAD_HALF_WIDTH = 6.dp
 private val GIZMO_SHAFT = 3.dp
 
-// Where on an arrow its grip is, as a share of its length; an arrow shorter than a share of its full length, or than
-// so many pixels, is seen too nearly end on to hold or draw.
+// Where on an arrow a press surely takes it, as a share of its length; an arrow shorter than a share of its full
+// length, or than so many pixels, is seen too nearly end on to hold or draw.
 private const val GIZMO_GRIP_AT = 0.62f
 private const val GIZMO_SHORTEST = 0.3f
 private val GIZMO_SHORTEST_PIXELS = 6.dp
 private val PIVOT = 3.dp
 
+// The move handle's origin point: a square this far each way from the origin on the screen.
+private val CENTRE_HALF = 7.dp
+
+// The move handle's squares, as moonshine's: from this share of an arrow's length out to this one along each of its
+// two arrows; put away within about 10° of edge on and faded in over the next few; filled this strongly, more lit.
+private const val SQUARE_FROM = 0.2
+private const val SQUARE_TO = 0.45
+private const val PLANE_EDGE_ON = 0.17
+private const val PLANE_FADED_IN = 0.3
+private const val SQUARE_FILL = 0.3f
+private const val SQUARE_LIT_FILL = 0.55f
+private val SQUARE_EDGE = 1.5.dp
+
+// A ray this nearly along a square's plane meets it nowhere a drag can use.
+private const val GRAZING = 1e-6
+
 // Near the pointer only, a handle shows fully within the first distance of it and fades out by the second.
 private val NEAR_FULL = 56.dp
 private val NEAR_GONE = 150.dp
 
-// How far a handle reaches from its foot: its arrow, with room for the grip at its end.
+// How near a handle the pointer finds it; how many pixels nearer the move handle's arrow must be to win over a face's.
+private val HIT = 9.dp
+private const val TIE = 1.5f
+
+// How far a handle reaches from its foot: its arrow, with room for its head.
 val HANDLE_REACH = 44.dp
-private val ARROW = 34.dp
+
+/** How long a face's arrow is on the screen. */
+internal val FACE_ARROW = 34.dp
 private val GRIP = 30.dp
 private val FOOT = 4.dp
 
-// The square at a handle's foot: about this wide on the screen, filled this strongly.
+// The square at a handle's foot: about this wide on the screen, filled this strongly, more lit.
 private val FOOT_SQUARE = 12.dp
 private const val FOOT_FILL = 0.35f
+private const val FOOT_LIT_FILL = 0.6f
 private val SHAFT = 2.5.dp
 private val HEAD = 11.dp
-private const val GLOW = 0.12f
 
 // How far a press must move before it drags: a click that wobbles a little changes nothing.
 private val DEAD_ZONE = 4.dp

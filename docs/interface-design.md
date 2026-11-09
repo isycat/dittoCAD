@@ -73,12 +73,20 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
   points, the model turning on the screen the other way. The camera never rolls: Z stays up.
 - **Move handle** (on the model): a selected volume with an origin of its own (an extrusion of a rectangle or a
   circle, a sketch placed by its own origin, a construction plane or line) shows moonshine's move gizmo at that origin:
-  an arrow along each of X, Y and Z in the axis's colour, the same length on the screen at any zoom. Dragging one
-  moves the origin along its axis, snapping as every handle does, its coordinate drawn live from the axis's zero, as
-  one edit that undoes at once; a click waits for a target to bring the origin to, and opens the coordinate for
-  typing past the arrow's head. What has no origin of its own (a script, a sketched extrusion, which starts on its
+  an arrow along each of X, Y and Z in the axis's colour, the same length on the screen at any zoom, and a square in
+  each plane of two of them, put away as it turns edge on, and a point at the origin. Dragging an arrow moves the
+  origin along its axis, a square across its plane, the point across the view and exactly onto any corner or edge of
+  something else it comes near, snapping as every handle does, each coordinate drawn live from the axis's zero, as one
+  edit that undoes at once. A click on an arrow waits for a target to bring the origin to, any corner, edge or face on
+  either side of the origin or in line with it, and opens the coordinate for typing past the arrow's head; a click on
+  the point waits for the place to bring the origin to in all three axes at once. What has no origin of its own (a script, a sketched extrusion, which starts on its
   sketch, a sketch on a face or plane, an element, the part) shows none: never one at a centre.
-- **Extrude from a face** (a picked flat face's actions): a new volume swept out from the face, 10 mm to start, linked
+- **Handles** (on the model): every handle is found before anything else in the view, anywhere on it, its arrow's
+  head and its foot included, whatever is in front of it; the one under the pointer, or held, lights whole in
+  moonshine's highlight. A volume's face handles show near the pointer, as the view menu says; one under the pointer
+  always shows, and while one is dragged the others stay as they were.
+- **Extrude from a face** (Extrude, E, in a picked flat face's actions and right-click menu, the same command that
+  sweeps a sketch): a new volume swept out from the face, 10 mm to start, linked
   to the face by how it was made, so it follows the face through edits and waits while an edit makes it vanish; its
   distance drags from its end. Its inspector says what it follows in the part's words. **Unlink**, on such a volume or
   on an element holding one, keeps the outline it sweeps now and lets the face go; offered only where the face is
@@ -105,7 +113,10 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
   the breadcrumb goes back up.
 - Inside an element, its volumes and elements are what selection reaches; new volumes are added from the palette or
   the selection's actions (a sketch on a face, then push/pull; a primitive; code).
-- A cut, join or intersection opens in its own context the same way, from a face it made or its row: what it changed
+- A volume or an element moves into another element by dragging its row onto that element's row in the elements
+  panel, and back to the part's own level onto the part's row. In the panel, what is inside an element stands one step
+  right of it.
+- A cut, add or intersection opens in its own context the same way, from a face it made or its row: what it changed
   is drawn as it left it and is what selection reaches, so the faces it made are worked on there; its tool volume is
   drawn see-through over everything, red for a cut. The breadcrumb names it, and Escape leaves it first.
 - An element is a unit of caching (plan §4): what is drawn while editing is the element's own cached result, and
@@ -179,7 +190,7 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
 | Sizes on the model (read) | Built for faces and clearances |
 | Viewport | Built, painted on the GPU through Skia in an exact back-to-front order: the vertex, edge or face under the pointer lit, a vertex first within a few pixels, then an edge, then the face; Shift to add to the selection; a picked edge shows its length or radius, a vertex where it is, two edges their angle or distance, two vertices theirs; orbit, pan, zoom towards the pointer |
 | Floating panels, elements panel, inspector, view cube, status line | Built: panels collapse to their edge, move sides and resize, their places kept per user; the view cube turns to 26 views with an eased turn; the elements panel reads each body's composition from what its features did, until elements are in the model |
-| Editing in place, breadcrumb | Built on the model's elements (plan §4): an element opens in place from its edit button, a double click on its row or on a face it made, or Enter; its own result is drawn with the rest of the part faded and out of reach; what is added goes into it; the path at the top and Escape go back. A cut, join or intersection opens in its own context the same ways, its tool volume drawn see-through New elements, an element made of a feature, and deleting one are commands |
+| Editing in place, breadcrumb | Built on the model's elements (plan §4): an element opens in place from its edit button, a double click on its row or on a face it made, or Enter; its own result is drawn with the rest of the part faded and out of reach; what is added goes into it; the path at the top and Escape go back. A cut, add or intersection opens in its own context the same ways, its tool volume drawn see-through New elements, an element made of a feature, and deleting one are commands |
 | Actions by the selection, right-click menu | Built for what the model does today: frame, hide, isolate, select the feature that made a face, suppress, delete; actions that make geometry from a face wait for sketches and face references (plan §4) |
 | Sizes edited on the model, the one number field | Built for extrusions: a selected feature shows the sizes its definition drives (width, height or radius on the end of the sweep facing the viewer, and the distance along an edge), each with the expression that drives it; a click opens the one number field there, which checks as it is typed and keeps the expression as typed. The same field holds every number in the inspector. Measured sizes offering to become driven, and angles, are to build; exact values come with exact numbers (plan §2) |
 | Sketches | Built: a new sketch, on the flat face picked or on a plane, opens facing it, with the rest of the part faded; line (chained), rectangle, circle and arc tools snap to points and hold near-level and near-upright lines so; picks take constraints from the bar beside them and dimensions edited on the model; free curves and points show in the accent until fully defined; free points drag; Escape steps back out; the inspector lists constraints, those repeated or in conflict marked; Extrude sweeps the sketch's regions |

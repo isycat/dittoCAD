@@ -10,10 +10,12 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
+import dittocad.model.document.Axis
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
@@ -48,7 +50,7 @@ private fun joinedSample(height: String): Part = Part()
             operation = Operation.Cut(),
         ),
     ).first
-    .adding("cylinder", FeatureDefinition.Extrude(ProfileDefinition.Circle("10 mm"), "height", operation = Operation.Join())).first
+    .adding("cylinder", FeatureDefinition.Extrude(ProfileDefinition.Circle("10 mm"), "height", operation = Operation.Add())).first
 
 /** A square plate [holes] by [holes] square holes, each 4 faces, so 4·holes² + 6 faces in all. */
 private fun perforated(holes: Int, at: Vec3, name: String): Body {
@@ -96,6 +98,20 @@ private fun drilledSketch(holes: Int, thickness: String): Part {
         ).first
 }
 
+/** A 10 mm plate cut by [copies] copies of a hole of radius 3 mm, 8 mm apart along it. */
+private fun patternedPlate(copies: Int): Part {
+    val outline = ProfileDefinition.Rectangle("${copies * 8 + 2} mm", "20 mm")
+    val (plate, _) = Part().adding("plate", FeatureDefinition.Extrude(outline, "10 mm"))
+    val hole = FeatureDefinition.Extrude(
+        ProfileDefinition.Circle("3 mm"),
+        "10 mm",
+        origin = listOf("5 mm", "10 mm", "0 mm"),
+        operation = Operation.Cut(),
+    )
+    val (holed, cut) = plate.adding("hole", hole)
+    return holed.adding("holes", FeatureDefinition.Pattern(cut, Placement.Along(Axis.X, "8 mm"), "$copies", Operation.Cut())).first
+}
+
 /** The owner's join, and the plan's §9 sizes: a Boolean of two bodies of about 1,000 faces, an edit on 500. */
 internal fun scaleTimings(): List<Timing> {
     val warm = Evaluator().also { it.evaluate(joinedSample("30 mm")) }
@@ -117,6 +133,9 @@ internal fun scaleTimings(): List<Timing> {
         time("re-evaluate a sketched plate of ${SKETCH_HOLES + 6} faces and a bore after changing its thickness", warmups = 2, runs = 5) {
             drilledWarm.evaluate(drilledSketch(SKETCH_HOLES, thicknesses.next()))
         },
+        time("evaluate a plate cut by a pattern of $PATTERN_COPIES holes, cold", warmups = 1, runs = 3) {
+            Evaluator().evaluate(patternedPlate(PATTERN_COPIES))
+        },
     )
 }
 
@@ -127,3 +146,4 @@ private const val EDGE = 3.0
 private const val THICKNESS = 10.0
 private const val PERFORATIONS = 16
 private const val SKETCH_HOLES = 494
+private const val PATTERN_COPIES = 1000

@@ -1,12 +1,14 @@
 package dittocad.code.kotlin
 
 import com.sunnychung.lib.multiplatform.kotlite.model.ExecutionLimits
+import dittocad.code.Axis
 import dittocad.code.ControlId
 import dittocad.code.ControlOrigin
 import dittocad.code.ControlValue
 import dittocad.code.Decimal
 import dittocad.code.Evaluated
 import dittocad.code.Expression
+import dittocad.code.Plane
 import dittocad.code.Profile
 import dittocad.code.Script
 import dittocad.code.Solid
@@ -428,6 +430,54 @@ class KotlinScriptsTest {
         assertTrue(script.controls.any { it.label.endsWith("revolve.angle") }, script.controls.map { it.label }.toString())
         val torus = accepted(scripts.run("volume(\"t\", revolve(circle(5.mm).at(15.mm, 10.mm), 360.deg))", emptyMap()))
         assertIs<Profile.Circle>((torus.declarations.bodies.single().solid as Solid.Revolution).profile)
+    }
+
+    @Test
+    fun aSolidIsPatternedAlongOrRoundAnAxisAndMirroredInAPlaneAndReadsBackAsWritten() {
+        val source = "val row by volume(box(10.mm, 10.mm, 10.mm).pattern(4, along(X, 15.mm)))\n" +
+            "val ring by volume(cylinder(2.mm, 5.mm).move(20.mm, 0.mm, 0.mm).pattern(6, around(Z, 90.deg).at(1.mm, 2.mm, 0.mm)))\n" +
+            "val image by volume(box(10.mm, 10.mm, 10.mm).mirror(YZ, 20.mm))\n" +
+            "val twin by volume(cylinder(2.mm, 5.mm).mirror(XY))\n"
+        val script = accepted(scripts.run(source, emptyMap()))
+        val (row, ring, image, twin) = script.declarations.bodies.map { it.solid }
+        val pattern = assertIs<Solid.Pattern>(row)
+        assertEquals("row.pattern1", pattern.name, "named after the primitive it repeats")
+        val along = assertIs<Solid.Pattern.Step.Along>(pattern.step)
+        assertEquals(Axis.X to "15.mm", along.axis to kotlinOf(along.spacing))
+        assertEquals("4", kotlinOf(pattern.count))
+        val around = assertIs<Solid.Pattern.Step.Around>(assertIs<Solid.Pattern>(ring).step)
+        assertEquals(listOf("90.deg", "1.mm", "2.mm", "0.mm"), (listOf(around.angle) + around.origin.coordinates).map(::kotlinOf))
+        assertEquals(Plane.YZ, assertIs<Solid.Mirrored>(image).plane)
+        assertEquals("image.mirror1", image.name)
+        val mirrored = assertIs<Solid.Mirrored>(twin)
+        assertEquals(Plane.XY, mirrored.plane)
+        assertEquals(Expression.ZERO_LENGTH, mirrored.offset, "in the plane itself")
+        assertEquals(source, scripts.write(script.declarations), "it reads back as written")
+        val labels = script.controls.map { it.label }
+        val roles = listOf("pattern.count", "along.spacing", "around.angle", "mirror.offset")
+        assertTrue(roles.all { role -> labels.any { it.endsWith(role) } }, "$labels")
+    }
+
+    @Test
+    fun aSolidIsCutByAPlaneEitherWayAndReadsBackAsWritten() {
+        val source = "val low by volume(box(10.mm, 10.mm, 10.mm).cut(XY, 4.mm))\n" +
+            "val high by volume(cylinder(2.mm, 5.mm).cut(-YZ))\n"
+        val script = accepted(scripts.run(source, emptyMap()))
+        val (low, high) = script.declarations.bodies.map { assertIs<Solid.CutByPlane>(it.solid) }
+        assertEquals(listOf(Plane.XY, false, "4.mm"), listOf(low.plane, low.flipped, kotlinOf(low.offset)))
+        assertEquals("low.cut1", low.name)
+        assertEquals(listOf(Plane.YZ, true), listOf(high.plane, high.flipped))
+        assertEquals(source, scripts.write(script.declarations), "it reads back as written")
+        assertTrue(script.controls.any { it.label.endsWith("cut.offset") }, script.controls.map { it.label }.toString())
+    }
+
+    @Test
+    fun aPatternHoldsTwoToAThousandAndOnlyOneRoundAnAxisHasACentre() {
+        val few = rejected(scripts.run("volume(\"b\", box(1.mm, 1.mm, 1.mm).pattern(1, along(X, 2.mm)))", emptyMap()))
+        assertEquals("a pattern holds 2 to 1000 with its source, not 1", few.message)
+        val centred = "volume(\"b\", box(1.mm, 1.mm, 1.mm).pattern(2, along(X, 2.mm).at(1.mm, 0.mm, 0.mm)))"
+        val along = rejected(scripts.run(centred, emptyMap()))
+        assertTrue("along an axis has no centre" in along.message, along.message)
     }
 
     @Test

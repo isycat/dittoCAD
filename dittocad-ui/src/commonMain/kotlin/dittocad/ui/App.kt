@@ -233,13 +233,16 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
             Box(Modifier.align(if (top) Alignment.TopCenter else Alignment.BottomCenter).padding(PANEL_GAP)) { anchored(null, top) }
         }
         AnchorSlotShown()
-        FloatingPanels(workspace.panels, maxWidth, maxHeight) { panel -> PanelFor(panel, workspace, session) }
+        // How tall what stands at an edge's end is there: the view cube and the action bar where they stand there.
+        val anchoredAt = { side: Side?, top: Boolean ->
+            (if (cube.at(side, top)) CUBE_SIZE + PANEL_GAP else 0.dp) +
+                (if (bar.at(side, top) && actionBarShows(workspace, session)) ACTION_BAR_HEIGHT + PANEL_GAP else 0.dp)
+        }
+        FloatingPanels(workspace.panels, maxWidth, maxHeight, anchoredAt) { panel -> PanelFor(panel, workspace, session) }
         // What stands at the top's middle stands under the view cube and the action bar where they are there.
-        val underCube = (if (cube == Anchor.TOP_CENTRE) CUBE_SIZE + PANEL_GAP else 0.dp) +
-            (if (bar == Anchor.TOP_CENTRE && actionBarShows(workspace, session)) ACTION_BAR_HEIGHT + PANEL_GAP else 0.dp)
-        val top = Modifier.align(Alignment.TopCenter).padding(top = PANEL_GAP + underCube)
+        val top = Modifier.align(Alignment.TopCenter).padding(top = PANEL_GAP + anchoredAt(null, true))
         EditingPath(session, workspace.keymap.keysFor(Commands.BACK), top)
-        HeadsUp(session, Modifier.align(Alignment.TopCenter).padding(top = HEADS_UP_TOP + underCube))
+        HeadsUp(session, Modifier.align(Alignment.TopCenter).padding(top = HEADS_UP_TOP + anchoredAt(null, true)))
         menuAt?.let { at -> ContextMenu(workspace, at) { menu(null) } }
     }
     StatusLine(workspace, session)

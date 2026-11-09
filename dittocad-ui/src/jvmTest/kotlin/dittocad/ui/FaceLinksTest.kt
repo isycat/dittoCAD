@@ -1,5 +1,17 @@
 package dittocad.ui
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.MouseButton
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -15,6 +27,7 @@ import kotlin.test.assertTrue
  * A volume extruded from a picked face, linked to it by how it was made (owner report 134): it follows the face
  * through edits; Unlink, on the volume or on an element holding it, keeps the outline it sweeps and lets the face go.
  */
+@OptIn(ExperimentalTestApi::class)
 class FaceLinksTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)
     private val workspace = Workspace(sample)
@@ -24,7 +37,7 @@ class FaceLinksTest {
 
     private fun extruded(): FeatureId {
         sample.view.select(face("F1", "F1.top"))
-        assertTrue(workspace.runCommand(Commands.EXTRUDE_FACE), "a flat face offers to be extruded")
+        assertTrue(workspace.runCommand(SketchCommands.EXTRUDE), "a flat face offers to be extruded")
         return (sample.view.selection as Selection.Feature).id
     }
 
@@ -99,12 +112,45 @@ class FaceLinksTest {
     }
 
     @Test
+    fun aFaceClickedInTheViewIsExtrudedFromTheActionBarTheRightButtonsMenuOrE() = runComposeUiTest {
+        setContent { App(workspace) }
+        val model = onNodeWithContentDescription("model view")
+        fun pickTop(button: MouseButton = MouseButton.Primary) {
+            model.performMouseInput {
+                val at = sample.view.camera.project(Vec3(20.0, 20.0, 20.0), width, height)!!.pixel
+                click(Offset(at.x.toFloat(), at.y.toFloat()), button)
+            }
+            waitForIdle()
+        }
+        val before = sample.part.features.size
+        fun madeOne() {
+            assertEquals(before + 1, sample.part.features.size, "one volume more")
+            val made = sample.part.features.last().definition as FeatureDefinition.Extrude
+            assertEquals("F1.top", assertIs<ProfileDefinition.Face>(made.profile).link.made)
+            workspace.runCommand(Commands.UNDO)
+            waitForIdle()
+        }
+        pickTop()
+        assertTrue((sample.view.selection as Selection.Faces).faces.single().face.name.value.startsWith("F1.top"), "the top is picked")
+        onNode(hasContentDescription("Extrude (E)") and hasAnyAncestor(hasTestTag(SELECTION_ACTIONS))).performClick()
+        waitForIdle()
+        madeOne()
+        pickTop(MouseButton.Secondary)
+        onNodeWithText("Extrude").performClick()
+        waitForIdle()
+        madeOne()
+        pickTop()
+        assertTrue(workspace.runKeys("E"), "E extrudes it")
+        madeOne()
+    }
+
+    @Test
     fun onlyAFlatFaceOffersToBeExtrudedAndOnlyALinkOffersUnlink() {
         val wall = sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F3.") }
         sample.view.select(wall)
-        assertFalse(Commands.EXTRUDE_FACE in workspace.selectionActions().map { it.id }, "the hole's round wall is not flat")
+        assertFalse(SketchCommands.EXTRUDE in workspace.selectionActions().map { it.id }, "the hole's round wall is not flat")
         sample.view.select(Selection.Feature(plate))
-        assertFalse(Commands.EXTRUDE_FACE in workspace.selectionActions().map { it.id }, "a volume is not a face")
+        assertFalse(SketchCommands.EXTRUDE in workspace.selectionActions().map { it.id }, "a volume is not a face")
         assertFalse(Commands.UNLINK in workspace.selectionActions().map { it.id }, "the plate follows no face")
     }
 

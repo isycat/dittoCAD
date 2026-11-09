@@ -50,6 +50,48 @@ sealed interface Solid {
 
     data class Rotated(val solid: Solid, val axis: Axis, val angle: Expression) : Solid
 
+    /**
+     * [solid] and copies of it, [count] in all, each moved one more [step] from the last, as one volume. The copies'
+     * faces are named after [name], their place in it from 2 on, then the source's own names.
+     */
+    data class Pattern(val name: String, val solid: Solid, val count: Expression, val step: Step) : Solid {
+        /** How each copy is placed from the one before. */
+        sealed interface Step {
+            /** A further [spacing] along [axis], against it for a negative spacing. */
+            data class Along(val axis: Axis, val spacing: Expression) : Step
+
+            /**
+             * Round the line along [axis] through [origin], as a right hand turns about it: spread evenly round a whole
+             * turn, or over less from the source to the last copy, [angle] in all.
+             */
+            data class Around(val axis: Axis, val angle: Expression, val origin: Point = Point.ORIGIN) : Step
+        }
+
+        companion object {
+            /** The most a pattern holds with its source, in a script or in the window: its loop is bounded. */
+            const val MAX_COUNT = 1000
+        }
+    }
+
+    /**
+     * [solid] reflected in the plane parallel to [plane] that lies [offset] along its normal from the origin. The image's
+     * faces are named after [name], then the source's own names.
+     */
+    data class Mirrored(val name: String, val solid: Solid, val plane: Plane, val offset: Expression = Expression.ZERO_LENGTH) : Solid
+
+    /**
+     * [solid] cut by the plane parallel to [plane] that lies [offset] along the axis it is named without (Z for XY, Y for
+     * XZ, X for YZ) from the origin: what lies beyond the plane along that axis is cut away, or what lies before it where
+     * [flipped]. The face the cut leaves is named after [name].
+     */
+    data class CutByPlane(
+        val name: String,
+        val solid: Solid,
+        val plane: Plane,
+        val offset: Expression = Expression.ZERO_LENGTH,
+        val flipped: Boolean = false,
+    ) : Solid
+
     data class Union(val solids: List<Solid>) : Solid
 
     data class Subtraction(val target: Solid, val tools: List<Solid>) : Solid
@@ -63,6 +105,9 @@ val Solid.parts: List<Solid>
         is Solid.Extrusion, is Solid.Revolution -> emptyList()
         is Solid.Moved -> listOf(solid)
         is Solid.Rotated -> listOf(solid)
+        is Solid.Pattern -> listOf(solid)
+        is Solid.Mirrored -> listOf(solid)
+        is Solid.CutByPlane -> listOf(solid)
         is Solid.Union -> solids
         is Solid.Subtraction -> listOf(target) + tools
         is Solid.Intersection -> solids
@@ -75,6 +120,12 @@ val Solid.expressions: List<Expression>
         is Solid.Revolution -> listOf(x, y, angle) + profile.sizes
         is Solid.Moved -> offset.coordinates
         is Solid.Rotated -> listOf(angle)
+        is Solid.Pattern -> listOf(count) + when (step) {
+            is Solid.Pattern.Step.Along -> listOf(step.spacing)
+            is Solid.Pattern.Step.Around -> listOf(step.angle) + step.origin.coordinates
+        }
+        is Solid.Mirrored -> listOf(offset)
+        is Solid.CutByPlane -> listOf(offset)
         is Solid.Union, is Solid.Subtraction, is Solid.Intersection -> emptyList()
     }
 

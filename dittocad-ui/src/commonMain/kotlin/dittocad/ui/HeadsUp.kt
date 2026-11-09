@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import dittocad.model.document.FeatureDefinition
 
 /** Marks the heads-up readout. */
 const val HEADS_UP = "heads-up"
@@ -23,9 +24,12 @@ fun HeadsUp(session: Session, modifier: Modifier) {
     val reaching = view.reaching
     when {
         view.sketch.placing -> Readout(placingText(view.sketch.aimed), null, modifier)
-        view.pickingUpTo != null -> Readout(UP_TO_FACE, null, modifier)
+        view.pickingFace != null -> {
+            val mirror = session.part.features.firstOrNull { it.id == view.pickingFace }?.definition is FeatureDefinition.Mirror
+            Readout(if (mirror) MIRROR_IN_FACE else UP_TO_FACE, null, modifier)
+        }
         dragging != null -> Readout(
-            signed(dragging.change),
+            dragging.all.joinToString("  ") { signed(it.change) },
             when (dragging.snap) {
                 Snap.ZOOM -> null
                 Snap.LARGE -> "large steps"
@@ -33,12 +37,21 @@ fun HeadsUp(session: Session, modifier: Modifier) {
             },
             modifier,
         )
-        reaching != null -> reaching.toward?.takeIf { it.reachable }?.let { Readout(sizeText(reaching.handle, it.length), null, modifier) }
+        reaching != null -> reaching.toward?.takeIf { it.reachable }?.let { reach ->
+            // The origin's three arrows together say where all three coordinates would go.
+            val text = if (reaching.together.size > 1) {
+                reaching.together.joinToString("  ") { Units.onModel.length(it.lengthReaching(reach.point)) }
+            } else {
+                sizeText(reaching.handle, reach.length)
+            }
+            Readout(text, null, modifier)
+        }
     }
 }
 
-// What an extrusion waiting for a face to run up to shows.
+// What an extrusion waiting for a face to run up to shows, and a mirror waiting for one to reflect in.
 private const val UP_TO_FACE = "Up to a flat face"
+private const val MIRROR_IN_FACE = "Mirror in a flat face"
 
 /** A change written with its sign and unit, as +12 mm or −3 mm; no change as 0 mm. */
 fun signed(change: Double): String {

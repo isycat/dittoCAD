@@ -69,8 +69,11 @@ class Handle(
         Handle(name, point, towards, length, moves, axis, start, lying, free, gizmoAxis)
 }
 
-/** A handle held: [handle] as it was pressed, the size it sets now, and how that snaps. */
-class LiveDrag(val handle: Handle, val length: Double, val snap: Snap) {
+/**
+ * A handle held: [handle] as it was pressed, the size it sets now, and how that snaps; with the move handle's square,
+ * the other arrow it moves [across] with it.
+ */
+class LiveDrag(val handle: Handle, val length: Double, val snap: Snap, val across: LiveDrag? = null) {
     /** Where the size is measured from: the face's place at no size, back along the handle from where it was pressed. */
     val base: Vec3 get() = handle.at - handle.direction * handle.length
 
@@ -79,6 +82,9 @@ class LiveDrag(val handle: Handle, val length: Double, val snap: Snap) {
 
     /** How far the face has moved out since the handle was pressed; less than nothing where it moved in. */
     val change: Double get() = length - handle.length
+
+    /** This and the arrows held with it, in order. */
+    val all: List<LiveDrag> get() = listOf(this) + across?.all.orEmpty()
 }
 
 /** What dragging a handle changes: [Numbers], or nothing, for the reason [Not] gives. */
@@ -244,7 +250,7 @@ fun originOf(definition: FeatureDefinition): List<String>? = when (definition) {
     // A plane through three points moves by all three: it has no one origin to move.
     is FeatureDefinition.Construction -> definition.datum.origin.takeIf { definition.datum !is Datum.ThroughPoints }
     is FeatureDefinition.Code, is FeatureDefinition.PressPull, is FeatureDefinition.Blend, is FeatureDefinition.Revolve,
-    is FeatureDefinition.Pattern, is FeatureDefinition.Mirror,
+    is FeatureDefinition.Pattern, is FeatureDefinition.Mirror, is FeatureDefinition.PlaneCut,
     -> null
 }
 
@@ -490,6 +496,12 @@ object HandleName {
 
     /** The move handle's arrows, by the coordinate of the origin each sets, named as the inspector names them. */
     val ORIGIN = listOf("Origin x", "Origin y", "Origin z")
+
+    /** The move handle's origin point, which moves the origin in all three axes at once. */
+    const val ORIGIN_POINT = "Origin"
+
+    /** The move handle's squares, by the axis each is square to: each moves the origin in the plane of the other two. */
+    val MOVE_IN = listOf("Move in YZ", "Move in XZ", "Move in XY")
 }
 
 private const val FORMULA = "A formula sets it: edit the formula to change it"

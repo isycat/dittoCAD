@@ -1,7 +1,10 @@
 package dittocad.viewport
 
-/** A colour laid over a face's shading, covering it by [weight], from 0 (not at all) to 1 (entirely). */
-data class Mark(val color: Rgb, val weight: Double)
+/**
+ * A colour laid over a face's shading, covering it by [weight], from 0 (not at all) to 1 (entirely); the face is
+ * painted with [opacity], from 0 (unseen) to 1 (hiding what is behind it), so what is behind shows through by the rest.
+ */
+data class Mark(val color: Rgb, val weight: Double, val opacity: Double = 1.0)
 
 /**
  * The frame's colours with each marked face's pixels blended towards its mark; [marks] holds a mark or null per face
@@ -17,10 +20,12 @@ internal fun blend(argb: Int, mark: Mark): Int {
         val from = (argb ushr shift) and CHANNEL
         return ((from + (toward - from) * mark.weight).toInt().coerceIn(0, CHANNEL)) shl shift
     }
-    return (argb and ALPHA) or channel(RED, mark.color.red) or channel(GREEN, mark.color.green) or channel(0, mark.color.blue)
+    val alpha = if (mark.opacity >= 1.0) argb and ALPHA else (mark.opacity.coerceAtLeast(0.0) * CHANNEL).toInt() shl ALPHA_SHIFT
+    return alpha or channel(RED, mark.color.red) or channel(GREEN, mark.color.green) or channel(0, mark.color.blue)
 }
 
 private const val CHANNEL = 0xFF
-private const val ALPHA = CHANNEL shl 24
+private const val ALPHA_SHIFT = 24
+private const val ALPHA = CHANNEL shl ALPHA_SHIFT
 private const val RED = 16
 private const val GREEN = 8

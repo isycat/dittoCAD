@@ -48,7 +48,7 @@ fun placeAt(aim: Aim, pixel: Offset, half: Double, reaches: (FaceKey) -> Boolean
         (plane to distance).takeIf { distance >= ray.from && plane.holds(point, half) }
     }.minByOrNull { it.second }
     return when {
-        face != null -> face.first.takeIf { it.face.surface is Plane }?.let { SketchPlace.OnFace(it) }
+        face != null -> face.first.takeIf { it.face.surface is Plane && toolOf(it.body) == null }?.let { SketchPlace.OnFace(it) }
         else -> plane?.let { SketchPlace.OnPlane(it.first) }
     }
 }

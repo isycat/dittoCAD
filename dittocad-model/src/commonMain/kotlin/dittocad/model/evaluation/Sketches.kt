@@ -13,6 +13,8 @@ import dittocad.kernel.construct.Drawn
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Regions
+import dittocad.kernel.construct.Segment
+import dittocad.kernel.construct.cut
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.exact.Predicates
 import dittocad.kernel.math.Frame
@@ -24,6 +26,7 @@ import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 
 /** Where a solved sketch's points and the radii of its circles and arcs are, in its plane. */
@@ -86,11 +89,19 @@ class SketchSolve(
         SolvedSketch(frame, geometry, freedom, redundant, conflicting, regionsOf(sketch, geometry.points, geometry.radii, frame))
 }
 
-/** The plane a sketch on a plane is drawn in, its origin evaluated with [parameters]; null for a sketch on a face. */
+/**
+ * The plane a sketch on a principal plane is drawn in, its origin evaluated with [parameters]; null for a sketch placed
+ * in another's frame, on a face, on a construction plane or on a frozen plane.
+ */
 fun planeOf(sketch: SketchDefinition, parameters: Map<String, Quantity>): Frame? {
-    if (sketch.face != null || sketch.on != null) return null
+    if (listOf(sketch.face, sketch.on, sketch.parent, sketch.faceLink, sketch.fixed).any { it != null }) return null
+    return frameOn(sketch.plane, offsetOf(sketch, parameters))
+}
+
+/** A sketch's origin evaluated with [parameters]: where it lies, or in a frame it is placed in, where it is moved to. */
+fun offsetOf(sketch: SketchDefinition, parameters: Map<String, Quantity>): Vec3 {
     val origin = sketch.origin.mapIndexed { axis, expression -> length(expression, "origin ${AXES[axis]}", parameters) }
-    return frameOn(sketch.plane, Vec3(origin[0], origin[1], origin[2]))
+    return Vec3(origin[0], origin[1], origin[2])
 }
 
 /**
@@ -353,23 +364,80 @@ private fun regionsOf(
     val places = corners.map(points::getValue)
     // A point held on a curve is a corner of it: the curve is drawn in pieces between the corners on it.
     val held = sketch.constraints.filterIsInstance<SketchConstraint.OnCurve>().groupBy({ it.curve }, { cornerOf(it.point) })
-    val pieces = sketch.curves.map { curve -> Split(curve, held[curve.id].orEmpty().distinct(), cornerOf, points, radii, places) }
+    // Construction curves guide the drawing and bound nothing.
+    val pieces = sketch.curves.filterNot { it.construction }
+        .map { curve -> Split(curve, held[curve.id].orEmpty().distinct(), cornerOf, points, radii, places) }
     // A circle with one corner on it is split there and across from there, at a corner of its own.
     val across = pieces.mapNotNull { it.across }
     val all = places + across
-    val drawn = pieces.flatMap { it.drawn(all, places.size + across.indexOf(it.across)) }
-    val circles = sketch.curves.filterIsInstance<SketchCurve.Circle>()
-    fun nameOf(region: Profile): String = when (val outer = region.outer) {
+    val owned = pieces.flatMap { piece -> piece.drawn(all, places.size + across.indexOf(piece.across)).map { it to piece.id } }
+    // Curves that cross cut each other there, as at a corner they share: each crossing a corner of its own.
+    val cut = Regions.cut(all, owned.map { it.first })
+    val crossings = cut.crossings.map { (i, j) -> owned[i].second to owned[j].second }
+    val naming = RegionNames(sketch, SketchGeometry(points, radii), corners, all.size, cut.corners, crossings)
+    return when (val regions = Regions.of(cut.corners, cut.curves, frame)) {
+        is Outcome.Done -> Outcome.Done(naming.named(regions.value))
+        is Outcome.Failed -> regions
+    }
+}
+
+/**
+ * How a sketch's regions are named, as [geometry] has them, from [corners], the points that are corners, the first of [places], the corners
+ * the regions run through; after the first [drawn] of them, corners where curves cross, the curves of each in
+ * [crossings]. A region runs through corners, which name it; a whole circle is named by the circle.
+ */
+private class RegionNames(
+    private val sketch: SketchDefinition,
+    geometry: SketchGeometry,
+    private val corners: List<SketchPointId>,
+    private val drawn: Int,
+    private val places: List<Vec2>,
+    crossings: List<Pair<SketchCurveId, SketchCurveId>>,
+) {
+    private val points = geometry.points
+    private val radii = geometry.radii
+
+    // A crossing is named by the curves that cross there, and which of their crossings it is.
+    private val crossingNames = crossings.map { (a, b) -> listOf(a.value, b.value).sorted().joinToString(CROSSING) }
+        .let { pairs -> pairs.mapIndexed { k, pair -> pair + ORDINAL + pairs.take(k).count { it == pair } } }
+
+    private fun cornerName(index: Int): String? = when {
+        index < corners.size -> corners[index].value
+        index - drawn in crossingNames.indices -> crossingNames[index - drawn]
+        else -> null
+    }
+
+    private fun nameOf(region: Profile): String = when (val outer = region.outer) {
         is ProfileLoop.Path -> (listOf(outer.start) + outer.segments.map { it.end }).mapNotNull { at ->
-            places.indexOf(at).takeIf { it >= 0 }?.let { corners[it].value }
+            places.indexOf(at).takeIf { it >= 0 }?.let(::cornerName)
         }.distinct().sorted().joinToString(CORNERS)
-        is ProfileLoop.Round -> circles.firstOrNull {
+        is ProfileLoop.Round -> sketch.curves.filterIsInstance<SketchCurve.Circle>().firstOrNull {
             points[it.centre] == outer.centre && radii[it.id] == outer.radius
         }?.id?.value.orEmpty()
     }
-    return when (val regions = Regions.of(all, drawn, frame)) {
-        is Outcome.Done -> Outcome.Done(regions.value.map { SketchRegion(nameOf(it), it) })
-        is Outcome.Failed -> regions
+
+    /**
+     * The arcs round [region] and which way each runs: regions through the same corners, as the lens and the crescents
+     * of two crossing circles, are told apart by them.
+     */
+    private fun arcsOf(region: Profile): String = (region.outer as? ProfileLoop.Path)?.let { path ->
+        (listOf(path.start) + path.segments.map { it.end }).zipWithNext().zip(path.segments).mapNotNull { (ends, segment) ->
+            (segment as? Segment.ArcTo)?.let { arc -> arcName(arc, ends.first.distanceTo(arc.centre)) }
+        }.sorted().joinToString(ARCS)
+    }.orEmpty()
+
+    private fun arcName(arc: Segment.ArcTo, radius: Double): String? = sketch.curves.firstOrNull { curve ->
+        curve !is SketchCurve.Line && roundCentre(curve)?.let(points::get) == arc.centre &&
+            radii[curve.id]?.let { abs(it - radius) <= radius * SAME_RADIUS } == true
+    }?.let { it.id.value + if (arc.counterclockwise) "+" else "-" }
+
+    /** [regions] each with its name; one no other region shares stays as it was, and those that share tell their arcs. */
+    fun named(regions: List<Profile>): List<SketchRegion> {
+        val names = regions.map(::nameOf)
+        return regions.mapIndexed { index, region ->
+            val name = names[index]
+            SketchRegion(if (names.count { it == name } > 1) name + ARCS + arcsOf(region) else name, region)
+        }
     }
 }
 
@@ -386,6 +454,9 @@ private class Split(
     radii: Map<SketchCurveId, Double>,
     places: List<Vec2>,
 ) {
+    /** The curve's id, which the pieces it is drawn in come from. */
+    val id: SketchCurveId get() = curve.id
+
     private val ends = when (curve) {
         is SketchCurve.Line -> setOf(cornerOf(curve.start), cornerOf(curve.end))
         is SketchCurve.Arc -> setOf(cornerOf(curve.start), cornerOf(curve.end))
@@ -433,8 +504,21 @@ private fun turnFrom(start: Vec2, point: Vec2, centre: Vec2): Double {
     return (turn + 2 * PI) % (2 * PI)
 }
 
-// What joins the corners in a region's name.
+/** A circle's or an arc's centre; a line has none. */
+private fun roundCentre(curve: SketchCurve): SketchPointId? = when (curve) {
+    is SketchCurve.Circle -> curve.centre
+    is SketchCurve.Arc -> curve.centre
+    is SketchCurve.Line -> null
+}
+
+// What joins the corners in a region's name; what joins the two curves in a crossing's, and its ordinal.
 private const val CORNERS = "+"
+private const val CROSSING = "x"
+private const val ORDINAL = "#"
+private const val ARCS = "~"
+
+// Two radii this close, as a share of them, are one circle's.
+private const val SAME_RADIUS = 1e-9
 
 private tailrec fun rootOf(roots: Map<SketchPointId, SketchPointId>, id: SketchPointId): SketchPointId {
     val up = roots[id] ?: return id
