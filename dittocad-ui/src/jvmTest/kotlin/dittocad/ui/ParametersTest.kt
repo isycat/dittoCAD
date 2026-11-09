@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.withKeyDown
 import dittocad.model.document.Parameter
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,42 +25,67 @@ class ParametersTest {
     private val session = Session(SampleModel.document(), SampleModel.TITLE)
 
     @Test
-    fun aParameterIsAddedAsNameEqualsValueAndABareNumberIsAMillimetreLength() = runComposeUiTest {
+    fun plusOpensANameAndAValueAndABareNumberIsAMillimetreLength() = runComposeUiTest {
         setContent { App(Workspace(session)) }
+        onNodeWithTag(NEW_PARAMETER_NAME).assertDoesNotExist()
         onNodeWithContentDescription("Add parameter").performClick()
-        onNodeWithTag(ADD_PARAMETER).performTextInput("width = 40")
+        onNodeWithTag(NEW_PARAMETER_NAME).assertIsFocused()
+        onNodeWithTag(NEW_PARAMETER_NAME).performTextInput("width")
+        onNodeWithTag(NEW_PARAMETER_NAME).performKeyInput { pressKey(Key.Enter) }
+        onNodeWithTag(NEW_PARAMETER_VALUE).assertIsFocused()
+        onNodeWithTag(NEW_PARAMETER_VALUE).performTextInput("40")
         onNodeWithText("= 40 mm").assertExists()
-        onNodeWithTag(ADD_PARAMETER).performKeyInput { pressKey(Key.Enter) }
+        onNodeWithTag(NEW_PARAMETER_VALUE).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals(Parameter("width", "40 mm"), session.document.parameters.last())
         onNodeWithTag("$PARAMETER_ROW:width").assertExists()
+        onNodeWithTag(NEW_PARAMETER_NAME).assertDoesNotExist()
     }
 
     @Test
     fun theUnitChipMakesABareNumberAnAngleOrAPlainNumber() = runComposeUiTest {
         setContent { App(Workspace(session)) }
+        onNodeWithContentDescription("Add parameter").performClick()
+        onNodeWithTag(NEW_PARAMETER_NAME).performTextInput("tilt")
         onNodeWithTag(UNIT_CHIP).performClick()
-        onNodeWithTag(ADD_PARAMETER).performTextInput("tilt = 15")
-        onNodeWithTag(ADD_PARAMETER).performKeyInput { pressKey(Key.Enter) }
+        onNodeWithTag(NEW_PARAMETER_VALUE).performTextInput("15")
+        onNodeWithTag(NEW_PARAMETER_VALUE).performKeyInput { pressKey(Key.Enter) }
+        onNodeWithContentDescription("Add parameter").performClick()
+        onNodeWithTag(NEW_PARAMETER_NAME).performTextInput("count")
         onNodeWithTag(UNIT_CHIP).performClick()
-        onNodeWithTag(ADD_PARAMETER).performTextInput("count = 4")
-        onNodeWithTag(ADD_PARAMETER).performKeyInput { pressKey(Key.Enter) }
+        onNodeWithTag(UNIT_CHIP).performClick()
+        onNodeWithTag(NEW_PARAMETER_VALUE).performTextInput("4")
+        onNodeWithTag(NEW_PARAMETER_VALUE).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals(listOf(Parameter("tilt", "15 deg"), Parameter("count", "4")), session.document.parameters.takeLast(2))
     }
 
     @Test
-    fun aNameAlreadyTakenOrAMalformedLineIsRefusedWhereItIsTyped() = runComposeUiTest {
+    fun aNameTakesOnlyWhatANameMayHoldAndOneAlreadyTakenIsRefused() = runComposeUiTest {
         setContent { App(Workspace(session)) }
         val before = session.document.parameters
-        onNodeWithTag(ADD_PARAMETER).performTextInput("thickness = 3")
+        onNodeWithContentDescription("Add parameter").performClick()
+        onNodeWithTag(NEW_PARAMETER_NAME).performTextInput("2 wall width!")
+        onNodeWithText("wall_width").assertExists()
+        onNodeWithTag(NEW_PARAMETER_NAME).performTextReplacement("thickness")
         onNodeWithText("thickness is already a parameter").assertExists()
-        onNodeWithTag(ADD_PARAMETER).performKeyInput { pressKey(Key.Enter) }
-        onNodeWithTag(ADD_PARAMETER).performTextReplacement("40")
-        onNodeWithText("write a name, then = and its value, as width = 40").assertExists()
-        onNodeWithTag(ADD_PARAMETER).performKeyInput { pressKey(Key.Escape) }
+        onNodeWithTag(NEW_PARAMETER_VALUE).performTextInput("3")
+        onNodeWithTag(NEW_PARAMETER_VALUE).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals(before, session.document.parameters, "nothing is added")
+        onNodeWithTag(NEW_PARAMETER_VALUE).performKeyInput { pressKey(Key.Escape) }
+        onNodeWithTag(NEW_PARAMETER_NAME).assertDoesNotExist()
+        assertEquals(before, session.document.parameters, "Escape adds nothing")
+    }
+
+    @Test
+    fun aNewRowLeftWithNothingInItGoesAway() = runComposeUiTest {
+        setContent { App(Workspace(session)) }
+        onNodeWithContentDescription("Add parameter").performClick()
+        onNodeWithTag(NEW_PARAMETER_NAME).assertIsFocused()
+        onNodeWithTag("$NUMBER_FIELD:thickness").performClick()
+        waitForIdle()
+        onNodeWithTag(NEW_PARAMETER_NAME).assertDoesNotExist()
     }
 
     @Test
@@ -73,5 +100,24 @@ class ParametersTest {
         onNodeWithContentDescription("Remove hole").performClick()
         waitForIdle()
         assertTrue(session.document.parameters.none { it.name == "hole" })
+    }
+
+    @Test
+    fun ctrlEnterOnAParametersNameInAValueGoesToThatParameter() = runComposeUiTest {
+        session.view.select(Selection.Feature(dittocad.model.document.FeatureId("F3")))
+        setContent { App(Workspace(session)) }
+        onNodeWithTag("$NUMBER_FIELD:Radius").performClick()
+        onNodeWithTag("$NUMBER_FIELD:Radius").performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
+        waitForIdle()
+        assertEquals(Selection.Empty, session.view.selection, "the part's parameters show")
+        onNodeWithTag("$NUMBER_FIELD:hole").assertIsFocused()
+    }
+
+    @Test
+    fun theNameUnderTheCaretIsTheOneItIsInOrTouches() {
+        assertEquals("hole", nameAt("hole / 2 + 1 mm", 2))
+        assertEquals("hole", nameAt("hole / 2 + 1 mm", 4))
+        assertEquals(null, nameAt("hole / 2 + 1 mm", 7))
+        assertEquals("thickness", nameAt("2 * thickness", 13))
     }
 }

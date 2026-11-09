@@ -49,7 +49,19 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
     private inner class Pass(private val frame: RenderedFrame, private val camera: Camera) {
         private val light = (camera.eye - camera.target).normalized()
 
+        private val orthographic = camera.orthographic
+
         private fun project(p: Vec3) = camera.project(p, frame.width, frame.height)
+
+        /**
+         * The depth [weights] of the way between [depths] on the screen: in perspective depth's reciprocal runs evenly
+         * across the screen, in a parallel view depth itself.
+         */
+        private fun between(depths: List<Double>, weights: List<Double>): Double = if (orthographic) {
+            depths.zip(weights).sumOf { (depth, weight) -> depth * weight }
+        } else {
+            1.0 / depths.zip(weights).sumOf { (depth, weight) -> weight / depth }
+        }
 
         fun face(face: FaceMesh, color: Rgb, id: Int) {
             val projected = face.positions.map(::project)
@@ -88,7 +100,7 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
             val wb = signedArea(c.pixel, a.pixel, p) / area
             val wc = 1.0 - wa - wb
             if (wa < 0.0 || wb < 0.0 || wc < 0.0) return
-            val depth = 1.0 / (wa / a.depth + wb / b.depth + wc / c.depth)
+            val depth = between(listOf(a.depth, b.depth, c.depth), listOf(wa, wb, wc))
             val index = y * frame.width + x
             if (depth < frame.depth[index]) {
                 frame.depth[index] = depth
@@ -105,7 +117,8 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
                 val x = (a.pixel.x + (b.pixel.x - a.pixel.x) * t).toInt()
                 val y = (a.pixel.y + (b.pixel.y - a.pixel.y) * t).toInt()
                 val inside = x in 0 until frame.width && y in 0 until frame.height
-                if (inside && 1.0 / ((1 - t) / a.depth + t / b.depth) <= frame.depth[y * frame.width + x] * (1 + EDGE_BIAS)) {
+                val shown = if (inside) frame.depth[y * frame.width + x] else continue
+                if (between(listOf(a.depth, b.depth), listOf(1 - t, t)) <= shown + abs(shown) * EDGE_BIAS) {
                     frame.colors[y * frame.width + x] = edgeColor.argb()
                 }
             }

@@ -61,11 +61,23 @@ class NormalFoot internal constructor(val edge: Curve, val surface: Surface, val
 
     override fun transformed(transform: Transform) = NormalFoot(edge.transformed(transform), surface.transformed(transform), distance, side)
 
-    /** Where the tangent's share along [axis] changes sign, bracketed between evenly spread parameters of one turn. */
+    /** How far the edge's parameter runs: a whole turn of a closed curve, or all of a traced one. */
+    internal val reach: Double by lazy {
+        edge.period ?: when (edge) {
+            is IntersectionCurve -> edge.trace.lengths.last()
+            is TouchingBranch -> edge.span
+            else -> fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "chamfers along an open ${edge::class.simpleName} are not built yet",
+                listOf(edge.point(0.0)),
+            )
+        }
+    }
+
+    /** Where the tangent's share along [axis] changes sign, bracketed between evenly spread parameters of the edge's reach. */
     override fun extremes(axis: Vec3): List<Double> {
-        val span = period ?: return emptyList()
         val rate = { t: Double -> derivative(t) dot axis }
-        val knots = List(EXTREME_SAMPLES + 1) { span * it / EXTREME_SAMPLES }
+        val knots = List(EXTREME_SAMPLES + 1) { reach * it / EXTREME_SAMPLES }
         return knots.zipWithNext().filter { (a, b) -> (rate(a) <= 0.0) != (rate(b) <= 0.0) }.map { (a, b) -> monotoneRoot(rate, a, b) }
     }
 

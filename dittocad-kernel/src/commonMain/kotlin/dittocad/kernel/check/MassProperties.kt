@@ -4,6 +4,7 @@ import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.NormalFoot
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.math.Vec2
@@ -79,9 +80,10 @@ private fun Face.coedgeIntegral(coedge: Coedge): Integrals {
 
 /**
  * The parameters from [from] to [to] at which a curve's integral is split, each piece smooth: arcs of conics in turns of
- * at most [MAX_PIECE_ANGLE], a traced curve at its knots and halfway between them.
+ * at most [MAX_PIECE_ANGLE], a traced curve at its knots and halfway between them, a chamfer's cut where its edge is split.
  */
 private fun breaks(curve: Curve, from: Double, to: Double): List<Double> = when (curve) {
+    is NormalFoot -> breaks(curve.edge, from, to)
     is IntersectionCurve -> {
         val (low, high) = minOf(from, to) to maxOf(from, to)
         val knots = curve.knots.flatMap { knot -> curve.period?.let { listOf(knot - it, knot, knot + it) } ?: listOf(knot) }
@@ -100,7 +102,9 @@ private fun breaks(curve: Curve, from: Double, to: Double): List<Double> = when 
         val ordered = listOf(low) + inner + high
         if (from <= to) ordered else ordered.asReversed()
     }
-    is ContactCurve -> {
+    is ContactCurve -> if (curve.period == null) {
+        breaks(curve.spine, from, to)
+    } else {
         val pieces = max(1, ceil(abs(to - from) / (checkNotNull(curve.period) / CONTACT_PIECES_PER_TURN)).toInt())
         List(pieces + 1) { from + (to - from) * it / pieces }
     }

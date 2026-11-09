@@ -18,10 +18,13 @@ fun Session.newElement() {
     view.enter(id)
 }
 
-/** Makes [feature] an element of its own, named after it, where it was, and selects that element. */
+/**
+ * Makes [feature] an element of its own where it was, and selects that element. The element is named for itself, not
+ * after the feature: nothing in an element is its primary part.
+ */
 fun Session.makeElementOf(feature: FeatureId) {
     val made = document.feature(feature)
-    val (next, id) = document.addingElement(freeName(made.name, document.elements.map { it.name }), made.element)
+    val (next, id) = document.addingElement(freeName(ELEMENT, document.elements.map { it.name }), made.element)
     change(next.updating(feature) { it.copy(element = id) })
     view.select(Selection.Element(id))
 }

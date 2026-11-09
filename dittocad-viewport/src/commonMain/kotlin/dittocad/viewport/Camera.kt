@@ -11,12 +11,26 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.tan
 
-/** A ray in model space, from a pixel into the scene. */
-data class Ray(val origin: Vec3, val direction: Vec3)
+/**
+ * A ray in model space, from a pixel into the scene: the line through [origin] along unit [direction], from [from]
+ * along it on. A parallel view's rays run from minus infinity: all along the line is in front of the viewer.
+ */
+data class Ray(val origin: Vec3, val direction: Vec3, val from: Double = 0.0)
+
+/** How a view projects the model onto the screen. */
+enum class Projection {
+    /** Parallel: sizes do not shrink with distance, and parallel edges stay parallel. */
+    ORTHOGRAPHIC,
+    PERSPECTIVE,
+
+    /** In perspective, but orthographic while the view looks straight along an axis, as a view cube's face turns it. */
+    PERSPECTIVE_WITH_ORTHO_FACES,
+}
 
 /**
- * A perspective camera orbiting [target] at [distance], turned by [yaw] about Z and tilted by [pitch] above the XY
- * plane; Z is up, as in the model. [fieldOfView] is vertical, in radians.
+ * A camera orbiting [target] at [distance], turned by [yaw] about Z and tilted by [pitch] above the XY plane; Z is up,
+ * as in the model. [fieldOfView] is vertical, in radians; a parallel view shows what a perspective one would at the
+ * target, so a change of [projection] keeps the target's size on the screen.
  */
 data class Camera(
     val target: Vec3,
@@ -24,32 +38,60 @@ data class Camera(
     val yaw: Double,
     val pitch: Double,
     val fieldOfView: Double = DEFAULT_FIELD_OF_VIEW,
+    val projection: Projection = Projection.PERSPECTIVE_WITH_ORTHO_FACES,
 ) {
     /** The direction from the target to the eye. */
     val facing: Vec3 get() = Vec3(cos(pitch) * cos(yaw), cos(pitch) * sin(yaw), sin(pitch))
+
+    /** Whether the view is parallel now: always where orthographic, and with ortho faces while it looks along an axis. */
+    val orthographic: Boolean get() = when (projection) {
+        Projection.ORTHOGRAPHIC -> true
+        Projection.PERSPECTIVE -> false
+        Projection.PERSPECTIVE_WITH_ORTHO_FACES -> facing.let { maxOf(abs(it.x), abs(it.y), abs(it.z)) >= 1 - SQUARE }
+    }
+
+    /** Where the view is seen from: the eye, or for a parallel view, afar the way the eye is. */
+    val viewer: Viewer get() = if (orthographic) Viewer.afar(facing) else Viewer.at(eye)
 
     val eye: Vec3 get() = target + facing * distance
 
     internal val forward: Vec3 get() = -facing
 
     // From the yaw alone, so a view straight down or straight up keeps its bearings.
-    internal val right: Vec3 get() = Vec3(-sin(yaw), cos(yaw), 0.0)
-    internal val up: Vec3 get() = right cross forward
 
-    /** The pixel a point projects to in a [width] by [height] image, with its depth along the view, or null behind. */
+    /** The screen's right and up, as directions in the model. */
+    val right: Vec3 get() = Vec3(-sin(yaw), cos(yaw), 0.0)
+    val up: Vec3 get() = right cross forward
+
+    /**
+     * The pixel a point projects to in a [width] by [height] image, with its depth along the view from the eye, or null
+     * behind the eye; nothing is behind a parallel view.
+     */
     fun project(p: Vec3, width: Int, height: Int): Projected? {
         val offset = p - eye
         val depth = offset dot forward
-        if (depth <= NEAR) return null
-        val scale = height / (2.0 * tan(fieldOfView / 2) * depth)
+        if (!orthographic && depth <= NEAR) return null
+        val scale = height / (2.0 * tan(fieldOfView / 2) * (if (orthographic) distance else depth))
         return Projected(Vec2(width / 2.0 + (offset dot right) * scale, height / 2.0 - (offset dot up) * scale), depth)
     }
 
-    /** The ray through the centre of pixel ([x], [y]). */
+    /** The ray through the centre of pixel ([x], [y]): from the eye, or for a parallel view along the view's line there. */
     fun ray(x: Double, y: Double, width: Int, height: Int): Ray {
         val scale = 2.0 * tan(fieldOfView / 2) / height
-        val direction = forward + right * ((x - width / 2.0) * scale) - up * ((y - height / 2.0) * scale)
-        return Ray(eye, direction.normalized())
+        val across = right * ((x - width / 2.0) * scale) - up * ((y - height / 2.0) * scale)
+        return if (orthographic) {
+            Ray(eye + across * distance, forward, Double.NEGATIVE_INFINITY)
+        } else {
+            Ray(eye, (forward + across).normalized())
+        }
+    }
+
+    /** The ray the view sees [point] along, and how far along it [point] is. */
+    fun sightOf(point: Vec3): Pair<Ray, Double> = if (orthographic) {
+        Ray(point, forward, Double.NEGATIVE_INFINITY) to 0.0
+    } else {
+        val away = (point - eye).length
+        Ray(eye, (point - eye) / away) to away
     }
 
     /** [direction] as the view shows it: how far right and how far up on the screen, for a model-space direction. */
@@ -94,10 +136,18 @@ data class Camera(
         // How close to Z a direction is taken as straight up or down; far below any direction a view cube offers.
         private const val POLE = 1e-9
 
-        /** A camera that frames [bounds] from the front-right, above. */
-        fun framing(bounds: Aabb, yaw: Double = FRAMING_YAW, pitch: Double = FRAMING_PITCH): Camera {
+        // How near an axis a view must look to look straight along it: a view cube's face turns it to well within this.
+        private const val SQUARE = 1e-9
+
+        /** A camera that frames [bounds] from the front-right, above, projecting as [projection]. */
+        fun framing(
+            bounds: Aabb,
+            yaw: Double = FRAMING_YAW,
+            pitch: Double = FRAMING_PITCH,
+            projection: Projection = Projection.PERSPECTIVE_WITH_ORTHO_FACES,
+        ): Camera {
             val radius = bounds.size.length / 2
-            return Camera(bounds.center, radius / sin(DEFAULT_FIELD_OF_VIEW / 2) * FRAMING_MARGIN, yaw, pitch)
+            return Camera(bounds.center, radius / sin(DEFAULT_FIELD_OF_VIEW / 2) * FRAMING_MARGIN, yaw, pitch, projection = projection)
         }
 
         private const val FRAMING_MARGIN = 1.15

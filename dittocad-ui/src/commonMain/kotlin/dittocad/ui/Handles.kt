@@ -57,6 +57,18 @@ class Handle(
     fun movedTo(point: Vec3, towards: Vec3 = direction) = Handle(name, point, towards, length, moves, axis, start)
 }
 
+/** A handle held: [handle] as it was pressed, the size it sets now, and how that snaps. */
+class LiveDrag(val handle: Handle, val length: Double, val snap: Snap) {
+    /** Where the size is measured from: the face's place at no size, back along the handle from where it was pressed. */
+    val base: Vec3 get() = handle.at - handle.direction * handle.length
+
+    /** Where the face is now. */
+    val end: Vec3 get() = base + handle.direction * length
+
+    /** How far the face has moved out since the handle was pressed; less than nothing where it moved in. */
+    val change: Double get() = length - handle.length
+}
+
 /** What dragging a handle changes: [Numbers], or nothing, for the reason [Not] gives. */
 sealed interface Moves {
     data class Numbers(val terms: List<Term>) : Moves
@@ -83,10 +95,11 @@ data class Change(val number: Target, val expression: String)
 /**
  * The handles of [feature]'s faces, where it is an extrusion whose numbers all evaluate: the end it sweeps to, which
  * its distance moves, and the start, which its origin and distance move together; a rectangle's sides, its far sides by
- * its width and height, its near ones by its origin with them; a circle's side by its radius, on the side that faces a
- * viewer looking from [facing]. A sketched extrusion's end moves by its distance; its start is its sketch's.
+ * its width and height, its near ones by its origin with them; a circle's side by its radius, at half the sweep's
+ * height on the edge of the circle as seen, pointing out towards the screen's [right]. A sketched extrusion's end moves
+ * by its distance; its start is its sketch's.
  */
-fun handlesOf(feature: Feature, parameters: Map<String, Quantity>, sketches: Map<FeatureId, SolvedSketch>, facing: Vec3): List<Handle> {
+fun handlesOf(feature: Feature, parameters: Map<String, Quantity>, sketches: Map<FeatureId, SolvedSketch>, right: Vec3): List<Handle> {
     val extrude = feature.definition as? FeatureDefinition.Extrude ?: return emptyList()
     val numbers = Numbers(extrude, parameters)
     val distance = numbers.length(extrude.distance) ?: return emptyList()
@@ -119,8 +132,8 @@ fun handlesOf(feature: Feature, parameters: Map<String, Quantity>, sketches: Map
             true,
         )
     }
-    // A radius drags from any side: from the one the viewer sees, or along the plane's x seen square on.
-    val seen = (facing - frame.z * (facing dot frame.z)).takeIf { it.length > SIDE_ON }?.normalized() ?: frame.x
+    // A radius drags from any side: from the edge the screen's right points to, across the view, never at the eye.
+    val seen = (right - frame.z * (right dot frame.z)).takeIf { it.length > SIDE_ON }?.normalized() ?: frame.x
     return Profile(frame, sweep * HALF, seen, numbers).handles(extrude.profile) + end + start
 }
 
@@ -243,34 +256,82 @@ fun handlesMoving(face: FaceKey, handles: List<Handle>, mesh: FaceMesh?): List<H
     val surface = face.face.surface
     val normal = surface.normal(surface.parameters(handle.at))
     val moves = abs(surface.signedDistance(handle.at)) <= ON_FACE && abs(normal dot handle.direction) >= ALONG_NORMAL
-    val middle = mesh?.let(::middleOf)?.let { surface.point(surface.parameters(it)) }
+    val middle = mesh?.let { middleOf(face, it) }
+    val onFace = face.face.locate(handle.at, Tolerance.DEFAULT) != Containment.OUTSIDE
     when {
         !moves -> null
-        middle == null -> handle.takeIf { face.face.locate(it.at, Tolerance.DEFAULT) != Containment.OUTSIDE }
+        // A radius's handle stays on the edge of the circle as seen, where it is on the face: a curved face's middle
+        // can be anywhere round it.
+        handle.axis != null && onFace -> handle
+        middle == null -> handle.takeIf { onFace }
         else -> handle.movedTo(middle, surface.normal(surface.parameters(middle)) * sign(normal dot handle.direction))
     }
 }
 
 /**
- * A handle for [face] that does not drag, standing on its middle as [mesh] shows it, saying [why]: where nothing can
- * move the face yet, the user sees so, and why, where they would look for a handle.
+ * The middle of [face] as [mesh] shows it: its centre of area, on its surface, where that is on the face, else the
+ * point of the face nearest it. It moves smoothly as the face changes, never hopping from one place to another.
  */
-fun handleNotMoving(face: FaceKey, mesh: FaceMesh, why: String): Handle? {
-    val surface = face.face.surface
-    val middle = middleOf(mesh)?.let { surface.point(surface.parameters(it)) } ?: return null
-    val out = surface.normal(surface.parameters(middle)) * (if (face.face.forward) 1.0 else -1.0)
-    return Handle(HandleName.FACE, middle, out, 0.0, Moves.Not(why))
-}
-
-/** The middle of a face's mesh: the middle of its triangle nearest its centre of area, so it is on the face itself. */
-private fun middleOf(mesh: FaceMesh): Vec3? {
+private fun middleOf(face: FaceKey, mesh: FaceMesh): Vec3? {
     val triangles = (mesh.triangles.indices step CORNERS).map { t ->
         Triple(mesh.positions[mesh.triangles[t]], mesh.positions[mesh.triangles[t + 1]], mesh.positions[mesh.triangles[t + 2]])
     }
     val area = triangles.sumOf { (a, b, c) -> ((b - a) cross (c - a)).length }
     if (area == 0.0) return null
     val centre = triangles.fold(Vec3.ZERO) { sum, (a, b, c) -> sum + (a + b + c) * (((b - a) cross (c - a)).length / (CORNERS * area)) }
-    return triangles.map { (a, b, c) -> (a + b + c) / CORNERS.toDouble() }.minByOrNull { it.distanceTo(centre) }
+    val surface = face.face.surface
+    val onSurface = surface.point(surface.parameters(centre))
+    return if (face.face.locate(onSurface, Tolerance.DEFAULT) != Containment.OUTSIDE) {
+        onSurface
+    } else {
+        triangles.map { closestOn(onSurface, it) }.minByOrNull { it.distanceTo(onSurface) }
+    }
+}
+
+/** The point of triangle [corners] nearest [point]. */
+private fun closestOn(point: Vec3, corners: Triple<Vec3, Vec3, Vec3>): Vec3 {
+    val (a, b, c) = corners
+    val sides = listOf(a to b, b to c, c to a)
+    val normal = (b - a) cross (c - a)
+    val flat = (normal dot normal).takeIf { it > 0.0 }?.let { point - normal * (((point - a) dot normal) / it) }
+    val inside = flat != null && sides.all { (u, v) -> (((v - u) cross (flat - u)) dot normal) >= 0.0 }
+    return if (inside) flat else sides.map { (u, v) -> onSegment(point, u, v) }.minBy { it.distanceTo(point) }
+}
+
+/** The point of the segment from [from] to [to] nearest [point]. */
+private fun onSegment(point: Vec3, from: Vec3, to: Vec3): Vec3 {
+    val along = to - from
+    val squared = along dot along
+    return if (squared == 0.0) from else from + along * (((point - from) dot along) / squared).coerceIn(0.0, 1.0)
+}
+
+/**
+ * The handles as they were when one was pressed: while it is held each keeps its place on its face, moving only along
+ * its own arrow as its face moves, so none jumps about as the face changes under it; let go, they are as the faces are.
+ */
+class HeldHandles {
+    private var atPress: Pair<FeatureId, List<Handle>>? = null
+
+    /** [now], or while [drag] is held, the handles as pressed, each moved along its arrow as far as its face has. */
+    fun steady(now: Pair<FeatureId, List<Handle>>?, drag: LiveDrag?): Pair<FeatureId, List<Handle>>? {
+        if (drag == null) atPress = now
+        val pressed = atPress
+        if (drag == null || pressed == null) return now
+        val current = now?.second.orEmpty().associateBy { it.name }
+        return pressed.first to pressed.second.map { before ->
+            val after = current[before.name]
+            val moved = after?.let { (it.at - before.at) dot before.direction } ?: if (before.name == drag.handle.name) drag.change else 0.0
+            Handle(
+                before.name,
+                before.at + before.direction * moved,
+                before.direction,
+                after?.length ?: before.length,
+                before.moves,
+                before.axis,
+                before.start,
+            )
+        }
+    }
 }
 
 /**
@@ -294,7 +355,10 @@ fun stepFor(millimetresPerPixel: Double, snap: Snap = Snap.ZOOM): Double {
 }
 
 /** [length] rounded to a whole number of [step]s, never shorter than one step. */
-fun snapped(length: Double, step: Double): Double = (kotlin.math.round(length / step) * step).coerceAtLeast(step)
+fun snapped(length: Double, step: Double): Double = stepped(length, step).coerceAtLeast(step)
+
+/** [change] rounded to a whole number of [step]s, either way. */
+fun stepped(change: Double, step: Double): Double = kotlin.math.round(change / step) * step
 
 private fun Vec3.axis(axis: Int): Double = when (axis) {
     0 -> x
@@ -311,7 +375,6 @@ object HandleName {
     const val WIDTH_START = "Width from the start"
     const val HEIGHT_START = "Height from the start"
     const val RADIUS = "Radius"
-    const val FACE = "Face"
 }
 
 private const val FORMULA = "A formula sets it: edit the formula to change it"

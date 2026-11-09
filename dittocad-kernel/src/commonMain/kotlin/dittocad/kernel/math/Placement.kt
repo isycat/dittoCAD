@@ -122,6 +122,13 @@ data class Aabb(val min: Vec3, val max: Vec3) {
         return near <= far
     }
 
+    /** The box's eight corners. */
+    val corners: List<Vec3>
+        get() = listOf(min.x, max.x).flatMap { x -> listOf(min.y, max.y).flatMap { y -> listOf(min.z, max.z).map { z -> Vec3(x, y, z) } } }
+
+    /** How far the box reaches along the unit [direction] from [origin]: the most any point of it lies ahead. */
+    fun reachAlong(origin: Vec3, direction: Vec3): Double = corners.maxOf { (it - origin) dot direction }
+
     /** The box both boxes cover; inverted along an axis where they do not overlap. */
     fun intersection(other: Aabb): Aabb = Aabb(
         Vec3(max(min.x, other.min.x), max(min.y, other.min.y), max(min.z, other.min.z)),

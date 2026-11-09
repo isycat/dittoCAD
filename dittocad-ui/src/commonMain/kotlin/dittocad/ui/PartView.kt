@@ -46,6 +46,18 @@ class PartView(private val session: Session) {
     /** A handle clicked: the next click on the model brings its size to what it picks; null while nothing waits. */
     var reaching: Reaching? by mutableStateOf(null)
 
+    /** The handle being held, and the size it sets now, while it is: shown heads-up and drawn as a dimension. */
+    var dragging: LiveDrag? by mutableStateOf(null)
+
+    /** Whether the list an empty part starts with was dismissed. */
+    var startDismissed: Boolean by mutableStateOf(false)
+
+    /** Which sizes a picked face shows where no definition drives them. */
+    var faceSizes: FaceSizes by mutableStateOf(FaceSizes.OVERALL)
+
+    /** The parameter asked for, by a name in a value: its row in the inspector takes the keyboard, then lets go of this. */
+    var goingTo: String? by mutableStateOf(null)
+
     /** The sketch being edited in place, and what is happening in it. */
     val sketch = SketchMode()
 
@@ -86,7 +98,7 @@ class PartView(private val session: Session) {
     }
 
     fun frameAll() {
-        camera = framing(shown)
+        camera = framing(shown).copy(projection = camera.projection)
     }
 
     /** Frames the selection's faces, keeping the direction the view looks from. */
@@ -95,7 +107,7 @@ class PartView(private val session: Session) {
         val bounds = faces.flatMap { key -> shown.bodies.first { it.id == key.body }.mesh.faces.first { it.face == key.face }.positions }
             .map { Aabb(it, it) }
             .reduce(Aabb::union)
-        camera = Camera.framing(bounds, camera.yaw, camera.pitch)
+        camera = Camera.framing(bounds, camera.yaw, camera.pitch, camera.projection)
     }
 
     /** The bodies [picked] touches: those of the picked faces, the picked body, or those a picked feature made or changed. */

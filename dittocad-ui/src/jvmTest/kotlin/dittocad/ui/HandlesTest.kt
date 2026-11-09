@@ -1,13 +1,19 @@
 package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.evaluation.makerOf
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -24,7 +30,7 @@ class HandlesTest {
         sample.document.feature(feature),
         sample.evaluation.parameters.document,
         sample.evaluation.sketches,
-        sample.view.camera.facing,
+        sample.view.camera.right,
     )
 
     private fun distanceOf(feature: FeatureId) = (sample.document.feature(feature).definition as FeatureDefinition.Extrude).distance
@@ -116,17 +122,78 @@ class HandlesTest {
             moveTo(center)
             press()
         }
-        onNodeWithTag(HELD_SIZE).assertExists()
+        onNodeWithTag(HEADS_UP).assertExists()
         grip.performMouseInput {
             repeat(6) { moveBy(Offset(0f, 10f), delayMillis = 16) }
             release()
         }
         waitForIdle()
-        onNodeWithTag(HELD_SIZE).assertDoesNotExist()
+        onNodeWithTag(HEADS_UP).assertDoesNotExist()
         assertTrue(distanceOf(hole) != "-40 mm", "the cut's distance follows the drag: ${distanceOf(hole)}")
         assertTrue(distanceOf(hole).startsWith("-"), "and keeps its sign")
         sample.undo()
         assertEquals("-40 mm", distanceOf(hole), "one undo takes the whole drag back")
+    }
+
+    @Test
+    fun aDragBroughtBackToThePressIsExactlyWhereItBeganAndTheHeadsUpShowsTheChangeSigned() = runComposeUiTest {
+        sample.view.select(Selection.Feature(hole))
+        setContent { App(Workspace(sample)) }
+        val grip = onNodeWithTag("$DRAG_HANDLE:${HandleName.DISTANCE}")
+        grip.performMouseInput {
+            moveTo(center)
+            press()
+            repeat(5) { moveBy(Offset(0f, 9f), delayMillis = 16) }
+        }
+        waitForIdle()
+        val shown = onAllNodes(hasAnyAncestor(hasTestTag(HEADS_UP))).fetchSemanticsNodes()
+            .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+        assertTrue(shown.any { it.startsWith("+") || it.startsWith("−") }, "the change alone, signed: $shown")
+        assertTrue(shown.none { it.contains("Distance") }, "no name before it: $shown")
+        grip.performMouseInput {
+            repeat(5) { moveBy(Offset(0f, -9f), delayMillis = 16) }
+            release()
+        }
+        waitForIdle()
+        assertEquals("-40 mm", distanceOf(hole), "back at the press, nothing has moved")
+    }
+
+    @Test
+    fun twoPickedFlatFacesShowTheDistanceBetweenParallelPlanesOrTheAngleBetweenThem() {
+        fun face(name: String) = sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.$name") }
+        sample.view.select(Selection.Faces(listOf(face("top"), face("bottom"))))
+        val apart = annotationsOf(sample).single()
+        assertTrue(apart is dittocad.viewport.Annotation.Span, "a distance: $apart")
+        assertEquals("20", apart.text)
+        sample.view.select(Selection.Faces(listOf(face("top"), face("side0"))))
+        val angle = annotationsOf(sample).single()
+        assertTrue(angle is dittocad.viewport.Annotation.Note, "an angle: $angle")
+        assertTrue(angle.text.startsWith("90"), "square: ${angle.text}")
+    }
+
+    @Test
+    fun aSecondDragMovesAsFarAsTheFirstForTheSameTravel() = runComposeUiTest {
+        val workspace = Workspace(sample)
+        // Parallel, so a millimetre is as many pixels wherever the face goes.
+        sample.view.camera = sample.view.camera.copy(projection = dittocad.viewport.Projection.ORTHOGRAPHIC)
+        sample.view.select(Selection.Feature(hole))
+        setContent { App(workspace) }
+        fun millimetres() = Regex("-?[0-9.]+").find(distanceOf(hole))!!.value.toDouble()
+        fun drag() {
+            onNodeWithTag("$DRAG_HANDLE:${HandleName.DISTANCE}").performMouseInput {
+                moveTo(center)
+                press()
+                repeat(6) { moveBy(Offset(0f, 10f), delayMillis = 16) }
+                release()
+            }
+            waitForIdle()
+        }
+        val before = millimetres()
+        drag()
+        val first = millimetres() - before
+        assertTrue(first != 0.0, "the first drag moves the face")
+        drag()
+        assertEquals(first, millimetres() - before - first, 1e-9, "the second drag moves it as far again, no more and no less")
     }
 
     @Test
@@ -143,8 +210,71 @@ class HandlesTest {
         waitForIdle()
         assertEquals("-40 mm", distanceOf(hole), "inside the dead zone nothing moves")
         assertEquals(HandleName.DISTANCE, sample.view.reaching?.handle?.name, "a click picks the handle")
-        onNodeWithTag(REACH_HINT).assertExists()
         assertTrue(workspace.runKeys("Escape"))
         assertEquals(null, sample.view.reaching, "Escape stops waiting")
+    }
+
+    @Test
+    fun aRadiusHandlePointsAcrossTheScreenNeverAtTheEye() {
+        val radius = handles(hole).single { it.name == HandleName.RADIUS }
+        assertEquals(0.0, radius.direction dot sample.view.camera.facing, 1e-9)
+        assertEquals(10.0, radius.at.z, 1e-9, "at half the cut's height")
+    }
+
+    @Test
+    fun aCutShowsTheHandlesOfAllItsFacesForItsOwnAreNotThereToPick() = runComposeUiTest {
+        sample.view.select(Selection.Feature(hole))
+        setContent { App(Workspace(sample)) }
+        onNodeWithTag("$DRAG_HANDLE:${HandleName.START}").assertExists()
+        onNodeWithTag("$DRAG_HANDLE:${HandleName.DISTANCE}").assertExists()
+        onNodeWithTag("$DRAG_HANDLE:${HandleName.RADIUS}").assertExists()
+    }
+
+    @Test
+    fun aPressHeldStillAndLetGoChangesNothingAndPicksNothing() = runComposeUiTest {
+        sample.view.select(Selection.Feature(hole))
+        setContent { App(Workspace(sample)) }
+        onNodeWithTag("$DRAG_HANDLE:${HandleName.DISTANCE}").performMouseInput {
+            moveTo(center)
+            press()
+            advanceEventTime(1_000)
+            release()
+        }
+        waitForIdle()
+        assertEquals("-40 mm", distanceOf(hole))
+        assertEquals(null, sample.view.reaching, "a long still hold is no click")
+    }
+
+    @Test
+    fun aFaceNothingCanDragShowsNoHandle() = runComposeUiTest {
+        sample.view.select(sample.scene.faces.first { makerOf(it.face.name) == FeatureId("F2") })
+        setContent { App(Workspace(sample)) }
+        waitForIdle()
+        assertEquals(null, handlesShown(sample), "the code volume's face has no handle")
+        onAllNodes(hasTestTag("$DRAG_HANDLE:${HandleName.DISTANCE}")).assertCountEquals(0)
+    }
+
+    @Test
+    fun aHeldHandleKeepsItsPlaceOnItsFaceAndMovesOnlyAlongItsArrow() {
+        val pressed = handles(plate).first { it.name == HandleName.DISTANCE }
+        val held = HeldHandles()
+        held.steady(plate to listOf(pressed), null)
+        val drag = LiveDrag(pressed, pressed.length + 5.0, Snap.ZOOM)
+        // The face grew 5 out, and its middle moved 30 across it: the handle goes the 5 and stays where it was across.
+        val now = pressed.movedTo(
+            pressed.at + pressed.direction * 5.0 + Vec3(30.0, 0.0, 0.0) - pressed.direction * (Vec3(30.0, 0.0, 0.0) dot pressed.direction),
+        )
+        val steady = checkNotNull(held.steady(plate to listOf(now), drag)).second.single()
+        assertEquals(pressed.at + pressed.direction * 5.0, steady.at)
+        assertEquals(now.at, checkNotNull(held.steady(plate to listOf(now), null)).second.single().at, "let go, it is where its face is")
+    }
+
+    @Test
+    fun aSelectedFaceShowsItsOwnSizesToEditByAClick() = runComposeUiTest {
+        sample.view.select(sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.top") })
+        setContent { App(Workspace(sample)) }
+        onNodeWithTag("$DRIVEN_SIZE:${SizeField.WIDTH.label}").assertExists()
+        onNodeWithTag("$DRIVEN_SIZE:${SizeField.HEIGHT.label}").assertExists()
+        onNodeWithTag("$DRIVEN_SIZE:${SizeField.DISTANCE.label}").assertDoesNotExist()
     }
 }

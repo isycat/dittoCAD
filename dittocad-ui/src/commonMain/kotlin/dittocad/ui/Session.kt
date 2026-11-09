@@ -65,6 +65,11 @@ class Session(document: Document, title: String, place: String? = null, private 
         gestureStart = document
     }
 
+    /** Puts the part back as it was when the drag began, the drag still under way: it has come back where it started. */
+    fun backToGestureStart() {
+        gestureStart?.takeIf { it != document }?.let(::show)
+    }
+
     /** Ends the drag [beginGesture] started: what it changed becomes one edit that can be undone. */
     fun endGesture() {
         val start = gestureStart ?: return

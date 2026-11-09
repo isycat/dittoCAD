@@ -3,6 +3,7 @@ package dittocad.kernel.blend
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
@@ -50,15 +51,14 @@ internal class Joint(
 internal class Corners(
     private val sweeps: Map<Edge, Sweep>,
     private val arcs: Map<Edge, Rim>,
-    private val balls: Map<Edge, RollingBall>,
-    private val varying: Map<Edge, VaryingSweep>,
+    private val alone: Map<Edge, Ending>,
     val name: String,
     val tolerance: Tolerance,
 ) {
     fun joint(vertex: Vertex, turns: List<Turn>): Joint {
         val edges = turns.flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct()
         val faces = turns.map(Turn::face)
-        if (edges.any { it in balls || it in varying }) return aloneEnd(vertex, turns, edges, faces)
+        if (edges.any { it in alone }) return aloneEnd(vertex, turns, edges, faces)
         if (edges.any { it in arcs }) return junction(vertex, turns, edges, faces)
         requireBuildable(vertex, edges, faces)
         val blended = edges.filter { it in sweeps }.map(sweeps::getValue)
@@ -319,13 +319,26 @@ internal class Corners(
         )
     }
 
-    /** A rolling ball's or a varying fillet's blend ends at a corner it reaches alone, cut there by the third face. */
+    /**
+     * A rolling ball's, a varying fillet's or a curved chamfer's blend ends at a corner it reaches alone, cut there by the
+     * third face; two varying fillets sharing a face at a corner of three meet in a seam.
+     */
     private fun aloneEnd(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>): Joint {
-        val blended = edges.filter { it in balls || it in varying || it in arcs || it in sweeps }
+        val blended = edges.filter { it in alone || it in arcs || it in sweeps }
         val meeting = "blends on curved edges or of varying radius meeting another blend at a corner"
+        if (blended.size == 2 && faces.size == CORNER_FACES) {
+            val cones = blended.mapNotNull { alone[it] }.filter { it.edge.curve is Line && it.surface is Cone }
+            if (cones.size == 2) {
+                val (a, b) = cones
+                val between = { f: Face, h: Face ->
+                    edges.single { edge -> turns.count { it.touches(edge) && (it.face === f || it.face === h) } == 2 }
+                }
+                return RoundMitre(vertex, a, b, between, tolerance).joint()
+            }
+        }
         if (blended.size > 1) notBuilt(meeting, vertex, faces.map(Face::name))
         val edge = blended.single()
-        return cutEnd(vertex, balls[edge]?.ending ?: varying.getValue(edge).ending, turns, faces, tolerance)
+        return cutEnd(vertex, alone.getValue(edge), turns, faces, tolerance)
     }
 
     /**

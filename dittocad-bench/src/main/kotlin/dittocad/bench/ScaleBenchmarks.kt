@@ -11,9 +11,9 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import dittocad.model.document.Document
-import dittocad.model.document.ExtrudeOperation
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
@@ -45,10 +45,10 @@ private fun joinedSample(height: String): Document = Document()
             ProfileDefinition.Circle("8 mm"),
             "-40 mm",
             origin = listOf("70 mm", "20 mm", "30 mm"),
-            operation = ExtrudeOperation.Cut(),
+            operation = Operation.Cut(),
         ),
     ).first
-    .adding("cylinder", FeatureDefinition.Extrude(ProfileDefinition.Circle("10 mm"), "height", operation = ExtrudeOperation.Join())).first
+    .adding("cylinder", FeatureDefinition.Extrude(ProfileDefinition.Circle("10 mm"), "height", operation = Operation.Join())).first
 
 /** A square plate [holes] by [holes] square holes, each 4 faces, so 4·holes² + 6 faces in all. */
 private fun perforated(holes: Int, at: Vec3, name: String): Body {
@@ -91,7 +91,7 @@ private fun drilledSketch(holes: Int, thickness: String): Document {
                 ProfileDefinition.Circle("${pitch / 6} mm"),
                 "-100 mm",
                 origin = listOf("${pitch / 2} mm", "${pitch / 2} mm", "50 mm"),
-                operation = ExtrudeOperation.Cut(),
+                operation = Operation.Cut(),
             ),
         ).first
 }

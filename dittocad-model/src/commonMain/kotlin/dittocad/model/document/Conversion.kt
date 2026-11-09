@@ -39,8 +39,6 @@ class Conversions(private val scripts: Frontend) {
         val read = definition.instruction(feature.id.value)
         val refusal = when {
             read == null -> "an extrusion of a sketch has no code form yet"
-            definition.operation != ExtrudeOperation.NewBody ->
-                "a cut or join acts on bodies other features make; a script builds its own bodies"
             definition.plane != SketchPlane.XY -> "only extrusions on the XY plane have a code form yet"
             else -> null
         }
@@ -55,7 +53,7 @@ class Conversions(private val scripts: Frontend) {
     fun toVisual(definition: FeatureDefinition.Code, parameters: Map<String, Quantity>): Conversion =
         when (val run = scripts.run(definition.source, parameters)) {
             is Checked.Rejected -> run.diagnostics.first().let { Conversion.NotConvertible(it.message, it.span) }
-            is Checked.Accepted -> visualOf(run.value)
+            is Checked.Accepted -> visualOf(run.value, definition.operation)
         }
 
     private fun codeOf(feature: Feature, extrusion: Solid.Extrusion, parameters: Map<String, Quantity>): Conversion =
@@ -66,11 +64,12 @@ class Conversions(private val scripts: Frontend) {
             } else {
                 val solid = Solid.Moved(extrusion.copy(origin = Point.ORIGIN), extrusion.origin)
                 val body = DeclaredBody(identifier(feature.name), solid, Span(0, 0))
-                Conversion.Converted(FeatureDefinition.Code(scripts.write(Declarations(bodies = listOf(body)))))
+                val definition = feature.definition as FeatureDefinition.Extrude
+                Conversion.Converted(FeatureDefinition.Code(scripts.write(Declarations(bodies = listOf(body))), definition.operation))
             }
         }
 
-    private fun visualOf(script: Script): Conversion {
+    private fun visualOf(script: Script, operation: Operation): Conversion {
         val body = script.declarations.bodies.singleOrNull()
             ?: return Conversion.NotConvertible("the script declares ${script.declarations.bodies.size} bodies; an extrusion makes one")
         val (extrusion, origin) = when (val solid = body.solid) {
@@ -86,7 +85,14 @@ class Conversions(private val scripts: Frontend) {
             is Profile.Circle -> ProfileDefinition.Circle(shape.radius.toMaths())
         }
         return Conversion.Converted(
-            FeatureDefinition.Extrude(profile, extrusion.distance.toMaths(), origin = origin.coordinates.map { it.toMaths() }),
+            FeatureDefinition.Extrude(
+                profile,
+                extrusion.distance.toMaths(),
+                origin = origin.coordinates.map {
+                    it.toMaths()
+                },
+                operation = operation,
+            ),
             script.declarations.parameters.map { Parameter(it.name, it.value.toMaths()) },
         )
     }

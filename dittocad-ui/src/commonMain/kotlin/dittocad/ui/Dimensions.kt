@@ -21,15 +21,19 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -70,7 +74,7 @@ fun Dimensions(
     driven: List<DrivenSize> = emptyList(),
     check: (DrivenSize) -> (String) -> FieldCheck = { { text -> FieldCheck.Valid(null, text.trim()) } },
     onSet: (DrivenSize, String) -> Unit = { _, _ -> },
-    avoid: List<Offset> = emptyList(),
+    avoid: List<Pair<Offset, Offset>> = emptyList(),
 ) {
     val measurer = rememberTextMeasurer()
     val colors = MaterialTheme.colorScheme
@@ -80,7 +84,7 @@ fun Dimensions(
     // What the geometry measures, where nothing drives it yet, is drawn muted: it is information, not a dimension.
     val muted = Style(colors.outline, text.copy(color = colors.onSurfaceVariant), measurer)
     val project = { p: Vec3 -> camera.project(p, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) } }
-    val clear = Clear(avoid, with(density) { CLEAR.toPx() })
+    val clear = Clear(avoid, with(density) { CLEAR.toPx() }, camera.facing)
     Canvas(Modifier.fillMaxSize()) {
         annotations.forEach { drawAnnotation(it, project, style, labelled = true, clear) }
         driven.forEach { drawAnnotation(it.annotation, project, if (it.measured) muted else style, labelled = false, clear) }
@@ -96,7 +100,8 @@ fun Dimensions(
                 Text(
                     size.annotation.text,
                     style = shown.text,
-                    modifier = Modifier.rotate(place.angle).testTag("$DRIVEN_SIZE:${size.label}").clickable { editing = size.label }
+                    modifier = Modifier.rotate(place.angle).testTag("$DRIVEN_SIZE:${size.label}").pointerHoverIcon(PointerIcon.Hand)
+                        .clickable { editing = size.label }
                         .padding(horizontal = 2.dp),
                 )
             }
@@ -155,38 +160,48 @@ private class Style(val line: Color, val text: TextStyle, val measurer: TextMeas
     fun size(label: String): IntSize = measurer.measure(label, text).size
 }
 
-/** Points no size label may lie on, and how far from each it keeps. */
-private class Clear(val points: List<Offset>, val distance: Float) {
-    /** [at], moved straight down until it is [distance] from every point. */
-    fun away(at: Offset): Offset = points.fold(at) { place, point ->
-        val off = place - point
-        if (off.getDistance() >= distance) place else Offset(place.x, point.y + distance)
-    }
+/**
+ * The handles a note may stand at, each its foot and the direction its arrow points on screen, how far from a foot a
+ * note keeps, and the direction the view looks from.
+ */
+private class Clear(val points: List<Pair<Offset, Offset>>, val distance: Float, val facing: Vec3) {
+    /**
+     * Where a note meant for [at] goes: at a handle's foot it stands on the tail side of the arrow, opposite where it
+     * points, always: the note and the handle each have their one place, and neither moves for the other.
+     */
+    fun away(at: Offset): Offset = points.firstOrNull { (foot, _) -> (at - foot).getDistance() < distance }
+        ?.let { (foot, along) -> foot - along * distance } ?: at
 }
 
 /** Where a size's text goes: its [centre], its [angle] in degrees, and whether it sits in a [gap] in its line. */
-private class LabelPlace(val centre: Offset, val angle: Float, val gap: Boolean)
+private class LabelPlace(val centre: Offset, val angle: Float, val gap: Boolean, val printed: Matrix? = null)
 
 /** Where a size's line is drawn: on its geometry, or set off beside it, with the ends of its extension lines. */
 private class SpanLine(val from: Offset, val to: Offset, val start: Offset, val end: Offset, val side: Offset?)
 
-private fun spanLine(span: Annotation.Span, project: (Vec3) -> Offset?, density: Density): SpanLine? = with(density) {
+private fun spanLine(span: Annotation.Span, project: (Vec3) -> Offset?, density: Density, facing: Vec3): SpanLine? = with(density) {
     val from = project(span.from) ?: return null
     val to = project(span.to) ?: return null
     val along = to - from
     if (along.getDistance() < MIN_SPAN.toPx()) return null
     val away = span.away ?: return SpanLine(from, to, from, to, null)
-    val square = Offset(-along.y, along.x) / along.getDistance()
-    val hint = project(span.from + away * (span.from.distanceTo(span.to) * HINT))?.minus(from)
-    val side = if (hint != null && (hint.x * square.x + hint.y * square.y) < 0) -square else square
+    val length = along.getDistance()
+    val square = Offset(-along.y, along.x) / length
+    // The set-off direction in the face's plane, as seen.
+    val inPlane = project(span.from + away.normalized() * span.from.distanceTo(span.to))?.minus(from)?.takeIf { it.getDistance() > 0f }
+    val toward = if (inPlane != null && (inPlane.x * square.x + inPlane.y * square.y) < 0) -square else square
+    // In the plane, turning square to the view only as the plane turns edge-on, smoothly: no jump as the view turns.
+    val inPlaneWeight = planeWeight((span.to - span.from) cross away, facing)
+    val blended = inPlane?.let { toward * (1 - inPlaneWeight) + it / it.getDistance() * inPlaneWeight } ?: toward
+    val side = blended / blended.getDistance()
     val gap = side * GAP.toPx()
     SpanLine(from, to, from + gap, to + gap, side)
 }
 
 /** The line a size's text goes along: a span's, or a radius's from its centre; null for a note. */
-private fun lineOf(annotation: Annotation, project: (Vec3) -> Offset?, density: Density): Triple<Offset, Offset, Offset?>? =
+private fun lineOf(annotation: Annotation, project: (Vec3) -> Offset?, density: Density, facing: Vec3): Triple<Offset, Offset, Offset?>? =
     when (annotation) {
-        is Annotation.Span -> spanLine(annotation, project, density)?.let { Triple(it.start, it.end, it.side) }
+        is Annotation.Span -> spanLine(annotation, project, density, facing)?.let { Triple(it.start, it.end, it.side) }
         is Annotation.Radius -> project(annotation.centre)?.let { centre -> project(annotation.to)?.let { Triple(centre, it, null) } }
         is Annotation.Note -> null
     }
@@ -197,8 +212,13 @@ private fun lineOf(annotation: Annotation, project: (Vec3) -> Offset?, density: 
  * [clear] of handles.
  */
 private fun placeLabel(annotation: Annotation, project: (Vec3) -> Offset?, density: Density, size: IntSize, clear: Clear): LabelPlace? {
-    if (annotation is Annotation.Note) return project(annotation.at)?.let { LabelPlace(clear.away(it), 0f, gap = false) }
-    val (start, end, side) = lineOf(annotation, project, density) ?: return null
+    if (annotation is Annotation.Note) {
+        return project(annotation.at)?.let {
+            val centre = clear.away(it)
+            LabelPlace(centre, 0f, gap = false, printed = printedOn(annotation, project, clear.facing, centre))
+        }
+    }
+    val (start, end, side) = lineOf(annotation, project, density, clear.facing) ?: return null
     val along = end - start
     val length = along.getDistance()
     if (length == 0f) return null
@@ -210,6 +230,70 @@ private fun placeLabel(annotation: Annotation, project: (Vec3) -> Offset?, densi
     // Beside a short line: on the side it is set off to, or above it on the screen.
     val square = side ?: Offset(unit.y, -unit.x).let { if (it.y > 0) -it else it }
     return LabelPlace(middle + square * (size.height / 2f + with(density) { BESIDE.toPx() }), angle, gap = false)
+}
+
+/**
+ * How much a size or note on a plane with [normal] lies in it rather than square to the view from [facing]: wholly in
+ * it until the plane is seen nearly edge-on, then turning to the view, smoothly.
+ */
+private fun planeWeight(normal: Vec3, facing: Vec3): Float {
+    if (normal.length == 0.0 || facing.length == 0.0) return 0f
+    val faceOn = kotlin.math.abs(normal.normalized() dot facing.normalized()).toFloat()
+    val t = ((faceOn - EDGE_ON) / (FACE_ON - EDGE_ON)).coerceIn(0f, 1f)
+    // Smooth at both ends: t squared times three less twice t.
+    return t * t * (1 + 2 * (1 - t))
+}
+
+/**
+ * How a note is drawn centred at [centre]: printed on its face, along the face's [Annotation.Note.along], as the face
+ * is seen there, reading left to right and never mirrored; turning to upright and square to the view only as the face
+ * turns edge-on. Upright where the note has no face.
+ */
+private fun printedOn(note: Annotation.Note, project: (Vec3) -> Offset?, facing: Vec3, centre: Offset): Matrix {
+    val normal = note.normal ?: return placed(Offset(1f, 0f), Offset(0f, 1f), centre)
+    val (across, down) = faceAxes(note, normal, project) ?: return placed(Offset(1f, 0f), Offset(0f, 1f), centre)
+    // Its turn, width, slant and height, each blended from upright by how much it lies in the plane.
+    val weight = planeWeight(normal, facing)
+    val turn = atan2(across.y, across.x) * weight
+    val width = 1f + (across.getDistance() - 1f) * weight
+    val unit = across / across.getDistance()
+    val slant = (down.x * unit.x + down.y * unit.y) * weight
+    val height = 1f + ((-unit.y * down.x + unit.x * down.y) - 1f) * weight
+    val turned = Offset(kotlin.math.cos(turn), kotlin.math.sin(turn))
+    val square = Offset(-turned.y, turned.x)
+    return placed(turned * width, turned * slant + square * height, centre)
+}
+
+/**
+ * [note]'s face's directions as drawn at the note, along it and down it, scaled so the less foreshortened is a pixel
+ * for a pixel, reading left to right and never mirrored; null where the view cannot draw them.
+ */
+private fun faceAxes(note: Annotation.Note, normal: Vec3, project: (Vec3) -> Offset?): Pair<Offset, Offset>? {
+    val along = note.along?.normalized()
+    val at = project(note.at)
+    val step = note.at.length.coerceAtLeast(1.0) * PRINT_STEP
+    val a = along?.let { project(note.at + it * step) }?.let { ahead -> at?.let { ahead - it } }
+    val d = along?.let { project(note.at + (normal.normalized() cross it) * step) }?.let { below -> at?.let { below - it } }
+    val scale = maxOf(a?.getDistance() ?: 0f, d?.getDistance() ?: 0f)
+    if (a == null || d == null || scale == 0f) return null
+    var across = a / scale
+    var down = d / scale
+    if (across.x < 0f) {
+        across = -across
+        down = -down
+    }
+    if (across.x * down.y - across.y * down.x < 0f) down = -down
+    return across to down
+}
+
+/** The drawing transform taking text's x to [across], its y to [down], and its origin to [centre]. */
+private fun placed(across: Offset, down: Offset, centre: Offset) = Matrix().apply {
+    values[Matrix.ScaleX] = across.x
+    values[Matrix.SkewY] = across.y
+    values[Matrix.SkewX] = down.x
+    values[Matrix.ScaleY] = down.y
+    values[Matrix.TranslateX] = centre.x
+    values[Matrix.TranslateY] = centre.y
 }
 
 /** [degrees] turned by a half turn where text at it would read upside down. */
@@ -225,14 +309,19 @@ private fun DrawScope.drawAnnotation(annotation: Annotation, project: (Vec3) -> 
     // The gap left in the line for the text: its half width with a little room either side, or none.
     val gap = place?.takeIf { it.gap }?.let { size.width / 2f + GAP_PAD.toPx() }
     when (annotation) {
-        is Annotation.Span -> spanLine(annotation, project, this)?.let { span(it, gap, style) }
+        is Annotation.Span -> spanLine(annotation, project, this, clear.facing)?.let { span(it, gap, style) }
         is Annotation.Radius -> radius(annotation, project, gap, style)
         is Annotation.Note -> Unit
     }
     if (labelled && place != null) {
         val layout = style.measurer.measure(annotation.text, style.text)
-        rotate(place.angle, pivot = place.centre) {
-            drawText(layout, topLeft = place.centre - Offset(layout.size.width / 2f, layout.size.height / 2f))
+        val printed = place.printed
+        if (printed != null) {
+            withTransform({ transform(printed) }) { drawText(layout, topLeft = Offset(-layout.size.width / 2f, -layout.size.height / 2f)) }
+        } else {
+            rotate(place.angle, pivot = place.centre) {
+                drawText(layout, topLeft = place.centre - Offset(layout.size.width / 2f, layout.size.height / 2f))
+            }
         }
     }
 }
@@ -286,7 +375,6 @@ private fun DrawScope.arrow(tip: Offset, direction: Offset, color: Color) {
     drawPath(head, color)
 }
 
-private const val HINT = 0.1
 private const val HALO = 4f
 private const val DEGREES_PER_RADIAN = 180.0
 private const val QUARTER = 90f
@@ -295,6 +383,16 @@ private val MIN_SPAN = 6.dp
 private val GAP = 28.dp
 private val GAP_PAD = 4.dp
 private val BESIDE = 4.dp
+
+// Seen at least this face-on (the cosine between its normal and the view) a plane holds its sizes and notes wholly;
+// below the first, they stand square to the view.
+private const val EDGE_ON = 0.08f
+private const val FACE_ON = 0.35f
+
+// A step this share of a point's distance from the origin, and never under a micrometre, finds a face's
+// directions on the screen.
+private const val PRINT_STEP = 1e-3
+
 private val CLEAR = 40.dp
 private val EXTENSION_START = 4.dp
 private val EXTENSION_OVERSHOOT = 6.dp

@@ -8,8 +8,8 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureId
 import dittocad.numbers.Notation
 import dittocad.viewport.Camera
+import dittocad.viewport.FaceKey
 import dittocad.viewport.Picking
-import dittocad.viewport.Ray
 import dittocad.viewport.Scene
 
 /**
@@ -60,11 +60,13 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
         return Reach(point, onScreen(point) ?: pixel, handle.lengthReaching(point), on)
     }
 
-    /** Whether [point] is seen from the eye: nothing lies between, but within a hair of the point itself. */
-    private fun visible(point: Vec3): Boolean {
-        val eye = camera.eye
-        val away = (point - eye).length
-        val blocked = picking.hitAt(Ray(eye, (point - eye).normalized()))?.second ?: return true
+    /** The face drawn where [point] is on the screen, in front of it or behind it; null where only the background is. */
+    fun drawnAt(point: Vec3): FaceKey? = picking.hitAt(camera.sightOf(point).first)?.first
+
+    /** Whether [point] is seen: nothing lies between it and the viewer, but within a hair of the point itself. */
+    fun visible(point: Vec3): Boolean {
+        val (sight, away) = camera.sightOf(point)
+        val blocked = picking.hitAt(sight)?.second ?: return true
         return blocked >= away - maxOf(away * SEEN, Session.CHORD_TOLERANCE)
     }
 

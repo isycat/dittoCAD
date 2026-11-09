@@ -4,10 +4,10 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
-import dittocad.model.document.ExtrudeOperation
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
@@ -156,7 +156,7 @@ class SketchTest {
             .adding("boss sketch", FeatureDefinition.Sketch(disc)).first
             .adding(
                 "boss",
-                FeatureDefinition.Extrude(ProfileDefinition.Sketched(FeatureId("F2")), "10 mm", operation = ExtrudeOperation.Join()),
+                FeatureDefinition.Extrude(ProfileDefinition.Sketched(FeatureId("F2")), "10 mm", operation = Operation.Join()),
             ).first
     }
 

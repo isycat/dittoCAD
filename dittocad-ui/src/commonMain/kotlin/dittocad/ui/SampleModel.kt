@@ -1,8 +1,8 @@
 package dittocad.ui
 
 import dittocad.model.document.Document
-import dittocad.model.document.ExtrudeOperation
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
 
 /**
@@ -25,7 +25,7 @@ object SampleModel {
                 ProfileDefinition.Circle("hole"),
                 "-40 mm",
                 origin = listOf("70 mm", "20 mm", "30 mm"),
-                operation = ExtrudeOperation.Cut(),
+                operation = Operation.Cut(),
             ),
         ).first
 }
@@ -52,7 +52,7 @@ object BracketModel {
                     ProfileDefinition.Circle("5 mm"),
                     "-30 mm",
                     origin = listOf("30 mm", "20 mm", "thickness + 20 mm"),
-                    operation = ExtrudeOperation.Cut(),
+                    operation = Operation.Cut(),
                 ),
                 element = boss,
             ).first
@@ -62,7 +62,7 @@ object BracketModel {
                     ProfileDefinition.Rectangle("6 mm", "24 mm"),
                     "-thickness",
                     origin = listOf("6 mm", "8 mm", "thickness"),
-                    operation = ExtrudeOperation.Cut(),
+                    operation = Operation.Cut(),
                 ),
             ).first
     }

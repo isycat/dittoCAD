@@ -31,6 +31,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -62,14 +63,18 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.isycat.compose.components.CommandPalette
+import com.isycat.compose.components.HoverTooltip
 import com.isycat.compose.components.PaletteItem
 import com.isycat.compose.ui.TitleBarWindow
 import dittocad.model.document.ElementId
@@ -146,20 +151,45 @@ private fun ColumnScope.PartScreen(workspace: Workspace, session: Session) {
             session.view.turning = null
         }
     }
-    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-        val density = LocalDensity.current
-        val size = with(density) { IntSize(maxWidth.roundToPx(), maxHeight.roundToPx()) }
-        Viewport(session, menu = { menuAt = it }, opens = { face -> face?.let { open(session, it) } }, modifier = Modifier.fillMaxSize())
-        SelectionActions(workspace, session, size)
-        Row(Modifier.fillMaxSize().padding(start = PANEL_GAP, top = PANEL_GAP, end = PANEL_GAP, bottom = STATUS_HEIGHT)) {
-            PanelColumn(Side.LEFT, workspace.panels) { panel -> PanelFor(panel, workspace, session) }
+    // A name in a value goes to its parameter, opening the inspector where it is folded away.
+    val goTo = { name: String ->
+        session.goToParameter(name).also { found ->
+            if (found) workspace.panels[Panel.INSPECTOR] = workspace.panels[Panel.INSPECTOR].copy(collapsed = false)
+        }
+    }
+    val area = remember { PanelArea() }
+    val names = session.document.parameters.map { it.name }.toSet()
+    CompositionLocalProvider(LocalGoToParameter provides goTo, LocalPanelArea provides area, LocalParameterNames provides names) {
+        PartArea(workspace, session, menuAt) { menuAt = it }
+    }
+}
+
+/** The part's viewport with its panels, bars and status line, and the right button's menu at [menuAt], which [menu] moves or closes. */
+@Composable
+private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt: Offset?, menu: (Offset?) -> Unit) {
+    val area = LocalPanelArea.current
+    BoxWithConstraints(
+        Modifier.weight(1f).fillMaxWidth().onGloballyPositioned {
+            area.origin = it.positionInWindow()
+            area.size = it.size
+        },
+    ) {
+        Viewport(session, menu = menu, opens = { face -> face?.let { open(session, it) } }, modifier = Modifier.fillMaxSize())
+        StartList(workspace, session, Modifier.align(Alignment.Center))
+        Row(Modifier.fillMaxSize().padding(PANEL_GAP)) {
+            // A panel carried out of a column is drawn over the other column.
+            val carried = area.moving?.let { workspace.panels[it].side }
+            PanelColumn(Side.LEFT, workspace.panels, Modifier.zIndex(if (carried == Side.LEFT) 1f else 0f)) { panel ->
+                PanelFor(panel, workspace, session)
+            }
             Spacer(Modifier.weight(1f))
-            PanelColumn(Side.RIGHT, workspace.panels, above = {
+            PanelColumn(Side.RIGHT, workspace.panels, Modifier.zIndex(if (carried == Side.RIGHT) 1f else 0f), above = {
                 ViewCube(session.view.camera, { session.view.turning = it.direction })
             }) { panel ->
                 PanelFor(panel, workspace, session)
             }
         }
+        FloatingPanels(workspace.panels, maxWidth, maxHeight) { panel -> PanelFor(panel, workspace, session) }
         val top = Modifier.align(Alignment.TopCenter).padding(top = PANEL_GAP)
         if (session.view.sketch.feature !=
             null
@@ -168,9 +198,10 @@ private fun ColumnScope.PartScreen(workspace: Workspace, session: Session) {
         } else {
             EditingPath(session, workspace.keymap.keysFor(Commands.BACK), top)
         }
-        StatusLine(session, Modifier.align(Alignment.BottomStart))
-        menuAt?.let { at -> ContextMenu(workspace, at) { menuAt = null } }
+        HeadsUp(session, Modifier.align(Alignment.TopCenter).padding(top = HEADS_UP_TOP))
+        menuAt?.let { at -> ContextMenu(workspace, at) { menu(null) } }
     }
+    StatusLine(workspace, session)
 }
 
 /**
@@ -300,16 +331,31 @@ private fun ColumnScope.PanelFor(panel: Panel, workspace: Workspace, session: Se
 
 /**
  * The status line: whether the part evaluated and how long that took, or its first problem, which a click selects;
- * the selection in words; and the unit lengths are shown in.
+ * the selection in words; the unit lengths are shown in; and at its very end, the view menu.
  */
 @Composable
-private fun StatusLine(session: Session, modifier: Modifier) {
+private fun StatusLine(workspace: Workspace, session: Session) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier.fillMaxWidth().height(
+            STATUS_HEIGHT,
+        ).background(colors.surfaceContainerLow).padding(start = 16.dp, end = 4.dp).testTag(STATUS_LINE),
+    ) {
+        Status(session, Modifier.align(Alignment.CenterStart).fillMaxWidth(STATUS_SHARE))
+        SelectionActions(workspace, Modifier.align(Alignment.Center))
+        Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
+            Caption("Lengths in mm", Modifier.padding(end = 8.dp))
+            ViewMenu(workspace)
+        }
+    }
+}
+
+/** Whether the part evaluated and how long that took, or its first problem, which a click selects; and the selection in words. */
+@Composable
+private fun Status(session: Session, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val problems = session.evaluation.problems
-    Row(
-        modifier.fillMaxWidth().height(STATUS_HEIGHT).padding(horizontal = 16.dp).testTag(STATUS_LINE),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         if (session.evaluating) {
             CircularProgressIndicator(Modifier.size(STATUS_SPINNER), strokeWidth = 1.5.dp, color = colors.primary)
         } else {
@@ -332,75 +378,31 @@ private fun StatusLine(session: Session, modifier: Modifier) {
             ),
         )
         describe(session, session.view.selection)?.let { Caption(" · $it", Modifier.padding(start = 4.dp)) }
-        Spacer(Modifier.weight(1f))
-        Caption("Lengths in mm")
     }
 }
 
-/** A short duration in whole milliseconds, which is as fine as the status line needs. */
-private fun duration(time: Duration): String = time.inWholeMilliseconds.let { if (it == 0L) "under 1 ms" else "$it ms" }
-
 /**
- * The selection's actions in a small bar beside it: under the selection's faces where there is room, above them where
- * there is not, never covering them, and moving nothing else.
+ * The selection's actions, in the middle of the status line: below the viewport, never over the model, each with its
+ * keys in its tooltip. They are the keys' second way in, not where work happens.
  */
 @Composable
-private fun SelectionActions(workspace: Workspace, session: Session, size: IntSize) {
+private fun SelectionActions(workspace: Workspace, modifier: Modifier) {
     val actions = workspace.commands.filter { it.forSelection && it.available(workspace) }
-    if (actions.isEmpty() || size.width == 0) return
-    val camera = session.view.camera
-    val picked = if (session.view.sketch.feature != null) {
-        pickedPlaces(session)
-    } else {
-        highlightedFaces(session, session.view.selection).flatMap { key ->
-            session.view.shown.bodies.firstOrNull {
-                it.id == key.body
-            }?.mesh?.faces?.firstOrNull { it.face == key.face }?.positions.orEmpty()
-        }
-    }
-    val density = LocalDensity.current
-    // The bar stays clear of the selection's drag handles too, foot to tip.
-    val arrow = with(density) { HANDLE_REACH.toPx() }
-    val handles = handlesShown(session)?.second.orEmpty().mapNotNull { onScreen(it, camera, size.width, size.height) }.flatMap {
-        listOf(it.at, it.at + it.along * arrow).map { point -> dittocad.kernel.math.Vec2(point.x.toDouble(), point.y.toDouble()) }
-    }
-    val points = picked.mapNotNull { camera.project(it, size.width, size.height)?.pixel } + handles
-    val gap = with(density) { BAR_GAP.toPx() }
-    var bar by remember { mutableStateOf(IntSize.Zero) }
-    val anchor = if (points.isEmpty()) {
-        Offset(size.width / 2f, size.height - with(density) { (STATUS_HEIGHT + BAR_GAP).toPx() } - bar.height)
-    } else {
-        val left = points.minOf { it.x }.toFloat()
-        val right = points.maxOf { it.x }.toFloat()
-        val top = points.minOf { it.y }.toFloat()
-        val bottom = points.maxOf { it.y }.toFloat()
-        val below = bottom + gap
-        val y = if (below + bar.height < size.height - gap) below else top - gap - bar.height
-        Offset((left + right) / 2 - bar.width / 2, y)
-    }
-    val x = anchor.x.coerceIn(gap, (size.width - bar.width - gap).coerceAtLeast(gap))
-    val y = anchor.y.coerceIn(gap, (size.height - bar.height - gap).coerceAtLeast(gap))
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = BAR_SHADOW,
-        modifier = Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }.onSizeChanged { bar = it }.testTag(SELECTION_ACTIONS),
-    ) {
-        Row(Modifier.padding(4.dp)) {
-            actions.forEach { command ->
-                val keys = workspace.keymap.keysFor(command.id)?.let { " ($it)" }.orEmpty()
-                PanelButton(
-                    checkNotNull(command.icon) {
-                        "${command.id} is offered by the selection without an icon"
-                    },
-                    command.title + keys,
-                ) {
-                    workspace.runCommand(command.id)
+    Row(modifier.testTag(SELECTION_ACTIONS), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        actions.forEach { command ->
+            val keys = workspace.keymap.keysFor(command.id)?.let { " ($it)" }.orEmpty()
+            val icon = checkNotNull(command.icon) { "${command.id} is offered by the selection without an icon" }
+            HoverTooltip(tooltip = { Tip(command.title + keys) }) {
+                IconButton(onClick = { workspace.runCommand(command.id) }, modifier = Modifier.size(ACTION_BUTTON)) {
+                    Icon(icon, command.title + keys, Modifier.size(ACTION_ICON), tint = MaterialTheme.colorScheme.onSurface)
                 }
             }
         }
     }
 }
+
+/** A short duration in whole milliseconds, which is as fine as the status line needs. */
+private fun duration(time: Duration): String = time.inWholeMilliseconds.let { if (it == 0L) "under 1 ms" else "$it ms" }
 
 /** The right button's menu at [at]: the selection's actions first, then the view's, then what can be added. */
 @Composable
@@ -559,12 +561,19 @@ private fun partItems(session: Session): List<PaletteItem> {
     return elements + features + parameters
 }
 
-private val STATUS_HEIGHT = 30.dp
+private val STATUS_HEIGHT = 40.dp
+
+// The share of the status line its words may take, so they never run under the actions in its middle.
+private const val STATUS_SHARE = 0.38f
+
+// Where the heads-up readout sits: at the very top of the viewport.
+private val HEADS_UP_TOP = 6.dp
 private val DIALOG_WIDTH = 460.dp
 private val DIALOG_SHADOW = 12.dp
 private const val SCRIM = 0.45f
 private val STATUS_DOT = 8.dp
 private val STATUS_SPINNER = 10.dp
-private val BAR_GAP = 14.dp
+private val ACTION_BUTTON = 34.dp
+private val ACTION_ICON = 20.dp
 private val BAR_SHADOW = 6.dp
 private val PATH_ARROW = 18.dp

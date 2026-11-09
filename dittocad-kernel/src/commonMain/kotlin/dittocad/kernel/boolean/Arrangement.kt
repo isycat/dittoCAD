@@ -132,7 +132,10 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
                 faces = listOf(face.name, other.name),
                 remedy = "keep the two faces apart, or wait for general surface intersection",
             )
-            is SurfaceIntersection.Curves -> meeting.curves.flatMap { section(it, face, other, meeting.crossings) }
+            // Where the surfaces only touch, the curve parts nothing on either face, so neither is cut along it.
+            is SurfaceIntersection.Curves -> (meeting.curves - meeting.touching.toSet()).flatMap {
+                section(it, face, other, meeting.crossings)
+            }
         }
     }
 

@@ -101,28 +101,36 @@ private class BlendBuild(
     private val chosen = edges.distinct().ifEmpty {
         fail(FailureKind.INVALID_INPUT, "no edge to blend", remedy = "select at least one edge")
     }
+    private val varyingRims: Map<Edge, VaryingRim> = chosen.filter {
+        (section as? Section.Round)?.varies == true && it.curve is Circle && Rim.fits(it, usersOf(it), tolerance)
+    }.associateWith(::varyingRim)
     private val varying: Map<Edge, VaryingSweep> = chosen.filter {
-        (section as? Section.Round)?.varies == true
+        (section as? Section.Round)?.varies == true && it !in varyingRims
     }.associateWith(::varyingSweep)
     private val curved = chosen.filter { it !in varying && !Rim.fits(it, usersOf(it), tolerance) && !straightBetweenPlanes(it) }
-    private val bands: Map<Edge, ChamferBand> = curved.filter { section is Section.Flat && it.isClosed }
+    private val bands: Map<Edge, ChamferBand> = curved.filter { section is Section.Flat }
         .associateWith { ChamferBand(it, usersOf(it), section.size, name) }
+    private val openBands = bands.filterKeys { !it.isClosed }
     private val balls: Map<Edge, RollingBall> = curved.filter {
         it !in bands
     }.associateWith { RollingBall(it, usersOf(it), section, name, tolerance) }
     private val openBalls = balls.filterKeys { !it.isClosed }
-    private val rims: Map<Edge, Rim> = chosen.filter { it.curve is Circle && it !in curved && it !in varying }.associateWith(::rim)
+    private val rims: Map<Edge, Rim> = chosen.filter {
+        it.curve is Circle && it !in curved && it !in varying && it !in varyingRims
+    }.associateWith(::rim)
     private val arcs = rims.filterKeys { !it.isClosed }
-    private val sweeps: Map<Edge, Sweep> = chosen.filterNot { it in rims || it in curved || it in varying }.associateWith(::sweep)
+    private val sweeps: Map<Edge, Sweep> = chosen.filterNot { it in rims || it in curved || it in varying || it in varyingRims }
+        .associateWith(::sweep)
     private val turns = body.faces.flatMap { face ->
         face.loops.flatMap { loop ->
             loop.coedges.mapIndexed { index, use -> Turn(face, use, loop.coedges[(index + 1) % loop.coedges.size]) }
         }
     }.groupBy { it.arriving.endVertex }
-    private val joints: Map<Vertex, Joint> = (sweeps.keys + arcs.keys + openBalls.keys + varying.keys).flatMap {
-        listOf(it.startVertex, it.endVertex)
-    }.distinct().let { vertices ->
-        val corners = Corners(sweeps, arcs, openBalls, varying, name, tolerance)
+    private val ended = sweeps.keys + arcs.keys + openBalls.keys + varying.keys + openBands.keys + varyingRims.keys
+    private val joints: Map<Vertex, Joint> = ended.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().let { vertices ->
+        val alone = openBalls.mapValues { it.value.ending } + varying.mapValues { it.value.ending } +
+            openBands.mapValues { it.value.ending } + varyingRims.mapValues { it.value.ending }
+        val corners = Corners(sweeps, arcs, alone, name, tolerance)
         vertices.associateWith { corners.joint(it, turns.getValue(it)) }
     }
     private val contactEdges = sweeps.values.flatMap { sweep ->
@@ -134,20 +142,21 @@ private class BlendBuild(
             val start = circle.parameter(from.position)
             (arc.edge to face) to Edge(circle, start, start + wrapped(circle.parameter(to.position) - start, 0.0, TWO_PI), from, to)
         }
-    }.toMap() + openBalls.values.flatMap { ball ->
-        listOf(ball.first, ball.second).map { face ->
-            val from = joints.getValue(ball.edge.startVertex).contacts.getValue(ball.edge to face)
-            val to = joints.getValue(ball.edge.endVertex).contacts.getValue(ball.edge to face)
-            (ball.edge to face) to along(ball.contactOn(face), from, to, ball.edge.midpoint)
-        }
-    }.toMap() + varying.values.flatMap { cone ->
-        listOf(cone.forward, cone.backward).map { face ->
-            val from = joints.getValue(cone.edge.startVertex).contacts.getValue(cone.edge to face)
-            val to = joints.getValue(cone.edge.endVertex).contacts.getValue(cone.edge to face)
-            val line = cone.contact(face)
-            (cone.edge to face) to Edge(line, line.parameter(from.position), line.parameter(to.position), from, to)
-        }
-    }.toMap()
+    }.toMap() +
+        (openBalls.values.map { it.ending } + openBands.values.map { it.ending } + varyingRims.values.map { it.ending }).flatMap { ending ->
+            listOf(ending.first, ending.second).map { face ->
+                val from = joints.getValue(ending.edge.startVertex).contacts.getValue(ending.edge to face)
+                val to = joints.getValue(ending.edge.endVertex).contacts.getValue(ending.edge to face)
+                (ending.edge to face) to along(ending.contactOn(face), from, to, ending.edge.midpoint)
+            }
+        }.toMap() + varying.values.flatMap { cone ->
+            listOf(cone.forward, cone.backward).map { face ->
+                val from = joints.getValue(cone.edge.startVertex).contacts.getValue(cone.edge to face)
+                val to = joints.getValue(cone.edge.endVertex).contacts.getValue(cone.edge to face)
+                val line = cone.contact(face)
+                (cone.edge to face) to Edge(line, line.parameter(from.position), line.parameter(to.position), from, to)
+            }
+        }.toMap()
     private val reEnded = joints.values.flatMap { it.ends.keys }.distinct().associateWith(::reEnd)
 
     fun result(): Body {
@@ -157,12 +166,14 @@ private class BlendBuild(
         faces.filter { it.surface is Plane && touched(it) }.forEach(::requireSimple)
         val closed =
             rims.values.filter { it.edge.isClosed }.map(Rim::face) + balls.values.filter { it.edge.isClosed }.map(RollingBall::band) +
-                bands.values.map(ChamferBand::band)
+                bands.values.filter { it.edge.isClosed }.map(ChamferBand::band)
         val straight = sweeps.values.map { sweptFace(it.edge, it.forward, it.backward, it.surface, it.surfaceForward) }
         val round = arcs.values.map { sweptFace(it.edge, it.plane, it.wall, it.surface, it.surfaceForward) }
         val rolled = openBalls.values.map { sweptFace(it.edge, it.first, it.second, it.surface, it.surfaceForward) }
         val conical = varying.values.map { sweptFace(it.edge, it.forward, it.backward, it.surface, it.surfaceForward) }
-        val swept = named(straight + round + rolled + conical + closed)
+        val chamfered = openBands.values.map { sweptFace(it.edge, it.first, it.second, it.surface, it.forward) }
+        val canals = varyingRims.values.map { sweptFace(it.edge, it.plane, it.wall, it.surface, it.surfaceForward) }
+        val swept = named(straight + round + rolled + conical + chamfered + canals + closed)
         val blended = Body(faces + swept + joints.values.flatMap(Joint::corners))
         val findings = BodyCheck.findings(blended, tolerance)
         if (findings.isNotEmpty()) {
@@ -218,6 +229,21 @@ private class BlendBuild(
             round.radius,
             round.endRadius,
         )
+    }
+
+    /** A fillet of varying radius round an open arc of a square rim; round a whole circle its radius would have to jump back. */
+    private fun varyingRim(edge: Edge): VaryingRim {
+        if (edge.isClosed) {
+            fail(
+                FailureKind.INVALID_INPUT,
+                "a fillet round a closed edge must end at the radius it starts with",
+                listOf(edge.midpoint),
+                usersOf(edge).map { it.first.name },
+                remedy = "use one radius round a closed edge",
+            )
+        }
+        val round = section as Section.Round
+        return VaryingRim(edge, usersOf(edge), round.radius, round.endRadius)
     }
 
     private fun rim(edge: Edge): Rim {
@@ -277,8 +303,10 @@ private class BlendBuild(
 
     /** Every shortened edge keeps a length; lengths fall linearly with the blend's size, so the largest size that fits is exact. */
     private fun requireRoom() {
-        val spans = contactEdges.filterKeys { it.first !in openBalls && it.first !in varying }.map { (key, edge) -> key.first to edge } +
-            reEnded.toList()
+        val spans =
+            contactEdges.filterKeys { it.first !in openBalls && it.first !in varying && it.first !in openBands && it.first !in varyingRims }
+                .map { (key, edge) -> key.first to edge } +
+                reEnded.toList()
         val crowded = spans.filter { (_, now) -> now.end - now.start <= tolerance.linear }
         val rimLimits = rims.values.associateWith { it.limit(chosen.toSet()) }
         val crowdedRims = rimLimits.filterValues { it - section.size <= tolerance.linear }.keys

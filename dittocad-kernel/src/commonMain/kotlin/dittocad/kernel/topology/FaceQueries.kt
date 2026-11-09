@@ -2,6 +2,7 @@ package dittocad.kernel.topology
 
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.ConicalSpiral
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
@@ -14,6 +15,7 @@ import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Scan
+import dittocad.kernel.geometry.SectionAcross
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
@@ -71,7 +73,11 @@ internal val Face.extent: Aabb
             val half = { share: Double -> shape.major * sqrt(max(0.0, 1.0 - share * share)) + shape.minor }
             box(shape.frame.origin, Vec3(half(axis.x), half(axis.y), half(axis.z)))
         }
-        is Pipe -> Vec3(shape.radius, shape.radius, shape.radius).let { swell -> Aabb(bounds.min - swell * 2.0, bounds.max + swell * 2.0) }
+        is Pipe -> {
+            val widest = edges.flatMap { edge -> listOf(edge.start, edge.end, (edge.start + edge.end) / 2).map(edge.curve::point) }
+                .maxOf { shape.radiusAt(shape.spine.parameter(it)) }
+            Vec3(widest, widest, widest).let { swell -> Aabb(bounds.min - swell * 2.0, bounds.max + swell * 2.0) }
+        }
         is Ruled -> bounds
     }
 
@@ -87,7 +93,10 @@ fun Face.locate(p: Vec3, tolerance: Tolerance): Containment {
     return if (above % 2 == 1) Containment.INSIDE else Containment.OUTSIDE
 }
 
-/** Points of the face's interior, the best separated from its boundary first. */
+/**
+ * Points of the face's interior, the best separated from its boundary first: the middle of each chord a scan cuts
+ * across the face, then its thirds, so a face whose middles all lie on one line still has points off it.
+ */
 internal fun Face.interiorPoints(): List<Vec3> {
     val (low, high) = scanRange()
     return LEVEL_ORDER.flatMap { fraction ->
@@ -96,9 +105,14 @@ internal fun Face.interiorPoints(): List<Vec3> {
             .sorted()
             .chunked(2)
             .filter { it.size == 2 && it[1] > it[0] }
-            .map { (from, to) -> (to - from) to scan.pointAt((from + to) / 2) }
+            .flatMap { (from, to) ->
+                CHORD_SHARES.map { share -> (to - from) * minOf(share, 1.0 - share) to scan.pointAt(from + (to - from) * share) }
+            }
     }.sortedByDescending { it.first }.map { it.second }
 }
+
+/** Where along each chord interior points are taken: its middle, then its thirds. */
+private val CHORD_SHARES = listOf(0.5, 1.0 / 3.0, 2.0 / 3.0)
 
 private fun Face.scanRange(): Pair<Double, Double> {
     val polylines = loops.map { loop -> loop.parameterPolyline(surface) }
@@ -128,7 +142,7 @@ internal fun Loop.parameterPolyline(surface: Surface): List<Vec2> {
 
 private fun Curve.polylineSteps(span: Double): Int = when (this) {
     is Line -> 1
-    is Circle, is Ellipse, is TorusSection, is MitreSeam, is NormalFoot -> max(
+    is Circle, is Ellipse, is TorusSection, is MitreSeam, is NormalFoot, is SectionAcross, is ConicalSpiral -> max(
         MIN_ARC_STEPS,
         ceil(abs(span) / (PI / ARC_STEPS_PER_HALF_TURN)).toInt(),
     )

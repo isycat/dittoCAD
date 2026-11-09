@@ -46,7 +46,11 @@ class PaintingTest {
             Camera.framing(bounds, yaw = 0.3, pitch = 1.2),
             Camera.framing(bounds, yaw = -PI / 2, pitch = 0.02),
             Camera.framing(bounds).let { it.copy(distance = it.distance * 0.45) },
-        )
+        ).flatMap { camera ->
+            // Each in perspective and parallel; the last parallel one with its eye inside the scene, which a parallel
+            // view shows all the same.
+            listOf(camera.copy(projection = Projection.PERSPECTIVE), camera.copy(projection = Projection.ORTHOGRAPHIC))
+        } + Camera.framing(bounds, projection = Projection.ORTHOGRAPHIC).let { it.copy(distance = it.distance * 0.1) }
     }
 
     @Test
@@ -98,6 +102,40 @@ class PaintingTest {
     /** Whether pixel ([x], [y]) is within a pixel of a place where [frame] changes face. */
     private fun onBoundary(frame: RenderedFrame, x: Int, y: Int): Boolean =
         (-1..1).flatMap { dy -> (-1..1).map { dx -> frame.idAt(x + dx, y + dy) } }.toSet().size > 1
+
+    @Test
+    fun aParallelViewDrawsEqualEdgesEquallyLongWhateverTheirDepth() {
+        val camera = Camera.framing(block.bounds, projection = Projection.ORTHOGRAPHIC)
+        fun onScreen(from: Vec3, to: Vec3): Double {
+            val (a, b) = listOf(from, to).map { checkNotNull(camera.project(it, width, height)).pixel }
+            return (b - a).length
+        }
+        val near = onScreen(Vec3(0.0, 0.0, 30.0), Vec3(30.0, 0.0, 30.0))
+        val far = onScreen(Vec3(0.0, 30.0, 0.0), Vec3(30.0, 30.0, 0.0))
+        assertEquals(near, far, 1e-9, "a parallel view draws the box's near and far edges the same length")
+        val perspective = camera.copy(projection = Projection.PERSPECTIVE)
+        val nearer = listOf(Vec3(0.0, 0.0, 30.0), Vec3(30.0, 0.0, 30.0)).map { checkNotNull(perspective.project(it, width, height)).pixel }
+        val target = listOf(block.bounds.center, block.bounds.center + perspective.right * 30.0).map {
+            checkNotNull(perspective.project(it, width, height)).pixel
+        }
+        val parallel = listOf(block.bounds.center, block.bounds.center + camera.right * 30.0).map {
+            checkNotNull(camera.project(it, width, height)).pixel
+        }
+        assertEquals((target[1] - target[0]).length, (parallel[1] - parallel[0]).length, 1e-9, "both show the target the same size")
+        assertTrue((nearer[1] - nearer[0]).length != near, "perspective draws the near edge longer than a parallel view")
+    }
+
+    @Test
+    fun perspectiveWithOrthoFacesIsParallelOnlyLookingStraightAlongAnAxis() {
+        val camera = Camera.framing(block.bounds)
+        assertEquals(Projection.PERSPECTIVE_WITH_ORTHO_FACES, camera.projection, "the default")
+        assertTrue(!camera.orthographic, "in perspective from the front-right, above")
+        listOf(Vec3.X, Vec3.Y, Vec3.Z, -Vec3.X, -Vec3.Y, -Vec3.Z).forEach { face ->
+            assertTrue(camera.turnedTo(face).orthographic, "parallel looking from $face")
+        }
+        assertTrue(!camera.turnedTo(Vec3(1.0, 1.0, 0.0)).orthographic, "in perspective from an edge of the view cube")
+        assertTrue(!camera.turnedTo(Vec3.Z).orbited(0.0, -0.01).orthographic, "in perspective once turned off the face")
+    }
 
     @Test
     fun aCameraInsideABodyPaintsOnlyWhatIsInFrontOfIt() {

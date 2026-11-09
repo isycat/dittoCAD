@@ -57,7 +57,7 @@ class Picking(scene: Scene) {
 
         /** How far along [ray] it enters [box], or infinity where it misses. */
         fun entry(ray: Ray, box: Aabb): Double {
-            var near = 0.0
+            var near = ray.from
             var far = Double.POSITIVE_INFINITY
             for (axis in 0 until PaintMesh.AXES) {
                 val origin = ray.origin.axis(axis)
@@ -88,7 +88,7 @@ class Picking(scene: Scene) {
             val v = (ray.direction dot q) / determinant
             val distance = (ac dot q) / determinant
             val inside = u >= 0.0 && v >= 0.0 && u + v <= 1.0
-            return if (inside && distance > 0.0) distance else Double.POSITIVE_INFINITY
+            return if (inside && distance > ray.from) distance else Double.POSITIVE_INFINITY
         }
 
         fun Vec3.axis(axis: Int): Double = when (axis) {

@@ -444,17 +444,6 @@ class BlendCorpusTest {
         assertEquals(4, result.faces.count { it.surface is Torus }, "a quarter torus round each upright fillet")
     }
 
-    /** A chamfer along an open curved edge, the half of a tee's junction, which ends at corners. */
-    @Test
-    fun aChamferOnAnOpenCurvedEdgeIsNotBuiltYet() {
-        val tee = Booleans.union(
-            cylinder(10.0, 40.0, Frame(Vec3(0.0, 0.0, -20.0), Vec3.X, Vec3.Y), "a"),
-            cylinder(4.0, 25.0, Frame.fromZ(Vec3.ZERO, Vec3.X, Vec3.Y), "b"),
-        ).orThrow()
-        val half = Booleans.subtract(tee, box(100.0, 50.0, 100.0, Vec3(-50.0, -50.0, -50.0), "cut")).orThrow()
-        assertNotBuiltYet(Blends.chamfer(half, edge(half, "a.side0", "b.side0"), 1.0, "c"), "chamfers on curved edges")
-    }
-
     /** A step's concave fillet climbs over its lip's convex one in a torus; at w across, a disc of 2r − √(r² − w²). */
     @Test
     fun aConcaveFilletWrapsAConvexOneInATorus() {
@@ -733,21 +722,20 @@ class BlendCorpusTest {
         assertNotBuiltYet(Blends.fillet(rounded, arc, 2.0, "t"), "runs on smoothly")
     }
 
-    /** Two box edges meeting at a corner, each with a radius that changes along it. */
+    /** Three of a box's edges at a corner, each with a radius that changes along it: their balls meet with different radii. */
     @Test
-    fun filletsOfVaryingRadiusMeetingAtACornerAreNotBuiltYet() {
+    fun threeFilletsOfVaryingRadiusAtACornerAreNotBuiltYet() {
         val body = block()
-        val two = edge(body, "box.top", "box.side0") + edge(body, "box.top", "box.side1")
-        assertNotBuiltYet(Blends.filletVarying(body, two, 2.0, 4.0, "f"), "of varying radius meeting another blend")
+        val three = edge(body, "box.top", "box.side0") + edge(body, "box.top", "box.side1") + edge(body, "box.side0", "box.side1")
+        assertNotBuiltYet(Blends.filletVarying(body, three, 2.0, 4.0, "f"), "of varying radius meeting another blend")
     }
 
+    /** Round a whole circle a radius running from 1 to 2 would have to jump back to 1 where it started. */
     @Test
-    fun aFilletOfVaryingRadiusOnARimIsNotBuiltYet() {
+    fun aFilletOfVaryingRadiusRoundAWholeRimIsRefusedAsInvalid() {
         val disc = cylinder(10.0, 5.0)
-        assertNotBuiltYet(
-            Blends.filletVarying(disc, edge(disc, "cylinder.top", "cylinder.side0"), 1.0, 2.0, "f"),
-            "varying radius on curved edges",
-        )
+        val outcome = assertIs<Outcome.Failed>(Blends.filletVarying(disc, edge(disc, "cylinder.top", "cylinder.side0"), 1.0, 2.0, "f"))
+        assertEquals(FailureKind.INVALID_INPUT, outcome.failure.kind, outcome.failure.message)
     }
 
     private fun simpson(from: Double, to: Double, f: (Double) -> Double): Double {

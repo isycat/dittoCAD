@@ -17,7 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Category
-import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -44,15 +43,17 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dittocad.model.document.BodyId
+import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.Element
 import dittocad.model.document.ElementId
-import dittocad.model.document.ExtrudeOperation
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Operation
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.FeatureOutcome
 import kotlin.time.TimeMark
@@ -87,28 +88,33 @@ fun compositionOf(document: Document, evaluation: Evaluation): List<Composition>
     return evaluation.bodies.keys.sorted().map { Composition(it, made[it].orEmpty()) }
 }
 
-private fun joins(feature: Feature): Boolean = (feature.definition as? FeatureDefinition.Extrude)?.operation is ExtrudeOperation.Join
+private fun joins(feature: Feature): Boolean = feature.definition.operation is Operation.Join
 
 /** What a feature does, in a word. */
 fun kindOf(feature: Feature): String = when (val definition = feature.definition) {
+    // What it does to the bodies is its icon's to say, as an extrusion's is.
     is FeatureDefinition.Code -> "code"
     is FeatureDefinition.Sketch -> "sketch"
+    is FeatureDefinition.PressPull -> "press-pull"
+    is FeatureDefinition.Construction -> when (definition.datum) {
+        is Datum.Plane -> "plane"
+        is Datum.Line -> "line"
+    }
     is FeatureDefinition.Extrude -> when (definition.operation) {
-        ExtrudeOperation.NewBody -> "extrude"
-        is ExtrudeOperation.Cut -> "cut"
-        is ExtrudeOperation.Join -> "join"
-        is ExtrudeOperation.Intersect -> "intersect"
+        Operation.NewBody -> "extrude"
+        is Operation.Cut -> "cut"
+        is Operation.Join -> "join"
+        is Operation.Intersect -> "intersect"
     }
 }
 
 /** Whether a feature adds material, as making or joining a body does, rather than taking it away. */
-private fun adds(feature: Feature): Boolean = when ((feature.definition as? FeatureDefinition.Extrude)?.operation) {
-    is ExtrudeOperation.Cut, is ExtrudeOperation.Intersect -> false
+private fun adds(feature: Feature): Boolean = when (feature.definition.operation) {
+    is Operation.Cut, is Operation.Intersect -> false
     else -> true
 }
 
-private fun intersects(feature: Feature): Boolean =
-    (feature.definition as? FeatureDefinition.Extrude)?.operation is ExtrudeOperation.Intersect
+private fun intersects(feature: Feature): Boolean = feature.definition.operation is Operation.Intersect
 
 /**
  * The elements panel: what the part, or the element being edited in place, is composed of, not its history. Its
@@ -121,8 +127,6 @@ fun ElementsContent(session: Session) {
     val folded = remember { mutableStateMapOf<ElementId, Boolean>() }
     HintedColumn(MaterialTheme.colorScheme.surfaceContainer, Modifier.padding(horizontal = 6.dp)) {
         val scope = session.view.editing
-        val empty = session.document.elements.none { it.parent == scope } && session.document.features.none { it.element == scope }
-        if (empty) Caption("Nothing yet: add a body from the palette", Modifier.padding(8.dp))
         ScopeRows(session, scope, depth = 0, folded)
     }
 }
@@ -130,7 +134,8 @@ fun ElementsContent(session: Session) {
 @Composable
 private fun ScopeRows(session: Session, scope: ElementId?, depth: Int, folded: MutableMap<ElementId, Boolean>) {
     val document = session.document
-    document.elements.filter { it.parent == scope }.sortedBy { it.id }.forEach { element ->
+    val elements = document.elements.filter { it.parent == scope }
+    elements.sortedBy { it.id }.forEach { element ->
         val open = folded[element.id] != true
         ElementRow(session, element, depth, open) { folded[element.id] = open }
         if (open) ScopeRows(session, element.id, depth + 1, folded)
@@ -139,7 +144,9 @@ private fun ScopeRows(session: Session, scope: ElementId?, depth: Int, folded: M
     // Sketches first: they are solved before any feature applies, and the features after them sweep them.
     val sketches = own.filter { it.definition is FeatureDefinition.Sketch }
     val applied = session.evaluation.order.mapNotNull { id -> own.firstOrNull { it.id == id } }
-    (sketches + applied + own.filterNot { it in applied || it in sketches }).forEach { VolumeRow(session, it, depth) }
+    // Volumes line up under their elements' icons where elements fold beside them, and with the panel's title where none do.
+    val under = INDENT * depth + if (elements.isEmpty()) 0.dp else FOLD_SPACE
+    (sketches + applied + own.filterNot { it in applied || it in sketches }).forEach { VolumeRow(session, it, under) }
 }
 
 @Composable
@@ -161,7 +168,7 @@ private fun ElementRow(session: Session, element: Element, depth: Int, open: Boo
 }
 
 @Composable
-private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
+private fun VolumeRow(session: Session, feature: Feature, indent: Dp) {
     val outcome = session.evaluation.outcomes[feature.id]
     val why = when {
         outcome is FeatureOutcome.Failed -> outcome.problem.message
@@ -173,13 +180,12 @@ private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
     val hidden = made.isNotEmpty() && made.all { it in session.view.hidden }
     val sketch = feature.definition is FeatureDefinition.Sketch
     TreeRow(session, Selection.Feature(feature.id), VOLUME_ROW, opens = if (sketch) ({ session.openSketch(feature.id) }) else null) {
-        Spacer(Modifier.width(INDENT * depth + FOLD_SPACE))
+        Spacer(Modifier.width(indent))
         val failed = outcome is FeatureOutcome.Failed
         val adds = adds(feature)
         val icon = when {
             failed -> Icons.Outlined.ErrorOutline
             sketch -> Icons.Outlined.Draw
-            feature.definition is FeatureDefinition.Code -> Icons.Outlined.Code
             adds -> Icons.Outlined.AddCircleOutline
             intersects(feature) -> Icons.Outlined.JoinInner
             else -> Icons.Outlined.RemoveCircleOutline

@@ -20,12 +20,10 @@ import androidx.compose.ui.unit.dp
 import dittocad.numbers.Notation
 import dittocad.viewport.Camera
 
-/** Marks what the viewport says while a handle waits for the model to be clicked. */
-const val REACH_HINT = "reach-hint"
-
 /**
- * What the viewport shows while [reaching] waits for a click: what to do, at the top; a dashed line from the handle to
- * where the pointer would bring it, a ring there, filled on a corner; and the size that would make, or that it cannot.
+ * What the model shows while [reaching] waits for a click: a dashed line from the handle to where the pointer would
+ * bring it, and a mark there, a dot on a vertex, a diamond on an edge, a ring on a face. The size it would make, and
+ * what a click does, are heads-up.
  */
 @Composable
 fun ReachOverlay(reaching: Reaching, camera: Camera, width: Int, height: Int) {
@@ -51,27 +49,6 @@ fun ReachOverlay(reaching: Reaching, camera: Camera, width: Int, height: Int) {
             }
         }
     }
-    toward?.let { reach ->
-        val above = with(LocalDensity.current) { ABOVE.toPx() }
-        Centred(reach.pixel - Offset(0f, above)) {
-            val text = if (reach.reachable) Notation.ON_MODEL.length(reach.length) else "cannot reach: a size is never zero or less"
-            Text(text, style = MaterialTheme.typography.labelLarge.copy(shadow = halo(colors.background)), color = colour)
-        }
-    }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            color = colors.surfaceContainerHigh,
-            shadowElevation = 4.dp,
-            modifier = Modifier.padding(top = 12.dp).testTag(REACH_HINT),
-        ) {
-            Text(
-                "Click a vertex, an edge or a face to bring the ${reaching.handle.name.lowercase()} there · Escape cancels",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            )
-        }
-    }
 }
 
 /** A diamond centred at [at], [half] from its middle to each point. */
@@ -87,4 +64,3 @@ private const val DIAMOND = 1.3f
 private val LINE = 1.5.dp
 private val DASH = 5.dp
 private val RING = 5.dp
-private val ABOVE = 20.dp

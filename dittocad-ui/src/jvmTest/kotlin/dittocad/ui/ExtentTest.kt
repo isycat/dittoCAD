@@ -1,0 +1,55 @@
+package dittocad.ui
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.v2.runComposeUiTest
+import dittocad.kernel.check.MassProperties
+import dittocad.model.document.Datum
+import dittocad.model.document.Direction
+import dittocad.model.document.Extent
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** An extrusion set to run without end from the inspector, as a user does it, off-screen. */
+@OptIn(ExperimentalTestApi::class)
+class ExtentTest {
+    @Test
+    fun theThroughHoleRunWithoutEndDownwardCutsWhatItsDistanceCut() = runComposeUiTest {
+        val session = Session(SampleModel.document(), SampleModel.TITLE)
+        val before = session.evaluation.bodies.mapValues { MassProperties.of(it.value).volume }
+        setContent { App(Workspace(session)) }
+        onAllNodesWithTag(VOLUME_ROW)[2].performClick()
+        onNodeWithText("Through all").performClick()
+        onNodeWithText("Against").performClick()
+        waitForIdle()
+        val hole = session.document.feature(FeatureId("F3")).definition as FeatureDefinition.Extrude
+        assertEquals(Extent.ThroughAll(Direction.AGAINST), hole.extent)
+        assertEquals(emptyList(), session.evaluation.problems)
+        before.forEach { (body, volume) ->
+            val now = MassProperties.of(session.evaluation.bodies.getValue(body)).volume
+            assertTrue(abs(now - volume) < 1e-9 * volume, "$body: $now, not $volume as the 40 mm cut left it")
+        }
+    }
+
+    @Test
+    fun aConstructionPlaneAddedFromItsCommandIsWhatTheHoleCanRunUpTo() = runComposeUiTest {
+        val session = Session(SampleModel.document(), SampleModel.TITLE)
+        val workspace = Workspace(session)
+        setContent { App(workspace) }
+        assertTrue(workspace.runCommand(Commands.ADD_PLANE))
+        val plane = session.document.features.last()
+        assertEquals(FeatureDefinition.Construction(Datum.Plane()), plane.definition, "a plane through the origin, parallel to XY")
+        onAllNodesWithTag(VOLUME_ROW)[2].performClick()
+        onNodeWithText("Up to plane").performClick()
+        waitForIdle()
+        val hole = session.document.feature(FeatureId("F3")).definition as FeatureDefinition.Extrude
+        assertEquals(Extent.UpTo(plane.id), hole.extent)
+        assertEquals(emptyList(), session.evaluation.problems, "the hole runs down from 30 mm to the plane at 0")
+    }
+}

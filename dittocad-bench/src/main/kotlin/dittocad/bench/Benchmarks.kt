@@ -17,8 +17,8 @@ import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.transformed
 import dittocad.model.document.Document
-import dittocad.model.document.ExtrudeOperation
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
 import dittocad.viewport.Camera
@@ -71,7 +71,7 @@ private fun scenario(hole: String): Document {
         ProfileDefinition.Circle("hole"),
         "-30 mm",
         origin = listOf("45 mm", "20 mm", "25 mm"),
-        operation = ExtrudeOperation.Cut(),
+        operation = Operation.Cut(),
     )
     return Document()
         .withParameter("hole", hole)
@@ -109,7 +109,7 @@ private fun sample(block: String, thickness: String = "20 mm"): Document = Docum
             ProfileDefinition.Circle("hole"),
             "-40 mm",
             origin = listOf("70 mm", "20 mm", "30 mm"),
-            operation = ExtrudeOperation.Cut(),
+            operation = Operation.Cut(),
         ),
     ).first
 
@@ -149,8 +149,35 @@ private fun scriptTimings(): List<Timing> {
             reading.evaluate(sample(READING_SCRIPT, thickness = "${counter.next()} mm"))
         },
         time("re-evaluate the sample with its script unchanged") { evaluator.evaluate(unchanged) },
-    )
+    ) + listOf(true, false).map { code ->
+        val many = Evaluator(scripts = KotlinScripts()).also { it.evaluate(blocks(MANY_BLOCKS, code, "1 mm")) }
+        val radii = generateSequence(2) { it + 1 }.map { "${1.0 + it * STEP} mm" }.iterator()
+        val kind = if (code) "code features" else "extrusions"
+        time("re-evaluate $MANY_BLOCKS blocks written as $kind after changing a hole through the first", warmups = 3, runs = 10) {
+            many.evaluate(blocks(MANY_BLOCKS, code, radii.next()))
+        }
+    }
 }
+
+private const val MANY_BLOCKS = 1000
+
+/** [count] blocks in a row, written as code or drawn as extrusions, and a hole of [radius] through the first. */
+private fun blocks(count: Int, code: Boolean, radius: String): Document = (0 until count).fold(Document()) { document, i ->
+    val definition = if (code) {
+        FeatureDefinition.Code("body(\"b\", box(8.mm, 8.mm, 8.mm).move(${i * 10}.mm, 0.mm, 0.mm))")
+    } else {
+        FeatureDefinition.Extrude(ProfileDefinition.Rectangle("8 mm", "8 mm"), "8 mm", origin = listOf("${i * 10} mm", "0 mm", "0 mm"))
+    }
+    document.adding("block $i", definition).first
+}.adding(
+    "hole",
+    FeatureDefinition.Extrude(
+        ProfileDefinition.Circle(radius),
+        "-20 mm",
+        origin = listOf("4 mm", "4 mm", "10 mm"),
+        operation = Operation.Cut(),
+    ),
+).first
 
 private fun viewportTimings(): List<Timing> {
     val mesh = Tessellator(CHORD).mesh(drilled).orThrow()

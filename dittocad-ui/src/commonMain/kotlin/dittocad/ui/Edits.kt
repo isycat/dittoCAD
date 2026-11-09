@@ -1,24 +1,18 @@
 package dittocad.ui
 
 import dittocad.model.document.BodyId
-import dittocad.model.document.ExtrudeOperation
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
-import dittocad.model.document.TargetScope
+import dittocad.model.document.withOperation
 
 fun Session.removeParameter(name: String) = change(document.copy(parameters = document.parameters.filterNot { it.name == name }))
 
 /** Keeps [body] out of [feature]'s targets whatever the geometry, or lets the geometry decide again. */
 fun Session.toggleExclude(feature: FeatureId, body: BodyId) = update(feature) { current ->
-    val extrude = current.definition as FeatureDefinition.Extrude
-    fun TargetScope.toggled() = copy(exclude = if (body in exclude) exclude - body else exclude + body)
-    val operation = when (val made = extrude.operation) {
-        is ExtrudeOperation.Cut -> ExtrudeOperation.Cut(made.targets.toggled())
-        is ExtrudeOperation.Join -> ExtrudeOperation.Join(made.targets.toggled())
-        is ExtrudeOperation.Intersect -> ExtrudeOperation.Intersect(made.targets.toggled())
-        ExtrudeOperation.NewBody -> made
-    }
-    current.copy(definition = extrude.copy(operation = operation))
+    val operation = current.definition.operation ?: return@update current
+    val scope = operation.targets ?: return@update current
+    val toggled = scope.copy(exclude = if (body in scope.exclude) scope.exclude - body else scope.exclude + body)
+    current.copy(definition = current.definition.withOperation(operation.withTargets(toggled)))
 }
 
 /** Sets, as one change, what one step of a drag on [feature]'s handle sets: its numbers, or the parameters that give them. */
@@ -50,4 +44,12 @@ fun Session.add(base: String, definition: FeatureDefinition) {
     val (next, id) = document.adding(freeName(base, document.features.map { it.name }), definition, element = view.editing)
     change(next)
     view.select(Selection.Feature(id))
+}
+
+/** Goes to parameter [name], showing the part's parameters with its row ready to edit; false where there is none. */
+fun Session.goToParameter(name: String): Boolean {
+    if (document.parameters.none { it.name == name }) return false
+    view.select(Selection.Empty)
+    view.goingTo = name
+    return true
 }

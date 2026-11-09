@@ -13,14 +13,22 @@ sealed interface SurfaceIntersection {
     /** The surfaces are the same point set. */
     data object Coincident : SurfaceIntersection
 
-    /** The curves the surfaces share, empty when they do not meet, and the points where those curves cross each other. */
-    data class Curves(val curves: List<Curve>, val crossings: List<Vec3> = emptyList()) : SurfaceIntersection
+    /**
+     * The curves the surfaces share, empty when they do not meet, and the points where those curves cross each other.
+     * [touching] are those of [curves] along which the surfaces touch without crossing, so on neither does the curve part
+     * one side of the other surface from the other.
+     */
+    data class Curves(val curves: List<Curve>, val crossings: List<Vec3> = emptyList(), val touching: List<Curve> = emptyList()) :
+        SurfaceIntersection
 
     /** A surface pair the kernel cannot intersect yet; [reason] names what is missing. */
     data class Unsupported(val reason: String) : SurfaceIntersection
 }
 
 private val NO_CURVES = SurfaceIntersection.Curves(emptyList())
+
+/** The one curve along which two surfaces touch without crossing. */
+private fun touchingAlong(curve: Curve) = SurfaceIntersection.Curves(listOf(curve), touching = listOf(curve))
 
 /**
  * The intersection of two surfaces: in closed form where one exists, otherwise as traced branches, found within
@@ -40,7 +48,7 @@ fun intersect(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb? = null
 private fun traced(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?): SurfaceIntersection = when {
     region == null -> SurfaceIntersection.Unsupported("a curve with no closed form is traced only within the region where it is wanted")
     a.coincidesWith(b, tolerance, region.center) -> SurfaceIntersection.Coincident
-    else -> intersectionOrGap { SurfaceIntersection.Curves(tracedBranches(a, b, region)) }
+    else -> intersectionOrGap { tracedBranches(a, b, region) }
 }
 
 /** The curves [find] gives, or the gap it ran into, such as a point where the surfaces osculate. */
@@ -108,7 +116,7 @@ private fun cylinderSphere(cylinder: Cylinder, sphere: Sphere, tolerance: Tolera
     }
     return when {
         excess < -tolerance.linear -> NO_CURVES
-        excess <= tolerance.linear -> SurfaceIntersection.Curves(listOf(circle(0.0)))
+        excess <= tolerance.linear -> touchingAlong(circle(0.0))
         else -> {
             val height = sqrt(sphere.radius * sphere.radius - cylinder.radius * cylinder.radius)
             SurfaceIntersection.Curves(listOf(circle(-height), circle(height)))
@@ -159,7 +167,7 @@ private fun parallelPlaneCylinder(plane: Plane, cylinder: Cylinder, tolerance: T
     val foot = cylinder.frame.origin - plane.frame.z * distance
     val apart = abs(distance) - cylinder.radius
     if (apart > tolerance.linear) return NO_CURVES
-    if (apart >= -tolerance.linear) return SurfaceIntersection.Curves(listOf(Line(foot, axis)))
+    if (apart >= -tolerance.linear) return touchingAlong(Line(foot, axis))
     val half = sqrt(cylinder.radius * cylinder.radius - distance * distance)
     val sideways = (axis cross plane.frame.z).normalized()
     return SurfaceIntersection.Curves(listOf(Line(foot + sideways * half, axis), Line(foot - sideways * half, axis)))
@@ -179,7 +187,9 @@ private fun cylinderCylinder(a: Cylinder, b: Cylinder, tolerance: Tolerance): Su
 
         apart > sum + tolerance.linear || apart < difference - tolerance.linear -> NO_CURVES
 
-        else -> SurfaceIntersection.Curves(parallelCylinderLines(a, b, across, tolerance))
+        else -> parallelCylinderLines(a, b, across, tolerance).let { lines ->
+            if (lines.size == 1) touchingAlong(lines.single()) else SurfaceIntersection.Curves(lines)
+        }
     }
 }
 
@@ -229,7 +239,7 @@ private fun planeTorus(plane: Plane, torus: Torus, tolerance: Tolerance): Surfac
     val circle = { radius: Double -> Circle(Frame(torus.frame.origin + torus.frame.z * height, torus.frame.x, torus.frame.y), radius) }
     return when {
         gap > tolerance.linear -> NO_CURVES
-        gap >= -tolerance.linear -> SurfaceIntersection.Curves(listOf(circle(torus.major)))
+        gap >= -tolerance.linear -> touchingAlong(circle(torus.major))
         else -> {
             val half = sqrt(torus.minor * torus.minor - height * height)
             SurfaceIntersection.Curves(listOf(torus.major - half, torus.major + half).filter { it > tolerance.linear }.map(circle))

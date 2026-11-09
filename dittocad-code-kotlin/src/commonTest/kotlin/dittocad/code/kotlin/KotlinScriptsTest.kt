@@ -120,6 +120,18 @@ class KotlinScriptsTest {
     }
 
     @Test
+    fun subtractTakesItsTargetThenAnyNumberOfTools() {
+        val tools = "cylinder(2.mm, 30.mm).move(5.mm, 5.mm, -5.mm), cylinder(2.mm, 30.mm).move(15.mm, 15.mm, -5.mm)"
+        val asFunction = accepted(scripts.run("body(\"b\", subtract(box(20.mm, 20.mm, 20.mm), $tools))", emptyMap()))
+        val asMember = accepted(scripts.run("body(\"b\", box(20.mm, 20.mm, 20.mm).subtract($tools))", emptyMap()))
+        val subtraction = asFunction.declarations.bodies.single().solid as Solid.Subtraction
+        assertEquals(2, subtraction.tools.size)
+        assertEquals(asMember.declarations.bodies.single().solid, subtraction)
+        val written = scripts.write(asFunction.declarations)
+        assertEquals(subtraction, accepted(scripts.run(written, emptyMap())).declarations.bodies.single().solid, written)
+    }
+
+    @Test
     fun scriptsWrittenFromStructuresReadBackToTheSameStructures() {
         val source = "val size by param(40.mm)\nbody(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm).rotateZ(-15.deg))\n"
         val declarations = accepted(scripts.run(source, emptyMap())).declarations

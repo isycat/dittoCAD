@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,11 +36,24 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
@@ -86,44 +100,111 @@ fun Field(
     placeholder: String? = null,
     end: (@Composable () -> Unit)? = null,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val typing = LocalTyping.current
+    val look = FieldLook(code, invalid, trailing, placeholder, end)
     val interaction = remember { MutableInteractionSource() }
-    val pointed by interaction.collectIsHoveredAsState()
-    val focused by interaction.collectIsFocusedAsState()
-    val outline = when {
-        invalid -> colors.error
-        focused -> colors.primary
-        pointed -> colors.outlineVariant
-        else -> Color.Transparent
-    }
-    val style = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface, fontFamily = if (code) FontFamily.Monospace else null)
+    val style = look.style()
+    val typing = LocalTyping.current
     BasicTextField(
         value,
         onValueChange = onValueChange,
         textStyle = style,
-        cursorBrush = SolidColor(colors.primary),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         singleLine = singleLine,
         interactionSource = interaction,
         modifier = modifier.hoverable(interaction).onFocusChanged { typing(it.isFocused) },
-        decorationBox = { inner ->
-            Row(
-                Modifier.background(colors.surfaceContainerHigh, MaterialTheme.shapes.small)
-                    .border(1.dp, outline, MaterialTheme.shapes.small)
-                    .heightIn(min = FIELD_HEIGHT)
-                    .padding(horizontal = FIELD_INSET, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.weight(1f)) {
-                    if (value.isEmpty() && placeholder != null) Text(placeholder, style = style.copy(color = colors.onSurfaceVariant))
-                    inner()
-                }
-                trailing?.let { Caption(it, Modifier.padding(start = 8.dp)) }
-                end?.invoke()
-            }
-        },
+        decorationBox = { inner -> FieldFrame(look, interaction, value.isEmpty(), inner) },
     )
 }
+
+/** [Field] for a value whose caret and selection matter, as [NumberField]'s do, its text drawn through [transformation]. */
+@Composable
+fun Field(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    modifier: Modifier = Modifier,
+    look: FieldLook = FieldLook(),
+    transformation: VisualTransformation = VisualTransformation.None,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val typing = LocalTyping.current
+    BasicTextField(
+        value,
+        onValueChange = onValueChange,
+        textStyle = look.style(),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        singleLine = true,
+        interactionSource = interaction,
+        visualTransformation = transformation,
+        modifier = modifier.hoverable(interaction).onFocusChanged { typing(it.isFocused) },
+        decorationBox = { inner -> FieldFrame(look, interaction, value.text.isEmpty(), inner) },
+    )
+}
+
+/** How a field looks besides its text: monospaced for [code], outlined when [invalid], and what shows at its end. */
+class FieldLook(
+    val code: Boolean = false,
+    val invalid: Boolean = false,
+    val trailing: String? = null,
+    val placeholder: String? = null,
+    val end: (@Composable () -> Unit)? = null,
+) {
+    @Composable
+    fun style(): TextStyle = MaterialTheme.typography.bodyMedium.copy(
+        color = MaterialTheme.colorScheme.onSurface,
+        fontFamily = if (code) FontFamily.Monospace else null,
+    )
+}
+
+/** A field's frame round its text: filled, outlined under the pointer, in the accent while focused, in the error colour while invalid. */
+@Composable
+private fun FieldFrame(look: FieldLook, interaction: MutableInteractionSource, empty: Boolean, inner: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val pointed by interaction.collectIsHoveredAsState()
+    val focused by interaction.collectIsFocusedAsState()
+    val outline = when {
+        look.invalid -> colors.error
+        focused -> colors.primary
+        pointed -> colors.outlineVariant
+        else -> Color.Transparent
+    }
+    Row(
+        Modifier.background(colors.surfaceContainerHigh, MaterialTheme.shapes.small)
+            .border(1.dp, outline, MaterialTheme.shapes.small)
+            .heightIn(min = FIELD_HEIGHT)
+            .padding(horizontal = FIELD_INSET, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f)) {
+            if (empty && look.placeholder != null) Text(look.placeholder, style = look.style().copy(color = colors.onSurfaceVariant))
+            inner()
+        }
+        look.trailing?.let { Caption(it, Modifier.padding(start = 8.dp)) }
+        look.end?.invoke()
+    }
+}
+
+/** Goes to the parameter a name in a value box names, as Ctrl+click or Ctrl+Enter on it asks; false where it names none. */
+val LocalGoToParameter = staticCompositionLocalOf<(String) -> Boolean> { { false } }
+
+/** The names of the part's parameters, which a value shows as links to them. */
+val LocalParameterNames = compositionLocalOf<Set<String>> { emptySet() }
+
+/** A value's text with each name of one of [names] drawn as a link, in [colour] and underlined: Ctrl+click goes to it. */
+private data class ParameterLinks(val names: Set<String>, val colour: Color) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val linked = AnnotatedString.Builder(text).apply {
+            NAME.findAll(text.text).filter { it.value in names }.forEach {
+                addStyle(SpanStyle(color = colour, textDecoration = TextDecoration.Underline), it.range.first, it.range.last + 1)
+            }
+        }.toAnnotatedString()
+        return TransformedText(linked, OffsetMapping.Identity)
+    }
+}
+
+/** The name the caret at [at] is in or touches in [text], or null where it is on none. */
+fun nameAt(text: String, at: Int): String? = NAME.findAll(text).firstOrNull { at in it.range.first..it.range.last + 1 }?.value
+
+private val NAME = Regex("""[A-Za-z_][A-Za-z0-9_]*""")
 
 // Every field is this tall at least, with its text this far in from its sides.
 private val FIELD_HEIGHT = 30.dp
@@ -156,14 +237,27 @@ fun NumberField(
     action: (@Composable () -> Unit)? = null,
     takesUnchanged: Boolean = false,
 ) {
-    var text by remember(definition) { mutableStateOf(definition) }
+    var value by remember(definition) { mutableStateOf(TextFieldValue(definition)) }
+    val text = value.text
     val home = LocalHome.current
+    val goTo = LocalGoToParameter.current
     val result = check(text)
+
+    // Ctrl+click on a name goes to it once the click has put the caret there.
+    var ctrlClicked by remember { mutableStateOf(false) }
+    val ctrlClicks = Modifier.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.type == PointerEventType.Press && event.keyboardModifiers.isCtrlPressed) ctrlClicked = true
+            }
+        }
+    }
 
     // Checked again at the moment it is taken: Escape may have put the definition back since the last composition.
     // Only Enter takes the definition unchanged; leaving the field never does.
     fun commit(entered: Boolean) {
-        val now = check(text) as? FieldCheck.Valid ?: return
+        val now = check(value.text) as? FieldCheck.Valid ?: return
         val changed = now.definition != definition
         if (changed || (entered && takesUnchanged)) onCommit(now.definition)
     }
@@ -171,11 +265,11 @@ fun NumberField(
         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
         when (event.key) {
             Key.Enter -> {
-                commit(entered = true)
+                if (!(event.isCtrlPressed && nameAt(value.text, value.selection.start)?.let(goTo) == true)) commit(entered = true)
                 true
             }
             Key.Escape -> {
-                text = definition
+                value = TextFieldValue(definition)
                 home?.requestFocus()
                 true
             }
@@ -193,18 +287,29 @@ fun NumberField(
                 modifier = Modifier.width(LABEL_WIDTH).padding(end = 8.dp),
             )
             Field(
-                text,
-                { text = it },
-                Modifier.weight(1f).testTag("$NUMBER_FIELD:$label").then(keys).onFocusChanged { state ->
+                value,
+                { next ->
+                    value = next
+                    if (ctrlClicked) {
+                        ctrlClicked = false
+                        nameAt(next.text, next.selection.start)?.let(goTo)
+                    }
+                },
+                Modifier.weight(1f).testTag("$NUMBER_FIELD:$label").then(keys).then(ctrlClicks).onFocusChanged { state ->
                     if (focused && !state.isFocused) {
-                        if (result is FieldCheck.Valid) commit(entered = false) else text = definition
+                        if (result is FieldCheck.Valid) commit(entered = false) else value = TextFieldValue(definition)
                     }
                     focused = state.isFocused
                 },
-                invalid = result is FieldCheck.Invalid,
-                trailing = (result as? FieldCheck.Valid)?.shown?.let { "= $it" },
+                FieldLook(
+                    invalid = result is FieldCheck.Invalid,
+                    trailing = (result as? FieldCheck.Valid)?.shown?.let {
+                        "= $it"
+                    },
+                    end = action,
+                ),
+                ParameterLinks(LocalParameterNames.current, MaterialTheme.colorScheme.primary),
             )
-            action?.invoke()
         }
         (result as? FieldCheck.Invalid)?.let {
             Text(

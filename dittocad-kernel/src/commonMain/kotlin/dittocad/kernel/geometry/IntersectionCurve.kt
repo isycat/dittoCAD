@@ -55,9 +55,18 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
     override fun transformed(transform: Transform) =
         IntersectionCurve(first.transformed(transform), second.transformed(transform), trace.transformed(transform))
 
-    override fun extremes(axis: Vec3): List<Double> = trace.pieces.flatMap { piece ->
-        rootsOfRate(piece.from to (piece.start.tangent dot axis), piece.to to (piece.end.tangent dot axis), piece.bend) { t ->
-            derivative(t).normalized() dot axis
+    /**
+     * Where the tangent's share along [axis] changes sign. On a plane the tangent turns within it, so the share moves by
+     * at most the bend times the axis's part along the plane: none at all when the plane is square to the axis, where the
+     * coordinate is the same all along.
+     */
+    override fun extremes(axis: Vec3): List<Double> {
+        val along = listOf(first, second).filterIsInstance<Plane>().minOfOrNull { (it.frame.z cross axis).length / axis.length } ?: 1.0
+        if (along == 0.0) return emptyList()
+        return trace.pieces.flatMap { piece ->
+            rootsOfRate(piece.from to (piece.start.tangent dot axis), piece.to to (piece.end.tangent dot axis), piece.bend * along) { t ->
+                derivative(t).normalized() dot axis
+            }
         }
     }
 
@@ -80,14 +89,16 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
 
 /**
  * Parameters between the ends [from] and [to], each a parameter with the rate there, at which [rate], a direction's
- * share of a unit tangent, is zero. The tangent turns by at most [bend] radians over the span, so the rate moves by at
- * most that much: a span whose ends both keep further from zero holds no root, and the rest are halved until a sign
- * change isolates one.
+ * share of a unit tangent, is zero. The tangent turns by at most [bend] radians over the span, so a zero inside needs
+ * the turns from each end to it to cover the ends' distances from zero: a span whose ends' distances add up to more
+ * than the bend holds no root, and the rest are halved until a sign change isolates one. A span turning less than
+ * [ROOT_BEND] is taken to change sign at most once: within it the coordinate strays from monotone by at most the turn
+ * times the span, the turn squared over the curvature.
  */
 internal fun rootsOfRate(from: Pair<Double, Double>, to: Pair<Double, Double>, bend: Double, rate: (Double) -> Double): List<Double> {
     val changes = (from.second <= 0.0) != (to.second <= 0.0)
     return when {
-        !changes && minOf(abs(from.second), abs(to.second)) > bend -> emptyList()
+        !changes && abs(from.second) + abs(to.second) > bend -> emptyList()
         bend <= ROOT_BEND -> if (changes) listOf(monotoneRoot(rate, from.first, to.first)) else emptyList()
         else -> {
             val middle = (from.first + to.first) / 2
@@ -98,7 +109,7 @@ internal fun rootsOfRate(from: Pair<Double, Double>, to: Pair<Double, Double>, b
 }
 
 /** A turn small enough that the rate of a tangent along a span changes sign at most once. */
-private const val ROOT_BEND = 1e-9
+private const val ROOT_BEND = 1e-6
 
 /** A point of a traced curve with its unit tangent. */
 internal class Knot(val point: Vec3, val tangent: Vec3)

@@ -129,9 +129,10 @@ sealed interface SketchConstraint {
 }
 
 /**
- * A sketch: points and curves on a plane through [origin], or on the planar [face] when it has one, held in shape by
- * its constraints. Its closed loops bound the regions a feature sweeps. On a face, the sketch's axes are the face's,
- * its normal points out of the body, and it moves with the face as the part changes.
+ * A sketch: points and curves on a plane through [origin], on the planar [face] when it has one, or on the construction
+ * plane [on] when it has that, held in shape by its constraints. Its closed loops bound the regions a feature sweeps.
+ * On a face, the sketch's axes are the face's, its normal points out of the body, and it moves with the face as the part
+ * changes; on a construction plane, it moves with the plane.
  */
 @Serializable
 data class SketchDefinition(
@@ -142,6 +143,7 @@ data class SketchDefinition(
     val curves: List<SketchCurve> = emptyList(),
     val constraints: List<SketchConstraint> = emptyList(),
     val nextId: Int = 1,
+    val on: FeatureId? = null,
 ) {
     /** A new point at ([x], [y]); returns the sketch and the point's id. */
     fun addingPoint(x: Double, y: Double): Pair<SketchDefinition, SketchPointId> {

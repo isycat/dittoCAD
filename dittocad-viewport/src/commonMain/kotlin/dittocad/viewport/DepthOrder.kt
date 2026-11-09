@@ -18,8 +18,8 @@ class DepthOrder internal constructor(
 ) {
     val triangleCount: Int get() = mesh.triangleCount
 
-    /** Every triangle and stroke back to front from [eye]: a triangle by its index, a stroke by -1 minus its index. */
-    fun order(eye: Vec3): IntArray = tree.order(eye)
+    /** Every triangle and stroke back to front from [viewer]: a triangle by its index, a stroke by -1 minus its index. */
+    fun order(viewer: Viewer): IntArray = tree.order(viewer)
 
     companion object {
         /** [scene]'s faces and edges, ready to paint in order from any eye. */
@@ -40,7 +40,7 @@ internal class Tree(
     private val ends: IntArray,
     private val items: IntArray,
 ) {
-    fun order(eye: Vec3): IntArray {
+    fun order(viewer: Viewer): IntArray {
         val order = IntArray(items.size)
         var count = 0
         val pending = Ints()
@@ -54,7 +54,7 @@ internal class Tree(
             if (next < 0 || plane == null) {
                 for (item in starts[node] until ends[node]) order[count++] = items[item]
             } else {
-                val eyeInFront = plane.distance(eye) >= 0.0
+                val eyeInFront = viewer.over(plane) >= 0.0
                 val near = if (eyeInFront) front[node] else back[node]
                 val far = if (eyeInFront) back[node] else front[node]
                 if (near >= 0) pending.add(near)

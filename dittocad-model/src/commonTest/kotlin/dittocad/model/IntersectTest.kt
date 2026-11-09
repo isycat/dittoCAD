@@ -5,9 +5,9 @@ import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
-import dittocad.model.document.ExtrudeOperation
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
@@ -45,7 +45,7 @@ class IntersectTest {
         ).first
 
     /** A cylinder of [radius] around (20, 20), from below the block to above it, that [operation] applies. */
-    private fun cylinder(radius: String, operation: ExtrudeOperation) = FeatureDefinition.Extrude(
+    private fun cylinder(radius: String, operation: Operation) = FeatureDefinition.Extrude(
         ProfileDefinition.Circle(radius),
         "30 mm",
         origin = listOf("20 mm", "20 mm", "-5 mm"),
@@ -64,7 +64,7 @@ class IntersectTest {
 
     @Test
     fun eachTargetKeepsWhatItSharesWithTheVolumeAndBodiesItDoesNotMeetStayAsTheyAre() {
-        val (document, intersect) = bodies.adding("round", cylinder("10 mm", ExtrudeOperation.Intersect()))
+        val (document, intersect) = bodies.adding("round", cylinder("10 mm", Operation.Intersect()))
         val evaluation = Evaluator().evaluate(document)
         assertValid(evaluation)
         assertNear(PI * 10.0 * 10.0 * 20.0, volume(evaluation, block), "the block keeps the cylinder within it")
@@ -80,7 +80,7 @@ class IntersectTest {
     @Test
     fun aBodyListedThatSharesNothingWithTheVolumeIsUsedUp() {
         val listed = TargetScope(TargetMode.LISTED, include = listOf(block, apart))
-        val (document, intersect) = bodies.adding("round", cylinder("10 mm", ExtrudeOperation.Intersect(listed)))
+        val (document, intersect) = bodies.adding("round", cylinder("10 mm", Operation.Intersect(listed)))
         val evaluation = Evaluator().evaluate(document)
         assertValid(evaluation)
         assertEquals(setOf(block, beside), evaluation.bodies.keys, "the listed body apart is used up; the one not listed stays")
@@ -95,7 +95,7 @@ class IntersectTest {
                 ProfileDefinition.Circle("5 mm"),
                 "10 mm",
                 origin = listOf("200 mm", "0 mm", "0 mm"),
-                operation = ExtrudeOperation.Intersect(),
+                operation = Operation.Intersect(),
             ),
         )
         val evaluation = Evaluator().evaluate(document)
@@ -110,16 +110,16 @@ class IntersectTest {
      */
     @Test
     fun intersectionsApplyBeforeCutsWhicheverWasDrawnFirst() {
-        val hole = cylinder("3 mm", ExtrudeOperation.Cut())
+        val hole = cylinder("3 mm", Operation.Cut())
         val (withHole, cut) = bodies.adding("hole", hole)
-        val (document, intersect) = withHole.adding("round", cylinder("10 mm", ExtrudeOperation.Intersect()))
+        val (document, intersect) = withHole.adding("round", cylinder("10 mm", Operation.Intersect()))
         val evaluation = Evaluator().evaluate(document)
         assertValid(evaluation)
         assertTrue(evaluation.order.indexOf(intersect) < evaluation.order.indexOf(cut), "${evaluation.order}")
         assertNear(PI * (100.0 - 9.0) * 20.0, volume(evaluation, block), "the ring the round keeps, less the hole")
 
-        val (pinWithHole, wide) = bodies.adding("wide hole", cylinder("5 mm", ExtrudeOperation.Cut()))
-        val pinned = pinWithHole.adding("pin", cylinder("2 mm", ExtrudeOperation.Intersect())).first
+        val (pinWithHole, wide) = bodies.adding("wide hole", cylinder("5 mm", Operation.Cut()))
+        val pinned = pinWithHole.adding("pin", cylinder("2 mm", Operation.Intersect())).first
         val emptied = Evaluator().evaluate(pinned)
         assertValid(emptied)
         assertTrue(block !in emptied.bodies, "the pin keeps a rod the wider hole then removes: nothing is left")
@@ -128,7 +128,7 @@ class IntersectTest {
 
     @Test
     fun anIntersectionIsSavedAsWrittenAndAFileFromANewerFormatIsRefusedByItsVersion() {
-        val document = bodies.adding("round", cylinder("10 mm", ExtrudeOperation.Intersect(TargetScope(exclude = listOf(apart))))).first
+        val document = bodies.adding("round", cylinder("10 mm", Operation.Intersect(TargetScope(exclude = listOf(apart))))).first
         val text = DocumentFormat.encode(document)
         assertTrue("\"kind\": \"intersect\"" in text, text)
         assertEquals(document, DocumentFormat.decode(text))
@@ -145,7 +145,7 @@ class IntersectTest {
     /** An evaluation whose request has been superseded stops before the next feature, and keeps only what it used cached. */
     @Test
     fun aSupersededEvaluationStopsBetweenFeatures() {
-        val document = bodies.adding("round", cylinder("10 mm", ExtrudeOperation.Intersect())).first
+        val document = bodies.adding("round", cylinder("10 mm", Operation.Intersect())).first
         val evaluator = Evaluator()
         var asked = 0
         assertEquals(null, evaluator.evaluate(document) { ++asked > 2 })
@@ -155,5 +155,21 @@ class IntersectTest {
         assertEquals(Evaluator().evaluate(document).bodies.keys, finished.bodies.keys)
         assertNear(PI * 10.0 * 10.0 * 20.0, volume(finished, block), "the finished evaluation is whole")
         assertEquals(FeatureId("F4"), finished.order.last())
+    }
+
+    /** What each feature made as it left it, before later features acted: what an operation's edit context shows. */
+    @Test
+    fun eachFeaturesOwnResultIsKeptBesideThePartsEnd() {
+        val (withHole, hole) = bodies.adding("hole", cylinder("3 mm", Operation.Cut()))
+        val (document, round) = withHole.adding("round", cylinder("10 mm", Operation.Intersect()))
+        val evaluation = Evaluator().evaluate(document)
+        assertValid(evaluation)
+        val made = evaluation.featureBodies.getValue(FeatureId("F1")).getValue(block)
+        assertNear(40.0 * 40.0 * 20.0, MassProperties.of(made).volume, "the block as its extrusion made it")
+        val rounded = evaluation.featureBodies.getValue(round).getValue(block)
+        assertNear(PI * 100.0 * 20.0, MassProperties.of(rounded).volume, "the block as the intersection left it, before the hole")
+        assertNear(PI * 100.0 * 30.0, MassProperties.of(evaluation.tools.getValue(round)).volume, "the intersection's own volume")
+        assertNear(PI * (100.0 - 9.0) * 20.0, volume(evaluation, block), "the block at the end")
+        assertEquals(listOf(block), evaluation.featureBodies.getValue(hole).keys.toList(), "the hole changed the block")
     }
 }

@@ -12,6 +12,7 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.extent
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.numbers.Notation
@@ -105,15 +106,20 @@ private class BooleanOperation(val kind: BooleanKind, val target: Body, val tool
         )
     }
 
+    /**
+     * Where [point] of [face] lies relative to [other], or null where it proves nothing: on the other's boundary, or where
+     * a face of the other only touches this one there, on a surface it does not share.
+     */
     private fun sideAt(face: Face, point: Vec3, other: Body): Side? {
         val sharing = other.faces
             .filter {
-                it.bounds.contains(point, tolerance.linear) &&
+                it.extent.contains(point, tolerance.linear) &&
                     abs(it.surface.signedDistance(point)) <= tolerance.linear
             }
             .map { it to it.locate(point, tolerance) }
             .filter { it.second != Containment.OUTSIDE }
-        if (sharing.any { it.second == Containment.BOUNDARY }) return null
+        val touching = sharing.any { (other, _) -> !other.surface.coincidesWith(face.surface, tolerance, point) }
+        if (touching || sharing.any { it.second == Containment.BOUNDARY }) return null
         val shared = sharing.firstOrNull()?.first ?: return outsideOrInside(point, other)
         val alignment = face.normalAt(point) dot shared.normalAt(point)
         return when {
@@ -142,7 +148,7 @@ private class BooleanOperation(val kind: BooleanKind, val target: Body, val tool
     }
 
     private companion object {
-        const val SAMPLE_LIMIT = 6
+        const val SAMPLE_LIMIT = 16
         const val PARALLEL = 1.0 - 1e-9
     }
 }

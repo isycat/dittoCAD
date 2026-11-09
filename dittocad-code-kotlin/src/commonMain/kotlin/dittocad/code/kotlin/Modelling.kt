@@ -197,10 +197,20 @@ internal class RunSlot {
 }
 
 /**
- * The modelling API scripts call: units on numbers, lengths and angles, solids, and the declarations of a model. It
- * offers the model parameters named in [model] as properties of their kind, and acts on the run in [slot].
+ * The model's parameters a script reads, named in [model] with their kinds, as global properties of one compilation:
+ * each reads its value from the run in [slot].
  */
-internal class ModellingModule(private val slot: RunSlot, model: Map<String, ScriptType>) : LibraryModule("dittoCAD") {
+internal fun modelParameters(slot: RunSlot, model: Map<String, ScriptType>): List<GlobalProperty> = model.map { (name, type) ->
+    GlobalProperty(API_POSITION, name, type.written, isMutable = false, getter = { interpreter ->
+        wrap(type, slot.run.modelValue(name), interpreter)
+    })
+}
+
+/**
+ * The modelling API scripts call: units on numbers, lengths and angles, solids, and the declarations of a model. One
+ * instance serves every compilation of a front end; it acts on the run in [slot].
+ */
+internal class ModellingModule(private val slot: RunSlot) : LibraryModule("dittoCAD") {
     private val run: ScriptRun get() = slot.run
 
     override val classes = ScriptType.entries.map { it.clazz }
@@ -218,11 +228,7 @@ internal class ModellingModule(private val slot: RunSlot, model: Map<String, Scr
         }
     }
 
-    override val globalProperties: List<GlobalProperty> = model.map { (name, type) ->
-        GlobalProperty(API_POSITION, name, type.written, isMutable = false, getter = { interpreter ->
-            wrap(type, run.modelValue(name), interpreter)
-        })
-    }
+    override val globalProperties: List<GlobalProperty> = emptyList()
 
     override val functions: List<CustomFunctionDefinition> = arithmetic() + solids() + declarations()
 
@@ -281,6 +287,9 @@ internal class ModellingModule(private val slot: RunSlot, model: Map<String, Scr
             global("intersect", s, listOf("solids" to s), vararg = true) { i, args -> solid(Solid.Intersection(solids(args[0], i)), i) },
             member(s, "subtract", s, listOf("tools" to s), vararg = true) { i, subject, args ->
                 solid(Solid.Subtraction(solidOf(subject), solids(args[0], i)), i)
+            },
+            global("subtract", s, listOf("target" to s, "tools" to s), vararg = true) { i, args ->
+                solid(Solid.Subtraction(solidOf(args[0]), solids(args[1], i)), i)
             },
         )
     }

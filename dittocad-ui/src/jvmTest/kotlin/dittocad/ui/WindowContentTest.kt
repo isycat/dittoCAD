@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
@@ -18,17 +19,20 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.COMMAND_PALETTE_FIELD
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
+import dittocad.viewport.Projection
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -139,18 +143,87 @@ class WindowContentTest {
     }
 
     @Test
-    fun aPanelCollapsesToItsEdgeAndMovesSidesAndIsKeptThere() = runComposeUiTest {
+    fun aPanelsTitleBarFoldsItOnAClickAndCarriesItOnADragToFloatOrDockAndWhereItIsIsKept() = runComposeUiTest {
         val preferences = RunPreferences()
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
         setContent { App(workspace) }
-        onAllNodesWithContentDescription("Collapse")[0].performClick()
-        assertEquals("left,collapsed,272", preferences["panel.elements"])
-        onNodeWithContentDescription(Panel.ELEMENTS.title).performClick()
-        onAllNodesWithContentDescription("Move to the right")[0].performClick()
-        assertEquals(
-            PanelPlace(Side.RIGHT, collapsed = false, width = 272.dp),
-            Workspace(checkNotNull(workspace.front), preferences).panels[Panel.ELEMENTS],
-        )
+        val title = onNodeWithTag("$PANEL_TITLE:${Panel.ELEMENTS.title}")
+        title.performClick()
+        assertEquals("left,collapsed,272", preferences["panel.elements"], "a click on the title bar folds it")
+        title.performClick()
+        assertEquals("left,open,272", preferences["panel.elements"], "and opens it again")
+        // Carried into the middle, it floats where it is let go.
+        title.performMouseInput {
+            press()
+            moveBy(Offset(300f, 150f))
+            release()
+        }
+        waitForIdle()
+        val floating = checkNotNull(workspace.panels[Panel.ELEMENTS].at) { "it floats" }
+        assertTrue(floating.x > 200.dp && floating.y > 100.dp, "where it was let go: $floating")
+        // Carried to the far edge, it docks there.
+        title.performMouseInput {
+            press()
+            moveBy(Offset(5000f, 0f))
+            release()
+        }
+        waitForIdle()
+        assertEquals(PanelPlace(Side.RIGHT, collapsed = false, width = 272.dp), workspace.panels[Panel.ELEMENTS])
+        assertEquals(workspace.panels[Panel.ELEMENTS], Workspace(checkNotNull(workspace.front), preferences).panels[Panel.ELEMENTS], "kept")
+        onAllNodesWithContentDescription("Move to the left").assertCountEquals(0)
+    }
+
+    @Test
+    fun aFloatingPanelsPlaceIsKeptAsItsEdgeStateWidthAndWhere() {
+        val place = PanelPlace(Side.LEFT, collapsed = false, width = 272.dp, at = DpOffset(480.dp, 120.dp))
+        assertEquals("left,open,272,480,120", place.written())
+        assertEquals(place, PanelPlace.read(place.written()))
+        assertEquals(null, PanelPlace.read("left,open,272,480"), "half a place is no place")
+    }
+
+    @Test
+    fun anEmptyPartOffersWhatToStartWithUntilDismissedOrStarted() = runComposeUiTest {
+        val workspace = workspace()
+        setContent { App(workspace) }
+        onNodeWithTag(START_LIST).assertDoesNotExist()
+        workspace.newPart()
+        waitForIdle()
+        onNodeWithTag(START_LIST).assertExists()
+        onNodeWithText("Add box").performClick()
+        waitForIdle()
+        assertTrue(checkNotNull(workspace.front).document.features.isNotEmpty(), "a box is added")
+        onNodeWithTag(START_LIST).assertDoesNotExist()
+        workspace.newPart()
+        waitForIdle()
+        onNodeWithContentDescription("Dismiss").performClick()
+        onNodeWithTag(START_LIST).assertDoesNotExist()
+    }
+
+    @Test
+    fun theEyeAtTheStatusLinesEndChoosesHowViewsProjectAndKeepsTheChoice() = runComposeUiTest {
+        val preferences = RunPreferences()
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
+        val session = checkNotNull(workspace.front)
+        setContent { App(workspace) }
+        assertEquals(Projection.PERSPECTIVE_WITH_ORTHO_FACES, session.view.camera.projection, "the default")
+        onNodeWithTag(VIEW_MENU).performClick()
+        onNodeWithText("Orthographic").assertExists()
+        onNodeWithText("Perspective").assertExists()
+        onNodeWithText("Perspective with Ortho Faces").assertExists()
+        onNodeWithTag("$VIEW_MENU:${Projection.ORTHOGRAPHIC.name}").performClick()
+        assertEquals(Projection.ORTHOGRAPHIC, session.view.camera.projection)
+        assertTrue(session.view.camera.orthographic, "the view is parallel")
+        session.view.frameAll()
+        assertEquals(Projection.ORTHOGRAPHIC, session.view.camera.projection, "framing keeps the choice")
+        workspace.newPart()
+        assertEquals(Projection.ORTHOGRAPHIC, checkNotNull(workspace.front).view.camera.projection, "a new part takes the choice")
+        assertEquals(FaceSizes.OVERALL, session.view.faceSizes, "a face shows its overall sizes at first")
+        onNodeWithTag(VIEW_MENU).performClick()
+        onNodeWithTag("$VIEW_MENU:${FaceSizes.EVERY_EDGE.name}").performClick()
+        assertEquals(FaceSizes.EVERY_EDGE, session.view.faceSizes)
+        val next = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
+        assertEquals(Projection.ORTHOGRAPHIC, checkNotNull(next.front).view.camera.projection, "the choice is kept between runs")
+        assertEquals(FaceSizes.EVERY_EDGE, checkNotNull(next.front).view.faceSizes, "and so is which sizes a face shows")
     }
 
     @Test

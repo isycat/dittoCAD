@@ -92,7 +92,10 @@ internal class Stroke(
     val turning: Pair<Vec3, Vec3>?,
 ) {
     /** Whether it is painted when seen from [eye]: an edge always, a curved face's stroke where it outlines the face. */
-    fun shownFrom(eye: Vec3): Boolean = turning?.let { (a, b) -> ((a dot (eye - from)) > 0.0) != ((b dot (eye - from)) > 0.0) } ?: true
+    fun shownFrom(viewer: Viewer): Boolean = turning?.let { (a, b) ->
+        val towards = viewer.from(from)
+        ((a dot towards) > 0.0) != ((b dot towards) > 0.0)
+    } ?: true
 
     /** The pieces either side of [at], [fraction] of the way along. */
     fun splitAt(fraction: Double): Pair<Stroke, Stroke> {

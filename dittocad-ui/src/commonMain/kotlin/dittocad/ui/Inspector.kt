@@ -42,15 +42,20 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dittocad.code.ControlValue
 import dittocad.code.units.Dimension
+import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
+import dittocad.model.document.Datum
+import dittocad.model.document.Direction
 import dittocad.model.document.Element
-import dittocad.model.document.ExtrudeOperation
+import dittocad.model.document.Extent
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.TargetScope
+import dittocad.model.document.withOperation
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.evaluateExpression
@@ -156,8 +161,10 @@ private fun FeatureInspector(session: Session, feature: Feature) {
     if (feature.suppressed) Caption("Suppressed: it is kept but does not apply", Modifier.padding(vertical = 4.dp))
     when (val definition = feature.definition) {
         is FeatureDefinition.Extrude -> ExtrudeEditor(session, feature.id, definition)
-        is FeatureDefinition.Code -> CodeEditor(session, feature.id, definition.source)
+        is FeatureDefinition.Code -> CodeEditor(session, feature.id, definition)
         is FeatureDefinition.Sketch -> SketchEditor(session, feature.id, definition.sketch)
+        is FeatureDefinition.PressPull -> PressPullEditor(session, feature.id, definition)
+        is FeatureDefinition.Construction -> ConstructionEditor(session, feature.id, definition.datum)
     }
     Heading("Order")
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -201,7 +208,7 @@ private fun NameField(name: String, onRename: (String) -> Unit) {
     }
 }
 
-/** What an extrusion makes, each drawn as its icon: the elements panel's for joining and cutting, and their kin. */
+/** What a feature makes, each drawn as its icon: the elements panel's for joining and cutting, and their kin. */
 private enum class Makes(val label: String, val icon: ImageVector) {
     NEW_BODY("New body", Icons.Outlined.ViewInAr),
     JOIN("Join", Icons.Outlined.AddCircleOutline),
@@ -211,31 +218,22 @@ private enum class Makes(val label: String, val icon: ImageVector) {
 
 private enum class Outline(val label: String) { RECTANGLE("Rectangle"), CIRCLE("Circle") }
 
+/** How far an extrusion runs: as far as its distance, or without end. */
+private enum class Runs(val label: String) { DISTANCE("Distance"), THROUGH_ALL("Through all"), UP_TO("Up to plane") }
+
+private fun directionLabel(direction: Direction): String = when (direction) {
+    Direction.ALONG -> "Along"
+    Direction.AGAINST -> "Against"
+    Direction.BOTH -> "Both ways"
+}
+
 @Composable
 private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Extrude) {
     val values = session.evaluation.parameters.document
     val length = expressionCheck(values, Dimension.LENGTH)
     fun set(changed: FeatureDefinition.Extrude) = session.update(feature) { it.copy(definition = changed) }
-    val makes = when (definition.operation) {
-        ExtrudeOperation.NewBody -> Makes.NEW_BODY
-        is ExtrudeOperation.Cut -> Makes.CUT
-        is ExtrudeOperation.Join -> Makes.JOIN
-        is ExtrudeOperation.Intersect -> Makes.INTERSECT
-    }
     Heading("Extrusion")
-    Choice("Makes", Makes.entries, makes, Makes::label, Makes::icon) { chosen ->
-        val scope = targetsOf(definition.operation) ?: TargetScope()
-        set(
-            definition.copy(
-                operation = when (chosen) {
-                    Makes.NEW_BODY -> ExtrudeOperation.NewBody
-                    Makes.CUT -> ExtrudeOperation.Cut(scope)
-                    Makes.JOIN -> ExtrudeOperation.Join(scope)
-                    Makes.INTERSECT -> ExtrudeOperation.Intersect(scope)
-                },
-            ),
-        )
-    }
+    OperationChoice(session, feature, definition.operation)
     when (val profile = definition.profile) {
         is ProfileDefinition.Rectangle -> {
             Choice("Profile", Outline.entries, Outline.RECTANGLE, Outline::label) {
@@ -256,7 +254,30 @@ private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: Feat
             if (sketch != null) TextButton(onClick = { session.openSketch(sketch.id) }) { Text("Edit the sketch") }
         }
     }
-    NumberField("Distance", definition.distance, length, { set(definition.copy(distance = it)) })
+    val planes = session.document.features.filter { (it.definition as? FeatureDefinition.Construction)?.datum is Datum.Plane }
+    val runs = when (definition.extent) {
+        Extent.Distance -> Runs.DISTANCE
+        is Extent.ThroughAll -> Runs.THROUGH_ALL
+        is Extent.UpTo -> Runs.UP_TO
+    }
+    // Up to a plane is offered once the part has a construction plane to run up to.
+    Choice("Extent", Runs.entries.filter { it != Runs.UP_TO || planes.isNotEmpty() || runs == Runs.UP_TO }, runs, Runs::label) { chosen ->
+        val extent = when (chosen) {
+            Runs.DISTANCE -> Extent.Distance
+            Runs.THROUGH_ALL -> Extent.ThroughAll()
+            Runs.UP_TO -> Extent.UpTo(planes.first().id)
+        }
+        set(definition.copy(extent = extent))
+    }
+    when (val extent = definition.extent) {
+        Extent.Distance -> NumberField("Distance", definition.distance, length, { set(definition.copy(distance = it)) })
+        is Extent.ThroughAll -> Choice("Direction", Direction.entries, extent.direction, ::directionLabel) {
+            set(definition.copy(extent = Extent.ThroughAll(it)))
+        }
+        is Extent.UpTo -> Choice("Plane", planes.map { it.id }, extent.plane, { id -> planes.firstOrNull { it.id == id }?.name ?: "$id" }) {
+            set(definition.copy(extent = Extent.UpTo(it)))
+        }
+    }
     if (definition.profile !is ProfileDefinition.Sketched) {
         Choice("Plane", SketchPlane.entries, definition.plane, SketchPlane::name) { set(definition.copy(plane = it)) }
         AXES.forEachIndexed { index, axis ->
@@ -265,27 +286,84 @@ private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: Feat
             })
         }
     }
-    if (makes != Makes.NEW_BODY) Targets(session, feature, definition)
+    Targets(session, feature, definition.operation)
 }
 
 private val AXES = listOf("x", "y", "z")
 
-private fun targetsOf(operation: ExtrudeOperation): TargetScope? = when (operation) {
-    ExtrudeOperation.NewBody -> null
-    is ExtrudeOperation.Cut -> operation.targets
-    is ExtrudeOperation.Join -> operation.targets
-    is ExtrudeOperation.Intersect -> operation.targets
+/** A construction plane or line: which way it lies, and a point it passes through. */
+@Composable
+private fun ConstructionEditor(session: Session, feature: FeatureId, datum: Datum) {
+    val length = expressionCheck(session.evaluation.parameters.document, Dimension.LENGTH)
+    fun set(changed: Datum) = session.update(feature) { it.copy(definition = FeatureDefinition.Construction(changed)) }
+    when (datum) {
+        is Datum.Plane -> {
+            Heading("Construction plane")
+            Caption("A plane without bounds, to draw sketches on and run extrusions up to")
+            Choice("Parallel to", SketchPlane.entries, datum.plane, SketchPlane::name) { set(datum.copy(plane = it)) }
+        }
+        is Datum.Line -> {
+            Heading("Construction line")
+            Caption("A line without bounds")
+            Choice("Along", Axis.entries, datum.axis, Axis::name) { set(datum.copy(axis = it)) }
+        }
+    }
+    AXES.forEachIndexed { index, axis ->
+        NumberField("Through $axis", datum.origin[index], length, { written ->
+            val origin = datum.origin.mapIndexed { at, old -> if (at == index) written else old }
+            set(
+                when (datum) {
+                    is Datum.Plane -> datum.copy(origin = origin)
+                    is Datum.Line -> datum.copy(origin = origin)
+                },
+            )
+        })
+    }
 }
 
+/** A press-pull: the face it moves, and how far out, or in for a negative distance. */
 @Composable
-private fun Targets(session: Session, feature: FeatureId, definition: FeatureDefinition.Extrude) {
+private fun PressPullEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.PressPull) {
+    val length = expressionCheck(session.evaluation.parameters.document, Dimension.LENGTH)
+    Heading("Press-pull")
+    Caption("Moves the face ${definition.face} along its normal: out for a positive distance, in for a negative one")
+    NumberField("Distance", definition.distance, length, { written ->
+        session.update(feature) { it.copy(definition = definition.copy(distance = written)) }
+    })
+}
+
+/** What [feature] makes with its volume, an extrusion's or a script's, the choice keeping the targets it had. */
+@Composable
+private fun OperationChoice(session: Session, feature: FeatureId, operation: Operation) {
+    val makes = when (operation) {
+        Operation.NewBody -> Makes.NEW_BODY
+        is Operation.Cut -> Makes.CUT
+        is Operation.Join -> Makes.JOIN
+        is Operation.Intersect -> Makes.INTERSECT
+    }
+    Choice("Makes", Makes.entries, makes, Makes::label, Makes::icon) { chosen ->
+        val scope = operation.targets ?: TargetScope()
+        val next = when (chosen) {
+            Makes.NEW_BODY -> Operation.NewBody
+            Makes.CUT -> Operation.Cut(scope)
+            Makes.JOIN -> Operation.Join(scope)
+            Makes.INTERSECT -> Operation.Intersect(scope)
+        }
+        session.update(feature) { it.copy(definition = it.definition.withOperation(next)) }
+    }
+}
+
+/** Why each body is or is not a target of [feature]'s [operation]; nothing for one that makes a new body. */
+@Composable
+private fun Targets(session: Session, feature: FeatureId, operation: Operation) {
+    val scope = operation.targets ?: return
     val resolution = session.evaluation.targetsOf(feature)
     Heading("Targets")
     if (resolution == null) {
         Caption("Found from the geometry once the feature applies")
         return
     }
-    val excluded = targetsOf(definition.operation)?.exclude.orEmpty()
+    val excluded = scope.exclude
     Caption("Found from the geometry")
     resolution.decisions.forEach { decision ->
         Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -305,13 +383,16 @@ private fun Targets(session: Session, feature: FeatureId, definition: FeatureDef
 }
 
 @Composable
-private fun CodeEditor(session: Session, feature: FeatureId, source: String) {
+private fun CodeEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Code) {
+    val source = definition.source
     var text by remember(source) { mutableStateOf(source) }
     Heading("Code")
+    OperationChoice(session, feature, definition.operation)
     Field(text, { text = it }, Modifier.fillMaxWidth().height(CODE_HEIGHT), code = true, singleLine = false)
     Button(onClick = {
-        session.update(feature) { it.copy(definition = FeatureDefinition.Code(text)) }
+        session.update(feature) { it.copy(definition = definition.copy(source = text)) }
     }, enabled = text != source, modifier = Modifier.padding(vertical = 8.dp)) { Text("Run") }
+    Targets(session, feature, definition.operation)
     val controls = session.controls(feature)
     if (controls.isEmpty()) return
     Heading("Controls from the code")

@@ -82,7 +82,7 @@ class SketchSolve(
 
 /** The plane a sketch on a plane is drawn in, its origin evaluated with [parameters]; null for a sketch on a face. */
 fun planeOf(sketch: SketchDefinition, parameters: Map<String, Quantity>): Frame? {
-    if (sketch.face != null) return null
+    if (sketch.face != null || sketch.on != null) return null
     val origin = sketch.origin.mapIndexed { axis, expression -> length(expression, "origin ${AXES[axis]}", parameters) }
     return frameOn(sketch.plane, Vec3(origin[0], origin[1], origin[2]))
 }
@@ -128,7 +128,9 @@ fun solveSketch(sketch: SketchDefinition, parameters: Map<String, Quantity>): Sk
 
 /** The names [sketch]'s sizes and origin read. */
 fun namesIn(sketch: SketchDefinition): Set<String> =
-    ((if (sketch.face == null) sketch.origin else emptyList()) + sketch.constraints.mapNotNull(::valueOf)).flatMap(::namesIn).toSet()
+    ((if (sketch.face == null && sketch.on == null) sketch.origin else emptyList()) + sketch.constraints.mapNotNull(::valueOf))
+        .flatMap(::namesIn)
+        .toSet()
 
 private fun valueOf(constraint: SketchConstraint): String? = when (constraint) {
     is SketchConstraint.Distance -> constraint.value

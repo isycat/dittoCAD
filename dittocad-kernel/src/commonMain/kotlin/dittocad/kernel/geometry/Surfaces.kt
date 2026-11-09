@@ -68,7 +68,10 @@ internal fun Surface.curvatureBound(p: Vec3, reach: Double): Double = when (this
         val nearest = hypot(offset dot frame.x, offset dot frame.y) - reach
         if (nearest > 0.0) 1.0 / (nearest * sqrt(1.0 + slope * slope)) else Double.POSITIVE_INFINITY
     }
-    is Pipe -> {
+    is Pipe -> if (rate != 0.0) {
+        // A canal surface's second curvature is not bounded yet, so nothing is proven to cross it.
+        Double.POSITIVE_INFINITY
+    } else {
         val spineBend = spine.curvatureBound()
         if (spineBend * radius < 1.0) maxOf(1.0 / radius, spineBend / (1.0 - spineBend * radius)) else Double.POSITIVE_INFINITY
     }
@@ -149,6 +152,9 @@ data class Plane(val frame: Frame) : Surface {
 
 /** A cylinder of [radius] around [frame]'s z axis; u is the angle from x, v the height, the natural normal outward. */
 data class Cylinder(val frame: Frame, val radius: Double) : Surface {
+    /** Whether [p] lies on the axis: two cylinders of one radius touching along a line share no more than that line. */
+    private fun onAxis(p: Vec3, tolerance: Tolerance): Boolean = ((p - frame.origin) cross frame.z).length <= tolerance.linear
+
     override val periodU: Double get() = TWO_PI
 
     override val linearInV: Boolean get() = true
@@ -186,6 +192,7 @@ data class Cylinder(val frame: Frame, val radius: Double) : Surface {
     override fun coincidesWith(other: Surface, tolerance: Tolerance, at: Vec3): Boolean = other is Cylinder &&
         abs(radius - other.radius) <= tolerance.linear &&
         (frame.z cross other.frame.z).length <= tolerance.angular &&
+        onAxis(other.frame.origin, tolerance) &&
         abs(other.signedDistance(at)) <= tolerance.linear &&
         abs(signedDistance(at)) <= tolerance.linear
 }
@@ -320,6 +327,7 @@ data class Cone(val frame: Frame, val radius: Double, val slope: Double) : Surfa
     override fun coincidesWith(other: Surface, tolerance: Tolerance, at: Vec3): Boolean = other is Cone &&
         abs(slope - other.slope) <= tolerance.angular &&
         (frame.z cross other.frame.z).length <= tolerance.angular &&
+        ((other.frame.origin - frame.origin) cross frame.z).length <= tolerance.linear &&
         abs(other.signedDistance(at)) <= tolerance.linear &&
         abs(signedDistance(at)) <= tolerance.linear
 }

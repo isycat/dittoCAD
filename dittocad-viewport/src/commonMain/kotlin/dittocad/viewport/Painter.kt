@@ -40,13 +40,13 @@ class Painter(private val order: DepthOrder) {
         shade(view, look)
         val out = Out()
         val strokes = StrokePainter(view, look)
-        val eye = camera.eye
-        for (code in order.order(eye)) {
+        val viewer = camera.viewer
+        for (code in order.order(viewer)) {
             if (code >= 0) {
-                if (mesh.plane(code).distance(eye) > 0.0) triangle(code, view, out)
+                if (viewer.over(mesh.plane(code)) > 0.0) triangle(code, view, out)
             } else {
                 val stroke = order.strokes[-1 - code]
-                if (stroke.shownFrom(eye)) strokes.paint(stroke, out)
+                if (stroke.shownFrom(viewer)) strokes.paint(stroke, out)
             }
         }
         return out.painted()
@@ -60,8 +60,9 @@ class Painter(private val order: DepthOrder) {
             val depth = x * view.forward.x + y * view.forward.y + z * view.forward.z
             depths[corner] = depth
             if (depth > view.near) {
-                xs[corner] = (view.middleX + (x * view.right.x + y * view.right.y + z * view.right.z) * view.scale / depth).toFloat()
-                ys[corner] = (view.middleY - (x * view.up.x + y * view.up.y + z * view.up.z) * view.scale / depth).toFloat()
+                val over = view.over(depth)
+                xs[corner] = (view.middleX + (x * view.right.x + y * view.right.y + z * view.right.z) * view.scale / over).toFloat()
+                ys[corner] = (view.middleY - (x * view.up.x + y * view.up.y + z * view.up.z) * view.scale / over).toFloat()
             }
         }
     }
@@ -117,9 +118,14 @@ internal class View(camera: Camera, width: Int, height: Int) {
     val middleX = width / 2.0
     val middleY = height / 2.0
     val scale = height / (2.0 * tan(camera.fieldOfView / 2))
+    private val orthographic = camera.orthographic
+    private val distance = camera.distance
 
-    // Nearer than this, geometry is cut away rather than projected towards infinity.
-    val near = camera.distance * NEAR
+    // Nearer than this, geometry is cut away rather than projected towards infinity; a parallel view cuts nothing.
+    val near = if (orthographic) Double.NEGATIVE_INFINITY else camera.distance * NEAR
+
+    /** What a point [depth] from the eye is scaled down by: its depth in perspective, the target's in a parallel view. */
+    fun over(depth: Double): Double = if (orthographic) distance else depth
 
     private val toEye = camera.facing
     private val key = (up * KEY_UP - right * KEY_LEFT + toEye * KEY_TOWARDS).normalized()
@@ -136,7 +142,8 @@ internal class View(camera: Camera, width: Int, height: Int) {
     fun pixel(place: Vec3): Pair<Float, Float> {
         val offset = place - eye
         val depth = offset dot forward
-        return (middleX + (offset dot right) * scale / depth).toFloat() to (middleY - (offset dot up) * scale / depth).toFloat()
+        val over = over(depth)
+        return (middleX + (offset dot right) * scale / over).toFloat() to (middleY - (offset dot up) * scale / over).toFloat()
     }
 
     /** Whether [place] is in front of the near plane. */

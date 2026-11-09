@@ -17,9 +17,9 @@ sealed interface Tab {
 
 /**
  * The tabs open in the window and the one in front. Commands for a part act on the part in front ([front]); closing
- * the last tab leaves a start page, so the window always shows something. The user's keys, panel places and recent
- * files are kept in [preferences]; parts are opened and saved through the platform's [documentFiles], where it has
- * them. Parts it opens are evaluated by [evaluations].
+ * the last tab leaves a start page, so the window always shows something. The user's keys, panel places, recent files
+ * and how views project are kept in [preferences]; parts are opened and saved through the platform's [documentFiles],
+ * where it has them. Parts it opens are evaluated by [evaluations].
  */
 class Workspace(
     first: Session,
@@ -44,6 +44,7 @@ class Workspace(
 
     val keymap = Keymap(preferences)
     val panels = PanelPlaces(preferences)
+    val viewing = Viewing(preferences)
     val commands: List<Command> = Commands.STANDARD
     val files: PartFiles? = documentFiles?.let { PartFiles(this, it, preferences) }
 
@@ -108,7 +109,12 @@ class Workspace(
         tabs = tabs.toMutableList().apply { add(to, removeAt(from)) }
     }
 
+    init {
+        viewing.applyTo(first)
+    }
+
     private fun place(tab: Tab) {
+        (tab as? Tab.Part)?.session?.let(viewing::applyTo)
         val start = shown as? Tab.Start
         tabs = if (start == null) tabs + tab else tabs.map { if (it == start) tab else it }
         shown = tab

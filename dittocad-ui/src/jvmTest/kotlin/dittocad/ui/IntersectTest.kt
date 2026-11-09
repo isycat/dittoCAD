@@ -8,9 +8,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BodyId
-import dittocad.model.document.ExtrudeOperation
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Operation
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
@@ -29,7 +29,7 @@ class IntersectTest {
         onNodeWithContentDescription("Intersect").performClick()
         waitForIdle()
         val hole = session.document.feature(FeatureId("F3")).definition as FeatureDefinition.Extrude
-        assertIs<ExtrudeOperation.Intersect>(hole.operation)
+        assertIs<Operation.Intersect>(hole.operation)
         assertEquals(emptyList(), session.evaluation.problems)
         // The hole's cylinder, radius 8 mm, stands on the plate's edge at x = 70: half of it lies in each body.
         val half = PI * 8.0 * 8.0 / 2 * 20.0
@@ -38,5 +38,18 @@ class IntersectTest {
             assertTrue(abs(volume - half) < 1e-9 * half, "$body keeps $volume, not $half")
         }
         onAllNodesWithText("intersect").fetchSemanticsNodes().let { assertTrue(it.isNotEmpty(), "the elements panel names it") }
+    }
+
+    @Test
+    fun aCodeFeatureTakesTheSameMakesChoiceAsAnExtrusion() = runComposeUiTest {
+        val session = Session(SampleModel.document(), SampleModel.TITLE)
+        setContent { App(Workspace(session)) }
+        onAllNodesWithTag(VOLUME_ROW)[1].performClick()
+        onNodeWithContentDescription("Cut").performClick()
+        waitForIdle()
+        val block = session.document.features.single { it.definition is FeatureDefinition.Code }
+        assertIs<Operation.Cut>(block.definition.operation)
+        assertEquals(emptyList(), session.evaluation.problems)
+        assertTrue(session.evaluation.bodies.keys.none { it.creator == block.id }, "a script that cuts makes no body of its own")
     }
 }

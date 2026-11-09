@@ -13,9 +13,9 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.Conversion
 import dittocad.model.document.Conversions
 import dittocad.model.document.Document
-import dittocad.model.document.ExtrudeOperation
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
 import kotlin.math.PI
@@ -39,7 +39,7 @@ class DualAuthoringTest {
             ProfileDefinition.Circle("4 mm"),
             "-30 mm",
             origin = listOf("10 mm", "10 mm", "25 mm"),
-            operation = ExtrudeOperation.Cut(),
+            operation = Operation.Cut(),
         )
         check(code == FeatureId("F1"))
         return withCode.adding("drill", cut).first

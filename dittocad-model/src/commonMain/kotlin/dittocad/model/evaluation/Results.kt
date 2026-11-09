@@ -3,6 +3,7 @@ package dittocad.model.evaluation
 import dittocad.code.Script
 import dittocad.code.Span
 import dittocad.code.units.Quantity
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
@@ -86,6 +87,15 @@ internal fun notFinite(what: String, expression: String) = "$what '$expression' 
 
 internal const val NOT_FINITE_REMEDY = "keep square roots to sizes that are not negative, and values to ones a number can hold"
 
+/** Construction geometry as evaluated: unbounded, placed where its expressions put it. */
+sealed interface DatumGeometry {
+    /** A plane without bounds: its frame's origin lies on it, and the frame's z is its normal. */
+    data class Plane(val frame: Frame) : DatumGeometry
+
+    /** A line without bounds through [origin] along the unit [direction]. */
+    data class Line(val origin: Vec3, val direction: Vec3) : DatumGeometry
+}
+
 /** The evaluated model. */
 class Evaluation(
     /** Features in the order they applied: each element's before its parent's, each scope's from dependencies, effects and priority. */
@@ -93,7 +103,7 @@ class Evaluation(
     val bodies: Map<BodyId, Body>,
     val parameters: ParameterValues,
     val outcomes: Map<FeatureId, FeatureOutcome>,
-    /** The volume each cutting or joining feature sweeps, kept as part of the feature. */
+    /** The volume each cutting, joining or intersecting feature acts with, kept as part of the feature. */
     val tools: Map<FeatureId, Body>,
     val problems: List<Problem>,
     /** Each element's own result: the bodies it ends with, before the features around it act on them. */
@@ -102,6 +112,13 @@ class Evaluation(
     val sketches: Map<FeatureId, SolvedSketch> = emptyMap(),
     /** What each code feature's script declared when it ran, with its controls. */
     val scripts: Map<FeatureId, Script> = emptyMap(),
+    /**
+     * Each feature's own result: the bodies it made or changed, as it left them, before the features after it acted on
+     * them. With [tools], what an operation's edit context shows of it.
+     */
+    val featureBodies: Map<FeatureId, Map<BodyId, Body>> = emptyMap(),
+    /** Each construction plane and line, without bounds, as its expressions place it. */
+    val datums: Map<FeatureId, DatumGeometry> = emptyMap(),
 ) {
     fun targetsOf(feature: FeatureId): TargetResolution? = (outcomes[feature] as? FeatureOutcome.Done)?.targets
 

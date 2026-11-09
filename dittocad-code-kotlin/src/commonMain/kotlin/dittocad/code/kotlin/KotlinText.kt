@@ -50,6 +50,6 @@ internal fun kotlinOf(solid: Solid): String = when (solid) {
         "${kotlinOf(solid.solid)}.rotateZ(${kotlinOf(solid.angle)})"
     }
     is Solid.Union -> "union(${solid.solids.joinToString { kotlinOf(it) }})"
-    is Solid.Subtraction -> "${kotlinOf(solid.target)}.subtract(${solid.tools.joinToString { kotlinOf(it) }})"
+    is Solid.Subtraction -> "subtract(${(listOf(solid.target) + solid.tools).joinToString { kotlinOf(it) }})"
     is Solid.Intersection -> "intersect(${solid.solids.joinToString { kotlinOf(it) }})"
 }

@@ -7,9 +7,9 @@ import dittocad.kernel.topology.Body
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
-import dittocad.model.document.ExtrudeOperation
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.TargetScope
 import dittocad.model.evaluation.Evaluation
@@ -57,7 +57,7 @@ class CutterScenarioTest {
                 ProfileDefinition.Circle("hole"),
                 "-depth",
                 origin = listOf("40 mm + gap / 2", "20 mm", "25 mm"),
-                operation = ExtrudeOperation.Cut(),
+                operation = Operation.Cut(),
             ),
         ).first
         return document
@@ -140,7 +140,7 @@ class CutterScenarioTest {
         val excluded = document().updating(cut) { feature ->
             val extrude = feature.definition as FeatureDefinition.Extrude
             feature.copy(
-                definition = extrude.copy(operation = ExtrudeOperation.Cut(TargetScope(exclude = listOf(right)))),
+                definition = extrude.copy(operation = Operation.Cut(TargetScope(exclude = listOf(right)))),
             )
         }
         val reloaded = DocumentFormat.decode(DocumentFormat.encode(excluded))
@@ -159,7 +159,7 @@ class CutterScenarioTest {
             .updating(cut) { feature ->
                 val extrude = feature.definition as FeatureDefinition.Extrude
                 feature.copy(
-                    definition = extrude.copy(operation = ExtrudeOperation.Cut(TargetScope(include = listOf(right)))),
+                    definition = extrude.copy(operation = Operation.Cut(TargetScope(include = listOf(right)))),
                 )
             }
             .updating(FeatureId("F2")) { it.copy(suppressed = true) }
@@ -179,7 +179,7 @@ class CutterScenarioTest {
                     ProfileDefinition.Rectangle("10 mm", "20 mm"),
                     "-4 mm",
                     origin = listOf("5 mm", "5 mm", "10 mm"),
-                    operation = ExtrudeOperation.Cut(),
+                    operation = Operation.Cut(),
                 ),
             ).first
         val evaluation = Evaluator().evaluate(document)

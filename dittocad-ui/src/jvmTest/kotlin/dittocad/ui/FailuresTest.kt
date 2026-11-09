@@ -6,9 +6,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
-import dittocad.model.document.ExtrudeOperation
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,7 +23,7 @@ class FailuresTest {
             ProfileDefinition.Rectangle("10 mm", "10 mm"),
             "10 mm",
             origin = listOf("0 mm", "0 mm", "60 mm"),
-            operation = ExtrudeOperation.Join(),
+            operation = Operation.Join(),
         )
         sample.add("stray boss", stray)
         sample.view.select(Selection.Empty)

@@ -1,6 +1,10 @@
 package dittocad.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
@@ -12,16 +16,17 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AccountTree
-import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,21 +34,34 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
 import com.isycat.compose.components.ScrollHints
 import com.isycat.compose.components.middleClickAutoScroll
 
-/** Which edge of the viewport a panel floats at. */
+/** Which edge of the viewport a panel docks at. */
 enum class Side { LEFT, RIGHT }
 
 /** The panels that float over the viewport, each with its icon and where it starts. */
@@ -52,10 +70,18 @@ enum class Panel(val title: String, val icon: ImageVector, val start: PanelPlace
     INSPECTOR("Inspector", Icons.Outlined.Tune, PanelPlace(Side.RIGHT, collapsed = false, width = 320.dp)),
 }
 
-/** Where a panel is and how it shows: the edge it floats at, whether it is collapsed to that edge, and its width. */
-data class PanelPlace(val side: Side, val collapsed: Boolean, val width: Dp) {
-    /** As kept in the preferences: `left,open,272`. */
-    fun written(): String = "${side.name.lowercase()},${if (collapsed) COLLAPSED else OPEN},${width.value.toInt()}"
+/**
+ * Where a panel is and how it shows: the edge it docks at, or [at] where it floats over the viewport instead, from the
+ * viewport's top left; whether it is folded to its title; and its width.
+ */
+data class PanelPlace(val side: Side, val collapsed: Boolean, val width: Dp, val at: DpOffset? = null) {
+    /** As kept in the preferences: `left,open,272`, and where it floats, `left,open,272,480,120`. */
+    fun written(): String = listOfNotNull(
+        side.name.lowercase(),
+        if (collapsed) COLLAPSED else OPEN,
+        width.value.toInt(),
+        at?.let { "${it.x.value.toInt()},${it.y.value.toInt()}" },
+    ).joinToString(",")
 
     companion object {
         const val COLLAPSED = "collapsed"
@@ -68,8 +94,14 @@ data class PanelPlace(val side: Side, val collapsed: Boolean, val width: Dp) {
             val side = Side.entries.firstOrNull { it.name.lowercase() == parts.getOrNull(0) }
             val collapsed = mapOf(COLLAPSED to true, OPEN to false)[parts.getOrNull(1)]
             val width = parts.getOrNull(2)?.toIntOrNull()?.dp?.takeIf { it in WIDTHS }
-            return if (side == null || collapsed == null || width == null) null else PanelPlace(side, collapsed, width)
+            val at = parts.drop(FLOATS_FROM).mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 }?.let { (x, y) -> DpOffset(x.dp, y.dp) }
+            val whole = parts.size == FLOATS_FROM || (parts.size == FLOATS_FROM + 2 && at != null)
+            val known = side != null && collapsed != null && width != null
+            return if (known && whole) PanelPlace(side, collapsed, width, at) else null
         }
+
+        // Where a floating panel's place begins in what is kept.
+        private const val FLOATS_FROM = 3
     }
 }
 
@@ -95,13 +127,29 @@ class PanelPlaces(private val preferences: Preferences) {
     private fun key(panel: Panel) = "panel.${panel.name.lowercase()}"
 }
 
-/** Marks each panel's frame, collapsed or open, by its title. */
+/** Marks each panel's frame, folded or open, by its title; and its title bar. */
 const val PANEL = "panel"
+const val PANEL_TITLE = "panel-title"
 
 /**
- * A panel floating over the viewport, on the theme's raised surface with rounded corners: its title with [actions],
- * a button to move it to the other edge and one to collapse it there, a handle on its inner edge to resize it, then
- * its [content]. Collapsed, it is a button at its edge that opens it again.
+ * The room the panels have over the viewport: where it is in the window and how big, and, while a panel is dragged,
+ * which edge it docks at if let go now and how wide it is, for the viewport to show where it would go.
+ */
+class PanelArea {
+    var origin: Offset by mutableStateOf(Offset.Zero)
+    var size: IntSize by mutableStateOf(IntSize.Zero)
+    var moving: Panel? by mutableStateOf(null)
+    var docking: Pair<Side, Dp>? by mutableStateOf(null)
+}
+
+/** The panels' room in the part shown. */
+val LocalPanelArea = staticCompositionLocalOf { PanelArea() }
+
+/**
+ * A panel over the viewport, on the theme's raised surface with rounded corners: its title with [actions], then its
+ * [content], and a handle on its inner edge to resize it. A click on the title bar folds it to its title or opens it
+ * again; a drag on the title bar carries it anywhere over the viewport, where it floats when let go, or docks at the
+ * edge it is let go near.
  */
 @Composable
 fun FloatingPanel(
@@ -114,22 +162,10 @@ fun FloatingPanel(
 ) {
     val place = places[panel]
     val colors = MaterialTheme.colorScheme
-    if (place.collapsed) {
-        HoverTooltip(tooltip = { Tip("Show ${panel.title.lowercase()}") }) {
-            Surface(
-                onClick = { places[panel] = place.copy(collapsed = false) },
-                shape = MaterialTheme.shapes.medium,
-                color = colors.surfaceContainer,
-                modifier = Modifier.size(COLLAPSED_SIZE).testTag("$PANEL:${panel.title}"),
-            ) {
-                Box(contentAlignment = Alignment.Center) { Icon(panel.icon, panel.title, Modifier.size(ICON)) }
-            }
-        }
-        return
-    }
     val density = LocalDensity.current
+    val carrying = rememberCarrying(panel, places)
     val resize = rememberDraggableState { delta ->
-        val change = with(density) { delta.toDp() } * if (place.side == Side.LEFT) 1f else -1f
+        val change = with(density) { delta.toDp() } * if (place.side == Side.RIGHT && place.at == null) -1f else 1f
         val width = (places[panel].width + change).coerceIn(PanelPlace.WIDTHS)
         places[panel] = places[panel].copy(width = width)
     }
@@ -137,49 +173,97 @@ fun FloatingPanel(
         shape = MaterialTheme.shapes.medium,
         color = colors.surfaceContainer,
         shadowElevation = PANEL_SHADOW,
-        modifier = modifier.width(place.width).testTag("$PANEL:${panel.title}"),
+        modifier = (if (place.collapsed) Modifier else modifier).width(place.width).then(carrying.modifier)
+            .testTag("$PANEL:${panel.title}"),
     ) {
         Box {
-            Column(Modifier.padding(bottom = 8.dp)) {
+            Column(Modifier.padding(bottom = if (place.collapsed) 0.dp else 8.dp)) {
                 Row(
-                    Modifier.fillMaxWidth().height(HEADER).padding(start = 14.dp, end = 4.dp),
+                    Modifier.fillMaxWidth().height(HEADER).then(carrying.title).testTag("$PANEL_TITLE:${panel.title}")
+                        .padding(start = 14.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        title,
+                        if (place.collapsed) panel.title else title,
                         style = MaterialTheme.typography.titleSmall,
                         color = colors.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    actions()
-                    val other = if (place.side == Side.LEFT) Side.RIGHT else Side.LEFT
-                    PanelButton(Icons.Outlined.SwapHoriz, "Move to the ${other.name.lowercase()}") {
-                        places[panel] = place.copy(side = other)
-                    }
-                    val collapse = if (place.side ==
-                        Side.LEFT
-                    ) {
-                        Icons.AutoMirrored.Outlined.KeyboardArrowLeft
-                    } else {
-                        Icons.AutoMirrored.Outlined.KeyboardArrowRight
-                    }
-                    PanelButton(collapse, "Collapse") { places[panel] = place.copy(collapsed = true) }
+                    if (!place.collapsed) actions()
+                    val folds = if (place.collapsed) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.KeyboardArrowUp
+                    Icon(folds, null, Modifier.padding(horizontal = 5.dp).size(ICON), tint = colors.onSurfaceVariant)
                 }
-                content()
+                if (!place.collapsed) content()
             }
-            Box(Modifier.matchParentSize()) {
-                Box(
-                    Modifier.align(if (place.side == Side.LEFT) Alignment.CenterEnd else Alignment.CenterStart)
-                        .width(HANDLE)
-                        .fillMaxHeight()
-                        .resizeCursor()
-                        .draggable(resize, Orientation.Horizontal),
-                )
+            if (!place.collapsed) {
+                Box(Modifier.matchParentSize()) {
+                    val inner = if (place.side == Side.RIGHT && place.at == null) Alignment.CenterStart else Alignment.CenterEnd
+                    Box(Modifier.align(inner).width(HANDLE).fillMaxHeight().resizeCursor().draggable(resize, Orientation.Horizontal))
+                }
             }
         }
     }
+}
+
+/** A panel's title bar's gestures, and what draws the panel where a drag has carried it so far. */
+private class Carrying(val title: Modifier, val modifier: Modifier)
+
+/**
+ * The gestures of [panel]'s title bar: a click folds or opens it; a drag past the touch slop carries it, drawn where
+ * the pointer takes it, and let go it floats there, or docks at the edge it is within [DOCK_NEAR] of.
+ */
+@Composable
+private fun rememberCarrying(panel: Panel, places: PanelPlaces): Carrying {
+    val area = LocalPanelArea.current
+    val density = LocalDensity.current
+    var shift by remember { mutableStateOf(Offset.Zero) }
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    fun dropped(shifted: Offset): Pair<DpOffset, Side?> {
+        val near = with(density) { DOCK_NEAR.toPx() }
+        val gap = with(density) { PANEL_GAP.toPx() }
+        val left = bounds.left - area.origin.x + shifted.x
+        val top = bounds.top - area.origin.y + shifted.y
+        val side = when {
+            left <= near -> Side.LEFT
+            left + bounds.width >= area.size.width - near -> Side.RIGHT
+            else -> null
+        }
+        val x = left.coerceIn(gap, (area.size.width - bounds.width - gap).coerceAtLeast(gap))
+        val y = top.coerceIn(gap, (area.size.height - with(density) { HEADER.toPx() } - gap).coerceAtLeast(gap))
+        return with(density) { DpOffset(x.toDp(), y.toDp()) } to side
+    }
+    fun let() {
+        val (at, side) = dropped(shift)
+        places[panel] = places[panel].copy(side = side ?: places[panel].side, at = if (side == null) at else null)
+        shift = Offset.Zero
+        area.moving = null
+        area.docking = null
+    }
+    // Compose's own detectors: a drag past the slop takes the press, so it is no click.
+    val title = Modifier
+        .pointerInput(panel) { detectTapGestures { places[panel] = places[panel].let { it.copy(collapsed = !it.collapsed) } } }
+        .pointerInput(panel) {
+            detectDragGestures(
+                onDragStart = {
+                    area.moving = panel
+                    shift = Offset.Zero
+                },
+                onDragEnd = ::let,
+                onDragCancel = ::let,
+            ) { change, amount ->
+                change.consume()
+                shift += amount
+                area.docking = dropped(shift).second?.let { it to places[panel].width }
+            }
+        }
+    val drawn = Modifier.onGloballyPositioned { if (shift == Offset.Zero) bounds = it.boundsInWindow() }
+        .graphicsLayer {
+            translationX = shift.x
+            translationY = shift.y
+        }
+    return Carrying(title, drawn)
 }
 
 /** A small icon button in a panel's header or rows, with its [description] as a tooltip. */
@@ -217,7 +301,33 @@ fun PanelColumn(
         verticalArrangement = Arrangement.spacedBy(PANEL_GAP),
     ) {
         above()
-        Panel.entries.filter { places[it].side == side }.forEach { panel(it) }
+        Panel.entries.filter { places[it].side == side && places[it].at == null }.forEach { panel(it) }
+    }
+}
+
+/**
+ * The panels that float, each where it was let go, kept within [width] by [height] of room; and, while a panel is
+ * carried near an edge, where it would dock there.
+ */
+@Composable
+fun FloatingPanels(places: PanelPlaces, width: Dp, height: Dp, panel: @Composable ColumnScope.(Panel) -> Unit) {
+    val area = LocalPanelArea.current
+    area.docking?.let { (side, wide) ->
+        Box(Modifier.fillMaxHeight().width(width).padding(PANEL_GAP)) {
+            val colors = MaterialTheme.colorScheme
+            Box(
+                Modifier.align(if (side == Side.LEFT) Alignment.TopStart else Alignment.TopEnd).width(wide).fillMaxHeight()
+                    .background(colors.primary.copy(alpha = DOCK_FILL), MaterialTheme.shapes.medium)
+                    .border(1.dp, colors.primary.copy(alpha = DOCK_EDGE), MaterialTheme.shapes.medium),
+            )
+        }
+    }
+    Panel.entries.forEach { floating ->
+        val place = places[floating]
+        val at = place.at ?: return@forEach
+        val x = at.x.coerceIn(0.dp, (width - place.width).coerceAtLeast(0.dp))
+        val y = at.y.coerceIn(0.dp, (height - PANEL_GAP).coerceAtLeast(0.dp))
+        Column(Modifier.offset(x, y).heightIn(max = (height - y - PANEL_GAP).coerceAtLeast(HEADER))) { panel(floating) }
     }
 }
 
@@ -225,8 +335,12 @@ private val HEADER = 40.dp
 private val BUTTON = 28.dp
 private val ICON = 18.dp
 private val HANDLE = 6.dp
-private val COLLAPSED_SIZE = 40.dp
 private val PANEL_SHADOW = 6.dp
+
+// A panel let go this near an edge docks there; where it would dock shows in the accent, this strong.
+private val DOCK_NEAR = 48.dp
+private const val DOCK_FILL = 0.1f
+private const val DOCK_EDGE = 0.5f
 
 /** The space between panels, and between them and the viewport's edges. */
 val PANEL_GAP = 10.dp

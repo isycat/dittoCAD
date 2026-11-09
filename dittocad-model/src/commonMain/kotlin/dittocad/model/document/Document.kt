@@ -95,36 +95,103 @@ data class TargetScope(
     val exclude: List<BodyId> = emptyList(),
 )
 
-/** What an extrusion does with the volume it sweeps. */
+/** What a feature does with the volume it makes: an extrusion's swept volume, or the bodies a script declares. */
 @Serializable
-sealed interface ExtrudeOperation {
+sealed interface Operation {
+    /** The bodies it acts on; null for a new body, which acts on none. */
+    val targets: TargetScope?
+
+    /** The same operation acting on [scope]; a new body acts on none, so it stays as it is. */
+    fun withTargets(scope: TargetScope): Operation
+
     @Serializable
     @SerialName("new-body")
-    data object NewBody : ExtrudeOperation
+    data object NewBody : Operation {
+        override val targets: TargetScope? get() = null
 
-    /** Removes the swept volume from its targets; the volume itself stays part of the feature. */
+        override fun withTargets(scope: TargetScope) = this
+    }
+
+    /** Removes the volume from its targets; the volume itself stays part of the feature. */
     @Serializable
     @SerialName("cut")
-    data class Cut(val targets: TargetScope = TargetScope()) : ExtrudeOperation
+    data class Cut(override val targets: TargetScope = TargetScope()) : Operation {
+        override fun withTargets(scope: TargetScope) = copy(targets = scope)
+    }
 
-    /** Adds the swept volume to its targets, merging them into the first. */
+    /** Adds the volume to its targets, merging them into the first. */
     @Serializable
     @SerialName("join")
-    data class Join(val targets: TargetScope = TargetScope()) : ExtrudeOperation
+    data class Join(override val targets: TargetScope = TargetScope()) : Operation {
+        override fun withTargets(scope: TargetScope) = copy(targets = scope)
+    }
 
     /**
-     * Keeps of each target only the volume it shares with the swept volume: a target sharing none is used up. The volume
-     * itself stays part of the feature.
+     * Keeps of each target only the volume it shares with the feature's volume: a target sharing none is used up. The
+     * volume itself stays part of the feature.
      */
     @Serializable
     @SerialName("intersect")
-    data class Intersect(val targets: TargetScope = TargetScope()) : ExtrudeOperation
+    data class Intersect(override val targets: TargetScope = TargetScope()) : Operation {
+        override fun withTargets(scope: TargetScope) = copy(targets = scope)
+    }
+}
+
+/** The part's principal axes. */
+@Serializable
+enum class Axis { X, Y, Z }
+
+/** Construction geometry without bounds, for sketches to be drawn on and features to run up to. */
+@Serializable
+sealed interface Datum {
+    /** A point it passes through, as expressions for x, y and z. */
+    val origin: List<String>
+
+    /** The plane [plane] moved to pass through [origin], without bounds. */
+    @Serializable
+    @SerialName("plane")
+    data class Plane(val plane: SketchPlane = SketchPlane.XY, override val origin: List<String> = listOf("0 mm", "0 mm", "0 mm")) : Datum
+
+    /** The line along [axis] through [origin], without bounds. */
+    @Serializable
+    @SerialName("line")
+    data class Line(val axis: Axis = Axis.Z, override val origin: List<String> = listOf("0 mm", "0 mm", "0 mm")) : Datum
+}
+
+/** Which way an extrusion without end runs from its profile: along its plane's normal, against it, or both ways. */
+@Serializable
+enum class Direction { ALONG, AGAINST, BOTH }
+
+/** How far an extrusion runs. */
+@Serializable
+sealed interface Extent {
+    /** As far as its distance; a negative distance runs against the plane's normal. */
+    @Serializable
+    @SerialName("distance")
+    data object Distance : Extent
+
+    /**
+     * Without end in [direction], through everything there; only a cut or an intersection can run so, since a body
+     * cannot. Bodies are bounded, so it acts on each as its piece reaching past them all does, and keeps that piece as the
+     * feature's volume.
+     */
+    @Serializable
+    @SerialName("through-all")
+    data class ThroughAll(val direction: Direction = Direction.ALONG) : Extent
+
+    /** Up to the construction plane [plane], which must be parallel to the profile, whichever side of it the plane lies. */
+    @Serializable
+    @SerialName("up-to")
+    data class UpTo(val plane: FeatureId) : Extent
 }
 
 /** How a feature is defined. Visual and code-defined features share identities, parameters and evaluation. */
 @Serializable
 sealed interface FeatureDefinition {
-    /** A profile on a plane, offset to [origin], swept [distance] along the plane's normal. */
+    /** What the feature does with the volume it makes; null for one that makes none. */
+    val operation: Operation? get() = null
+
+    /** A profile on a plane, offset to [origin], swept along the plane's normal as far as its [extent]: [distance], or without end. */
     @Serializable
     @SerialName("extrude")
     data class Extrude(
@@ -132,18 +199,43 @@ sealed interface FeatureDefinition {
         val distance: String,
         val plane: SketchPlane = SketchPlane.XY,
         val origin: List<String> = listOf("0 mm", "0 mm", "0 mm"),
-        val operation: ExtrudeOperation = ExtrudeOperation.NewBody,
+        override val operation: Operation = Operation.NewBody,
+        val extent: Extent = Extent.Distance,
     ) : FeatureDefinition
 
-    /** A Kotlin script whose `body` declarations become bodies and whose `param` declarations become parameters. */
+    /**
+     * A Kotlin script whose `param` declarations become parameters and whose `body` declarations become bodies, or, for
+     * an [operation] other than a new body, together the volume it cuts, joins or intersects its targets with.
+     */
     @Serializable
     @SerialName("code")
-    data class Code(val source: String) : FeatureDefinition
+    data class Code(val source: String, override val operation: Operation = Operation.NewBody) : FeatureDefinition
+
+    /**
+     * A flat face of a body pushed or pulled along its outward normal by [distance]: pulled out for a positive distance,
+     * adding the prism it sweeps to its body, pushed in for a negative one, taking it away. [face] names one piece of a
+     * face a later feature split, by that piece's own name, or the whole face, by the name all its pieces keep.
+     */
+    @Serializable
+    @SerialName("press-pull")
+    data class PressPull(val face: FaceReference, val distance: String) : FeatureDefinition
+
+    /** Construction geometry without bounds: it makes no body, and is there for sketches and extents to use. */
+    @Serializable
+    @SerialName("construction")
+    data class Construction(val datum: Datum) : FeatureDefinition
 
     /** A sketch: it makes no body itself, and the features that sweep its regions do. */
     @Serializable
     @SerialName("sketch")
     data class Sketch(val sketch: SketchDefinition) : FeatureDefinition
+}
+
+/** The definition with [operation] in place of its own; a sketch or a press-pull, which take none, stay as they are. */
+fun FeatureDefinition.withOperation(operation: Operation): FeatureDefinition = when (this) {
+    is FeatureDefinition.Extrude -> copy(operation = operation)
+    is FeatureDefinition.Code -> copy(operation = operation)
+    is FeatureDefinition.Sketch, is FeatureDefinition.PressPull, is FeatureDefinition.Construction -> this
 }
 
 /**
@@ -224,7 +316,8 @@ data class Document(
 
         // Version 2 adds elements, a version 1 part being all the part's own features; version 3 adds sketches, version 4
         // sketches on faces; version 5 makes code features Kotlin scripts, and every file names its version; version 6
-        // adds intersections.
-        const val VERSION = 6
+        // adds intersections, version 7 operations on code features, version 8 extrusions without end, version 9
+        // press-pulls, and version 10 construction planes and lines, sketches on them and extrusions up to them.
+        const val VERSION = 10
     }
 }

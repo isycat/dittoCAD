@@ -29,8 +29,11 @@ sealed interface Annotation {
     /** An arc's radius: an arrow from its [centre] to the arc at [to]. */
     data class Radius(val centre: Vec3, val to: Vec3, override val text: String) : Annotation
 
-    /** A size with no line to draw, as a face's area, written at [at]. */
-    data class Note(val at: Vec3, override val text: String) : Annotation
+    /**
+     * A size with no line to draw, as a face's area, written at [at]; on a face, [along] the face's longest straight
+     * edge in a plane whose [normal] it has, so it can be written along the face as it is seen.
+     */
+    data class Note(val at: Vec3, override val text: String, val along: Vec3? = null, val normal: Vec3? = null) : Annotation
 }
 
 /**
@@ -42,7 +45,12 @@ fun annotate(key: FaceKey, view: Vec3, tolerance: Tolerance = Tolerance.DEFAULT,
     val face = key.face
     val edges = face.edges.mapNotNull { edge -> edgeSize(face, edge, view, tolerance, notation) }
     val surface = when (val shape = face.surface) {
-        is Plane -> Annotation.Note(middleOf(face), notation.area(MassProperties.of(Body(listOf(face))).area))
+        is Plane -> Annotation.Note(
+            middleOf(face),
+            notation.area(MassProperties.of(Body(listOf(face))).area),
+            longestStraight(face) ?: shape.frame.x,
+            shape.frame.z,
+        )
         is Sphere -> across(shape.frame.origin, shape.frame.z, shape.radius, view, notation)
         // A cylinder bounded by circles shows its diameter on them; one bounded otherwise shows it at an edge.
         is Cylinder -> shape.takeIf { face.edges.none { it.curve is Circle } }
@@ -125,3 +133,8 @@ private fun middleOf(face: Face): Vec3 {
 private const val SIDEWAYS_MIN = 1e-9
 private const val PROBE = 1e-3
 private const val KEY_SCALE = 1e6
+
+/** The direction of [face]'s longest straight edge, or null where it has none. */
+private fun longestStraight(face: Face): Vec3? = face.edges.filter { it.curve is Line }
+    .maxByOrNull { it.startVertex.position.distanceTo(it.endVertex.position) }
+    ?.let { (it.endVertex.position - it.startVertex.position).normalized() }

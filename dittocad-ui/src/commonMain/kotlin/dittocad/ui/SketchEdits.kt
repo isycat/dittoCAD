@@ -1,9 +1,9 @@
 package dittocad.ui
 
-import dittocad.model.document.ExtrudeOperation
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
@@ -39,7 +39,7 @@ fun Session.extrudeSketch(sketch: FeatureId) {
     val element = document.feature(sketch).element
     val (next, id) = document.adding(
         name,
-        FeatureDefinition.Extrude(ProfileDefinition.Sketched(sketch), DEPTH, operation = ExtrudeOperation.NewBody),
+        FeatureDefinition.Extrude(ProfileDefinition.Sketched(sketch), DEPTH, operation = Operation.NewBody),
         element = element,
     )
     change(next)

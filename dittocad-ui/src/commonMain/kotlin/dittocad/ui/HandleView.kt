@@ -42,9 +42,8 @@ import dittocad.numbers.Notation
 import dittocad.viewport.Camera
 import kotlin.math.roundToInt
 
-/** Marks each drag handle on the model, by what it moves, and the size shown beside one while it is held. */
+/** Marks each drag handle on the model, by what it moves. */
 const val DRAG_HANDLE = "drag-handle"
-const val HELD_SIZE = "held-size"
 
 /** What the handles of one feature do: [set] what a drag changes; [pick] a handle to bring to what is clicked next. */
 class HandleActions(val set: (List<Change>) -> Unit, val pick: (Handle) -> Unit)
@@ -54,8 +53,7 @@ class HandleActions(val set: (List<Change>) -> Unit, val pick: (Handle) -> Unit)
  * once. Moving the pointer past a few pixels drags it along its arrow, setting the size as the pointer goes: one edit
  * of [session] that undoes at once. The size snaps to round steps for the zoom, to steps ten times larger while Ctrl
  * is held, and not at all while Shift is. A press let go without moving past the dead zone is a click: it picks the
- * handle, so the next click on the model brings its face there. A handle that does not drag is drawn faint, and its
- * tooltip says why.
+ * handle, so the next click on the model brings its face there.
  */
 @Composable
 fun DragHandles(session: Session, handles: List<Handle>, camera: Camera, width: Int, height: Int, actions: HandleActions) {
@@ -65,11 +63,7 @@ fun DragHandles(session: Session, handles: List<Handle>, camera: Camera, width: 
     val waiting = session.view.reaching?.handle?.name
     Canvas(Modifier.fillMaxSize()) {
         placed.forEach { (handle, screen) ->
-            val colour = when {
-                !handle.drags -> colors.outline
-                handle.name == waiting -> colors.tertiary
-                else -> colors.primary
-            }
+            val colour = if (handle.name == waiting) colors.tertiary else colors.primary
             drawHandle(screen, arrow, colour)
         }
     }
@@ -89,19 +83,19 @@ fun onScreen(handle: Handle, camera: Camera, width: Int, height: Int): ScreenHan
     return if (pixels < END_ON) null else ScreenHandle(foot, step / pixels, pixels)
 }
 
-/** A handle being held: where its grip stays meanwhile, where its size shows, the size, and how it snaps. */
-private class Holding(val grip: IntOffset, val label: Offset, val length: Double, val step: Double, val snap: Snap)
-
 @Composable
 private fun Grip(session: Session, handle: Handle, screen: ScreenHandle, actions: HandleActions) {
     val density = LocalDensity.current
     val (arrow, grip, deadZone) = with(density) { Triple(ARROW.toPx(), GRIP.toPx(), DEAD_ZONE.toPx()) }
-    val beside = with(density) { BESIDE.toPx() }
     val middle = screen.at + screen.along * (arrow / 2)
     val place = IntOffset((middle.x - grip / 2).roundToInt(), (middle.y - grip / 2).roundToInt())
-    var held by remember { mutableStateOf<Holding?>(null) }
+    // Where the grip stays while it is held, so the pointer is measured against something that does not move.
+    var held by remember { mutableStateOf<IntOffset?>(null) }
+    // The gesture below lives as long as the handle does: it reads each of these as it is now, never as it first was.
     val current by rememberUpdatedState(handle)
     val shown by rememberUpdatedState(screen)
+    val placed by rememberUpdatedState(place)
+    val doing by rememberUpdatedState(actions)
     val pointer = remember { MutableInteractionSource() }
     val pointed by pointer.collectIsHoveredAsState()
     val gesture = Modifier.pointerHoverIcon(PointerIcon.Hand).pointerInput(handle.name) {
@@ -110,17 +104,19 @@ private fun Grip(session: Session, handle: Handle, screen: ScreenHandle, actions
             down.consume()
             // Measured along the arrow as it was pressed, from the size it had then; the grip stays put meanwhile.
             val along = shown
-            val start = current.length
-            val label = along.at + along.along * (arrow + beside)
-            val zoomStep = stepFor(1.0 / along.pixelsPerMillimetre)
-            held = Holding(place, label, start, zoomStep, Snap.ZOOM)
+            val pressed = current
+            val start = pressed.length
+            held = placed
+            session.view.dragging = LiveDrag(pressed, start, Snap.ZOOM)
             var moving = false
             var last: List<Change>? = null
-            var pressed = true
-            while (pressed) {
+            var pressing = true
+            while (pressing) {
                 val event = awaitPointerEvent()
+                // The release is the handle's too: nothing under it takes the click as its own.
+                event.changes.firstOrNull { it.id == down.id && !it.pressed }?.consume()
                 val change = event.changes.firstOrNull { it.id == down.id }?.takeIf { it.pressed }
-                pressed = change != null
+                pressing = change != null
                 val travel = change?.let { it.position - down.position } ?: Offset.Zero
                 if (change != null && !moving && travel.getDistance() > deadZone) {
                     moving = true
@@ -130,31 +126,36 @@ private fun Grip(session: Session, handle: Handle, screen: ScreenHandle, actions
                     change.consume()
                     val snap = snapOf(event)
                     val step = stepFor(1.0 / along.pixelsPerMillimetre, snap)
-                    val length = snapped(start + (travel.x * along.along.x + travel.y * along.along.y) / along.pixelsPerMillimetre, step)
-                    held = Holding(place, label, length, step, snap)
-                    current.drag(length)?.takeIf { it != last }?.let { next ->
+                    // The change snaps, not the size: back where it was pressed, the size is exactly what it was.
+                    val delta =
+                        stepped(((travel.x * along.along.x + travel.y * along.along.y) / along.pixelsPerMillimetre).toDouble(), step)
+                    val length = (start + delta).coerceAtLeast(step)
+                    session.view.dragging = LiveDrag(pressed, length, snap)
+                    val next = if (length == start) null else pressed.drag(length)
+                    if (next != last) {
                         last = next
-                        actions.set(next)
+                        if (next == null) session.backToGestureStart() else doing.set(next)
                     }
                 }
             }
+            session.view.dragging = null
+            held = null
+            // A click picks the handle for a target; a press held still and let go is no click, and changes nothing.
+            val quick =
+                (currentEvent.changes.firstOrNull()?.uptimeMillis ?: down.uptimeMillis) - down.uptimeMillis <=
+                    viewConfiguration.longPressTimeoutMillis
             if (moving) {
                 session.endGesture()
-            } else if (current.drags) {
-                actions.pick(current)
-            }
-            held = null
-        }
-    }
-    val tip = handle.why ?: "Drag to move it, Ctrl for large steps, Shift for none; click, then click the model to bring it there"
-    HoverTooltip(tooltip = { Tip(tip) }, modifier = Modifier.offset { held?.grip ?: place }) {
-        Box(Modifier.size(GRIP).testTag("$DRAG_HANDLE:${handle.name}").hoverable(pointer).then(if (handle.drags) gesture else Modifier)) {
-            if ((pointed || held != null) && handle.drags) {
-                Canvas(Modifier.fillMaxSize()) { drawCircle(Color.White.copy(alpha = GLOW), size.minDimension / 2) }
+            } else if (quick) {
+                doing.pick(current)
             }
         }
     }
-    held?.let { HeldSize(it) }
+    Box(Modifier.offset { held ?: place }.size(GRIP).testTag("$DRAG_HANDLE:${handle.name}").hoverable(pointer).then(gesture)) {
+        if (pointed && held == null) {
+            Canvas(Modifier.fillMaxSize()) { drawCircle(Color.White.copy(alpha = GLOW), size.minDimension / 2) }
+        }
+    }
 }
 
 /** How the keys held while dragging snap the size. */
@@ -163,28 +164,6 @@ private fun snapOf(event: PointerEvent): Snap = when {
     event.keyboardModifiers.isShiftPressed -> Snap.NONE
     event.keyboardModifiers.isCtrlPressed -> Snap.LARGE
     else -> Snap.ZOOM
-}
-
-/** The size a held handle sets, beside its arrow's tip, with how it snaps and the keys that change that. */
-@Composable
-private fun HeldSize(held: Holding) {
-    val colors = MaterialTheme.colorScheme
-    val shadow = halo(colors.background)
-    Centred(held.label) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.testTag(HELD_SIZE)) {
-            Text(
-                Notation.ON_MODEL.length(held.length),
-                style = MaterialTheme.typography.titleMedium.copy(shadow = shadow),
-                color = colors.primary,
-            )
-            val how = when (held.snap) {
-                Snap.ZOOM -> "steps of ${Notation.ON_MODEL.length(held.step)} · Ctrl large · Shift none"
-                Snap.LARGE -> "large steps of ${Notation.ON_MODEL.length(held.step)}"
-                Snap.NONE -> "no snapping"
-            }
-            Text(how, style = MaterialTheme.typography.labelSmall.copy(shadow = shadow), color = colors.onSurfaceVariant)
-        }
-    }
 }
 
 /** An arrow from [screen]'s foot along its direction, [length] pixels long, with a dot at its foot. */
@@ -215,9 +194,6 @@ private const val GLOW = 0.12f
 
 // How far a press must move before it drags: a click that wobbles a little changes nothing.
 private val DEAD_ZONE = 4.dp
-
-// How far beyond its arrow's tip a held handle's size is shown.
-private val BESIDE = 26.dp
 
 // A handle whose millimetre is shorter than this many pixels on screen is seen end on, and cannot be dragged along.
 private const val END_ON = 0.05f

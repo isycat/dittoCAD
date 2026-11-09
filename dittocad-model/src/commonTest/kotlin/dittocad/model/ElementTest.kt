@@ -5,9 +5,9 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ElementId
-import dittocad.model.document.ExtrudeOperation
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
 import kotlin.math.PI
@@ -41,7 +41,7 @@ class ElementTest {
                     ProfileDefinition.Circle("5 mm"),
                     "-30 mm",
                     origin = listOf("30 mm", "20 mm", "thickness + 20 mm"),
-                    operation = ExtrudeOperation.Cut(),
+                    operation = Operation.Cut(),
                 ),
                 element = boss,
             ).first
@@ -51,7 +51,7 @@ class ElementTest {
                     ProfileDefinition.Rectangle("6 mm", "24 mm"),
                     "-thickness",
                     origin = listOf("6 mm", "8 mm", "thickness"),
-                    operation = ExtrudeOperation.Cut(),
+                    operation = Operation.Cut(),
                 ),
             ).first
     }
@@ -63,7 +63,7 @@ class ElementTest {
             ProfileDefinition.Rectangle("4 mm", "30 mm"),
             "-10 mm",
             origin = listOf("38 mm", "5 mm", "28 mm"),
-            operation = ExtrudeOperation.Cut(),
+            operation = Operation.Cut(),
         ),
     ).first
 

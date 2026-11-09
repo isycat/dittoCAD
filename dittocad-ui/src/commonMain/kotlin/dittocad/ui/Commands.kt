@@ -19,6 +19,8 @@ import androidx.compose.material.icons.outlined.Deselect
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.HorizontalRule
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.SaveAs
@@ -31,8 +33,9 @@ import androidx.compose.material.icons.outlined._3dRotation
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.graphics.vector.ImageVector
 import dittocad.kernel.math.Vec3
-import dittocad.model.document.ExtrudeOperation
+import dittocad.model.document.Datum
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
 
 /**
@@ -83,6 +86,8 @@ object Commands {
     const val CUT_BOX = "create.cut-box"
     const val CUT_CYLINDER = "create.cut-cylinder"
     const val JOIN_BOX = "create.join-box"
+    const val ADD_PLANE = "create.plane"
+    const val ADD_LINE = "create.line"
 
     /** The command that turns the view to look from [view]'s direction. */
     fun viewCommand(view: StandardView) = "view.${view.name.lowercase()}"
@@ -257,7 +262,14 @@ object Commands {
         Command(primitive.id, primitive.title, CREATE, primitive.icon, available = { it.hasPart() }) {
             it.part.add(primitive.base, FeatureDefinition.Extrude(primitive.profile, SIZE, operation = primitive.operation))
         }
-    } + StandardView.entries.map { view ->
+    } + listOf(
+        Command(ADD_PLANE, "Add construction plane", CREATE, Icons.Outlined.Layers, available = { it.hasPart() }) {
+            it.part.add("plane", FeatureDefinition.Construction(Datum.Plane()))
+        },
+        Command(ADD_LINE, "Add construction line", CREATE, Icons.Outlined.HorizontalRule, available = { it.hasPart() }) {
+            it.part.add("line", FeatureDefinition.Construction(Datum.Line()))
+        },
+    ) + StandardView.entries.map { view ->
         Command(viewCommand(view), "${view.title} view", VIEW, Icons.Outlined._3dRotation, available = { it.hasPart() }) {
             it.part.view.turning = view.direction
         }
@@ -268,7 +280,7 @@ object Commands {
         listOf(NEW_TAB, NEW_PART, OPEN, SAVE, SAVE_AS, CLOSE_TAB),
         listOf(UNDO, REDO, DELETE),
         listOf(NEW_ELEMENT, EDIT_ELEMENT, SketchCommands.NEW_SKETCH, SketchCommands.EXTRUDE, BACK),
-        listOf(ADD_BOX, ADD_CYLINDER, CUT_CYLINDER),
+        listOf(ADD_BOX, ADD_CYLINDER, CUT_CYLINDER, ADD_PLANE, ADD_LINE),
         listOf(FRAME_ALL, SHOW_ALL, PALETTE),
         listOf(SETTINGS),
     )
@@ -285,16 +297,16 @@ private enum class Primitive(
     val icon: ImageVector,
     val base: String,
     val profile: ProfileDefinition,
-    val operation: ExtrudeOperation,
+    val operation: Operation,
 ) {
-    BOX(Commands.ADD_BOX, "Add box", Icons.Outlined.CropSquare, "box", ProfileDefinition.Rectangle(SIZE, SIZE), ExtrudeOperation.NewBody),
+    BOX(Commands.ADD_BOX, "Add box", Icons.Outlined.CropSquare, "box", ProfileDefinition.Rectangle(SIZE, SIZE), Operation.NewBody),
     CYLINDER(
         Commands.ADD_CYLINDER,
         "Add cylinder",
         Icons.Outlined.RadioButtonUnchecked,
         "cylinder",
         ProfileDefinition.Circle(RADIUS),
-        ExtrudeOperation.NewBody,
+        Operation.NewBody,
     ),
     BOX_CUT(
         Commands.CUT_BOX,
@@ -302,7 +314,7 @@ private enum class Primitive(
         Icons.Outlined.ContentCut,
         "box cut",
         ProfileDefinition.Rectangle(SIZE, SIZE),
-        ExtrudeOperation.Cut(),
+        Operation.Cut(),
     ),
     HOLE(
         Commands.CUT_CYLINDER,
@@ -310,9 +322,9 @@ private enum class Primitive(
         Icons.Outlined.ContentCut,
         "hole",
         ProfileDefinition.Circle(RADIUS),
-        ExtrudeOperation.Cut(),
+        Operation.Cut(),
     ),
-    BOSS(Commands.JOIN_BOX, "Join a box", Icons.Outlined.AddBox, "boss", ProfileDefinition.Rectangle(SIZE, SIZE), ExtrudeOperation.Join()),
+    BOSS(Commands.JOIN_BOX, "Join a box", Icons.Outlined.AddBox, "boss", ProfileDefinition.Rectangle(SIZE, SIZE), Operation.Join()),
 }
 
 /** The views a command or the view cube turns to, each by the direction it looks from. */

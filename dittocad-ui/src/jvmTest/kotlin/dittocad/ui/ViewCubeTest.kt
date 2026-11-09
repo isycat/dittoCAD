@@ -21,7 +21,7 @@ class ViewCubeTest {
     fun aFacesCornersAndEdgesAreTheViewsAcrossThem() {
         val half = size / 2
         // The front face spans this far either side of the middle, less a pixel to stay on it.
-        val reach = half / sqrt(3f) * 0.96f - 1f
+        val reach = half / sqrt(3f) * CUBE_FILL - 1f
         assertEquals(CubeView(-1, -1, 1), viewAt(front, Offset(half - reach, half - reach), size, size), "top left corner")
         assertEquals(CubeView(1, -1, -1), viewAt(front, Offset(half + reach, half + reach), size, size), "bottom right corner")
         assertEquals(CubeView(0, -1, 1), viewAt(front, Offset(half, half - reach), size, size), "top edge")
@@ -32,7 +32,7 @@ class ViewCubeTest {
     fun fromAboveTheTopFacesTheViewerWithTheFrontAtTheBottom() {
         val top = front.turnedTo(StandardView.TOP.direction)
         assertEquals(CubeView(0, 0, 1), viewAt(top, Offset(size / 2, size / 2), size, size))
-        val reach = size / 2 / sqrt(3f) * 0.96f - 1f
+        val reach = size / 2 / sqrt(3f) * CUBE_FILL - 1f
         assertEquals(CubeView(0, -1, 1), viewAt(top, Offset(size / 2, size / 2 + reach), size, size), "the front edge is at the bottom")
     }
 }

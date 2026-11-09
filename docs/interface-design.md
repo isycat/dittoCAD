@@ -16,6 +16,18 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
 - **The same conventions everywhere.** One way to enter a number, an expression or a unit; one way to select, preview,
   confirm and undo; one way failures are shown.
 - **Calm.** No dialogs that block the model, no toasts for routine events, nothing moves unless the user moves it.
+- **Good UX does not have to explain itself**. No
+  tooltip, note or hint tells the user how to use a control or what keys do: what a thing does shows by what it is
+  and how it answers. A tooltip names an icon-only button, and says nothing more.
+- **Heads-up while interacting**. What an interaction has to say while it lasts
+  shows large, at one fixed heads-up place at the top of the viewport, and goes when the interaction ends: the size a
+  drag sets, the mode it is in, what a click will do. On the model, the interaction draws only what it changes, as
+  dimensions are drawn everywhere else.
+- **Nothing turns about empty space**. The view turns about the middle of what is selected, or about where the view's centre meets
+  the model, else the XY plane, as the view menu chooses; that point stays where it is on the screen.
+- **Nothing is in a layout fight.** A handle and its face's area each have one place, the area on the tail side of the
+  handle; a size goes where its line is over empty space first, then another body, then another face of its own body,
+  over the picked face last, and lies in the picked face's plane unless the face is seen nearly edge-on.
 
 ## Layout
 
@@ -38,8 +50,10 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
 
 - **Title bar** (compose-lib's, done): the app's icon and name, the menu, a tab per open document with a + for the
   start page, the command search, undo and redo, the window buttons.
-- **Viewport:** fills the window under the title bar. Panels float over it with the theme's rounded corners and can be
-  collapsed to an edge, resized and moved between left and right; their places are kept per user.
+- **Viewport:** fills the window under the title bar. Panels float over it with the theme's rounded corners. A click
+  on a panel's title bar folds it to its title or opens it; a drag on it carries the panel anywhere over the viewport,
+  where it floats, or docks at the edge it is let go near; its inner edge resizes it. Where each is is kept per user.
+  An empty part offers what to start with in the middle of the viewport, dismissable.
 - **Elements panel** (left): the part's composition, not a history. Each element lists what it is made of: additive
   volumes (⊕), subtractive volumes (⊖) and further elements, with each one's state (up to date, evaluating, failed with
   its reason), visibility and lock. Order inside an element comes from dependencies, effects and priority (plan §4);
@@ -47,9 +61,11 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
 - **Inspector** (right): what is selected, or the element being edited: its parameters and expressions, its targets
   and why each was chosen, its code for a code element, its diagnostics. With nothing selected it shows the part:
   its parameters, units and material.
-- **View cube** (top right): the camera's orientation; a click turns to a face, an edge or a corner view.
-- **Status line** (bottom): evaluation state and time, the selection in words, the units and the snap, problems with
-  a click to the first.
+- **View cube** (top right): the camera's orientation, with the X, Y and Z axes from its corner at the origin; a
+  click turns to a face, an edge or a corner view.
+- **Status line** (bottom): evaluation state and time, the selection in words, the units, problems with a click to
+  the first, and at its right end the eye: the view menu (orthographic, perspective, or perspective with ortho faces,
+  the default; overall sizes or every edge's; what the view turns about; reset the view).
 
 ## Editing in place
 

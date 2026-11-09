@@ -3,9 +3,9 @@ package dittocad.model
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
-import dittocad.model.document.ExtrudeOperation
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
@@ -23,13 +23,13 @@ class OrderingTest {
         ProfileDefinition.Rectangle("10 mm", "10 mm"),
         "10 mm",
         origin = listOf("15 mm", "15 mm", "10 mm"),
-        operation = ExtrudeOperation.Join(),
+        operation = Operation.Join(),
     )
     private val hole = FeatureDefinition.Extrude(
         ProfileDefinition.Circle("3 mm"),
         "-40 mm",
         origin = listOf("20 mm", "20 mm", "30 mm"),
-        operation = ExtrudeOperation.Cut(),
+        operation = Operation.Cut(),
     )
     private val plate = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "10 mm")
 
@@ -59,7 +59,7 @@ class OrderingTest {
     @Test
     fun aDependencyCycleIsNamedAndBlocksOnlyItsMembers() {
         val listing = { id: String ->
-            ExtrudeOperation.Join(TargetScope(TargetMode.LISTED, include = listOf(BodyId(id))))
+            Operation.Join(TargetScope(TargetMode.LISTED, include = listOf(BodyId(id))))
         }
         val document = Document()
             .adding("plate", plate).first

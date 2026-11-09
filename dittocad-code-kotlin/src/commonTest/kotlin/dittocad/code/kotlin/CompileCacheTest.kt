@@ -4,6 +4,7 @@ import dittocad.code.ControlId
 import dittocad.code.ControlValue
 import dittocad.code.Decimal
 import dittocad.code.Expression
+import dittocad.code.Profile
 import dittocad.code.Solid
 import dittocad.code.units.Quantity
 import dittocad.code.units.Unit
@@ -88,6 +89,34 @@ class CompileCacheTest {
         accepted(runAsFresh("val b: Byte = 12\nbody(\"b\", box(1.mm, 1.mm, 1.mm))"))
         rejected(runAsFresh("val b: Byte = 300\nbody(\"b\", box(1.mm, 1.mm, 1.mm))"))
         assertEquals(2, scripts.compilations)
+    }
+
+    @Test
+    fun everyCompilationSharesOneLibrary() {
+        listOf("body(\"a\", box(1.mm, 1.mm, 1.mm))", "body(\"b\", cylinder(1.mm, 1.mm))", "val s by param(2.mm)\nbody(\"c\", box(s, s, s))")
+            .forEach { accepted(runAsFresh(it)) }
+        assertEquals(3, scripts.compilations)
+        assertEquals(1, scripts.librariesSetUp, "kotl's library is set up once, not for each compilation")
+    }
+
+    @Test
+    fun eachScriptSeesItsOwnDeclarationsAndTheModelsParameters() {
+        fun script(order: String) = "class V(val n: Int) : Comparable<V> { override fun compareTo(other: V): Int = $order }\n" +
+            "val w = if (V(1) < V(2)) 10.mm else 1.mm\nbody(\"b\", box(w, depth, depth))"
+        val ascending = script("n - other.n")
+        val descending = script("other.n - n")
+        val model = mapOf("depth" to Quantity.length(5.0))
+        fun width(source: String): Decimal {
+            val box = accepted(runAsFresh(source, model)).declarations.bodies.single().solid as Solid.Extrusion
+            return ((box.profile as Profile.Rectangle).width as Expression.Literal).number
+        }
+        repeat(2) {
+            assertEquals(Decimal.of(10), width(ascending), "this script's V orders ascending")
+            assertEquals(Decimal.of(1), width(descending), "this one's descending, though both name the class V")
+        }
+        rejected(runAsFresh(ascending, emptyMap()))
+        rejected(runAsFresh("body(\"b\", box(V(1).n.mm, 1.mm, 1.mm))", model))
+        assertEquals(1, scripts.librariesSetUp)
     }
 
     @Test

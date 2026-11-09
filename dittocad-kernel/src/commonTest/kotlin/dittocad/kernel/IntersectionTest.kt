@@ -246,4 +246,49 @@ class IntersectionTest {
         val shared = Booleans.intersect(along(10.0, 40.0, "a"), across(5.0, -20.0, 20.0, 5.0)).orThrow()
         assertNear(crossedVolume(10.0, 5.0, 5.0), checkedProperties(shared).volume, relative = 1e-8, what = "cylinders touching inside")
     }
+
+    /**
+     * A plane parallel to a torus's axis, through its inner equator, touches it there where the torus is a saddle: the
+     * certified cover finds the touching point where its cells stop separating the normals, and the curve they share is
+     * two lobes crossing there, each on both surfaces right up to it.
+     */
+    @Test
+    fun aPlaneTouchingATorusOnItsInnerEquatorMeetsItInTwoLobes() {
+        val torus = Torus(Frame.WORLD, 8.0, 2.0)
+        val plane = Plane(Frame.fromZ(Vec3(6.0, 0.0, 0.0), Vec3.X))
+        val region = Aabb(Vec3(-11.0, -11.0, -3.0), Vec3(11.0, 11.0, 3.0))
+        val found = assertIs<SurfaceIntersection.Curves>(intersect(plane, torus, tolerance, region))
+        assertEquals(listOf(Vec3(6.0, 0.0, 0.0)), found.crossings.map { p -> Vec3(6.0, 0.0, 0.0).takeIf { p.distanceTo(it) < 1e-9 } ?: p })
+        val lobes = found.curves.map { assertIs<TouchingBranch>(it) }
+        assertEquals(2, lobes.size, "one lobe each side of the touching point")
+        for (lobe in lobes) {
+            for (t in (0..200).map { lobe.span * it / 200 }) {
+                val p = lobe.point(t)
+                assertTrue(abs(plane.signedDistance(p)) < 1e-10 && abs(torus.signedDistance(p)) < 1e-10, "off a surface at $t: $p")
+            }
+        }
+    }
+
+    /**
+     * A disc with a filleted top rim, with everything past x = 6 cut away: the cutting plane touches the fillet's torus at
+     * its inner equator, inside the fillet face's box though off the face. The volume is the disc's segments integrated
+     * up its height, the fillet part by its angle so the profile has no infinite slope.
+     */
+    @Test
+    fun aFilletedDiscCutThroughItsTorussInnerEquatorKeepsItsIntegratedVolume() {
+        val (radius, height, r, level) = listOf(10.0, 5.0, 2.0, 6.0)
+        val disc = cylinder(radius, height)
+        val filleted = Blends.fillet(
+            disc,
+            Blends.edgesBetween(disc, FaceName("cylinder.top"), FaceName("cylinder.side0")),
+            r,
+            "f",
+        ).orThrow()
+        val cut = Booleans.subtract(filleted, box(20.0, 40.0, 20.0, Vec3(level, -20.0, -5.0), "cut")).orThrow()
+        val straight = cutRevolution({ radius }, 0.0, height - r, Vec3.X, level)
+        val round = simpson(0.0, PI / 2) { phi ->
+            segment(radius - r + r * cos(phi), height - r + r * sin(phi), Vec3.X, level) * r * cos(phi)
+        }
+        assertNear(straight + round, checkedProperties(cut).volume, relative = 1e-8, what = "a cut touching the fillet's torus")
+    }
 }

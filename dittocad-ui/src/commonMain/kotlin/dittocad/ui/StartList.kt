@@ -1,0 +1,52 @@
+package dittocad.ui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+
+/**
+ * What an empty part offers to start with, in the middle of its viewport: a sketch, a box, a cylinder or an element,
+ * each a click away with the keys that do the same. Dismissed, it stays away for this part; it goes once the part has
+ * anything in it.
+ */
+@Composable
+fun StartList(workspace: Workspace, session: Session, modifier: Modifier = Modifier) {
+    val empty = session.document.features.isEmpty() && session.document.elements.isEmpty()
+    if (!empty || session.view.startDismissed || session.view.sketch.feature != null) return
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = colors.surfaceContainer,
+        shadowElevation = 6.dp,
+        modifier = modifier.width(START_WIDTH).testTag(START_LIST),
+    ) {
+        Column(Modifier.padding(bottom = 6.dp)) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Start with", style = MaterialTheme.typography.titleSmall, color = colors.primary, modifier = Modifier.weight(1f))
+                PanelButton(Icons.Outlined.Close, "Dismiss") { session.view.startDismissed = true }
+            }
+            STARTS.mapNotNull { id -> workspace.commands.firstOrNull { it.id == id } }.forEach { command ->
+                CommandMenuItem(workspace, command) {}
+            }
+        }
+    }
+}
+
+/** Marks an empty part's list of first operations. */
+const val START_LIST = "start-list"
+
+// What an empty part starts with.
+private val STARTS = listOf(SketchCommands.NEW_SKETCH, Commands.ADD_BOX, Commands.ADD_CYLINDER, Commands.NEW_ELEMENT)
+private val START_WIDTH = 280.dp

@@ -77,6 +77,7 @@ private fun torusHessian(torus: Torus, p: Vec3): Matrix3 {
  * point, which slides along the spine as [p] moves, by the spine's speed less its curvature's pull.
  */
 private fun pipeHessian(pipe: Pipe, p: Vec3): Matrix3 {
+    if (pipe.rate != 0.0) fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling on a fillet of varying radius is not built yet", listOf(p))
     val t = pipe.spine.parameter(p)
     val centre = pipe.spine.point(t)
     val tangent = pipe.spine.derivative(t).normalized()
@@ -110,6 +111,8 @@ internal fun Curve.curvature(t: Double): Vec3 = when (this) {
     is TorusSection -> bending(derivative(t), secondDerivative(t))
     is MitreSeam -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along two blends' seam is not built yet")
     is NormalFoot -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along a chamfer's edge is not built yet")
+    is ConicalSpiral -> bending(derivative(t), secondDerivative(t))
+    is SectionAcross -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along a chamfer's end is not built yet")
     is TouchingBranch -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along a curve through a touching point is not built yet")
     is IntersectionCurve -> {
         val p = point(t)

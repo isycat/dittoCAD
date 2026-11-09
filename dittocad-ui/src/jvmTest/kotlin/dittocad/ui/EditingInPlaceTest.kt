@@ -68,7 +68,8 @@ class EditingInPlaceTest {
         val volumes = bracket.evaluation.bodies.keys
         bracket.view.select(Selection.Feature(FeatureId("F1")))
         assertTrue(workspace.runCommand(Commands.MAKE_ELEMENT))
-        val made = bracket.document.elements.single { it.name == "plate" }
+        val made = bracket.document.element(checkNotNull(bracket.document.feature(FeatureId("F1")).element))
+        assertTrue(made.name != "plate", "named for itself, not after the volume in it: ${made.name}")
         assertEquals(null, made.parent)
         assertEquals(made.id, bracket.document.feature(FeatureId("F1")).element)
         assertEquals(Selection.Element(made.id), bracket.view.selection)

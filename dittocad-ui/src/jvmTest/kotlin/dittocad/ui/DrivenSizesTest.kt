@@ -16,8 +16,10 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
 import dittocad.viewport.Annotation
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** The sizes a feature's definition drives, drawn where they are on the model and edited there. */
 @OptIn(ExperimentalTestApi::class)
@@ -25,41 +27,74 @@ class DrivenSizesTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)
     private val values = sample.evaluation.parameters.document
 
-    // Looking from below and from above, as the default view does.
-    private val below = Vec3(0.3, -0.5, -1.0)
-    private val above = Vec3(0.3, -0.5, 1.0)
+    // The default view: from the front right, above.
+    private val camera = sample.view.camera
 
     @Test
-    fun aRectangleSweptUpShowsItsWidthHeightAndDistanceAlongItsEdges() {
-        val sizes = drivenSizes(sample.document.feature(FeatureId("F1")), values, below).associateBy { it.label }
-        assertEquals(Annotation.Span(Vec3.ZERO, Vec3(70.0, 0.0, 0.0), -Vec3.Y, "70"), sizes.getValue(SizeField.WIDTH.label).annotation)
-        assertEquals(Annotation.Span(Vec3.ZERO, Vec3(0.0, 40.0, 0.0), -Vec3.X, "40"), sizes.getValue(SizeField.HEIGHT.label).annotation)
-        assertEquals(
-            Annotation.Span(Vec3(70.0, 0.0, 0.0), Vec3(70.0, 0.0, 20.0), Vec3.X, "thickness = 20"),
-            sizes.getValue(SizeField.DISTANCE.label).annotation,
-            "a size an expression drives says which",
-        )
-        assertEquals("thickness", sizes.getValue(SizeField.DISTANCE.label).expression)
-        val fromAbove = drivenSizes(sample.document.feature(FeatureId("F1")), values, above).associateBy { it.label }
-        assertEquals(
-            Annotation.Span(Vec3(0.0, 0.0, 20.0), Vec3(70.0, 0.0, 20.0), -Vec3.Y, "70"),
-            fromAbove.getValue(SizeField.WIDTH.label).annotation,
-            "seen from above, the profile's sizes are on the top",
-        )
-        assertEquals(sizes.getValue(SizeField.DISTANCE.label).annotation, fromAbove.getValue(SizeField.DISTANCE.label).annotation)
+    fun aBoxsSizesAreOnItsOutlineAsSeenSetOffOutwards() {
+        val sizes = drivenSizes(sample.document.feature(FeatureId("F1")), values, camera).associateBy { it.label }
+        val width = sizes.getValue(SizeField.WIDTH.label).annotation as Annotation.Span
+        assertEquals(70.0, width.from.distanceTo(width.to), 1e-9)
+        // Seen from above at the front right, the plate's width is on its top's far edge, set off away from the part.
+        assertEquals(Vec3(0.0, 40.0, 20.0), width.from)
+        assertEquals(Vec3.Y, width.away)
+        val height = sizes.getValue(SizeField.HEIGHT.label).annotation as Annotation.Span
+        assertEquals(Vec3(0.0, 0.0, 20.0), height.from, "on the top's left edge")
+        assertEquals(-Vec3.X, height.away)
+        val distance = sizes.getValue(SizeField.DISTANCE.label)
+        assertEquals("thickness", distance.expression)
+        assertEquals("thickness = 20", distance.annotation.text, "a size an expression drives says which")
+        val upright = distance.annotation as Annotation.Span
+        assertEquals(20.0, upright.from.distanceTo(upright.to), 1e-9)
+        assertTrue((upright.away!! dot camera.facing) < 0, "set off along a face turned away: off the part")
     }
 
     @Test
-    fun aCircleSweptDownShowsItsRadiusAtItsCentreAndItsDistanceDownItsSide() {
-        val sizes = drivenSizes(sample.document.feature(FeatureId("F3")), values, above).associateBy { it.label }
-        assertEquals(
-            Annotation.Radius(Vec3(70.0, 20.0, 30.0), Vec3(78.0, 20.0, 30.0), "hole = 8"),
-            sizes.getValue(SizeField.RADIUS.label).annotation,
-        )
-        assertEquals(
-            Annotation.Span(Vec3(78.0, 20.0, 30.0), Vec3(78.0, 20.0, -10.0), Vec3.X, "-40"),
-            sizes.getValue(SizeField.DISTANCE.label).annotation,
-        )
+    fun aPickedFaceShowsOnlyItsOwnSizes() {
+        val top = { point: Vec3 -> abs(point.z - 20.0) < 1e-9 }
+        val sizes = drivenSizes(sample.document.feature(FeatureId("F1")), values, camera, top).map { it.label }
+        assertEquals(listOf(SizeField.WIDTH.label, SizeField.HEIGHT.label), sizes, "the top's width and height, not its thickness")
+    }
+
+    @Test
+    fun aPickedFacesSizesAreSetOffInItsOwnPlaneAwayFromIt() {
+        // The plate's front, y = 0, picked: its sizes lie in its plane, set off away from it, never over it.
+        val front = { point: Vec3 -> abs(point.y) < 1e-9 && point.x in -1e-9..70.0 + 1e-9 && point.z in -1e-9..20.0 + 1e-9 }
+        val sizes = drivenSizes(sample.document.feature(FeatureId("F1")), values, camera, front).associateBy { it.label }
+        sizes.values.map { it.annotation as Annotation.Span }.forEach { span ->
+            val away = checkNotNull(span.away)
+            assertEquals(0.0, away dot Vec3.Y, 1e-9, "in the front's plane: $away")
+            val middle = (span.from + span.to) * 0.5
+            assertTrue(!front(middle + away * 1.0), "set off off the face: $away")
+        }
+    }
+
+    @Test
+    fun aSizeGoesWhereItsLineIsOverEmptySpaceRatherThanOverThePickedFace() {
+        val top = { point: Vec3 -> abs(point.z - 20.0) < 1e-9 }
+        // Over the picked face everywhere but beyond the top's left edge, x < 0.
+        val over = { point: Vec3 -> if (point.x < 0.0) Over.AIR else Over.PICKED }
+        val sizes = drivenSizes(sample.document.feature(FeatureId("F1")), values, camera, top, over = over).associateBy { it.label }
+        val height = sizes.getValue(SizeField.HEIGHT.label).annotation as Annotation.Span
+        assertEquals(0.0, height.from.x, 1e-9, "on the left edge, its line over empty space")
+        assertEquals(-Vec3.X, height.away)
+    }
+
+    @Test
+    fun aFlatFacesOverallSizesAreHowFarItReachesNotchesAndAll() {
+        val top = sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.top") }
+        val sizes = checkNotNull(overallSizes(top, { Over.AIR }, camera.up, dittocad.numbers.Notation.ON_MODEL))
+        assertEquals(listOf("70", "40"), sizes.map { it.text }, "the plate's top, the hole's notch and all")
+    }
+
+    @Test
+    fun aCirclesRadiusIsFromItsCentreToItsEdgeAsSeen() {
+        val sizes = drivenSizes(sample.document.feature(FeatureId("F3")), values, camera).associateBy { it.label }
+        val radius = sizes.getValue(SizeField.RADIUS.label).annotation as Annotation.Radius
+        assertEquals(Vec3(70.0, 20.0, 30.0), radius.centre, "on the cap the viewer sees")
+        assertEquals(8.0, radius.centre.distanceTo(radius.to), 1e-9)
+        assertEquals(0.0, (radius.to - radius.centre) dot camera.facing, 1e-9, "across the view")
+        assertEquals("hole = 8", radius.text)
     }
 
     /** The number field opened on the model for [label], not the inspector's for the same number. */
@@ -71,13 +106,6 @@ class DrivenSizesTest {
         val workspace = Workspace(sample)
         setContent { App(workspace) }
         sample.view.select(Selection.Feature(FeatureId("F1")))
-        onNodeWithTag("$DRIVEN_SIZE:Width").performClick()
-        onModel("Width").performTextReplacement("thickness * 4")
-        onModel("Width").performKeyInput { pressKey(Key.Enter) }
-        waitForIdle()
-        val profile = (sample.document.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).profile
-        assertEquals(ProfileDefinition.Rectangle("thickness * 4", "40 mm"), profile)
-        onNodeWithTag(SIZE_EDITOR).assertDoesNotExist()
         onNodeWithTag("$DRIVEN_SIZE:Distance").performClick()
         onModel("Distance").performTextReplacement("30 deg")
         onModel("Distance").performKeyInput { pressKey(Key.Enter) }
@@ -100,6 +128,13 @@ class DrivenSizesTest {
             (sample.document.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).distance,
             "a bare number is a length in millimetres, kept with its unit written out",
         )
+        onNodeWithTag("$DRIVEN_SIZE:Width").performClick()
+        onModel("Width").performTextReplacement("thickness * 4")
+        onModel("Width").performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        val profile = (sample.document.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).profile
+        assertEquals(ProfileDefinition.Rectangle("thickness * 4", "40 mm"), profile)
+        onNodeWithTag(SIZE_EDITOR).assertDoesNotExist()
         onNodeWithTag("$DRIVEN_SIZE:Distance").performClick()
         onModel("Distance").performTextReplacement("thickness + 5")
         onModel("Distance").performKeyInput { pressKey(Key.Enter) }

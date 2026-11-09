@@ -8,6 +8,7 @@ import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.exact.Predicates
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.ConicalSpiral
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
@@ -18,6 +19,7 @@ import dittocad.kernel.geometry.NormalFoot
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Ruled
+import dittocad.kernel.geometry.SectionAcross
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TorusSection
@@ -72,7 +74,9 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
             is TorusSection -> ceil(span / turnFor(curve.minor))
             is MitreSeam -> ceil(span / turnFor(curve.radius))
             is TouchingBranch -> ceil(span / (curve.leastRadius * turnFor(curve.leastRadius)))
-            is NormalFoot -> ceil(span / (checkNotNull(curve.period) / FOOT_STEPS_PER_TURN))
+            is NormalFoot -> ceil(span / (curve.reach / FOOT_STEPS_PER_TURN))
+            is SectionAcross -> ceil(span * SECTION_STEPS)
+            is ConicalSpiral -> ceil(span / turnFor(curve.rho + abs(curve.rhoRate) * maxOf(abs(edge.start), abs(edge.end))))
             is IntersectionCurve -> ceil(span / (curve.leastRadius * turnFor(curve.leastRadius)))
             is ContactCurve -> {
                 val radius = 1.0 / curve.curvatureBound()
@@ -186,7 +190,14 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
             // A ruled surface runs straight from one curve to the other, so it bends no more than they do.
             is Ruled -> reachAt(1.0 / maxOf(surface.first.curvatureBound(), surface.second.curvatureBound()))
             // Measured on the chart's own points: the face's bounds would trace its edges' extremes.
-            is Pipe -> reachAt(1.0 / surface.curvatureBound(chart.point(points.first()), points.maxOf { it.distanceTo(points.first()) }))
+            is Pipe -> if (surface.rate == 0.0) {
+                reachAt(1.0 / surface.curvatureBound(chart.point(points.first()), points.maxOf { it.distanceTo(points.first()) }))
+            } else {
+                // A canal's bending is taken as its narrowest ball's, or its spine's bend past its widest ball where that is more.
+                val radii = points.map { surface.radiusAt(surface.spine.parameter(chart.point(it))) }
+                val spineBend = surface.spine.curvatureBound()
+                reachAt(1.0 / maxOf(1.0 / radii.min(), spineBend / (1.0 - spineBend * radii.max())))
+            }
         }
 
     /**
@@ -220,6 +231,9 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
     private companion object {
         const val DEFAULT_TURN_DIVISOR = 12.0
         const val FOOT_STEPS_PER_TURN = 128.0
+
+        /** Pieces across a chamfer's end, from its contact on one face to the other. */
+        const val SECTION_STEPS = 8.0
         const val TRIANGLE = 3
         const val REFINEMENT_ALLOWANCE = 4.0
 

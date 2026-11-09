@@ -17,17 +17,64 @@ import kotlin.math.max
  * centre onto both surfaces seeds them. Each seed not on a branch traced already starts one, marched both ways with
  * every piece's bend proven, until the branch closes or leaves the region.
  */
-internal fun tracedBranches(a: Surface, b: Surface, region: Aabb): List<IntersectionCurve> {
+internal fun tracedBranches(a: Surface, b: Surface, region: Aabb): SurfaceIntersection.Curves {
     val meeting = Meeting(a, b)
-    val seeds = Cover(meeting, region).seeds()
-    return seeds.fold(emptyList()) { traced, seed ->
+    val found = Cover(meeting, region).cells()
+    val touches = touchesAmong(meeting, found.filterIsInstance<Found.Unresolved>().map { it.centre })
+    // A touching point where the surfaces do not cross is all they share there.
+    val crossingTouches = touches.filter { it.directions.isNotEmpty() }
+    val touching = if (crossingTouches.isEmpty()) emptyList() else touchingBranches(meeting, crossingTouches, region)
+    val onTouching = { seed: Found.Seed ->
+        touching.any { branch -> branch.point(branch.parameter(seed.point)).distanceTo(seed.point) <= seed.radius }
+    }
+    val plain = found.filterIsInstance<Found.Seed>().filterNot(onTouching).fold(emptyList<IntersectionCurve>()) { traced, seed ->
         val known = traced.any { curve -> curve.trace.pieces.any { it.chordDistance(seed.point) <= seed.radius / 2 + curve.errorBound } }
         if (known) traced else traced + IntersectionCurve(a, b, Marcher(meeting, region).trace(seed.point))
     }
+    return SurfaceIntersection.Curves(touching + plain, touches.map(Touch::point))
 }
 
-/** A point of the curve, projected from the centre of a cell of half-diagonal [radius] that the curve crosses. */
-private class Seed(val point: Vec3, val radius: Double)
+/** What the cover finds in a cell: a seed on an arc that crosses it, or a smallest cell whose normals never separate. */
+private sealed interface Found {
+    /** A point of the curve, projected from the centre of a cell of half-diagonal [radius] that the curve crosses. */
+    class Seed(val point: Vec3, val radius: Double) : Found
+
+    /** A cell, as small as cells go, where the surfaces could not be shown to cross: a touching point lies in or near it. */
+    class Unresolved(val centre: Vec3) : Found
+}
+
+/**
+ * The points where the surfaces touch, one for each cluster of unresolved cells: the point of the first surface where
+ * the second's distance has a critical point along it, found by Newton's method on the distance's slope along the
+ * first surface, its second derivative there the second surface's less the first's curvature times its slope across.
+ * A critical value off zero means the surfaces come close without touching there, which is not built yet.
+ */
+private fun touchesAmong(meeting: Meeting, centres: List<Vec3>): List<Touch> {
+    val (a, b) = meeting.first to meeting.second
+    val points = centres.mapNotNull { centre ->
+        (0 until TOUCH_STEPS).fold(a.point(a.parameters(centre))) { p, _ ->
+            val n = a.gradient(p)
+            val g = b.gradient(p)
+            val across = n.anyPerpendicular()
+            val along = n cross across
+            val hessian = b.hessian(p) + a.hessian(p) * -(g dot n)
+            val (h11, h12, h22) = Triple(hessian.form(across), across dot (hessian * along), hessian.form(along))
+            val (g1, g2) = (g dot across) to (g dot along)
+            val determinant = h11 * h22 - h12 * h12
+            val step = across * ((h22 * g1 - h12 * g2) / determinant) + along * ((h11 * g2 - h12 * g1) / determinant)
+            (p - step).let { a.point(a.parameters(it)) }
+        }.takeIf { abs(b.signedDistance(it)) <= TOUCHING_GAP * (1.0 + it.largestComponent) }
+            ?: touching(centre)
+    }
+    val distinct = points.fold(emptyList<Vec3>()) { kept, p ->
+        if (kept.any { it.distanceTo(p) <= SAME_TOUCH * (1.0 + p.largestComponent) }) kept else kept + p
+    }
+    return distinct.map { Touch(a, b, it) }
+}
+
+private const val TOUCH_STEPS = 12
+private const val TOUCHING_GAP = 1e-12
+private const val SAME_TOUCH = 1e-9
 
 private class Cover(private val meeting: Meeting, private val region: Aabb) {
     private val a = meeting.first
@@ -35,9 +82,9 @@ private class Cover(private val meeting: Meeting, private val region: Aabb) {
     private val smallest = region.size.length * SMALLEST_CELL
     private var visited = 0
 
-    fun seeds(): List<Seed> = cell(region)
+    fun cells(): List<Found> = cell(region)
 
-    private fun cell(box: Aabb): List<Seed> {
+    private fun cell(box: Aabb): List<Found> {
         visited += 1
         if (visited > MAX_CELLS) fail(FailureKind.UNSUPPORTED_GEOMETRY, "two surfaces meet in too intricate a curve", listOf(box.center))
         val centre = box.center
@@ -50,8 +97,10 @@ private class Cover(private val meeting: Meeting, private val region: Aabb) {
         val angle = acos((a.gradient(centre) dot b.gradient(centre)).coerceIn(-1.0, 1.0))
         val crossing = flat && angle > spread && angle < PI - spread
         return when {
-            crossing -> listOfNotNull(meeting.nearest(centre)?.takeIf { it.distanceTo(centre) <= 2 * radius }?.let { Seed(it, radius) })
-            radius <= smallest -> touching(centre)
+            crossing -> listOfNotNull(
+                meeting.nearest(centre)?.takeIf { it.distanceTo(centre) <= 2 * radius }?.let { Found.Seed(it, radius) },
+            )
+            radius <= smallest -> listOf(Found.Unresolved(centre))
             else -> halves(box).flatMap(::cell)
         }
     }
