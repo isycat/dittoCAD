@@ -177,8 +177,9 @@ data class Pipe(val spine: Curve, val radius: Double, val reference: Surface, va
 
     override fun scanLevel(uv: Vec2): Double = uv.x
 
+    // A reflection runs v the other way round the spine, so the seam moves to where its points went.
     override fun transformed(transform: Transform) =
-        Pipe(spine.transformed(transform), radius, reference.transformed(transform), seam, rate)
+        Pipe(spine.transformed(transform), radius, reference.transformed(transform), if (transform.reflects) -seam - TWO_PI else seam, rate)
 
     override fun coincidesWith(other: Surface, tolerance: Tolerance, at: Vec3): Boolean = other is Pipe &&
         abs(radius - other.radius) <= tolerance.linear && rate == other.rate &&

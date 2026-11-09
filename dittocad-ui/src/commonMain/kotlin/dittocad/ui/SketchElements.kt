@@ -91,6 +91,7 @@ internal fun kindOf(constraint: SketchConstraint): ConstraintKind = when (constr
     is SketchConstraint.Vertical -> ConstraintKind.VERTICAL
     is SketchConstraint.Parallel -> ConstraintKind.PARALLEL
     is SketchConstraint.Collinear -> ConstraintKind.COLLINEAR
+    is SketchConstraint.Symmetric -> ConstraintKind.SYMMETRIC
     is SketchConstraint.Perpendicular -> ConstraintKind.PERPENDICULAR
     is SketchConstraint.Equal -> ConstraintKind.EQUAL
     is SketchConstraint.Tangent -> ConstraintKind.TANGENT
@@ -98,7 +99,7 @@ internal fun kindOf(constraint: SketchConstraint): ConstraintKind = when (constr
     is SketchConstraint.OnCurve -> ConstraintKind.ON_CURVE
     is SketchConstraint.Fixed -> ConstraintKind.FIXED
     is SketchConstraint.Distance, is SketchConstraint.HorizontalDistance,
-    is SketchConstraint.VerticalDistance, is SketchConstraint.Radius, is SketchConstraint.Angle,
+    is SketchConstraint.VerticalDistance, is SketchConstraint.Radius, is SketchConstraint.Angle, is SketchConstraint.Offset,
     -> ConstraintKind.DIMENSION
 }
 

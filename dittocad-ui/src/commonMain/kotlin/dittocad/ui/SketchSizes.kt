@@ -137,15 +137,48 @@ private fun measuredRadius(curve: SketchCurve, solved: SolvedSketch): SketchSize
 }
 
 /** The two ends of what a distance measures, on the sketch's plane: a level or upright one's along its axis. */
-internal fun measuredBetween(constraint: SketchConstraint, solved: SolvedSketch): Pair<Vec2, Vec2>? {
+internal fun measuredBetween(constraint: SketchConstraint, sketch: SketchDefinition, solved: SolvedSketch): Pair<Vec2, Vec2>? {
     val points = solved.geometry.points
     fun between(a: SketchPointId, b: SketchPointId): Pair<Vec2, Vec2>? = points[a]?.let { from -> points[b]?.let { from to it } }
     return when (constraint) {
         is SketchConstraint.Distance -> between(constraint.a, constraint.b)
         is SketchConstraint.HorizontalDistance -> between(constraint.a, constraint.b)?.let { (a, b) -> a to Vec2(b.x, a.y) }
         is SketchConstraint.VerticalDistance -> between(constraint.a, constraint.b)?.let { (a, b) -> a to Vec2(a.x, b.y) }
+        is SketchConstraint.Offset -> offsetBetween(constraint, sketch, solved)
         else -> null
     }
+}
+
+/**
+ * What an offset measures: from the middle of the offset line square across to the line it is offset from, or from
+ * one circle to the other up and to the right of their centre.
+ */
+private fun offsetBetween(offset: SketchConstraint.Offset, sketch: SketchDefinition, solved: SolvedSketch): Pair<Vec2, Vec2>? {
+    val (curve, from) = listOf(offset.curve, offset.from).map { id -> sketch.curves.firstOrNull { it.id == id } }
+    return when {
+        curve is SketchCurve.Line && from is SketchCurve.Line -> linesBetween(curve, from, solved.geometry.points)
+        curve != null && from != null && curve !is SketchCurve.Line && from !is SketchCurve.Line -> roundsBetween(curve, from, solved)
+        else -> null
+    }
+}
+
+/** From the middle of [line] square across to the line [from]. */
+private fun linesBetween(line: SketchCurve.Line, from: SketchCurve.Line, points: Map<SketchPointId, Vec2>): Pair<Vec2, Vec2>? {
+    val (start, end) = (points[line.start] ?: return null) to (points[line.end] ?: return null)
+    val (a, b) = (points[from.start] ?: return null) to (points[from.end] ?: return null)
+    val middle = (start + end) * MIDDLE
+    val way = b - a
+    return (a + way * (((middle - a) dot way) / (way dot way))) to middle
+}
+
+/** From the circle or arc [from] out to [curve] round the same centre, up and to the right of it. */
+private fun roundsBetween(curve: SketchCurve, from: SketchCurve, solved: SolvedSketch): Pair<Vec2, Vec2>? {
+    val centre = centreOf(curve)?.let(solved.geometry.points::get)
+    val outer = solved.geometry.radii[curve.id]
+    val inner = solved.geometry.radii[from.id]
+    if (centre == null || outer == null || inner == null) return null
+    val toward = Vec2(DIAGONAL, DIAGONAL)
+    return (centre + toward * inner) to (centre + toward * outer)
 }
 
 /**
@@ -153,7 +186,7 @@ internal fun measuredBetween(constraint: SketchConstraint, solved: SolvedSketch)
  * angle's vertex, where its lines meet.
  */
 fun sizeMiddle(constraint: SketchConstraint, sketch: SketchDefinition, solved: SolvedSketch): Vec2? =
-    measuredBetween(constraint, solved)?.let { (a, b) -> (a + b) * MIDDLE }
+    measuredBetween(constraint, sketch, solved)?.let { (a, b) -> (a + b) * MIDDLE }
         ?: (constraint as? SketchConstraint.Radius)?.let { radius -> sketch.curves.firstOrNull { it.id == radius.curve } }
             ?.let(::centreOf)?.let(solved.geometry.points::get)
         ?: (constraint as? SketchConstraint.Angle)?.let { angleVertex(it, sketch, solved) }
@@ -165,6 +198,7 @@ fun shownAtOf(constraint: SketchConstraint): ShownAt? = when (constraint) {
     is SketchConstraint.VerticalDistance -> constraint.shownAt
     is SketchConstraint.Radius -> constraint.shownAt
     is SketchConstraint.Angle -> constraint.shownAt
+    is SketchConstraint.Offset -> constraint.shownAt
     else -> null
 }
 
@@ -175,6 +209,7 @@ fun shownAt(constraint: SketchConstraint, at: ShownAt): SketchConstraint = when 
     is SketchConstraint.VerticalDistance -> constraint.copy(shownAt = at)
     is SketchConstraint.Radius -> constraint.copy(shownAt = at)
     is SketchConstraint.Angle -> constraint.copy(shownAt = at)
+    is SketchConstraint.Offset -> constraint.copy(shownAt = at)
     else -> constraint
 }
 
@@ -214,6 +249,9 @@ fun liveSizes(mode: SketchMode): List<LiveSize> {
         SketchTool.ARC -> listOfNotNull(placed.firstOrNull()?.let { centre -> radius(centre, placed.getOrNull(1) ?: pointer) })
     }.filter { it.from != it.to }
 }
+
+// Up and to the right, a unit long: where an offset between circles is measured.
+private const val DIAGONAL = 0.7071067811865476
 
 // What a size's place is measured from: halfway between the two ends it measures.
 private const val MIDDLE = 0.5

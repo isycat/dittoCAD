@@ -51,6 +51,7 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.MirrorPlane
 import dittocad.model.document.Operation
 import dittocad.model.document.Parameter
 import dittocad.model.document.Part
@@ -64,6 +65,7 @@ import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
 import dittocad.model.document.expressions
 import dittocad.model.document.instruction
+import dittocad.model.document.repeated
 import dittocad.numbers.Message
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -240,13 +242,25 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         val superseded: () -> Boolean,
     ) {
         /** Where the construction plane [feature] runs up to lies, so a change to it recomputes the feature. */
-        fun datumKeyOf(feature: Feature): String? = when (val extent = (feature.definition as? FeatureDefinition.Extrude)?.extent) {
-            is Extent.UpTo -> "${datums[extent.plane]}"
-            is Extent.UpToFace -> "${extent.link}"
+        fun datumKeyOf(feature: Feature): String? = when (val definition = feature.definition) {
+            is FeatureDefinition.Extrude -> when (val extent = definition.extent) {
+                is Extent.UpTo -> "${datums[extent.plane]}"
+                is Extent.UpToFace -> "${extent.link}"
+                else -> null
+            }
+            is FeatureDefinition.Mirror -> (definition.plane as? MirrorPlane.Construction)?.let { "${datums[it.feature]}" }
             else -> null
         }
 
         private val features = part.features.associateBy { it.id }
+
+        /** The elements a feature within is linked to a face outside of: they read the bodies around them. */
+        val reachingOut: Set<ElementId> by lazy {
+            val chain = { element: ElementId? -> element?.let { listOf(it) + part.ancestors(it) }.orEmpty() }
+            part.features.flatMap { feature ->
+                feature.faceLinks.flatMap { link -> chain(feature.element) - chain(features[link.body.creator]?.element).toSet() }
+            }.toSet()
+        }
 
         fun feature(id: FeatureId): Feature = features.getValue(id)
 
@@ -374,57 +388,67 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
     }.toMap()
 
     /**
-     * The scope of [element], or of the part when that is null, applied: each of its elements first, each on its own
-     * bodies alone, then its own features in their order, acting on the bodies made in this scope so far.
+     * The scope of [element], or of the part when that is null, applied in its order: each of its elements taken in, as
+     * made on its own bodies alone, and its own features, acting on the bodies made in this scope so far. [outside] holds
+     * the bodies around the scope, which only links read.
      */
-    private fun Ledger.scope(element: ElementId?, run: Run) {
-        run.part.elements.filter {
-            it.parent == element
-        }.sortedBy { it.id }.forEach { child -> include(child.id, elementResult(child.id, run)) }
+    private fun Ledger.scope(element: ElementId?, run: Run, outside: Outside = Outside.NONE) {
         // Sketches make no bodies; they are solved before any feature applies.
-        val (applied, cyclic) = evaluationOrder(
-            run::faceMakerOf,
-            run.part.features.filter {
-                it.element == element && it.definition !is FeatureDefinition.Sketch && it.definition !is FeatureDefinition.Construction
-            },
-        )
+        val (steps, cyclic) = scopeOrder(run.part, element, run::faceMakerOf)
         cyclic.forEach { id ->
             val problem =
                 Problem("depends on itself through ${cyclic.joinToString(" and ")}", id, remedy = "remove one of the listed targets")
             outcomes[id] = FeatureOutcome.Failed(problem)
             problems += problem
         }
-        applied.forEach { after(run.feature(it), run) }
-        order += applied
+        steps.forEach { step ->
+            when (step) {
+                is Step.Include -> include(step.element, elementResult(step.element, run, outsideFor(step.element, run, outside)))
+                is Step.Apply -> {
+                    after(run.feature(step.feature), run, outside)
+                    order += step.feature
+                }
+            }
+        }
     }
 
+    /** What element [child] sees around it: nothing, unless a feature within it is linked to a face of a body made outside it. */
+    private fun Ledger.outsideFor(child: ElementId, run: Run, outside: Outside): Outside =
+        if (child in run.reachingOut) seen(outside) else Outside.NONE
+
     /** What [element] makes on its own, from the cache when nothing it is composed of, nor any value its features read, changed. */
-    private fun elementResult(element: ElementId, run: Run): Model {
+    private fun elementResult(element: ElementId, run: Run, outside: Outside): Model {
         val inside = run.part.within(element)
         val features = run.part.features.filter { it.element in inside }
         val read = features.flatMap { referencedNames(it, run) }.filter {
             it in run.parameters
         }.distinct().sorted().map { "$it=${run.parameters.getValue(it).key}" }
         val swept = features.mapNotNull { run.sketchOf(it)?.let { sketch -> run.sketches[sketch]?.key } }
-        val key = "element $element|${run.part.elements.filter { it.id in inside }}|$features|$read|$swept"
+        // Faces linked outside the element are read from the bodies around it, as they are now.
+        val around = features.flatMap { it.faceLinks }.map { it.body }.filter { it in outside.bodies }.distinct().sorted()
+            .map { "$it=${outside.identities[it]}" }
+        val key = "element $element|${run.part.elements.filter { it.id in inside }}|$features|$read|$swept|$around"
         run.consulted += key
-        val result = elementResults.getOrPut(key) { Ledger().also { it.scope(element, run) }.made() }
+        val result = elementResults.getOrPut(key) { Ledger().also { it.scope(element, run, outside) }.made() }
         return result.copy(used = result.used + key)
     }
 
     /** [feature] applied, its result taken from the cache when nothing that decides it changed. */
-    private fun Ledger.after(feature: Feature, run: Run) {
+    private fun Ledger.after(feature: Feature, run: Run, outside: Outside) {
         val inputs = if (feature.readsBodies) bodies.keys.sorted() else emptyList()
         val read = referencedNames(feature, run).filter { it in run.parameters }.sorted().map { "$it=${run.parameters.getValue(it).key}" }
         // A pattern repeats what its source made, so it is recomputed when that is.
-        val repeated = (feature.definition as? FeatureDefinition.Pattern)?.let { resultOf(it.source) }.orEmpty()
+        val repeated = feature.definition.repeated?.let(::resultOf).orEmpty()
+        val around = feature.faceLinks.map {
+            it.body
+        }.filter { it !in bodies && it in outside.bodies }.map { "$it=${outside.identities[it]}" }
         val key = "${feature.definition}|$read|${inputs.joinToString { "$it=${identityOf(it)}" }}|" +
-            "${run.sketchKeyOf(feature, bodies).orEmpty()}|${run.datumKeyOf(feature).orEmpty()}|$repeated"
+            "${run.sketchKeyOf(feature, bodies).orEmpty()}|${run.datumKeyOf(feature).orEmpty()}|$repeated|$around"
         run.checkWanted()
         run.consulted += key
         val computed = cache.getOrPut(key) {
             computations++
-            Computation(feature, run, bodies.toMap(), ::volumesOf).result()
+            Computation(feature, run, bodies.toMap(), ::volumesOf, outside.bodies).result()
         }
         record(feature.id, computed, "${key.hashCode()}")
         used += key
@@ -442,6 +466,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
                 is FeatureDefinition.PressPull -> namesIn(definition.distance)
                 is FeatureDefinition.Blend -> namesIn(definition.size)
                 is FeatureDefinition.Revolve -> namesIn(definition.angle)
+                is FeatureDefinition.Mirror -> (definition.plane as? MirrorPlane.Principal)?.origin?.flatMap(::namesIn).orEmpty().toSet()
                 is FeatureDefinition.Pattern -> namesIn(definition.count) + when (val placement = definition.placement) {
                     is Placement.Along -> namesIn(placement.spacing)
                     is Placement.Around -> namesIn(placement.angle) + placement.origin.flatMap(::namesIn)
@@ -457,7 +482,11 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         private val run: Run,
         private val bodies: Map<BodyId, Body>,
         private val volumesOf: (FeatureId) -> List<Body> = { emptyList() },
+        private val outside: Map<BodyId, Body> = emptyMap(),
     ) {
+        /** The bodies a link finds its face among: this scope's, then those around it. */
+        private val linkable: Map<BodyId, Body> by lazy { if (outside.isEmpty()) bodies else outside + bodies }
+
         private val parameters = run.parameters
 
         fun result(): Computed = try {
@@ -469,6 +498,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
                 is FeatureDefinition.Blend -> blend(definition)
                 is FeatureDefinition.Revolve -> revolve(definition)
                 is FeatureDefinition.Pattern -> pattern(definition)
+                is FeatureDefinition.Mirror -> mirror(definition)
                 is FeatureDefinition.Construction -> error("construction geometry is placed before features apply, never as one")
             }
         } catch (failure: FeatureFailure) {
@@ -548,7 +578,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
          * the face is not there the extrusion waits, its link as it was.
          */
         private fun linked(link: FaceLink, definition: FeatureDefinition.Extrude): Pair<Body, ProfileDefinition.Frozen> {
-            val faces = link.faces(bodies)
+            val faces = link.faces(linkable)
             if (faces.isEmpty()) {
                 throw FeatureFailure(
                     Problem(
@@ -654,16 +684,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
          * the pattern and its place in it, then the source's own names.
          */
         private fun pattern(definition: FeatureDefinition.Pattern): Computed {
-            val made = volumesOf(definition.source)
-            if (made.isEmpty()) {
-                throw FeatureFailure(
-                    Problem(
-                        "the feature ${definition.source} it repeats made nothing to repeat",
-                        remedy = "repeat a feature that makes or acts with a volume",
-                    ),
-                )
-            }
-            val volume = joined(made)
+            val volume = volumeOf(definition.source)
             val copies = steps(definition.placement, copiesOf(definition.count)).mapIndexed { index, step ->
                 val place = index + 2
                 volume.transformed(step).renamed { FaceName("${feature.id.value}.$place.${it.value}") }
@@ -676,6 +697,54 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
                 }
                 else -> operate(operation, joined(copies))
             }
+        }
+
+        /** What feature [source] made or acted with, as one volume, for a pattern or a mirror to repeat. */
+        private fun volumeOf(source: FeatureId): Body = volumesOf(source).takeIf { it.isNotEmpty() }?.let(::joined) ?: throw FeatureFailure(
+            Problem("the feature $source it repeats made nothing to repeat", remedy = "repeat a feature that makes or acts with a volume"),
+        )
+
+        /**
+         * What feature [definition]'s source made or acted with, reflected in its plane, made into a new body or acting as
+         * its operation says. The image's faces are named after the mirror, then the source's own names.
+         */
+        private fun mirror(definition: FeatureDefinition.Mirror): Computed {
+            val image = volumeOf(definition.source).transformed(reflectionIn(definition.plane))
+                .renamed { FaceName("${feature.id.value}.${it.value}") }
+            return when (val operation = definition.operation) {
+                Operation.NewBody -> BodyId.of(feature.id).let { id ->
+                    Computed(mapOf(id to image), emptyList(), FeatureOutcome.Done(created = listOf(id)))
+                }
+                else -> operate(operation, image)
+            }
+        }
+
+        /** The reflection in [plane]: a principal plane through its origin, a construction plane, or a flat face's. */
+        private fun reflectionIn(plane: MirrorPlane): Transform {
+            val frame = when (plane) {
+                is MirrorPlane.Principal -> {
+                    val (x, y, z) = plane.origin.zip(AXIS_NAMES) { expression, axis -> length(expression, "origin $axis") }
+                    frameOn(plane.plane, Vec3(x, y, z))
+                }
+                is MirrorPlane.Construction -> (run.datums[plane.feature] as? DatumGeometry.Plane)?.frame ?: throw FeatureFailure(
+                    Problem(
+                        "the construction plane ${plane.feature} it reflects in is not there",
+                        remedy = "choose another plane, or restore that one",
+                    ),
+                )
+                is MirrorPlane.Face -> {
+                    val faces = plane.link.faces(linkable)
+                    val what = "the face ${plane.link.made} of ${plane.link.body}"
+                    (faces.firstOrNull()?.surface as? dittocad.kernel.geometry.Plane)?.frame ?: throw FeatureFailure(
+                        if (faces.isEmpty()) {
+                            Problem("$what it reflects in is not there now", remedy = "bring the face back, or reflect in another")
+                        } else {
+                            Problem("$what it reflects in is not flat", remedy = "reflect in a flat face or a plane")
+                        },
+                    )
+                }
+            }
+            return Transform.reflection(frame.origin, frame.z)
         }
 
         /**
@@ -791,7 +860,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
                 )
                 ) to "the construction plane ${extent.plane}"
             is Extent.UpToFace -> {
-                val faces = extent.link.faces(bodies)
+                val faces = extent.link.faces(linkable)
                 val what = "the face ${extent.link.made} of ${extent.link.body}"
                 val plane = faces.firstOrNull()?.surface as? dittocad.kernel.geometry.Plane ?: throw FeatureFailure(
                     if (faces.isEmpty()) {
@@ -1152,6 +1221,13 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
     }
 }
 
+/** The bodies around a scope, with their cache identities: what the links of the features within it may read. */
+private class Outside(val bodies: Map<BodyId, Body>, val identities: Map<BodyId, String>) {
+    companion object {
+        val NONE = Outside(emptyMap(), emptyMap())
+    }
+}
+
 /** What one feature does to the model, kept in the cache. */
 private class Computed(
     val bodies: Map<BodyId, Body>,
@@ -1221,6 +1297,9 @@ private class Ledger {
 
     /** What feature [id] acted with, or the bodies it made: the volume a pattern of it repeats. */
     fun volumesOf(id: FeatureId): List<Body> = tools[id]?.let(::listOf) ?: featureBodies[id]?.values?.toList().orEmpty()
+
+    /** The bodies around a scope, and theirs with this one's, for an element within it to read links from. */
+    fun seen(outside: Outside): Outside = Outside(outside.bodies + bodies, outside.identities + identities)
 
     /** The cache identity of what feature [id] did, which a pattern of it keys its own result with. */
     fun resultOf(id: FeatureId): String? = results[id]

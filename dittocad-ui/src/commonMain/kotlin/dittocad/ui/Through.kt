@@ -19,6 +19,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.FaceMesh
+import dittocad.model.document.Operation
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import kotlin.math.roundToInt
@@ -88,30 +90,54 @@ fun SelectionThrough(session: Session, camera: Camera, width: Int, height: Int) 
     Canvas(Modifier.fillMaxSize()) { drawOver(session, faces, camera, colour, Strength(SELECTED_FILL, SELECTED_BEHIND, SELECTED_STRIPE)) }
 }
 
+/**
+ * The tool volume of the operation being edited in its context, see-through over everything as [camera] shows it: red
+ * for a cut, the accent for a join or an intersection; striped where it faces away.
+ */
+@Composable
+fun OperationTool(session: Session, camera: Camera) {
+    val tools = session.view.drawing.tools.ifEmpty { return }
+    val operation = session.view.operation?.let { id -> session.part.features.firstOrNull { it.id == id } }?.definition?.operation
+    val colour = if (operation is Operation.Cut) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    Canvas(Modifier.fillMaxSize().testTag(OPERATION_TOOL)) {
+        drawOver(tools.flatMap { it.mesh.faces }, camera, colour, Strength(TOOL_FILL, TOOL_BEHIND, TOOL_STRIPE))
+    }
+}
+
+/** Marks the drawing of an operation's tool volume in its edit context. */
+const val OPERATION_TOOL = "operation-tool"
+
 /** How strongly faces are drawn over everything: the [fill] of one facing the viewer; of one facing away, [behind] and its [stripe]. */
 private class Strength(val fill: Float, val behind: Float, val stripe: Float)
 
-/** [faces] over everything, as [camera] shows them in this drawing: filled where they face the viewer, else striped. */
+/** [faces] of what [session]'s view shows, over everything: filled where they face the viewer, else striped. */
 private fun DrawScope.drawOver(session: Session, faces: List<FaceKey>, camera: Camera, colour: Color, strength: Strength) {
+    val meshes = faces.mapNotNull { face ->
+        session.view.shown.bodies.firstOrNull { it.id == face.body }?.mesh?.faces?.firstOrNull { it.face == face.face }
+    }
+    drawOver(meshes, camera, colour, strength)
+}
+
+/**
+ * [meshes] over everything, as [camera] shows them in this drawing: filled where they face the viewer, else striped. Each
+ * triangle goes by its own facing, so a curved face, a cylinder's side, shows its near half filled and its far half
+ * striped rather than the two cancelling out.
+ */
+private fun DrawScope.drawOver(meshes: List<FaceMesh>, camera: Camera, colour: Color, strength: Strength) {
     val (width, height) = size.width.roundToInt().coerceAtLeast(1) to size.height.roundToInt().coerceAtLeast(1)
     fun pixel(point: Vec3) = camera.project(point, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
-    faces.forEach { face ->
-        val mesh =
-            session.view.shown.bodies.firstOrNull { it.id == face.body }?.mesh?.faces?.firstOrNull { it.face == face.face }
-                ?: return@forEach
-        val path = Path()
+    meshes.forEach { mesh ->
+        val (towards, away) = Path() to Path()
         for (t in mesh.triangles.indices step CORNERS) {
-            (0 until CORNERS).mapNotNull {
-                pixel(mesh.positions[mesh.triangles[t + it]])
-            }.takeIf { it.size == CORNERS }?.let(path::triangle)
+            val corners = (0 until CORNERS).map { mesh.triangles[t + it] }
+            val pixels = corners.mapNotNull { pixel(mesh.positions[it]) }.takeIf { it.size == CORNERS } ?: continue
+            val normal = corners.fold(Vec3.ZERO) { sum, corner -> sum + mesh.normals[corner] }
+            (if ((normal dot camera.facing) < 0) away else towards).triangle(pixels)
         }
-        // Facing away where its normals, on the whole, point away from the viewer.
-        val away = (mesh.normals.fold(Vec3.ZERO) { sum, normal -> sum + normal } dot camera.facing) < 0
-        if (away) {
-            drawPath(path, colour.copy(alpha = strength.behind))
-            clipPath(path) { stripes(colour.copy(alpha = strength.stripe)) }
-        } else {
-            drawPath(path, colour.copy(alpha = strength.fill))
+        drawPath(towards, colour.copy(alpha = strength.fill))
+        if (!away.isEmpty) {
+            drawPath(away, colour.copy(alpha = strength.behind))
+            clipPath(away) { stripes(colour.copy(alpha = strength.stripe)) }
         }
     }
 }
@@ -137,6 +163,11 @@ private fun DrawScope.stripes(colour: Color) {
 const val THROUGH = "through"
 
 private const val CORNERS = 3
+
+// An operation's tool: plainly there, the model still seen through it.
+private const val TOOL_FILL = 0.3f
+private const val TOOL_BEHIND = 0.12f
+private const val TOOL_STRIPE = 0.35f
 private const val FILL = 0.45f
 private const val BEHIND_FILL = 0.12f
 private const val STRIPE = 0.6f

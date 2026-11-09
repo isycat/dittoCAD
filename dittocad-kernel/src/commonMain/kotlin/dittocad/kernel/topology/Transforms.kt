@@ -2,7 +2,10 @@ package dittocad.kernel.topology
 
 import dittocad.kernel.math.Transform
 
-/** The body moved rigidly by [transform], with the same topology and face names. */
+/**
+ * The body moved by [transform], with the same topology and face names. Each surface keeps its normal on the side it
+ * was, so a reflection, which turns the way round each face's boundary runs, runs every loop the other way.
+ */
 fun Body.transformed(transform: Transform): Body {
     val movedVertices = vertices.associateWith { Vertex(transform.point(it.position)) }
     val movedEdges = edges.associateWith { edge ->
@@ -11,7 +14,10 @@ fun Body.transformed(transform: Transform): Body {
     }
     return Body(
         faces.map { face ->
-            val loops = face.loops.map { loop -> Loop(loop.coedges.map { Coedge(movedEdges.getValue(it.edge), it.forward) }) }
+            val loops = face.loops.map { loop ->
+                val coedges = loop.coedges.map { Coedge(movedEdges.getValue(it.edge), it.forward) }
+                Loop(if (transform.reflects) coedges.reversed().map { Coedge(it.edge, !it.forward) } else coedges)
+            }
             Face(face.surface.transformed(transform), face.forward, loops, face.name, face.origins)
         },
     )

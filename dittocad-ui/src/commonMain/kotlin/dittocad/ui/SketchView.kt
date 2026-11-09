@@ -192,6 +192,11 @@ fun itemsOf(constraint: SketchConstraint): List<SketchItem> = when (constraint) 
     is SketchConstraint.Vertical -> listOf(SketchItem.Curve(constraint.line))
     is SketchConstraint.Parallel -> listOf(SketchItem.Curve(constraint.a), SketchItem.Curve(constraint.b))
     is SketchConstraint.Collinear -> listOf(SketchItem.Curve(constraint.a), SketchItem.Curve(constraint.b))
+    is SketchConstraint.Symmetric -> listOf(
+        SketchItem.Point(constraint.a),
+        SketchItem.Point(constraint.b),
+        SketchItem.Curve(constraint.line),
+    )
     is SketchConstraint.Perpendicular -> listOf(SketchItem.Curve(constraint.a), SketchItem.Curve(constraint.b))
     is SketchConstraint.Equal -> listOf(SketchItem.Curve(constraint.a), SketchItem.Curve(constraint.b))
     is SketchConstraint.OnCurve -> listOf(SketchItem.Point(constraint.point), SketchItem.Curve(constraint.curve))
@@ -202,6 +207,7 @@ fun itemsOf(constraint: SketchConstraint): List<SketchItem> = when (constraint) 
     is SketchConstraint.VerticalDistance -> listOf(SketchItem.Point(constraint.a), SketchItem.Point(constraint.b))
     is SketchConstraint.Radius -> listOf(SketchItem.Curve(constraint.curve))
     is SketchConstraint.Angle -> listOf(SketchItem.Curve(constraint.a), SketchItem.Curve(constraint.b))
+    is SketchConstraint.Offset -> listOf(SketchItem.Curve(constraint.curve), SketchItem.Curve(constraint.from))
 }
 
 /**
@@ -228,7 +234,7 @@ fun sketchSizes(sketch: SketchDefinition, solved: SolvedSketch, parameters: Map<
 private fun annotationOf(constraint: SketchConstraint, sketch: SketchDefinition, solved: SolvedSketch, text: String): Annotation? {
     val frame = solved.frame
     fun lift(point: Vec2) = lifted(frame, point)
-    val (a, b) = measuredBetween(constraint, solved) ?: return when (constraint) {
+    val (a, b) = measuredBetween(constraint, sketch, solved) ?: return when (constraint) {
         is SketchConstraint.Radius ->
             sketch.curves.firstOrNull { it.id == constraint.curve }?.let { radiusOf(it, solved, text, constraint.shownAt) }
         is SketchConstraint.Angle -> angleOf(constraint, sketch, solved, text)
@@ -278,6 +284,7 @@ fun sizeOf(constraint: SketchConstraint): String? = when (constraint) {
     is SketchConstraint.VerticalDistance -> constraint.value
     is SketchConstraint.Radius -> constraint.value
     is SketchConstraint.Angle -> constraint.value
+    is SketchConstraint.Offset -> constraint.value
     else -> null
 }
 
@@ -288,6 +295,7 @@ fun resized(constraint: SketchConstraint, expression: String): SketchConstraint 
     is SketchConstraint.VerticalDistance -> constraint.copy(value = expression)
     is SketchConstraint.Radius -> constraint.copy(value = expression)
     is SketchConstraint.Angle -> constraint.copy(value = expression)
+    is SketchConstraint.Offset -> constraint.copy(value = expression)
     else -> constraint
 }
 
@@ -466,22 +474,54 @@ class SketchPointer(
         val solved = solved ?: return false
         val sketch = sketch ?: return false
         if (mode.tool != SketchTool.SELECT) return false
-        val moved = when (val item = itemAt(at)) {
+        val item = itemAt(at)
+        val from = onPlane(at) ?: return false
+        mode.dragged = radiusAt(item, from, sketch, solved) ?: pointsAt(item, from, sketch, solved) ?: return false
+        session.beginGesture()
+        return true
+    }
+
+    /** A drag of the radius of the circle or arc [item], from [from], where that can still change. */
+    private fun radiusAt(item: SketchItem?, from: Vec2, sketch: SketchDefinition, solved: SolvedSketch): SketchDrag? {
+        val round = (item as? SketchItem.Curve)?.let { picked -> sketch.curves.firstOrNull { it.id == picked.id } }
+            ?.takeIf { it !is SketchCurve.Line && it.id in solved.freedom.curves }
+        return round?.let(::centreOf)?.let(solved.geometry.points::get)?.let {
+            SketchDrag(from, emptyMap(), SketchCurveRadius(round.id, it))
+        }
+    }
+
+    /** A drag of the point [item], or of all a curve's points, from [from], where one of them can still move. */
+    private fun pointsAt(item: SketchItem?, from: Vec2, sketch: SketchDefinition, solved: SolvedSketch): SketchDrag? {
+        val moved = when (item) {
             is SketchItem.Point -> listOf(item.id)
             is SketchItem.Curve -> sketch.curves.firstOrNull { it.id == item.id }?.let(::pointsOf).orEmpty()
             else -> emptyList()
         }.filter { it != SketchPointId.ORIGIN }
-        if (moved.none { it in solved.freedom.points }) return false
-        val from = onPlane(at) ?: return false
-        mode.dragged = SketchDrag(from, moved.mapNotNull { id -> solved.geometry.points[id]?.let { id to it } }.toMap())
-        session.beginGesture()
-        return true
+        if (moved.none { it in solved.freedom.points }) return null
+        return SketchDrag(from, moved.mapNotNull { id -> solved.geometry.points[id]?.let { id to it } }.toMap())
     }
 
     /** Moves the dragged points as far as the pointer has come; the sketch solves from there, its constraints holding. */
     fun dragTo(at: Offset) {
         val drag = mode.dragged ?: return
-        val by = (onPlane(at) ?: return) - drag.from
+        val pointer = onPlane(at) ?: return
+        drag.radius?.let { round ->
+            val radius = pointer.distanceTo(round.centre).takeIf { it > 0.0 } ?: return
+            session.editSketch(feature) { sketch ->
+                sketch.copy(
+                    curves = sketch.curves.map { curve ->
+                        when {
+                            curve.id != round.curve -> curve
+                            curve is SketchCurve.Circle -> curve.copy(radius = radius)
+                            curve is SketchCurve.Arc -> curve.copy(radius = radius)
+                            else -> curve
+                        }
+                    },
+                )
+            }
+            return
+        }
+        val by = pointer - drag.from
         session.editSketch(feature) { sketch ->
             sketch.copy(
                 points = sketch.points.map { point ->

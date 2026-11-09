@@ -121,7 +121,7 @@ data class MitreSeam(val first: PlanarPath, val second: PlanarPath, val frame: F
     override fun transformed(transform: Transform) = MitreSeam(
         moved(first, transform),
         moved(second, transform),
-        frame.transformed(transform),
+        frame.transformedKeepingZ(transform),
         radius,
         transform.point(near),
     )

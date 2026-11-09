@@ -117,9 +117,9 @@ const val ACTION_BAR_GRIP = "action-bar-grip"
 const val SELECTION_ACTIONS = "selection-actions"
 
 /** How tall the action bar stands. */
-val ACTION_BAR_HEIGHT = 40.dp
+val ACTION_BAR_HEIGHT = 48.dp
 
 private const val MOVE = "Move"
 private val GRIP_WIDTH = 20.dp
-private val GRIP_ICON = 16.dp
-private val DIVIDER = 24.dp
+private val GRIP_ICON = 20.dp
+private val DIVIDER = 28.dp

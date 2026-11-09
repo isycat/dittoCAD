@@ -45,7 +45,10 @@ sealed interface SketchItem {
 }
 
 /** A drag of points across a sketch's plane: where it started, and where each point it moves was then. */
-class SketchDrag(val from: Vec2, val starts: Map<SketchPointId, Vec2>)
+class SketchDrag(val from: Vec2, val starts: Map<SketchPointId, Vec2>, val radius: SketchCurveRadius? = null)
+
+/** A circle's or an arc's radius being dragged: the curve, round [centre]. */
+class SketchCurveRadius(val curve: SketchCurveId, val centre: Vec2)
 
 /** A box drawn over a sketch to pick in, [from] where the drag began [to] where it is, on the screen. */
 data class SketchBox(val from: androidx.compose.ui.geometry.Offset, val to: androidx.compose.ui.geometry.Offset) {

@@ -3,6 +3,7 @@ package dittocad.ui
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
@@ -63,3 +64,8 @@ fun Part.childOf(scope: ElementId?, feature: FeatureId): ElementId? {
 }
 
 private const val ELEMENT = "element"
+
+/** Whether [feature] cuts, joins or intersects: an operation, which has an edit context of its own. */
+fun Part.isOperation(feature: FeatureId): Boolean = features.firstOrNull { it.id == feature }?.definition?.operation.let {
+    it is Operation.Cut || it is Operation.Join || it is Operation.Intersect
+}

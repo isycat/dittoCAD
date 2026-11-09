@@ -132,6 +132,20 @@ private class Carried(
         is SketchConstraint.Radius -> if (constraint.curve == curve) pieces.map { constraint.copy(curve = it) } else listOf(constraint)
         is SketchConstraint.Parallel -> tied(constraint.a, constraint.b, constraint) { a, b -> SketchConstraint.Parallel(a, b) }
         is SketchConstraint.Collinear -> tied(constraint.a, constraint.b, constraint) { a, b -> SketchConstraint.Collinear(a, b) }
+        // An offset from a curve trimmed holds against its first piece left; one of a curve trimmed, on each piece.
+        is SketchConstraint.Offset -> when (curve) {
+            constraint.from -> pieces.take(1).map { constraint.copy(from = it) }
+            constraint.curve -> pieces.map { constraint.copy(curve = it) }
+            else -> listOf(constraint)
+        }
+        // Mirrored about a piece of the line, as about the line: the pieces left lie on it.
+        is SketchConstraint.Symmetric -> if (constraint.line ==
+            curve
+        ) {
+            pieces.take(1).map { constraint.copy(line = it) }
+        } else {
+            listOf(constraint)
+        }
         is SketchConstraint.Perpendicular -> tied(constraint.a, constraint.b, constraint) { a, b -> SketchConstraint.Perpendicular(a, b) }
         is SketchConstraint.Equal -> if (constraint.a == curve || constraint.b == curve) emptyList() else listOf(constraint)
         is SketchConstraint.Tangent -> if (constraint.line == curve || constraint.curve == curve) emptyList() else listOf(constraint)

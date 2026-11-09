@@ -144,6 +144,7 @@ private fun valueOf(constraint: SketchConstraint): String? = when (constraint) {
     is SketchConstraint.VerticalDistance -> constraint.value
     is SketchConstraint.Radius -> constraint.value
     is SketchConstraint.Angle -> constraint.value
+    is SketchConstraint.Offset -> constraint.value
     else -> null
 }
 
@@ -240,6 +241,10 @@ private class Setup(private val sketch: SketchDefinition, private val parameters
             val (c, d) = line(constraint.b, index)
             listOf(SketchRelation.Parallel(a, b, c, d))
         }
+        is SketchConstraint.Offset -> listOf(offset(constraint, index))
+        is SketchConstraint.Symmetric -> line(constraint.line, index).let { (a, b) ->
+            listOf(SketchRelation.Symmetric(point(constraint.a, index), point(constraint.b, index), a, b))
+        }
         is SketchConstraint.Collinear -> {
             val (a, b) = line(constraint.a, index)
             val (c, d) = line(constraint.b, index)
@@ -280,6 +285,32 @@ private class Setup(private val sketch: SketchDefinition, private val parameters
             val (c, d) = line(constraint.b, index)
             val value = angle(constraint.value, "constraint #${index + 1}", parameters)
             listOf(SketchRelation.Angle(a, b, c, d, turnFor(drawn[a], drawn[b], drawn[c], drawn[d], value)))
+        }
+    }
+
+    /** An offset, to the side its curve is drawn on from the curve it is offset from: a line's left or right, a circle's out or in. */
+    private fun offset(constraint: SketchConstraint.Offset, index: Int): SketchRelation {
+        val distance = size(constraint.value, index)
+        return when (curves[constraint.curve]) {
+            is SketchCurve.Line -> {
+                val (p, q) = line(constraint.curve, index)
+                val (a, b) = line(constraint.from, index)
+                SketchRelation.OffsetLine(p, q, a, b, distance, left = Predicates.orient2d(drawn[a], drawn[b], drawn[p]) >= 0)
+            }
+            else -> {
+                val outer = curves[constraint.curve]
+                val inner = curves[constraint.from]
+                val drawnRadius = { curve: SketchCurve? ->
+                    (curve as? SketchCurve.Circle)?.radius ?: (curve as? SketchCurve.Arc)?.radius
+                        ?: 0.0
+                }
+                SketchRelation.OffsetRadius(
+                    round(constraint.curve, index).second,
+                    round(constraint.from, index).second,
+                    distance,
+                    outward = drawnRadius(outer) >= drawnRadius(inner),
+                )
+            }
         }
     }
 

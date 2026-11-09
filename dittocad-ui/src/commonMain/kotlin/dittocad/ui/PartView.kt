@@ -30,6 +30,10 @@ class PartView(internal val session: Session) {
     var editing: ElementId? by mutableStateOf(null)
         private set
 
+    /** The operation being edited in its own context, inside [editing]; null where none is. */
+    var operation: FeatureId? by mutableStateOf(null)
+        private set
+
     var camera: Camera by mutableStateOf(framing(session.scene))
 
     var selection: Selection by mutableStateOf(Selection.Empty)
@@ -44,7 +48,9 @@ class PartView(internal val session: Session) {
      * and the other parts' bodies around it, each under an id of its own.
      */
     val drawing: Drawing by derivedStateOf {
-        val own = session.sceneFor(editing.takeIf { inPart }).bodies
+        val (tools, own) = session.sceneFor(editing.takeIf { inPart }, operation.takeIf { inPart }).bodies.partition {
+            it.id.startsWith(Session.TOOL)
+        }
         val theirs = session.document.parts.filter { it.id != session.active }.flatMap { part ->
             session.resultOf(part.id).scene.bodies.map {
                 SceneBody("${part.id.value}$PART_MARK${it.id}", it.body, it.mesh, it.color) to
@@ -57,6 +63,7 @@ class PartView(internal val session: Session) {
             all,
             theirs.associate { (body, part) -> body.id to part },
             session.active,
+            tools,
         )
     }
 
@@ -64,7 +71,10 @@ class PartView(internal val session: Session) {
     val shown: Scene get() = drawing.scene
 
     /** Whether [face] can be picked: any face of any part while the document is looked at whole, else one made in what is being edited. */
-    fun reaches(face: FaceKey): Boolean = !inPart || (!drawing.ofAnother(face.body) && session.part.reaches(face, editing))
+    fun reaches(face: FaceKey): Boolean {
+        val inOperation = operation?.let { BodyId(face.body) in session.evaluation.featureBodies[it].orEmpty() }
+        return !inPart || (!drawing.ofAnother(face.body) && (inOperation ?: session.part.reaches(face, editing)))
+    }
 
     /** What the pointer is on in a panel, lit in the viewport as a face under the pointer is. */
     var pointing: Selection? by mutableStateOf(null)
@@ -145,9 +155,14 @@ class PartView(internal val session: Session) {
         selection = picked
     }
 
-    /** Opens [element] for editing in place, or with null goes back to the part; nothing stays picked. */
-    fun enter(element: ElementId?) {
+    /**
+     * Opens [element] for editing in place, or with null goes back to the part; nothing stays picked. A sketch open is
+     * the innermost edit context, so going to any other closes it.
+     */
+    fun enter(element: ElementId?, operation: FeatureId? = null) {
+        sketch.open(null)
         editing = element
+        this.operation = operation
         selection = Selection.Empty
         pointing = null
     }
@@ -182,6 +197,7 @@ class PartView(internal val session: Session) {
     /** Lets go of what an edit took away: hidden bodies and picked faces, bodies and features that are gone. */
     internal fun follow() {
         if (editing?.let { open -> session.part.elements.none { it.id == open } } == true) editing = null
+        if (operation?.let { open -> session.part.features.none { it.id == open } } == true) operation = null
         if (sketch.feature?.let { open -> session.part.features.none { it.id == open } } == true) sketch.open(null)
         val scene = shown
         val bodies = drawing.every.map { BodyId(it.id) }.toSet()
@@ -209,10 +225,17 @@ class PartView(internal val session: Session) {
 }
 
 /**
- * What the viewport draws: the [scene] shown, [every] body before the hidden are left out, and the part each body of a
+ * What the viewport draws: the [scene] painted, [every] body before the hidden are left out, and the part each body of a
  * part other than [active], the one being edited, is of, by its id in the scene.
  */
-class Drawing(val scene: Scene, val every: List<SceneBody>, private val others: Map<String, PartId>, private val active: PartId) {
+class Drawing(
+    val scene: Scene,
+    val every: List<SceneBody>,
+    private val others: Map<String, PartId>,
+    private val active: PartId,
+    /** The tool volume of the operation being edited in its context, drawn see-through, never painted or picked. */
+    val tools: List<SceneBody> = emptyList(),
+) {
     /** The part the body [body] of the scene is of. */
     fun partOf(body: String): PartId = others[body] ?: active
 

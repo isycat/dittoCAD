@@ -143,7 +143,8 @@ data class Plane(val frame: Frame) : Surface {
 
     override fun scanLevel(uv: Vec2): Double = uv.y
 
-    override fun transformed(transform: Transform) = Plane(frame.transformed(transform))
+    // Keeping z, the normal, as the plane's own: a reflection turns y round instead.
+    override fun transformed(transform: Transform) = Plane(frame.transformedKeepingZ(transform))
 
     override fun coincidesWith(other: Surface, tolerance: Tolerance, at: Vec3): Boolean = other is Plane &&
         (frame.z cross other.frame.z).length <= tolerance.angular &&
@@ -277,7 +278,9 @@ data class Torus(val frame: Frame, val major: Double, val minor: Double, val sea
 
     override fun scanLevel(uv: Vec2): Double = uv.x
 
-    override fun transformed(transform: Transform) = Torus(frame.transformed(transform), major, minor, seam)
+    // A reflection runs v the other way round the tube, so the seam moves to where its points went.
+    override fun transformed(transform: Transform) =
+        Torus(frame.transformed(transform), major, minor, if (transform.reflects) -seam - TWO_PI else seam)
 
     override fun coincidesWith(other: Surface, tolerance: Tolerance, at: Vec3): Boolean = other is Torus &&
         abs(major - other.major) <= tolerance.linear &&
@@ -323,7 +326,8 @@ data class Cone(val frame: Frame, val radius: Double, val slope: Double) : Surfa
 
     override fun scanLevel(uv: Vec2): Double = uv.x
 
-    override fun transformed(transform: Transform) = Cone(frame.transformed(transform), radius, slope)
+    // A reflection turns the axis round, so the cone widens the other way along it.
+    override fun transformed(transform: Transform) = Cone(frame.transformed(transform), radius, if (transform.reflects) -slope else slope)
 
     override fun coincidesWith(other: Surface, tolerance: Tolerance, at: Vec3): Boolean = other is Cone &&
         abs(slope - other.slope) <= tolerance.angular &&

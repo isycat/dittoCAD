@@ -194,6 +194,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
             }
             ReachOverlay(waiting, camera, width, height, aim.planesHalf)
         }
+        OperationTool(session, camera)
         SelectionThrough(session, camera, width, height)
         ThroughHighlight(session, camera)
         session.view.through?.let { ThroughList(session, it) }
@@ -322,7 +323,13 @@ private class ViewportGestures(private val session: Session, private val picture
 
     // Whether the button held went down on nothing of an open sketch, so the drag draws a box to pick in.
     private var boxing = false
-    private var lastClickAt = Long.MIN_VALUE
+
+    // Whether the button held is the primary one in an open sketch, which never moves the view, whatever it went down on.
+    private var sketching = false
+
+    // When the last click came, while it could still be the first of a double click; none after a double click, so a
+    // third click starts afresh.
+    private var lastClickAt: Long? = null
 
     // What the view turns about while it is dragged round.
     private var pivot: Vec3? = null
@@ -386,6 +393,7 @@ private class ViewportGestures(private val session: Session, private val picture
         dragging = false
         draggingPoint = button == PointerButton.Primary && actions.sketch()?.grab(at) == true
         boxing = button == PointerButton.Primary && !draggingPoint && actions.sketch()?.boxesFrom(at) == true
+        sketching = button == PointerButton.Primary && actions.sketch() != null
         pivot = null
         orbiting = null
     }
@@ -408,10 +416,21 @@ private class ViewportGestures(private val session: Session, private val picture
             return
         }
         if (!dragging && (at - start).getDistance() > slop) dragging = true
-        if (dragging && draggingPoint) actions.sketch()?.dragTo(at)
-        if (dragging && boxing) session.view.sketch.box = SketchBox(start, at)
-        if (dragging && !draggingPoint && !boxing) drag(button, at - last, height)
+        if (dragging) dragOn(button, at, height)
         last = at
+    }
+
+    /**
+     * A drag on to [at]: what it went down on in a sketch follows it, or a box is drawn from where it began; in a sketch
+     * the primary button does nothing else, and out of one, or with another button, the view moves.
+     */
+    private fun dragOn(button: PointerButton, at: Offset, height: Int) {
+        when {
+            draggingPoint -> actions.sketch()?.dragTo(at)
+            boxing -> session.view.sketch.box = SketchBox(start, at)
+            sketching -> Unit
+            else -> drag(button, at - last, height)
+        }
     }
 
     private fun released(button: PointerButton, at: Offset, adding: Boolean, time: Long, configuration: ViewConfiguration) {
@@ -428,9 +447,10 @@ private class ViewportGestures(private val session: Session, private val picture
             heldStill = false
         } else if (!dragging) {
             val double =
-                time - lastClickAt <= configuration.doubleTapTimeoutMillis && (at - lastClickWhere).getDistance() <= configuration.touchSlop
+                lastClickAt?.let { time - it <= configuration.doubleTapTimeoutMillis } == true &&
+                    (at - lastClickWhere).getDistance() <= configuration.touchSlop
             click(button, at, adding, double)
-            lastClickAt = if (double) Long.MIN_VALUE else time
+            lastClickAt = if (double) null else time
             lastClickWhere = at
         }
         held = null

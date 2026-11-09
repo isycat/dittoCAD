@@ -85,6 +85,19 @@ sealed interface SketchConstraint {
     @SerialName("parallel")
     data class Parallel(val a: SketchCurveId, val b: SketchCurveId) : SketchConstraint
 
+    /**
+     * Curve [curve] [value] from curve [from], to the side it was drawn on: a line along a line, both its ends that far
+     * from it, a circle or an arc round the same centre, its radius that much more or less. Its size is shown at [shownAt].
+     */
+    @Serializable
+    @SerialName("offset")
+    data class Offset(val curve: SketchCurveId, val from: SketchCurveId, val value: String, val shownAt: ShownAt? = null) : SketchConstraint
+
+    /** Points [a] and [b] mirror each other about [line]: as far either side of it, and level along it. */
+    @Serializable
+    @SerialName("symmetric")
+    data class Symmetric(val a: SketchPointId, val b: SketchPointId, val line: SketchCurveId) : SketchConstraint
+
     /** Lines [a] and [b] on one straight line: both ends of [b] on the line through [a]. */
     @Serializable
     @SerialName("collinear")

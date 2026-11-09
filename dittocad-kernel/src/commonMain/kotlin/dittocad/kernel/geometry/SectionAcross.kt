@@ -51,8 +51,13 @@ class SectionAcross internal constructor(
         return (turned - from) / (to - from)
     }
 
-    override fun transformed(transform: Transform) =
-        SectionAcross(surface.transformed(transform), cutter.transformed(transform), near, from, to)
+    /** Moved by [transform]; a reflection may run the surface's parameters the other way, so the ends are found again. */
+    override fun transformed(transform: Transform): SectionAcross {
+        val moved = surface.transformed(transform)
+        if (!transform.reflects) return SectionAcross(moved, cutter.transformed(transform), near, from, to)
+        val (start, end) = listOf(from, to).map { moved.parameters(transform.point(surface.point(Vec2(near, it)))) }
+        return SectionAcross(moved, cutter.transformed(transform), start.x, start.y, end.y)
+    }
 
     /** Where the tangent's share along [axis] changes sign, bracketed between evenly spread fractions across. */
     override fun extremes(axis: Vec3): List<Double> {

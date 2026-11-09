@@ -57,7 +57,12 @@ class ConicalSpiral internal constructor(
         }
     }
 
-    override fun transformed(transform: Transform) = ConicalSpiral(frame.transformed(transform), rho, rhoRate, height, heightRate, span)
+    // A reflection turns the frame's z round, so the heights along it change sign.
+    override fun transformed(transform: Transform) = if (transform.reflects) {
+        ConicalSpiral(frame.transformed(transform), rho, rhoRate, -height, -heightRate, span)
+    } else {
+        ConicalSpiral(frame.transformed(transform), rho, rhoRate, height, heightRate, span)
+    }
 
     /** A bound on the curvature over the span: the acceleration's largest length over the speed's least, squared. */
     internal val curvatureBound: Double get() {

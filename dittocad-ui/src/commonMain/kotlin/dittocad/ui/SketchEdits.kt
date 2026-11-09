@@ -146,22 +146,12 @@ fun pointsOf(curve: SketchCurve): List<SketchPointId> = when (curve) {
 }
 
 private fun refersOnlyTo(constraint: SketchConstraint, points: Set<SketchPointId>, curves: Set<SketchCurveId>): Boolean =
-    when (constraint) {
-        is SketchConstraint.Coincident -> constraint.a in points && constraint.b in points
-        is SketchConstraint.Horizontal -> constraint.line in curves
-        is SketchConstraint.Vertical -> constraint.line in curves
-        is SketchConstraint.Parallel -> constraint.a in curves && constraint.b in curves
-        is SketchConstraint.Collinear -> constraint.a in curves && constraint.b in curves
-        is SketchConstraint.Perpendicular -> constraint.a in curves && constraint.b in curves
-        is SketchConstraint.Equal -> constraint.a in curves && constraint.b in curves
-        is SketchConstraint.OnCurve -> constraint.point in points && constraint.curve in curves
-        is SketchConstraint.Tangent -> constraint.line in curves && constraint.curve in curves
-        is SketchConstraint.Fixed -> constraint.point in points
-        is SketchConstraint.Distance -> constraint.a in points && constraint.b in points
-        is SketchConstraint.HorizontalDistance -> constraint.a in points && constraint.b in points
-        is SketchConstraint.VerticalDistance -> constraint.a in points && constraint.b in points
-        is SketchConstraint.Radius -> constraint.curve in curves
-        is SketchConstraint.Angle -> constraint.a in curves && constraint.b in curves
+    itemsOf(constraint).all { item ->
+        when (item) {
+            is SketchItem.Point -> item.id in points
+            is SketchItem.Curve -> item.id in curves
+            is SketchItem.Constraint, is SketchItem.Region -> true
+        }
     }
 
 /** A size as a dimension starts out: the length now, to a hundredth of a millimetre, which the solver then holds. */

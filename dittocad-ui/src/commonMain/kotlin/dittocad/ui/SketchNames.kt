@@ -39,6 +39,8 @@ class SketchNames(private val sketch: SketchDefinition, private val solved: Solv
         is SketchConstraint.Vertical -> "${curve(constraint.line)} upright"
         is SketchConstraint.Parallel -> "${curve(constraint.a)} parallel to ${lower(curve(constraint.b))}"
         is SketchConstraint.Collinear -> "${curve(constraint.a)} in line with ${lower(curve(constraint.b))}"
+        is SketchConstraint.Symmetric ->
+            "${point(constraint.a)} mirrored to ${lower(point(constraint.b))} across ${lower(curve(constraint.line))}"
         is SketchConstraint.Perpendicular -> "${curve(constraint.a)} square to ${lower(curve(constraint.b))}"
         is SketchConstraint.Equal -> "${curve(constraint.a)} equal to ${lower(curve(constraint.b))}"
         is SketchConstraint.OnCurve -> "${point(constraint.point)} on ${lower(curve(constraint.curve))}"
@@ -50,6 +52,7 @@ class SketchNames(private val sketch: SketchDefinition, private val solved: Solv
             "${constraint.value} across from ${lower(point(constraint.a))} to ${lower(point(constraint.b))}"
         is SketchConstraint.VerticalDistance -> "${constraint.value} up from ${lower(point(constraint.a))} to ${lower(point(constraint.b))}"
         is SketchConstraint.Radius -> "Radius ${constraint.value} of ${lower(curve(constraint.curve))}"
+        is SketchConstraint.Offset -> "${curve(constraint.curve)} ${constraint.value} off ${lower(curve(constraint.from))}"
         is SketchConstraint.Angle -> "Angle ${constraint.value} from ${lower(curve(constraint.a))} to ${lower(curve(constraint.b))}"
     }
 

@@ -45,6 +45,7 @@ fun constraintMarks(sketch: SketchDefinition, solved: SolvedSketch): List<Constr
             is SketchConstraint.Vertical -> ConstraintKind.VERTICAL to listOf(curveAt(constraint.line))
             is SketchConstraint.Parallel -> ConstraintKind.PARALLEL to listOf(curveAt(constraint.a), curveAt(constraint.b))
             is SketchConstraint.Collinear -> ConstraintKind.COLLINEAR to listOf(curveAt(constraint.a), curveAt(constraint.b))
+            is SketchConstraint.Symmetric -> ConstraintKind.SYMMETRIC to listOf(points[constraint.a], points[constraint.b])
             is SketchConstraint.Perpendicular -> ConstraintKind.PERPENDICULAR to listOf(curveAt(constraint.a), curveAt(constraint.b))
             is SketchConstraint.Equal -> ConstraintKind.EQUAL to listOf(curveAt(constraint.a), curveAt(constraint.b))
             is SketchConstraint.Tangent -> ConstraintKind.TANGENT to listOf(curveAt(constraint.line))
@@ -52,7 +53,7 @@ fun constraintMarks(sketch: SketchDefinition, solved: SolvedSketch): List<Constr
             is SketchConstraint.OnCurve -> ConstraintKind.ON_CURVE to listOf(points[constraint.point])
             is SketchConstraint.Fixed -> ConstraintKind.FIXED to listOf(points[constraint.point])
             is SketchConstraint.Distance, is SketchConstraint.HorizontalDistance,
-            is SketchConstraint.VerticalDistance, is SketchConstraint.Radius, is SketchConstraint.Angle,
+            is SketchConstraint.VerticalDistance, is SketchConstraint.Radius, is SketchConstraint.Angle, is SketchConstraint.Offset,
             -> return@flatMapIndexed emptyList()
         }
         places.filterNotNull().map { ConstraintMark(index, kind, it) }

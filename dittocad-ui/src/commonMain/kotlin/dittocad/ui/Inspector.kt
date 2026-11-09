@@ -60,6 +60,7 @@ import dittocad.model.document.Extent
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.MirrorPlane
 import dittocad.model.document.Operation
 import dittocad.model.document.PartId
 import dittocad.model.document.Placement
@@ -206,6 +207,7 @@ private fun FeatureInspector(session: Session, feature: Feature, named: Boolean 
         is FeatureDefinition.Blend -> BlendEditor(session, feature.id, definition)
         is FeatureDefinition.Revolve -> RevolveEditor(session, feature.id, definition)
         is FeatureDefinition.Pattern -> PatternEditor(session, feature.id, definition)
+        is FeatureDefinition.Mirror -> MirrorEditor(session, feature.id, definition)
         is FeatureDefinition.Construction -> ConstructionEditor(session, feature.id, definition.datum)
     }
     Heading("Order")
@@ -469,6 +471,28 @@ private fun PatternEditor(session: Session, feature: FeatureId, definition: Feat
             }
             NumberField("Angle", placement.angle, expressionCheck(inScope, Dimension.ANGLE), { set(placement.copy(angle = it)) })
         }
+    }
+    Targets(session, feature, definition.operation)
+}
+
+/** A mirror: what its image makes, and the plane it reflects in, a principal plane's origin edited here. */
+@Composable
+private fun MirrorEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Mirror) {
+    val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
+    val set = { plane: MirrorPlane -> session.update(feature) { it.copy(definition = definition.copy(plane = plane)) } }
+    OperationChoice(session, feature, definition.operation)
+    ReadOnlyRow("Reflects", definition.source.value)
+    when (val plane = definition.plane) {
+        is MirrorPlane.Principal -> {
+            Choice("Parallel to", SketchPlane.entries, plane.plane, SketchPlane::name) { set(plane.copy(plane = it)) }
+            AXES.forEachIndexed { index, axis ->
+                NumberField("Through $axis", plane.origin[index], length, { written ->
+                    set(plane.copy(origin = plane.origin.mapIndexed { at, old -> if (at == index) written else old }))
+                })
+            }
+        }
+        is MirrorPlane.Construction -> ReadOnlyRow("In", plane.feature.value)
+        is MirrorPlane.Face -> ReadOnlyRow("In", "${plane.link.made} of ${plane.link.body.value}")
     }
     Targets(session, feature, definition.operation)
 }

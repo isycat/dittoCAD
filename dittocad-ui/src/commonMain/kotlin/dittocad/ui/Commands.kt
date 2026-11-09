@@ -178,6 +178,7 @@ object Commands {
             sketch.feature != null && sketch.tool != SketchTool.SELECT -> sketch.use(SketchTool.SELECT)
             sketch.feature != null -> sketch.open(null)
             view.selection != Selection.Empty -> view.select(Selection.Empty)
+            view.operation != null -> view.enter(editing)
             editing != null -> view.enter(session.part.element(editing).parent)
             view.inPart -> view.enterPart(null)
         }
@@ -263,7 +264,7 @@ object Commands {
         ) { it.session.view.select(Selection.Empty) },
         Command(
             BACK,
-            "Back: stop drawing, clear the selection, finish the sketch, then leave the element, then the part",
+            "Back: stop drawing, clear the selection, finish the sketch, then leave the operation, the element, then the part",
             SELECTION,
             Icons.AutoMirrored.Outlined.ArrowBack,
             available = {

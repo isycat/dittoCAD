@@ -16,7 +16,18 @@ data class Frame(val origin: Vec3, val x: Vec3, val y: Vec3) {
         return Vec3(offset dot x, offset dot y, offset dot z)
     }
 
+    /**
+     * The frame moved by [transform]: its x and y moved, its z their cross product as ever, so under a reflection z is
+     * turned round and the frame stays right-handed.
+     */
     fun transformed(transform: Transform) = Frame(transform.point(origin), transform.direction(x), transform.direction(y))
+
+    /** The frame moved by [transform] with its z moved too: under a reflection its y is turned round instead. */
+    fun transformedKeepingZ(transform: Transform) = if (transform.reflects) {
+        Frame(transform.point(origin), transform.direction(x), -transform.direction(y))
+    } else {
+        transformed(transform)
+    }
 
     companion object {
         val WORLD = Frame(Vec3.ZERO, Vec3.X, Vec3.Y)
@@ -30,8 +41,11 @@ data class Frame(val origin: Vec3, val x: Vec3, val y: Vec3) {
     }
 }
 
-/** A rigid motion: a rotation given by its matrix rows, then a translation. */
+/** A rigid motion, or one in a mirror: an orthogonal matrix given by its rows, then a translation. */
 data class Transform(val row0: Vec3, val row1: Vec3, val row2: Vec3, val translation: Vec3) {
+    /** Whether the motion turns space inside out, as a reflection does: its matrix's determinant is negative. */
+    val reflects: Boolean get() = ((row0 cross row1) dot row2) < 0.0
+
     fun direction(v: Vec3) = Vec3(row0 dot v, row1 dot v, row2 dot v)
 
     fun point(p: Vec3): Vec3 = direction(p) + translation
@@ -60,6 +74,15 @@ data class Transform(val row0: Vec3, val row1: Vec3, val row2: Vec3, val transla
         val IDENTITY = Transform(Vec3.X, Vec3.Y, Vec3.Z, Vec3.ZERO)
 
         fun translation(offset: Vec3) = IDENTITY.copy(translation = offset)
+
+        /** Reflection in the plane through [point] square to [normal]. */
+        fun reflection(point: Vec3, normal: Vec3): Transform {
+            val unit = normal.normalized()
+            // The matrix is symmetric, so its rows are the axes reflected.
+            val (x, y, z) = listOf(Vec3.X, Vec3.Y, Vec3.Z).map { it - unit * (2.0 * (it dot unit)) }
+            val across = Transform(x, y, z, Vec3.ZERO)
+            return across.copy(translation = point - across.direction(point))
+        }
 
         /** Rotation by [angle] radians, right-handed about the line through [point] along [axis]. */
         fun rotation(axis: Vec3, angle: Double, point: Vec3 = Vec3.ZERO): Transform {

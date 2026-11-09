@@ -4,8 +4,11 @@ import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.interiorPoints
+import dittocad.kernel.topology.transformed
 import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -30,11 +33,49 @@ fun assertNear(expected: Vec3, actual: Vec3, absolute: Double = 1e-7, what: Stri
     assertTrue(expected.distanceTo(actual) <= absolute, "$what expected $expected, got $actual")
 }
 
-/** Asserts the body is a valid closed solid and returns its mass properties. */
+/** Asserts the body is a valid closed solid that reflects exactly, and returns its mass properties. */
 fun checkedProperties(body: Body): MassProperties {
     val findings = BodyCheck.findings(body)
     if (findings.isNotEmpty()) fail("invalid body: ${findings.joinToString("; ")}")
-    return MassProperties.of(body)
+    return MassProperties.of(body).also { if (!body.isEmpty) assertReflectsExactly(body, it) }
+}
+
+/** A slanted plane to reflect bodies in, square to no axis, so no symmetry of a body hides a wrong reflection. */
+private val MIRROR = Transform.reflection(Vec3(3.0, -2.0, 5.0), Vec3(1.0, 2.0, 2.0))
+
+/**
+ * Asserts [body] reflects exactly: every curve's points and tangents and every surface's points and normals move as the
+ * mirror moves them, and the image is a valid solid of [properties]' volume and area, its centroid reflected. Every
+ * body a test checks is checked so, every kind of curve and surface the kernel builds among them.
+ */
+fun assertReflectsExactly(body: Body, properties: MassProperties) {
+    val scale = maxOf(1.0, body.bounds.size.length)
+    body.edges.forEach { edge ->
+        val image = edge.curve.transformed(MIRROR)
+        listOf(0.0, 0.3, 1.0).map { edge.start + (edge.end - edge.start) * it }.forEach { t ->
+            val what = "${edge.curve::class.simpleName} at $t"
+            assertNear(MIRROR.point(edge.curve.point(t)), image.point(t), 1e-7 * scale, "$what: point")
+            val velocity = edge.curve.derivative(t)
+            assertNear(MIRROR.direction(velocity), image.derivative(t), 1e-6 * maxOf(1.0, velocity.length), "$what: tangent")
+        }
+    }
+    body.faces.forEach { face ->
+        val image = face.surface.transformed(MIRROR)
+        (face.edges.map { it.midpoint } + face.interiorPoints().take(1)).forEach { p ->
+            val what = "${face.surface::class.simpleName} ${face.name} at $p"
+            val reflected = MIRROR.point(p)
+            val uv = image.parameters(reflected)
+            assertNear(reflected, image.point(uv), 1e-7 * scale, "$what: point")
+            assertNear(MIRROR.direction(face.surface.normal(face.surface.parameters(p))), image.normal(uv), 1e-6, "$what: normal")
+        }
+    }
+    val mirrored = body.transformed(MIRROR)
+    val findings = BodyCheck.findings(mirrored)
+    if (findings.isNotEmpty()) fail("invalid reflection: ${findings.joinToString("; ")}")
+    val reflected = MassProperties.of(mirrored)
+    assertNear(properties.volume, reflected.volume, 1e-7, "reflected volume")
+    assertNear(properties.area, reflected.area, 1e-7, "reflected area")
+    assertNear(MIRROR.point(properties.centroid), reflected.centroid, 1e-6 * scale, "reflected centroid")
 }
 
 fun assertSolid(body: Body, volume: Double, area: Double, faces: Int? = null, shells: Int = 1, centroid: Vec3? = null) {

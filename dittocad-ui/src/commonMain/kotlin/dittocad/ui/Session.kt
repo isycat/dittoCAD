@@ -151,12 +151,25 @@ class Session(document: Document, title: String, place: String? = null, private 
      * What [element] of [part] looks like while it is edited in place: its own result, before the features around it act
      * on it, with every body made outside it as the part has it. Null is the part itself.
      */
-    fun sceneFor(element: ElementId?): Scene = if (element ==
-        null
-    ) {
-        scene
-    } else {
-        resultOf(active).inPlace.getOrPut(element) { inPlace(element) }
+    fun sceneFor(element: ElementId?, operation: FeatureId? = null): Scene = when {
+        operation != null -> resultOf(active).inOperation.getOrPut(operation) { inOperation(operation) }
+        element != null -> resultOf(active).inPlace.getOrPut(element) { inPlace(element) }
+        else -> scene
+    }
+
+    /**
+     * What [feature], an operation, looks like in its edit context: the bodies it made or changed as it left them, its
+     * tool volume under an id of its own ([TOOL]), and every other body as the part has it.
+     */
+    private fun inOperation(feature: FeatureId): Scene {
+        val own = evaluation.featureBodies[feature].orEmpty()
+        val drawn = own.map { (id, body) ->
+            scene.bodies.firstOrNull { it.id == id.value && it.body === body }
+                ?: SceneBody(id.value, body, tessellator.mesh(body).orThrow(), colourOf(id))
+        }
+        val around = scene.bodies.filter { BodyId(it.id) !in own }
+        val tool = evaluation.tools[feature]?.let { SceneBody(TOOL + feature.value, it, tessellator.mesh(it).orThrow(), TOOL_COLOUR) }
+        return Scene(drawn + around + listOfNotNull(tool))
     }
 
     private fun inPlace(element: ElementId): Scene {
@@ -250,6 +263,7 @@ class Session(document: Document, title: String, place: String? = null, private 
         internal val colours: Int = 0,
     ) {
         internal val inPlace = HashMap<ElementId, Scene>()
+        internal val inOperation = HashMap<FeatureId, Scene>()
     }
 
     /** Every part's result, and how long the run that made them took. */
@@ -261,6 +275,12 @@ class Session(document: Document, title: String, place: String? = null, private 
 
         // Edits kept for undo, and undone ones kept for redo.
         private const val HISTORY = 200
+
+        /** What starts the id of an operation's tool volume in its edit context's scene. */
+        const val TOOL = "tool:"
+
+        // A tool volume's colour; it is drawn see-through over the rest, never painted as a body.
+        private val TOOL_COLOUR = Rgb(220, 80, 80)
 
         // How many steps the lists under undo and redo show.
         private const val STEPS_LISTED = 20

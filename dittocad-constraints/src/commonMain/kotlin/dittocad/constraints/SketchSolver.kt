@@ -44,6 +44,15 @@ sealed interface SketchRelation {
 
     data class Pinned(val point: Int, val at: Vec2) : SketchRelation
 
+    /** [p] and [q] each [distance] to the left of the line from [a] to [b], or to its right where not [left]. */
+    data class OffsetLine(val p: Int, val q: Int, val a: Int, val b: Int, val distance: Double, val left: Boolean) : SketchRelation
+
+    /** Radius [outer] [distance] more than radius [inner], or less where not [outward]. */
+    data class OffsetRadius(val outer: Int, val inner: Int, val distance: Double, val outward: Boolean) : SketchRelation
+
+    /** [p] and [q] mirror each other about the line through [a] and [b]: as far either side of it, level along it. */
+    data class Symmetric(val p: Int, val q: Int, val a: Int, val b: Int) : SketchRelation
+
     /** The line from [a] to [b] turned [turn] radians, anticlockwise, to the line from [c] to [d], or a half turn more. */
     data class Angle(val a: Int, val b: Int, val c: Int, val d: Int, val turn: Double) : SketchRelation
 }
@@ -281,6 +290,15 @@ private fun termsOf(relation: SketchRelation, c: Coordinates): List<Term> = when
     is SketchRelation.Parallel -> listOf(angleTerm(relation.a to relation.b, relation.c to relation.d, c, parallel = true))
     is SketchRelation.Perpendicular -> listOf(angleTerm(relation.a to relation.b, relation.c to relation.d, c, parallel = false))
     is SketchRelation.OnLine -> listOf(sideTerm(relation.point, relation.a, relation.b, c))
+    is SketchRelation.OffsetLine -> (if (relation.left) relation.distance else -relation.distance).let { side ->
+        listOf(sideTerm(relation.p, relation.a, relation.b, c) - side, sideTerm(relation.q, relation.a, relation.b, c) - side)
+    }
+    is SketchRelation.OffsetRadius ->
+        listOf(c.radius(relation.outer) - c.radius(relation.inner) - (if (relation.outward) relation.distance else -relation.distance))
+    is SketchRelation.Symmetric -> listOf(
+        sideTerm(relation.p, relation.a, relation.b, c) - sideTerm(relation.q, relation.a, relation.b, c) * -1.0,
+        alongTerm(relation.p, relation.q, relation.a, relation.b, c),
+    )
     is SketchRelation.OnCircle -> listOf(c.span(relation.centre, relation.point) - c.radius(relation.radius))
     is SketchRelation.Tangent ->
         listOf(sideTerm(relation.centre, relation.a, relation.b, c) - c.radius(relation.radius) * (if (relation.left) 1.0 else -1.0))
@@ -314,6 +332,18 @@ private fun angleTerm(first: Pair<Int, Int>, second: Pair<Int, Int>, c: Coordina
     val dv = byV * (1 / lengths) - v * (value / (v dot v))
     val dw = byW * (1 / lengths) - w * (value / (w dot w))
     return Term(value, c.at(first.second, dv) + c.at(first.first, dv * -1.0) + c.at(second.second, dw) + c.at(second.first, dw * -1.0))
+}
+
+/** How far [p] lies beyond [q] along the line from [a] to [b]: none where they are level along it. */
+private fun alongTerm(p: Int, q: Int, a: Int, b: Int, c: Coordinates): Term {
+    val v = c.point(b) - c.point(a)
+    val gap = c.point(p) - c.point(q)
+    val length = v.length
+    if (length == 0.0) return Term(0.0, emptyList())
+    val value = (gap dot v) / length
+    val dgap = v * (1 / length)
+    val dv = gap * (1 / length) - v * (value / (v dot v))
+    return Term(value, c.at(p, dgap) + c.at(q, dgap * -1.0) + c.at(b, dv) + c.at(a, dv * -1.0))
 }
 
 /** How far [point] lies to the left of the line from [a] to [b]: zero on it. */

@@ -62,8 +62,6 @@ import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.FeatureOutcome
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
 
 /** Marks each part's row in the elements panel, each element's, and each volume's. */
 const val PART_ROW = "part-row"
@@ -106,6 +104,7 @@ fun kindOf(feature: Feature): String = when (val definition = feature.definition
     is FeatureDefinition.Blend -> definition.shape.word
     is FeatureDefinition.Revolve -> "revolve"
     is FeatureDefinition.Pattern -> "pattern"
+    is FeatureDefinition.Mirror -> "mirror"
     is FeatureDefinition.Construction -> when (definition.datum) {
         is Datum.Plane -> "plane"
         is Datum.Line -> "line"
@@ -214,7 +213,12 @@ private fun VolumeRow(session: Session, feature: Feature, indent: Dp) {
     val made = session.scene.bodies.map { BodyId(it.id) }.filter { it.creator == feature.id }.toSet()
     val hidden = made.isNotEmpty() && made.all { it in session.view.hidden }
     val sketch = feature.definition is FeatureDefinition.Sketch
-    TreeRow(session, Selection.Feature(feature.id), VOLUME_ROW, opens = if (sketch) ({ session.openSketch(feature.id) }) else null) {
+    val opens = when {
+        sketch -> ({ session.openSketch(feature.id) })
+        session.part.isOperation(feature.id) -> ({ session.view.enter(session.view.editing, feature.id) })
+        else -> null
+    }
+    TreeRow(session, Selection.Feature(feature.id), VOLUME_ROW, opens = opens) {
         Spacer(Modifier.width(indent))
         val failed = outcome is FeatureOutcome.Failed
         val adds = adds(feature)
@@ -265,7 +269,10 @@ private fun TreeRow(
     val colors = MaterialTheme.colorScheme
     val selected = session.view.selection == stands
     val doubleClick = LocalViewConfiguration.current.doubleTapTimeoutMillis
-    var lastClick by remember { mutableStateOf<TimeMark?>(null) }
+    // When the last press came, and whether it came soon enough after the one before to make a double click: timed by the
+    // events themselves, so a first click that keeps the app busy for a while still pairs with the second.
+    var lastPress by remember { mutableStateOf<Long?>(null) }
+    var again by remember { mutableStateOf(false) }
     var origin by remember { mutableStateOf(Offset.Zero) }
     val menu = LocalRowMenu.current
     Row(
@@ -286,18 +293,20 @@ private fun TreeRow(
                                 session.view.select(stands)
                                 event.changes.forEach { it.consume() }
                                 menu(origin + event.changes.first().position)
+                            } else {
+                                val at = event.changes.first().uptimeMillis
+                                again = lastPress?.let { at - it <= doubleClick } == true
+                                lastPress = at
                             }
                         }
                     }
                 }
             }
             .clickable {
-                val again = lastClick?.let { it.elapsedNow().inWholeMilliseconds <= doubleClick } == true
                 if (again && opens != null) {
-                    lastClick = null
+                    lastPress = null
                     opens()
                 } else {
-                    lastClick = TimeSource.Monotonic.markNow()
                     session.view.select(stands)
                 }
             }

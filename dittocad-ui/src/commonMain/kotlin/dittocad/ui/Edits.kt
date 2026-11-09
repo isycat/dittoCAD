@@ -59,7 +59,7 @@ internal fun FeatureDefinition.withNumber(target: Target, expression: String): F
                 },
             )
             is FeatureDefinition.Code, is FeatureDefinition.PressPull, is FeatureDefinition.Blend, is FeatureDefinition.Revolve,
-            is FeatureDefinition.Pattern,
+            is FeatureDefinition.Pattern, is FeatureDefinition.Mirror,
             -> this
         }
         is Target.Parameter, is Target.Control -> this

@@ -27,6 +27,9 @@ sealed interface PatchSide {
     fun bending(t: Double): Vec3
 
     fun transformed(transform: Transform): PatchSide
+
+    /** The side run from its other end. */
+    fun reversed(): PatchSide
 }
 
 /**
@@ -46,7 +49,14 @@ data class RulingSide(override val curve: Circle, override val from: Double, ove
 
     override fun bending(t: Double): Vec3 = (curve.point(t) - curve.frame.origin) * -1.0
 
-    override fun transformed(transform: Transform) = RulingSide(curve.transformed(transform), from, to, slope, sign)
+    // A reflection turns the circle's axis round: the slope along it and the end it leaves towards change sign.
+    override fun transformed(transform: Transform) = if (transform.reflects) {
+        RulingSide(curve.transformed(transform), from, to, -slope, -sign)
+    } else {
+        RulingSide(curve.transformed(transform), from, to, slope, sign)
+    }
+
+    override fun reversed() = copy(from = to, to = from)
 }
 
 /** A curve in a plane of unit normal [normal]: the patch leaves square to it within the plane, to the side [sign] gives. */
@@ -67,7 +77,11 @@ data class PlaneSide(override val curve: Curve, override val from: Double, overr
         else -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a set-back corner along a ${shape::class.simpleName} is not built yet")
     }
 
-    override fun transformed(transform: Transform) = PlaneSide(curve.transformed(transform), from, to, transform.direction(normal), sign)
+    // A reflection turns the cross product round, so the side is the other.
+    override fun transformed(transform: Transform) =
+        PlaneSide(curve.transformed(transform), from, to, transform.direction(normal), if (transform.reflects) -sign else sign)
+
+    override fun reversed() = copy(from = to, to = from)
 }
 
 /**
@@ -214,7 +228,16 @@ data class SetbackPatch(val sides: List<PatchSide>, val scale: Double) : Surface
 
     override fun scanLevel(uv: Vec2): Double = uv.x
 
-    override fun transformed(transform: Transform) = SetbackPatch(sides.map { it.transformed(transform) }, scale)
+    /**
+     * Moved by [transform]. A reflection would turn the normal, the derivatives crossed, round; the sides taken in the
+     * other order, each from its other end, are the polygon reflected across its u axis, which runs v the other way and
+     * keeps the normal on its side.
+     */
+    override fun transformed(transform: Transform) = if (transform.reflects) {
+        SetbackPatch(sides.reversed().map { it.transformed(transform).reversed() }, scale)
+    } else {
+        SetbackPatch(sides.map { it.transformed(transform) }, scale)
+    }
 
     override fun coincidesWith(other: Surface, tolerance: Tolerance, at: Vec3): Boolean = other == this
 

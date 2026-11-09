@@ -1,14 +1,18 @@
 package dittocad.model.evaluation
 
+import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.MirrorPlane
 import dittocad.model.document.Operation
+import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.TargetScope
+import dittocad.model.document.repeated
 
 /** How a feature changes the model, which decides its place where dependencies leave a choice. */
 private enum class Effect { CREATES, ADDS, INTERSECTS, REMOVES, BLENDS }
@@ -35,7 +39,7 @@ internal val Feature.scope: TargetScope? get() = definition.operation?.targets
 /** Whether the feature acts on bodies other features made, so its result depends on them. */
 internal val Feature.readsBodies: Boolean
     get() = scope != null || definition is FeatureDefinition.PressPull || definition is FeatureDefinition.Blend || link != null ||
-        definition is FeatureDefinition.Pattern ||
+        definition.repeated != null ||
         (definition as? FeatureDefinition.Extrude)?.extent is Extent.UpToFace
 
 /** The face an extrusion's profile is linked to, if it is. */
@@ -51,39 +55,135 @@ internal fun Feature.dependencies(): Set<FeatureId> = scope?.include?.map {
 }?.toSet().orEmpty() + (definition as? FeatureDefinition.PressPull)?.face?.let(::featuresIn).orEmpty() +
     (definition as? FeatureDefinition.Blend)?.edges?.flatMap { featuresIn(it.first) + featuresIn(it.second) }.orEmpty() +
     link?.let { featuresIn(FaceReference(it.made)) + it.body.creator }.orEmpty() +
-    listOfNotNull((definition as? FeatureDefinition.Pattern)?.source) -
+    listOfNotNull(definition.repeated) +
+    ((definition as? FeatureDefinition.Mirror)?.plane as? MirrorPlane.Face)?.link?.let {
+        featuresIn(FaceReference(it.made)) +
+            it.body.creator
+    }.orEmpty() -
     id
 
+/** A step of one scope's evaluation: one of its own features applied, or one of its elements taken in, as made on its own. */
+internal sealed interface Step {
+    data class Apply(val feature: FeatureId) : Step
+
+    data class Include(val element: ElementId) : Step
+}
+
+/** The faces a feature reads by link: the face it extrudes, the face it runs up to, the face it reflects in. */
+internal val Feature.faceLinks: List<FaceLink>
+    get() = listOfNotNull(
+        link,
+        ((definition as? FeatureDefinition.Extrude)?.extent as? Extent.UpToFace)?.link,
+        ((definition as? FeatureDefinition.Mirror)?.plane as? MirrorPlane.Face)?.link,
+    )
+
 /**
- * The order features apply in, and the features caught in a dependency cycle. Dependencies come first; where they
- * leave a choice, lower priority first, then bodies are made before they are added to, added to before they are
- * intersected and intersected before they are cut, so one cut removes material from everything it overlaps and one
- * intersection keeps what everything shares with it, whatever a cut takes away later; the feature id settles only ties between features
- * whose effects commute.
+ * The order the steps of scope [element] of [part] go in, and its features caught in a dependency cycle. Dependencies
+ * come first; where they leave a choice, its elements are taken in first, then its features by lower priority, then
+ * bodies are made before they are added to, added to before they are intersected and intersected before they are cut,
+ * so one cut removes material from everything it overlaps and one intersection keeps what everything shares with it,
+ * whatever a cut takes away later; the feature id settles only ties between features whose effects commute.
+ *
+ * An element waits for what the features within it read outside it, as a face one is linked to. A feature that extrudes
+ * a linked face reads it as the features made before it leave it: it comes after each of them that could change the
+ * face's body, by adding to, cutting, intersecting, moving or blending it, unless that one builds on it.
  */
-internal fun evaluationOrder(alsoNeeds: (Feature) -> FeatureId?, features: List<Feature>): Pair<List<FeatureId>, List<FeatureId>> {
-    val active = features.filterNot { it.suppressed }
-    val byId = active.associateBy { it.id }
-    val needs = active.associate { feature ->
-        feature.id to (feature.dependencies() + listOfNotNull(alsoNeeds(feature))).filter { it in byId && it != feature.id }.toSet()
+internal fun scopeOrder(part: Part, element: ElementId?, alsoNeeds: (Feature) -> FeatureId?): Pair<List<Step>, List<FeatureId>> {
+    val active = part.features.filterNot {
+        it.suppressed || it.definition is FeatureDefinition.Sketch || it.definition is FeatureDefinition.Construction
     }
-    // Kahn's order: of the features whose needs are placed, the first by precedence goes next.
-    val waiting = needs.mapValuesTo(HashMap()) { it.value.size }
-    val neededBy = needs.entries.flatMap { (id, needed) -> needed.map { it to id } }.groupBy({ it.first }, { it.second })
-    val ready = Heap(compareBy<Feature>({ it.priority }, { it.effect }, { it.id }))
-    active.filter { waiting.getValue(it.id) == 0 }.forEach(ready::push)
-    val order = ArrayList<FeatureId>(active.size)
-    while (ready.isNotEmpty()) {
-        val next = ready.pop()
-        order += next.id
-        neededBy[next.id].orEmpty().forEach { id ->
-            val left = waiting.getValue(id) - 1
-            waiting[id] = left
-            if (left == 0) ready.push(byId.getValue(id))
+    val byId = active.associateBy { it.id }
+    val needs = featureNeeds(part, active, alsoNeeds)
+    val children = part.elements.filter { it.parent == element }.map { it.id }.sorted()
+    val childOf = children.flatMap { child -> part.within(child).map { it to child } }.toMap()
+    val nodeOf = { id: FeatureId ->
+        byId[id]?.let { feature ->
+            if (feature.element ==
+                element
+            ) {
+                Step.Apply(id)
+            } else {
+                feature.element?.let(childOf::get)?.let(Step::Include)
+            }
         }
     }
+    val own = active.filter { it.element == element }
+    val stepNeeds: Map<Step, Set<Step>> = own.associate { feature ->
+        Step.Apply(feature.id) to needs.getValue(feature.id).mapNotNull(nodeOf).toSet() - Step.Apply(feature.id)
+    } + children.associate { child ->
+        val node = Step.Include(child)
+        val within = active.filter { feature -> feature.element?.let(childOf::get) == child }
+        node to within.flatMap { needs.getValue(it.id) }.mapNotNull(nodeOf).toSet() - node
+    }
+    val features = compareBy<Feature>({ it.priority }, { it.effect }, { it.id })
+    val precedence = Comparator<Step> { a, b ->
+        when {
+            a is Step.Include && b is Step.Include -> a.element.compareTo(b.element)
+            a is Step.Include -> -1
+            b is Step.Include -> 1
+            else -> features.compare(byId.getValue((a as Step.Apply).feature), byId.getValue((b as Step.Apply).feature))
+        }
+    }
+    val order = kahn(stepNeeds, precedence)
     val placed = order.toSet()
-    return order to byId.keys.filterNot { it in placed }.sorted()
+    // An element caught in a cycle is still taken in, last, so its bodies are there; the cycle is told on the features.
+    val stranded = children.map(Step::Include).filterNot { it in placed }
+    return order + stranded to own.map { it.id }.filterNot { Step.Apply(it) in placed }.sorted()
+}
+
+/**
+ * What each of [active] needs before it: its dependencies, and for a feature extruding a linked face, the features made
+ * before it that could change the face's body, those of its body's scope and the scopes around that, that add, cut,
+ * intersect, move or blend, less any that build on it.
+ */
+private fun featureNeeds(part: Part, active: List<Feature>, alsoNeeds: (Feature) -> FeatureId?): Map<FeatureId, Set<FeatureId>> {
+    val ids = active.map { it.id }.toSet()
+    val base = active.associate { feature ->
+        feature.id to (feature.dependencies() + listOfNotNull(alsoNeeds(feature))).filter { it in ids && it != feature.id }.toSet()
+    }
+    val linked = active.filter { it.link != null }
+    if (linked.isEmpty()) return base
+    val neededBy = base.entries.flatMap { (id, needed) -> needed.map { it to id } }.groupBy({ it.first }, { it.second })
+    val made = active.withIndex().associate { (index, feature) -> feature.id to index }
+    val byId = active.associateBy { it.id }
+    return base + linked.associate { feature ->
+        val link = checkNotNull(feature.link)
+        val bodyScope = byId[link.body.creator]?.element
+        val reaching = (listOfNotNull(bodyScope) + bodyScope?.let(part::ancestors).orEmpty()).toSet<ElementId?>() + null
+        val buildsOnIt = reachable(feature.id) { neededBy[it].orEmpty() }
+        val earlier = active.filter {
+            made.getValue(it.id) < made.getValue(feature.id) && it.effect != Effect.CREATES && it.element in reaching &&
+                it.id !in buildsOnIt
+        }
+        feature.id to base.getValue(feature.id) + earlier.map { it.id }
+    }
+}
+
+/** The features reachable from [start] by [next], [start] among them. */
+private fun reachable(start: FeatureId, next: (FeatureId) -> List<FeatureId>): Set<FeatureId> {
+    val seen = hashSetOf(start)
+    val pending = ArrayDeque(listOf(start))
+    while (pending.isNotEmpty()) next(pending.removeLast()).filter(seen::add).forEach(pending::addLast)
+    return seen
+}
+
+/** Kahn's order of [needs]' keys: of the steps whose needs are placed, the first by [precedence] goes next. */
+private fun <T> kahn(needs: Map<T, Set<T>>, precedence: Comparator<T>): List<T> {
+    val waiting = needs.mapValuesTo(HashMap()) { it.value.size }
+    val neededBy = needs.entries.flatMap { (step, needed) -> needed.map { it to step } }.groupBy({ it.first }, { it.second })
+    val ready = Heap(precedence)
+    needs.keys.filter { waiting.getValue(it) == 0 }.forEach(ready::push)
+    val order = ArrayList<T>(needs.size)
+    while (ready.isNotEmpty()) {
+        val next = ready.pop()
+        order += next
+        neededBy[next].orEmpty().forEach { step ->
+            val left = waiting.getValue(step) - 1
+            waiting[step] = left
+            if (left == 0) ready.push(step)
+        }
+    }
+    return order
 }
 
 /** A binary heap: the least item by [comparator] taken first, each push and pop costing the logarithm of its size. */

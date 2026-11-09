@@ -118,4 +118,59 @@ class FaceLinkTest {
         }
         assertTrue("\"kind\": \"face\"" in DocumentFormat.encode(Document.of(linked)))
     }
+
+    /**
+     * A 40 × 30 × 10 plate with a 10 mm square notch cut 5 mm into the top at its corner, its cutter ending at the top,
+     * made before anything is linked to it.
+     */
+    private fun notched(): Part = Part()
+        .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "30 mm"), "10 mm")).first
+        .adding(
+            "notch",
+            FeatureDefinition.Extrude(
+                ProfileDefinition.Rectangle("10 mm", "10 mm"),
+                "5 mm",
+                origin = listOf("0 mm", "0 mm", "5 mm"),
+                operation = Operation.Cut(),
+            ),
+        ).first
+
+    @Test
+    fun aLinkedExtrusionSweepsItsFaceAsTheFeaturesMadeBeforeItLeaveItAndLaterCutsStillCutIt() {
+        val (linked, raised) = notched().extrudingFace(FaceLink(plate, "F1.top"), "3 mm")
+        val evaluation = evaluate(linked)
+        assertEquals(emptyList(), evaluation.problems)
+        assertNear((40.0 * 30.0 - 10.0 * 10.0) * 3.0, volumeOf(evaluation, raised), "the notched top, swept")
+        // A hole cut after the link goes through the plate and the block on it alike.
+        val (holed, _) = linked.adding(
+            "hole",
+            FeatureDefinition.Extrude(
+                ProfileDefinition.Circle("4 mm"),
+                "13 mm",
+                origin = listOf("30 mm", "15 mm", "0 mm"),
+                operation = Operation.Cut(),
+            ),
+        )
+        val drilled = evaluate(holed)
+        assertEquals(emptyList(), drilled.problems)
+        assertNear((40.0 * 30.0 - 10.0 * 10.0 - kotlin.math.PI * 16.0) * 3.0, volumeOf(drilled, raised), "the block, drilled")
+    }
+
+    @Test
+    fun aLinkedExtrusionInAnElementFindsItsFaceOnABodyOutsideItAndFollowsIt() {
+        val (withElement, element) = notched().addingElement("boss")
+        val (linked, raised) = withElement.extrudingFace(FaceLink(plate, "F1.top"), "3 mm", element = element)
+        val evaluator = Evaluator()
+        val evaluation = evaluator.evaluate(linked)
+        assertEquals(emptyList(), evaluation.problems)
+        assertNear((40.0 * 30.0 - 10.0 * 10.0) * 3.0, volumeOf(evaluation, raised), "the plate's notched top, from within the element")
+        val wider = linked.updating(FeatureId("F1")) { feature ->
+            feature.copy(
+                definition = (feature.definition as FeatureDefinition.Extrude).copy(
+                    profile = ProfileDefinition.Rectangle("50 mm", "30 mm"),
+                ),
+            )
+        }
+        assertNear((50.0 * 30.0 - 10.0 * 10.0) * 3.0, volumeOf(evaluator.evaluate(wider), raised), "the plate widened, the element follows")
+    }
 }

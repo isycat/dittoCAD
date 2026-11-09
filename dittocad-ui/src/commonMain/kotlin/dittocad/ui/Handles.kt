@@ -244,7 +244,7 @@ fun originOf(definition: FeatureDefinition): List<String>? = when (definition) {
     // A plane through three points moves by all three: it has no one origin to move.
     is FeatureDefinition.Construction -> definition.datum.origin.takeIf { definition.datum !is Datum.ThroughPoints }
     is FeatureDefinition.Code, is FeatureDefinition.PressPull, is FeatureDefinition.Blend, is FeatureDefinition.Revolve,
-    is FeatureDefinition.Pattern,
+    is FeatureDefinition.Pattern, is FeatureDefinition.Mirror,
     -> null
 }
 

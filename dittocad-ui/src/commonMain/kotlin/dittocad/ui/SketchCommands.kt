@@ -7,10 +7,13 @@ import androidx.compose.material.icons.outlined.Adjust
 import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Commit
+import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.CropSquare
 import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.FilterNone
+import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.Height
 import androidx.compose.material.icons.outlined.HorizontalRule
 import androidx.compose.material.icons.outlined.LinearScale
@@ -45,6 +48,8 @@ object SketchCommands {
     const val CUT = "sketch.cut"
     const val REVOLVE = "sketch.revolve"
     const val FINISH = "sketch.finish"
+    const val MIRROR = "sketch.mirror"
+    const val OFFSET = "sketch.offset"
 
     /** The command that draws with [tool]. */
     fun toolCommand(tool: SketchTool) = "sketch.tool.${tool.name.lowercase()}"
@@ -61,6 +66,24 @@ object SketchCommands {
     /** The sketch open in the part in front, with the part. */
     private fun Workspace.openSketch(): Pair<Session, FeatureId>? = front?.let { session ->
         session.view.sketch.feature?.let { session to it }
+    }
+
+    /** The curves picked in the open sketch, to offset, whatever else is picked with them, as a box picks corners too. */
+    private fun Workspace.offsetPicked(): List<dittocad.model.document.SketchCurve>? = openSketch()?.let { (part, sketch) ->
+        sketchOf(part, sketch)?.let { definition ->
+            part.view.sketch.picked.filterIsInstance<SketchItem.Curve>().mapNotNull { item ->
+                definition.curves.firstOrNull {
+                    it.id ==
+                        item.id
+                }
+            }
+                .takeIf { it.isNotEmpty() }
+        }
+    }
+
+    /** The mirror what is picked in the open sketch asks for, if any. */
+    private fun Workspace.mirrorPicked(): Mirror? = openSketch()?.let { (part, sketch) ->
+        sketchOf(part, sketch)?.let { mirrorOf(it, part.view.sketch.picked) }
     }
 
     /** The sketch to sweep: the one open, or the one selected. */
@@ -96,6 +119,22 @@ object SketchCommands {
         sweep(Sweep.EXTRUDE, Icons.Outlined.Upload, EXTRUDE),
         sweep(Sweep.CUT, Icons.Outlined.ContentCut, CUT),
         sweep(Sweep.REVOLVE, Icons.Outlined.Autorenew, REVOLVE),
+        // The curves picked drawn again alongside, outward, held that far off them.
+        Command(OFFSET, "Offset", SKETCH, Icons.Outlined.FilterNone, available = { it.offsetPicked() != null }) { workspace ->
+            val (part, sketch) = checkNotNull(workspace.openSketch())
+            val curves = checkNotNull(workspace.offsetPicked())
+            val solved = part.evaluation.sketches[sketch] ?: return@Command
+            part.editSketch(sketch) { it.offset(solved, curves) }
+            part.view.sketch.pick(null, adding = false)
+        },
+        // The curves picked first drawn again across the line picked last.
+        Command(MIRROR, "Mirror", SKETCH, Icons.Outlined.Flip, available = { it.mirrorPicked() != null }) { workspace ->
+            val (part, sketch) = checkNotNull(workspace.openSketch())
+            val mirror = checkNotNull(workspace.mirrorPicked())
+            val solved = part.evaluation.sketches[sketch] ?: return@Command
+            part.editSketch(sketch) { it.mirrored(solved, mirror) }
+            part.view.sketch.pick(null, adding = false)
+        },
         Command(FINISH, "Finish the sketch", SKETCH, Icons.Outlined.Check, available = { it.openSketch() != null }) {
             checkNotNull(it.front).view.sketch.open(null)
         },
@@ -161,6 +200,15 @@ enum class ConstraintKind(val title: String, val icon: ImageVector) {
     COLLINEAR("In line", Icons.Outlined.LinearScale) {
         override fun of(picks: Picks, solved: SolvedSketch) = picks.twoLines()?.let { (a, b) -> SketchConstraint.Collinear(a.id, b.id) }
     },
+    SYMMETRIC("Mirrored about the line", Icons.Outlined.Compare) {
+        override fun of(picks: Picks, solved: SolvedSketch) = if (picks.count == POINTS_AND_LINE && picks.points.size == 2 &&
+            picks.lines.size == 1
+        ) {
+            SketchConstraint.Symmetric(picks.points[0], picks.points[1], picks.lines[0].id)
+        } else {
+            null
+        }
+    },
     PERPENDICULAR("Square to each other", Icons.Outlined.SquareFoot) {
         override fun of(picks: Picks, solved: SolvedSketch) = picks.twoLines()?.let { (a, b) -> SketchConstraint.Perpendicular(a.id, b.id) }
     },
@@ -218,6 +266,9 @@ enum class ConstraintKind(val title: String, val icon: ImageVector) {
     /** The constraint of this kind on [picks], or null when they are not what it needs. */
     abstract fun of(picks: Picks, solved: SolvedSketch): SketchConstraint?
 }
+
+// Two points and the line they are mirrored about.
+private const val POINTS_AND_LINE = 3
 
 private fun Picks.oneLine(): SketchCurve.Line? = lines.singleOrNull()?.takeIf { count == 1 }
 

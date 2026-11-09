@@ -59,7 +59,9 @@ class NormalFoot internal constructor(val edge: Curve, val surface: Surface, val
 
     override fun parameter(p: Vec3): Double = edge.parameter(p)
 
-    override fun transformed(transform: Transform) = NormalFoot(edge.transformed(transform), surface.transformed(transform), distance, side)
+    // A reflection turns the cross product round; the surface's normal it is taken with moves as it was.
+    override fun transformed(transform: Transform) =
+        NormalFoot(edge.transformed(transform), surface.transformed(transform), distance, if (transform.reflects) -side else side)
 
     /** How far the edge's parameter runs: a whole turn of a closed curve, or all of a traced one. */
     internal val reach: Double by lazy {
@@ -154,7 +156,12 @@ data class Ruled(val first: Curve, val second: Curve) : Surface {
 
     override fun scanLevel(uv: Vec2): Double = uv.x
 
-    override fun transformed(transform: Transform) = Ruled(first.transformed(transform), second.transformed(transform))
+    // Under a reflection the curves swap, so the normal, their derivatives crossed, keeps to the side it was on.
+    override fun transformed(transform: Transform) = if (transform.reflects) {
+        Ruled(second.transformed(transform), first.transformed(transform))
+    } else {
+        Ruled(first.transformed(transform), second.transformed(transform))
+    }
 
     override fun coincidesWith(other: Surface, tolerance: Tolerance, at: Vec3): Boolean =
         other is Ruled && first.coincidesWith(other.first, tolerance) && second.coincidesWith(other.second, tolerance)

@@ -200,6 +200,7 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
             when {
                 face != null -> open(session, face)
                 !session.view.inPart -> Unit
+                session.view.operation != null -> session.view.enter(session.view.editing)
                 else -> session.view.editing?.let { session.view.enter(session.part.element(it).parent) } ?: session.view.enterPart(null)
             }
         }, modifier = Modifier.fillMaxSize())
@@ -252,7 +253,11 @@ private fun open(session: Session, face: FaceKey) {
     if (!session.view.inPart) return session.view.enterPart(session.view.drawing.partOf(face.body))
     val feature = makerOf(face.face.name)
     val element = session.part.childOf(session.view.editing, feature)
-    if (element == null) session.view.select(Selection.Feature(feature)) else session.view.enter(element)
+    when {
+        element != null -> session.view.enter(element)
+        session.view.operation == null && session.part.isOperation(feature) -> session.view.enter(session.view.editing, feature)
+        else -> session.view.select(Selection.Feature(feature))
+    }
 }
 
 /**
@@ -263,7 +268,11 @@ private fun open(session: Session, face: FaceKey) {
 @Composable
 private fun EditingPath(session: Session, keys: String?, modifier: Modifier) {
     val editing = session.view.editing
-    if (!session.view.inPart || (editing == null && session.document.parts.size < 2)) return
+    val operation = session.view.operation?.let { id -> session.part.features.firstOrNull { it.id == id } }
+    // A sketch open is the innermost edit context, the last step of the path, as an element or an operation is.
+    val sketch = session.view.sketch.feature?.let { id -> session.part.features.firstOrNull { it.id == id } }
+    val inside = editing != null || operation != null || sketch != null
+    if (!session.view.inPart || (!inside && session.document.parts.size < 2)) return
     val part = session.part
     val path = editing?.let { (listOf(it) + part.ancestors(it)).reversed() }.orEmpty()
     Surface(
@@ -275,19 +284,34 @@ private fun EditingPath(session: Session, keys: String?, modifier: Modifier) {
         Row(Modifier.padding(start = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Crumb(session.title, current = false) { session.view.enterPart(null) }
             PathArrow()
-            Crumb(part.name, current = editing == null) { session.view.enter(null) }
+            Crumb(part.name, current = editing == null && operation == null && sketch == null) { session.view.enter(null) }
             path.forEach { id ->
                 PathArrow()
-                Crumb(part.element(id).name, current = id == editing) { session.view.enter(id) }
+                Crumb(part.element(id).name, current = id == editing && operation == null && sketch == null) { session.view.enter(id) }
+            }
+            operation?.let {
+                PathArrow()
+                Crumb(it.name, current = sketch == null) { session.view.sketch.open(null) }
+            }
+            sketch?.let {
+                PathArrow()
+                Crumb(it.name, current = true) {}
             }
             val parent = editing?.let { part.element(it).parent }
             val up = when {
+                sketch != null -> operation?.name ?: editing?.let { part.element(it).name } ?: part.name
+                operation != null -> editing?.let { part.element(it).name } ?: part.name
                 editing == null -> session.title
                 parent == null -> part.name
                 else -> part.element(parent).name
             }
             PanelButton(Icons.Outlined.Close, "Back to $up" + keys?.let { " ($it)" }.orEmpty()) {
-                if (editing == null) session.view.enterPart(null) else session.view.enter(parent)
+                when {
+                    sketch != null -> session.view.sketch.open(null)
+                    operation != null -> session.view.enter(editing)
+                    editing == null -> session.view.enterPart(null)
+                    else -> session.view.enter(parent)
+                }
             }
         }
     }

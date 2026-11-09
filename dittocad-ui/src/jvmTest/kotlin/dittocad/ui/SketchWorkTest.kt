@@ -317,6 +317,108 @@ class SketchWorkTest {
     }
 
     @Test
+    fun aMirroredCopyStaysAMirrorAsTheOriginalMoves() {
+        part.newSketch()
+        line(Vec2(0.0, -20.0), Vec2(0.0, 20.0))
+        part.editSketch(sketch) { it.withCircle(Placed.Free(Vec2(10.0, 5.0)), Vec2(13.0, 5.0)) }
+        val (axis, circle) = definition().curves
+        part.view.sketch.pick(SketchItem.Curve(circle.id), adding = false)
+        part.view.sketch.pick(SketchItem.Curve(axis.id), adding = true)
+        assertTrue(workspace.runCommand(SketchCommands.MIRROR), "a circle, then the line, can be mirrored")
+        val copy = definition().curves.filterIsInstance<dittocad.model.document.SketchCurve.Circle>().single { it.id != circle.id }
+        assertEquals(emptySet(), solved().conflicting)
+        // Moving the original moves its mirror with it.
+        val centre = (circle as dittocad.model.document.SketchCurve.Circle).centre
+        part.editSketch(sketch) { s -> s.copy(points = s.points.map { if (it.id == centre) it.copy(x = 14.0, y = 8.0) else it }) }
+        val (moved, mirrored) = solved().geometry.points.getValue(centre) to solved().geometry.points.getValue(copy.centre)
+        // The upright axis is free to move across; the copy mirrors the circle about wherever it is.
+        val at = solved().geometry.points.getValue((axis as dittocad.model.document.SketchCurve.Line).start).x
+        assertTrue(
+            abs(moved.x + mirrored.x - 2 * at) < 1e-6 && abs(moved.y - mirrored.y) < 1e-6,
+            "mirrored across x = $at: $moved, $mirrored",
+        )
+        assertTrue(abs(solved().geometry.radii.getValue(copy.id) - solved().geometry.radii.getValue(circle.id)) < 1e-6, "the same radius")
+        val symmetric = definition().constraints.filterIsInstance<SketchConstraint.Symmetric>().single()
+        assertTrue(" mirrored to " in SketchNames(definition(), solved()).constraint(symmetric))
+    }
+
+    @Test
+    fun anOffsetRectangleIsJoinedAtItsCornersAndFollowsItsSize() {
+        rectangle()
+        val sides = definition().curves.map { SketchItem.Curve(it.id) }
+        // As a box picks them: the sides and their corners. Offset takes the curves.
+        part.view.sketch.picked = sides + definition().points.map { SketchItem.Point(it.id) }
+        assertTrue(workspace.runCommand(SketchCommands.OFFSET), "picked curves can be offset, the corners picked with them or not")
+        val offsets = definition().constraints.filterIsInstance<SketchConstraint.Offset>()
+        assertEquals(4, offsets.size, "each side held off the side it copies")
+        assertEquals(8, definition().curves.size)
+        assertEquals(emptySet(), solved().conflicting)
+        // Drawn round the rectangle, the copy closes a ring: the rectangle inside it is its hole, as a loop inside a loop is.
+        assertEquals("Encloses one region", regionsText(solved().regions))
+        // Set the offset of every side to 2 mm: the copy stands 2 mm out all round.
+        part.editSketch(sketch) { s ->
+            s.copy(constraints = s.constraints.map { if (it is SketchConstraint.Offset) it.copy(value = "2 mm") else it })
+        }
+        val inner = sides.flatMap { side ->
+            pointsOf(definition().curves.single { it.id == side.id })
+        }.map { solved().geometry.points.getValue(it) }
+        val outer = offsets.flatMap { o ->
+            pointsOf(definition().curves.single { it.id == o.curve })
+        }.map { solved().geometry.points.getValue(it) }
+        assertTrue(
+            abs(
+                outer.maxOf {
+                    it.x
+                } - inner.maxOf { it.x } - 2.0,
+            ) < 1e-6 && abs(inner.minOf { it.y } - outer.minOf { it.y } - 2.0) < 1e-6,
+        )
+        assertTrue(" off " in SketchNames(definition(), solved()).constraint(offsets.first()))
+    }
+
+    @Test
+    fun anOffsetOfARoundedCornerMeetsItsLinesAtTheArcsEnds() {
+        rectangle()
+        val corners = solved().geometry.points.values
+        val (right, high) = corners.maxOf { it.x } to corners.maxOf { it.y }
+        part.view.sketch.use(SketchTool.FILLET)
+        pointer().click(pixel(right, high), adding = false)
+        part.view.sketch.use(SketchTool.SELECT)
+        val outline = definition().curves
+        part.view.sketch.picked = outline.map { SketchItem.Curve(it.id) }
+        assertTrue(workspace.runCommand(SketchCommands.OFFSET))
+        val copies = definition().curves.filterNot { curve -> outline.any { it.id == curve.id } }
+        assertEquals(outline.size, copies.size)
+        val ends = copies.flatMap { curve ->
+            when (curve) {
+                is dittocad.model.document.SketchCurve.Line -> listOf(curve.start, curve.end)
+                is dittocad.model.document.SketchCurve.Arc -> listOf(curve.start, curve.end)
+                is dittocad.model.document.SketchCurve.Circle -> emptyList()
+            }
+        }
+        assertTrue(ends.groupingBy { it }.eachCount().values.all { it == 2 }, "every end of the copy is shared by two of its curves")
+        assertEquals(emptySet(), solved().conflicting)
+        assertEquals("Encloses one region", regionsText(solved().regions), "the copy closes round the outline")
+    }
+
+    @Test
+    fun anOffsetCircleSharesItsCentre() {
+        part.newSketch()
+        part.editSketch(sketch) { it.withCircle(Placed.Free(Vec2(0.0, 0.0)), Vec2(10.0, 0.0)) }
+        val circle = definition().curves.single() as dittocad.model.document.SketchCurve.Circle
+        part.view.sketch.pick(SketchItem.Curve(circle.id), adding = false)
+        assertTrue(workspace.runCommand(SketchCommands.OFFSET))
+        val copy = definition().curves.filterIsInstance<dittocad.model.document.SketchCurve.Circle>().single { it.id != circle.id }
+        assertEquals(circle.centre, copy.centre)
+        assertTrue(solved().geometry.radii.getValue(copy.id) > solved().geometry.radii.getValue(circle.id), "out from it")
+        assertEquals(
+            1,
+            sketchSizes(definition(), solved(), emptyMap()).count { (index, _) ->
+                definition().constraints[index] is SketchConstraint.Offset
+            },
+        )
+    }
+
+    @Test
     fun trimmingACircleWhereALineCrossesItLeavesAnArc() {
         part.newSketch()
         part.editSketch(sketch) { it.withCircle(Placed.Free(Vec2(0.0, 0.0)), Vec2(10.0, 0.0)) }

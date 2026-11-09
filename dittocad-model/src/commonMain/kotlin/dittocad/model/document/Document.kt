@@ -334,6 +334,18 @@ sealed interface FeatureDefinition {
     ) : FeatureDefinition
 
     /**
+     * The volume feature [source] made or acted with, reflected in [plane], acting as [operation] says: a new body, or
+     * joined to, cut from or intersected with the bodies it meets.
+     */
+    @Serializable
+    @SerialName("mirror")
+    data class Mirror(
+        val source: FeatureId,
+        val plane: MirrorPlane = MirrorPlane.Principal(),
+        override val operation: Operation = Operation.NewBody,
+    ) : FeatureDefinition
+
+    /**
      * A sketch's regions turned [angle] about [axis], a line in the sketch's plane: a full turn closes on itself, less
      * leaves the profile as a face at each end. What the turn sweeps is the feature's volume, made, cut, joined or
      * intersected as [operation] says.
@@ -373,8 +385,36 @@ fun FeatureDefinition.withOperation(operation: Operation): FeatureDefinition = w
     is FeatureDefinition.Code -> copy(operation = operation)
     is FeatureDefinition.Revolve -> copy(operation = operation)
     is FeatureDefinition.Pattern -> copy(operation = operation)
+    is FeatureDefinition.Mirror -> copy(operation = operation)
     is FeatureDefinition.Sketch, is FeatureDefinition.PressPull, is FeatureDefinition.Blend, is FeatureDefinition.Construction -> this
 }
+
+/** The plane a mirror reflects in. */
+@Serializable
+sealed interface MirrorPlane {
+    /** The plane through [origin] parallel to [plane]. */
+    @Serializable
+    @SerialName("principal")
+    data class Principal(val plane: SketchPlane = SketchPlane.YZ, val origin: List<String> = listOf("0 mm", "0 mm", "0 mm")) : MirrorPlane
+
+    /** A construction plane, by the feature that makes it. */
+    @Serializable
+    @SerialName("construction")
+    data class Construction(val feature: FeatureId) : MirrorPlane
+
+    /** A flat face of a body, by how it was made. */
+    @Serializable
+    @SerialName("face")
+    data class Face(val link: FaceLink) : MirrorPlane
+}
+
+/** The feature whose volume a pattern or a mirror repeats; null for any other. */
+val FeatureDefinition.repeated: FeatureId?
+    get() = when (this) {
+        is FeatureDefinition.Pattern -> source
+        is FeatureDefinition.Mirror -> source
+        else -> null
+    }
 
 /** How a pattern places its copies, each one more step on from the last. */
 @Serializable
@@ -546,9 +586,10 @@ data class Document(
         // extrusions linked to a face by how it was made, and the outlines they keep when unlinked, version 15 blends:
         // fillets and chamfers on edges named by their faces, version 16 rays, planes through three points and
         // extrusions up to a face, version 17 revolves: a sketch's regions turned about an axis in its plane, version 18
-        // lines held on one straight line in a sketch, version 19 angles between a sketch's lines, and version 20
-        // patterns.
-        const val VERSION = 20
+        // lines held on one straight line in a sketch, version 19 angles between a sketch's lines, version 20
+        // patterns, version 21 points held mirrored about a sketch's line, version 22 a sketch's curves held offset
+        // from others, and version 23 mirrors.
+        const val VERSION = 23
 
         /** A document of [part] alone, without parameters of its own. */
         fun of(part: Part): Document = Document(

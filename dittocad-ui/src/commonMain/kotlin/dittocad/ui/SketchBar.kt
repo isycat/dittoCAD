@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCut
+import androidx.compose.material.icons.outlined.FilterNone
+import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -27,7 +29,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchConstraint
 import dittocad.model.evaluation.SolvedSketch
 
-/** Marks the open sketch's bar. */
+/** Marks the action bar's surface while it offers the open sketch's tools. */
 const val SKETCH_BAR = "sketch-bar"
 
 /** Marks how defined the open sketch is, in its bar; a click picks what can still move. */
@@ -35,16 +37,6 @@ const val SKETCH_FREEDOM = "sketch-freedom"
 
 /** Marks the question a constraint that over-constrains its sketch asks. */
 const val CONFLICT_PROMPT = "conflict-prompt"
-
-/** The open sketch's bar, with the question a constraint that over-constrains it asks beneath. */
-@Composable
-fun SketchBar(workspace: Workspace, session: Session, modifier: Modifier) {
-    val feature = session.view.sketch.feature ?: return
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        ActionBar(Modifier.testTag(SKETCH_BAR)) { SketchActions(workspace, session) }
-        ConflictPrompt(session, feature)
-    }
-}
 
 /**
  * What the open sketch offers: its drawing tools, the one drawing lit; the constraints that can be put on what is
@@ -66,6 +58,18 @@ fun RowScope.SketchActions(workspace: Workspace, session: Session) {
         val command = SketchCommands.constraintCommand(kind)
         ToolButton(kind.icon, kind.title + keysOf(workspace, command), lit = false, enabled = constraint != null) {
             constraint?.let { session.constrain(feature, it) }
+        }
+    }
+    listOf(SketchCommands.OFFSET to Icons.Outlined.FilterNone, SketchCommands.MIRROR to Icons.Outlined.Flip).forEach { (id, icon) ->
+        val command = workspace.commands.firstOrNull { it.id == id }
+        ToolButton(
+            icon,
+            command?.title.orEmpty() + keysOf(workspace, id),
+            lit = false,
+            enabled =
+            command?.available?.invoke(workspace) == true,
+        ) {
+            workspace.runCommand(id)
         }
     }
     Divider()
@@ -160,6 +164,6 @@ fun Session.constrain(feature: FeatureId, constraint: SketchConstraint) {
     view.sketch.pick(null, adding = false)
 }
 
-private val DIVIDER = 24.dp
+private val DIVIDER = 28.dp
 private val FREEDOM_WIDTH = 128.dp
 private val PROMPT_WIDTH = 380.dp
