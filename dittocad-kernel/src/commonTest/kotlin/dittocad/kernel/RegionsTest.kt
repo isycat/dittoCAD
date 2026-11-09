@@ -7,6 +7,7 @@ import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Regions
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
@@ -110,5 +111,28 @@ class RegionsTest {
 
     private fun assertNear(expected: Double, actual: Double) {
         assertTrue(abs(expected - actual) <= 1e-6 * maxOf(1.0, expected), "expected $expected, got $actual")
+    }
+
+    @Test
+    fun aDrawingWithAPositionThatIsNoNumberIsRefused() {
+        val corners = square(10.0).mapIndexed { index, corner -> if (index == 2) Vec2(Double.NaN, corner.y) else corner }
+        val failure = assertIs<Outcome.Failed>(Regions.of(corners, lines(0, 4), frame)).failure
+        assertEquals(FailureKind.INVALID_INPUT, failure.kind, failure.message)
+        assertEquals(listOf(frame.origin), failure.at)
+    }
+
+    /** An arc around a centre that is no number has no turn to find: it is refused, not turned round and round. */
+    @Test
+    fun anExtrusionOfAProfileThatIsNoNumberIsRefused() {
+        val arc = ProfileLoop.Path(
+            Vec2(10.0, 0.0),
+            listOf(Segment.ArcTo(Vec2(-10.0, 0.0), Vec2(Double.NaN, 0.0), true), Segment.LineTo(Vec2(10.0, 0.0))),
+        )
+        val failure = assertIs<Outcome.Failed>(Solids.extrude(Profile(arc), frame, 1.0, "arc")).failure
+        assertEquals(FailureKind.INVALID_INPUT, failure.kind, failure.message)
+        val deep = assertIs<Outcome.Failed>(
+            Solids.extrude(Profile(ProfileLoop.Round(Vec2(0.0, 0.0), 5.0)), frame, Double.NaN, "deep"),
+        ).failure
+        assertEquals(FailureKind.INVALID_INPUT, deep.kind, deep.message)
     }
 }

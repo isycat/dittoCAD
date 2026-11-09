@@ -71,34 +71,46 @@ sealed interface SketchSolution {
         val conflicting: List<Int>,
         val residual: Double,
     ) : SketchSolution
+
+    /**
+     * Solving stopped after the [steps] its unknowns allow with the relations neither holding nor settled where no step
+     * brings them closer, so where it got to answers nothing.
+     */
+    data class Unsettled(override val points: List<Vec2>, override val radii: List<Double>, val steps: Int) : SketchSolution
 }
 
 /**
  * Solves sketches by Levenberg–Marquardt from where their points are, so the solution found is the one nearest what was
  * drawn. Each relation gives its equations' derivatives exactly; the rank of their Jacobian at the solution gives the
- * remaining freedom, what can still move, and which relations are redundant.
+ * remaining freedom, what can still move, and which relations are redundant. Each relaxation may take [stepsPerUnknown]
+ * steps for each unknown, and one more set of them; a sketch that has not settled by then is [SketchSolution.Unsettled].
  */
-class SketchSolver(private val tolerance: Double = 1e-9) {
+class SketchSolver(private val tolerance: Double = 1e-9, private val stepsPerUnknown: Int = STEPS_PER_UNKNOWN) {
     fun solve(system: SketchSystem): SketchSolution {
         val unknowns = Unknowns(system)
-        val relaxed = relax(system, unknowns, system.relations.indices.toList())
+        val limit = stepsPerUnknown * (unknowns.count + 1)
+        val relaxed = relax(system, unknowns, system.relations.indices.toList(), limit)
         val (points, radii) = unknowns.split(relaxed.values)
-        if (relaxed.residual > tolerance) {
-            return SketchSolution.Conflict(points, radii, conflictingSet(system, unknowns), relaxed.residual)
+        val conflicting = if (relaxed.settled && relaxed.residual > tolerance) conflictingSet(system, unknowns, limit) else emptyList()
+        return when {
+            !relaxed.settled || conflicting == null -> SketchSolution.Unsettled(points, radii, limit)
+            relaxed.residual > tolerance -> SketchSolution.Conflict(points, radii, conflicting, relaxed.residual)
+            else -> analyse(system, unknowns, relaxed.values)
         }
-        return analyse(system, unknowns, relaxed.values)
     }
 
-    private class Relaxed(val values: DoubleArray, val residual: Double)
+    /** Where relaxing got to, and whether it settled there: the relations hold, or no step brings them closer. */
+    private class Relaxed(val values: DoubleArray, val residual: Double, val settled: Boolean)
 
-    private data class Iterate(val values: DoubleArray, val residuals: DoubleArray, val damping: Double)
+    private data class Iterate(val values: DoubleArray, val residuals: DoubleArray, val damping: Double, val settled: Boolean = false)
 
-    /** [system] relaxed until the relations [active] hold, or until steps no longer bring them closer. */
-    private fun relax(system: SketchSystem, unknowns: Unknowns, active: List<Int>): Relaxed {
+    /** [system] relaxed until the relations [active] hold, or until steps no longer bring them closer, within [limit] steps. */
+    private fun relax(system: SketchSystem, unknowns: Unknowns, active: List<Int>, limit: Int): Relaxed {
         fun next(at: Iterate): Iterate? {
-            if (norm(at.residuals) <= tolerance) return null
+            if (at.settled) return null
+            if (norm(at.residuals) <= tolerance) return at.copy(settled = true)
             val step = dampedStep(jacobian(system, unknowns, at.values, active), at.residuals, at.damping)
-            if (norm(step) < STEP_FLOOR) return null
+            if (norm(step) < STEP_FLOOR) return at.copy(settled = true)
             val trial = unknowns.moved(at.values, step)
             val residuals = residuals(system, trial, active)
             return if (norm(residuals) < norm(at.residuals)) {
@@ -111,8 +123,8 @@ class SketchSolver(private val tolerance: Double = 1e-9) {
         val last = generateSequence(
             Iterate(start, residuals(system, start, active), INITIAL_DAMPING),
             ::next,
-        ).take(MAX_ITERATIONS + 1).last()
-        return Relaxed(last.values, norm(last.residuals))
+        ).take(limit + 2).last()
+        return Relaxed(last.values, norm(last.residuals), last.settled)
     }
 
     private fun residuals(system: SketchSystem, values: DoubleArray, active: List<Int>): DoubleArray =
@@ -150,15 +162,25 @@ class SketchSolver(private val tolerance: Double = 1e-9) {
         )
     }
 
-    /** A smallest set of relations that cannot all hold: each is dropped in turn and kept only if dropping it resolves the conflict. */
-    private fun conflictingSet(system: SketchSystem, unknowns: Unknowns): List<Int> =
-        system.relations.indices.fold(system.relations.indices.toList()) { kept, index ->
-            val without = kept - index
-            if (relax(system, unknowns, without).residual > tolerance) without else kept
+    /**
+     * A smallest set of relations that cannot all hold: each is dropped in turn and kept only if dropping it resolves the
+     * conflict. Null when a relaxation on the way did not settle, so what it would have shown is not known.
+     */
+    private fun conflictingSet(system: SketchSystem, unknowns: Unknowns, limit: Int): List<Int>? =
+        system.relations.indices.fold<Int, List<Int>?>(system.relations.indices.toList()) { kept, index ->
+            kept?.let {
+                val without = kept - index
+                val relaxed = relax(system, unknowns, without, limit)
+                when {
+                    !relaxed.settled -> null
+                    relaxed.residual > tolerance -> without
+                    else -> kept
+                }
+            }
         }
 
     private companion object {
-        const val MAX_ITERATIONS = 200
+        const val STEPS_PER_UNKNOWN = 25
         const val INITIAL_DAMPING = 1e-3
         const val MIN_DAMPING = 1e-12
         const val DAMPING_DOWN = 3.0

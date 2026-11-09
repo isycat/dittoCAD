@@ -117,6 +117,12 @@ fun solveSketch(sketch: SketchDefinition, parameters: Map<String, Quantity>): Sk
             emptySet(),
             solution.conflicting.mapNotNull(ownerOf).toSet(),
         )
+        is SketchSolution.Unsettled -> throw SketchSetupFailure(
+            Problem(
+                "solving the sketch did not settle within the ${solution.steps} steps its points allow",
+                remedy = "draw its points nearer where its constraints put them, or remove a constraint",
+            ),
+        )
     }
 }
 
@@ -138,6 +144,7 @@ private fun length(expression: String, what: String, parameters: Map<String, Qua
     when (val value = evaluateExpression(expression, parameters)) {
         is Checked.Rejected -> throw SketchSetupFailure(Problem("$what '$expression': ${value.diagnostics.first().message}"))
         is Checked.Accepted -> value.value.takeIf { it.dimension == Dimension.LENGTH }?.value
+            ?.also { if (!it.isFinite()) throw SketchSetupFailure(Problem(notFinite(what, expression), remedy = NOT_FINITE_REMEDY)) }
             ?: throw SketchSetupFailure(Problem("$what '$expression' is ${value.value.dimension}, not a length"))
     }
 

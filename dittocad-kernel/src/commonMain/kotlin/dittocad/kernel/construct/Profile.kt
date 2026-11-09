@@ -31,6 +31,9 @@ sealed interface ProfileLoop {
 
         override val isCounterclockwise: Boolean get() = signedArea() > 0.0
 
+        override val isFinite: Boolean
+            get() = (listOf(start) + segments.flatMap { listOfNotNull(it.end, (it as? Segment.ArcTo)?.centre) }).all(Vec2::isFinite)
+
         /** The enclosed area, positive counterclockwise, arcs included exactly. */
         fun signedArea(): Double = pieces.sumOf { (from, segment) ->
             (from cross segment.end) / 2 + if (segment is Segment.ArcTo) arcBulge(from, segment) else 0.0
@@ -50,9 +53,14 @@ sealed interface ProfileLoop {
         )
     }
 
+    /** Whether every position and size of the loop is a finite number. */
+    val isFinite: Boolean
+
     /** A full circle, counterclockwise when [counterclockwise]. */
     data class Round(val centre: Vec2, val radius: Double, val counterclockwise: Boolean = true) : ProfileLoop {
         override val isCounterclockwise: Boolean get() = counterclockwise
+
+        override val isFinite: Boolean get() = centre.isFinite && radius.isFinite()
 
         override fun reversed() = copy(counterclockwise = !counterclockwise)
     }
@@ -60,11 +68,11 @@ sealed interface ProfileLoop {
 
 /** The angle an arc turns from [from], signed counterclockwise positive. */
 internal fun Segment.ArcTo.sweep(from: Vec2): Double {
+    // A difference of two angles in (-π, π], so one whole turn brings it to the side the arc turns to.
     val turn = atan2(end.y - centre.y, end.x - centre.x) - atan2(from.y - centre.y, from.x - centre.x)
-    return if (counterclockwise) {
-        generateSequence(turn) { it + TWO_PI }.first { it > 0.0 }
-    } else {
-        generateSequence(turn) { it - TWO_PI }.first { it < 0.0 }
+    return when {
+        counterclockwise -> if (turn > 0.0) turn else turn + TWO_PI
+        else -> if (turn < 0.0) turn else turn - TWO_PI
     }
 }
 

@@ -13,8 +13,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.JoinInner
 import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -28,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -196,7 +201,13 @@ private fun NameField(name: String, onRename: (String) -> Unit) {
     }
 }
 
-private enum class Makes(val label: String) { NEW_BODY("New body"), CUT("Cut"), JOIN("Join") }
+/** What an extrusion makes, each drawn as its icon: the elements panel's for joining and cutting, and their kin. */
+private enum class Makes(val label: String, val icon: ImageVector) {
+    NEW_BODY("New body", Icons.Outlined.ViewInAr),
+    JOIN("Join", Icons.Outlined.AddCircleOutline),
+    CUT("Cut", Icons.Outlined.RemoveCircleOutline),
+    INTERSECT("Intersect", Icons.Outlined.JoinInner),
+}
 
 private enum class Outline(val label: String) { RECTANGLE("Rectangle"), CIRCLE("Circle") }
 
@@ -209,9 +220,10 @@ private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: Feat
         ExtrudeOperation.NewBody -> Makes.NEW_BODY
         is ExtrudeOperation.Cut -> Makes.CUT
         is ExtrudeOperation.Join -> Makes.JOIN
+        is ExtrudeOperation.Intersect -> Makes.INTERSECT
     }
     Heading("Extrusion")
-    Choice("Makes", Makes.entries, makes, Makes::label) { chosen ->
+    Choice("Makes", Makes.entries, makes, Makes::label, Makes::icon) { chosen ->
         val scope = targetsOf(definition.operation) ?: TargetScope()
         set(
             definition.copy(
@@ -219,6 +231,7 @@ private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: Feat
                     Makes.NEW_BODY -> ExtrudeOperation.NewBody
                     Makes.CUT -> ExtrudeOperation.Cut(scope)
                     Makes.JOIN -> ExtrudeOperation.Join(scope)
+                    Makes.INTERSECT -> ExtrudeOperation.Intersect(scope)
                 },
             ),
         )
@@ -261,6 +274,7 @@ private fun targetsOf(operation: ExtrudeOperation): TargetScope? = when (operati
     ExtrudeOperation.NewBody -> null
     is ExtrudeOperation.Cut -> operation.targets
     is ExtrudeOperation.Join -> operation.targets
+    is ExtrudeOperation.Intersect -> operation.targets
 }
 
 @Composable

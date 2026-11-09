@@ -43,6 +43,9 @@ class PartView(private val session: Session) {
     /** A view to turn to, which the viewport eases towards and then lets go of. */
     var turning: Vec3? by mutableStateOf(null)
 
+    /** A handle clicked: the next click on the model brings its size to what it picks; null while nothing waits. */
+    var reaching: Reaching? by mutableStateOf(null)
+
     /** The sketch being edited in place, and what is happening in it. */
     val sketch = SketchMode()
 

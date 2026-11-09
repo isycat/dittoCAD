@@ -19,6 +19,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TorusSection
+import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.monotoneRoot
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
@@ -78,11 +79,11 @@ private fun box(centre: Vec3, half: Vec3) = Aabb(centre - half, centre + half)
 
 /** Whether [p], near this face's surface, lies inside the face, on its boundary or outside it. */
 fun Face.locate(p: Vec3, tolerance: Tolerance): Containment {
-    if (edges.any { it.distanceTo(p) <= tolerance.linear }) return Containment.BOUNDARY
+    if (edges.any { it.bounds.contains(p, tolerance.linear) && it.distanceTo(p) <= tolerance.linear }) return Containment.BOUNDARY
     val uv = surface.parameters(p)
     val scan = surface.scan(surface.scanLevel(uv))
     val height = scan.height(p)
-    val above = edges.sumOf { edge -> edge.crossings(scan).count { it > height } }
+    val above = edges.filterNot { scan.clears(it.bounds, tolerance.linear) }.sumOf { edge -> edge.crossings(scan).count { it > height } }
     return if (above % 2 == 1) Containment.INSIDE else Containment.OUTSIDE
 }
 
@@ -132,6 +133,7 @@ private fun Curve.polylineSteps(span: Double): Int = when (this) {
         ceil(abs(span) / (PI / ARC_STEPS_PER_HALF_TURN)).toInt(),
     )
     is IntersectionCurve -> max(MIN_ARC_STEPS, ceil(abs(span) / (leastRadius * PI / ARC_STEPS_PER_HALF_TURN)).toInt())
+    is TouchingBranch -> max(MIN_ARC_STEPS, ceil(abs(span) / (leastRadius * PI / ARC_STEPS_PER_HALF_TURN)).toInt())
     is ContactCurve -> max(MIN_ARC_STEPS, ceil(abs(span) / (period ?: abs(span)) * CONTACT_STEPS_PER_TURN).toInt())
 }
 

@@ -27,6 +27,7 @@ import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.transformed
 import dittocad.numbers.floatingPointArtifacts
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.asin
 import kotlin.math.cos
@@ -478,23 +479,60 @@ class BlendCorpusTest {
         assertNotBuiltYet(Blends.fillet(stepped, all, r, "f"), "both kinds")
     }
 
-    /** A step whose riser is turned about the vertical: the concave fillet's ball can no longer climb the convex one on a circle. */
-    @Test
-    fun convexAndConcaveFilletsMeetingWhereTheirFacesAreNotSquareAreNotBuiltYet() {
+    /** The step of the wrap test with its riser's far end moved [lean] along x, turning the riser about the vertical. */
+    private fun leaningStep(lean: Double): Body {
+        val corners = listOf(Vec2(0.0, 0.0), Vec2(20.0, 0.0), Vec2(20.0 + lean, 30.0), Vec2(0.0, 30.0))
         val riser = Solids.extrude(
-            Profile.polygon(listOf(Vec2(0.0, 0.0), Vec2(20.0, 0.0), Vec2(25.0, 30.0), Vec2(0.0, 30.0))),
+            Profile.polygon(corners),
             Frame.WORLD,
             10.0,
             "step",
-        )
-            .orThrow()
-            .transformed(Transform.translation(Vec3(0.0, 0.0, 20.0)))
-        val stepped = Booleans.union(block(), riser).orThrow()
-        val meeting = edge(stepped, "box.top", "step.side1") + edge(stepped, "box.top", "box.side0")
-        assertNotBuiltYet(Blends.fillet(stepped, meeting, 2.0, "f"), "not square")
+        ).orThrow().transformed(Transform.translation(Vec3(0.0, 0.0, 20.0)))
+        return Booleans.union(block(), riser).orThrow()
     }
 
-    /** Two of the pyramid's lateral edges filleted meet in a mitre at its apex, the fourth face cutting both past the seam. */
+    /**
+     * A step whose riser is turned about the vertical: the concave fillet's ball climbs the convex one along an ellipse,
+     * sweeping a pipe that the front face cuts from the point where it touches it. The solid is valid, its mesh agrees,
+     * the pipe is tangent to the wall, the convex fillet and the concave one where it meets them, and its volume runs on
+     * into the square step's exact one as the riser straightens: beyond the riser's own growth of 150 mm³ per millimetre
+     * of lean, the fillets change by less than a tenth of that.
+     */
+    @Test
+    fun convexAndConcaveFilletsMeetingWhereTheirFacesAreNotSquareWrapAlongAnEllipse() {
+        val r = 2.0
+        val volumeAt = { lean: Double ->
+            val stepped = leaningStep(lean)
+            val meeting = edge(stepped, "box.top", "step.side1") + edge(stepped, "box.top", "box.side0")
+            Blends.fillet(stepped, meeting, r, "f").orThrow()
+        }
+        val square = checkedProperties(volumeAt(0.0)).volume
+        for (lean in listOf(0.1, 1.0, 5.0)) {
+            val result = volumeAt(lean)
+            val volume = checkedProperties(result).volume
+            assertTrue(
+                abs(volume - square - 150.0 * lean) < 0.1 * lean,
+                "at a lean of $lean the fillets changed by ${volume - square - 150.0 * lean}",
+            )
+            val patch = result.faces.single { it.surface is dittocad.kernel.geometry.Pipe }
+            for (edge in patch.edges.filter { it.curve !is dittocad.kernel.geometry.TouchingBranch }) {
+                val neighbour = result.faces.single { it !== patch && edge in it.edges }
+                for (t in (1..9).map { edge.start + (edge.end - edge.start) * it / 10 }) {
+                    val p = edge.curve.point(t)
+                    assertTrue((patch.normalAt(p) - neighbour.normalAt(p)).length < 1e-7, "the wrap meets ${neighbour.name} at an angle")
+                }
+            }
+            val mesh = Tessellator().mesh(result).orThrow()
+            val meshVolume = mesh.faces.sumOf { face ->
+                (face.triangles.indices step 3).sumOf { t ->
+                    val (p, q, w) = (0..2).map { face.positions[face.triangles[t + it]] }
+                    (p dot (q cross w)) / 6
+                }
+            }
+            assertTrue(kotlin.math.abs(meshVolume / volume - 1) < 2e-3, "mesh volume $meshVolume against $volume")
+        }
+    }
+
     @Test
     fun twoOfFourEdgesFilletedAtAVertexMeetInAMitreTheFourthFaceCuts() {
         val body = pyramid()

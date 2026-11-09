@@ -19,6 +19,12 @@ data class FaceName(val value: String) : Comparable<FaceName> {
 /** Where a point lies relative to a face or a solid. */
 enum class Containment { INSIDE, BOUNDARY, OUTSIDE }
 
+/**
+ * A value derived from immutable topology, computed on first use. Two threads may both compute it; either result is
+ * the same, so no lock is taken.
+ */
+internal fun <T> cached(compute: () -> T): Lazy<T> = lazy(LazyThreadSafetyMode.PUBLICATION, compute)
+
 /** A corner of the model. Vertices are compared by identity: two at one position are two until unified. */
 class Vertex(val position: Vec3) {
     override fun toString(): String = "Vertex(${position.x}, ${position.y}, ${position.z})"
@@ -34,7 +40,7 @@ class Edge(val curve: Curve, val start: Double, val end: Double, val startVertex
     val midpoint: Vec3 get() = curve.point((start + end) / 2)
 
     /** Tight bounds, from the edge's ends and the curve's axis extremes within its span. */
-    val bounds: Aabb by lazy {
+    val bounds: Aabb by cached {
         val extremes = listOf(Vec3.X, Vec3.Y, Vec3.Z).flatMap { axis -> withinSpan(curve.extremes(axis)) }
         Aabb.of(listOf(startVertex.position, endVertex.position) + extremes.map(curve::point))
     }
@@ -100,9 +106,9 @@ class Face(
     val name: FaceName,
     val origins: Set<FaceName> = setOf(name),
 ) {
-    val edges: List<Edge> get() = loops.flatMap { loop -> loop.coedges.map(Coedge::edge) }.distinct()
+    val edges: List<Edge> by cached { loops.flatMap { loop -> loop.coedges.map(Coedge::edge) }.distinct() }
 
-    val bounds: Aabb by lazy { edges.map(Edge::bounds).reduce(Aabb::union) }
+    val bounds: Aabb by cached { edges.map(Edge::bounds).reduce(Aabb::union) }
 
     /** The outward unit normal at [p], a point on the face. */
     fun normalAt(p: Vec3): Vec3 {
@@ -115,18 +121,18 @@ class Face(
 
 /** A solid: closed oriented faces, in one or more connected shells. An empty body is a valid result of a Boolean. */
 class Body(val faces: List<Face>) {
-    val edges: List<Edge> by lazy { faces.flatMap(Face::edges).distinct() }
+    val edges: List<Edge> by cached { faces.flatMap(Face::edges).distinct() }
 
-    val vertices: List<Vertex> by lazy {
+    val vertices: List<Vertex> by cached {
         edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
     }
 
     val isEmpty: Boolean get() = faces.isEmpty()
 
-    val bounds: Aabb by lazy { faces.map(Face::bounds).reduce(Aabb::union) }
+    val bounds: Aabb by cached { faces.map(Face::bounds).reduce(Aabb::union) }
 
     /** Faces grouped by connection through shared edges. */
-    val shells: List<List<Face>> by lazy {
+    val shells: List<List<Face>> by cached {
         val facesOfEdge = faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
         faces.fold(emptyList<List<Face>>() to emptySet<Face>()) { (shells, seen), seed ->
             if (seed in seen) {

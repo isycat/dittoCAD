@@ -64,9 +64,28 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
     /** Instructions built into solids rather than taken from the cache, over this evaluator's lifetime. */
     val instructionsBuilt: Int get() = instructions.builds
 
-    fun evaluate(document: Document): Evaluation {
+    fun evaluate(document: Document): Evaluation = checkNotNull(evaluate(document) { false })
+
+    /**
+     * Evaluates [document] unless [superseded], asked before each feature applies, says the result is no longer wanted:
+     * then it stops there and answers null. What it computed before stopping stays cached for the request that took its
+     * place, and nothing else beyond what the last finished evaluation used.
+     */
+    fun evaluate(document: Document, superseded: () -> Boolean): Evaluation? {
         val (parameters, parameterProblems) = parameterValues(document.parameters)
-        val run = Run(document, parameters, sketchesOf(document, parameters))
+        val run = Run(document, parameters, sketchesOf(document, parameters), superseded)
+        return try {
+            evaluated(run, parameterProblems)
+        } catch (expected: Superseded) {
+            keepOnly(run.consulted + usedLastRun)
+            instructions.stopRun()
+            null
+        }
+    }
+
+    private fun evaluated(run: Run, parameterProblems: List<Problem>): Evaluation {
+        val document = run.document
+        val parameters = run.parameters
         val sketchOutcomes = run.sketches.mapValues { (id, sketch) ->
             sketch.problem?.let { FeatureOutcome.Failed(it.copy(feature = id)) } ?: FeatureOutcome.Done()
         }
@@ -96,9 +115,7 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
             outcomes = scoped.outcomes + faceless.mapValues { FeatureOutcome.Failed(it.value) },
             problems = scoped.problems + faceless.values,
         )
-        cache.keys.retainAll(end.used + usedLastRun)
-        elementResults.keys.retainAll(end.used + usedLastRun)
-        sketchResults.keys.retainAll(end.used + usedLastRun)
+        keepOnly(end.used + usedLastRun)
         usedLastRun = end.used
         instructions.endRun()
         return Evaluation(
@@ -114,8 +131,32 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
         )
     }
 
-    /** One evaluation's document, its parameter values and its sketches, solved before any feature applies. */
-    private class Run(val document: Document, val parameters: Map<String, Quantity>, val sketches: Map<FeatureId, SketchComputed>) {
+    private fun keepOnly(keys: Set<String>) {
+        cache.keys.retainAll(keys)
+        elementResults.keys.retainAll(keys)
+        sketchResults.keys.retainAll(keys)
+    }
+
+    /** Raised before a feature applies when the evaluation's request has been superseded. */
+    private class Superseded : RuntimeException("the evaluation was superseded")
+
+    /**
+     * One evaluation's document, its parameter values and its sketches, solved before any feature applies, and whether
+     * its request has been superseded. [consulted] collects the cache keys it has read, for when it stops early.
+     */
+    private class Run(
+        val document: Document,
+        val parameters: Map<String, Quantity>,
+        val sketches: Map<FeatureId, SketchComputed>,
+        val superseded: () -> Boolean,
+    ) {
+        val consulted: MutableSet<String> = sketches.values.mapTo(HashSet()) { it.key }
+
+        /** Stops the evaluation here if its request has been superseded. */
+        fun checkWanted() {
+            if (superseded()) throw Superseded()
+        }
+
         /** The sketch [feature] sweeps, if it sweeps one. */
         fun sketchOf(feature: Feature): FeatureId? =
             ((feature.definition as? FeatureDefinition.Extrude)?.profile as? ProfileDefinition.Sketched)?.sketch
@@ -202,6 +243,7 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
         }.distinct().sorted().map { "$it=${run.parameters.getValue(it).key}" }
         val swept = features.mapNotNull { run.sketchOf(it)?.let { sketch -> run.sketches[sketch]?.key } }
         val key = "element $element|${run.document.elements.filter { it.id in inside }}|$features|$read|$swept"
+        run.consulted += key
         val result = elementResults.getOrPut(key) { Model().scope(element, run) }
         return result.copy(used = result.used + key)
     }
@@ -227,6 +269,8 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
         val key = "${feature.definition}|$read|${inputs.joinToString {
             "$it=${identities[it]}"
         }}|${run.sketchKeyOf(feature, bodies).orEmpty()}"
+        run.checkWanted()
+        run.consulted += key
         val computed = cache.getOrPut(key) {
             computations++
             Computation(feature, run, bodies).result()
@@ -302,7 +346,8 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
                     Computed(mapOf(id to solid), emptyList(), FeatureOutcome.Done(created = listOf(id)))
                 }
                 is ExtrudeOperation.Cut -> cut(solid, resolve(solid, operation.targets, joining = false))
-                is ExtrudeOperation.Join -> join(solid, resolve(solid, operation.targets, joining = true))
+                is ExtrudeOperation.Join -> join(solid, resolve(solid, operation.targets, joining = true).resolution)
+                is ExtrudeOperation.Intersect -> intersect(solid, resolve(solid, operation.targets, joining = false))
             }
         }
 
@@ -364,13 +409,18 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
                 is Checked.Accepted -> value.value
                 is Checked.Rejected -> throw FeatureFailure(Problem("$what '$expression': ${value.diagnostics.first().message}"))
             }
-            if (quantity.dimension != Dimension.LENGTH) {
-                throw FeatureFailure(Problem("$what '$expression' is ${quantity.dimension}, not a length"))
+            val problem = when {
+                quantity.dimension != Dimension.LENGTH -> Problem("$what '$expression' is ${quantity.dimension}, not a length")
+                !quantity.value.isFinite() -> Problem(notFinite(what, expression), remedy = NOT_FINITE_REMEDY)
+                else -> return quantity.value
             }
-            return quantity.value
+            throw FeatureFailure(problem)
         }
 
-        private fun resolve(tool: Body, scope: TargetScope, joining: Boolean): TargetResolution {
+        /** The targets [scope] picks for [tool], and the volume each body found overlapping it shares with it. */
+        private inner class Resolved(val resolution: TargetResolution, val shared: Map<BodyId, Body>)
+
+        private fun resolve(tool: Body, scope: TargetScope, joining: Boolean): Resolved {
             val missing = scope.include.filterNot { it in bodies }
             if (missing.isNotEmpty()) {
                 throw FeatureFailure(
@@ -381,15 +431,20 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
                 )
             }
             val candidates = bodies.keys.sorted().filter { it.creator != feature.id }
-            return TargetResolution(candidates.map { decide(it, bodies.getValue(it), tool, scope, joining) })
+            val decided = candidates.map { decide(it, bodies.getValue(it), tool, scope, joining) }
+            return Resolved(
+                TargetResolution(decided.map { it.first }),
+                decided.mapNotNull { (decision, shared) -> shared?.let { decision.body to it } }.toMap(),
+            )
         }
 
-        private fun decide(id: BodyId, body: Body, tool: Body, scope: TargetScope, joining: Boolean): TargetDecision = when {
-            id in scope.exclude -> TargetDecision(id, TargetReason.EXCLUDED)
+        /** Whether body [id] is a target of [tool] under [scope], and what it shares with [tool] where that was found. */
+        private fun decide(id: BodyId, body: Body, tool: Body, scope: TargetScope, joining: Boolean): Pair<TargetDecision, Body?> = when {
+            id in scope.exclude -> TargetDecision(id, TargetReason.EXCLUDED) to null
             scope.mode == TargetMode.LISTED ->
-                TargetDecision(id, if (id in scope.include) TargetReason.LISTED else TargetReason.NOT_LISTED)
-            id in scope.include -> TargetDecision(id, TargetReason.FORCED_IN)
-            !body.bounds.overlaps(tool.bounds, tolerance.linear) -> TargetDecision(id, TargetReason.APART)
+                TargetDecision(id, if (id in scope.include) TargetReason.LISTED else TargetReason.NOT_LISTED) to null
+            id in scope.include -> TargetDecision(id, TargetReason.FORCED_IN) to null
+            !body.bounds.overlaps(tool.bounds, tolerance.linear) -> TargetDecision(id, TargetReason.APART) to null
             else -> {
                 val shared = kernel(Booleans.intersect(body, tool, tolerance))
                 val volume = if (shared.isEmpty) 0.0 else MassProperties.of(shared).volume
@@ -398,7 +453,7 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
                     joining && sharesFace(body, tool) -> TargetReason.SHARES_FACE
                     else -> TargetReason.TOUCHES_ONLY
                 }
-                TargetDecision(id, reason, volume)
+                TargetDecision(id, reason, volume) to shared
             }
         }
 
@@ -406,8 +461,17 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
         private fun sharesFace(body: Body, tool: Body): Boolean =
             kernel(Booleans.union(body, tool, tolerance)).shells.size < body.shells.size + tool.shells.size
 
-        private fun cut(tool: Body, targets: TargetResolution): Computed {
-            val results = targets.targets.associateWith { kernel(Booleans.subtract(bodies.getValue(it), tool, tolerance)) }
+        private fun cut(tool: Body, targets: Resolved): Computed =
+            eachTarget(tool, targets.resolution) { kernel(Booleans.subtract(bodies.getValue(it), tool, tolerance)) }
+
+        /** Each target keeps what it shares with [tool], found already when the target was decided by its overlap. */
+        private fun intersect(tool: Body, targets: Resolved): Computed = eachTarget(tool, targets.resolution) {
+            targets.shared[it] ?: kernel(Booleans.intersect(bodies.getValue(it), tool, tolerance))
+        }
+
+        /** Every target replaced by what [result] makes of it; a target left empty is used up. */
+        private fun eachTarget(tool: Body, targets: TargetResolution, result: (BodyId) -> Body): Computed {
+            val results = targets.targets.associateWith(result)
             val changed = results.filterValues { !it.isEmpty }
             val removed = results.keys.filterNot { it in changed }
             return Computed(

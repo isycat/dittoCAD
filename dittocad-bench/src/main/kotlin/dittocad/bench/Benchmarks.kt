@@ -89,14 +89,17 @@ private fun modelTimings(): List<Timing> {
     )
 }
 
-private const val BLOCK_SCRIPT = "val size = param(\"size\", 40.mm)\nbody(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
+private const val BLOCK_SCRIPT = "val size by param(40.mm)\nbody(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
 
-private const val COMB_SCRIPT = "val pitch = param(\"pitch\", 12.mm)\n" +
+private const val COMB_SCRIPT = "val pitch by param(12.mm)\n" +
     "body(\"comb\", union((0 until 4).map { i -> box(8.mm, 30.mm, 10.mm).move(pitch * i, 0.mm, 0.mm) }))\n"
 
+/** A block whose size is read from the model's parameter `thickness`. */
+private const val READING_SCRIPT = "body(\"block\", box(thickness * 2, thickness * 2, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
+
 /** The app's sample: a plate drawn in the window, a block written as a script, one hole through both. */
-private fun sample(block: String): Document = Document()
-    .withParameter("thickness", "20 mm")
+private fun sample(block: String, thickness: String = "20 mm"): Document = Document()
+    .withParameter("thickness", thickness)
     .withParameter("hole", "8 mm")
     .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness")).first
     .adding("block", FeatureDefinition.Code(block)).first
@@ -115,22 +118,35 @@ private fun coldScriptTiming(): Timing = once("run the sample block script, firs
     KotlinScripts().run(BLOCK_SCRIPT, emptyMap())
 }
 
+/**
+ * A script is compiled once per edit to its structure; every other run reuses the compilation: evaluating again, a
+ * parameter changing, and a number edited, as a control's edit or drag edits it.
+ */
 private fun scriptTimings(): List<Timing> {
     val scripts = KotlinScripts()
     val evaluator = Evaluator(scripts = scripts).also { it.evaluate(sample(BLOCK_SCRIPT)) }
-    val sizes = generateSequence(41) { it + 1 }.map { "$it" }.iterator()
-    val edited = generateSequence(41) { it + 1 }.map { size -> BLOCK_SCRIPT.replace("40.mm", "$size.mm") }.iterator()
+    val reading = Evaluator(scripts = scripts).also { it.evaluate(sample(READING_SCRIPT)) }
+    val counter = generateSequence(41) { it + 1 }.iterator()
     val unchanged = sample(BLOCK_SCRIPT).also { evaluator.evaluate(it) }
     return listOf(
-        time("run the sample block script") { scripts.run(BLOCK_SCRIPT, emptyMap()) },
-        time("run the comb script (a loop of four teeth)") { scripts.run(COMB_SCRIPT, emptyMap()) },
-        time("re-evaluate the sample after editing its script: the script runs, the block and the cut rebuild") {
-            evaluator.evaluate(sample(edited.next()))
+        time("compile and run the sample block script, new to the front end") {
+            KotlinScripts().run(BLOCK_SCRIPT, emptyMap())
+        },
+        time("run the sample block script, compiled") { scripts.run(BLOCK_SCRIPT, emptyMap()) },
+        time("run the sample block script with a number edited, compiled") {
+            scripts.run(BLOCK_SCRIPT.replace("40.mm", "${counter.next()}.mm"), emptyMap())
+        },
+        time("run the comb script (a loop of four teeth), compiled") { scripts.run(COMB_SCRIPT, emptyMap()) },
+        time("re-evaluate the sample after an edit to its script's structure: compiled, run, the block and the cut rebuilt") {
+            evaluator.evaluate(sample("// edit ${counter.next()}\n$BLOCK_SCRIPT"))
         },
         time("re-evaluate the sample after a control edit, the rewrite included") {
-            val value = checkNotNull(ControlValue.parse("${sizes.next()} mm"))
+            val value = checkNotNull(ControlValue.parse("${counter.next()} mm"))
             val source = checkNotNull(scripts.withControl(BLOCK_SCRIPT, ControlId("size"), value).valueOrNull())
             evaluator.evaluate(sample(source))
+        },
+        time("re-evaluate the sample after changing a parameter its script reads") {
+            reading.evaluate(sample(READING_SCRIPT, thickness = "${counter.next()} mm"))
         },
         time("re-evaluate the sample with its script unchanged") { evaluator.evaluate(unchanged) },
     )
@@ -189,7 +205,8 @@ private fun solverTimings(): List<Timing> {
 /** Times the slice's operations and prints a table; the first argument, if any, is a file to write it to as well. */
 fun main(args: Array<String>) {
     val cold = coldScriptTiming()
-    val timings = kernelTimings() + modelTimings() + listOf(cold) + scriptTimings() + viewportTimings() + solverTimings() + numberTimings()
+    val timings = kernelTimings() + modelTimings() + scaleTimings() + listOf(cold) + scriptTimings() + viewportTimings() +
+        solverTimings() + numberTimings()
     val report = buildString {
         appendLine("| Operation | Runs | Median ms | Best ms |")
         appendLine("|---|---:|---:|---:|")

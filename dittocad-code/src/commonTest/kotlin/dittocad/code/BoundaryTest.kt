@@ -52,6 +52,24 @@ class BoundaryTest {
     }
 
     @Test
+    fun aBareNumberAddedToALengthIsWrittenInTheLengthsUnit() {
+        val values = mapOf("t" to Quantity.length(20.0), "a" to Quantity.of(30.0, Unit.DEGREE), "n" to Quantity.number(2.0))
+        val units = mapOf(Dimension.LENGTH to Unit.MILLIMETRE, Dimension.ANGLE to Unit.DEGREE)
+        fun written(text: String) = accepted(parseMaths(text)).withUnitsWritten(values::get, units::get).toMaths()
+        assertEquals("t + 5 mm", written("t + 5"))
+        assertEquals("5 mm + t", written("5 + t"))
+        assertEquals("t - 2.5 mm + 1 mm", written("t - 2.5 + 1"))
+        assertEquals("2 * t - 1 mm", written("2 * t - 1"))
+        assertEquals("-3 mm + t", written("-3 + t"))
+        assertEquals("a + 15 deg", written("a + 15"))
+        assertEquals("max(t, t + 3 mm)", written("max(t, t + 3)"))
+        listOf("n + 1", "t * 2", "t / 4", "10 + 5", "t + 1 in", "h + 2", "t + (2 + 3)").forEach { kept ->
+            assertEquals(kept, written(kept), "kept as written")
+        }
+        assertIs<Evaluated.Failed>(accepted(parseMaths("t + 5")).evaluate(values::get), "evaluating stays strict")
+    }
+
+    @Test
     fun aControlValueIsASignedNumberWithAUnit() {
         assertEquals(ControlValue(Decimal.of("2.5")!!, Unit.MILLIMETRE, negative = true), ControlValue.parse("-2.5 mm"))
         assertEquals("1 in", ControlValue.parse("1in").toString())

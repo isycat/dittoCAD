@@ -1,5 +1,7 @@
 package dittocad.kernel.boolean
 
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.wrapped
@@ -44,7 +46,13 @@ internal class Simplifier(private val tolerance: Tolerance) {
         }
     }
 
-    private fun joinEdges(faces: List<Face>): List<Face> = generateSequence(faces, ::joinOnce).last()
+    /** Joins edges until no vertex joins two of one curve. Each join takes one use of an edge away, so it stops within as many. */
+    private fun joinEdges(faces: List<Face>): List<Face> {
+        val uses = faces.sumOf { face -> face.loops.sumOf { it.coedges.size } }
+        val (joins, joined) = generateSequence(faces, ::joinOnce).withIndex().take(uses + 1).last()
+        if (joins == uses) fail(FailureKind.LIMIT_EXCEEDED, "joining edges did not finish within the faces' $uses edge uses")
+        return joined
+    }
 
     /** Joins the edges at one vertex where two edges of one curve meet, or returns null when there is none. */
     private fun joinOnce(faces: List<Face>): List<Face>? {

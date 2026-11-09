@@ -19,7 +19,10 @@ class Picking(scene: Scene) {
     }
 
     /** The face [ray] meets first, or null where it meets none. */
-    fun faceAt(ray: Ray): FaceKey? {
+    fun faceAt(ray: Ray): FaceKey? = hitAt(ray)?.first
+
+    /** The face [ray] meets first and how far along the ray it meets it, or null where it meets none. */
+    fun hitAt(ray: Ray): Pair<FaceKey, Double>? {
         var nearest = Double.POSITIVE_INFINITY
         var found: FaceKey? = null
         for ((key, mesh, bounds) in faces) {
@@ -30,7 +33,7 @@ class Picking(scene: Scene) {
                 found = key
             }
         }
-        return found
+        return found?.let { it to nearest }
     }
 
     private fun nearestHit(ray: Ray, mesh: FaceMesh): Double {

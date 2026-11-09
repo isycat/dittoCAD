@@ -115,6 +115,7 @@ object Commands {
         val sketch = view.sketch
         val editing = view.editing
         when {
+            view.reaching != null -> view.reaching = null
             sketch.feature != null && sketch.placed.isNotEmpty() -> sketch.placed = emptyList()
             sketch.feature != null && sketch.picked.isNotEmpty() -> sketch.pick(null, adding = false)
             sketch.feature != null && sketch.tool != SketchTool.SELECT -> sketch.use(SketchTool.SELECT)
@@ -207,7 +208,7 @@ object Commands {
             available = {
                 it.hasPart { part ->
                     part.view.selection != Selection.Empty || part.view.editing != null ||
-                        part.view.sketch.feature != null
+                        part.view.sketch.feature != null || part.view.reaching != null
                 }
             },
         ) { workspace -> back(workspace.part) },

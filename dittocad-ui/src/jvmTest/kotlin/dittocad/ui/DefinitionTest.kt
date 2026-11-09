@@ -1,10 +1,11 @@
 package dittocad.ui
 
 import dittocad.code.units.Dimension
+import dittocad.code.units.Quantity
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** What a field keeps of what is typed: a bare number gets the field's unit written out; anything else is kept as typed. */
+/** What a field keeps of what is typed: a bare number gets its unit written out, alone or beside a length; the rest is kept. */
 class DefinitionTest {
     @Test
     fun aBareNumberInALengthFieldIsKeptInMillimetres() {
@@ -21,6 +22,16 @@ class DefinitionTest {
         listOf("10 mm", "1 in", "thickness", "thickness / 2", "hole + 1 mm", "10 + 5", "-thickness").forEach { typed ->
             assertEquals(typed, definitionOf(typed, Dimension.LENGTH))
         }
+    }
+
+    @Test
+    fun aBareNumberAddedToALengthIsKeptWithTheLengthsUnit() {
+        val parameters = mapOf("thickness" to Quantity.length(20.0), "count" to Quantity.number(3.0))
+        assertEquals("thickness + 5 mm", definitionOf("thickness + 5", Dimension.LENGTH, parameters))
+        assertEquals("thickness * 2 - 1.5 mm", definitionOf("thickness * 2 - 1.5", dimension = null, parameters))
+        assertEquals("count + 1", definitionOf("count + 1", dimension = null, parameters), "a plain number beside a plain number")
+        val check = expressionCheck(parameters, Dimension.LENGTH)("thickness + 5")
+        assertEquals(FieldCheck.Valid(shown = "25 mm", definition = "thickness + 5 mm"), check)
     }
 
     @Test

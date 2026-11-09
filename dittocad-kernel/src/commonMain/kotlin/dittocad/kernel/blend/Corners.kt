@@ -3,16 +3,26 @@ package dittocad.kernel.blend
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Meeting
 import dittocad.kernel.geometry.MitreSeam
+import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.PlanarPath
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TorusSection
+import dittocad.kernel.geometry.Touch
+import dittocad.kernel.geometry.branchToward
 import dittocad.kernel.geometry.curveSurfaceContact
+import dittocad.kernel.geometry.wrapped
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Coedge
@@ -465,18 +475,14 @@ internal fun Corners.wrapJoint(vertex: Vertex, a: Sweep, b: Sweep, between: (Fac
         (wall cross core.direction).length <= tolerance.angular && abs(wall dot outwardNormal(s)) <= tolerance.angular
     }
     val (convex, concave) = if (a.convex) a to b else b to a
-    val (core, wrapper) = listOf(convex to concave, concave to convex).firstOrNull { (core, wrapper) -> square(wrapper, core) }
-        ?: fail(
-            FailureKind.UNSUPPORTED_GEOMETRY,
-            "convex and concave blends meeting at a vertex whose faces are not square to each other are not built yet",
-            listOf(vertex.position),
-            listOf(a.forward.name, a.backward.name, b.other(s).name),
-        )
-    val radius = (core.section as? Section.Round)?.radius ?: fail(
+    val squared = listOf(convex to concave, concave to convex).firstOrNull { (core, wrapper) -> square(wrapper, core) }
+    val radius = (convex.section as? Section.Round)?.radius ?: fail(
         FailureKind.UNSUPPORTED_GEOMETRY,
         "convex and concave chamfers meeting at a vertex are not built yet",
         listOf(vertex.position),
     )
+    if (squared == null) return ObliqueWrap(vertex, Wrapping(convex, concave, s), between, name, tolerance).joint()
+    val (core, wrapper) = squared
     val (x, y) = core.other(s) to wrapper.other(s)
     val g = between(x, y)
     val inward = if (core.convex) 1.0 else -1.0

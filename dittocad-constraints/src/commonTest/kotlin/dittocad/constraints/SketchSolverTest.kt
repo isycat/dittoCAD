@@ -100,4 +100,18 @@ class SketchSolverTest {
     private fun assertNear(expected: Double, actual: Double) {
         assertTrue(abs(expected - actual) < 1e-7, "expected $expected, got $actual")
     }
+
+    /** Three distances that need a triangle, drawn nearly in a line, take more steps than one for each unknown. */
+    @Test
+    fun aSketchThatDoesNotSettleWithinItsStepsSaysSoRatherThanNamingAConflict() {
+        val system = SketchSystem(
+            listOf(Vec2(0.0, 0.0), Vec2(1.0, 0.0), Vec2(2.0, 0.1)),
+            emptyList(),
+            setOf(0),
+            listOf(SketchRelation.Distance(0, 1, 50.0), SketchRelation.Distance(1, 2, 50.0), SketchRelation.Distance(0, 2, 70.0)),
+        )
+        val unsettled = assertIs<SketchSolution.Unsettled>(SketchSolver(stepsPerUnknown = 1).solve(system))
+        assertEquals(5, unsettled.steps, "one for each of the four unknowns, and one more")
+        assertIs<SketchSolution.Solved>(solver.solve(system))
+    }
 }

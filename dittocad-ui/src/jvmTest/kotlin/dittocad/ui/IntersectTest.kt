@@ -1,0 +1,42 @@
+package dittocad.ui
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.v2.runComposeUiTest
+import dittocad.kernel.check.MassProperties
+import dittocad.model.document.BodyId
+import dittocad.model.document.ExtrudeOperation
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+/** An extrusion made to intersect from the inspector's Makes choice, as a user does it, off-screen. */
+@OptIn(ExperimentalTestApi::class)
+class IntersectTest {
+    @Test
+    fun theThroughHoleMadeAnIntersectionLeavesEachBodyTheHalfOfTheCylinderInsideIt() = runComposeUiTest {
+        val session = Session(SampleModel.document(), SampleModel.TITLE)
+        setContent { App(Workspace(session)) }
+        onAllNodesWithTag(VOLUME_ROW)[2].performClick()
+        onNodeWithContentDescription("Intersect").performClick()
+        waitForIdle()
+        val hole = session.document.feature(FeatureId("F3")).definition as FeatureDefinition.Extrude
+        assertIs<ExtrudeOperation.Intersect>(hole.operation)
+        assertEquals(emptyList(), session.evaluation.problems)
+        // The hole's cylinder, radius 8 mm, stands on the plate's edge at x = 70: half of it lies in each body.
+        val half = PI * 8.0 * 8.0 / 2 * 20.0
+        listOf(BodyId("F1"), BodyId("F2/block")).forEach { body ->
+            val volume = MassProperties.of(session.evaluation.bodies.getValue(body)).volume
+            assertTrue(abs(volume - half) < 1e-9 * half, "$body keeps $volume, not $half")
+        }
+        onAllNodesWithText("intersect").fetchSemanticsNodes().let { assertTrue(it.isNotEmpty(), "the elements panel names it") }
+    }
+}

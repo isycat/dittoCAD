@@ -40,12 +40,12 @@ fun intersect(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb? = null
 private fun traced(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?): SurfaceIntersection = when {
     region == null -> SurfaceIntersection.Unsupported("a curve with no closed form is traced only within the region where it is wanted")
     a.coincidesWith(b, tolerance, region.center) -> SurfaceIntersection.Coincident
-    else -> branchesOrGap { tracedBranches(a, b, region) }
+    else -> intersectionOrGap { SurfaceIntersection.Curves(tracedBranches(a, b, region)) }
 }
 
-/** The branches [find] gives, or the gap it ran into, such as a point where the surfaces touch. */
-private fun branchesOrGap(find: () -> List<Curve>): SurfaceIntersection = when (val found = outcomeOf(find)) {
-    is Outcome.Done -> SurfaceIntersection.Curves(found.value)
+/** The curves [find] gives, or the gap it ran into, such as a point where the surfaces osculate. */
+private fun intersectionOrGap(find: () -> SurfaceIntersection.Curves): SurfaceIntersection = when (val found = outcomeOf(find)) {
+    is Outcome.Done -> found.value
     is Outcome.Failed -> SurfaceIntersection.Unsupported(found.failure.message)
 }
 
@@ -100,7 +100,7 @@ private fun cylinderSphere(cylinder: Cylinder, sphere: Sphere, tolerance: Tolera
     val offset = sphere.frame.origin - cylinder.frame.origin
     val foot = cylinder.frame.origin + axis * (offset dot axis)
     if (foot.distanceTo(sphere.frame.origin) > tolerance.linear) {
-        return branchesOrGap { rulingBranches(cylinder, sphere, sphere.quadric(cylinder.frame.origin)) }
+        return intersectionOrGap { rulingBranches(cylinder, sphere, sphere.quadric(cylinder.frame.origin)) }
     }
     val excess = sphere.radius - cylinder.radius
     val circle = { height: Double ->
@@ -191,7 +191,7 @@ private fun crossedCylinders(a: Cylinder, b: Cylinder, tolerance: Tolerance): Su
     val normal = a.frame.z cross b.frame.z
     val skew = ((b.frame.origin - a.frame.origin) dot normal) / normal.length
     if (abs(skew) > tolerance.linear || abs(a.radius - b.radius) > tolerance.linear) {
-        return branchesOrGap { rulingBranches(a, b, b.quadric(a.frame.origin)) }
+        return intersectionOrGap { rulingBranches(a, b, b.quadric(a.frame.origin)) }
     }
     val meeting = axesMeeting(a, b)
     val ellipses = listOf(a.frame.z - b.frame.z, a.frame.z + b.frame.z).flatMap { bisector ->

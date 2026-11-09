@@ -26,11 +26,12 @@ object DocumentFormat {
     fun decode(text: String): Document {
         val tree = json.parseToJsonElement(text).jsonObject
         val written = tree[VERSION_KEY]?.jsonPrimitive?.int ?: (SCRIPTS - 1)
-        val document = json.decodeFromJsonElement(Document.serializer(), tree)
-        require(document.format == Document.FORMAT) { "not a dittoCAD document (format '${document.format}')" }
+        // The version is checked before the rest is read: a newer file may hold kinds this build does not know.
         require(written <= Document.VERSION) {
             "the document was saved by format version $written; this build reads up to ${Document.VERSION}"
         }
+        val document = json.decodeFromJsonElement(Document.serializer(), tree)
+        require(document.format == Document.FORMAT) { "not a dittoCAD document (format '${document.format}')" }
         val programs = document.features.filter { it.definition is FeatureDefinition.Code }.takeIf { written < SCRIPTS }.orEmpty()
         require(programs.isEmpty()) {
             "the code features ${programs.joinToString { "'${it.name}' (${it.id})" }} are programs in the first slice's language, " +

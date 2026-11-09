@@ -59,7 +59,7 @@ val siteTask = tasks.register<Sync>("site") {
         into("composeResources/com.isycat.compose.resources")
     }
     from(layout.projectDirectory.dir("page"))
-    from(rootProject.layout.projectDirectory.file("docs/icon_2.png")) { rename { "icon.png" } }
+    from(rootProject.layout.projectDirectory.file("branding/icon_2.png")) { rename { "icon.png" } }
     into(site)
 }
 

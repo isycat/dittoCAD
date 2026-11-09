@@ -3,6 +3,7 @@ package dittocad.kernel.geometry
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** A trigonometric polynomial of degree two: `c0 + c1 cos θ + s1 sin θ + c2 cos 2θ + s2 sin 2θ`. */
 internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Double = 0.0, val c2: Double = 0.0, val s2: Double = 0.0) {
@@ -43,7 +44,30 @@ internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Doubl
      * at most one, found where the sign changes. A span narrower than [ROOT_WIDTH] that is neither is a double zero.
      */
     fun zeros(): List<Zero> = (0 until START_SPANS).flatMap { zerosIn(TWO_PI * it / START_SPANS, TWO_PI * (it + 1) / START_SPANS) }
-        .fold(emptyList()) { kept, zero -> if (kept.isNotEmpty() && zero.at - kept.last().at <= MERGE) kept else kept + zero }
+        .fold(emptyList<Zero>()) { kept, zero -> if (kept.isNotEmpty() && zero.at - kept.last().at <= MERGE) kept else kept + zero }
+        .let(::doubled)
+
+    /**
+     * Near a double zero the values lie within rounding of zero over a span as wide as √(noise / bend), where their
+     * slope is no larger than √(noise · bend): zeros found there are one double zero, at their middle.
+     */
+    private fun doubled(found: List<Zero>): List<Zero> {
+        val flat = sqrt(noise * bend) * FLAT_SLOPES
+        val faint = { zero: Zero -> zero.double || abs(rate(zero.at)) <= flat }
+        return found.fold(emptyList<List<Zero>>()) { groups, zero ->
+            val joins =
+                groups.lastOrNull()?.last()?.let { last -> faint(last) && faint(zero) && zero.at - last.at <= DOUBLE_SPREAD } == true
+            if (joins) groups.dropLast(1) + listOf(groups.last() + zero) else groups + listOf(listOf(zero))
+        }.map { group ->
+            if (group.size == 1 &&
+                !faint(group.single())
+            ) {
+                group.single()
+            } else {
+                Zero(group.sumOf { it.at } / group.size, double = true)
+            }
+        }
+    }
 
     private fun zerosIn(from: Double, to: Double): List<Zero> {
         val middle = (from + to) / 2
@@ -69,6 +93,8 @@ internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Doubl
         const val ROUNDING = 8e-16
         const val ROOT_WIDTH = 1e-12
         const val MERGE = 4e-12
+        const val FLAT_SLOPES = 4.0
+        const val DOUBLE_SPREAD = 1e-6
 
         /** cos 2θ and sin 2θ have second derivatives four times their size. */
         const val SECOND_BEND = 4.0

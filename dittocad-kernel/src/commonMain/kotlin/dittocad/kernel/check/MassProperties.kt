@@ -3,6 +3,9 @@ package dittocad.kernel.check
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.IntersectionCurve
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -18,8 +21,10 @@ data class MassProperties(val volume: Double, val area: Double, val centroid: Ve
     companion object {
         /**
          * Each face integrates over its parameter region by Green's theorem as `-∮ H du`, with `H` the integral of the
-         * integrand along v. Both integrals are Gauss–Legendre, which is exact for the polynomial integrands of planes
-         * and converges spectrally for the trigonometric ones of curved surfaces.
+         * integrand along v. Both integrals are Gauss–Legendre, which converges spectrally for the trigonometric
+         * integrands of curved surfaces. On a surface linear in v (planes, cylinders, cones) the integrands are
+         * polynomials of degree three at most along v, and on a plane along a straight edge as well, so two points
+         * integrate them exactly there.
          */
         fun of(body: Body): MassProperties {
             val total = body.faces.fold(Integrals.ZERO) { sum, face -> sum + face.boundaryIntegral() }
@@ -61,11 +66,13 @@ private fun Face.coedgeIntegral(coedge: Coedge): Integrals {
     val curve = coedge.edge.curve
     val from = coedge.startParameter
     val to = coedge.endParameter
+    val along = if (surface is Plane && curve is Line) TWO_POINT else SIXTEEN_POINT
+    val across = if (surface.linearInV) TWO_POINT else EIGHT_POINT
     return breaks(curve, from, to).zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
-        sum + gauss(a, b, SIXTEEN_POINT) { t ->
+        sum + gauss(a, b, along) { t ->
             val uv = surface.parameters(curve.point(t))
             val du = surface.uRate(uv, curve.derivative(t))
-            if (du == 0.0) Integrals.ZERO else gauss(0.0, uv.y, EIGHT_POINT) { v -> integrands(Vec2(uv.x, v)) } * du
+            if (du == 0.0) Integrals.ZERO else gauss(0.0, uv.y, across) { v -> integrands(Vec2(uv.x, v)) } * du
         }
     }
 }
@@ -80,6 +87,16 @@ private fun breaks(curve: Curve, from: Double, to: Double): List<Double> = when 
         val knots = curve.knots.flatMap { knot -> curve.period?.let { listOf(knot - it, knot, knot + it) } ?: listOf(knot) }
             .filter { it > low && it < high }
         val inner = (listOf(low) + knots.sorted() + high).zipWithNext { a, b -> listOf(a, (a + b) / 2) }.flatten().drop(1)
+        val ordered = listOf(low) + inner + high
+        if (from <= to) ordered else ordered.asReversed()
+    }
+    is TouchingBranch -> {
+        val (low, high) = minOf(from, to) to maxOf(from, to)
+        val inner = (
+            listOf(low) + curve.joins.filter {
+                it > low && it < high
+            } + high
+            ).zipWithNext { a, b -> listOf(a, (a + b) / 2) }.flatten().drop(1)
         val ordered = listOf(low) + inner + high
         if (from <= to) ordered else ordered.asReversed()
     }
@@ -103,6 +120,9 @@ private fun gauss(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: (Do
     val mid = (a + b) * 0.5
     return rule.fold(Integrals.ZERO) { sum, (x, w) -> sum + (f(mid + half * x) + f(mid - half * x)) * w } * half
 }
+
+/** The node and weight of the 2-point rule, positive half: exact for polynomials up to degree three. */
+private val TWO_POINT = listOf(0.5773502691896258 to 1.0)
 
 /** Nodes and weights of the 8-point rule, positive half. */
 private val EIGHT_POINT = listOf(

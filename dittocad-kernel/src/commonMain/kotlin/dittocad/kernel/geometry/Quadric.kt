@@ -1,5 +1,6 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.cos
@@ -32,7 +33,7 @@ internal fun Sphere.quadric(origin: Vec3): Quadric {
  * with `θ = m - w cos φ` over the span `m ± w` and the root's sign that of `sin φ`, so its parameter is smooth through
  * the turning points.
  */
-internal fun rulingBranches(cylinder: Cylinder, other: Surface, quadric: Quadric): List<IntersectionCurve> {
+internal fun rulingBranches(cylinder: Cylinder, other: Surface, quadric: Quadric): SurfaceIntersection.Curves {
     val q1 = cylinder.frame.x * cylinder.radius
     val q2 = cylinder.frame.y * cylinder.radius
     val w = cylinder.frame.z
@@ -52,19 +53,32 @@ internal fun rulingBranches(cylinder: Cylinder, other: Surface, quadric: Quadric
     val at = { theta: Double, sign: Double -> cylinder.point(Vec2(theta, height(theta, sign))) }
     val meeting = Meeting(cylinder, other)
     val zeros = discriminant.zeros()
-    zeros.firstOrNull { it.double && discriminant.bendAt(it.at) > 0.0 }?.let { touching(at(it.at, 1.0)) }
+    val touchAngles = zeros.filter { it.double && discriminant.bendAt(it.at) > 0.0 }.map { it.at }
     val crossings = zeros.filterNot { it.double }.map { it.at }
-    if (crossings.isEmpty()) {
-        if (discriminant(0.0) <= 0.0) return emptyList()
-        return listOf(1.0, -1.0).map { sign ->
+    val touched = { from: Double, to: Double -> touchAngles.any { wrapped(it, from, TWO_PI) < from + (to - from) } }
+    val plain = when {
+        crossings.isEmpty() && (discriminant(0.0) <= 0.0 || touchAngles.isNotEmpty()) -> emptyList()
+        crossings.isEmpty() -> listOf(1.0, -1.0).map { sign ->
             IntersectionCurve(cylinder, other, meeting.trace(0.0..TWO_PI, true) { theta -> at(theta, sign) })
         }
+        else -> crossings.zip(crossings.drop(1) + (crossings.first() + TWO_PI))
+            .filter { (from, to) -> discriminant((from + to) / 2) > 0.0 && !touched(from, to) }
+            .map { (from, to) ->
+                val middle = (from + to) / 2
+                val half = (to - from) / 2
+                val guide = { phi: Double -> at(middle - half * cos(phi), if (sin(phi) >= 0.0) 1.0 else -1.0) }
+                IntersectionCurve(cylinder, other, meeting.trace(0.0..TWO_PI, true, guide))
+            }
     }
-    val spans = crossings.zip(crossings.drop(1) + (crossings.first() + TWO_PI))
-    return spans.filter { (from, to) -> discriminant((from + to) / 2) > 0.0 }.map { (from, to) ->
-        val middle = (from + to) / 2
-        val half = (to - from) / 2
-        val guide = { phi: Double -> at(middle - half * cos(phi), if (sin(phi) >= 0.0) 1.0 else -1.0) }
-        IntersectionCurve(cylinder, other, meeting.trace(0.0..TWO_PI, true, guide))
-    }
+    if (touchAngles.isEmpty()) return SurfaceIntersection.Curves(plain)
+    val touches = touchAngles.map { Touch(cylinder, other, cylinder.point(Vec2(it, -beta(it) / a))) }
+    val reached = List(REGION_SAMPLES) { TWO_PI * it / REGION_SAMPLES }.filter { discriminant(it) >= 0.0 }
+        .flatMap { listOf(at(it, 1.0), at(it, -1.0)) } + touches.map(Touch::point)
+    val box = Aabb.of(reached)
+    val margin = Vec3(1.0, 1.0, 1.0) * (box.size.length * REGION_MARGIN + cylinder.radius * REGION_MARGIN)
+    val region = Aabb(box.min - margin, box.max + margin)
+    return SurfaceIntersection.Curves(plain + touchingBranches(meeting, touches, region), touches.map(Touch::point))
 }
+
+private const val REGION_SAMPLES = 64
+private const val REGION_MARGIN = 0.25

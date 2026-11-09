@@ -39,12 +39,12 @@ application {
     mainClass.set(appMain)
 }
 
-// ella's art (docs/icon_2.png) scaled by the app's own code (AppIcon.kt) into the exe's icon and the app's icon. It runs
+// ella's art (branding/icon_2.png) scaled by the app's own code (AppIcon.kt) into the exe's icon and the app's icon. It runs
 // on the compiled classes and the libraries, not the app's resources, which take its output.
-val artFile = rootProject.layout.projectDirectory.file("docs/icon_2.png")
+val artFile = rootProject.layout.projectDirectory.file("branding/icon_2.png")
 val iconFolder = layout.buildDirectory.dir("icons")
 val appIcons by tasks.registering(JavaExec::class) {
-    description = "Scales docs/icon_2.png into the exe's icon and the app's icon"
+    description = "Scales branding/icon_2.png into the exe's icon and the app's icon"
     classpath = files(sourceSets["main"].output.classesDirs, configurations.runtimeClasspath)
     mainClass.set("dittocad.desktop.AppIconKt")
     systemProperty("java.awt.headless", "true")

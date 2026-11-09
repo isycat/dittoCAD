@@ -20,6 +20,8 @@ data class Vec2(val x: Double, val y: Double) {
     val length: Double get() = sqrt(this dot this)
 
     fun distanceTo(other: Vec2): Double = (this - other).length
+
+    val isFinite: Boolean get() = x.isFinite() && y.isFinite()
 }
 
 /** A point or direction in model space, in millimetres. */

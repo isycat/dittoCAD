@@ -12,7 +12,7 @@ import dittocad.model.document.ProfileDefinition
 object SampleModel {
     const val TITLE = "sample model"
 
-    const val BLOCK_SOURCE = "val size = param(\"size\", 40.mm)\nbody(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
+    const val BLOCK_SOURCE = "val size by param(40.mm)\nbody(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
 
     fun document(): Document = Document()
         .withParameter("thickness", "20 mm")

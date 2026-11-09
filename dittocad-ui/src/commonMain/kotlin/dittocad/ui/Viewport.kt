@@ -39,6 +39,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.makerOf
+import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 import dittocad.viewport.DepthOrder
@@ -89,7 +90,9 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
         val look = remember(shown, picked, pointed, colors, editing, sketching, document, failed, lineWidth) {
             Look(marksOf(shown, Highlights(picked, pointed, failed), reach, colors), EDGES, lineWidth)
         }
-        val current by rememberUpdatedState(Picture(picking, camera, width to height, reach))
+        val corner = with(density) { CORNER_SNAP.toPx() }
+        val aim = remember(shown, picking, camera, width, height, corner) { Aim(shown, picking, camera, width to height, corner) }
+        val current by rememberUpdatedState(Picture(aim, reach))
         val reachPx = with(density) { SKETCH_REACH.toPx() }
         val sketchPointer by rememberUpdatedState(
             sketching?.let {
@@ -113,12 +116,20 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
         SketchOverlay(session, camera, width, height)
         val values = session.evaluation.parameters.document
         val (driven, onSet) = sizesShown(session, camera, values)
+        val shownHandles = handlesShown(session)
+        // Sizes keep clear of the handles, foot to tip.
+        val handleReach = with(density) { HANDLE_REACH.toPx() }
+        val handleSpots = shownHandles?.second.orEmpty().mapNotNull { onScreen(it, camera, width, height) }.flatMap {
+            listOf(it.at, it.at + it.along * handleReach)
+        }
         Dimensions(annotationsOf(session) + drawingSizes(session), camera, width, height, driven = driven, check = {
             expressionCheck(values, Dimension.LENGTH)
-        }, onSet = onSet)
-        handlesShown(session)?.let { (feature, handles) ->
-            DragHandles(session, handles, camera, width, height) { drag -> session.dragTo(feature, drag) }
+        }, onSet = onSet, avoid = handleSpots)
+        shownHandles?.let { (feature, handles) ->
+            val actions = HandleActions(set = { session.dragTo(feature, it) }, pick = { session.view.reaching = Reaching(feature, it) })
+            DragHandles(session, handles, camera, width, height, actions)
         }
+        session.view.reaching?.let { ReachOverlay(it, camera, width, height) }
         FailureMarkers(session, camera, width, height)
         if (shown.bodies.isEmpty() && sketching == null) {
             Caption(if (session.scene.bodies.isEmpty()) "Empty part" else "Every body is hidden", Modifier.align(Alignment.Center))
@@ -126,12 +137,17 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
     }
 }
 
-/** What the viewport shows now: the camera and image size, the meshes a pointer picks on, and which faces it may pick. */
-private class Picture(val picking: Picking, val camera: Camera, val size: Pair<Int, Int>, val reach: (FaceKey) -> Boolean) {
+/**
+ * What the viewport shows now: the camera and image size, the meshes a pointer picks on, which faces it may pick, and
+ * how near a corner a pointer must be, in pixels, to bring a size to it.
+ */
+private class Picture(val aim: Aim, val reach: (FaceKey) -> Boolean) {
     fun faceAt(at: Offset): FaceKey? {
-        val ray = camera.ray(at.x.toDouble(), at.y.toDouble(), size.first, size.second)
-        return picking.faceAt(ray)?.takeIf(reach)
+        val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
+        return aim.picking.faceAt(ray)?.takeIf(reach)
     }
+
+    fun reachAt(handle: Handle, at: Offset): Reach? = aim.reachAt(handle, at)
 }
 
 /**
@@ -226,6 +242,7 @@ private class ViewportGestures(private val session: Session, private val picture
     private fun moved(at: Offset, slop: Float, height: Int) {
         val button = held
         if (button == null) {
+            session.view.reaching?.let { it.toward = picture().reachAt(it.handle, at) }
             actions.sketch()?.hover(at) ?: actions.hover(picture().faceAt(at))
             return
         }
@@ -259,6 +276,10 @@ private class ViewportGestures(private val session: Session, private val picture
     }
 
     private fun click(button: PointerButton, at: Offset, adding: Boolean, double: Boolean) {
+        session.view.reaching?.let { waiting ->
+            if (button == PointerButton.Primary) reach(waiting, at) else session.view.reaching = null
+            return
+        }
         val face = picture().faceAt(at)
         val sketch = actions.sketch()
         when {
@@ -270,6 +291,19 @@ private class ViewportGestures(private val session: Session, private val picture
             sketch != null -> sketch.click(at, adding)
             double -> actions.opens(face)
             else -> session.view.select(face, adding)
+        }
+    }
+
+    /** Brings [waiting]'s size to what is clicked at [at]; a click on nothing stops waiting, one it cannot reach waits on. */
+    private fun reach(waiting: Reaching, at: Offset) {
+        val reach = picture().reachAt(waiting.handle, at)
+        if (reach == null) {
+            session.view.reaching = null
+            return
+        }
+        stepReaching(waiting, reach)?.let {
+            session.dragTo(waiting.feature, it)
+            session.view.reaching = null
         }
     }
 
@@ -323,17 +357,27 @@ internal fun handlesShown(session: Session): Pair<FeatureId, List<Handle>>? {
     if (session.view.sketch.feature != null) return null
     val values = session.evaluation.parameters.document
     val sketches = session.evaluation.sketches
-    fun of(id: FeatureId) = session.document.features.firstOrNull { it.id == id }?.let { handlesOf(it, values, sketches) }.orEmpty()
+    val facing = session.view.camera.facing
+    fun of(id: FeatureId) = session.document.features.firstOrNull { it.id == id }?.let { handlesOf(it, values, sketches, facing) }.orEmpty()
     return when (val selection = session.view.selection) {
-        is Selection.Feature -> selection.id to of(selection.id)
+        // A feature shows the handles of its sizes; the starts of its sides show when they are picked.
+        is Selection.Feature -> selection.id to of(selection.id).filterNot { it.start }
         is Selection.Faces -> selection.faces.singleOrNull()?.let { face ->
             val maker = makerOf(face.face.name)
             val mesh = session.scene.bodies.firstOrNull { it.id == face.body }?.mesh?.faces?.firstOrNull { it.face === face.face }
-            maker to handlesMoving(face, of(maker), mesh)
+            val moving = handlesMoving(face, of(maker), mesh)
+            maker to moving.ifEmpty { listOfNotNull(mesh?.let { handleNotMoving(face, it, whyNotMoving(session, maker)) }) }
         }
         else -> null
     }?.takeIf { it.second.isNotEmpty() }
 }
+
+/** Why no handle moves a face that [maker] made: what can change it instead, or that the way to move it is still to build. */
+private fun whyNotMoving(session: Session, maker: FeatureId): String =
+    when (session.document.features.firstOrNull { it.id == maker }?.definition) {
+        is FeatureDefinition.Code -> "Code makes this face: change it with its controls in the inspector"
+        else -> "No size moves this face alone: pushing or pulling any face is still to build"
+    }
 
 /** The sizes of what the open sketch's tool would draw next, live as the pointer moves, in the sketch's plane. */
 private fun drawingSizes(session: Session): List<Annotation> {
@@ -351,11 +395,11 @@ private fun drawingSizes(session: Session): List<Annotation> {
 /** What the selection shows: one face's sizes, or the clearance between two bodies' faces. */
 internal fun annotationsOf(session: Session): List<Annotation> {
     val faces = (session.view.selection as? Selection.Faces)?.faces.orEmpty()
-    if (faces.size == 1) return annotate(faces.single(), session.view.camera.target - session.view.camera.eye)
+    if (faces.size == 1) return annotate(faces.single(), session.view.camera.target - session.view.camera.eye, notation = Notation.ON_MODEL)
     val bodies = faces.map { key -> session.scene.bodies.first { it.id == key.body } }.distinct()
     if (faces.size != 2 || bodies.size != 2) return emptyList()
     val (distance, from, to) = meshClearance(bodies[0].mesh, bodies[1].mesh)
-    return listOf(clearance(distance, from, to, Session.CHORD_TOLERANCE))
+    return listOf(clearance(distance, from, to, Session.CHORD_TOLERANCE, Notation.ON_MODEL))
 }
 
 private const val ORBIT_RATE = 0.008
@@ -373,4 +417,7 @@ private val EDGE_WIDTH = 1.1.dp
 
 // How near the pointer must be to a sketch's point or curve to reach it.
 private val SKETCH_REACH = 8.dp
+
+// How near a corner the pointer must be to bring a size to the corner rather than to the point under it.
+private val CORNER_SNAP = 10.dp
 private const val FAILED = 0.55

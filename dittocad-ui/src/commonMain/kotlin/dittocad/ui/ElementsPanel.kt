@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.JoinInner
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Visibility
@@ -96,11 +97,18 @@ fun kindOf(feature: Feature): String = when (val definition = feature.definition
         ExtrudeOperation.NewBody -> "extrude"
         is ExtrudeOperation.Cut -> "cut"
         is ExtrudeOperation.Join -> "join"
+        is ExtrudeOperation.Intersect -> "intersect"
     }
 }
 
 /** Whether a feature adds material, as making or joining a body does, rather than taking it away. */
-private fun adds(feature: Feature): Boolean = (feature.definition as? FeatureDefinition.Extrude)?.operation !is ExtrudeOperation.Cut
+private fun adds(feature: Feature): Boolean = when ((feature.definition as? FeatureDefinition.Extrude)?.operation) {
+    is ExtrudeOperation.Cut, is ExtrudeOperation.Intersect -> false
+    else -> true
+}
+
+private fun intersects(feature: Feature): Boolean =
+    (feature.definition as? FeatureDefinition.Extrude)?.operation is ExtrudeOperation.Intersect
 
 /**
  * The elements panel: what the part, or the element being edited in place, is composed of, not its history. Its
@@ -173,6 +181,7 @@ private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
             sketch -> Icons.Outlined.Draw
             feature.definition is FeatureDefinition.Code -> Icons.Outlined.Code
             adds -> Icons.Outlined.AddCircleOutline
+            intersects(feature) -> Icons.Outlined.JoinInner
             else -> Icons.Outlined.RemoveCircleOutline
         }
         val tint = when {

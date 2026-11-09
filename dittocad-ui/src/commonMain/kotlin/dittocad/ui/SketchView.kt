@@ -251,14 +251,11 @@ fun resized(constraint: SketchConstraint, expression: String): SketchConstraint 
 }
 
 /** How a size reads: its value, after the expression that gives it where that says more. */
-private fun labelOf(expression: String, parameters: Map<String, Quantity>): String {
-    val value =
-        dittocad.model.evaluation.evaluateExpression(expression, parameters).valueOrNull()?.takeIf {
-            it.dimension == Dimension.LENGTH
-        }?.written(Notation.DEFAULT)
-            ?: return expression
-    return if (value == expression.trim()) value else "${expression.trim()} = $value"
-}
+private fun labelOf(expression: String, parameters: Map<String, Quantity>): String =
+    dittocad.model.evaluation.evaluateExpression(expression, parameters).valueOrNull()
+        ?.takeIf { it.dimension == Dimension.LENGTH }
+        ?.let { sizeLabel(expression, it) }
+        ?: expression
 
 /** How the viewport's pointer draws and picks in the sketch [feature] of [session], seen through [camera]. */
 class SketchPointer(

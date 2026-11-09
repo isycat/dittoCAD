@@ -75,9 +75,17 @@ private fun placed(
 }
 
 /** How a driven size reads: its value, after the expression that gives it where that is more than the value. */
-private fun labelOf(expression: String, parameters: Map<String, Quantity>): String {
-    val value = evaluateExpression(expression, parameters).valueOrNull()?.written(Notation.DEFAULT) ?: expression
-    return if (value == expression.trim()) value else "${expression.trim()} = $value"
+private fun labelOf(expression: String, parameters: Map<String, Quantity>): String =
+    evaluateExpression(expression, parameters).valueOrNull()?.let { sizeLabel(expression, it) } ?: expression
+
+/**
+ * How a size reads on the model: its [value], after the [expression] that gives it where that is more than the
+ * number itself, as a parameter's name or a formula is.
+ */
+internal fun sizeLabel(expression: String, value: Quantity): String {
+    val typed = expression.trim()
+    val shown = value.written(Notation.ON_MODEL)
+    return if (typed == shown || typed == value.written(Notation.DEFAULT)) shown else "$typed = $shown"
 }
 
 /** [definition] with the number [field] stands for written as [expression]. */

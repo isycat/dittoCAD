@@ -1,5 +1,6 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
@@ -16,6 +17,12 @@ import kotlin.math.sqrt
 sealed interface Surface {
     /** The span of u after which the surface repeats, or null. */
     val periodU: Double?
+
+    /**
+     * Whether the surface's points are linear in v: it runs straight along v, and what is integrated over it is a
+     * polynomial in v.
+     */
+    val linearInV: Boolean get() = false
 
     fun point(uv: Vec2): Vec3
 
@@ -94,12 +101,21 @@ class Scan(
 
     fun height(p: Vec3): Double = heightOf(p)
 
+    /** Whether all of [box] lies on one side of the plane, more than [margin] from it, so nothing in it crosses the path. */
+    fun clears(box: Aabb, margin: Double): Boolean {
+        val half = box.size * 0.5
+        val reach = abs(planeNormal.x) * half.x + abs(planeNormal.y) * half.y + abs(planeNormal.z) * half.z
+        return abs(offset(box.center)) > reach + margin
+    }
+
     fun pointAt(height: Double): Vec3 = surfacePoint(height)
 }
 
 /** A plane through [frame]'s origin, with [frame]'s z axis as natural normal and x and y as u and v. */
 data class Plane(val frame: Frame) : Surface {
     override val periodU: Double? get() = null
+
+    override val linearInV: Boolean get() = true
 
     override fun point(uv: Vec2): Vec3 = frame.origin + frame.x * uv.x + frame.y * uv.y
 
@@ -134,6 +150,8 @@ data class Plane(val frame: Frame) : Surface {
 /** A cylinder of [radius] around [frame]'s z axis; u is the angle from x, v the height, the natural normal outward. */
 data class Cylinder(val frame: Frame, val radius: Double) : Surface {
     override val periodU: Double get() = TWO_PI
+
+    override val linearInV: Boolean get() = true
 
     private fun radial(u: Double): Vec3 = frame.x * cos(u) + frame.y * sin(u)
 
@@ -263,6 +281,8 @@ data class Torus(val frame: Frame, val major: Double, val minor: Double, val sea
 /** A cone about [frame]'s z axis, of [radius] in its xy plane, growing by [slope] per unit of height; u the angle, v the height. */
 data class Cone(val frame: Frame, val radius: Double, val slope: Double) : Surface {
     override val periodU: Double get() = TWO_PI
+
+    override val linearInV: Boolean get() = true
 
     private fun around(u: Double): Vec3 = frame.x * cos(u) + frame.y * sin(u)
 

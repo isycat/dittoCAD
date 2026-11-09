@@ -9,6 +9,7 @@ import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
@@ -221,12 +222,28 @@ class IntersectionTest {
         curves.forEach(::assertOnBoth)
     }
 
-    /** A cylinder inside another, touching it at one point, where the curve they share crosses itself. */
+    /**
+     * A cylinder of radius 5 inside one of radius 10, touching it at one point: the curve they share is a figure of eight
+     * crossing itself there. Each lobe leaves the touching point along a null direction of the difference of the two
+     * surfaces' curvatures and comes back along the other; every point, near the crossing too, lies on both cylinders, and
+     * the two share the integrated volume.
+     */
     @Test
-    fun curvesThroughPointsWhereSurfacesTouchAreNotBuiltYet() {
+    fun cylindersTouchingInsideMeetInTwoLobesThroughTheTouchingPoint() {
         val outer = Cylinder(Frame.WORLD, 10.0)
         val inner = Cylinder(Frame.fromZ(Vec3(0.0, 5.0, 0.0), Vec3.X, Vec3.Y), 5.0)
-        val gap = assertIs<SurfaceIntersection.Unsupported>(intersect(outer, inner, tolerance))
-        assertTrue("touch rather than cross" in gap.reason && "not built yet" in gap.reason, gap.reason)
+        val lobes = assertIs<SurfaceIntersection.Curves>(intersect(outer, inner, tolerance)).curves.map { assertIs<TouchingBranch>(it) }
+        assertEquals(2, lobes.size, "one lobe each side of the touching point")
+        for (lobe in lobes) {
+            for (t in (0..200).map { lobe.span * it / 200 }) {
+                val p = lobe.point(t)
+                assertTrue(abs(outer.signedDistance(p)) < 1e-10 && abs(inner.signedDistance(p)) < 1e-10, "off a cylinder at $t: $p")
+            }
+            assertTrue(
+                lobe.point(0.0).distanceTo(Vec3(0.0, 10.0, 0.0)) < 1e-9 && lobe.point(lobe.span).distanceTo(Vec3(0.0, 10.0, 0.0)) < 1e-9,
+            )
+        }
+        val shared = Booleans.intersect(along(10.0, 40.0, "a"), across(5.0, -20.0, 20.0, 5.0)).orThrow()
+        assertNear(crossedVolume(10.0, 5.0, 5.0), checkedProperties(shared).volume, relative = 1e-8, what = "cylinders touching inside")
     }
 }

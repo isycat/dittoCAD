@@ -55,6 +55,12 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         }
     }
 
+    /** Ends an evaluation that stopped early: keeps what it and the last finished one used, and drops the rest. */
+    fun stopRun() {
+        built.keys.retainAll(usedThisRun + usedLastRun)
+        usedThisRun = HashSet()
+    }
+
     /** Ends an evaluation: keeps what this one and the one before used, and drops the rest. */
     fun endRun() {
         built.keys.retainAll(usedThisRun + usedLastRun)

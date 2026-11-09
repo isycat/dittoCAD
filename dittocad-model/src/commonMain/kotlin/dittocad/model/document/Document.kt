@@ -111,6 +111,14 @@ sealed interface ExtrudeOperation {
     @Serializable
     @SerialName("join")
     data class Join(val targets: TargetScope = TargetScope()) : ExtrudeOperation
+
+    /**
+     * Keeps of each target only the volume it shares with the swept volume: a target sharing none is used up. The volume
+     * itself stays part of the feature.
+     */
+    @Serializable
+    @SerialName("intersect")
+    data class Intersect(val targets: TargetScope = TargetScope()) : ExtrudeOperation
 }
 
 /** How a feature is defined. Visual and code-defined features share identities, parameters and evaluation. */
@@ -215,7 +223,8 @@ data class Document(
         const val FORMAT = "dittocad"
 
         // Version 2 adds elements, a version 1 part being all the part's own features; version 3 adds sketches, version 4
-        // sketches on faces; version 5 makes code features Kotlin scripts, and every file names its version.
-        const val VERSION = 5
+        // sketches on faces; version 5 makes code features Kotlin scripts, and every file names its version; version 6
+        // adds intersections.
+        const val VERSION = 6
     }
 }

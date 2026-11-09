@@ -100,7 +100,7 @@ private fun measuredLength(line: SketchCurve.Line, solved: SolvedSketch): Sketch
         lifted(frame, a),
         lifted(frame, b),
         aside(frame, a, b, middleOf(solved)),
-        Notation.DEFAULT.length(length),
+        Notation.ON_MODEL.length(length),
     )
     return SketchSize(DrivenSize("Length of ${line.id}", startingSize(length), annotation, measured = true)) { definition, expression ->
         definition.constrained(SketchConstraint.Distance(line.start, line.end, expression))
@@ -110,7 +110,7 @@ private fun measuredLength(line: SketchCurve.Line, solved: SolvedSketch): Sketch
 private fun measuredRadius(curve: SketchCurve, solved: SolvedSketch): SketchSize? {
     if (curve is SketchCurve.Line) return null
     val radius = solved.geometry.radii[curve.id] ?: return null
-    val annotation = radiusOf(curve, solved, "R ${Notation.DEFAULT.length(radius)}") ?: return null
+    val annotation = radiusOf(curve, solved, "R ${Notation.ON_MODEL.length(radius)}") ?: return null
     return SketchSize(DrivenSize("Radius of ${curve.id}", startingSize(radius), annotation, measured = true)) { definition, expression ->
         definition.constrained(SketchConstraint.Radius(curve.id, expression))
     }
@@ -129,8 +129,8 @@ data class LiveSize(val from: Vec2, val to: Vec2, val text: String, val radius: 
 fun liveSizes(mode: SketchMode): List<LiveSize> {
     val pointer = mode.pointer ?: return emptyList()
     val placed = mode.placed.map { it.at }
-    fun length(a: Vec2, b: Vec2, away: Vec2? = null) = LiveSize(a, b, Notation.DEFAULT.length(a.distanceTo(b)), away = away)
-    fun radius(centre: Vec2, rim: Vec2) = LiveSize(centre, rim, "R ${Notation.DEFAULT.length(centre.distanceTo(rim))}", radius = true)
+    fun length(a: Vec2, b: Vec2, away: Vec2? = null) = LiveSize(a, b, Notation.ON_MODEL.length(a.distanceTo(b)), away = away)
+    fun radius(centre: Vec2, rim: Vec2) = LiveSize(centre, rim, "R ${Notation.ON_MODEL.length(centre.distanceTo(rim))}", radius = true)
     return when (mode.tool) {
         SketchTool.SELECT -> emptyList()
         SketchTool.LINE -> listOfNotNull(placed.lastOrNull()?.let { length(it, pointer) })

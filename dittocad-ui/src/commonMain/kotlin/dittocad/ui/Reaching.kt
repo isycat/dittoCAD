@@ -1,0 +1,103 @@
+package dittocad.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.FeatureId
+import dittocad.numbers.Notation
+import dittocad.viewport.Camera
+import dittocad.viewport.Picking
+import dittocad.viewport.Ray
+import dittocad.viewport.Scene
+
+/**
+ * A size waiting for the model to be clicked, after a plain click on its handle: [handle] of [feature]'s. The next
+ * click brings the size to what the pointer is on: a vertex within a few pixels of it, else an edge, else the point
+ * on the face; [toward] is where it would go from where the pointer is now.
+ */
+class Reaching(val feature: FeatureId, val handle: Handle) {
+    var toward: Reach? by mutableStateOf(null)
+}
+
+/** What a target is on: a vertex, an edge or a face. */
+enum class Snapped { VERTEX, EDGE, FACE }
+
+/** Where a click would bring a size: the [point] on the model, where it is on the screen, the size that reaches it, and what it is [on]. */
+class Reach(val point: Vec3, val pixel: Offset, val length: Double, val on: Snapped) {
+    /** Whether the size can go there: a size is never zero or less. */
+    val reachable: Boolean get() = length > 0.0
+}
+
+/**
+ * Aiming at [scene] as [camera] shows it in an image of [size]: what the pointer is on, by [picking], and how near a
+ * vertex or an edge it must be, [snap] pixels, to aim at it rather than at the face beneath.
+ */
+class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: Pair<Int, Int>, val snap: Float) {
+    private val vertices = scene.bodies.flatMap { body ->
+        body.body.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }
+    }.distinct()
+    private val segments = scene.bodies.flatMap { body -> body.mesh.edges.flatMap { it.points.zipWithNext() } }
+
+    /**
+     * Where clicking at [pixel] would bring [handle]'s size: the vertex nearest the pointer within [snap] pixels, else
+     * the nearest point of an edge within them, else the point on the face under the pointer; never anything hidden
+     * behind that face; null over nothing.
+     */
+    fun reachAt(handle: Handle, pixel: Offset): Reach? {
+        val ray = camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), size.first, size.second)
+        val hit = picking.hitAt(ray)?.let { (_, distance) -> ray.origin + ray.direction * distance }
+        val vertex = vertices.mapNotNull { near(it, pixel) }.filter { visible(it.first) }.minByOrNull { it.second }
+        val edge = segments.mapNotNull { (a, b) -> closestToRay(a, b, ray.origin, ray.direction) }
+            .mapNotNull { near(it, pixel) }.filter { visible(it.first) }.minByOrNull { it.second }
+        val (point, on) = when {
+            vertex != null -> vertex.first to Snapped.VERTEX
+            edge != null -> edge.first to Snapped.EDGE
+            hit != null -> hit to Snapped.FACE
+            else -> return null
+        }
+        return Reach(point, onScreen(point) ?: pixel, handle.lengthReaching(point), on)
+    }
+
+    /** Whether [point] is seen from the eye: nothing lies between, but within a hair of the point itself. */
+    private fun visible(point: Vec3): Boolean {
+        val eye = camera.eye
+        val away = (point - eye).length
+        val blocked = picking.hitAt(Ray(eye, (point - eye).normalized()))?.second ?: return true
+        return blocked >= away - maxOf(away * SEEN, Session.CHORD_TOLERANCE)
+    }
+
+    private fun onScreen(point: Vec3) = camera.project(point, size.first, size.second)?.pixel?.let {
+        Offset(it.x.toFloat(), it.y.toFloat())
+    }
+
+    /** [point] with how far from [pixel] it is on the screen, where that is within [snap]. */
+    private fun near(point: Vec3, pixel: Offset): Pair<Vec3, Float>? =
+        onScreen(point)?.let { (it - pixel).getDistance() }?.takeIf { it <= snap }?.let { point to it }
+
+    private companion object {
+        // How much nearer than a point, as a share of its distance, something may be and the point still be seen.
+        const val SEEN = 1e-4
+        const val PARALLEL = 1e-12
+
+        /** The point of segment [a] to [b] nearest the line through [origin] along unit [direction]. */
+        fun closestToRay(a: Vec3, b: Vec3, origin: Vec3, direction: Vec3): Vec3? {
+            val along = b - a
+            val squared = along dot along
+            if (squared == 0.0) return null
+            val toOrigin = origin - a
+            val dirAlong = direction dot along
+            val dirTo = direction dot toOrigin
+            val alongTo = along dot toOrigin
+            val denominator = squared - dirAlong * dirAlong
+            val t = if (denominator <= PARALLEL * squared) 0.0 else ((alongTo - dirAlong * dirTo) / denominator).coerceIn(0.0, 1.0)
+            return a + along * t
+        }
+    }
+}
+
+/** The step that brings [reaching]'s size to [reach], written to the micrometre: as far as the place picked is. */
+fun stepReaching(reaching: Reaching, reach: Reach): List<Change>? = reach.takeIf { it.reachable }?.let {
+    reaching.handle.drag(it.length) { length -> Notation.DEFAULT.length(length) }
+}

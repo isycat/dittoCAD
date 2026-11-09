@@ -42,8 +42,8 @@ class VisibleTextTest {
         sample.view.select(Selection.Feature(FeatureId("F2")))
         val withControls = shown()
         (asSnapshot + withSizes + withControls).forEach { assertEquals(emptyList(), floatingPointArtifacts(it), it) }
-        assertTrue("R 8 mm" in asSnapshot && "20 mm" in asSnapshot, "the wall's radius and height are drawn: $asSnapshot")
-        assertTrue("thickness = 20 mm" in withSizes && "70 mm" in withSizes, "the plate's sizes are drawn: $withSizes")
+        assertTrue("R 8" in asSnapshot && "20" in asSnapshot, "the wall's radius and height are drawn: $asSnapshot")
+        assertTrue("thickness = 20" in withSizes && "70" in withSizes, "the plate's sizes are drawn: $withSizes")
         assertTrue("40 mm" in withControls, "the block's size control shows its value: $withControls")
     }
 
@@ -61,6 +61,6 @@ class VisibleTextTest {
         val solved = part.evaluation.sketches.getValue(FeatureId("F1"))
         val labels = sketchSizes(sketch, solved, part.evaluation.parameters.document).map { it.second.annotation.text }
         labels.forEach { assertEquals(emptyList(), floatingPointArtifacts(it), it) }
-        assertEquals(listOf("width / 3 = 6.667 mm", "0.1 mm + 0.2 mm = 0.3 mm"), labels)
+        assertEquals(listOf("width / 3 = 6.667", "0.1 mm + 0.2 mm = 0.3"), labels)
     }
 }

@@ -7,6 +7,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -73,6 +74,25 @@ class TessellatorTest {
         val plate = box(60.0, 40.0, 20.0)
         val drill = cylinder(6.0, 40.0, Frame(Vec3(30.0, 20.0, -10.0), Vec3.X, Vec3.Y), "drill")
         assertFaithful(Booleans.subtract(plate, drill).orThrow())
+    }
+
+    /**
+     * A cylinder joined over each upright edge of a box and taller or deeper than it: its side keeps a ring that comes
+     * back to where it started along a ruling, so one point of that ring lies a whole period from its start.
+     */
+    @Test
+    fun aCylinderJoinedOverABoxsUprightEdgeMeshesWithinTolerance() {
+        val corners = listOf(Vec3(0.0, 0.0, 0.0), Vec3(70.0, 0.0, 0.0), Vec3(70.0, 40.0, 0.0), Vec3(0.0, 40.0, 0.0))
+        val spans = listOf(0.0 to 30.0, -10.0 to 20.0, -10.0 to 30.0)
+        corners.forEach { corner ->
+            spans.forEach { (bottom, top) ->
+                val tool = cylinder(10.0, top - bottom, Frame(corner + Vec3(0.0, 0.0, bottom), Vec3.X, Vec3.Y))
+                val joined = Booleans.union(box(70.0, 40.0, 20.0), tool).orThrow()
+                val quarterInside = PI * 10.0 * 10.0 / 4 * 20.0
+                assertNear(70.0 * 40.0 * 20.0 + PI * 10.0 * 10.0 * (top - bottom) - quarterInside, MassProperties.of(joined).volume)
+                assertFaithful(joined)
+            }
+        }
     }
 
     @Test

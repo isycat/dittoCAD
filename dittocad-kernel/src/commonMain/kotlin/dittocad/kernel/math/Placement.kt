@@ -101,6 +101,33 @@ data class Aabb(val min: Vec3, val max: Vec3) {
 
     fun union(other: Aabb): Aabb = including(other.min).including(other.max)
 
+    /** Whether the segment from [origin] along the unit [direction] for [length] passes within [margin] of the box. */
+    fun meetsSegment(origin: Vec3, direction: Vec3, length: Double, margin: Double): Boolean {
+        val slabs = listOf(
+            Triple(origin.x, direction.x, min.x to max.x),
+            Triple(origin.y, direction.y, min.y to max.y),
+            Triple(origin.z, direction.z, min.z to max.z),
+        )
+        val (near, far) = slabs.fold(0.0 to length) { (near, far), (from, along, slab) ->
+            val (low, high) = slab.first - margin to slab.second + margin
+            when {
+                along != 0.0 -> {
+                    val (enter, leave) = ((low - from) / along).let { a -> ((high - from) / along).let { b -> minOf(a, b) to maxOf(a, b) } }
+                    max(near, enter) to min(far, leave)
+                }
+                from in low..high -> near to far
+                else -> 1.0 to 0.0
+            }
+        }
+        return near <= far
+    }
+
+    /** The box both boxes cover; inverted along an axis where they do not overlap. */
+    fun intersection(other: Aabb): Aabb = Aabb(
+        Vec3(max(min.x, other.min.x), max(min.y, other.min.y), max(min.z, other.min.z)),
+        Vec3(min(max.x, other.max.x), min(max.y, other.max.y), min(max.z, other.max.z)),
+    )
+
     val size: Vec3 get() = max - min
 
     val center: Vec3 get() = (min + max) * 0.5

@@ -44,6 +44,6 @@ class DocumentFormatTest {
 
     private companion object {
         /** The line naming the version, which files before version 5 left out. */
-        const val VERSION_LINE = "    \"version\": 5,\n"
+        const val VERSION_LINE = "    \"version\": ${Document.VERSION},\n"
     }
 }

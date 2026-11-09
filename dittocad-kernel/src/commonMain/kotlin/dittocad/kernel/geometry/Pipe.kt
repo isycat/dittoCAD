@@ -122,17 +122,28 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
             val (from, to) = span * index / PIECES to span * (index + 1) / PIECES
             val (p, q) = point(from) to point(to)
             val bending = surface.curvatureBound((p + q) / 2.0, p.distanceTo(q))
-            val stretch = abs(offset) * bending
+            val stretch = abs(offset) * maxOf(turning(spine.point(from)), turning(spine.point(to))) * HESSIAN_MARGIN
             val curvature =
                 ((1 + stretch) * spine.curvatureBound() + bending * (1 + THIRD_ORDER * stretch)) / ((1 - stretch) * (1 - stretch))
             Triple(from, to, if (stretch < 1.0) curvature * p.distanceTo(q) * ARC_PER_CHORD else Double.POSITIVE_INFINITY)
         }
     }
 
+    /**
+     * How fast the surface's normal turns as the spine's point moves: the distance function's second derivatives there,
+     * bounded by their largest row sum. The map onto the surface shrinks or stretches the spine by that times the offset.
+     */
+    private fun turning(at: Vec3): Double = surface.hessian(at).let { h ->
+        listOf(h.row0, h.row1, h.row2).maxOf { abs(it.x) + abs(it.y) + abs(it.z) }
+    }
+
     override fun toString(): String = "ContactCurve($spine on ${surface::class.simpleName})"
 
     private companion object {
         const val PIECES = 64
+
+        /** The spine moves a 64th of a turn over a piece, so its Hessian there is taken as at most this much above its ends'. */
+        const val HESSIAN_MARGIN = 1.25
         const val THIRD_ORDER = 3.0
     }
 }
@@ -142,7 +153,7 @@ internal fun Curve.curvatureBound(): Double = when (this) {
     is Line -> 0.0
     is Circle -> 1.0 / radius
     is Ellipse -> maxOf(major / (minor * minor), minor / (major * major))
-    is TorusSection, is MitreSeam, is NormalFoot -> Double.POSITIVE_INFINITY
+    is TorusSection, is MitreSeam, is NormalFoot, is TouchingBranch -> Double.POSITIVE_INFINITY
     is IntersectionCurve -> 1.0 / leastRadius
     is ContactCurve -> pieces().maxOf { (from, to, bend) -> bend / (point(from).distanceTo(point(to)) * ARC_PER_CHORD) }
 }

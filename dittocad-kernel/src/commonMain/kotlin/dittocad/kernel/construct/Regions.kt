@@ -32,6 +32,7 @@ sealed interface Drawn {
  */
 object Regions {
     fun of(corners: List<Vec2>, curves: List<Drawn>, frame: Frame): Outcome<List<Profile>> = outcomeOf {
+        requireFinite(corners, curves, frame)
         val circles = curves.filterIsInstance<Drawn.Circle>().map { ProfileLoop.Round(it.centre, it.radius) }
         val loops = loopsOf(corners, curves.filterNot { it is Drawn.Circle }, frame) + circles
         checkApart(loops, frame)
@@ -48,6 +49,24 @@ object Regions {
 }
 
 private fun lifted(frame: Frame, at: Vec2): Vec3 = frame.toWorld(Vec3(at.x, at.y, 0.0))
+
+private fun requireFinite(corners: List<Vec2>, curves: List<Drawn>, frame: Frame) {
+    val centres = curves.mapNotNull {
+        when (it) {
+            is Drawn.Line -> null
+            is Drawn.Arc -> it.centre
+            is Drawn.Circle -> it.centre
+        }
+    }
+    val radii = curves.filterIsInstance<Drawn.Circle>().map { it.radius }
+    if ((corners + centres).all(Vec2::isFinite) && radii.all(Double::isFinite)) return
+    fail(
+        FailureKind.INVALID_INPUT,
+        "a position or size of the drawing is not a finite number",
+        at = listOf(frame.origin),
+        remedy = "check the sizes it is drawn with: a square root of a negative size, or one too large to hold, has no value",
+    )
+}
 
 /** Every loop the corner-to-corner curves close, each walked from the first curve not yet in a loop. */
 private fun loopsOf(corners: List<Vec2>, curves: List<Drawn>, frame: Frame): List<ProfileLoop.Path> {
@@ -83,15 +102,22 @@ private fun loopsOf(corners: List<Vec2>, curves: List<Drawn>, frame: Frame): Lis
     }.last().second
 }
 
-/** The curves of the loop through curve [first], in order, each with whether it is walked from its first corner. */
+/**
+ * The curves of the loop through curve [first], in order, each with whether it is walked from its first corner. Every
+ * corner has two curves, so the walk comes back to where it started within as many steps as there are curves.
+ */
 private fun walk(first: Int, ends: List<Pair<Int, Int>>, meeting: Map<Int, List<Int>>): List<Pair<Int, Boolean>> {
     val start = ends[first].first
-    return generateSequence(Triple(first, true, ends[first].second)) { (curve, _, corner) ->
+    val steps = generateSequence(Triple(first, true, ends[first].second)) { (curve, _, corner) ->
         if (corner == start) return@generateSequence null
         val next = meeting.getValue(corner).first { it != curve }
         val forward = ends[next].first == corner
         Triple(next, forward, if (forward) ends[next].second else ends[next].first)
-    }.map { (curve, forward, _) -> curve to forward }.toList()
+    }.take(ends.size).toList()
+    if (steps.last().third != start) {
+        fail(FailureKind.LIMIT_EXCEEDED, "a loop of the drawing did not close within its ${ends.size} curves")
+    }
+    return steps.map { (curve, forward, _) -> curve to forward }
 }
 
 private fun pieceOf(curve: Drawn, forward: Boolean, corners: List<Vec2>): Segment = when (curve) {

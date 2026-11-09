@@ -50,6 +50,14 @@ object Solids {
     /** [profile], drawn in [frame]'s xy plane, swept [distance] along the frame's z axis. */
     fun extrude(profile: Profile, frame: Frame, distance: Double, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
         outcomeOf {
+            if (!distance.isFinite() || profile.loops.any { !it.isFinite }) {
+                fail(
+                    FailureKind.INVALID_INPUT,
+                    "an extrusion's distance or profile is not a finite number",
+                    at = listOf(frame.origin),
+                    remedy = "check its sizes: a square root of a negative size, or one too large to hold, has no value",
+                )
+            }
             if (distance <= tolerance.linear) {
                 fail(
                     FailureKind.INVALID_INPUT,

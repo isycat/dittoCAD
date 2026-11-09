@@ -2,6 +2,7 @@ package dittocad.kernel.mesh
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.about
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.exact.Predicates
@@ -20,6 +21,7 @@ import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TorusSection
+import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.contactLength
 import dittocad.kernel.geometry.curvatureBound
 import dittocad.kernel.geometry.wrapped
@@ -29,6 +31,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.numbers.Notation
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -50,27 +53,34 @@ class BodyMesh(val faces: List<FaceMesh>, val edges: List<EdgePolyline>)
  */
 class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn: Double = PI / DEFAULT_TURN_DIVISOR) {
     fun mesh(body: Body): Outcome<BodyMesh> = outcomeOf {
-        val faces = body.faces.map(::meshFace)
+        val faces = body.faces.map { face -> about(face.name, { face.bounds.center }) { meshFace(face) } }
         BodyMesh(faces, body.edges.map { edge -> EdgePolyline(edge, parameters(edge).map(edge.curve::point)) })
     }
 
     private fun parameters(edge: Edge): List<Double> {
+        val steps = steps(edge).toInt()
+        return List(steps + 1) { edge.start + (edge.end - edge.start) * it / steps }
+    }
+
+    /** How many pieces [edge] is divided into, each within the tolerance of the curve, counted before any is made. */
+    private fun steps(edge: Edge): Double {
         val span = edge.end - edge.start
         val steps = when (val curve = edge.curve) {
-            is Line -> 1
-            is Circle -> ceil(span / turnFor(curve.radius)).toInt()
-            is Ellipse -> ceil(span / turnFor(curve.major)).toInt()
-            is TorusSection -> ceil(span / turnFor(curve.minor)).toInt()
-            is MitreSeam -> ceil(span / turnFor(curve.radius)).toInt()
-            is NormalFoot -> ceil(span / (checkNotNull(curve.period) / FOOT_STEPS_PER_TURN)).toInt()
-            is IntersectionCurve -> ceil(span / (curve.leastRadius * turnFor(curve.leastRadius))).toInt()
+            is Line -> 1.0
+            is Circle -> ceil(span / turnFor(curve.radius))
+            is Ellipse -> ceil(span / turnFor(curve.major))
+            is TorusSection -> ceil(span / turnFor(curve.minor))
+            is MitreSeam -> ceil(span / turnFor(curve.radius))
+            is TouchingBranch -> ceil(span / (curve.leastRadius * turnFor(curve.leastRadius)))
+            is NormalFoot -> ceil(span / (checkNotNull(curve.period) / FOOT_STEPS_PER_TURN))
+            is IntersectionCurve -> ceil(span / (curve.leastRadius * turnFor(curve.leastRadius)))
             is ContactCurve -> {
                 val radius = 1.0 / curve.curvatureBound()
                 val length = curve.contactLength(edge.start, edge.end)
-                ceil(length / (radius * turnFor(radius))).toInt()
+                ceil(length / (radius * turnFor(radius)))
             }
         }
-        return List(max(1, steps) + 1) { edge.start + span * it / max(1, steps) }
+        return max(1.0, steps)
     }
 
     private fun turnFor(radius: Double): Double =
@@ -78,15 +88,25 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
 
     private fun meshFace(face: Face): FaceMesh {
         val chart = Chart.of(face)
+        requireWithinBudget(face, face.edges.sumOf(::steps), "on its boundary")
         val loops = face.loops.map { loop -> chart.unwrap(loop.coedges.flatMap(::coedgePoints)) }
         val polygons = chart.polygons(loops, face, chordTolerance)
+        val limit = if (chart.curved) refinementLimit(chart, polygons) else 0
+        firstCrossing(polygons)?.let { crossing ->
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "the boundary of ${face.name} crosses itself where the face is laid flat to be meshed",
+                at = listOf(chart.point(crossing)),
+                faces = listOf(face.name),
+            )
+        }
         val triangulation = Triangulation(polygons.flatten())
         polygons.forEach { polygon ->
             val indices = polygon.map(triangulation::insert)
             (indices + indices.first()).zipWithNext().forEach { (from, to) -> triangulation.constrain(from, to) }
         }
-        triangulation.removeWhere { centroid -> !insidePolygons(centroid, polygons) }
-        if (chart.curved) refine(triangulation, chart)
+        triangulation.removeOutside()
+        if (chart.curved) refine(triangulation, chart, limit)
         val triangles = triangulation.faces.map { if (face.forward) it.asList() else listOf(it[0], it[2], it[1]) }
         val used = triangles.flatten().distinct()
         val renumbered = used.withIndex().associate { (index, point) -> point to index }
@@ -102,21 +122,93 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
         return (if (coedge.forward) along else along.asReversed()).dropLast(1)
     }
 
-    /** Inserts points where triangles stray from the surface, never on the boundary. */
-    private fun refine(triangulation: Triangulation, chart: Chart) {
-        val stuck = HashSet<List<Int>>()
-        repeat(MAX_REFINEMENTS) {
-            val worst = triangulation.faces.asSequence()
-                .filter { it.toList() !in stuck }
-                .map { triangle -> triangle to straying(triangle, triangulation, chart) }
-                .filter { it.second > chordTolerance }
-                .maxByOrNull { it.second } ?: return
-            val (a, b, c) = worst.first.map(triangulation.points::get)
-            val known = triangulation.points.size
-            val inserted = triangulation.insert(Vec2((a.x + b.x + c.x) / TRIANGLE, (a.y + b.y + c.y) / TRIANGLE))
-            if (inserted < 0 || triangulation.points.size == known) stuck += worst.first.toList()
+    /**
+     * Inserts a point in every triangle that strays from the surface, never on the boundary, round after round until
+     * none strays. A triangle whose centre cannot be inserted, as one too thin for its centre to fall inside it, is left.
+     */
+    private fun refine(triangulation: Triangulation, chart: Chart, limit: Int) {
+        val stuck = HashSet<Int>()
+        var added = 0
+        repeat(limit) {
+            val straying = triangulation.live.filter {
+                it !in stuck && straying(triangulation.triangle(it)!!, triangulation, chart) > chordTolerance
+            }
+            if (straying.isEmpty()) return
+            straying.forEach { index ->
+                val corners = triangulation.triangle(index)?.map(triangulation.points::get) ?: return@forEach
+                val known = triangulation.points.size
+                triangulation.insert(Vec2(corners.sumOf { it.x } / TRIANGLE, corners.sumOf { it.y } / TRIANGLE), index)
+                if (triangulation.points.size == known) stuck += index else added++
+            }
+            if (added > limit) refinementFailed(chart.face, limit)
         }
+        refinementFailed(chart.face, limit)
     }
+
+    /**
+     * Refinement's point budget. A triangle no wider than the chart's reach strays less than the tolerance, so a face
+     * needs about one point per square of that side over its chart besides its boundary; the budget allows a few times
+     * that. A face that would need more points than a mesh may hold is refused before any is inserted.
+     */
+    private fun refinementLimit(chart: Chart, polygons: List<List<Vec2>>): Int {
+        val points = polygons.flatten()
+        val heights = points.minOf { it.y }..points.maxOf { it.y }
+        val reach = reach(chart, heights, points).takeIf { it > 0.0 } ?: boundaryReach(polygons)
+        val cells = ceil((points.maxOf { it.x } - points.minOf { it.x }) / reach) * ceil((heights.endInclusive - heights.start) / reach)
+        val needed = points.size + cells
+        requireWithinBudget(chart.face, needed, "over its surface")
+        return (REFINEMENT_ALLOWANCE * needed).toInt()
+    }
+
+    private fun requireWithinBudget(face: Face, needed: Double, where: String) {
+        if (needed <= MAX_FACE_POINTS) return
+        fail(
+            FailureKind.INVALID_INPUT,
+            "a mesh of ${face.name} within ${Notation.DEFAULT.length(chordTolerance)} of the surface needs about " +
+                "${needed.toLong()} points $where, more than the $MAX_FACE_POINTS one face's mesh may hold",
+            at = listOf(face.bounds.center),
+            faces = listOf(face.name),
+            remedy = "mesh with a coarser chord tolerance",
+        )
+    }
+
+    /** The length in [chart] within which no chord strays from the surface by more than the tolerance, over [heights]. */
+    private fun reach(chart: Chart, heights: ClosedFloatingPointRange<Double>, points: List<Vec2>): Double =
+        when (val surface = chart.face.surface) {
+            is Plane -> Double.POSITIVE_INFINITY
+            is Cylinder -> surface.radius * turnFor(surface.radius)
+            is Sphere -> surface.radius * turnFor(surface.radius)
+            is Torus -> minOf(surface.major * turnFor(surface.major + surface.minor), surface.minor * turnFor(surface.minor))
+            is Cone -> {
+                val widest = listOf(heights.start, heights.endInclusive).maxOf { abs(surface.radius + surface.slope * it / chart.scaleV) }
+                surface.radius * turnFor(widest)
+            }
+            // A ruled surface runs straight from one curve to the other, so it bends no more than they do.
+            is Ruled -> reachAt(1.0 / maxOf(surface.first.curvatureBound(), surface.second.curvatureBound()))
+            // Measured on the chart's own points: the face's bounds would trace its edges' extremes.
+            is Pipe -> reachAt(1.0 / surface.curvatureBound(chart.point(points.first()), points.maxOf { it.distanceTo(points.first()) }))
+        }
+
+    /**
+     * The median length of the boundary's pieces, for a surface that gives no bound on its bending: its edges were divided
+     * by how they bend, so where they bend most the pieces are shortest.
+     */
+    private fun boundaryReach(polygons: List<List<Vec2>>): Double {
+        val lengths = polygons.flatMap { polygon ->
+            (polygon + polygon.first()).zipWithNext { a, b -> a.distanceTo(b) }
+        }.filter { it > 0.0 }.sorted()
+        return lengths[lengths.size / 2]
+    }
+
+    /** The length within which an arc of [radius] strays from its chord by less than the tolerance; any length when it is straight. */
+    private fun reachAt(radius: Double): Double = if (radius.isInfinite()) Double.POSITIVE_INFINITY else radius * turnFor(radius)
+
+    private fun refinementFailed(face: Face, limit: Int): Nothing = fail(
+        FailureKind.LIMIT_EXCEEDED,
+        "the mesh of ${face.name} did not come within ${Notation.DEFAULT.length(chordTolerance)} of the surface in $limit points",
+        at = listOf(face.bounds.center),
+        faces = listOf(face.name),
+    )
 
     private fun straying(triangle: IntArray, triangulation: Triangulation, chart: Chart): Double {
         val corners = triangle.map(triangulation.points::get)
@@ -129,18 +221,44 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
         const val DEFAULT_TURN_DIVISOR = 12.0
         const val FOOT_STEPS_PER_TURN = 128.0
         const val TRIANGLE = 3
-        const val MAX_REFINEMENTS = 20_000
+        const val REFINEMENT_ALLOWANCE = 4.0
+
+        /** The most points one face's mesh may hold: some two million triangles, past what a display can use. */
+        const val MAX_FACE_POINTS = 1 shl 20
     }
 }
 
-/** Even-odd containment of [p] in the union of [polygons]. */
-private fun insidePolygons(p: Vec2, polygons: List<List<Vec2>>): Boolean = polygons.sumOf { polygon ->
-    polygon.indices.count { i ->
-        val a = polygon[i]
-        val b = polygon[(i + 1) % polygon.size]
-        (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y)
+/** A piece of a polygon's boundary in a chart. */
+private class Segment(val from: Vec2, val to: Vec2) {
+    val left: Double get() = minOf(from.x, to.x)
+    val right: Double get() = maxOf(from.x, to.x)
+
+    /** Whether the two segments cross, each passing strictly through the other. */
+    fun crosses(other: Segment): Boolean = Predicates.orient2d(from, to, other.from) * Predicates.orient2d(from, to, other.to) < 0 &&
+        Predicates.orient2d(other.from, other.to, from) * Predicates.orient2d(other.from, other.to, to) < 0
+
+    /** Where this segment meets the line through [other]. */
+    fun meeting(other: Segment): Vec2 {
+        val direction = to - from
+        val otherDirection = other.to - other.from
+        return from + direction * (((other.from - from) cross otherDirection) / (direction cross otherDirection))
     }
-} % 2 == 1
+}
+
+/**
+ * A point where two segments of [polygons] cross, or null where none do: the triangulation needs boundaries that only
+ * meet at their points. Segments are sorted by their left ends, so each is checked only against those it overlaps in x.
+ */
+private fun firstCrossing(polygons: List<List<Vec2>>): Vec2? {
+    val segments = polygons.flatMap { polygon -> polygon.indices.map { Segment(polygon[it], polygon[(it + 1) % polygon.size]) } }
+        .sortedBy { it.left }
+    return segments.indices.asSequence()
+        .flatMap { i ->
+            segments.subList(i + 1, segments.size).asSequence().takeWhile { it.left <= segments[i].right }.map { segments[i] to it }
+        }
+        .firstOrNull { (one, other) -> one.crosses(other) }
+        ?.let { (one, other) -> one.meeting(other) }
+}
 
 /** A face's parameter plane scaled to millimetres, where its loops become polygons to triangulate. */
 private class Chart(
@@ -176,10 +294,10 @@ private class Chart(
         val rings = loops.filter { turns(it) != 0 }
         val patches = loops.filter { turns(it) == 0 }
         if (rings.isEmpty()) return aligned(patches)
-        if (rings.size != 2 || period == null) {
+        if (rings.size != 2 || period == null || rings.any { abs(turns(it)) != 1 }) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
-                "a face with ${rings.size} rings cannot be meshed yet",
+                "a face with ${rings.size} rings, winding ${rings.joinToString { abs(turns(it)).toString() }} times, cannot be meshed yet",
                 faces = listOf(face.name),
             )
         }
@@ -205,13 +323,12 @@ private class Chart(
     private class Rings(val a: List<Vec2>, val b: List<Vec2>, val period: Double)
 
     private fun joinedFrom(start: Int, rings: Rings, patches: List<List<Vec2>>, chordTolerance: Double): List<List<Vec2>>? = with(rings) {
-        val p = a[start]
+        val ringA = rotated(a, start, 0.0)
+        val p = ringA.first()
+        val bStart = b.indices.minBy { abs(nearest(b[it].x, p.x) - p.x) }
+        val ringB = rotated(b, bStart, nearest(b[bStart].x, p.x) - b[bStart].x)
+        val q = ringB.first()
         val holes = aligned(patches, p.x)
-        val (q, bStart) = b.withIndex()
-            .map { (index, point) -> Vec2(wrapped(point.x, p.x - period / 2, period), point.y) to index }
-            .minBy { abs(it.first.x - p.x) }
-        val ringA = a.indices.map { a[(start + it) % a.size].let { point -> Vec2(wrapped(point.x, p.x, period), point.y) } }
-        val ringB = b.indices.map { b[(bStart + it) % b.size].let { point -> Vec2(wrapped(point.x, q.x, period), point.y) } }
         val endA = Vec2(p.x + period, p.y)
         val endB = Vec2(q.x + period, q.y)
         val obstacles = holes + listOf(ringA + endA, ringB + endB)
@@ -220,6 +337,16 @@ private class Chart(
         val shifted = across.map { Vec2(it.x + period, it.y) }
         (listOf(ringA + endA + shifted + endB + ringB.drop(1).asReversed() + q + across.asReversed()) + holes).takeIf { clear }
     }
+
+    /** The representative of [x] within half a period of [near]. */
+    private fun Rings.nearest(x: Double, near: Double) = wrapped(x, near - period / 2, period)
+
+    /**
+     * [ring] read from point [start] on, the points before it carried a period on so the ring stays continuous, all moved
+     * by [shift]. No point is wrapped on its own: one a whole period from the start would land at either end by rounding.
+     */
+    private fun Rings.rotated(ring: List<Vec2>, start: Int, shift: Double): List<Vec2> =
+        (ring.drop(start) + ring.take(start).map { Vec2(it.x + period, it.y) }).map { Vec2(it.x + shift, it.y) }
 
     /** Points dividing the cut from [p] to [q] so that each piece of it stays within [tolerance] of the curved surface. */
     private fun divisions(p: Vec2, q: Vec2, tolerance: Double): List<Vec2> {
@@ -258,12 +385,17 @@ private class Chart(
         p.x >= minOf(a.x, b.x) && p.x <= maxOf(a.x, b.x) && p.y >= minOf(a.y, b.y) && p.y <= maxOf(a.y, b.y)
 
     companion object {
+        /**
+         * The chart of [face]'s surface. Cylinders and cones are straight along v, so a triangle there may run far along
+         * v and still keep to the surface: their charts are drawn shortened along v, which lets triangles grow long
+         * along the rulings instead of being refined as if the surface curved that way too.
+         */
         fun of(face: Face): Chart = when (val surface = face.surface) {
             is Plane -> Chart(face, 1.0, null)
-            is Cylinder -> Chart(face, surface.radius, surface.radius * surface.periodU)
+            is Cylinder -> Chart(face, surface.radius, surface.radius * surface.periodU, RULED_SHORTENING)
             is Sphere -> Chart(face, surface.radius, surface.radius * surface.periodU, surface.radius)
             is Torus -> Chart(face, surface.major, surface.major * surface.periodU, surface.minor)
-            is Cone -> Chart(face, surface.radius, surface.radius * surface.periodU)
+            is Cone -> Chart(face, surface.radius, surface.radius * surface.periodU, RULED_SHORTENING)
             is Ruled -> {
                 val speed = face.edges.maxOf { edge -> edge.curve.derivative((edge.start + edge.end) / 2).length }
                 val width = surface.first.point(0.0).distanceTo(surface.second.point(0.0))
@@ -274,6 +406,9 @@ private class Chart(
                 Chart(face, speed, surface.periodU?.let { it * speed }, surface.radius, curved = true)
             }
         }
+
+        /** How much shorter a ruled surface's chart is drawn along its rulings. */
+        const val RULED_SHORTENING = 1.0 / 64
 
         const val MAX_CUT_PIECES = 64
         const val HALF = 0.5

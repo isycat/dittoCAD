@@ -48,7 +48,7 @@ fun curveSurfaceContact(curve: Curve, start: Double, end: Double, surface: Surfa
         is Sphere -> when (curve) {
             is Line -> lineSphereRoots(curve, surface, tolerance)
             is Circle -> circleSphereRoots(curve, surface)
-            is Ellipse, is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot -> null
+            is Ellipse, is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot, is TouchingBranch -> null
         }
         is Torus, is Cone, is Pipe, is Ruled -> null
     } ?: numericRoots(curve, start, end, surface, tolerance)
@@ -83,7 +83,7 @@ private fun planeRoots(curve: Curve, plane: Plane): List<Double>? {
             height,
         )
 
-        is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot -> null
+        is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot, is TouchingBranch -> null
     }
 }
 
@@ -92,7 +92,7 @@ private fun curveCentre(curve: Curve): Vec3? = when (curve) {
     is Circle -> curve.frame.origin
     is Ellipse -> curve.frame.origin
     is TorusSection -> curve.origin
-    is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot -> null
+    is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot, is TouchingBranch -> null
 }
 
 /**

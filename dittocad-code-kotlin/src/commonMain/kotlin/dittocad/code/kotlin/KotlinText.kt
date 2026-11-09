@@ -10,9 +10,9 @@ import dittocad.code.Profile
 import dittocad.code.Solid
 import dittocad.code.bindsLooser
 
-/** A script that declares [declarations]: each parameter as a value of its own, then each body. */
+/** A script that declares [declarations]: each parameter as a property delegated to `param`, then each body. */
 internal fun kotlinOf(declarations: Declarations): String =
-    declarations.parameters.joinToString("") { "val ${it.name} = ${Declarer.PARAM.written}(\"${it.name}\", ${kotlinOf(it.value)})\n" } +
+    declarations.parameters.joinToString("") { "val ${it.name} by ${Declarer.PARAM.written}(${kotlinOf(it.value)})\n" } +
         declarations.bodies.joinToString("") { "${Declarer.BODY.written}(\"${it.name}\", ${kotlinOf(it.solid)})\n" }
 
 /** A control's value as a script writes it: `25.mm`, `-3`. */

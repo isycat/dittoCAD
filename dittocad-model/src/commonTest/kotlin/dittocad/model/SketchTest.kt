@@ -102,6 +102,17 @@ class SketchTest {
     }
 
     @Test
+    fun aSizeWithNoFiniteValueIsAProblemOfWhatReadsIt() {
+        val negative = "sqrt(0 mm * 1 mm - 1 mm * 1 mm)"
+        val sketched = Evaluator().evaluate(document(plate(withHole = false)).withParameter("width", negative))
+        val sketch = assertIs<FeatureOutcome.Failed>(sketched.outcomes[FeatureId("F1")]).problem
+        assertTrue("has no finite value" in sketch.message, sketch.message)
+        val swept = Evaluator().evaluate(document(plate(withHole = false), distance = negative))
+        val plate = assertIs<FeatureOutcome.Failed>(swept.outcomes[FeatureId("F2")]).problem
+        assertTrue("has no finite value" in plate.message, plate.message)
+    }
+
+    @Test
     fun anOpenSketchSaysWhereItIsOpen() {
         val open = plate(withHole = false).let { sketch ->
             val last = sketch.curves.last().id

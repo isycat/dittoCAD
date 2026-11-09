@@ -81,6 +81,11 @@ data class TargetChange(val feature: FeatureId, val gained: List<BodyId>, val lo
 /** Parameter values: the document's own, and those programs declare, by the feature whose program declares them. */
 data class ParameterValues(val document: Map<String, Quantity>, val declaredByCode: Map<FeatureId, Map<String, Quantity>>)
 
+/** What is said of a size whose expression has no finite value. */
+internal fun notFinite(what: String, expression: String) = "$what '$expression' has no finite value"
+
+internal const val NOT_FINITE_REMEDY = "keep square roots to sizes that are not negative, and values to ones a number can hold"
+
 /** The evaluated model. */
 class Evaluation(
     /** Features in the order they applied: each element's before its parent's, each scope's from dependencies, effects and priority. */

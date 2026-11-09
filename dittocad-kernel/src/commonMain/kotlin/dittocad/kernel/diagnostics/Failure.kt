@@ -22,6 +22,9 @@ enum class FailureKind {
 
     /** The input to the operation cannot produce a solid, as a zero thickness or a radius too large for the edge. */
     INVALID_INPUT,
+
+    /** An algorithm needed more steps than its input can call for, so the kernel stopped it rather than let it run on. */
+    LIMIT_EXCEEDED,
 }
 
 /**
@@ -66,4 +69,15 @@ internal inline fun <T> outcomeOf(block: () -> T): Outcome<T> = try {
     Outcome.Done(block())
 } catch (failure: FailureException) {
     Outcome.Failed(failure.failure)
+}
+
+/**
+ * Runs [block]; a failure it raises that names no face is said to be about [face], at [at] if it gives no place. The
+ * place is found only then: finding it can cost more than the work it explains.
+ */
+internal inline fun <T> about(face: FaceName, at: () -> Vec3, block: () -> T): T = try {
+    block()
+} catch (failure: FailureException) {
+    val named = failure.failure.takeIf { it.faces.isEmpty() }?.let { it.copy(faces = listOf(face), at = it.at.ifEmpty { listOf(at()) }) }
+    throw named?.let(::FailureException) ?: failure
 }

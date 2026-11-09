@@ -1,13 +1,15 @@
 package dittocad.code.kotlin
 
-import com.sunnychung.lib.multiplatform.kotlite.KotliteInterpreter
+import com.sunnychung.lib.multiplatform.kotlite.Interpreter
+import com.sunnychung.lib.multiplatform.kotlite.Parser
+import com.sunnychung.lib.multiplatform.kotlite.SemanticAnalyzer
 import com.sunnychung.lib.multiplatform.kotlite.error.EvaluateRuntimeException
 import com.sunnychung.lib.multiplatform.kotlite.error.ExecutionLimitException
 import com.sunnychung.lib.multiplatform.kotlite.error.ParseException
 import com.sunnychung.lib.multiplatform.kotlite.error.SemanticException
+import com.sunnychung.lib.multiplatform.kotlite.lexer.Lexer
 import com.sunnychung.lib.multiplatform.kotlite.model.ExecutionEnvironment
 import com.sunnychung.lib.multiplatform.kotlite.model.ExecutionLimits
-import com.sunnychung.lib.multiplatform.kotlite.model.SourcePosition
 import com.sunnychung.lib.multiplatform.kotlite.stdlib.CollectionsLibModule
 import com.sunnychung.lib.multiplatform.kotlite.stdlib.CoreLibModule
 import com.sunnychung.lib.multiplatform.kotlite.stdlib.RangeLibModule
@@ -26,45 +28,92 @@ import dittocad.code.units.Quantity
  * parameters and bodies it adds to the model through the modelling API (`param`, `body`, `box`, `20.mm`, ...), reads
  * the model's parameters by name, and reaches nothing else: no files, network, time or randomness. It stops after
  * [limits] steps or calls nested, so a runaway script reports where it was rather than hanging the app.
+ *
+ * A script is compiled once per shape a person writes: parsed, type-checked, and given an interpreter with kotl's
+ * environment registered. It runs on that compilation for as long as it is cached: when the model's parameters
+ * change, when the model is evaluated again, and when only the numbers it writes change, as a control's edit changes
+ * them. The cache keeps the [CACHED] shapes used last. It belongs to one thread at a time, as the evaluator's caches
+ * do.
  */
 class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Frontend {
+    private val cache = LinkedHashMap<CompileKey, Compilation>()
+
+    /** How many times a script has been compiled: once per shape and kinds of model parameter read, while cached. */
+    var compilations: Int = 0
+        private set
+
     override fun run(source: String, parameters: Map<String, Quantity>): Checked<Script> = when (val read = ScriptSource.read(source)) {
         is Checked.Rejected -> read
         is Checked.Accepted -> run(read.value, parameters)
     }
 
     private fun run(source: ScriptSource, parameters: Map<String, Quantity>): Checked<Script> {
-        val run = ScriptRun(source, parameters)
+        val model = parameters.filterKeys { it in source.identifiers }
+            .mapNotNull { (name, value) -> ScriptType.of(value.dimension)?.let { name to it } }
+            .toMap()
+        val cached = take(CompileKey(source.shape, shaped = true, model))
+            ?: take(CompileKey(source.text, shaped = false, model))
+            ?: compile(source, model).also { put(it.key(model), it) }
+        // A run that starts while another is under way on the same compilation gets a compilation of its own.
+        val free = if ((cached as? Compilation.Compiled)?.slot?.current != null) compile(source, model) else cached
+        return when (free) {
+            is Compilation.Failed -> free.diagnostic
+            is Compilation.Compiled -> run(free, source, parameters)
+        }
+    }
+
+    private fun take(key: CompileKey): Compilation? = cache.remove(key)?.also { cache[key] = it }
+
+    private fun put(key: CompileKey, compilation: Compilation) {
+        cache[key] = compilation
+        if (cache.size > CACHED) cache.remove(cache.keys.first())
+    }
+
+    private fun compile(source: ScriptSource, model: Map<String, ScriptType>): Compilation {
+        compilations++
+        val slot = RunSlot()
         val environment = ExecutionEnvironment(limits = limits).apply {
             install(CoreLibModule())
             install(CollectionsLibModule())
             install(RangeLibModule())
-            install(ModellingModule(run))
+            install(ModellingModule(slot, model))
         }
-        fun rejected(message: String, position: SourcePosition?) =
-            Checked.Rejected(listOf(Diagnostic(message, source.spanAt(position?.index ?: 0))))
         return try {
-            KotliteInterpreter(FILE_NAME, source.text, environment).eval()
-            Checked.Accepted(run.result())
+            val parser = Parser(Lexer(FILE_NAME, source.text))
+            val tree = parser.script()
+            val analyzer = SemanticAnalyzer(tree, environment).apply { analyze() }
+            // Reused for other numbers only where the source reads its numbers as the parser does, and the analysis
+            // read none of their values.
+            val shaped = analyzer.literalsRead.isEmpty() && parser.literalPositions == source.numbers.map { it.start }.toSet()
+            Compilation.Compiled(source, Interpreter(tree, environment), slot, shaped)
         } catch (failure: ParseException) {
-            rejected(failure.message.orEmpty(), failure.position)
+            Compilation.Failed(source, rejected(source, failure.message.orEmpty(), failure.position?.index))
         } catch (failure: SemanticException) {
-            rejected(failure.detail, failure.position)
+            Compilation.Failed(source, rejected(source, failure.detail, failure.position.index))
+        }
+    }
+
+    private fun run(compiled: Compilation.Compiled, source: ScriptSource, parameters: Map<String, Quantity>): Checked<Script> {
+        val same = compiled.source.text == source.text
+        val at: (Int) -> Int = { index -> if (same) index else compiled.source.offsetIn(source, index) }
+        val run = ScriptRun(source, parameters, at)
+        compiled.slot.current = run
+        fun rejected(message: String, index: Int?) = rejected(source, message, index?.let(at))
+        return try {
+            compiled.interpreter.reset(compiled.source.numbersIn(source))
+            compiled.interpreter.eval()
+            Checked.Accepted(run.result())
         } catch (failure: ExecutionLimitException) {
-            rejected(failure.message.orEmpty(), failure.position)
+            rejected(failure.message.orEmpty(), failure.position.index)
         } catch (failure: ScriptFailure) {
-            rejected(failure.reason, failure.position)
+            rejected(failure.reason, failure.position.index)
         } catch (failure: EvaluateRuntimeException) {
-            val (line, column) = STACK_POSITION.find(failure.stacktrace.firstOrNull().orEmpty())?.destructured?.let { (l, c) ->
-                l.toInt() to
-                    c.toInt()
-            }
+            val (line, column) = STACK_POSITION.find(failure.stacktrace.firstOrNull().orEmpty())?.destructured
+                ?.let { (l, c) -> l.toInt() to c.toInt() }
                 ?: (1 to 1)
-            Checked.Rejected(
-                listOf(
-                    Diagnostic(failure.error.message ?: "the script threw ${failure.error}", source.spanAt(source.indexOf(line, column))),
-                ),
-            )
+            rejected(failure.error.message ?: "the script threw ${failure.error}", compiled.source.indexOf(line, column))
+        } finally {
+            compiled.slot.current = null
         }
     }
 
@@ -87,11 +136,47 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
 
     override fun write(declarations: Declarations): String = kotlinOf(declarations)
 
+    /**
+     * What a compilation is reused for: every text of a [shaped] text's shape, or only the exact [text], with the
+     * kinds of the model parameters it reads, which the type-check depends on. Their values it does not.
+     */
+    private data class CompileKey(val text: String, val shaped: Boolean, val model: Map<String, ScriptType>)
+
+    /** A script parsed and type-checked from [source], or the diagnostic that stopped it. */
+    private sealed interface Compilation {
+        val source: ScriptSource
+
+        /** The key this compilation is cached under. */
+        fun key(model: Map<String, ScriptType>): CompileKey
+
+        class Compiled(
+            override val source: ScriptSource,
+            /** The interpreter of the checked tree, its environment registered once for every run. */
+            val interpreter: Interpreter,
+            val slot: RunSlot,
+            private val shaped: Boolean,
+        ) : Compilation {
+            override fun key(model: Map<String, ScriptType>) =
+                if (shaped) CompileKey(source.shape, shaped = true, model) else CompileKey(source.text, shaped = false, model)
+        }
+
+        /** A diagnostic of a parse or type-check, only ever for the exact text it was found in. */
+        class Failed(override val source: ScriptSource, val diagnostic: Checked.Rejected) : Compilation {
+            override fun key(model: Map<String, ScriptType>) = CompileKey(source.text, shaped = false, model)
+        }
+    }
+
     companion object {
         /** About a second of interpreting on the desktop, and calls nested no deeper than the interpreter's stack allows. */
         val DEFAULT_LIMITS = ExecutionLimits(steps = 2_000_000, callDepth = 100)
 
+        /** How many compiled shapes are kept: enough for every script of a part, and for undoing between versions. */
+        const val CACHED = 32
+
         /** A position at the end of a stack trace line: `name (script:3:14)`. */
         private val STACK_POSITION = Regex("""\($FILE_NAME:(\d+):(\d+)\)""")
+
+        private fun rejected(source: ScriptSource, message: String, index: Int?) =
+            Checked.Rejected(listOf(Diagnostic(message, source.spanAt(index ?: 0))))
     }
 }

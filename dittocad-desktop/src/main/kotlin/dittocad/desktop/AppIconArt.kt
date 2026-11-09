@@ -9,7 +9,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.res.loadImageBitmap
 import dittocad.ui.Session
 
-/** Where the app's icon is in the app's resources: ella's art, `docs/icon_2.png`, scaled by the build (`AppIcon.kt`). */
+/** Where the app's icon is in the app's resources: ella's art, `branding/icon_2.png`, scaled by the build (`AppIcon.kt`). */
 const val APP_ICON_RESOURCE = "/dittocad/$APP_ICON_FILE"
 
 /** The app's icon as Compose draws it. */

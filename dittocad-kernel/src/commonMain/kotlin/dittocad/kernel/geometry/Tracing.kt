@@ -89,7 +89,7 @@ private class Cover(private val meeting: Meeting, private val region: Aabb) {
 }
 
 /** Walks a branch from a seed with steps whose bend is proven, both ways, until it closes or leaves the region. */
-private class Marcher(private val meeting: Meeting, region: Aabb) {
+internal class Marcher(private val meeting: Meeting, region: Aabb) {
     private val a = meeting.first
     private val b = meeting.second
     private val reach = region.size.length
@@ -102,6 +102,21 @@ private class Marcher(private val meeting: Meeting, region: Aabb) {
         val backward = walk(seed, -ahead)
         val points = backward.points.drop(1).asReversed() + forward.points
         return Trace(points, meeting.tangents(points, false), false, backward.curvatures.asReversed() + forward.curvatures)
+    }
+
+    /** A walk from [start] along [heading] until it leaves the region or reaches a point where [stop] holds: its points and steps' bends. */
+    fun walkOut(start: Vec3, heading: Vec3, stop: (Vec3) -> Boolean): Pair<List<Vec3>, List<Double>> {
+        val points = arrayListOf(start)
+        val curvatures = arrayListOf<Double>()
+        var ahead = heading
+        repeat(MAX_STEPS) {
+            val (next, curvature) = step(points.last(), ahead)
+            points += next
+            curvatures += curvature
+            ahead = meeting.tangentAt(next, ahead)
+            if (!bounds.contains(next) || stop(next)) return points to curvatures
+        }
+        fail(FailureKind.UNSUPPORTED_GEOMETRY, "a curve where two surfaces meet does not close or leave its region", listOf(start))
     }
 
     /** A walk from a seed: its points, the curvature bound of each step, and whether it came back to the seed. */

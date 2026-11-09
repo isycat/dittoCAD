@@ -48,6 +48,10 @@ internal enum class ScriptType(val written: String) {
     LENGTH("Length"),
     ANGLE("Angle"),
     SOLID("Solid"),
+
+    /** What `param(20.mm)` gives: a length parameter to declare by delegation, `val size by param(20.mm)`. */
+    LENGTH_PARAMETER("LengthParameter"),
+    ANGLE_PARAMETER("AngleParameter"),
     ;
 
     val clazz = ProvidedClassDefinition(
@@ -70,9 +74,14 @@ internal enum class ScriptType(val written: String) {
 
 /**
  * One run of one script: what it has declared so far, and the role each literal plays where the modelling API met it.
- * The state lives only while the script runs; [result] is what the run leaves.
+ * The state lives only while the script runs; [result] is what the run leaves. The script runs on a tree compiled
+ * from a text of the same shape as [source]; [at] takes an offset in that text to the same place in [source].
  */
-internal class ScriptRun(private val source: ScriptSource, private val model: Map<String, Quantity>) {
+internal class ScriptRun(
+    private val source: ScriptSource,
+    private val model: Map<String, Quantity>,
+    private val at: (Int) -> Int = { it },
+) {
     private val parameters = ArrayList<DeclaredParameter>()
     private val bodies = ArrayList<DeclaredBody>()
     private val roles = HashMap<ControlId, String>()
@@ -82,14 +91,8 @@ internal class ScriptRun(private val source: ScriptSource, private val model: Ma
         source.controls.map { control -> roles[control.id]?.let { control.copy(label = "${control.label} $it") } ?: control },
     )
 
-    /** The model parameters the script reads, offered to it as properties of their kind. */
-    fun modelProperties(): List<GlobalProperty> = model.filterKeys { it in source.identifiers }.mapNotNull { (name, value) ->
-        ScriptType.of(value.dimension)?.let { type ->
-            GlobalProperty(API_POSITION, name, type.written, isMutable = false, getter = { interpreter ->
-                wrap(type, Measure(Expression.Name(name), value), interpreter)
-            })
-        }
-    }
+    /** The model parameter [name], as the script reads it. */
+    fun modelValue(name: String): Measure = Measure(Expression.Name(name), model.getValue(name))
 
     /** [subject] with [unit]: exact for a literal or a whole number, refused for a number the script computed in binary. */
     fun measure(subject: RuntimeValue, unit: Unit, interpreter: Interpreter): Measure {
@@ -110,7 +113,7 @@ internal class ScriptRun(private val source: ScriptSource, private val model: Ma
             is DoubleValue -> subject.literal to subject.value
             else -> throw ScriptFailure("expected a number", interpreter.providedCallPosition)
         }
-        val written = literal?.let { source.controlAt(it.index) }
+        val written = literal?.let { source.controlAt(at(it.index)) }
         val unsigned = when {
             written != null -> Expression.Literal(written.value.number, control = written.id)
             subject is DoubleValue -> throw ScriptFailure(
@@ -123,22 +126,23 @@ internal class ScriptRun(private val source: ScriptSource, private val model: Ma
         return (if (value < 0) Expression.Negation(unsigned) else unsigned) to value
     }
 
-    /** Notes that the literal behind [measure], if it is one written directly, sets [role]. */
+    /** Notes that the literal behind [measure], if it is one written directly (with its sign), sets [role]. */
     fun role(measure: Measure, role: String) {
-        ((measure.expression as? Expression.Literal)?.control)?.let { roles.getOrPut(it) { role } }
+        val literal = (measure.expression as? Expression.Negation)?.operand ?: measure.expression
+        ((literal as? Expression.Literal)?.control)?.let { roles.getOrPut(it) { role } }
     }
 
     fun declareParameter(name: String, value: Measure, interpreter: Interpreter): Measure {
         checkName(name, interpreter)
         if (name in model) throw ScriptFailure("'$name' is already a model parameter", interpreter.providedCallPosition)
-        val span = source.declaration(Declarer.PARAM, name)?.span ?: source.spanAt(interpreter.providedCallPosition.index)
+        val span = source.declaration(Declarer.PARAM, name)?.span ?: source.spanAt(at(interpreter.providedCallPosition.index))
         parameters += DeclaredParameter(name, value.expression, span)
         return Measure(Expression.Name(name), value.quantity)
     }
 
     fun declareBody(name: String, solid: Solid, interpreter: Interpreter) {
         checkName(name, interpreter)
-        val span = source.declaration(Declarer.BODY, name)?.span ?: source.spanAt(interpreter.providedCallPosition.index)
+        val span = source.declaration(Declarer.BODY, name)?.span ?: source.spanAt(at(interpreter.providedCallPosition.index))
         bodies += DeclaredBody(name, named(solid, name), span)
     }
 
@@ -185,8 +189,20 @@ internal fun primitiveKind(profile: Profile): String = when (profile) {
     is Profile.Circle -> "cylinder"
 }
 
-/** The modelling API scripts call: units on numbers, lengths and angles, solids, and the declarations of a model. */
-internal class ModellingModule(private val run: ScriptRun) : LibraryModule("dittoCAD") {
+/** Where the run under way is, for the modelling API of a script compiled once and run many times. */
+internal class RunSlot {
+    var current: ScriptRun? = null
+
+    val run: ScriptRun get() = checkNotNull(current) { "the modelling API is called outside a run" }
+}
+
+/**
+ * The modelling API scripts call: units on numbers, lengths and angles, solids, and the declarations of a model. It
+ * offers the model parameters named in [model] as properties of their kind, and acts on the run in [slot].
+ */
+internal class ModellingModule(private val slot: RunSlot, model: Map<String, ScriptType>) : LibraryModule("dittoCAD") {
+    private val run: ScriptRun get() = slot.run
+
     override val classes = ScriptType.entries.map { it.clazz }
 
     override val properties: List<ExtensionProperty> = Unit.entries.flatMap { unit ->
@@ -202,7 +218,11 @@ internal class ModellingModule(private val run: ScriptRun) : LibraryModule("ditt
         }
     }
 
-    override val globalProperties: List<GlobalProperty> = run.modelProperties()
+    override val globalProperties: List<GlobalProperty> = model.map { (name, type) ->
+        GlobalProperty(API_POSITION, name, type.written, isMutable = false, getter = { interpreter ->
+            wrap(type, run.modelValue(name), interpreter)
+        })
+    }
 
     override val functions: List<CustomFunctionDefinition> = arithmetic() + solids() + declarations()
 
@@ -265,10 +285,28 @@ internal class ModellingModule(private val run: ScriptRun) : LibraryModule("ditt
         )
     }
 
-    private fun declarations(): List<CustomFunctionDefinition> = listOf(ScriptType.LENGTH, ScriptType.ANGLE).map { type ->
-        global("param", type.written, listOf("name" to "String", "value" to type.written)) { i, args ->
-            wrap(type, run.declareParameter((args[0] as StringValue).value, measure(args[1]), i), i)
-        }
+    /**
+     * `val size by param(20.mm)` declares the parameter `size`: `param` gives a parameter delegate, its
+     * `provideDelegate` declares it under the property's name, and `getValue` reads it. `param("size", 20.mm)` declares
+     * it by a name written out, as scripts did before kotl had delegated properties.
+     */
+    private fun declarations(): List<CustomFunctionDefinition> = listOf(
+        ScriptType.LENGTH to ScriptType.LENGTH_PARAMETER,
+        ScriptType.ANGLE to ScriptType.ANGLE_PARAMETER,
+    ).flatMap { (type, parameter) ->
+        val (t, p) = type.written to parameter.written
+        listOf(
+            global("param", t, listOf("name" to "String", "value" to t)) { i, args ->
+                wrap(type, run.declareParameter((args[0] as StringValue).value, measure(args[1]), i), i)
+            },
+            global("param", p, listOf("value" to t)) { i, args -> wrap(parameter, measure(args[0]), i) },
+            operator(p, "provideDelegate", p, "Any?", "KProperty<*>") { i, subject, args ->
+                @Suppress("UNCHECKED_CAST")
+                val name = (args[1] as KotlinValueHolder<String>).value
+                wrap(parameter, run.declareParameter(name, measure(subject), i), i)
+            },
+            operator(p, "getValue", t, "Any?", "KProperty<*>") { i, subject, _ -> wrap(type, measure(subject), i) },
+        )
     } + global("body", "Unit", listOf("name" to "String", "solid" to ScriptType.SOLID.written)) { i, args ->
         run.declareBody((args[0] as StringValue).value, solidOf(args[1]), i)
         UnitValue

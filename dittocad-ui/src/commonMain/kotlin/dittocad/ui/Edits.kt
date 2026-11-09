@@ -15,17 +15,29 @@ fun Session.toggleExclude(feature: FeatureId, body: BodyId) = update(feature) { 
     val operation = when (val made = extrude.operation) {
         is ExtrudeOperation.Cut -> ExtrudeOperation.Cut(made.targets.toggled())
         is ExtrudeOperation.Join -> ExtrudeOperation.Join(made.targets.toggled())
+        is ExtrudeOperation.Intersect -> ExtrudeOperation.Intersect(made.targets.toggled())
         ExtrudeOperation.NewBody -> made
     }
     current.copy(definition = extrude.copy(operation = operation))
 }
 
-/** Sets what one step of a drag on [feature]'s handle sets: one of its numbers, or the parameter that gives it. */
-fun Session.dragTo(feature: FeatureId, drag: Drag) = when (drag) {
-    is Drag.Number -> update(feature) { current ->
-        current.copy(definition = (current.definition as FeatureDefinition.Extrude).withSize(drag.field, drag.expression))
-    }
-    is Drag.Parameter -> setParameter(drag.name, drag.expression)
+/** Sets, as one change, what one step of a drag on [feature]'s handle sets: its numbers, or the parameters that give them. */
+fun Session.dragTo(feature: FeatureId, changes: List<Change>) = change(
+    changes.fold(document) { next, step ->
+        when (val target = step.number) {
+            is Target.Parameter -> next.withParameter(target.name, step.expression)
+            else -> next.updating(feature) { current ->
+                current.copy(definition = (current.definition as FeatureDefinition.Extrude).withNumber(target, step.expression))
+            }
+        }
+    },
+)
+
+/** [this] extrusion with [target], a size or a coordinate of its origin, written as [expression]. */
+private fun FeatureDefinition.Extrude.withNumber(target: Target, expression: String): FeatureDefinition.Extrude = when (target) {
+    is Target.Size -> withSize(target.field, expression)
+    is Target.Origin -> copy(origin = origin.mapIndexed { axis, written -> if (axis == target.axis) expression else written })
+    is Target.Parameter -> this
 }
 
 fun Session.setParameter(name: String, expression: String) = change(document.withParameter(name, expression))

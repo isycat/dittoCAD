@@ -7,7 +7,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.TargetScope
 
 /** How a feature changes the model, which decides its place where dependencies leave a choice. */
-private enum class Effect { CREATES, ADDS, REMOVES }
+private enum class Effect { CREATES, ADDS, INTERSECTS, REMOVES }
 
 private val Feature.effect: Effect
     get() = when (val definition = definition) {
@@ -17,15 +17,17 @@ private val Feature.effect: Effect
         is FeatureDefinition.Extrude -> when (definition.operation) {
             ExtrudeOperation.NewBody -> Effect.CREATES
             is ExtrudeOperation.Join -> Effect.ADDS
+            is ExtrudeOperation.Intersect -> Effect.INTERSECTS
             is ExtrudeOperation.Cut -> Effect.REMOVES
         }
     }
 
-/** The bodies a cut or join chooses among; null for features that only make bodies. */
+/** The bodies a cut, join or intersection chooses among; null for features that only make bodies. */
 internal val Feature.scope: TargetScope?
     get() = when (val operation = (definition as? FeatureDefinition.Extrude)?.operation) {
         is ExtrudeOperation.Cut -> operation.targets
         is ExtrudeOperation.Join -> operation.targets
+        is ExtrudeOperation.Intersect -> operation.targets
         else -> null
     }
 
@@ -34,8 +36,9 @@ internal fun Feature.dependencies(): Set<FeatureId> = scope?.include?.map { it.c
 
 /**
  * The order features apply in, and the features caught in a dependency cycle. Dependencies come first; where they
- * leave a choice, lower priority first, then bodies are made before they are added to and added to before they are
- * cut, so one cut removes material from everything it overlaps; the feature id settles only ties between features
+ * leave a choice, lower priority first, then bodies are made before they are added to, added to before they are
+ * intersected and intersected before they are cut, so one cut removes material from everything it overlaps and one
+ * intersection keeps what everything shares with it, whatever a cut takes away later; the feature id settles only ties between features
  * whose effects commute.
  */
 internal fun evaluationOrder(alsoNeeds: (Feature) -> FeatureId?, features: List<Feature>): Pair<List<FeatureId>, List<FeatureId>> {

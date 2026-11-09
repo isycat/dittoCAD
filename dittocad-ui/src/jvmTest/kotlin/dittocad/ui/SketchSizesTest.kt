@@ -45,7 +45,7 @@ class SketchSizesTest {
         workspace.runKeys("C")
         pointer().click(pixel(10.0, 10.0), adding = false)
         pointer().hover(pixel(22.0, 15.0))
-        assertEquals(listOf("R 13 mm"), liveSizes(part.view.sketch).map { it.text })
+        assertEquals(listOf("R 13"), liveSizes(part.view.sketch).map { it.text })
     }
 
     @Test
@@ -54,9 +54,9 @@ class SketchSizesTest {
         workspace.runKeys("R")
         pointer().click(pixel(0.0, 0.0), adding = false)
         pointer().hover(pixel(30.0, 20.0))
-        assertEquals(listOf("30 mm", "20 mm"), liveSizes(part.view.sketch).map { it.text })
+        assertEquals(listOf("30", "20"), liveSizes(part.view.sketch).map { it.text })
         pointer().click(pixel(30.0, 20.0), adding = false)
-        assertEquals(listOf("30 mm", "20 mm"), shown().map { it.annotation.text }, "one of each pair of equal sides")
+        assertEquals(listOf("30", "20"), shown().map { it.annotation.text }, "one of each pair of equal sides")
         assertTrue(shown().all { it.measured })
     }
 
@@ -68,7 +68,7 @@ class SketchSizesTest {
         pointer().click(pixel(40.0, 30.0), adding = false)
         workspace.runKeys("Escape")
         val length = shown().single()
-        assertEquals("50 mm", length.annotation.text)
+        assertEquals("50", length.annotation.text)
         setContent { App(workspace) }
         onNodeWithTag("$DRIVEN_SIZE:${length.label}").performClick()
         onNodeWithTag(SIZE_EDITOR).performKeyInput { pressKey(Key.Enter) }

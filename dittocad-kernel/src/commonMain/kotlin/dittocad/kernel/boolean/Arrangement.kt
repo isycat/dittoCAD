@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Aabb
@@ -35,9 +36,9 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
         .groupBy({ it.edge }, { it.vertex to it.at })
         .mapValues { (_, stops) -> stops.toMap() }
     private val pieces = (target.edges + tool.edges).associateWith(::cutIntoPieces)
-    private val cuts = target.faces.flatMap { face ->
-        tool.faces.filter { face.extent.overlaps(it.extent, tolerance.linear) }.flatMap { imprint(face, it) }
-    }
+    private val vertexSets = HashMap<Face, List<Vertex>>()
+    private val cuts = overlapping(target.faces, tool.faces, tolerance.linear, Face::extent, Face::extent)
+        .flatMap { (face, other) -> imprint(face, other) }
     private val interiors = cuts.groupBy({ it.face }, { it.edge }).mapValues { (_, edges) -> edges.toSet() }
     private val cutters = cuts.groupBy({ it.face to it.edge }, { it.by }).mapValues { (_, names) -> names.toSet() }
 
@@ -73,15 +74,16 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
         return Split(edge, vertex, t).takeIf { edge.curve.point(t).distanceTo(vertex.position) <= tolerance.linear }
     }
 
-    private fun splitsAtVertices(edges: Body, points: Body): List<Split> = edges.edges.flatMap { edge ->
-        points.vertices.map(canonical::getValue)
-            .filter { edge.bounds.contains(it.position, tolerance.linear) }
-            .mapNotNull { splitAt(edge, it) }
-    }
+    private fun splitsAtVertices(edges: Body, points: Body): List<Split> =
+        overlapping(edges.edges, points.vertices.map(canonical::getValue).distinct(), tolerance.linear, Edge::bounds) {
+            Aabb(it.position, it.position)
+        }
+            .mapNotNull { (edge, vertex) -> splitAt(edge, vertex) }
 
-    private fun crossings(edges: Body, faces: Body): List<Split> = edges.edges.flatMap { edge ->
-        faces.faces.filter { edge.bounds.overlaps(it.extent, tolerance.linear) }.flatMap { crossings(edge, it) }
-    }
+    private fun crossings(edges: Body, faces: Body): List<Split> =
+        overlapping(edges.edges, faces.faces, tolerance.linear, Edge::bounds, Face::extent).flatMap { (edge, face) ->
+            crossings(edge, face)
+        }
 
     /** Where [edge] meets [face]: the edge splits there, and so does any edge of the face it meets on the boundary. */
     private fun crossings(edge: Edge, face: Face): List<Split> =
@@ -111,9 +113,9 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
         return piece.curve.derivative(piece.parameterOf(point)) dot edge.curve.derivative(t) > 0.0
     }
 
-    private fun vertexSet(face: Face): List<Vertex> = face.edges
-        .flatMap { edge -> pieces.getValue(edge).flatMap { listOf(it.edge.startVertex, it.edge.endVertex) } }
-        .distinct()
+    private fun vertexSet(face: Face): List<Vertex> = vertexSets.getOrPut(face) {
+        face.edges.flatMap { edge -> pieces.getValue(edge).flatMap { listOf(it.edge.startVertex, it.edge.endVertex) } }.distinct()
+    }
 
     private fun imprint(face: Face, other: Face): List<Cut> {
         val meeting = if (coincident(face, other, tolerance)) {
@@ -141,11 +143,14 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
         .filter { face.locate(it.midpoint, tolerance) == Containment.INSIDE }
         .map { Cut(face, it, other.name) }
 
+    /**
+     * The pieces of [curve] inside both faces, between the points where either face's boundary meets it. Only those within
+     * both faces' bounds count: a piece through one beyond them is outside a face all along, so leaving it out changes nothing.
+     */
     private fun section(curve: Curve, face: Face, other: Face, crossings: List<Vec3>): List<Cut> {
-        val stops = (vertexSet(face) + vertexSet(other) + crossings.map(vertices::at)).distinct().mapNotNull { vertex ->
-            val t = curve.parameter(vertex.position)
-            (t to vertex).takeIf { curve.point(t).distanceTo(vertex.position) <= tolerance.linear }
-        }.sortedBy { it.first }
+        val shared = face.extent.intersection(other.extent)
+        val near = (vertexSet(face) + vertexSet(other)).filter { shared.contains(it.position, tolerance.linear) }
+        val stops = (near + crossings.map(vertices::at)).distinct().flatMap { vertex -> stopsAt(curve, vertex) }.sortedBy { it.first }
         val period = curve.period
         val around = when {
             period == null -> stops
@@ -153,6 +158,15 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
             else -> stops + (stops.first().first + period to stops.first().second)
         }
         return around.zipWithNext().flatMap { (from, to) -> span(curve, from, to, face, other) }
+    }
+
+    /** Where [curve] passes [vertex]: both ends of a branch that leaves a touching point and comes back to it, else the nearest point. */
+    private fun stopsAt(curve: Curve, vertex: Vertex): List<Pair<Double, Vertex>> {
+        val ends = (curve as? TouchingBranch)?.let { listOf(0.0, it.span) }.orEmpty()
+            .filter { curve.point(it).distanceTo(vertex.position) <= tolerance.linear }
+        if (ends.isNotEmpty()) return ends.map { it to vertex }
+        val t = curve.parameter(vertex.position)
+        return listOfNotNull((t to vertex).takeIf { curve.point(t).distanceTo(vertex.position) <= tolerance.linear })
     }
 
     /** A closed section curve that meets neither face's boundary lies wholly inside both faces or outside one. */

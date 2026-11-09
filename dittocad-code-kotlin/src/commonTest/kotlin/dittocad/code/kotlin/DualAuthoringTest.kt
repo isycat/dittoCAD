@@ -30,7 +30,7 @@ import kotlin.test.assertTrue
 class DualAuthoringTest {
     private val scripts = KotlinScripts()
 
-    private val program = "val size = param(\"size\", 20.mm)\nbody(\"block\", box(size, size, size))"
+    private val program = "val size by param(20.mm)\nbody(\"block\", box(size, size, size))"
 
     /** A code-defined block with a visual cut attached to it. */
     private fun document(source: String = program): Document {
@@ -63,7 +63,7 @@ class DualAuthoringTest {
         assertEquals(listOf(BodyId("F1/block")), evaluation.targetsOf(FeatureId("F2"))!!.targets)
         assertNear(8000.0 - PI * 16.0 * 20.0, volume(document))
         val edited = withSource(document, accepted(scripts.withControl(sourceOf(document), ControlId("size"), value("30 mm"))))
-        assertEquals("val size = param(\"size\", 30.mm)\nbody(\"block\", box(size, size, size))", sourceOf(edited))
+        assertEquals("val size by param(30.mm)\nbody(\"block\", box(size, size, size))", sourceOf(edited))
         val after = evaluator().evaluate(edited)
         assertEquals(listOf(BodyId("F1/block")), after.targetsOf(FeatureId("F2"))!!.targets)
         assertNear(27000.0 - PI * 16.0 * 25.0, volume(edited))
@@ -76,7 +76,7 @@ class DualAuthoringTest {
         assertEquals(ControlId("size"), height.id)
         assertEquals("20 mm", height.value.toString())
         val dragged = accepted(scripts.withControl(program, height.id, value("25 mm")))
-        assertEquals("val size = param(\"size\", 25.mm)\nbody(\"block\", box(size, size, size))", dragged)
+        assertEquals("val size by param(25.mm)\nbody(\"block\", box(size, size, size))", dragged)
     }
 
     @Test

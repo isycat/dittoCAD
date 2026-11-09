@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -39,9 +42,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.components.HoverTooltip
 import dittocad.code.Checked
+import dittocad.code.parseMaths
+import dittocad.code.toMaths
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
+import dittocad.code.withUnitsWritten
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.numbers.Notation
 import dittocad.code.units.Unit as MeasureUnit
@@ -215,7 +222,7 @@ const val NUMBER_FIELD = "number-field"
 
 /** Checks an expression against [parameters], wanting a quantity of [dimension], or of any dimension when that is null. */
 fun expressionCheck(parameters: Map<String, Quantity>, dimension: Dimension?): (String) -> FieldCheck = { text ->
-    val definition = definitionOf(text, dimension)
+    val definition = definitionOf(text, dimension, parameters)
     when (val evaluated = evaluateExpression(definition, parameters)) {
         is Checked.Rejected -> FieldCheck.Invalid(evaluated.diagnostics.first().message)
         is Checked.Accepted -> {
@@ -230,16 +237,24 @@ fun expressionCheck(parameters: Map<String, Quantity>, dimension: Dimension?): (
 
 /**
  * [text] as a field wanting [dimension] keeps it: a bare number is taken in the field's unit, written out, so 10 in a
- * length field is kept as 10 mm and 30 in an angle field as 30 deg. Anything else is kept as typed.
+ * length field is kept as 10 mm and 30 in an angle field as 30 deg. A bare number added to or taken from a length or
+ * an angle is taken in its unit the same way, so `thickness + 5` is kept as `thickness + 5 mm`, with the values of
+ * names from [parameters]. Anything else is kept as typed.
  */
-fun definitionOf(text: String, dimension: Dimension?): String {
+fun definitionOf(text: String, dimension: Dimension?, parameters: Map<String, Quantity> = emptyMap()): String {
     val typed = text.trim()
-    val unit = when (dimension) {
-        Dimension.LENGTH -> MeasureUnit.MILLIMETRE
-        Dimension.ANGLE -> MeasureUnit.DEGREE
-        else -> null
-    }
-    return if (unit != null && BARE_NUMBER.matches(typed)) "$typed ${unit.symbol}" else typed
+    val unit = unitTakenFor(dimension)
+    if (unit != null && BARE_NUMBER.matches(typed)) return "$typed ${unit.symbol}"
+    val read = parseMaths(typed).valueOrNull() ?: return typed
+    val written = read.withUnitsWritten(parameters::get, ::unitTakenFor)
+    return if (written == read) typed else written.toMaths()
+}
+
+/** The unit a number written without one is taken in, where a quantity of [dimension] is wanted. */
+private fun unitTakenFor(dimension: Dimension?): MeasureUnit? = when (dimension) {
+    Dimension.LENGTH -> MeasureUnit.MILLIMETRE
+    Dimension.ANGLE -> MeasureUnit.DEGREE
+    else -> null
 }
 
 // A number written on its own: a sign, digits with a decimal point or not, and an exponent.
@@ -247,7 +262,14 @@ private val BARE_NUMBER = Regex("""[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?""")
 
 /** One of [options], chosen by a row of buttons joined into one, the chosen one filled. */
 @Composable
-fun <T> Choice(label: String, options: List<T>, chosen: T, name: (T) -> String, onChoose: (T) -> Unit) {
+fun <T> Choice(
+    label: String,
+    options: List<T>,
+    chosen: T,
+    name: (T) -> String,
+    icon: ((T) -> ImageVector)? = null,
+    onChoose: (T) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
@@ -263,11 +285,16 @@ fun <T> Choice(label: String, options: List<T>, chosen: T, name: (T) -> String, 
                     modifier = Modifier.weight(1f).height(CHOICE_HEIGHT),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            name(option),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (option == chosen) colors.onSecondaryContainer else colors.onSurfaceVariant,
-                        )
+                        val tint = if (option == chosen) colors.onSecondaryContainer else colors.onSurfaceVariant
+                        val drawn = icon?.invoke(option)
+                        if (drawn == null) {
+                            Text(name(option), style = MaterialTheme.typography.labelMedium, color = tint)
+                        } else {
+                            // An option drawn as its icon says its name under the pointer, as a panel button does.
+                            HoverTooltip(tooltip = { Tip(name(option)) }) {
+                                Icon(drawn, name(option), Modifier.size(CHOICE_ICON), tint = tint)
+                            }
+                        }
                     }
                 }
             }
@@ -278,3 +305,4 @@ fun <T> Choice(label: String, options: List<T>, chosen: T, name: (T) -> String, 
 /** The width of the labels before fields and choices, so they line up down a panel. */
 val LABEL_WIDTH = 84.dp
 private val CHOICE_HEIGHT = 28.dp
+private val CHOICE_ICON = 18.dp

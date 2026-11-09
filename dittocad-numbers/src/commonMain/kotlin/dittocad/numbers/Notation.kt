@@ -4,12 +4,14 @@ package dittocad.numbers
  * The one formatter: how every number a user sees is written, in which units and to how many digits. Each value is
  * correctly rounded from its exact value (a double's exact binary value, a rational, or a real's certified enclosure),
  * halves away from zero, with no exponent notation, no trailing zeros and no sign on zero. Values arrive in the model's
- * units, millimetres and radians, and are written in this notation's.
+ * units, millimetres and radians, and are written in this notation's. Where [lengthUnitShown] is false a length goes
+ * without its unit, as on a drawing whose unit is stated once; areas and volumes keep theirs.
  */
 data class Notation(
     val lengthUnit: LengthUnit = LengthUnit.MILLIMETRE,
     val angleUnit: AngleUnit = AngleUnit.DEGREE,
     val precision: Precision = Precision.DEFAULT,
+    val lengthUnitShown: Boolean = true,
 ) {
     /** A plain number, with no unit. */
     fun number(value: Double): String = decimalOf(value, Rational.ONE, precision)
@@ -41,7 +43,8 @@ data class Notation(
     fun angle(radians: Real): String = "${decimalOf(radians / angleUnit.radians, precision)} ${angleUnit.symbol}"
 
     /** [text] with the length unit raised to [power]: mm, mm², mm³. */
-    private fun measured(text: String, power: Int): String = "$text ${lengthUnit.symbol}${SUPERSCRIPTS.getValue(power)}"
+    private fun measured(text: String, power: Int): String =
+        if (power == 1 && !lengthUnitShown) text else "$text ${lengthUnit.symbol}${SUPERSCRIPTS.getValue(power)}"
 
     companion object {
         /** Millimetres and degrees, to the micrometre. */
@@ -49,6 +52,9 @@ data class Notation(
 
         /** Values someone typed, written back as typed: see [Precision.TYPED]. */
         val TYPED = Notation(precision = Precision.TYPED)
+
+        /** Sizes drawn on the model: lengths without the part's unit, which the status line states once. */
+        val ON_MODEL = Notation(lengthUnitShown = false)
     }
 }
 

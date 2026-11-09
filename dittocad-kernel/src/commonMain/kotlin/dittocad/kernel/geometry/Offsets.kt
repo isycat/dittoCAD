@@ -110,6 +110,7 @@ internal fun Curve.curvature(t: Double): Vec3 = when (this) {
     is TorusSection -> bending(derivative(t), secondDerivative(t))
     is MitreSeam -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along two blends' seam is not built yet")
     is NormalFoot -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along a chamfer's edge is not built yet")
+    is TouchingBranch -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along a curve through a touching point is not built yet")
     is IntersectionCurve -> {
         val p = point(t)
         val tangent = derivative(t).normalized()

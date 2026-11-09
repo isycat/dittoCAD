@@ -27,6 +27,9 @@ internal enum class Declarer(val written: String) {
 /** A number literal of a script: where it is written and exactly what it says, with the unit written after it. */
 internal data class SourceLiteral(val value: ControlValue, val numberStart: Int, val span: Span)
 
+/** A number as the lexer reads it: where its digits are written, the kind of number, and its value. */
+internal data class SourceNumber(val start: Int, val end: Int, val kind: TokenType, val value: Number)
+
 /** A call that declares a parameter or a body, with the name it declares and the extent of the call. */
 internal data class SourceDeclaration(val declarer: Declarer, val name: String, val span: Span)
 
@@ -46,6 +49,42 @@ internal class ScriptSource private constructor(val text: String, private val to
     val identifiers: Set<String> = significant.filter { it.type == TokenType.Identifier }.map { it.value.toString() }.toSet()
 
     val literals: List<SourceLiteral> = significant.indices.mapNotNull(::literalAt)
+
+    /** Every number written as code, in order. */
+    val numbers: List<SourceNumber> = significant.filter { it.type in NUMBERS }
+        .map { SourceNumber(it.position.index, it.endExclusive.index, it.type, it.value as Number) }
+
+    /**
+     * The text with each number written as code replaced by its kind. Scripts of one shape differ only in the values
+     * of their numbers, so they parse and type-check alike.
+     */
+    val shape: String by lazy {
+        buildString {
+            val end = numbers.fold(0) { from, number ->
+                append(text, from, number.start).append(NUMBER_MARK).append(number.kind.ordinal)
+                number.end
+            }
+            append(text, end, text.length)
+        }
+    }
+
+    /**
+     * Where offset [index] of this text is in [other], a text of the same [shape]: after the same number of numbers,
+     * moved by how much longer or shorter they are written there.
+     */
+    fun offsetIn(other: ScriptSource, index: Int): Int {
+        val before = numbers.binarySearch { it.start.compareTo(index) }.let { if (it >= 0) it else -it - 2 }
+        if (before < 0) return index
+        val (here, there) = numbers[before] to other.numbers[before]
+        return when {
+            index < here.end -> there.start + (index - here.start).coerceAtMost(there.end - there.start)
+            else -> index - here.end + there.end
+        }
+    }
+
+    /** The values [other], a text of the same [shape], writes for this text's numbers, by where this text writes them. */
+    fun numbersIn(other: ScriptSource): Map<Int, Number> =
+        if (other.text == text) emptyMap() else numbers.zip(other.numbers).associate { (here, there) -> here.start to there.value }
 
     val declarations: List<SourceDeclaration> = significant.indices.mapNotNull(::declarationAt)
 
@@ -95,15 +134,21 @@ internal class ScriptSource private constructor(val text: String, private val to
         return SourceLiteral(ControlValue(number, unit, negative), token.position.index, Span(start, end))
     }
 
-    /** A declaration written as `param("name", ...)` or `body("name", ...)` starting at token [at]. */
+    /**
+     * A declaration starting at token [at]: a property delegated to a declarer, `val name by param(...)`, or a
+     * declarer given the name written out, `param("name", ...)` or `body("name", ...)`.
+     */
     private fun declarationAt(at: Int): SourceDeclaration? {
-        val declarer = Declarer.entries.firstOrNull { significant[at].type == TokenType.Identifier && significant[at].value == it.written }
-            ?.takeIf { isSymbol(at + 1, "(") } ?: return null
-        val name = quotedAt(at + 2) ?: return null
-        return closingParenthesis(at + 1)?.let { end ->
+        val delegated = isWord(at, "val") && significant.getOrNull(at + 1)?.type == TokenType.Identifier && isWord(at + 2, "by")
+        val call = if (delegated) at + 3 else at
+        val declarer = Declarer.entries.firstOrNull { isWord(call, it.written) }?.takeIf { isSymbol(call + 1, "(") } ?: return null
+        val name = if (delegated) significant[at + 1].value.toString() else quotedAt(call + 2) ?: return null
+        return closingParenthesis(call + 1)?.let { end ->
             SourceDeclaration(declarer, name, Span(significant[at].position.index, significant[end].endExclusive.index))
         }
     }
+
+    private fun isWord(at: Int, word: String) = significant.getOrNull(at)?.takeIf { it.type == TokenType.Identifier }?.value == word
 
     /** The text between a quote at token [at] and one right after it. */
     private fun quotedAt(at: Int): String? = listOfNotNull(significant.getOrNull(at), significant.getOrNull(at + 1)).filter(::isQuote)
@@ -134,6 +179,9 @@ internal class ScriptSource private constructor(val text: String, private val to
         private val OPERAND_ENDS = NUMBERS + setOf(TokenType.Identifier, TokenType.Char, TokenType.StringLiteral)
         private val QUOTES = setOf("\"", "\"\"\"")
         private val CLOSING_SYMBOLS = setOf(")", "]") + QUOTES
+
+        /** Stands for a number in a [shape]; the lexer refuses it in a script, so no script text contains it. */
+        private const val NUMBER_MARK = '\u0000'
 
         /** The source read by the interpreter's lexer, or the diagnostic for where the lexer stopped. */
         fun read(text: String): Checked<ScriptSource> = try {

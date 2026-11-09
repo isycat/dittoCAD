@@ -6,6 +6,7 @@ import dittocad.code.ControlValue
 import dittocad.code.Decimal
 import dittocad.code.Expression
 import dittocad.code.Profile
+import dittocad.code.Script
 import dittocad.code.Solid
 import dittocad.code.units.Quantity
 import dittocad.code.units.Unit
@@ -97,6 +98,22 @@ class KotlinScriptsTest {
     }
 
     @Test
+    fun aParameterIsDeclaredByDelegationOrByItsNameWrittenOut() {
+        val source = "val size by param(40.mm)\nbody(\"b\", box(size, size, size))"
+        val delegated = accepted(scripts.run(source, emptyMap()))
+        val named = accepted(scripts.run("val size = param(\"size\", 40.mm)\nbody(\"b\", box(size, size, size))", emptyMap()))
+        assertEquals(named.declarations.bodies.map { it.solid }, delegated.declarations.bodies.map { it.solid })
+        fun parameters(script: Script) = script.declarations.parameters.map { it.name to it.value }
+        assertEquals(parameters(named), parameters(delegated))
+        assertEquals(listOf("size"), delegated.controls.map { it.id.value }, "the literal is the parameter's control")
+        assertEquals("val size by param(40.mm)", delegated.declarations.parameters.single().span.of(source))
+        val turn = accepted(scripts.run("val turn by param(15.deg)\nbody(\"b\", box(1.mm, 1.mm, 1.mm).rotateZ(turn))", emptyMap()))
+        assertEquals(Expression.Literal(Decimal.of(15), Unit.DEGREE, ControlId("turn")), turn.declarations.parameters.single().value)
+        val shadowing = rejected(scripts.run("val w by param(5.mm)", mapOf("w" to Quantity.length(1.0))))
+        assertEquals("'w' is already a model parameter", shadowing.message)
+    }
+
+    @Test
     fun aParameterAScriptDeclaresCannotShadowTheModels() {
         val source = "val w = param(\"w\", 5.mm)"
         assertEquals("'w' is already a model parameter", rejected(scripts.run(source, mapOf("w" to Quantity.length(1.0)))).message)
@@ -104,7 +121,7 @@ class KotlinScriptsTest {
 
     @Test
     fun scriptsWrittenFromStructuresReadBackToTheSameStructures() {
-        val source = "val size = param(\"size\", 40.mm)\nbody(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm).rotateZ(-15.deg))\n"
+        val source = "val size by param(40.mm)\nbody(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm).rotateZ(-15.deg))\n"
         val declarations = accepted(scripts.run(source, emptyMap())).declarations
         assertEquals(source, scripts.write(declarations))
         val again = accepted(scripts.run(scripts.write(declarations), emptyMap())).declarations
@@ -113,7 +130,7 @@ class KotlinScriptsTest {
 
     @Test
     fun controlsAreLabelledByTheDeclarationAndTheRoleTheirLiteralPlays() {
-        val source = "val size = param(\"size\", 40.mm)\nbody(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
+        val source = "val size by param(40.mm)\nbody(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
         val controls = accepted(scripts.run(source, emptyMap())).controls
         assertEquals(listOf("size", "block#0", "block#1", "block#2", "block#3"), controls.map { it.id.value })
         assertEquals(listOf("size", "block box.height", "block move.x", "block move.y", "block move.z"), controls.map { it.label })

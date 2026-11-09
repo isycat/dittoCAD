@@ -38,7 +38,10 @@ fun Body.locate(p: Vec3, tolerance: Tolerance): Containment {
 private fun Body.rayCrossings(p: Vec3, direction: Vec3, tolerance: Tolerance): Int? {
     val reach = bounds.size.length + p.distanceTo(bounds.center) + 1.0
     val ray = Line(p, direction)
-    return faces.sumOf { face -> face.rayHits(ray, reach, tolerance) ?: return null }
+    return faces.filter { it.extent.meetsSegment(p, direction, reach, tolerance.linear) }.sumOf { face ->
+        face.rayHits(ray, reach, tolerance)
+            ?: return null
+    }
 }
 
 /** How many times [ray] passes through this face's interior, or null when it touches the boundary or grazes. */

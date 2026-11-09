@@ -28,7 +28,7 @@ class SessionTest {
         val wall = (session.view.selection as Selection.Faces).faces.single().face.name
         session.setControl(FeatureId("F2"), ControlId("size"), assertNotNull(ControlValue.parse("50 mm")))
         val code = session.document.feature(FeatureId("F2")).definition as FeatureDefinition.Code
-        assertEquals("val size = param(\"size\", 50.mm)", code.source.lines().first())
+        assertEquals("val size by param(50.mm)", code.source.lines().first())
         assertEquals(
             wall,
             (session.view.selection as Selection.Faces).faces.single().face.name,

@@ -32,17 +32,17 @@ class DrivenSizesTest {
     @Test
     fun aRectangleSweptUpShowsItsWidthHeightAndDistanceAlongItsEdges() {
         val sizes = drivenSizes(sample.document.feature(FeatureId("F1")), values, below).associateBy { it.label }
-        assertEquals(Annotation.Span(Vec3.ZERO, Vec3(70.0, 0.0, 0.0), -Vec3.Y, "70 mm"), sizes.getValue(SizeField.WIDTH.label).annotation)
-        assertEquals(Annotation.Span(Vec3.ZERO, Vec3(0.0, 40.0, 0.0), -Vec3.X, "40 mm"), sizes.getValue(SizeField.HEIGHT.label).annotation)
+        assertEquals(Annotation.Span(Vec3.ZERO, Vec3(70.0, 0.0, 0.0), -Vec3.Y, "70"), sizes.getValue(SizeField.WIDTH.label).annotation)
+        assertEquals(Annotation.Span(Vec3.ZERO, Vec3(0.0, 40.0, 0.0), -Vec3.X, "40"), sizes.getValue(SizeField.HEIGHT.label).annotation)
         assertEquals(
-            Annotation.Span(Vec3(70.0, 0.0, 0.0), Vec3(70.0, 0.0, 20.0), Vec3.X, "thickness = 20 mm"),
+            Annotation.Span(Vec3(70.0, 0.0, 0.0), Vec3(70.0, 0.0, 20.0), Vec3.X, "thickness = 20"),
             sizes.getValue(SizeField.DISTANCE.label).annotation,
             "a size an expression drives says which",
         )
         assertEquals("thickness", sizes.getValue(SizeField.DISTANCE.label).expression)
         val fromAbove = drivenSizes(sample.document.feature(FeatureId("F1")), values, above).associateBy { it.label }
         assertEquals(
-            Annotation.Span(Vec3(0.0, 0.0, 20.0), Vec3(70.0, 0.0, 20.0), -Vec3.Y, "70 mm"),
+            Annotation.Span(Vec3(0.0, 0.0, 20.0), Vec3(70.0, 0.0, 20.0), -Vec3.Y, "70"),
             fromAbove.getValue(SizeField.WIDTH.label).annotation,
             "seen from above, the profile's sizes are on the top",
         )
@@ -53,11 +53,11 @@ class DrivenSizesTest {
     fun aCircleSweptDownShowsItsRadiusAtItsCentreAndItsDistanceDownItsSide() {
         val sizes = drivenSizes(sample.document.feature(FeatureId("F3")), values, above).associateBy { it.label }
         assertEquals(
-            Annotation.Radius(Vec3(70.0, 20.0, 30.0), Vec3(78.0, 20.0, 30.0), "hole = 8 mm"),
+            Annotation.Radius(Vec3(70.0, 20.0, 30.0), Vec3(78.0, 20.0, 30.0), "hole = 8"),
             sizes.getValue(SizeField.RADIUS.label).annotation,
         )
         assertEquals(
-            Annotation.Span(Vec3(78.0, 20.0, 30.0), Vec3(78.0, 20.0, -10.0), Vec3.X, "-40 mm"),
+            Annotation.Span(Vec3(78.0, 20.0, 30.0), Vec3(78.0, 20.0, -10.0), Vec3.X, "-40"),
             sizes.getValue(SizeField.DISTANCE.label).annotation,
         )
     }
@@ -99,6 +99,15 @@ class DrivenSizesTest {
             "25 mm",
             (sample.document.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).distance,
             "a bare number is a length in millimetres, kept with its unit written out",
+        )
+        onNodeWithTag("$DRIVEN_SIZE:Distance").performClick()
+        onModel("Distance").performTextReplacement("thickness + 5")
+        onModel("Distance").performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        assertEquals(
+            "thickness + 5 mm",
+            (sample.document.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).distance,
+            "a bare number added to a length is a length in millimetres too",
         )
     }
 }

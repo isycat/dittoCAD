@@ -1,0 +1,308 @@
+package dittocad.kernel.geometry
+
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * A point where [first] and [second] touch rather than cross: their shared normal there, and the directions in the
+ * shared tangent plane along which the curve they share leaves it. Near the point each surface is a height over the
+ * tangent plane, found by Newton's method along the normal; the curve is where the two heights agree, and it leaves
+ * along the null directions of the difference of their second derivatives. Where that difference is definite the
+ * surfaces meet only at the point; where it is singular they osculate, and that is not built yet.
+ */
+internal class Touch(val first: Surface, val second: Surface, val point: Vec3) {
+    val normal: Vec3 = first.gradient(point)
+    private val across = normal.anyPerpendicular()
+    private val along = normal cross across
+
+    /** The height of [surface] above the tangent plane at the plane point [at]. */
+    fun height(surface: Surface, at: Vec2): Double {
+        val base = point + across * at.x + along * at.y
+        return (0 until HEIGHT_STEPS).fold(0.0) { h, _ ->
+            val p = base + normal * h
+            h - surface.signedDistance(p) / (surface.gradient(p) dot normal)
+        }
+    }
+
+    /** The slope of [surface]'s height at [at]: its rates along the plane's two axes. */
+    fun slope(surface: Surface, at: Vec2): Vec2 {
+        val p = point + across * at.x + along * at.y + normal * height(surface, at)
+        val gradient = surface.gradient(p)
+        val rise = gradient dot normal
+        return Vec2(-(gradient dot across) / rise, -(gradient dot along) / rise)
+    }
+
+    /** A direction of the tangent plane as plane coordinates, and back. */
+    fun plane(direction: Vec3) = Vec2(direction dot across, direction dot along)
+
+    fun space(at: Vec2): Vec3 = across * at.x + along * at.y
+
+    /** The point of [first] over the plane point [at]. */
+    fun lift(at: Vec2): Vec3 = point + space(at) + normal * height(first, at)
+
+    /** The unit directions, all four ways along the two null directions, in which the curve leaves the point. */
+    val directions: List<Vec3> = run {
+        val bends = { surface: Surface ->
+            val h = surface.hessian(point)
+            val rise = surface.gradient(point) dot normal
+            Triple(-h.form(across) / rise, -(across dot (h * along)) / rise, -h.form(along) / rise)
+        }
+        val (a1, b1, c1) = bends(first)
+        val (a2, b2, c2) = bends(second)
+        val (a, b, c) = Triple(a1 - a2, b1 - b2, c1 - c2)
+        val spread = sqrt(((a - c) / 2) * ((a - c) / 2) + b * b)
+        val (high, low) = (a + c) / 2 + spread to (a + c) / 2 - spread
+        if (minOf(abs(high), abs(low)) <= OSCULATING * maxOf(abs(high), abs(low))) {
+            fail(FailureKind.UNSUPPORTED_GEOMETRY, "curves where two surfaces osculate rather than cross are not built yet", listOf(point))
+        }
+        if (high * low > 0.0) {
+            emptyList()
+        } else {
+            val turn = atan2(2 * b, a - c) / 2
+            val lean = atan(sqrt(-high / low))
+            listOf(turn + lean, turn - lean, turn + lean + PI, turn - lean + PI).map { space(Vec2(cos(it), sin(it))) }
+        }
+    }
+
+    fun transformed(transform: Transform) = Touch(first.transformed(transform), second.transformed(transform), transform.point(point))
+
+    private companion object {
+        const val HEIGHT_STEPS = 6
+        const val OSCULATING = 1e-9
+    }
+}
+
+/**
+ * The start of a branch leaving a [touch] in [direction], out to distance [length] along it. At distance s the branch
+ * lies s·m(s) across the direction, with m solving (h₁ − h₂)/s² = 0: the heights' difference over s² stays regular as s
+ * shrinks to nothing, so this part of the branch is found exactly where projection onto both surfaces cannot be.
+ */
+internal class Cap(val touch: Touch, direction: Vec3, val length: Double) {
+    private val ahead = touch.plane(direction).let { it * (1.0 / it.length) }
+
+    /** The direction the branch leaves the touching point in. */
+    val direction: Vec3 get() = touch.space(ahead)
+    private val aside = Vec2(-ahead.y, ahead.x)
+
+    private fun gap(at: Vec2) = touch.height(touch.first, at) - touch.height(touch.second, at)
+
+    private fun lean(s: Double): Double = if (s < length * SMALL) {
+        0.0
+    } else {
+        (0 until LEAN_STEPS).fold(0.0) { m, _ ->
+            val at = (ahead + aside * m) * s
+            val rate = (touch.slope(touch.first, at) - touch.slope(touch.second, at)) dot aside
+            m - gap(at) / (s * rate)
+        }
+    }
+
+    private fun planePoint(s: Double): Vec2 = (ahead + aside * lean(s)) * s
+
+    fun point(s: Double): Vec3 = touch.lift(planePoint(s))
+
+    /** The branch's velocity: the plane point's, the lean's rate from the heights' slopes, lifted onto the first surface. */
+    fun derivative(s: Double): Vec3 {
+        val m = lean(s)
+        val at = (ahead + aside * m) * s
+        val difference = touch.slope(touch.first, at) - touch.slope(touch.second, at)
+        val leanRate = if (s <
+            length * SMALL
+        ) {
+            0.0
+        } else {
+            -((difference dot ahead) + m * (difference dot aside)) / (s * (difference dot aside))
+        }
+        val plane = ahead + aside * (m + s * leanRate)
+        return touch.space(plane) + touch.normal * (touch.slope(touch.first, at) dot plane)
+    }
+
+    fun parameter(p: Vec3): Double {
+        val start = (touch.plane(p - touch.point) dot ahead).coerceIn(0.0, length)
+        return (0 until NEAREST_STEPS).fold(start) { s, _ ->
+            val velocity = derivative(s)
+            (s - ((point(s) - p) dot velocity) / (velocity dot velocity)).coerceIn(0.0, length)
+        }
+    }
+
+    private companion object {
+        const val SMALL = 1e-6
+        const val LEAN_STEPS = 6
+        const val NEAREST_STEPS = 8
+    }
+}
+
+/**
+ * A branch of the curve where [first] and [second] meet that leaves a point where they touch: a [start] cap near it,
+ * then the ordinary traced branch [tail], and an [end] cap where the tail comes back to a touching point, run
+ * backwards. The parameter runs through the three in turn.
+ */
+class TouchingBranch internal constructor(
+    val first: Surface,
+    val second: Surface,
+    private val start: Cap,
+    private val tail: IntersectionCurve,
+    private val end: Cap?,
+) : Curve {
+    private val tailLength = tail.trace.lengths.last()
+    private val total = start.length + tailLength + (end?.length ?: 0.0)
+
+    override val period: Double? get() = null
+
+    /** A radius no larger than the traced part's least radius of curvature, for dividing it into chords. */
+    val leastRadius: Double get() = tail.leastRadius
+
+    /** The span the parameter runs over. */
+    val span: Double get() = total
+
+    /** Where the parts join, for integrating piece by piece. */
+    val joins: List<Double> get() = listOf(start.length) + tail.knots.drop(1).map { start.length + it } +
+        listOfNotNull(end?.let { start.length + tailLength })
+
+    override fun point(t: Double): Vec3 = when {
+        t <= start.length -> start.point(maxOf(t, 0.0))
+        end != null && t >= start.length + tailLength -> end.point(minOf(total - t, end.length))
+        else -> tail.point(t - start.length)
+    }
+
+    override fun derivative(t: Double): Vec3 = when {
+        t <= start.length -> start.derivative(maxOf(t, 0.0))
+        end != null && t >= start.length + tailLength -> -end.derivative(minOf(total - t, end.length))
+        else -> tail.derivative(t - start.length)
+    }
+
+    override fun parameter(p: Vec3): Double {
+        val candidates = listOfNotNull(
+            start.parameter(p),
+            start.length + tail.parameter(p),
+            end?.let { total - it.parameter(p) },
+        )
+        return candidates.minBy { point(it).distanceTo(p) }
+    }
+
+    override fun transformed(transform: Transform) = TouchingBranch(
+        first.transformed(transform),
+        second.transformed(transform),
+        Cap(start.touch.transformed(transform), transform.direction(start.direction), start.length),
+        tail.transformed(transform),
+        end?.let { Cap(it.touch.transformed(transform), transform.direction(it.direction), it.length) },
+    )
+
+    /** Where the tangent's share along [axis] changes sign: on the tail as a traced curve's, on the caps between evenly spread parameters. */
+    override fun extremes(axis: Vec3): List<Double> {
+        val rate = { t: Double -> derivative(t).normalized() dot axis }
+        val inCaps = listOfNotNull(0.0 to start.length, end?.let { start.length + tailLength to total }).flatMap { (from, to) ->
+            val knots = List(CAP_SAMPLES + 1) { from + (to - from) * it / CAP_SAMPLES }
+            knots.zipWithNext().filter { (a, b) -> (rate(a) <= 0.0) != (rate(b) <= 0.0) }.map { (a, b) -> monotoneRoot(rate, a, b) }
+        }
+        return inCaps + tail.extremes(axis).map { start.length + it }
+    }
+
+    override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other === this
+
+    override fun toString(): String = "TouchingBranch(${first::class.simpleName}, ${second::class.simpleName})"
+
+    private companion object {
+        const val CAP_SAMPLES = 16
+    }
+}
+
+/** How far a cap reaches: until the surfaces cross at this sine, where projection takes over. */
+private const val HANDOVER = 0.05
+
+/** The first cap length tried, against the region's size, doubled until the surfaces cross at [HANDOVER]. */
+private const val FIRST_CAP = 1e-6
+
+/** A cap reaching further than this share of the region means the surfaces stay nearly tangent: they osculate. */
+private const val LONGEST_CAP = 0.125
+
+/** The cap leaving [touch] in [direction], out to where the surfaces cross at [HANDOVER]. */
+internal fun capOf(meeting: Meeting, touch: Touch, direction: Vec3, region: Aabb): Cap {
+    val size = region.size.length
+    return generateSequence(size * FIRST_CAP) { it * 2 }.takeWhile { it <= size * LONGEST_CAP }
+        .map { Cap(touch, direction, it) }
+        .firstOrNull { meeting.crossingSine(it.point(it.length)) >= HANDOVER }
+        ?: fail(
+            FailureKind.UNSUPPORTED_GEOMETRY,
+            "curves where two surfaces osculate rather than cross are not built yet",
+            listOf(touch.point),
+        )
+}
+
+/**
+ * The branches through the touching points [touches]: from each way out of each point a cap, then the traced branch
+ * until it leaves [region] or comes back into a touching point, where it ends in that point's cap run backwards. A way
+ * out that some branch already came back in by is not traced again.
+ */
+internal fun touchingBranches(meeting: Meeting, touches: List<Touch>, region: Aabb): List<TouchingBranch> {
+    val ways = touches.flatMap { touch -> touch.directions.map { touch to it } }
+    val caps = ways.associateWith { (touch, direction) -> capOf(meeting, touch, direction, region) }
+    val reach = touches.associateWith { touch -> caps.filterKeys { it.first === touch }.values.maxOf { it.length } * REACH_IN_CAPS }
+    val marcher = Marcher(meeting, region)
+    return ways.fold(emptyList<TouchingBranch>() to emptySet<Pair<Touch, Vec3>>()) { (found, used), way ->
+        if (way in used) {
+            found to used
+        } else {
+            val start = caps.getValue(way)
+            // The touching point it leaves counts only once the walk has left its reach.
+            var away = false
+            val (outward, outBends) = marcher.walkOut(start.point(start.length), start.derivative(start.length).normalized()) { p ->
+                away = away || p.distanceTo(way.first.point) >= reach.getValue(way.first)
+                touches.any { p.distanceTo(it.point) < reach.getValue(it) && (away || it !== way.first) }
+            }
+            val arrival = touches.firstOrNull { outward.last().distanceTo(it.point) < reach.getValue(it) }
+            val back = arrival?.let { touch ->
+                val heading = outward.last() - outward[outward.size - 2]
+                ways.filter { it.first === touch }.maxBy { -(it.second dot heading) }
+            }
+            val end = back?.let(caps::getValue)
+            // Walk on in until as near the touching point as the end cap reaches, so the last step to the cap is a short one.
+            val (inward, inBends) = if (end == null) {
+                emptyList<Vec3>() to emptyList()
+            } else {
+                val touch = checkNotNull(arrival)
+                val rim = end.point(end.length).distanceTo(touch.point)
+                val heading = (outward.last() - outward[outward.size - 2]).normalized()
+                val (points, bends) = marcher.walkOut(outward.last(), heading) { it.distanceTo(touch.point) <= rim }
+                points.drop(1) to bends
+            }
+            val walked = outward + inward
+            val kept = if (end == null) walked else walked.dropLast(1) + end.point(end.length)
+            val bends = if (end == null) {
+                outBends
+            } else {
+                (outBends + inBends).dropLast(1) + (meeting.pieceCurvature(kept[kept.size - 2], kept.last()) ?: touching(kept.last()))
+            }
+            val tail = IntersectionCurve(meeting.first, meeting.second, Trace(kept, meeting.tangents(kept, false), false, bends))
+            found + TouchingBranch(meeting.first, meeting.second, start, tail, end) to used + way + listOfNotNull(back)
+        }
+    }.first
+}
+
+private const val REACH_IN_CAPS = 1.5
+
+/** The branch leaving [touch] along the way out nearest [toward], traced until it leaves [region]. */
+internal fun branchToward(meeting: Meeting, touch: Touch, toward: Vec3, region: Aabb): TouchingBranch {
+    val way = touch.directions.maxByOrNull { it dot toward }
+        ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "two surfaces that touch at a point meet nowhere else near it", listOf(touch.point))
+    val start = capOf(meeting, touch, way, region)
+    val reach = start.length * REACH_IN_CAPS
+    // The walk ends where it leaves the region or comes back round to the touching point it left.
+    var away = false
+    val (points, bends) = Marcher(meeting, region).walkOut(start.point(start.length), start.derivative(start.length).normalized()) { p ->
+        away = away || p.distanceTo(touch.point) >= reach
+        away && p.distanceTo(touch.point) < reach
+    }
+    val tail = IntersectionCurve(meeting.first, meeting.second, Trace(points, meeting.tangents(points, false), false, bends))
+    return TouchingBranch(meeting.first, meeting.second, start, tail, null)
+}
