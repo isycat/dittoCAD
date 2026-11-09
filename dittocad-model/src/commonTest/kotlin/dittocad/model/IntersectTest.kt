@@ -8,6 +8,7 @@ import dittocad.model.document.DocumentFormat
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
+import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
@@ -33,7 +34,7 @@ class IntersectTest {
     private val beside = BodyId("F3")
 
     /** A 40 mm cube of 20 mm height at the origin, one 40 mm away from it, and one standing against its side at x = 40. */
-    private val bodies = Document()
+    private val bodies = Part()
         .adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first
         .adding(
             "apart",
@@ -129,11 +130,12 @@ class IntersectTest {
     @Test
     fun anIntersectionIsSavedAsWrittenAndAFileFromANewerFormatIsRefusedByItsVersion() {
         val document = bodies.adding("round", cylinder("10 mm", Operation.Intersect(TargetScope(exclude = listOf(apart))))).first
-        val text = DocumentFormat.encode(document)
+        val text = DocumentFormat.encode(Document.of(document))
         assertTrue("\"kind\": \"intersect\"" in text, text)
-        assertEquals(document, DocumentFormat.decode(text))
-        val older = DocumentFormat.decode(DocumentFormat.encode(bodies).replace("\"version\": ${Document.VERSION}", "\"version\": 4"))
-        assertEquals(Document.VERSION, older.version, "a version 4 file reads as it was")
+        assertEquals(document, DocumentFormat.decode(text).parts.single())
+        val older = DocumentFormat.decode(legacyFile(bodies, 4))
+        assertEquals(Document.VERSION, older.version)
+        assertEquals(bodies, older.parts.single(), "a version 4 file reads as it was")
         val newer = text.replace(
             "\"version\": ${Document.VERSION}",
             "\"version\": ${Document.VERSION + 1}",

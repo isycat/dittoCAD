@@ -174,6 +174,16 @@ class WindowContentTest {
     }
 
     @Test
+    fun panelsKeepTheOrderTheyAreDockedIn() {
+        val preferences = RunPreferences()
+        val places = PanelPlaces(preferences)
+        assertEquals(Panel.entries, places.order)
+        places.move(Panel.INSPECTOR, Panel.ELEMENTS)
+        assertEquals(listOf(Panel.INSPECTOR, Panel.ELEMENTS), places.order)
+        assertEquals(listOf(Panel.INSPECTOR, Panel.ELEMENTS), PanelPlaces(preferences).order, "kept")
+    }
+
+    @Test
     fun aFloatingPanelsPlaceIsKeptAsItsEdgeStateWidthAndWhere() {
         val place = PanelPlace(Side.LEFT, collapsed = false, width = 272.dp, at = DpOffset(480.dp, 120.dp))
         assertEquals("left,open,272,480,120", place.written())
@@ -197,6 +207,45 @@ class WindowContentTest {
         waitForIdle()
         onNodeWithContentDescription("Dismiss").performClick()
         onNodeWithTag(START_LIST).assertDoesNotExist()
+    }
+
+    @Test
+    fun aPressHeldStillListsEveryFaceUnderItToPickOneThroughTheOthers() = runComposeUiTest {
+        val workspace = workspace()
+        val session = checkNotNull(workspace.front)
+        setContent { App(workspace) }
+        val view = onNodeWithContentDescription("model view")
+        val size = view.fetchSemanticsNode().size
+        // Over the plate's top, which the bottom lies under.
+        val pixel = checkNotNull(session.view.camera.project(dittocad.kernel.math.Vec3(20.0, 20.0, 20.0), size.width, size.height)).pixel
+        view.performMouseInput {
+            moveTo(Offset(pixel.x.toFloat(), pixel.y.toFloat()))
+            press()
+        }
+        mainClock.advanceTimeBy(1_000)
+        view.performMouseInput { release() }
+        waitForIdle()
+        val listed = checkNotNull(session.view.through).faces
+        assertTrue(listed.size >= 2, "the top and what is under it: $listed")
+        assertEquals(Selection.Empty, session.view.selection, "letting go picks nothing")
+        onNodeWithTag("$THROUGH:1").performMouseInput { moveTo(center) }
+        assertEquals(Selection.Faces(listOf(listed[1])), session.view.pointing, "pointing at an entry lights it")
+        onNodeWithTag("$THROUGH:1").performClick()
+        waitForIdle()
+        assertEquals(Selection.Faces(listOf(listed[1])), session.view.selection, "a click picks the face behind")
+        assertEquals(null, session.view.through)
+    }
+
+    @Test
+    fun aPickedFaceNamesWhatMadeItAsALinkThatSelectsItAndRenamesNothing() = runComposeUiTest {
+        val workspace = workspace()
+        val session = checkNotNull(workspace.front)
+        session.view.select(session.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.top") })
+        setContent { App(workspace) }
+        onAllNodes(androidx.compose.ui.test.hasSetTextAction() and hasText("plate")).assertCountEquals(0)
+        onNodeWithTag(MADE_BY).performClick()
+        waitForIdle()
+        assertEquals(Selection.Feature(dittocad.model.document.FeatureId("F1")), session.view.selection)
     }
 
     @Test

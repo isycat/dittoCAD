@@ -2,6 +2,7 @@ package dittocad.code.kotlin
 
 import com.sunnychung.lib.multiplatform.kotlite.model.ExecutionLimits
 import dittocad.code.ControlId
+import dittocad.code.ControlOrigin
 import dittocad.code.ControlValue
 import dittocad.code.Decimal
 import dittocad.code.Expression
@@ -34,6 +35,21 @@ class KotlinScriptsTest {
         assertEquals(
             "body(\"plate\", box(0.3.mm, 2.5.mm, 1.mm))",
             accepted(scripts.withControl(source, script.controls.first().id, assertNotNull(ControlValue.parse("0.3 mm")))),
+        )
+    }
+
+    @Test
+    fun underscoresAndExponentsWriteTheirDecimalsExactly() {
+        val source = "body(\"plate\", box(1_000.mm, 2.5e-1.mm, 1e3.mm))"
+        val script = accepted(scripts.run(source, emptyMap()))
+        val box = script.declarations.bodies.single().solid as Solid.Extrusion
+        val profile = box.profile as Profile.Rectangle
+        assertEquals(Decimal.of("1000"), (profile.width as Expression.Literal).number)
+        assertEquals(Decimal.of("2.5e-1"), (profile.height as Expression.Literal).number)
+        assertEquals(listOf("1000 mm", "2.5e-1 mm", "1e3 mm"), script.controls.map { it.value.toString() })
+        assertEquals(
+            "body(\"plate\", box(1_000.mm, 0.3.mm, 1e3.mm))",
+            accepted(scripts.withControl(source, script.controls[1].id, assertNotNull(ControlValue.parse("0.3 mm")))),
         )
     }
 
@@ -117,6 +133,47 @@ class KotlinScriptsTest {
     fun aParameterAScriptDeclaresCannotShadowTheModels() {
         val source = "val w = param(\"w\", 5.mm)"
         assertEquals("'w' is already a model parameter", rejected(scripts.run(source, mapOf("w" to Quantity.length(1.0)))).message)
+    }
+
+    @Test
+    fun controlsSayHowTheScriptOffersThem() {
+        val source = """
+            val size by param(40.mm)
+            val gap = 2.mm
+            var step = 5.mm
+            val count = 3
+            val offset = gap + 1.mm
+            fun inner(): Length {
+                val local = 7.mm
+                return local
+            }
+            body("b", box(size, size, 10.mm).move(gap, 0.mm, 0.mm))
+        """.trimIndent()
+        val controls = accepted(scripts.run(source, emptyMap())).controls
+        assertEquals(
+            listOf("size" to ControlOrigin.PARAMETER, "gap" to ControlOrigin.VALUE, "count" to ControlOrigin.VALUE),
+            controls.filter { it.origin != ControlOrigin.LITERAL }.map { it.id.value to it.origin },
+            "a var, a literal in an expression or a function, and an argument are literals only",
+        )
+        assertEquals(9, controls.size, "every literal is still a control")
+        val wider = accepted(scripts.withControl(source, ControlId("gap"), assertNotNull(ControlValue.parse("3 mm"))))
+        assertTrue("val gap = 3.mm" in wider, wider)
+    }
+
+    @Test
+    fun scriptsDestructureAndLoopConcisely() {
+        val source = """
+            val sizes = listOf(10.mm to 5.mm, 20.mm to 8.mm, 30.mm to 2.mm)
+            for ((i, size) in sizes.withIndex()) {
+                val (width, height) = size
+                if (height < 3.mm) continue
+                body("b${'$'}i", box(width, width, height).move((i * 40).mm, 0.mm, 0.mm))
+            }
+        """.trimIndent()
+        val bodies = accepted(scripts.run(source, emptyMap())).declarations.bodies
+        assertEquals(listOf("b0", "b1"), bodies.map { it.name })
+        val second = (bodies[1].solid as Solid.Moved).solid as Solid.Extrusion
+        assertEquals(Expression.Literal(Decimal.of(20), Unit.MILLIMETRE, ControlId("#2")), (second.profile as Profile.Rectangle).width)
     }
 
     @Test

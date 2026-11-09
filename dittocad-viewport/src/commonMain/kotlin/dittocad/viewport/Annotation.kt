@@ -34,6 +34,19 @@ sealed interface Annotation {
      * edge in a plane whose [normal] it has, so it can be written along the face as it is seen.
      */
     data class Note(val at: Vec3, override val text: String, val along: Vec3? = null, val normal: Vec3? = null) : Annotation
+
+    /**
+     * The angle at [vertex] from the unit direction [from] round to the unit direction [to], drawn as an arc of
+     * [radius] between them with an arrow at each end.
+     */
+    data class Angle(val vertex: Vec3, val from: Vec3, val to: Vec3, val radius: Double, override val text: String) : Annotation {
+        /** The point [share] of the way round the arc, from [from] to [to]. */
+        fun at(share: Double): Vec3 {
+            val turn = kotlin.math.acos((from dot to).coerceIn(-1.0, 1.0)) * share
+            val across = (to - from * (from dot to)).let { if (it.length == 0.0) it else it.normalized() }
+            return vertex + (from * kotlin.math.cos(turn) + across * kotlin.math.sin(turn)) * radius
+        }
+    }
 }
 
 /**
@@ -73,13 +86,14 @@ private fun List<Annotation>.distinctSizes(view: Vec3): List<Annotation> =
 private fun Annotation.direction(): Vec3? = when (this) {
     is Annotation.Span -> to - from
     is Annotation.Radius -> to - centre
-    is Annotation.Note -> null
+    is Annotation.Note, is Annotation.Angle -> null
 }
 
 private fun Annotation.middle(): Vec3 = when (this) {
     is Annotation.Span -> (from + to) / 2.0
     is Annotation.Radius -> to
     is Annotation.Note -> at
+    is Annotation.Angle -> at(HALF_WAY)
 }
 
 /** A direction as a key that is the same both ways along it: unit length, rounded, the first non-zero part positive. */
@@ -138,3 +152,6 @@ private const val KEY_SCALE = 1e6
 private fun longestStraight(face: Face): Vec3? = face.edges.filter { it.curve is Line }
     .maxByOrNull { it.startVertex.position.distanceTo(it.endVertex.position) }
     ?.let { (it.endVertex.position - it.startVertex.position).normalized() }
+
+// The middle of an arc, as a share of the way round it.
+private const val HALF_WAY = 0.5

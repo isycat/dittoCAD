@@ -11,6 +11,7 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
+import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
@@ -28,7 +29,7 @@ class PressPullTest {
     private val plate = BodyId("F1")
 
     /** A 70 x 40 x 10 plate, and a slot 10 mm wide through it across its width at x = 30, splitting its top in two. */
-    private val slotted = Document()
+    private val slotted = Part()
         .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "10 mm")).first
         .adding(
             "slot",
@@ -40,7 +41,7 @@ class PressPullTest {
             ),
         ).first
 
-    private fun evaluate(document: Document): Evaluation = Evaluator().evaluate(document).also { evaluation ->
+    private fun evaluate(document: Part): Evaluation = Evaluator().evaluate(document).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
         evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
@@ -59,7 +60,7 @@ class PressPullTest {
 
     @Test
     fun aWholeFacePulledOutGrowsItsBodyAndPushedInShrinksIt() {
-        val block = Document().adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first
+        val block = Part().adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first
         val pulled = evaluate(block.pressingOrPulling(FaceName("F1.top"), "5 mm").first)
         assertNear(40.0 * 40.0 * 25.0, volume(pulled), "pulled up 5 mm")
         val pushed = evaluate(block.pressingOrPulling(FaceName("F1.top"), "-5 mm").first)
@@ -89,7 +90,7 @@ class PressPullTest {
     @Test
     fun aPieceIsMovedAfterTheFeatureThatSplitItWhicheverWasAddedFirst() {
         val left = topPieces(evaluate(slotted)).first().name
-        val plateOnly = Document().adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "10 mm")).first
+        val plateOnly = Part().adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "10 mm")).first
         val (withPull, pull) = plateOnly.pressingOrPulling(left, "-4 mm")
         val document = withPull.adding("slot", slotted.feature(FeatureId("F2")).definition).first
         // The slot is F3 here, so the piece's name, which names the slot's face as F2, is renamed to match.
@@ -113,8 +114,8 @@ class PressPullTest {
     @Test
     fun aPressPullIsSavedAsWritten() {
         val document = slotted.pressingOrPulling(FaceName("F1.top~[F2.side0]#0"), "thickness / 2").first
-        val text = DocumentFormat.encode(document)
+        val text = DocumentFormat.encode(Document.of(document))
         assertTrue("\"kind\": \"press-pull\"" in text, text)
-        assertEquals(document, DocumentFormat.decode(text))
+        assertEquals(document, DocumentFormat.decode(text).parts.single())
     }
 }

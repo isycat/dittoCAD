@@ -10,6 +10,7 @@ import dittocad.model.document.DocumentFormat
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
+import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.TargetScope
 import dittocad.model.evaluation.Evaluation
@@ -34,8 +35,8 @@ class CutterScenarioTest {
     private val cut = FeatureId("F3")
 
     /** Two 40 x 40 x 20 blocks side by side and one cylinder r = `hole` cut down through both where they meet. */
-    private fun document(): Document {
-        var document = Document()
+    private fun document(): Part {
+        var document = Part()
             .withParameter("gap", "10 mm")
             .withParameter("hole", "12 mm")
             .withParameter("depth", "30 mm")
@@ -143,9 +144,9 @@ class CutterScenarioTest {
                 definition = extrude.copy(operation = Operation.Cut(TargetScope(exclude = listOf(right)))),
             )
         }
-        val reloaded = DocumentFormat.decode(DocumentFormat.encode(excluded))
+        val reloaded = DocumentFormat.decode(DocumentFormat.encode(Document.of(excluded))).parts.single()
         assertEquals(excluded, reloaded)
-        assertEquals(DocumentFormat.encode(excluded), DocumentFormat.encode(reloaded))
+        assertEquals(DocumentFormat.encode(Document.of(excluded)), DocumentFormat.encode(Document.of(reloaded)))
         val evaluation = Evaluator().evaluate(reloaded.withParameter("hole", "14 mm"))
         assertValid(evaluation)
         assertEquals(listOf(left), evaluation.targetsOf(cut)!!.targets)
@@ -171,7 +172,7 @@ class CutterScenarioTest {
 
     @Test
     fun aNegativeDistanceSweepsTheProfileWhereItIsDrawn() {
-        val document = Document()
+        val document = Part()
             .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "10 mm")).first
             .adding(
                 "pocket",

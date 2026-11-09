@@ -1,9 +1,9 @@
 package dittocad.ui
 
 import dittocad.model.document.BodyId
-import dittocad.model.document.Document
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
 
@@ -47,17 +47,17 @@ fun Session.bodiesMadeIn(element: ElementId): Set<BodyId> {
 }
 
 /** Whether [feature] is in [element] or in an element inside it; every feature is in the part, which is null. */
-fun Document.isIn(feature: FeatureId, element: ElementId?): Boolean =
+fun Part.isIn(feature: FeatureId, element: ElementId?): Boolean =
     element == null || features.firstOrNull { it.id == feature }?.element?.let { it in within(element) } == true
 
 /** Whether the viewport lets [face] be picked while [element] is edited: it was made inside the element. */
-fun Document.reaches(face: FaceKey, element: ElementId?): Boolean = isIn(makerOf(face.face.name), element)
+fun Part.reaches(face: FaceKey, element: ElementId?): Boolean = isIn(makerOf(face.face.name), element)
 
 /**
  * The element of [scope] that [feature] is inside, however deep: what opening it from [scope] opens. Null when
  * [feature] is one of [scope]'s own.
  */
-fun Document.childOf(scope: ElementId?, feature: FeatureId): ElementId? {
+fun Part.childOf(scope: ElementId?, feature: FeatureId): ElementId? {
     val from = features.firstOrNull { it.id == feature }?.element ?: return null
     return (listOf(from) + ancestors(from)).firstOrNull { element(it).parent == scope }
 }

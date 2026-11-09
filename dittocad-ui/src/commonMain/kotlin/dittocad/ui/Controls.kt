@@ -13,7 +13,8 @@ fun Session.controls(feature: FeatureId): List<Control> = evaluation.scripts[fea
 fun Session.setControl(feature: FeatureId, control: ControlId, value: ControlValue) {
     val source = (document.feature(feature).definition as FeatureDefinition.Code).source
     scripts.withControl(source, control, value).valueOrNull()?.let { written ->
-        update(feature) { it.copy(definition = FeatureDefinition.Code(written)) }
+        // The source alone changes: what the volume makes, and with what, stays as it was.
+        update(feature) { it.copy(definition = (it.definition as FeatureDefinition.Code).copy(source = written)) }
     }
 }
 

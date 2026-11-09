@@ -5,9 +5,9 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.Tessellator
 import dittocad.model.document.BodyId
-import dittocad.model.document.Document
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Operation
+import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
  */
 class JoinTest {
     /** A 70 x 40 x 20 plate, a 40 mm block beside it, and a hole of radius 8 mm at (70, 20) through both. */
-    private val sample = Document()
+    private val sample = Part()
         .withParameter("thickness", "20 mm")
         .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness")).first
         .adding(

@@ -18,6 +18,18 @@ value class FeatureId(val value: String) : Comparable<FeatureId> {
     override fun toString(): String = value
 }
 
+/** A part's identity in its document: assigned once, never reused, kept through every edit and every save. */
+@Serializable
+@JvmInline
+value class PartId(val value: String) : Comparable<PartId> {
+    /** The number in the id, so P10 sorts after P9. */
+    internal val ordinal: Int get() = value.drop(1).toIntOrNull() ?: Int.MAX_VALUE
+
+    override fun compareTo(other: PartId): Int = compareValuesBy(this, other, { it.ordinal }, { it.value })
+
+    override fun toString(): String = value
+}
+
 /** An element's identity: assigned once, never reused, kept through every edit and every save. */
 @Serializable
 @JvmInline
@@ -53,7 +65,10 @@ value class BodyId(val value: String) : Comparable<BodyId> {
     }
 }
 
-/** A parameter the document owns, written as an expression of units and other parameters: `40 mm`, `width / 2`. */
+/**
+ * A parameter of a part or of its document, written as an expression of units and other parameters: `40 mm`,
+ * `width / 2`. A document's parameters can be read by every part's expressions; a part's own only by its own.
+ */
 @Serializable
 data class Parameter(val name: String, val expression: String)
 
@@ -253,15 +268,15 @@ data class Feature(
 )
 
 /**
- * A model: its parameters, its features and the elements they are composed into. The order features evaluate in is
- * derived, never stored.
+ * A part of a [Document]: its own parameters, its features and the elements they are composed into, evaluated on its
+ * own with the document's parameters in scope. The order features evaluate in is derived, never stored.
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
-data class Document(
-    // Written into every file, so a later build knows which version wrote it.
-    @EncodeDefault val format: String = FORMAT,
-    @EncodeDefault val version: Int = VERSION,
+data class Part(
+    // Written even when they are the first part's, so every part in a file says which it is.
+    @EncodeDefault val id: PartId = PartId("P1"),
+    @EncodeDefault val name: String = "Part 1",
     val parameters: List<Parameter> = emptyList(),
     val features: List<Feature> = emptyList(),
     val nextFeature: Int = 1,
@@ -272,14 +287,14 @@ data class Document(
 
     fun element(id: ElementId): Element = elements.first { it.id == id }
 
-    /** Adds a feature with a new id to [element], or to the part when that is null; returns the document and the id. */
-    fun adding(name: String, definition: FeatureDefinition, priority: Int = 0, element: ElementId? = null): Pair<Document, FeatureId> {
+    /** Adds a feature with a new id to [element], or to the part when that is null; returns the part and the id. */
+    fun adding(name: String, definition: FeatureDefinition, priority: Int = 0, element: ElementId? = null): Pair<Part, FeatureId> {
         val id = FeatureId("F$nextFeature")
         return copy(features = features + Feature(id, name, definition, priority, element = element), nextFeature = nextFeature + 1) to id
     }
 
-    /** Adds an empty element with a new id to [parent], or to the part when that is null; returns the document and the id. */
-    fun addingElement(name: String, parent: ElementId? = null): Pair<Document, ElementId> {
+    /** Adds an empty element with a new id to [parent], or to the part when that is null; returns the part and the id. */
+    fun addingElement(name: String, parent: ElementId? = null): Pair<Part, ElementId> {
         val id = ElementId("E$nextElement")
         return copy(elements = elements + Element(id, name, parent), nextElement = nextElement + 1) to id
     }
@@ -290,26 +305,55 @@ data class Document(
     /** The elements [element] is inside, the nearest first; empty for an element of the part itself. */
     fun ancestors(element: ElementId): List<ElementId> = generateSequence(element(element).parent) { element(it).parent }.toList()
 
-    /** The document without [element], what it is composed of included. */
-    fun removingElement(element: ElementId): Document {
+    /** The part without [element], what it is composed of included. */
+    fun removingElement(element: ElementId): Part {
         val gone = within(element)
         return copy(elements = elements.filterNot { it.id in gone }, features = features.filterNot { it.element in gone })
     }
 
-    fun updating(id: FeatureId, change: (Feature) -> Feature): Document =
-        copy(features = features.map { if (it.id == id) change(it) else it })
+    fun updating(id: FeatureId, change: (Feature) -> Feature): Part = copy(features = features.map { if (it.id == id) change(it) else it })
 
-    fun withParameter(name: String, expression: String): Document {
-        val replaced = parameters.map { if (it.name == name) Parameter(name, expression) else it }
-        return copy(
-            parameters = if (parameters.any { it.name == name }) {
-                replaced
-            } else {
-                parameters +
-                    Parameter(name, expression)
-            },
-        )
+    /** The part with its own parameter [name] set to [expression], added when it has none of that name. */
+    fun withParameter(name: String, expression: String): Part = copy(parameters = parameters.setting(name, expression))
+}
+
+/**
+ * A document: an assembly of [parts], each evaluated on its own, and the [parameters] every part's expressions can read.
+ * A part's own parameter of the same name as one of the document's is a clash: inside that part its own value applies,
+ * and evaluating the part reports the clash.
+ */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class Document(
+    // Written into every file, so a later build knows which version wrote it.
+    @EncodeDefault val format: String = FORMAT,
+    @EncodeDefault val version: Int = VERSION,
+    val parameters: List<Parameter> = emptyList(),
+    @EncodeDefault val parts: List<Part> = listOf(Part()),
+    val nextPart: Int = 2,
+) {
+    fun part(id: PartId): Part = parts.first { it.id == id }
+
+    /** Adds an empty part with a new id; returns the document and the id. */
+    fun addingPart(name: String): Pair<Document, PartId> {
+        val id = PartId("P$nextPart")
+        return copy(parts = parts + Part(id, name), nextPart = nextPart + 1) to id
     }
+
+    /** The document with [id] changed by [change], which keeps its id. */
+    fun updatingPart(id: PartId, change: (Part) -> Part): Document = copy(
+        parts = parts.map { part ->
+            if (part.id == id) change(part).also { require(it.id == id) { "part $id cannot become ${it.id}" } } else part
+        },
+    )
+
+    fun removingPart(id: PartId): Document = copy(parts = parts.filterNot { it.id == id })
+
+    /** The document with its parameter [name], which every part can read, set to [expression]; added when it has none. */
+    fun withParameter(name: String, expression: String): Document = copy(parameters = parameters.setting(name, expression))
+
+    /** The names [part] gives its own parameters that the document gives one too. */
+    fun clashes(part: PartId): Set<String> = part(part).parameters.map { it.name }.toSet() intersect parameters.map { it.name }.toSet()
 
     companion object {
         const val FORMAT = "dittocad"
@@ -317,7 +361,26 @@ data class Document(
         // Version 2 adds elements, a version 1 part being all the part's own features; version 3 adds sketches, version 4
         // sketches on faces; version 5 makes code features Kotlin scripts, and every file names its version; version 6
         // adds intersections, version 7 operations on code features, version 8 extrusions without end, version 9
-        // press-pulls, and version 10 construction planes and lines, sketches on them and extrusions up to them.
-        const val VERSION = 10
+        // press-pulls, version 10 construction planes and lines, sketches on them and extrusions up to them, and
+        // version 11 parts: a document of several, and parameters of its own, an older file being one part.
+        const val VERSION = 11
+
+        /** A document of [part] alone, without parameters of its own. */
+        fun of(part: Part): Document = Document(
+            parts = listOf(part),
+            nextPart = part.id.ordinal.let {
+                if (it ==
+                    Int.MAX_VALUE
+                ) {
+                    2
+                } else {
+                    it + 1
+                }
+            },
+        )
     }
 }
+
+/** These parameters with [name] set to [expression], added at the end when none has that name. */
+private fun List<Parameter>.setting(name: String, expression: String): List<Parameter> =
+    if (any { it.name == name }) map { if (it.name == name) Parameter(name, expression) else it } else this + Parameter(name, expression)

@@ -8,6 +8,7 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
+import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
 import kotlin.math.PI
@@ -25,8 +26,8 @@ class ElementTest {
     private val disc = BodyId("F2")
     private val boss = ElementId("E1")
 
-    private fun bracket(): Document {
-        val (withBoss, boss) = Document().withParameter("thickness", "8 mm").addingElement("boss")
+    private fun bracket(): Part {
+        val (withBoss, boss) = Part().withParameter("thickness", "8 mm").addingElement("boss")
         return withBoss
             .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("60 mm", "40 mm"), "thickness")).first
             .adding(
@@ -57,7 +58,7 @@ class ElementTest {
     }
 
     /** A cut from outside the boss that clips the disc's side, above the plate. */
-    private fun notched(document: Document) = document.adding(
+    private fun notched(document: Part) = document.adding(
         "notch",
         FeatureDefinition.Extrude(
             ProfileDefinition.Rectangle("4 mm", "30 mm"),
@@ -142,11 +143,12 @@ class ElementTest {
                 "nextFeature": 2
             }
         """.trimIndent()
-        val document = DocumentFormat.decode(written)
-        assertEquals(Document.VERSION, document.version)
+        val read = DocumentFormat.decode(written)
+        assertEquals(Document.VERSION, read.version)
+        val document = read.parts.single()
         assertEquals(null, document.features.single().element)
         assertEquals(emptyList(), document.elements)
-        assertEquals(document, DocumentFormat.decode(DocumentFormat.encode(document)))
+        assertEquals(document, DocumentFormat.decode(DocumentFormat.encode(Document.of(document))).parts.single())
         assertNear(19200.0, MassProperties.of(Evaluator().evaluate(document).bodies.getValue(plate)).volume, "it evaluates as before")
     }
 

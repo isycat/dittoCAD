@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -42,11 +43,14 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.OffsetMapping
@@ -55,7 +59,10 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.isycat.compose.components.HoverTooltip
 import dittocad.code.Checked
 import dittocad.code.parseMaths
@@ -64,8 +71,9 @@ import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.code.withUnitsWritten
 import dittocad.model.evaluation.evaluateExpression
-import dittocad.numbers.Notation
-import dittocad.code.units.Unit as MeasureUnit
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /** Tells the window whether a text field has the keyboard, so keys bound without a modifier leave typing alone. */
 val LocalTyping = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
@@ -238,6 +246,8 @@ fun NumberField(
     takesUnchanged: Boolean = false,
 ) {
     var value by remember(definition) { mutableStateOf(TextFieldValue(definition)) }
+    // When the field took the keyboard, while the click that gave it may still be putting its caret down.
+    var selectingSince by remember { mutableStateOf<TimeMark?>(null) }
     val text = value.text
     val home = LocalHome.current
     val goTo = LocalGoToParameter.current
@@ -289,7 +299,10 @@ fun NumberField(
             Field(
                 value,
                 { next ->
-                    value = next
+                    // Just focused, the caret the click put down gives way to the value selected, but for Ctrl+click.
+                    val placing = selectingSince?.let { it.elapsedNow() < SELECTING } == true && next.text == value.text && !ctrlClicked
+                    value = if (placing) next.copy(selection = valueRange(next.text)) else next
+                    if (next.text != value.text || !placing) selectingSince = null
                     if (ctrlClicked) {
                         ctrlClicked = false
                         nameAt(next.text, next.selection.start)?.let(goTo)
@@ -298,6 +311,12 @@ fun NumberField(
                 Modifier.weight(1f).testTag("$NUMBER_FIELD:$label").then(keys).then(ctrlClicks).onFocusChanged { state ->
                     if (focused && !state.isFocused) {
                         if (result is FieldCheck.Valid) commit(entered = false) else value = TextFieldValue(definition)
+                        // Let go, it keeps no selection.
+                        value = value.copy(selection = TextRange(value.text.length))
+                    }
+                    if (!focused && state.isFocused) {
+                        value = value.copy(selection = valueRange(value.text))
+                        selectingSince = TimeSource.Monotonic.markNow()
                     }
                     focused = state.isFocused
                 },
@@ -319,8 +338,45 @@ fun NumberField(
                 modifier = Modifier.padding(start = LABEL_WIDTH, top = 2.dp),
             )
         }
+        // A parameter's name selected in the value: a small Go beside the field takes the user to it.
+        val selected = value.selection.takeIf { focused && !it.collapsed }?.let { value.text.substring(it.min, it.max).trim() }
+        if (selected != null && selected in LocalParameterNames.current) GoTo(selected) { goTo(selected) }
     }
 }
+
+/** What focusing a value selects in [text]: all of it but a trailing space and unit, as "18" of "18 mm". */
+internal fun valueRange(text: String): TextRange =
+    TRAILING_UNIT.matchEntire(text)?.groups?.get(1)?.range?.let { TextRange(it.first, it.last + 1) } ?: TextRange(0, text.length)
+
+// A value with a unit after a space, the value first.
+private val TRAILING_UNIT = Regex("""(.*\S)\s+[A-Za-z°µ]+""")
+
+// How long after a field takes the keyboard the click that focused it may still be putting its caret down.
+private val SELECTING = 500.milliseconds
+
+/** A small button above the end of the field that goes to parameter [name]; it never takes the keyboard. */
+@Composable
+private fun GoTo(name: String, go: () -> Unit) {
+    Box(Modifier.fillMaxWidth()) {
+        Popup(alignment = Alignment.TopEnd, offset = IntOffset(0, GO_LIFT), properties = PopupProperties(focusable = false)) {
+            Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.primary, shadowElevation = 4.dp) {
+                Text(
+                    "Go to $name",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand).clickable(onClick = go).testTag(GO_TO)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Marks the button that goes to a parameter selected in a value. */
+const val GO_TO = "go-to"
+
+// How far above the field's foot the Go button sits, in pixels: over the field's own line.
+private const val GO_LIFT = -64
 
 /** Marks each number field, by its label. */
 const val NUMBER_FIELD = "number-field"
@@ -334,7 +390,7 @@ fun expressionCheck(parameters: Map<String, Quantity>, dimension: Dimension?): (
             val value = evaluated.value
             when {
                 dimension != null && value.dimension != dimension -> FieldCheck.Invalid("this is ${value.dimension}; $dimension is wanted")
-                else -> FieldCheck.Valid(value.written(Notation.DEFAULT).takeIf { it != text.trim() }, definition)
+                else -> FieldCheck.Valid(value.written(Units.shown).takeIf { it != text.trim() }, definition)
             }
         }
     }
@@ -348,18 +404,11 @@ fun expressionCheck(parameters: Map<String, Quantity>, dimension: Dimension?): (
  */
 fun definitionOf(text: String, dimension: Dimension?, parameters: Map<String, Quantity> = emptyMap()): String {
     val typed = text.trim()
-    val unit = unitTakenFor(dimension)
+    val unit = Units.takenFor(dimension)
     if (unit != null && BARE_NUMBER.matches(typed)) return "$typed ${unit.symbol}"
     val read = parseMaths(typed).valueOrNull() ?: return typed
-    val written = read.withUnitsWritten(parameters::get, ::unitTakenFor)
+    val written = read.withUnitsWritten(parameters::get, Units::takenFor)
     return if (written == read) typed else written.toMaths()
-}
-
-/** The unit a number written without one is taken in, where a quantity of [dimension] is wanted. */
-private fun unitTakenFor(dimension: Dimension?): MeasureUnit? = when (dimension) {
-    Dimension.LENGTH -> MeasureUnit.MILLIMETRE
-    Dimension.ANGLE -> MeasureUnit.DEGREE
-    else -> null
 }
 
 // A number written on its own: a sign, digits with a decimal point or not, and an exponent.

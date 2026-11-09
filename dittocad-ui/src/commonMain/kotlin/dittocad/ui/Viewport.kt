@@ -45,7 +45,6 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.evaluation.makerOf
-import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 import dittocad.viewport.DepthOrder
@@ -121,7 +120,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
             }
         }
         SketchOverlay(session, camera, width, height)
-        val values = session.evaluation.parameters.document
+        val values = session.evaluation.parameters.inScope
         val over = overOf(session, aim)
         val (driven, onSet) = sizesShown(session, camera, values, aim, over)
         val held = remember(session) { HeldHandles() }
@@ -129,7 +128,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
         // Sizes keep clear of the handles, foot to tip.
         val handleSpots = shownHandles?.second.orEmpty().mapNotNull { onScreen(it, camera, width, height) }.map { it.at to it.along }
         Dimensions(
-            annotationsOf(session, driven.isNotEmpty(), over) + drawingSizes(session) + dragSize(session),
+            annotationsOf(session, driven, over) + drawingSizes(session) + dragSize(session),
             camera,
             width,
             height,
@@ -139,12 +138,19 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
             },
             onSet = onSet,
             avoid = handleSpots,
+            editing = session.view.editingSize,
+            edit = { session.view.editingSize = it },
         )
         shownHandles?.let { (feature, handles) ->
-            val actions = HandleActions(set = { session.dragTo(feature, it) }, pick = { session.view.reaching = Reaching(feature, it) })
+            val actions = HandleActions(set = { session.dragTo(feature, it) }, pick = {
+                session.view.reaching = Reaching(feature, it)
+                session.view.editingSize = sizeLabelOf(it)
+            })
             DragHandles(session, handles, camera, width, height, actions)
         }
         session.view.reaching?.let { ReachOverlay(it, camera, width, height) }
+        ThroughHighlight(session, camera, width, height)
+        session.view.through?.let { ThroughList(session, it) }
         FailureMarkers(session, camera, width, height)
         if (shown.bodies.isEmpty() && sketching == null) {
             Caption(if (session.scene.bodies.isEmpty()) "Empty part" else "Every body is hidden", Modifier.align(Alignment.Center))
@@ -163,6 +169,12 @@ private class Picture(val aim: Aim, val reach: (FaceKey) -> Boolean) {
     }
 
     fun reachAt(handle: Handle, at: Offset): Reach? = aim.reachAt(handle, at)
+
+    /** Every face under [at] that may be picked, nearest first, those behind others too. */
+    fun facesThrough(at: Offset): List<FaceKey> {
+        val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
+        return aim.picking.hitsAlong(ray).map { it.first }.filter(reach)
+    }
 }
 
 /**
@@ -196,7 +208,9 @@ private fun sizesShown(
                 key.face.locate(point, Tolerance.DEFAULT) != Containment.OUTSIDE
         }
     }
-    return feature?.let { drivenSizes(it, values, camera, onFace, aim::visible, over) }.orEmpty() to { size, expression ->
+    val drivenHere = feature?.let { drivenSizes(it, values, camera, onFace, aim::visible, over) }.orEmpty()
+    val shown = if (face == null) drivenHere else faceDriven(session, face, drivenHere, over)
+    return shown to { size, expression ->
         feature?.let { made ->
             session.update(made.id) {
                 it.copy(
@@ -232,6 +246,11 @@ private class ViewportActions(
     val sketch: () -> SketchPointer?,
 )
 
+/** A press held still at a place: the list of every face under it, to pick one through the others. */
+private fun Session.listThrough(picture: Picture, at: Offset) {
+    view.through = picture.facesThrough(at).takeIf { it.isNotEmpty() }?.let { Through(at, it) }
+}
+
 /**
  * The pointer's gestures over the viewport, one at a time: hover, click, double click, drags and the wheel. While a
  * sketch is open, hovering, clicking and dragging its free points go to the sketch.
@@ -245,16 +264,37 @@ private class ViewportGestures(private val session: Session, private val picture
     // Whether the button held went down on a sketch's point, so the drag moves the point rather than the view.
     private var draggingPoint = false
     private var lastClickAt = Long.MIN_VALUE
+
+    // What the view turns about while it is dragged round.
+    private var pivot: Vec3? = null
+
+    // When the primary button went down, as the pointer's events count time, and whether it was then held still long
+    // enough to list what is under it.
+    private var pressedAt = 0L
+    private var lastAt = 0L
+    private var heldStill = false
     private var lastClickWhere = Offset.Zero
 
     @OptIn(ExperimentalComposeUiApi::class)
     suspend fun run(scope: PointerInputScope) = scope.awaitPointerEventScope {
         while (true) {
-            val event = awaitPointerEvent()
+            // A primary press held still lists everything under it once it has been held as long as a long press.
+            val waiting = held == PointerButton.Primary && !dragging && !draggingPoint && !heldStill && actions.sketch() == null
+            val left = (pressedAt + viewConfiguration.longPressTimeoutMillis - lastAt).coerceAtLeast(1L)
+            val event = if (waiting) withTimeoutOrNull(left) { awaitPointerEvent() } else awaitPointerEvent()
+            if (event == null) {
+                heldStill = true
+                session.listThrough(picture(), start)
+                continue
+            }
             val change = event.changes.first()
+            lastAt = change.uptimeMillis
             val at = change.position
             when (event.type) {
-                PointerEventType.Press -> if (held == null && !change.isConsumed) pressed(event.button ?: PointerButton.Primary, at)
+                PointerEventType.Press -> if (held == null && !change.isConsumed) {
+                    pressedAt = change.uptimeMillis
+                    pressed(event.button ?: PointerButton.Primary, at)
+                }
                 PointerEventType.Move -> moved(at, viewConfiguration.touchSlop, size.height)
                 PointerEventType.Release -> held?.takeIf { it == event.button }?.let { button ->
                     released(button, at, event.keyboardModifiers.isShiftPressed, change.uptimeMillis, viewConfiguration)
@@ -272,6 +312,7 @@ private class ViewportGestures(private val session: Session, private val picture
         last = at
         dragging = false
         draggingPoint = button == PointerButton.Primary && actions.sketch()?.grab(at) == true
+        pivot = null
     }
 
     private fun moved(at: Offset, slop: Float, height: Int) {
@@ -292,7 +333,10 @@ private class ViewportGestures(private val session: Session, private val picture
             if (dragging) actions.sketch()?.drop() else session.view.sketch.dragged = null
             draggingPoint = false
         }
-        if (!dragging) {
+        if (heldStill) {
+            // The press listed what is under it; letting go picks nothing.
+            heldStill = false
+        } else if (!dragging) {
             val double =
                 time - lastClickAt <= configuration.doubleTapTimeoutMillis && (at - lastClickWhere).getDistance() <= configuration.touchSlop
             click(button, at, adding, double)
@@ -304,7 +348,9 @@ private class ViewportGestures(private val session: Session, private val picture
 
     private fun drag(button: PointerButton, by: Offset, height: Int) {
         session.view.camera = if (button == PointerButton.Primary) {
-            session.view.camera.orbited(-by.x * ORBIT_RATE, by.y * ORBIT_RATE)
+            // About one point for the whole drag, found as it starts.
+            val about = pivot ?: orbitPivot(session, picture().aim, session.view.orbitAbout).also { pivot = it }
+            session.view.camera.orbitedAbout(about, -by.x * ORBIT_RATE, by.y * ORBIT_RATE)
         } else {
             session.view.camera.panned(by.x.toDouble(), by.y.toDouble(), height)
         }
@@ -392,7 +438,7 @@ private fun marksOf(scene: Scene, highlights: Highlights, reach: (FaceKey) -> Bo
  */
 internal fun handlesShown(session: Session): Pair<FeatureId, List<Handle>>? {
     if (session.view.sketch.feature != null) return null
-    val values = session.evaluation.parameters.document
+    val values = session.evaluation.parameters.inScope
     val sketches = session.evaluation.sketches
     val right = session.view.camera.right
     fun of(id: FeatureId) = session.document.features.firstOrNull { it.id == id }?.let { handlesOf(it, values, sketches, right) }.orEmpty()
@@ -400,7 +446,7 @@ internal fun handlesShown(session: Session): Pair<FeatureId, List<Handle>>? {
         // A feature shows the handles of its sizes; the starts of its sides show when they are picked.
         // A feature shows the handles of its sizes; the starts of its sides show when they are picked, but for a cut or
         // an intersection, whose faces are not there to pick, which shows them all.
-        is Selection.Feature -> selection.id to of(selection.id).filter { !it.start || removes(session, selection.id) }
+        is Selection.Feature -> selection.id to towardsViewer(of(selection.id), session.view.camera.facing)
         is Selection.Faces -> selection.faces.singleOrNull()?.let { face ->
             val maker = makerOf(face.face.name)
             val mesh = session.scene.bodies.firstOrNull { it.id == face.body }?.mesh?.faces?.firstOrNull { it.face === face.face }
@@ -411,12 +457,17 @@ internal fun handlesShown(session: Session): Pair<FeatureId, List<Handle>>? {
     }?.let { (maker, handles) -> maker to handles.filter { it.drags } }?.takeIf { it.second.isNotEmpty() }
 }
 
-/** Whether [feature] takes away rather than adds: a cut or an intersection, whose own faces are not on the part. */
-private fun removes(session: Session, feature: FeatureId): Boolean =
-    when ((session.document.features.firstOrNull { it.id == feature }?.definition as? FeatureDefinition.Extrude)?.operation) {
-        is Operation.Cut, is Operation.Intersect -> true
-        else -> false
-    }
+/** Of the handles that set one size from either side, the one whose arrow points most towards the viewer. */
+private fun towardsViewer(handles: List<Handle>, facing: Vec3): List<Handle> =
+    handles.groupBy(::sizeLabelOf).values.map { pair -> pair.maxBy { it.direction dot facing } }
+
+/** The label of the size [handle] sets. */
+internal fun sizeLabelOf(handle: Handle): String = when (handle.name) {
+    HandleName.START -> SizeField.DISTANCE.label
+    HandleName.WIDTH_START -> SizeField.WIDTH.label
+    HandleName.HEIGHT_START -> SizeField.HEIGHT.label
+    else -> handle.name
+}
 
 /**
  * The size a held handle sets, drawn as every dimension is, from where it is measured to the face as it moves; none
@@ -444,6 +495,44 @@ private fun drawingSizes(session: Session): List<Annotation> {
     }
 }
 
+/**
+ * A picked face's own sizes that a number of its feature gives: each drawn where the face's own size is, edited in
+ * place; and the size its handle sets while the handle waits for a value. Never a size of the feature the face does not
+ * have itself.
+ */
+private fun faceDriven(session: Session, face: FaceKey, driven: List<DrivenSize>, over: (Vec3) -> Over): List<DrivenSize> {
+    val own = ownSizes(session, face, over)
+    val matched = own.mapNotNull { size ->
+        val span = size as? Annotation.Span ?: return@mapNotNull null
+        driven.firstOrNull {
+            sameSize(it.annotation, span)
+        }?.let { DrivenSize(it.label, it.expression, span.copy(text = it.annotation.text)) }
+    }
+    val waiting = session.view.editingSize?.let { label -> driven.firstOrNull { it.label == label } }?.takeIf { w ->
+        matched.none {
+            it.label ==
+                w.label
+        }
+    }
+    return matched + listOfNotNull(waiting)
+}
+
+/** A picked face's own sizes, as the view is set: its main ones, or every edge's. */
+private fun ownSizes(session: Session, face: FaceKey, over: (Vec3) -> Over): List<Annotation> {
+    val all = annotate(face, session.view.camera.target - session.view.camera.eye, notation = Units.onModel).filterNot {
+        it is Annotation.Note
+    }
+    return if (session.view.faceSizes == FaceSizes.OVERALL) mainSizes(face, over, session.view.camera.up, Units.onModel) ?: all else all
+}
+
+/** Whether size [a] measures what span [b] does: as long, the same way. */
+private fun sameSize(a: Annotation, b: Annotation.Span): Boolean {
+    val span = a as? Annotation.Span ?: return false
+    val (one, other) = (span.to - span.from) to (b.to - b.from)
+    return abs(one.length - other.length) <= SAME_SIZE * maxOf(1.0, other.length) &&
+        (one.normalized() cross other.normalized()).length <= SAME_SIZE
+}
+
 /** What a size at a point would be drawn over: the picked faces count as most in the way, then the rest of their bodies. */
 private fun overOf(session: Session, aim: Aim): (Vec3) -> Over {
     val picked = highlightedFaces(session, session.view.selection).toSet()
@@ -464,26 +553,29 @@ private fun overOf(session: Session, aim: Aim): (Vec3) -> Over {
  * is set, placed by what [over] says they would be drawn over, only its area where [driven] sizes of its feature stand
  * for its edges; or the distance or angle between two faces, or the clearance between two bodies.
  */
-internal fun annotationsOf(session: Session, driven: Boolean = false, over: (Vec3) -> Over = { Over.AIR }): List<Annotation> {
+internal fun annotationsOf(
+    session: Session,
+    driven: List<DrivenSize> = emptyList(),
+    over: (Vec3) -> Over = { Over.AIR },
+): List<Annotation> {
     val faces = (session.view.selection as? Selection.Faces)?.faces.orEmpty()
     return when (faces.size) {
+        // Its own sizes, but those a number drives, which are drawn to be edited; and its area.
         1 -> {
             val face = faces.single()
-            val all = annotate(face, session.view.camera.target - session.view.camera.eye, notation = Notation.ON_MODEL)
-            val notes = all.filterIsInstance<Annotation.Note>()
-            when {
-                driven -> notes
-                session.view.faceSizes == FaceSizes.OVERALL -> overallSizes(
-                    face,
-                    over,
-                    session.view.camera.up,
-                    Notation.ON_MODEL,
-                )?.plus(notes)
-                    ?: all
-                else -> all
-            }
+            val notes = annotate(face, session.view.camera.target - session.view.camera.eye, notation = Units.onModel)
+                .filterIsInstance<Annotation.Note>()
+            ownSizes(session, face, over).filterNot { size ->
+                driven.any {
+                    it.annotation == size ||
+                        (size is Annotation.Span && sameSize(it.annotation, size))
+                }
+            } +
+                notes
         }
-        2 -> listOfNotNull(relation(faces[0], faces[1]) ?: clearanceOf(session, faces))
+        // Each face's own main sizes, with what relates the two.
+        2 -> faces.flatMap { mainSizes(it, over, session.view.camera.up, Units.onModel).orEmpty() } +
+            listOfNotNull(relation(faces[0], faces[1]) ?: clearanceOf(session, faces))
         else -> emptyList()
     }
 }
@@ -493,26 +585,35 @@ private fun clearanceOf(session: Session, faces: List<FaceKey>): Annotation? {
     val bodies = faces.map { key -> session.scene.bodies.first { it.id == key.body } }.distinct()
     if (bodies.size != 2) return null
     val (distance, from, to) = meshClearance(bodies[0].mesh, bodies[1].mesh)
-    return clearance(distance, from, to, Session.CHORD_TOLERANCE, Notation.ON_MODEL)
+    return clearance(distance, from, to, Session.CHORD_TOLERANCE, Units.onModel)
 }
 
 /**
  * What relates two flat faces: the distance between their planes where they are parallel, from the middle of [a]
- * square across to [b]'s plane; or the angle between them, written midway between their middles. Null where either is
- * not flat.
+ * square across to [b]'s plane; or the angle between them, drawn as an arc where their planes meet, nearest the
+ * faces, from one face round to the other. Null where either is not flat.
  */
 private fun relation(a: FaceKey, b: FaceKey): Annotation? {
     val one = a.face.surface as? Plane ?: return null
     val other = b.face.surface as? Plane ?: return null
     val (normal, otherNormal) = one.frame.z to other.frame.z
     val middle = faceMiddle(a)
-    val across = otherNormal * other.signedDistance(middle)
-    return if ((normal cross otherNormal).length <= PARALLEL) {
-        Annotation.Span(middle, middle - across, null, Notation.ON_MODEL.length(across.length))
-    } else {
-        val angle = kotlin.math.acos((normal dot otherNormal).coerceIn(-1.0, 1.0))
-        Annotation.Note((middle + faceMiddle(b)) * HALF, Notation.ON_MODEL.angle(PI - angle))
+    if ((normal cross otherNormal).length <= PARALLEL) {
+        val across = otherNormal * other.signedDistance(middle)
+        return Annotation.Span(middle, middle - across, null, Units.onModel.length(across.length))
     }
+    val line = (normal cross otherNormal).normalized()
+    val otherMiddle = faceMiddle(b)
+    // A point on both planes: from the first face's middle, across its plane square to the line, onto the second.
+    val inFirst = (line cross normal).normalized()
+    val onBoth = middle + inFirst * (-other.signedDistance(middle) / (inFirst dot otherNormal))
+    val vertex = onBoth + line * ((((middle + otherMiddle) * HALF) - onBoth) dot line)
+    fun arm(towards: Vec3) = (towards - vertex).let { it - line * (it dot line) }
+    val (from, to) = arm(middle) to arm(otherMiddle)
+    val radius = minOf(from.length, to.length) * HALF
+    if (radius <= 0.0) return null
+    val angle = kotlin.math.acos((from.normalized() dot to.normalized()).coerceIn(-1.0, 1.0))
+    return Annotation.Angle(vertex, from.normalized(), to.normalized(), radius, Units.onModel.angle(angle))
 }
 
 /** A point in the middle of [key]'s face: the middle of its vertices, as far as a label needs. */
@@ -520,6 +621,9 @@ private fun faceMiddle(key: FaceKey): Vec3 {
     val corners = key.face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.distinct()
     return corners.fold(Vec3.ZERO) { sum, corner -> sum + corner } / corners.size.coerceAtLeast(1).toDouble()
 }
+
+// Sizes this near, as a share, measure the same.
+private const val SAME_SIZE = 1e-9
 
 // Planes whose normals' cross product is this short are parallel; half is half.
 private const val PARALLEL = 1e-9

@@ -2,10 +2,10 @@ package dittocad.model
 
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BodyId
-import dittocad.model.document.Document
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
+import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
@@ -33,12 +33,11 @@ class OrderingTest {
     )
     private val plate = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "10 mm")
 
-    private fun volumeOf(document: Document): Double =
-        MassProperties.of(Evaluator().evaluate(document).bodies.getValue(BodyId("F2"))).volume
+    private fun volumeOf(document: Part): Double = MassProperties.of(Evaluator().evaluate(document).bodies.getValue(BodyId("F2"))).volume
 
     @Test
     fun aHoleAddedBeforeTheBossItCrossesStillCutsTheBoss() {
-        val document = Document().adding("hole", hole).first.adding("plate", plate).first.adding("boss", boss).first
+        val document = Part().adding("hole", hole).first.adding("plate", plate).first.adding("boss", boss).first
         val evaluation = Evaluator().evaluate(document)
         assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")
         assertEquals(listOf("F2", "F3", "F1"), evaluation.order.map { it.value })
@@ -47,7 +46,7 @@ class OrderingTest {
 
     @Test
     fun raisingTheBossPriorityAppliesItAfterTheHole() {
-        val document = Document().adding(
+        val document = Part().adding(
             "hole",
             hole,
         ).first.adding("plate", plate).first.adding("boss", boss, priority = 1).first
@@ -61,7 +60,7 @@ class OrderingTest {
         val listing = { id: String ->
             Operation.Join(TargetScope(TargetMode.LISTED, include = listOf(BodyId(id))))
         }
-        val document = Document()
+        val document = Part()
             .adding("plate", plate).first
             .adding("a", boss.copy(operation = listing("F3"))).first
             .adding("b", boss.copy(operation = listing("F2"))).first

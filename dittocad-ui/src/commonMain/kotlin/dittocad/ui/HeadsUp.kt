@@ -7,7 +7,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import dittocad.numbers.Notation
 
 /** Marks the heads-up readout. */
 const val HEADS_UP = "heads-up"
@@ -36,18 +35,18 @@ fun HeadsUp(session: Session, modifier: Modifier) {
     }
 }
 
-/** A change written with its sign, as +12 or −3; no change as 0. */
+/** A change written with its sign and unit, as +12 mm or −3 mm; no change as 0 mm. */
 fun signed(change: Double): String {
-    val size = Notation.ON_MODEL.length(kotlin.math.abs(change))
+    val size = Units.shown.length(kotlin.math.abs(change))
     return when {
-        size == Notation.ON_MODEL.length(0.0) -> size
+        size == Units.shown.length(0.0) -> size
         change > 0 -> "+$size"
         else -> "\u2212$size"
     }
 }
 
 /** A size as a handle shows it: a radius with its R, any other length as it is. */
-fun sizeText(handle: Handle, length: Double): String = (if (handle.axis != null) "R " else "") + Notation.ON_MODEL.length(length)
+fun sizeText(handle: Handle, length: Double): String = (if (handle.axis != null) "R " else "") + Units.onModel.length(length)
 
 @Composable
 private fun Readout(value: String, note: String?, modifier: Modifier) {

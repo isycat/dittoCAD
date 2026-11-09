@@ -36,6 +36,11 @@ class Picking(scene: Scene) {
         return found?.let { it to nearest }
     }
 
+    /** Every face [ray] meets, each once where it first meets it and how far along the ray that is, nearest first. */
+    fun hitsAlong(ray: Ray): List<Pair<FaceKey, Double>> = faces.mapNotNull { (key, mesh, bounds) ->
+        if (entry(ray, bounds).isInfinite()) null else nearestHit(ray, mesh).takeIf { it.isFinite() }?.let { key to it }
+    }.sortedBy { it.second }
+
     private fun nearestHit(ray: Ray, mesh: FaceMesh): Double {
         var nearest = Double.POSITIVE_INFINITY
         for (t in mesh.triangles.indices step PaintMesh.CORNERS) {

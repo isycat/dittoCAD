@@ -1,8 +1,8 @@
 package dittocad.ui
 
-import dittocad.model.document.Document
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Operation
+import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 
 /**
@@ -14,7 +14,7 @@ object SampleModel {
 
     const val BLOCK_SOURCE = "val size by param(40.mm)\nbody(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
 
-    fun document(): Document = Document()
+    fun document(): Part = Part()
         .withParameter("thickness", "20 mm")
         .withParameter("hole", "8 mm")
         .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness")).first
@@ -37,8 +37,8 @@ object SampleModel {
 object BracketModel {
     const val TITLE = "bracket"
 
-    fun document(): Document {
-        val (withBoss, boss) = Document().withParameter("thickness", "8 mm").addingElement("boss")
+    fun document(): Part {
+        val (withBoss, boss) = Part().withParameter("thickness", "8 mm").addingElement("boss")
         return withBoss
             .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("60 mm", "40 mm"), "thickness")).first
             .adding(

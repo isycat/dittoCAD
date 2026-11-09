@@ -55,7 +55,8 @@ fun featureOf(selection: Selection): FeatureId? = when (selection) {
 fun describe(session: Session, selection: Selection): String? = when (selection) {
     Selection.Empty -> null
     is Selection.Faces -> selection.faces.singleOrNull()?.let {
-        "${surfaceKind(it).replaceFirstChar(Char::uppercase)} face of ${bodyName(session, it.body)}"
+        (if (it.face.surface is Plane) "Face" else "${surfaceKind(it).replaceFirstChar(Char::uppercase)} face") +
+            " of ${bodyName(session, it.body)}"
     }
         ?: "${selection.faces.size} faces"
     is Selection.Body -> "Body ${bodyName(session, selection.id.value)}"

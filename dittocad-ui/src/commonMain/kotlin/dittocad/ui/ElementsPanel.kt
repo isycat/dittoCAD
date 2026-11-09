@@ -47,13 +47,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
-import dittocad.model.document.Document
 import dittocad.model.document.Element
 import dittocad.model.document.ElementId
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
+import dittocad.model.document.Part
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.FeatureOutcome
 import kotlin.time.TimeMark
@@ -73,7 +73,7 @@ data class Composition(val body: BodyId, val volumes: List<Volume>)
  * The part's bodies, each with the volumes it is made of, read from what each feature did when it applied: the volume
  * that made it, those joined to it, with what the bodies a join merged into it were made of, and those cut from it.
  */
-fun compositionOf(document: Document, evaluation: Evaluation): List<Composition> {
+fun compositionOf(document: Part, evaluation: Evaluation): List<Composition> {
     val features = document.features.associateBy { it.id }
     val made = evaluation.order.fold(emptyMap<BodyId, List<Volume>>()) { volumes, id ->
         val done = evaluation.outcomes[id] as? FeatureOutcome.Done ?: return@fold volumes

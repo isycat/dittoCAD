@@ -7,6 +7,9 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,7 +47,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -109,6 +114,21 @@ data class PanelPlace(val side: Side, val collapsed: Boolean, val width: Dp, val
 class PanelPlaces(private val preferences: Preferences) {
     private val places = mutableStateMapOf<Panel, PanelPlace>()
 
+    /** The panels in the order they stand in, top to bottom, where they dock together; kept as it changes. */
+    var order: List<Panel> by mutableStateOf(
+        preferences[ORDER]?.split(',')?.mapNotNull { kept -> Panel.entries.firstOrNull { it.name.lowercase() == kept } }
+            ?.let { it + (Panel.entries - it.toSet()) } ?: Panel.entries,
+    )
+        private set
+
+    /** Puts [panel] just before [before] in the order, or last where that is null. */
+    fun move(panel: Panel, before: Panel?) {
+        val rest = order - panel
+        val at = before?.let { rest.indexOf(it) }?.takeIf { it >= 0 } ?: rest.size
+        order = rest.take(at) + panel + rest.drop(at)
+        preferences[ORDER] = order.joinToString(",") { it.name.lowercase() }
+    }
+
     operator fun get(panel: Panel): PanelPlace = places[panel] ?: (preferences[key(panel)]?.let(PanelPlace::read) ?: panel.start)
 
     operator fun set(panel: Panel, place: PanelPlace) {
@@ -122,9 +142,15 @@ class PanelPlaces(private val preferences: Preferences) {
             places -= panel
             preferences[key(panel)] = null
         }
+        order = Panel.entries
+        preferences[ORDER] = null
     }
 
     private fun key(panel: Panel) = "panel.${panel.name.lowercase()}"
+
+    private companion object {
+        const val ORDER = "panel.order"
+    }
 }
 
 /** Marks each panel's frame, folded or open, by its title; and its title bar. */
@@ -140,6 +166,9 @@ class PanelArea {
     var size: IntSize by mutableStateOf(IntSize.Zero)
     var moving: Panel? by mutableStateOf(null)
     var docking: Pair<Side, Dp>? by mutableStateOf(null)
+
+    /** Where each panel is drawn in the window, as it last stood still. */
+    val bounds = mutableStateMapOf<Panel, Rect>()
 }
 
 /** The panels' room in the part shown. */
@@ -157,6 +186,7 @@ fun FloatingPanel(
     places: PanelPlaces,
     modifier: Modifier = Modifier,
     title: String = panel.title,
+    heading: (@Composable RowScope.() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -169,9 +199,12 @@ fun FloatingPanel(
         val width = (places[panel].width + change).coerceIn(PanelPlace.WIDTHS)
         places[panel] = places[panel].copy(width = width)
     }
+    val titleHover = remember { MutableInteractionSource() }
+    val lit by titleHover.collectIsHoveredAsState()
+    val glow = if (lit) Brush.horizontalGradient(listOf(colors.primary.copy(alpha = TITLE_GLOW), Color.Transparent)) else NO_GLOW
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color = colors.surfaceContainer,
+        color = colors.surfaceContainer.copy(alpha = PANEL_ALPHA),
         shadowElevation = PANEL_SHADOW,
         modifier = (if (place.collapsed) Modifier else modifier).width(place.width).then(carrying.modifier)
             .testTag("$PANEL:${panel.title}"),
@@ -179,18 +212,22 @@ fun FloatingPanel(
         Box {
             Column(Modifier.padding(bottom = if (place.collapsed) 0.dp else 8.dp)) {
                 Row(
-                    Modifier.fillMaxWidth().height(HEADER).then(carrying.title).testTag("$PANEL_TITLE:${panel.title}")
-                        .padding(start = 14.dp, end = 4.dp),
+                    Modifier.fillMaxWidth().height(HEADER).hoverable(titleHover).background(glow).then(carrying.title)
+                        .testTag("$PANEL_TITLE:${panel.title}").padding(start = 14.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        if (place.collapsed) panel.title else title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = colors.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
+                    if (heading != null && !place.collapsed) {
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) { heading() }
+                    } else {
+                        Text(
+                            if (place.collapsed) panel.title else title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                     if (!place.collapsed) actions()
                     val folds = if (place.collapsed) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.KeyboardArrowUp
                     Icon(folds, null, Modifier.padding(horizontal = 5.dp).size(ICON), tint = colors.onSurfaceVariant)
@@ -236,6 +273,13 @@ private fun rememberCarrying(panel: Panel, places: PanelPlaces): Carrying {
     }
     fun let() {
         val (at, side) = dropped(shift)
+        // Docked, it goes before the first panel of that edge whose middle is below where it was let go.
+        if (side != null) {
+            val middle = bounds.center.y + shift.y
+            val before = places.order.filter { it != panel && places[it].side == side && places[it].at == null }
+                .firstOrNull { other -> area.bounds[other]?.let { it.center.y > middle } == true }
+            places.move(panel, before)
+        }
         places[panel] = places[panel].copy(side = side ?: places[panel].side, at = if (side == null) at else null)
         shift = Offset.Zero
         area.moving = null
@@ -245,20 +289,29 @@ private fun rememberCarrying(panel: Panel, places: PanelPlaces): Carrying {
     val title = Modifier
         .pointerInput(panel) { detectTapGestures { places[panel] = places[panel].let { it.copy(collapsed = !it.collapsed) } } }
         .pointerInput(panel) {
+            val dead = DRAG_DEAD.toPx()
+            var travel = Offset.Zero
             detectDragGestures(
-                onDragStart = {
-                    area.moving = panel
-                    shift = Offset.Zero
-                },
-                onDragEnd = ::let,
-                onDragCancel = ::let,
+                onDragStart = { travel = Offset.Zero },
+                onDragEnd = { if (area.moving == panel) let() },
+                onDragCancel = { if (area.moving == panel) let() },
             ) { change, amount ->
                 change.consume()
-                shift += amount
-                area.docking = dropped(shift).second?.let { it to places[panel].width }
+                travel += amount
+                // Still, but for a wobble: the panel stays put until the title has been dragged past the dead zone.
+                if (area.moving != panel && travel.getDistance() > dead) area.moving = panel
+                if (area.moving == panel) {
+                    shift = travel
+                    area.docking = dropped(shift).second?.let { it to places[panel].width }
+                }
             }
         }
-    val drawn = Modifier.onGloballyPositioned { if (shift == Offset.Zero) bounds = it.boundsInWindow() }
+    val drawn = Modifier.onGloballyPositioned {
+        if (shift == Offset.Zero) {
+            bounds = it.boundsInWindow()
+            area.bounds[panel] = bounds
+        }
+    }
         .graphicsLayer {
             translationX = shift.x
             translationY = shift.y
@@ -301,7 +354,7 @@ fun PanelColumn(
         verticalArrangement = Arrangement.spacedBy(PANEL_GAP),
     ) {
         above()
-        Panel.entries.filter { places[it].side == side && places[it].at == null }.forEach { panel(it) }
+        places.order.filter { places[it].side == side && places[it].at == null }.forEach { panel(it) }
     }
 }
 
@@ -337,8 +390,16 @@ private val ICON = 18.dp
 private val HANDLE = 6.dp
 private val PANEL_SHADOW = 6.dp
 
+// Panels let a little of the model through; a title bar under the pointer glows from its start this strongly.
+private const val PANEL_ALPHA = 0.92f
+private const val TITLE_GLOW = 0.16f
+private val NO_GLOW = SolidColor(Color.Transparent)
+
 // A panel let go this near an edge docks there; where it would dock shows in the accent, this strong.
 private val DOCK_NEAR = 48.dp
+
+// How far a panel's title must be dragged before the panel moves.
+private val DRAG_DEAD = 8.dp
 private const val DOCK_FILL = 0.1f
 private const val DOCK_EDGE = 0.5f
 

@@ -64,7 +64,7 @@ fun SketchEditor(session: Session, feature: FeatureId, sketch: SketchDefinition)
         Choice("Plane", SketchPlane.entries, sketch.plane, SketchPlane::name) { plane ->
             session.editSketch(feature) { it.copy(plane = plane) }
         }
-        val length = expressionCheck(session.evaluation.parameters.document, Dimension.LENGTH)
+        val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
         AXES.forEachIndexed { index, axis ->
             NumberField("Origin $axis", sketch.origin[index], length, { written ->
                 session.editSketch(feature) { it.copy(origin = it.origin.mapIndexed { at, old -> if (at == index) written else old }) }

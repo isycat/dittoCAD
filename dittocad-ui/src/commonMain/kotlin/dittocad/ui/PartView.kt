@@ -49,8 +49,17 @@ class PartView(private val session: Session) {
     /** The handle being held, and the size it sets now, while it is: shown heads-up and drawn as a dimension. */
     var dragging: LiveDrag? by mutableStateOf(null)
 
+    /** The size open for typing on the model, by its label; null while none is. */
+    var editingSize: String? by mutableStateOf(null)
+
     /** Whether the list an empty part starts with was dismissed. */
     var startDismissed: Boolean by mutableStateOf(false)
+
+    /** The faces under a press held still, listed for picking one through the others; null while none is. */
+    var through: Through? by mutableStateOf(null)
+
+    /** What the view turns about. */
+    var orbitAbout: OrbitAbout by mutableStateOf(OrbitAbout.SELECTION)
 
     /** Which sizes a picked face shows where no definition drives them. */
     var faceSizes: FaceSizes by mutableStateOf(FaceSizes.OVERALL)

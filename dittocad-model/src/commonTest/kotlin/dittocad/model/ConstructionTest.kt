@@ -10,6 +10,7 @@ import dittocad.model.document.DocumentFormat
 import dittocad.model.document.Extent
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
@@ -30,7 +31,7 @@ class ConstructionTest {
     private val plane = FeatureId("F1")
 
     /** A construction plane parallel to XY at height `h`, a line along X through (0, 10, 0), and a parameter h = 15 mm. */
-    private val planes = Document()
+    private val planes = Part()
         .withParameter("h", "15 mm")
         .adding("deck", FeatureDefinition.Construction(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "h")))).first
         .adding("rail", FeatureDefinition.Construction(Datum.Line(Axis.X, listOf("0 mm", "10 mm", "0 mm")))).first
@@ -38,7 +39,7 @@ class ConstructionTest {
     private fun block(extent: Extent, plane: SketchPlane = SketchPlane.XY) =
         FeatureDefinition.Extrude(ProfileDefinition.Rectangle("20 mm", "10 mm"), "5 mm", plane = plane, extent = extent)
 
-    private fun evaluate(document: Document): Evaluation = Evaluator().evaluate(document).also {
+    private fun evaluate(document: Part): Evaluation = Evaluator().evaluate(document).also {
         assertEquals(emptyList(), it.problems)
     }
 
@@ -104,8 +105,8 @@ class ConstructionTest {
     @Test
     fun constructionGeometryAndWhatUsesItAreSavedAsWritten() {
         val document = planes.adding("block", block(Extent.UpTo(plane))).first
-        val text = DocumentFormat.encode(document)
+        val text = DocumentFormat.encode(Document.of(document))
         assertTrue("\"kind\": \"construction\"" in text && "\"kind\": \"up-to\"" in text, text)
-        assertEquals(document, DocumentFormat.decode(text))
+        assertEquals(document, DocumentFormat.decode(text).parts.single())
     }
 }

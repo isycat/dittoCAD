@@ -17,7 +17,7 @@ import dittocad.code.units.Quantity
 
 /** The result of converting a feature between its visual and its code form. */
 sealed interface Conversion {
-    /** The other form, and the parameters it needs added to the document. */
+    /** The other form, and the parameters it needs added to the part. */
     data class Converted(val definition: FeatureDefinition, val parameters: List<Parameter> = emptyList()) : Conversion
 
     /** Why no equivalent exists; the feature stays editable in both forms through its controls and attached operations. */
@@ -30,7 +30,7 @@ sealed interface Conversion {
  * language, and a script converts back when what it declares is one extrusion.
  */
 class Conversions(private val scripts: Frontend) {
-    /** [feature]'s code form; [parameters] are the document's values, which decide the extrusion's direction. */
+    /** [feature]'s code form; [parameters] are the values in the part's scope, which decide the extrusion's direction. */
     fun toCode(feature: Feature, parameters: Map<String, Quantity>): Conversion {
         val definition = feature.definition as? FeatureDefinition.Extrude
             ?: return Conversion.NotConvertible(
@@ -49,7 +49,7 @@ class Conversions(private val scripts: Frontend) {
         }
     }
 
-    /** The visual form of a script that declares one extrusion, with the parameters it declares added to the document. */
+    /** The visual form of a script that declares one extrusion, with the parameters it declares added to the part. */
     fun toVisual(definition: FeatureDefinition.Code, parameters: Map<String, Quantity>): Conversion =
         when (val run = scripts.run(definition.source, parameters)) {
             is Checked.Rejected -> run.diagnostics.first().let { Conversion.NotConvertible(it.message, it.span) }

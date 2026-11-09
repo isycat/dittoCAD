@@ -3,6 +3,7 @@ package dittocad.code.kotlin
 import dittocad.code.Axis
 import dittocad.code.ControlValue
 import dittocad.code.Declarations
+import dittocad.code.DeclaredParameter
 import dittocad.code.Expression
 import dittocad.code.Plane
 import dittocad.code.Point
@@ -12,8 +13,12 @@ import dittocad.code.bindsLooser
 
 /** A script that declares [declarations]: each parameter as a property delegated to `param`, then each body. */
 internal fun kotlinOf(declarations: Declarations): String =
-    declarations.parameters.joinToString("") { "val ${it.name} by ${Declarer.PARAM.written}(${kotlinOf(it.value)})\n" } +
+    declarations.parameters.joinToString("") { "val ${it.name} by ${declarerOf(it).written}(${kotlinOf(it.value)})\n" } +
         declarations.bodies.joinToString("") { "${Declarer.BODY.written}(\"${it.name}\", ${kotlinOf(it.solid)})\n" }
+
+/** The declarer a parameter is written with: its role's, unless its name already says the role. */
+private fun declarerOf(parameter: DeclaredParameter): Declarer =
+    parameter.role?.takeIf { it.named != parameter.name }?.let { role -> Declarer.entries.first { it.role == role } } ?: Declarer.PARAM
 
 /** A control's value as a script writes it: `25.mm`, `-3`. */
 internal fun kotlinOf(value: ControlValue): String =

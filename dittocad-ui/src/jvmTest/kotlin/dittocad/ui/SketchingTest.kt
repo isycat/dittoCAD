@@ -5,9 +5,9 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
-import dittocad.model.document.Document
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchPointId
@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
 
 /** A sketch drawn, constrained and swept through the viewport's pointer and the commands, as a user does it. */
 class SketchingTest {
-    private val part = Session(Document(), "bracket")
+    private val part = Session(Part(), "bracket")
     private val workspace = Workspace(part)
     private val sketch = FeatureId("F1")
 

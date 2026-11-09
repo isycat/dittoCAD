@@ -10,9 +10,9 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
-import dittocad.model.document.Document
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
 import dittocad.model.document.SketchConstraint
 import dittocad.viewport.Camera
 import kotlin.math.PI
@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
 /** Every sketch element shows its size: live while it is drawn, measured until it has a dimension, which a click makes. */
 @OptIn(ExperimentalTestApi::class)
 class SketchSizesTest {
-    private val part = Session(Document(), "bracket")
+    private val part = Session(Part(), "bracket")
     private val workspace = Workspace(part)
     private val sketch = FeatureId("F1")
     private val camera = Camera(Vec3.ZERO, 200.0, -PI / 2, PI / 2)

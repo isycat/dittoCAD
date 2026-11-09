@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import kotlinx.coroutines.channels.Channel
 
@@ -96,7 +97,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
 
     private suspend fun save(session: Session, ask: Boolean): Boolean {
         val place = session.place.takeUnless { ask || files !is PlacedFiles }
-        val saved = files.write(DocumentFormat.encode(session.document), session.title, place) ?: return false
+        val saved = files.write(DocumentFormat.encode(Document.of(session.document)), session.title, place) ?: return false
         session.markSaved(saved.name, saved.place)
         saved.place?.let(::remember)
         return true
@@ -108,7 +109,12 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         } catch (unreadable: IllegalArgumentException) {
             throw FileFailure("${file.name} is not a part dittoCAD can read: ${unreadable.message}", unreadable)
         }
-        workspace.open(Session(document, file.name, file.place, workspace.evaluations))
+        // The window shows one part, and no parameters but the part's own: a document with more is refused, not cut down.
+        val part = document.parts.singleOrNull()?.takeIf { document.parameters.isEmpty() } ?: throw FileFailure(
+            "${file.name} holds ${document.parts.size} parts and ${document.parameters.size} document parameters; " +
+                "this build opens a document of one part without parameters of its own",
+        )
+        workspace.open(Session(part, file.name, file.place, workspace.evaluations))
         file.place?.let(::remember)
     }
 

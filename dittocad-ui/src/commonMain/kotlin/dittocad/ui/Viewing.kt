@@ -26,12 +26,18 @@ import dittocad.viewport.Projection
 
 /**
  * How the user chose parts' views to show the model, kept in [preferences]: how they project it, perspective with ortho
- * faces at first; and which sizes a picked face shows, its overall ones at first.
+ * faces at first; which sizes a picked face shows, its overall ones at first; and what the view turns about, the
+ * selection at first.
  */
 class Viewing(private val preferences: Preferences) {
     var projection: Projection by mutableStateOf(
         preferences[PROJECTION]?.let { kept -> Projection.entries.firstOrNull { it.name == kept } }
             ?: Projection.PERSPECTIVE_WITH_ORTHO_FACES,
+    )
+        private set
+
+    var orbitAbout: OrbitAbout by mutableStateOf(
+        preferences[ORBIT]?.let { kept -> OrbitAbout.entries.firstOrNull { it.name == kept } } ?: OrbitAbout.SELECTION,
     )
         private set
 
@@ -54,21 +60,30 @@ class Viewing(private val preferences: Preferences) {
         parts.forEach(::applyTo)
     }
 
-    /** Has [session]'s view project and size faces as chosen. */
+    /** Makes [chosen] what views turn about, in every one of [parts] and the parts opened after. */
+    fun choose(chosen: OrbitAbout, parts: List<Session>) {
+        orbitAbout = chosen
+        preferences[ORBIT] = chosen.name
+        parts.forEach(::applyTo)
+    }
+
+    /** Has [session]'s view project, size faces and turn as chosen. */
     fun applyTo(session: Session) {
         session.view.camera = session.view.camera.copy(projection = projection)
         session.view.faceSizes = faceSizes
+        session.view.orbitAbout = orbitAbout
     }
 
     private companion object {
         const val PROJECTION = "view.projection"
         const val FACE_SIZES = "view.face-sizes"
+        const val ORBIT = "view.orbit"
     }
 }
 
 /**
- * The eye at the end of the status line: a menu of how the views project the model, then of which sizes a picked face
- * shows, the ones in use ticked.
+ * The eye at the end of the status line: a menu of how the views project the model, of which sizes a picked face
+ * shows and of what the view turns about, the ones in use ticked; and a reset of the part's view.
  */
 @Composable
 fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
@@ -92,6 +107,18 @@ fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
                     workspace.viewing.choose(sizes, workspace.parts)
                     open = false
                 }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            ORBITS.forEach { (about, title) ->
+                Choice(title, workspace.viewing.orbitAbout == about, about.name) {
+                    workspace.viewing.choose(about, workspace.parts)
+                    open = false
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            Choice("Reset view", chosen = false, name = RESET) {
+                workspace.front?.view?.frameAll()
+                open = false
             }
         }
     }
@@ -118,9 +145,16 @@ private val PROJECTIONS = listOf(
     Projection.PERSPECTIVE_WITH_ORTHO_FACES to "Perspective with Ortho Faces",
 )
 
+// What the view turns about, each with its title; and the reset's name.
+private val ORBITS = listOf(
+    OrbitAbout.SELECTION to "Orbit around selection",
+    OrbitAbout.CENTRE to "Orbit around view centre",
+)
+private const val RESET = "RESET"
+
 // Which sizes a picked face shows, each with its title.
 private val SIZES = listOf(
-    FaceSizes.OVERALL to "Overall sizes",
+    FaceSizes.OVERALL to "Main sizes",
     FaceSizes.EVERY_EDGE to "Every edge's size",
 )
 

@@ -25,7 +25,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class DrivenSizesTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)
-    private val values = sample.evaluation.parameters.document
+    private val values = sample.evaluation.parameters.inScope
 
     // The default view: from the front right, above.
     private val camera = sample.view.camera
@@ -81,10 +81,32 @@ class DrivenSizesTest {
     }
 
     @Test
-    fun aFlatFacesOverallSizesAreHowFarItReachesNotchesAndAll() {
+    fun aFlatFacesMainSizesAreMeasuredOnItsOwnEdges() {
         val top = sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.top") }
-        val sizes = checkNotNull(overallSizes(top, { Over.AIR }, camera.up, dittocad.numbers.Notation.ON_MODEL))
-        assertEquals(listOf("70", "40"), sizes.map { it.text }, "the plate's top, the hole's notch and all")
+        val sizes = checkNotNull(mainSizes(top, { Over.AIR }, camera.up, dittocad.numbers.Notation.ON_MODEL))
+        // Its long edges are 70, its uncut short edge 40; the notch's arc and the cut edge's pieces count for less.
+        assertEquals(listOf("70", "40"), sizes.map { it.text })
+        sizes.map { it as Annotation.Span }.forEach { span ->
+            assertTrue(
+                top.face.edges.any { edge ->
+                    setOf(edge.startVertex.position, edge.endVertex.position) == setOf(span.from, span.to)
+                },
+                "on an edge of its own",
+            )
+        }
+    }
+
+    @Test
+    fun aFaceThatIsMostlyRoundShowsItsRadius() {
+        // The cut's bottom: a disc, whose one main size is across its circle.
+        val hole = sample.scene.faces.firstOrNull {
+            it.face.surface is dittocad.kernel.geometry.Plane &&
+                it.face.edges.all { e -> e.curve is dittocad.kernel.geometry.Circle }
+        }
+        if (hole != null) {
+            val sizes = checkNotNull(mainSizes(hole, { Over.AIR }, camera.up, dittocad.numbers.Notation.ON_MODEL))
+            assertEquals(1, sizes.size, "${sizes.map { it.text }}")
+        }
     }
 
     @Test

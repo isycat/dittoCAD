@@ -59,7 +59,7 @@ import dittocad.model.document.Parameter
  */
 @Composable
 fun ParametersSection(session: Session) {
-    val values = session.evaluation.parameters.document
+    val values = session.evaluation.parameters.inScope
     var adding by remember { mutableStateOf(false) }
     val naming = remember { FocusRequester() }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -102,10 +102,14 @@ private fun ParameterRow(session: Session, parameter: Parameter, values: Map<Str
 }
 
 /** How a bare number in a new parameter is taken: the chip beside it says, and a click moves it on to the next. */
-private enum class NewUnit(val chip: String, val dimension: Dimension?) {
-    LENGTH("mm", Dimension.LENGTH),
-    ANGLE("deg", Dimension.ANGLE),
-    NUMBER("1", null),
+private enum class NewUnit(val dimension: Dimension?) {
+    LENGTH(Dimension.LENGTH),
+    ANGLE(Dimension.ANGLE),
+    NUMBER(null),
+    ;
+
+    /** What the chip says: the unit a bare number is taken in, or 1 for a plain number. */
+    val chip: String get() = Units.takenFor(dimension)?.symbol ?: "1"
 }
 
 /**

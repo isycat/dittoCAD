@@ -174,7 +174,14 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
             area.size = it.size
         },
     ) {
-        Viewport(session, menu = menu, opens = { face -> face?.let { open(session, it) } }, modifier = Modifier.fillMaxSize())
+        // A double click on a face opens what made it; on nothing, it goes back up one level of editing in place.
+        Viewport(session, menu = menu, opens = { face ->
+            if (face != null) {
+                open(session, face)
+            } else {
+                session.view.editing?.let { session.view.enter(session.document.element(it).parent) }
+            }
+        }, modifier = Modifier.fillMaxSize())
         StartList(workspace, session, Modifier.align(Alignment.Center))
         Row(Modifier.fillMaxSize().padding(PANEL_GAP)) {
             // A panel carried out of a column is drawn over the other column.
@@ -323,7 +330,13 @@ private fun ColumnScope.PanelFor(panel: Panel, workspace: Workspace, session: Se
     when (panel) {
         // Titled by what it shows: the part's name is on its tab, and where editing in place is, in the path above.
         Panel.ELEMENTS -> FloatingPanel(panel, workspace.panels, share) { ElementsContent(session) }
-        Panel.INSPECTOR -> FloatingPanel(panel, workspace.panels, share, title = inspectorTitle(session, session.view.selection)) {
+        Panel.INSPECTOR -> FloatingPanel(
+            panel,
+            workspace.panels,
+            share,
+            title = inspectorTitle(session, session.view.selection),
+            heading = faceHeading(session),
+        ) {
             InspectorContent(session)
         }
     }
@@ -344,7 +357,7 @@ private fun StatusLine(workspace: Workspace, session: Session) {
         Status(session, Modifier.align(Alignment.CenterStart).fillMaxWidth(STATUS_SHARE))
         SelectionActions(workspace, Modifier.align(Alignment.Center))
         Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
-            Caption("Lengths in mm", Modifier.padding(end = 8.dp))
+            Caption("Lengths in ${Units.length.symbol}", Modifier.padding(end = 8.dp))
             ViewMenu(workspace)
         }
     }
@@ -551,7 +564,7 @@ private fun partItems(session: Session): List<PaletteItem> {
             view.select(Selection.Feature(feature.id))
         }
     }
-    val values = session.evaluation.parameters.document
+    val values = session.evaluation.parameters.inScope
     val parameters = document.parameters.map { parameter ->
         val value = values[parameter.name]?.let { " = $it" }.orEmpty()
         PaletteItem(parameter.name, detail = parameter.expression + value, kind = "Parameter", icon = Icons.Outlined.Tune, verb = "shows") {

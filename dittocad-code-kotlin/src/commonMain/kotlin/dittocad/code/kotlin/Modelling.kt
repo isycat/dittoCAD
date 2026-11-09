@@ -27,6 +27,7 @@ import dittocad.code.Evaluated
 import dittocad.code.Expression
 import dittocad.code.MathFunction
 import dittocad.code.Operator
+import dittocad.code.ParameterRole
 import dittocad.code.Point
 import dittocad.code.Profile
 import dittocad.code.Script
@@ -87,12 +88,25 @@ internal class ScriptRun(
     private val roles = HashMap<ControlId, String>()
 
     fun result() = Script(
-        Declarations(parameters.toList(), bodies.toList()),
+        Declarations(withRolesByName(parameters), bodies.toList()),
         source.controls.map { control -> roles[control.id]?.let { control.copy(label = "${control.label} $it") } ?: control },
     )
 
     /** The model parameter [name], as the script reads it. */
     fun modelValue(name: String): Measure = Measure(Expression.Name(name), model.getValue(name))
+
+    /**
+     * [declared] with each parameter that no declaration gave a role taking the one its name says (`width`), unless a
+     * parameter is declared with that role: a declaration wins over a name.
+     */
+    private fun withRolesByName(declared: List<DeclaredParameter>): List<DeclaredParameter> {
+        val claimed = declared.mapNotNull { it.role }.toSet()
+        return declared.map { parameter ->
+            if (parameter.role != null) return@map parameter
+            val byName = ParameterRole.entries.firstOrNull { it.named == parameter.name && it !in claimed }
+            byName?.let { parameter.copy(role = it) } ?: parameter
+        }
+    }
 
     /** [subject] with [unit]: exact for a literal or a whole number, refused for a number the script computed in binary. */
     fun measure(subject: RuntimeValue, unit: Unit, interpreter: Interpreter): Measure {
@@ -132,11 +146,11 @@ internal class ScriptRun(
         ((literal as? Expression.Literal)?.control)?.let { roles.getOrPut(it) { role } }
     }
 
-    fun declareParameter(name: String, value: Measure, interpreter: Interpreter): Measure {
+    fun declareParameter(name: String, value: Measure, interpreter: Interpreter, role: ParameterRole? = null): Measure {
         checkName(name, interpreter)
         if (name in model) throw ScriptFailure("'$name' is already a model parameter", interpreter.providedCallPosition)
-        val span = source.declaration(Declarer.PARAM, name)?.span ?: source.spanAt(at(interpreter.providedCallPosition.index))
-        parameters += DeclaredParameter(name, value.expression, span)
+        val span = source.parameterDeclaration(name)?.span ?: source.spanAt(at(interpreter.providedCallPosition.index))
+        parameters += DeclaredParameter(name, value.expression, span, role)
         return Measure(Expression.Name(name), value.quantity)
     }
 
@@ -308,14 +322,20 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
             global("param", t, listOf("name" to "String", "value" to t)) { i, args ->
                 wrap(type, run.declareParameter((args[0] as StringValue).value, measure(args[1]), i), i)
             },
-            global("param", p, listOf("value" to t)) { i, args -> wrap(parameter, measure(args[0]), i) },
+            global("param", p, listOf("value" to t)) { i, args -> parameterOf(parameter, Pending(measure(args[0]), role = null), i) },
             operator(p, "provideDelegate", p, "Any?", "KProperty<*>") { i, subject, args ->
                 @Suppress("UNCHECKED_CAST")
                 val name = (args[1] as KotlinValueHolder<String>).value
-                wrap(parameter, run.declareParameter(name, measure(subject), i), i)
+                val pending = pendingOf(subject)
+                parameterOf(parameter, Pending(run.declareParameter(name, pending.measure, i, pending.role), pending.role), i)
             },
-            operator(p, "getValue", t, "Any?", "KProperty<*>") { i, subject, _ -> wrap(type, measure(subject), i) },
+            operator(p, "getValue", t, "Any?", "KProperty<*>") { i, subject, _ -> wrap(type, pendingOf(subject).measure, i) },
         )
+    } + Declarer.entries.mapNotNull { declarer -> declarer.role?.let { declarer.written to it } }.map { (written, role) ->
+        // `val left by xParam(10.mm)`: a length parameter that is the script's x, y, z, width or height on the model.
+        global(written, ScriptType.LENGTH_PARAMETER.written, listOf("value" to ScriptType.LENGTH.written)) { i, args ->
+            parameterOf(ScriptType.LENGTH_PARAMETER, Pending(measure(args[0]), role), i)
+        }
     } + global("body", "Unit", listOf("name" to "String", "solid" to ScriptType.SOLID.written)) { i, args ->
         run.declareBody((args[0] as StringValue).value, solidOf(args[1]), i)
         UnitValue
@@ -368,6 +388,14 @@ private fun solid(solid: Solid, interpreter: Interpreter): RuntimeValue =
     DelegatedValue(solid, ScriptType.SOLID.clazz, symbolTable = interpreter.symbolTable())
 
 private fun measure(value: RuntimeValue?): Measure = (value as KotlinValueHolder<*>).value as Measure
+
+/** What a parameter delegate holds: the value it declares, and the role it declares it with, if any. */
+private data class Pending(val measure: Measure, val role: ParameterRole?)
+
+private fun parameterOf(type: ScriptType, pending: Pending, interpreter: Interpreter): RuntimeValue =
+    DelegatedValue(pending, type.clazz, symbolTable = interpreter.symbolTable())
+
+private fun pendingOf(value: RuntimeValue?): Pending = (value as KotlinValueHolder<*>).value as Pending
 
 private fun solidOf(value: RuntimeValue?): Solid = (value as KotlinValueHolder<*>).value as Solid
 

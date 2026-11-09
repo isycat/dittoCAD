@@ -7,9 +7,11 @@ import com.sunnychung.lib.multiplatform.kotlite.model.TokenType
 import dittocad.code.Checked
 import dittocad.code.Control
 import dittocad.code.ControlId
+import dittocad.code.ControlOrigin
 import dittocad.code.ControlValue
 import dittocad.code.Decimal
 import dittocad.code.Diagnostic
+import dittocad.code.ParameterRole
 import dittocad.code.Span
 import dittocad.code.units.Unit
 
@@ -19,9 +21,18 @@ internal val Unit.kotlinName: String get() = if (this == Unit.INCH) "inch" else 
 internal val UNITS_BY_KOTLIN_NAME: Map<String, Unit> = Unit.entries.associateBy { it.kotlinName }
 
 /** The functions that declare what a script adds to the model, each with the name it declares first. */
-internal enum class Declarer(val written: String) {
+internal enum class Declarer(val written: String, val role: ParameterRole? = null) {
     PARAM("param"),
+    X_PARAM("xParam", ParameterRole.X),
+    Y_PARAM("yParam", ParameterRole.Y),
+    Z_PARAM("zParam", ParameterRole.Z),
+    WIDTH_PARAM("widthParam", ParameterRole.WIDTH),
+    HEIGHT_PARAM("heightParam", ParameterRole.HEIGHT),
     BODY("body"),
+    ;
+
+    /** Whether the declarer declares a parameter, of a role or none. */
+    val isParameter: Boolean get() = this != BODY
 }
 
 /** A number literal of a script: where it is written and exactly what it says, with the unit written after it. */
@@ -88,16 +99,30 @@ internal class ScriptSource private constructor(val text: String, private val to
 
     val declarations: List<SourceDeclaration> = significant.indices.mapNotNull(::declarationAt)
 
-    /** Every literal as a control: one a parameter is declared as alone is named after it; others by declaration and order. */
+    /** The top-level `val`s whose whole value is one literal, by where the literal starts: `val gap = 2.mm`. */
+    private val values: Map<Int, String> = topLevelValues()
+
+    /**
+     * Every literal as a control, marked with how the script offers it: one a parameter is declared as alone is named
+     * after the parameter, a top-level value's after the value, others by declaration and order.
+     */
     val controls: List<Control> = literals.groupBy { literal -> declarations.firstOrNull { literal.span.start in it.span.range } }
         .flatMap { (declaration, inside) ->
             inside.mapIndexed { index, literal ->
+                val value = values[literal.span.start]?.takeIf { declaration == null }
                 val id = when {
+                    value != null -> value
                     declaration == null -> "#${literals.indexOf(literal)}"
-                    declaration.declarer == Declarer.PARAM && inside.size == 1 -> declaration.name
+                    declaration.declarer.isParameter && inside.size == 1 -> declaration.name
                     else -> "${declaration.name}#$index"
                 }
-                Control(ControlId(id), declaration?.name ?: "line ${lineOf(literal.span.start)}", literal.value, literal.span)
+                val origin = when {
+                    declaration?.declarer?.isParameter == true -> ControlOrigin.PARAMETER
+                    value != null -> ControlOrigin.VALUE
+                    else -> ControlOrigin.LITERAL
+                }
+                val label = declaration?.name ?: value ?: "line ${lineOf(literal.span.start)}"
+                Control(ControlId(id), label, literal.value, literal.span, origin)
             }
         }
         .sortedBy { it.span.start }
@@ -113,6 +138,9 @@ internal class ScriptSource private constructor(val text: String, private val to
     fun declaration(declarer: Declarer, name: String): SourceDeclaration? =
         declarations.firstOrNull { it.declarer == declarer && it.name == name }
 
+    /** The call that declares the parameter [name], of whichever role. */
+    fun parameterDeclaration(name: String): SourceDeclaration? = declarations.firstOrNull { it.declarer.isParameter && it.name == name }
+
     /** The span of the token that starts at [index], or of the one character there. */
     fun spanAt(index: Int): Span = significant.firstOrNull { it.position.index == index }?.let { Span(index, it.endExclusive.index) }
         ?: Span(index.coerceIn(0, text.length), (index + 1).coerceIn(0, text.length))
@@ -125,13 +153,40 @@ internal class ScriptSource private constructor(val text: String, private val to
     private fun literalAt(at: Int): SourceLiteral? {
         val token = significant[at]
         if (token.type !in NUMBERS) return null
-        val written = text.substring(token.position.index, token.endExclusive.index).removeSuffix("L")
+        // `1_000L` writes the decimal 1000: underscores only group its digits.
+        val written = text.substring(token.position.index, token.endExclusive.index).removeSuffix("L").replace("_", "")
         val number = Decimal.of(written) ?: return null
         val unit = UNITS_BY_KOTLIN_NAME[significant.getOrNull(at + 2)?.value?.toString()]?.takeIf { isSymbol(at + 1, ".") }
         val end = if (unit != null) significant[at + 2].endExclusive.index else token.endExclusive.index
         val negative = isSymbol(at - 1, "-") && significant.getOrNull(at - 2).let { it == null || !endsOperand(it) }
         val start = if (negative) significant[at - 1].position.index else token.position.index
         return SourceLiteral(ControlValue(number, unit, negative), token.position.index, Span(start, end))
+    }
+
+    /**
+     * `val name = <literal>` outside every brace, the literal its whole value (nothing follows it on its line): the
+     * literal's start, with the name. Names declared twice are left out, so a value's control is named after it alone.
+     */
+    private fun topLevelValues(): Map<Int, String> {
+        val depths = significant.runningFold(0) { depth, token ->
+            depth + when {
+                token.type == TokenType.Symbol && token.value == "{" -> 1
+                token.type == TokenType.Symbol && token.value == "}" -> -1
+                else -> 0
+            }
+        }
+        val found = significant.indices.mapNotNull { at ->
+            val name = significant.getOrNull(at + 1)
+            val start = significant.getOrNull(at + 3)
+            val isValue = depths[at] == 0 && isWord(at, "val") && name?.type == TokenType.Identifier && isSymbol(at + 2, "=")
+            if (!isValue || start == null || name == null) return@mapNotNull null
+            val literal = literals.firstOrNull { it.span.start == start.position.index } ?: return@mapNotNull null
+            val next = significant.firstOrNull { it.position.index >= literal.span.end }
+            val alone = next == null || next.position.lineNum > lineOf(literal.span.end - 1) || next.value == ";"
+            if (alone) literal.span.start to name.value.toString() else null
+        }
+        val repeated = found.groupBy { it.second }.filterValues { it.size > 1 }.keys
+        return found.filter { it.second !in repeated }.toMap()
     }
 
     /**

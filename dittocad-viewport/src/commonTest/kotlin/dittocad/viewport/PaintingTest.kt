@@ -126,6 +126,21 @@ class PaintingTest {
     }
 
     @Test
+    fun aViewTurnedAboutAPointKeepsThatPointWhereItIsOnTheScreen() {
+        listOf(Projection.PERSPECTIVE, Projection.ORTHOGRAPHIC).forEach { projection ->
+            val camera = Camera.framing(block.bounds, projection = projection)
+            val pivot = Vec3(30.0, 0.0, 30.0)
+            val before = checkNotNull(camera.project(pivot, width, height)).pixel
+            val turned = camera.orbitedAbout(pivot, 0.4, -0.3)
+            val after = checkNotNull(turned.project(pivot, width, height)).pixel
+            assertEquals(before.x, after.x, 1e-9, "$projection")
+            assertEquals(before.y, after.y, 1e-9, "$projection")
+            assertEquals(camera.yaw + 0.4, turned.yaw, 1e-12)
+            assertEquals(camera.distance, turned.distance, 1e-12)
+        }
+    }
+
+    @Test
     fun perspectiveWithOrthoFacesIsParallelOnlyLookingStraightAlongAnAxis() {
         val camera = Camera.framing(block.bounds)
         assertEquals(Projection.PERSPECTIVE_WITH_ORTHO_FACES, camera.projection, "the default")

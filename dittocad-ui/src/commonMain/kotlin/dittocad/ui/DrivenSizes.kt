@@ -8,7 +8,6 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.frameOn
-import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 
@@ -200,8 +199,8 @@ private fun labelOf(expression: String, parameters: Map<String, Quantity>): Stri
  */
 internal fun sizeLabel(expression: String, value: Quantity): String {
     val typed = expression.trim()
-    val shown = value.written(Notation.ON_MODEL)
-    return if (typed == shown || typed == value.written(Notation.DEFAULT)) shown else "$typed = $shown"
+    val shown = value.written(Units.onModel)
+    return if (typed == shown || typed == value.written(Units.shown)) shown else "$typed = $shown"
 }
 
 /** [definition] with the number [field] stands for written as [expression]. */

@@ -6,7 +6,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureId
-import dittocad.numbers.Notation
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Picking
@@ -101,5 +100,5 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
 
 /** The step that brings [reaching]'s size to [reach], written to the micrometre: as far as the place picked is. */
 fun stepReaching(reaching: Reaching, reach: Reach): List<Change>? = reach.takeIf { it.reachable }?.let {
-    reaching.handle.drag(it.length) { length -> Notation.DEFAULT.length(length) }
+    reaching.handle.drag(it.length) { length -> Units.shown.length(length) }
 }

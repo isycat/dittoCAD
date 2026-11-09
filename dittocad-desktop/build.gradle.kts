@@ -117,6 +117,14 @@ abstract class MergeJars : DefaultTask() {
     }
 }
 
+/** A name for this build alone: the time it ran, written short. */
+abstract class BuildStamp : ValueSource<String, ValueSourceParameters.None> {
+    override fun obtain(): String = System.currentTimeMillis().toString(Character.MAX_RADIX)
+}
+
+// One stamp for the whole build, so the jar and the folder it goes in agree.
+val buildStamp = providers.of(BuildStamp::class) {}
+
 // The jar Launch4j wraps into the standalone .exe: the app and every runtime library, Skia in its Windows build only.
 val fatJar by tasks.registering(MergeJars::class) {
     description = "Merges the app and its runtime libraries into the jar the exe wraps"
@@ -125,7 +133,14 @@ val fatJar by tasks.registering(MergeJars::class) {
     }
     jars.from(tasks.jar, windowsOnly)
     mainClass.set(appMain)
-    archiveFile.set(layout.buildDirectory.file("libs/app-all.jar"))
+    // Named for what went into it, so each build's jar is a file of its own: an app already running keeps reading the
+    // jar it started from while the next build writes another (owner report 93).
+    archiveFile.set(layout.buildDirectory.file(buildStamp.map { "libs/dittoCAD-$it.jar" }))
+    // Only this build's jar is kept here: the exe runs its own copy.
+    val libs = layout.buildDirectory.dir("libs")
+    doFirst {
+        libs.get().asFile.listFiles { file -> file.name.startsWith("dittoCAD-") || file.name == "app-all.jar" }?.forEach { it.delete() }
+    }
 }
 
 // `gradlew :dittocad-desktop:createExe`: Launch4j wraps the merged jar into build/launch4j/dittoCAD.exe, as for cardSTUDIO.
@@ -137,6 +152,18 @@ tasks.withType<DefaultLaunch4jTask> {
     mainClassName = appMain
     productName = rootProject.name
     fileDescription = rootProject.name
-    // Everything is inside the wrapped fat jar, so nothing is copied beside the exe. Launch4j types this as Object.
-    InvokerHelper.invokeMethod(copyConfigurable, "set", files())
+    // The jar stays beside the exe, in lib, under its build's own name: the exe only starts it, and a running app never
+    // reads from a file a later build writes. Launch4j types this as Object.
+    dontWrapJar = true
+    // A folder of its own for each build: Launch4j empties the folder it copies into, and must never touch a jar an
+    // app is running from.
+    libraryDir.set(buildStamp.map { "lib/$it" })
+    InvokerHelper.invokeMethod(copyConfigurable, "set", files(fatJar))
+    // Earlier builds' folders go once no running app holds their jar; one still in use stays until it is let go.
+    val lib = layout.buildDirectory.dir("launch4j/lib")
+    val current = buildStamp
+    doLast {
+        val keep = current.get()
+        lib.get().asFile.listFiles { file -> file.name != keep }?.forEach { it.deleteRecursively() }
+    }
 }

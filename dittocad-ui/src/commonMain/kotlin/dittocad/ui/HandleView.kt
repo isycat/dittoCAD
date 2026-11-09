@@ -26,6 +26,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isCtrlPressed
@@ -64,7 +65,7 @@ fun DragHandles(session: Session, handles: List<Handle>, camera: Camera, width: 
     Canvas(Modifier.fillMaxSize()) {
         placed.forEach { (handle, screen) ->
             val colour = if (handle.name == waiting) colors.tertiary else colors.primary
-            drawHandle(screen, arrow, colour)
+            drawHandle(screen, arrow, colour, footOf(handle, camera, width, height, FOOT_SQUARE.toPx()))
         }
     }
     placed.forEach { (handle, screen) -> Grip(session, handle, screen, actions) }
@@ -166,13 +167,42 @@ private fun snapOf(event: PointerEvent): Snap = when {
     else -> Snap.ZOOM
 }
 
-/** An arrow from [screen]'s foot along its direction, [length] pixels long, with a dot at its foot. */
-private fun DrawScope.drawHandle(screen: ScreenHandle, length: Float, colour: Color) {
+/**
+ * The square at [handle]'s foot, lying on its face, about [pixels] across as [camera] shows it in a [width] by
+ * [height] image: its corners on the screen, or null where they are not all in front of the eye.
+ */
+private fun footOf(handle: Handle, camera: Camera, width: Int, height: Int, pixels: Float): List<Offset>? {
+    fun pixel(point: Vec3) = camera.project(point, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+    val foot = pixel(handle.at) ?: return null
+    val perMillimetre = pixel(handle.at + camera.right)?.let { (it - foot).getDistance() }?.takeIf { it > 0f } ?: return null
+    val half = pixels / 2 / perMillimetre
+    // On the face, square to its own edges: along its longest straight edge, or else the model's axis that lies
+    // flattest on it, never turned to the screen.
+    val normal = handle.direction.normalized()
+    val along = handle.lying ?: listOf(Vec3.X, Vec3.Y, Vec3.Z).minBy { kotlin.math.abs(it dot normal) }
+    val u = (along - normal * (along dot normal)).normalized()
+    val v = normal cross u
+    val corners = listOf(u + v, u - v, -u - v, -u + v).map { pixel(handle.at + it * half.toDouble()) }
+    return corners.takeIf { list -> list.all { it != null } }?.map { it!! }
+}
+
+/** An arrow from [screen]'s foot along its direction, [length] pixels long, with the square [foot] at its foot. */
+private fun DrawScope.drawHandle(screen: ScreenHandle, length: Float, colour: Color, foot: List<Offset>?) {
     val tip = screen.at + screen.along * length
     val square = Offset(-screen.along.y, screen.along.x)
     val head = HEAD.toPx()
     val base = tip - screen.along * head
-    drawCircle(colour, FOOT.toPx(), screen.at)
+    if (foot != null) {
+        val outline = Path().apply {
+            moveTo(foot[0].x, foot[0].y)
+            foot.drop(1).forEach { lineTo(it.x, it.y) }
+            close()
+        }
+        drawPath(outline, colour.copy(alpha = FOOT_FILL))
+        drawPath(outline, colour, style = Stroke(SHAFT.toPx() / 2))
+    } else {
+        drawCircle(colour, FOOT.toPx(), screen.at)
+    }
     drawLine(colour, screen.at, base, SHAFT.toPx())
     val arrowhead = Path().apply {
         moveTo(tip.x, tip.y)
@@ -188,6 +218,10 @@ val HANDLE_REACH = 44.dp
 private val ARROW = 34.dp
 private val GRIP = 30.dp
 private val FOOT = 4.dp
+
+// The square at a handle's foot: about this wide on the screen, filled this strongly.
+private val FOOT_SQUARE = 12.dp
+private const val FOOT_FILL = 0.35f
 private val SHAFT = 2.5.dp
 private val HEAD = 11.dp
 private const val GLOW = 0.12f

@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -38,7 +39,10 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import dittocad.code.ControlValue
 import dittocad.code.units.Dimension
@@ -154,9 +158,10 @@ private fun ContentRow(name: String, kind: String, onClick: () -> Unit) {
     }
 }
 
+/** [feature]'s definition to edit; its name too where it is [named]: selected itself, not reached through a face. */
 @Composable
-private fun FeatureInspector(session: Session, feature: Feature) {
-    NameField(feature.name) { session.update(feature.id) { current -> current.copy(name = it) } }
+private fun FeatureInspector(session: Session, feature: Feature, named: Boolean = true) {
+    if (named) NameField(feature.name) { session.update(feature.id) { current -> current.copy(name = it) } }
     (session.evaluation.outcomes[feature.id] as? FeatureOutcome.Failed)?.let { ProblemCard(it.problem) }
     if (feature.suppressed) Caption("Suppressed: it is kept but does not apply", Modifier.padding(vertical = 4.dp))
     when (val definition = feature.definition) {
@@ -229,7 +234,7 @@ private fun directionLabel(direction: Direction): String = when (direction) {
 
 @Composable
 private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Extrude) {
-    val values = session.evaluation.parameters.document
+    val values = session.evaluation.parameters.inScope
     val length = expressionCheck(values, Dimension.LENGTH)
     fun set(changed: FeatureDefinition.Extrude) = session.update(feature) { it.copy(definition = changed) }
     Heading("Extrusion")
@@ -294,7 +299,7 @@ private val AXES = listOf("x", "y", "z")
 /** A construction plane or line: which way it lies, and a point it passes through. */
 @Composable
 private fun ConstructionEditor(session: Session, feature: FeatureId, datum: Datum) {
-    val length = expressionCheck(session.evaluation.parameters.document, Dimension.LENGTH)
+    val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
     fun set(changed: Datum) = session.update(feature) { it.copy(definition = FeatureDefinition.Construction(changed)) }
     when (datum) {
         is Datum.Plane -> {
@@ -324,7 +329,7 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, datum: Datu
 /** A press-pull: the face it moves, and how far out, or in for a negative distance. */
 @Composable
 private fun PressPullEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.PressPull) {
-    val length = expressionCheck(session.evaluation.parameters.document, Dimension.LENGTH)
+    val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
     Heading("Press-pull")
     Caption("Moves the face ${definition.face} along its normal: out for a positive distance, in for a negative one")
     NumberField("Distance", definition.distance, length, { written ->
@@ -382,25 +387,27 @@ private fun Targets(session: Session, feature: FeatureId, operation: Operation) 
     }
 }
 
+/** A code volume: what it makes and with what, then the controls its code declares, then the code itself. */
 @Composable
 private fun CodeEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Code) {
     val source = definition.source
     var text by remember(source) { mutableStateOf(source) }
-    Heading("Code")
     OperationChoice(session, feature, definition.operation)
+    Targets(session, feature, definition.operation)
+    val controls = session.controls(feature)
+    if (controls.isNotEmpty()) {
+        Heading("Controls")
+        controls.forEach { control ->
+            NumberField(control.label, control.value.toString(), controlCheck(control), { written ->
+                ControlValue.parse(written)?.let { session.setControl(feature, control.id, it) }
+            })
+        }
+    }
+    Heading("Code")
     Field(text, { text = it }, Modifier.fillMaxWidth().height(CODE_HEIGHT), code = true, singleLine = false)
     Button(onClick = {
         session.update(feature) { it.copy(definition = definition.copy(source = text)) }
     }, enabled = text != source, modifier = Modifier.padding(vertical = 8.dp)) { Text("Run") }
-    Targets(session, feature, definition.operation)
-    val controls = session.controls(feature)
-    if (controls.isEmpty()) return
-    Heading("Controls from the code")
-    controls.forEach { control ->
-        NumberField(control.label, control.value.toString(), controlCheck(control), { written ->
-            ControlValue.parse(written)?.let { session.setControl(feature, control.id, it) }
-        })
-    }
 }
 
 @Composable
@@ -441,11 +448,12 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
             Modifier.padding(top = 6.dp),
         )
     }
-    if (selection.faces.size == 2 && bodies.size == 2) Caption("Their clearance is drawn on the model")
     val maker = featureOf(selection)?.let { id -> session.document.features.firstOrNull { it.id == id } } ?: return
-    Heading("Made by ${maker.name}")
-    FeatureInspector(session, maker)
+    FeatureInspector(session, maker, named = false)
 }
+
+/** Marks the link from a picked face to what made it. */
+const val MADE_BY = "made-by"
 
 private const val PROBLEM_ALPHA = 0.35f
 private val CODE_HEIGHT = 140.dp

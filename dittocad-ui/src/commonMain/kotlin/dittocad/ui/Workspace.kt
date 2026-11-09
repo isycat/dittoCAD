@@ -3,7 +3,7 @@ package dittocad.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import dittocad.model.document.Document
+import dittocad.model.document.Part
 
 /** What a title-bar tab shows: a part, the start page, or the settings. */
 sealed interface Tab {
@@ -64,7 +64,7 @@ class Workspace(
     fun newPart() {
         val taken = parts.map(Session::title).toSet()
         val title = generateSequence(1) { it + 1 }.map { if (it == 1) UNTITLED else "$UNTITLED $it" }.first { it !in taken }
-        open(Session(Document(), title, evaluations = evaluations))
+        open(Session(Part(), title, evaluations = evaluations))
     }
 
     /** Shows [session] in the start page in front, or in a tab of its own. */

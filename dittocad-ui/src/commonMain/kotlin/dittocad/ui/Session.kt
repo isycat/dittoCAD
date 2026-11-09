@@ -6,11 +6,11 @@ import androidx.compose.runtime.setValue
 import dittocad.code.kotlin.KotlinScripts
 import dittocad.kernel.mesh.Tessellator
 import dittocad.model.document.BodyId
-import dittocad.model.document.Document
 import dittocad.model.document.ElementId
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.viewport.Rgb
@@ -26,19 +26,19 @@ import kotlin.time.TimeSource
  * platform has a way: the document changes at once, and the last result stays shown until the edit's own comes. The
  * state is Compose state, so whatever reads it redraws when it changes, whoever changed it.
  */
-class Session(document: Document, title: String, place: String? = null, private val evaluations: Evaluations = EvaluateNow) {
+class Session(document: Part, title: String, place: String? = null, private val evaluations: Evaluations = EvaluateNow) {
     /** The language the part's code features are written in. */
     val scripts = KotlinScripts()
     private val evaluator = Evaluator(scripts = scripts)
     private val tessellator = Tessellator(CHORD_TOLERANCE)
 
-    var document: Document by mutableStateOf(document)
+    var document: Part by mutableStateOf(document)
         private set
     var title: String by mutableStateOf(title)
         private set
     var place: String? by mutableStateOf(place)
         private set
-    private var saved: Document by mutableStateOf(document)
+    private var saved: Part by mutableStateOf(document)
 
     /** Whether the part has changed since it was opened or last saved; undoing back to that state counts as unchanged. */
     val dirty: Boolean get() = document != saved
@@ -58,7 +58,7 @@ class Session(document: Document, title: String, place: String? = null, private 
     private var revision = 0
 
     // The document as it was when a drag began: everything the drag changes is one edit, undone at once.
-    private var gestureStart: Document? = null
+    private var gestureStart: Part? = null
 
     /** Starts a drag that changes the part as it goes; [endGesture] makes all it changed one edit. */
     fun beginGesture() {
@@ -82,8 +82,8 @@ class Session(document: Document, title: String, place: String? = null, private 
 
     val view = PartView(this)
 
-    private var past: List<Document> by mutableStateOf(emptyList())
-    private var future: List<Document> by mutableStateOf(emptyList())
+    private var past: List<Part> by mutableStateOf(emptyList())
+    private var future: List<Part> by mutableStateOf(emptyList())
 
     val canUndo: Boolean get() = past.isNotEmpty()
     val canRedo: Boolean get() = future.isNotEmpty()
@@ -103,7 +103,7 @@ class Session(document: Document, title: String, place: String? = null, private 
     }
 
     /** Makes [next] the document, as one edit that can be undone. */
-    fun change(next: Document) = edit(next)
+    fun change(next: Part) = edit(next)
 
     /** Changes [feature] as [change] says: its name, definition, priority or whether it is suppressed. */
     fun update(feature: FeatureId, change: (Feature) -> Feature) = edit(document.updating(feature, change))
@@ -137,7 +137,7 @@ class Session(document: Document, title: String, place: String? = null, private 
         this.place = place
     }
 
-    private fun edit(next: Document) {
+    private fun edit(next: Part) {
         if (gestureStart == null) {
             past = (past + document).takeLast(HISTORY)
             future = emptyList()
@@ -145,7 +145,7 @@ class Session(document: Document, title: String, place: String? = null, private 
         show(next)
     }
 
-    private fun show(next: Document) {
+    private fun show(next: Part) {
         document = next
         val asked = ++revision
         evaluating = true
@@ -158,7 +158,7 @@ class Session(document: Document, title: String, place: String? = null, private 
         }
     }
 
-    private fun evaluate(next: Document): Evaluated {
+    private fun evaluate(next: Part): Evaluated {
         val start = TimeSource.Monotonic.markNow()
         val evaluation = evaluator.evaluate(next)
         val scene = Scene(

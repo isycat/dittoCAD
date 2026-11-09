@@ -5,9 +5,9 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.v2.runComposeUiTest
-import dittocad.model.document.Document
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
@@ -57,9 +57,9 @@ class VisibleTextTest {
         val sketch = withCircle
             .constrained(SketchConstraint.Distance(start, end, "width / 3"))
             .constrained(SketchConstraint.Radius(circle, "0.1 mm + 0.2 mm"))
-        val part = Session(Document().withParameter("width", "20 mm").adding("sketch", FeatureDefinition.Sketch(sketch)).first, "sketch")
+        val part = Session(Part().withParameter("width", "20 mm").adding("sketch", FeatureDefinition.Sketch(sketch)).first, "sketch")
         val solved = part.evaluation.sketches.getValue(FeatureId("F1"))
-        val labels = sketchSizes(sketch, solved, part.evaluation.parameters.document).map { it.second.annotation.text }
+        val labels = sketchSizes(sketch, solved, part.evaluation.parameters.inScope).map { it.second.annotation.text }
         labels.forEach { assertEquals(emptyList(), floatingPointArtifacts(it), it) }
         assertEquals(listOf("width / 3 = 6.667", "0.1 mm + 0.2 mm = 0.3"), labels)
     }

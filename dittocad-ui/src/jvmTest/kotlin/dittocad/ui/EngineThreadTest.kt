@@ -1,6 +1,6 @@
 package dittocad.ui
 
-import dittocad.model.document.Document
+import dittocad.model.document.Part
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -80,8 +80,8 @@ class EngineThreadTest {
         val immediate = EngineThread(deliver = handed::put, patience = 0.milliseconds)
         val session = Session(SampleModel.document(), SampleModel.TITLE, evaluations = immediate)
         val before = session.evaluation
-        session.change(Document())
-        assertEquals(Document(), session.document, "the edit shows at once")
+        session.change(Part())
+        assertEquals(Part(), session.document, "the edit shows at once")
         if (session.evaluating) {
             assertTrue(session.evaluation === before, "the last result stays until the edit's own comes")
             runHanded(1)

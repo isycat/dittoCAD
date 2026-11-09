@@ -16,9 +16,9 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.transformed
-import dittocad.model.document.Document
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Operation
+import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
 import dittocad.viewport.Camera
@@ -65,7 +65,7 @@ private fun kernelTimings(): List<Timing> {
 }
 
 /** Two blocks and one hole through both, as the scenario test checks. */
-private fun scenario(hole: String): Document {
+private fun scenario(hole: String): Part {
     val block = ProfileDefinition.Rectangle("40 mm", "40 mm")
     val cut = FeatureDefinition.Extrude(
         ProfileDefinition.Circle("hole"),
@@ -73,7 +73,7 @@ private fun scenario(hole: String): Document {
         origin = listOf("45 mm", "20 mm", "25 mm"),
         operation = Operation.Cut(),
     )
-    return Document()
+    return Part()
         .withParameter("hole", hole)
         .adding("left", FeatureDefinition.Extrude(block, "20 mm")).first
         .adding("right", FeatureDefinition.Extrude(block, "20 mm", origin = listOf("50 mm", "0 mm", "0 mm"))).first
@@ -98,7 +98,7 @@ private const val COMB_SCRIPT = "val pitch by param(12.mm)\n" +
 private const val READING_SCRIPT = "body(\"block\", box(thickness * 2, thickness * 2, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
 
 /** The app's sample: a plate drawn in the window, a block written as a script, one hole through both. */
-private fun sample(block: String, thickness: String = "20 mm"): Document = Document()
+private fun sample(block: String, thickness: String = "20 mm"): Part = Part()
     .withParameter("thickness", thickness)
     .withParameter("hole", "8 mm")
     .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness")).first
@@ -161,8 +161,25 @@ private fun scriptTimings(): List<Timing> {
 
 private const val MANY_BLOCKS = 1000
 
+/** One computation, the sum of the squares of the even numbers below 2000, in each style a script may write it. */
+private val STYLES = mapOf(
+    "a while loop" to "var s = 0\nvar i = 0\nwhile (i < 2000) {\n    if (i % 2 == 0) s += i * i\n    i++\n}",
+    "a for loop over a range" to "var s = 0\nfor (i in 0 until 2000) {\n    if (i % 2 == 0) s += i * i\n}",
+    "forEach" to "var s = 0\n(0 until 2000).forEach { if (it % 2 == 0) s += it * it }",
+    "filter, map and fold" to "val s = (0 until 2000).filter { it % 2 == 0 }.map { it * it }.fold(0) { a, b -> a + b }",
+)
+
+/** What each style costs a compiled script, so functional code stays near a hand-written loop. */
+private fun styleTimings(): List<Timing> {
+    val scripts = KotlinScripts()
+    return STYLES.map { (style, source) ->
+        scripts.run(source, emptyMap())
+        time("run the sum of 1000 squares, written as $style, compiled") { scripts.run(source, emptyMap()) }
+    }
+}
+
 /** [count] blocks in a row, written as code or drawn as extrusions, and a hole of [radius] through the first. */
-private fun blocks(count: Int, code: Boolean, radius: String): Document = (0 until count).fold(Document()) { document, i ->
+private fun blocks(count: Int, code: Boolean, radius: String): Part = (0 until count).fold(Part()) { document, i ->
     val definition = if (code) {
         FeatureDefinition.Code("body(\"b\", box(8.mm, 8.mm, 8.mm).move(${i * 10}.mm, 0.mm, 0.mm))")
     } else {
@@ -232,7 +249,7 @@ private fun solverTimings(): List<Timing> {
 /** Times the slice's operations and prints a table; the first argument, if any, is a file to write it to as well. */
 fun main(args: Array<String>) {
     val cold = coldScriptTiming()
-    val timings = kernelTimings() + modelTimings() + scaleTimings() + listOf(cold) + scriptTimings() + viewportTimings() +
+    val timings = kernelTimings() + modelTimings() + scaleTimings() + listOf(cold) + scriptTimings() + styleTimings() + viewportTimings() +
         solverTimings() + numberTimings()
     val report = buildString {
         appendLine("| Operation | Runs | Median ms | Best ms |")

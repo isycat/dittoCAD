@@ -1,5 +1,7 @@
 package dittocad.model.evaluation
 
+import dittocad.code.ControlId
+import dittocad.code.ParameterRole
 import dittocad.code.Script
 import dittocad.code.Span
 import dittocad.code.units.Quantity
@@ -48,9 +50,13 @@ data class TargetResolution(val decisions: List<TargetDecision>) {
     val targets: List<BodyId> get() = decisions.filter { it.included }.map { it.body }
 }
 
+/** Where a parameter is defined: in the part being evaluated, or in its document, where every part can read it. */
+enum class ParameterScope { PART, DOCUMENT }
+
 /**
  * A problem found while evaluating: what failed in [message], which feature or parameter, where in model space and on
- * which faces, where in a program's source, and what change would fix it where that is known.
+ * which faces, where in a program's source, and what change would fix it where that is known. A problem with a
+ * parameter says in [parameterScope] whether the part's own parameter of that name or the document's is meant.
  */
 data class Problem(
     val message: String,
@@ -60,6 +66,7 @@ data class Problem(
     val faces: List<FaceName> = emptyList(),
     val source: Span? = null,
     val remedy: String? = null,
+    val parameterScope: ParameterScope? = null,
 )
 
 /** What evaluating one feature did. */
@@ -79,8 +86,16 @@ sealed interface FeatureOutcome {
 /** A change in an operation's targets between two evaluations, to show the user what an upstream edit did. */
 data class TargetChange(val feature: FeatureId, val gained: List<BodyId>, val lost: List<BodyId>)
 
-/** Parameter values: the document's own, and those programs declare, by the feature whose program declares them. */
-data class ParameterValues(val document: Map<String, Quantity>, val declaredByCode: Map<FeatureId, Map<String, Quantity>>)
+/**
+ * Parameter values: [inScope], those the part's expressions read, its own and its document's, its own where both have
+ * a name; [ofDocument], the document's own as the document's expressions read them; and those programs declare, by the
+ * feature whose program declares them.
+ */
+data class ParameterValues(
+    val inScope: Map<String, Quantity>,
+    val ofDocument: Map<String, Quantity>,
+    val declaredByCode: Map<FeatureId, Map<String, Quantity>>,
+)
 
 /** What is said of a size whose expression has no finite value. */
 internal fun notFinite(what: String, expression: String) = "$what '$expression' has no finite value"
@@ -119,6 +134,8 @@ class Evaluation(
     val featureBodies: Map<FeatureId, Map<BodyId, Body>> = emptyMap(),
     /** Each construction plane and line, without bounds, as its expressions place it. */
     val datums: Map<FeatureId, DatumGeometry> = emptyMap(),
+    /** For each code feature, where its parameters of a role act on the model, a drag handle's place each. */
+    val scriptHandles: Map<FeatureId, List<ScriptHandle>> = emptyMap(),
 ) {
     fun targetsOf(feature: FeatureId): TargetResolution? = (outcomes[feature] as? FeatureOutcome.Done)?.targets
 
@@ -128,3 +145,11 @@ class Evaluation(
         if (now == before) null else TargetChange(feature, now - before.toSet(), before - now.toSet())
     }
 }
+
+/**
+ * Where a script's parameter of [role] acts on the model, for a drag handle there (owner report 88): at [point], along
+ * [direction], on the bodies whose instructions read it, the way an extrusion's size handle sits on the face it moves.
+ * A position sits at the middle of those bodies along its axis; a width on their side towards +X, a height on their
+ * top. Dragging it rewrites [control], the literal the parameter is declared with, when it is declared with one.
+ */
+data class ScriptHandle(val parameter: String, val role: ParameterRole, val control: ControlId?, val point: Vec3, val direction: Vec3)

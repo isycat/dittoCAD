@@ -4,9 +4,9 @@ import dittocad.code.Checked
 import dittocad.code.Frontend
 import dittocad.code.Script
 import dittocad.code.units.Quantity
-import dittocad.model.document.Document
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Operation
+import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
 import kotlin.test.Test
@@ -29,7 +29,7 @@ class CodeAtScaleTest {
     }
 
     /** [count] blocks in a row, written as code or drawn as extrusions, and a hole of [radius] through the first. */
-    private fun blocks(count: Int, code: Boolean, radius: String): Document = (0 until count).fold(Document()) { document, i ->
+    private fun blocks(count: Int, code: Boolean, radius: String): Part = (0 until count).fold(Part()) { document, i ->
         val definition = if (code) {
             FeatureDefinition.Code("body(\"b\", box(8.mm, 8.mm, 8.mm).move(${i * 10}.mm, 0.mm, 0.mm))")
         } else {

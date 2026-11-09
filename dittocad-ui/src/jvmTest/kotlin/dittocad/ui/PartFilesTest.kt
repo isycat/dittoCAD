@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -42,7 +43,7 @@ class PartFilesTest {
         files.chosen = "bracket.dittocad"
         assertTrue(workspace.runCommand(Commands.SAVE))
         partFiles.perform(FileRequest.Save(sample, ask = false))
-        assertEquals(DocumentFormat.encode(sample.document), files.stored["bracket.dittocad"])
+        assertEquals(DocumentFormat.encode(Document.of(sample.document)), files.stored["bracket.dittocad"])
         assertEquals("bracket", sample.title, "the part takes its file's name")
         assertEquals("bracket.dittocad", sample.place)
         assertFalse(sample.dirty)
@@ -53,7 +54,9 @@ class PartFilesTest {
         sample.setParameter("hole", "5 mm")
         files.chosen = null
         partFiles.perform(FileRequest.Save(sample, ask = false))
-        val hole = DocumentFormat.decode(checkNotNull(files.stored["bracket.dittocad"])).parameters.first { it.name == "hole" }
+        val hole = DocumentFormat.decode(checkNotNull(files.stored["bracket.dittocad"])).parts.single().parameters.first {
+            it.name == "hole"
+        }
         assertEquals("5 mm", hole.expression, "saved where it came from, without asking")
         sample.setParameter("hole", "4 mm")
         partFiles.perform(FileRequest.Save(sample, ask = true))
@@ -64,7 +67,7 @@ class PartFilesTest {
 
     @Test
     fun anOpenedFileShowsInTheStartPagesTabAndOpeningItAgainShowsThatTab() = runBlocking {
-        files.stored["lid.dittocad"] = DocumentFormat.encode(SampleModel.document())
+        files.stored["lid.dittocad"] = DocumentFormat.encode(Document.of(SampleModel.document()))
         workspace.openStart()
         files.picked = "lid.dittocad"
         partFiles.perform(FileRequest.Open)
@@ -80,7 +83,7 @@ class PartFilesTest {
 
     @Test
     fun aFileThatIsGoneOrUnreadableIsReportedAndAGoneOneForgotten() = runBlocking {
-        files.stored["gone.dittocad"] = DocumentFormat.encode(SampleModel.document())
+        files.stored["gone.dittocad"] = DocumentFormat.encode(Document.of(SampleModel.document()))
         files.picked = "gone.dittocad"
         partFiles.perform(FileRequest.Open)
         files.stored.clear()
@@ -93,6 +96,11 @@ class PartFilesTest {
         partFiles.perform(FileRequest.Open)
         assertTrue(checkNotNull(partFiles.failure).startsWith("junk is not a part dittoCAD can read"), partFiles.failure)
         assertEquals(1, workspace.parts.size, "nothing opened")
+        files.stored["pair.dittocad"] = DocumentFormat.encode(Document.of(SampleModel.document()).addingPart("lid").first)
+        files.picked = "pair.dittocad"
+        partFiles.perform(FileRequest.Open)
+        assertTrue("holds 2 parts" in checkNotNull(partFiles.failure), partFiles.failure)
+        assertEquals(1, workspace.parts.size, "a document of two parts is refused, not cut down to one")
     }
 
     @Test

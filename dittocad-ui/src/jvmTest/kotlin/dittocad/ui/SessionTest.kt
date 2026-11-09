@@ -22,6 +22,22 @@ class SessionTest {
     }
 
     @Test
+    fun aControlSetChangesTheSourceAloneNotWhatTheVolumeMakes() {
+        val session = Session(SampleModel.document(), SampleModel.TITLE)
+        val block = FeatureId("F2")
+        session.update(block) {
+            it.copy(
+                definition = (it.definition as FeatureDefinition.Code).copy(
+                    operation = dittocad.model.document.Operation.Join(dittocad.model.document.TargetScope()),
+                ),
+            )
+        }
+        session.setControl(block, ControlId("size"), assertNotNull(ControlValue.parse("50 mm")))
+        val code = session.document.feature(block).definition as FeatureDefinition.Code
+        assertTrue(code.operation is dittocad.model.document.Operation.Join, "still a join: ${code.operation}")
+    }
+
+    @Test
     fun editsThroughControlsAndExcludesKeepTheSelectionAndTheTargetsConsistent() {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         selectHoleWall(session)

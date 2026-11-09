@@ -10,6 +10,7 @@ import dittocad.model.document.Extent
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
+import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
@@ -27,7 +28,7 @@ class ThroughAllTest {
     private val upper = BodyId("F2")
 
     /** A 40 x 40 plate `thickness` thick at the origin, and another 10 mm thick 20 mm above it. */
-    private val plates = Document()
+    private val plates = Part()
         .withParameter("thickness", "10 mm")
         .adding("lower", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "thickness")).first
         .adding(
@@ -44,7 +45,7 @@ class ThroughAllTest {
         extent = Extent.ThroughAll(direction),
     )
 
-    private fun evaluate(document: Document): Evaluation = Evaluator().evaluate(document).also { evaluation ->
+    private fun evaluate(document: Part): Evaluation = Evaluator().evaluate(document).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
         evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
@@ -99,10 +100,14 @@ class ThroughAllTest {
     @Test
     fun anExtentWithoutEndIsSavedAndAFileWithoutOneRunsAsFarAsItsDistance() {
         val document = plates.adding("drill", hole("50 mm", Direction.BOTH)).first
-        val text = DocumentFormat.encode(document)
+        val text = DocumentFormat.encode(Document.of(document))
         assertTrue("\"kind\": \"through-all\"" in text, text)
-        assertEquals(document, DocumentFormat.decode(text))
-        val older = (DocumentFormat.decode(DocumentFormat.encode(plates)).feature(FeatureId("F1")).definition as FeatureDefinition.Extrude)
+        assertEquals(document, DocumentFormat.decode(text).parts.single())
+        val older = (
+            DocumentFormat.decode(
+                DocumentFormat.encode(Document.of(plates)),
+            ).parts.single().feature(FeatureId("F1")).definition as FeatureDefinition.Extrude
+            )
         assertEquals(Extent.Distance, older.extent)
     }
 }

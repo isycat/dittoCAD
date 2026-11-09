@@ -5,6 +5,7 @@ import dittocad.code.Decimal
 import dittocad.code.Evaluated
 import dittocad.code.Expression
 import dittocad.code.Frontend
+import dittocad.code.ParameterRole
 import dittocad.code.Point
 import dittocad.code.Script
 import dittocad.code.Solid
@@ -40,6 +41,8 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.Parameter
+import dittocad.model.document.Part
+import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
@@ -51,14 +54,59 @@ import kotlin.math.max
 import dittocad.code.units.Unit as MeasureUnit
 
 /**
- * Evaluates documents. Results are cached by everything that decides them, so evaluating an edited document recomputes
- * only the features whose inputs changed: a feature's own definition and parameter values, and the bodies it reads.
- * An element's result is cached whole, by what it is composed of and the parameter values its features read, so an edit
- * elsewhere does not even walk it. Within a feature, every instruction's solid is cached too, so an edited script
- * rebuilds only the bodies it changed. Code features run through [scripts], the front end of the language their source
- * is written in; an evaluator without one reports each code feature as a problem.
+ * Evaluates parts, each on its own with its document's parameters in scope. Results are cached by everything that
+ * decides them, so evaluating an edited part recomputes only the features whose inputs changed: a feature's own
+ * definition and parameter values, and the bodies it reads. An element's result is cached whole, by what it is composed
+ * of and the parameter values its features read, so an edit elsewhere does not even walk it. Within a feature, every
+ * instruction's solid is cached too, so an edited script rebuilds only the bodies it changed. Each part has a cache of
+ * its own, so evaluating one leaves another's as it was; a part gone from its document takes its cache with it. Code
+ * features run through [scripts], the front end of the language their source is written in; an evaluator without one
+ * reports each code feature as a problem.
  */
 class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private val scripts: Frontend? = null) {
+    private val parts = HashMap<PartId, PartEvaluator>()
+    private var computedByGoneParts = 0
+    private var builtByGoneParts = 0
+
+    /** Cached feature and element results: never more than the last two evaluations of each part used, so a long session stays bounded. */
+    val cachedResults: Int get() = parts.values.sumOf { it.cachedResults }
+
+    /** Features computed rather than taken from the cache, over this evaluator's lifetime. */
+    val computations: Int get() = computedByGoneParts + parts.values.sumOf { it.computations }
+
+    /** Instructions built into solids rather than taken from the cache, over this evaluator's lifetime. */
+    val instructionsBuilt: Int get() = builtByGoneParts + parts.values.sumOf { it.instructionsBuilt }
+
+    /** Evaluates [part] with [shared], its document's parameters, in scope. */
+    fun evaluate(part: Part, shared: List<Parameter> = emptyList()): Evaluation = checkNotNull(evaluate(part, shared) { false })
+
+    /**
+     * Evaluates [part] with [shared], its document's parameters, in scope, unless [superseded], asked before each feature
+     * applies, says the result is no longer wanted: then it stops there and answers null. What it computed before
+     * stopping stays cached for the request that took its place, and nothing else beyond what the part's last finished
+     * evaluation used.
+     */
+    fun evaluate(part: Part, shared: List<Parameter> = emptyList(), superseded: () -> Boolean): Evaluation? =
+        parts.getOrPut(part.id) { PartEvaluator(tolerance, scripts) }.evaluate(part, shared, superseded)
+
+    /** Evaluates [document]'s part [part] with the document's parameters in scope. */
+    fun evaluate(document: Document, part: PartId): Evaluation = checkNotNull(evaluate(document, part) { false })
+
+    /** Evaluates [document]'s part [part] as [evaluate] does a part alone, first dropping the caches of parts it no longer has. */
+    fun evaluate(document: Document, part: PartId, superseded: () -> Boolean): Evaluation? {
+        val kept = document.parts.mapTo(HashSet()) { it.id }
+        parts.keys.filterNot { it in kept }.forEach { gone ->
+            parts.remove(gone)?.let {
+                computedByGoneParts += it.computations
+                builtByGoneParts += it.instructionsBuilt
+            }
+        }
+        return evaluate(document.part(part), document.parameters, superseded)
+    }
+}
+
+/** One part's evaluations and their caches. */
+private class PartEvaluator(private val tolerance: Tolerance, private val scripts: Frontend?) {
     private val cache = HashMap<String, Computed>()
     private val elementResults = HashMap<String, Model>()
     private val sketchResults = HashMap<String, SketchComputed>()
@@ -74,31 +122,22 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
     private val namesRead = HashMap<FeatureDefinition, Set<String>>()
     private var definitionsReadLastRun = emptySet<FeatureDefinition>()
 
-    /** Cached feature and element results: never more than the last two evaluations used, so a long session stays bounded. */
     val cachedResults: Int get() = cache.size + elementResults.size
 
-    /** Features computed rather than taken from the cache, over this evaluator's lifetime. */
     var computations = 0
         private set
 
-    /** Instructions built into solids rather than taken from the cache, over this evaluator's lifetime. */
     val instructionsBuilt: Int get() = instructions.builds
 
-    fun evaluate(document: Document): Evaluation = checkNotNull(evaluate(document) { false })
-
-    /**
-     * Evaluates [document] unless [superseded], asked before each feature applies, says the result is no longer wanted:
-     * then it stops there and answers null. What it computed before stopping stays cached for the request that took its
-     * place, and nothing else beyond what the last finished evaluation used.
-     */
-    fun evaluate(document: Document, superseded: () -> Boolean): Evaluation? {
-        val (parameters, parameterProblems) = parameterValues(document.parameters)
-        val placedDatums = datumsOf(document, parameters)
+    fun evaluate(part: Part, shared: List<Parameter>, superseded: () -> Boolean): Evaluation? {
+        val scope = scopeOf(part, shared)
+        val parameters = scope.inScope
+        val placedDatums = datumsOf(part, parameters)
         val datums = placedDatums.mapNotNull { (id, placed) -> placed.first?.let { id to it } }.toMap()
         val datumProblems = placedDatums.mapNotNull { (id, placed) -> placed.second?.copy(feature = id) }
-        val run = Run(document, parameters, datums, sketchesOf(document, parameters, datums), superseded)
+        val run = Run(part, parameters, datums, sketchesOf(part, parameters, datums), superseded)
         return try {
-            evaluated(run, parameterProblems + datumProblems)
+            evaluated(run, scope, scope.problems + datumProblems)
         } catch (expected: Superseded) {
             keepOnly(run.consulted + usedLastRun)
             namesRead.keys.retainAll(run.definitionsRead + definitionsReadLastRun)
@@ -107,20 +146,19 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
         }
     }
 
-    private fun evaluated(run: Run, parameterProblems: List<Problem>): Evaluation {
-        val document = run.document
-        val parameters = run.parameters
+    private fun evaluated(run: Run, scope: Scope, parameterProblems: List<Problem>): Evaluation {
+        val part = run.part
         val sketchOutcomes = run.sketches.mapValues { (id, sketch) ->
             sketch.problem?.let { FeatureOutcome.Failed(it.copy(feature = id)) } ?: FeatureOutcome.Done()
         }
-        val datumOutcomes = document.features.filter {
+        val datumOutcomes = part.features.filter {
             it.definition is FeatureDefinition.Construction && !it.suppressed
         }.associate { feature ->
             feature.id to (parameterProblems.firstOrNull { it.feature == feature.id }?.let(FeatureOutcome::Failed) ?: FeatureOutcome.Done())
         }
         val ledger = Ledger()
         ledger.outcomes.putAll(
-            document.features.filter {
+            part.features.filter {
                 it.suppressed
             }.associate { it.id to FeatureOutcome.Suppressed } + sketchOutcomes + datumOutcomes,
         )
@@ -149,7 +187,7 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
         return Evaluation(
             end.order,
             end.bodies,
-            ParameterValues(parameters, end.declared),
+            ParameterValues(scope.inScope, scope.ofDocument, end.declared),
             end.outcomes,
             end.tools,
             end.problems,
@@ -158,6 +196,7 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
             end.scripts,
             end.featureBodies,
             run.datums,
+            end.handles,
         )
     }
 
@@ -171,11 +210,11 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
     private class Superseded : RuntimeException("the evaluation was superseded")
 
     /**
-     * One evaluation's document, its parameter values and its sketches, solved before any feature applies, and whether
+     * One evaluation's part, the parameter values in its scope and its sketches, solved before any feature applies, and whether
      * its request has been superseded. [consulted] collects the cache keys it has read, for when it stops early.
      */
     private class Run(
-        val document: Document,
+        val part: Part,
         val parameters: Map<String, Quantity>,
         val datums: Map<FeatureId, DatumGeometry>,
         val sketches: Map<FeatureId, SketchComputed>,
@@ -185,7 +224,7 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
         fun datumKeyOf(feature: Feature): String? =
             ((feature.definition as? FeatureDefinition.Extrude)?.extent as? Extent.UpTo)?.let { "${datums[it.plane]}" }
 
-        private val features = document.features.associateBy { it.id }
+        private val features = part.features.associateBy { it.id }
 
         fun feature(id: FeatureId): Feature = features.getValue(id)
 
@@ -229,8 +268,8 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
      * Every construction plane and line that is not suppressed, placed where its expressions put it, or the problem that
      * keeps it from being placed.
      */
-    private fun datumsOf(document: Document, parameters: Map<String, Quantity>): Map<FeatureId, Pair<DatumGeometry?, Problem?>> =
-        document.features.filterNot { it.suppressed }.mapNotNull { feature ->
+    private fun datumsOf(part: Part, parameters: Map<String, Quantity>): Map<FeatureId, Pair<DatumGeometry?, Problem?>> =
+        part.features.filterNot { it.suppressed }.mapNotNull { feature ->
             val datum = (feature.definition as? FeatureDefinition.Construction)?.datum ?: return@mapNotNull null
             feature.id to try {
                 val (x, y, z) = datum.origin.zip(AXIS_NAMES) { expression, axis -> measuredLength(expression, "origin $axis", parameters) }
@@ -247,10 +286,10 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
 
     /** Every sketch that is not suppressed, solved, or taken from the cache when nothing that decides it changed. */
     private fun sketchesOf(
-        document: Document,
+        part: Part,
         parameters: Map<String, Quantity>,
         datums: Map<FeatureId, DatumGeometry>,
-    ): Map<FeatureId, SketchComputed> = document.features.filterNot { it.suppressed }.mapNotNull { feature ->
+    ): Map<FeatureId, SketchComputed> = part.features.filterNot { it.suppressed }.mapNotNull { feature ->
         val sketch = (feature.definition as? FeatureDefinition.Sketch)?.sketch ?: return@mapNotNull null
         val read = namesIn(sketch).filter { it in parameters }.sorted().map { "$it=${parameters.getValue(it).key}" }
         val on = sketch.on?.let { datums[it] }
@@ -286,13 +325,13 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
      * bodies alone, then its own features in their order, acting on the bodies made in this scope so far.
      */
     private fun Ledger.scope(element: ElementId?, run: Run) {
-        run.document.elements.filter {
+        run.part.elements.filter {
             it.parent == element
         }.sortedBy { it.id }.forEach { child -> include(child.id, elementResult(child.id, run)) }
         // Sketches make no bodies; they are solved before any feature applies.
         val (applied, cyclic) = evaluationOrder(
             run::faceMakerOf,
-            run.document.features.filter {
+            run.part.features.filter {
                 it.element == element && it.definition !is FeatureDefinition.Sketch && it.definition !is FeatureDefinition.Construction
             },
         )
@@ -308,13 +347,13 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
 
     /** What [element] makes on its own, from the cache when nothing it is composed of, nor any value its features read, changed. */
     private fun elementResult(element: ElementId, run: Run): Model {
-        val inside = run.document.within(element)
-        val features = run.document.features.filter { it.element in inside }
+        val inside = run.part.within(element)
+        val features = run.part.features.filter { it.element in inside }
         val read = features.flatMap { referencedNames(it, run) }.filter {
             it in run.parameters
         }.distinct().sorted().map { "$it=${run.parameters.getValue(it).key}" }
         val swept = features.mapNotNull { run.sketchOf(it)?.let { sketch -> run.sketches[sketch]?.key } }
-        val key = "element $element|${run.document.elements.filter { it.id in inside }}|$features|$read|$swept"
+        val key = "element $element|${run.part.elements.filter { it.id in inside }}|$features|$read|$swept"
         run.consulted += key
         val result = elementResults.getOrPut(key) { Ledger().also { it.scope(element, run) }.made() }
         return result.copy(used = result.used + key)
@@ -383,7 +422,7 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
                 Operation.NewBody -> Computed(made, emptyList(), FeatureOutcome.Done(created = made.keys.toList()))
                 else -> operate(operation, volumeOf(made.values, operation))
             }
-            return applied.with(declared, script)
+            return applied.with(declared, script, handlesOf(feature.id, script, made))
         }
 
         /** The bodies a script declares joined into the one volume its [operation] acts with. */
@@ -730,9 +769,11 @@ private class Computed(
     val tool: Body? = null,
     val declared: Map<String, Quantity>? = null,
     val script: Script? = null,
+    val handles: List<ScriptHandle>? = null,
 ) {
-    /** The same result with the parameters a script declared and the script itself. */
-    fun with(declared: Map<String, Quantity>, script: Script) = Computed(bodies, removed, outcome, tool, declared, script)
+    /** The same result with the parameters a script declared, the script itself and its parameters' handles. */
+    fun with(declared: Map<String, Quantity>, script: Script, handles: List<ScriptHandle>) =
+        Computed(bodies, removed, outcome, tool, declared, script, handles)
 }
 
 /** What [operation] does with its volume, as a verb. */
@@ -754,6 +795,7 @@ private data class Model(
     val tools: Map<FeatureId, Body>,
     val declared: Map<FeatureId, Map<String, Quantity>>,
     val scripts: Map<FeatureId, Script>,
+    val handles: Map<FeatureId, List<ScriptHandle>>,
     val problems: List<Problem>,
     val used: Set<String>,
     val order: List<FeatureId>,
@@ -773,6 +815,7 @@ private class Ledger {
     private val tools = LinkedHashMap<FeatureId, Body>()
     private val declared = LinkedHashMap<FeatureId, Map<String, Quantity>>()
     private val scripts = LinkedHashMap<FeatureId, Script>()
+    private val handles = LinkedHashMap<FeatureId, List<ScriptHandle>>()
     val problems = ArrayList<Problem>()
     val used = HashSet<String>()
     val order = ArrayList<FeatureId>()
@@ -794,6 +837,7 @@ private class Ledger {
         computed.tool?.let { tools[feature] = it }
         computed.declared?.let { declared[feature] = it }
         computed.script?.let { scripts[feature] = it }
+        computed.handles?.let { handles[feature] = it }
         featureBodies[feature] = computed.bodies
         (computed.outcome as? FeatureOutcome.Failed)?.problem?.let { problems += it }
     }
@@ -806,6 +850,7 @@ private class Ledger {
         tools.putAll(made.tools)
         declared.putAll(made.declared)
         scripts.putAll(made.scripts)
+        handles.putAll(made.handles)
         problems += made.problems
         used += made.used
         order += made.order
@@ -821,6 +866,7 @@ private class Ledger {
         tools.toMap(),
         declared.toMap(),
         scripts.toMap(),
+        handles.toMap(),
         problems.toList(),
         used.toSet(),
         order.toList(),
@@ -829,9 +875,34 @@ private class Ledger {
     )
 }
 
+/** The values a part's expressions read, with those of its document's own, and the problems found evaluating them. */
+private class Scope(val inScope: Map<String, Quantity>, val ofDocument: Map<String, Quantity>, val problems: List<Problem>)
+
+/**
+ * The values [part]'s expressions read: [shared], the document's parameters, evaluated among themselves, then the
+ * part's own, which may read the document's. A part's own parameter of the same name as one of the document's gives
+ * the value inside the part, and is a problem; one that has no value leaves its name without one there, never with the
+ * document's.
+ */
+private fun scopeOf(part: Part, shared: List<Parameter>): Scope {
+    val (ofDocument, documentProblems) = parameterValues(shared, ParameterScope.DOCUMENT)
+    val own = part.parameters.mapTo(HashSet()) { it.name }
+    val (inScope, partProblems) = parameterValues(part.parameters, ParameterScope.PART, ofDocument - own)
+    val clashes = shared.filter { it.name in own }.map {
+        Problem(
+            "${it.name} is also a parameter of the document; this part uses its own value",
+            parameter = it.name,
+            remedy = "rename one of them",
+            parameterScope = ParameterScope.PART,
+        )
+    }
+    return Scope(inScope, ofDocument, documentProblems + clashes + partProblems)
+}
+
 /** Parameter values in dependency order; each one that cannot be evaluated is a problem, not a stop. */
 private tailrec fun parameterValues(
     pending: List<Parameter>,
+    scope: ParameterScope,
     values: Map<String, Quantity> = emptyMap(),
     problems: List<Problem> = emptyList(),
 ): Pair<Map<String, Quantity>, List<Problem>> {
@@ -841,16 +912,41 @@ private tailrec fun parameterValues(
     val cycle = "depends on itself through ${waiting.joinToString()}"
     return when {
         pending.isEmpty() -> values to problems
-        ready == null -> values to problems + pending.map { Problem(cycle, parameter = it.name) }
+        ready == null -> values to problems + pending.map { Problem(cycle, parameter = it.name, parameterScope = scope) }
         else -> when (val value = evaluateExpression(ready.expression, values)) {
-            is Checked.Accepted -> parameterValues(pending - ready, values + (ready.name to value.value), problems)
+            is Checked.Accepted -> parameterValues(pending - ready, scope, values + (ready.name to value.value), problems)
             is Checked.Rejected -> parameterValues(
                 pending - ready,
+                scope,
                 values,
-                problems + value.diagnostics.first().let { Problem(it.message, parameter = ready.name, source = it.span) },
+                problems + value.diagnostics.first().let {
+                    Problem(it.message, parameter = ready.name, source = it.span, parameterScope = scope)
+                },
             )
         }
     }
 }
 
 private fun namesIn(expression: String): Set<String> = parseMaths(expression).valueOrNull()?.readNames().orEmpty()
+
+/**
+ * Where each parameter of a role that [script] declares acts on the model: on the box of the bodies whose instructions
+ * read it, or of all it [made] where none does. A parameter on no body has no handle.
+ */
+private fun handlesOf(feature: FeatureId, script: Script, made: Map<BodyId, Body>): List<ScriptHandle> =
+    script.declarations.parameters.mapNotNull { parameter ->
+        val role = parameter.role ?: return@mapNotNull null
+        val reading = script.declarations.bodies.filter { parameter.name in it.solid.readNames() }
+            .mapNotNull { made[BodyId.of(feature, it.name)] }
+        val box = reading.ifEmpty { made.values.toList() }.map { it.bounds }.reduceOrNull(Aabb::union) ?: return@mapNotNull null
+        val middle = Vec3((box.min.x + box.max.x) / 2, (box.min.y + box.max.y) / 2, (box.min.z + box.max.z) / 2)
+        val (point, direction) = when (role) {
+            ParameterRole.X -> middle to Vec3.X
+            ParameterRole.Y -> middle to Vec3.Y
+            ParameterRole.Z -> middle to Vec3.Z
+            ParameterRole.WIDTH -> Vec3(box.max.x, middle.y, middle.z) to Vec3.X
+            ParameterRole.HEIGHT -> Vec3(middle.x, middle.y, box.max.z) to Vec3.Z
+        }
+        val literal = (parameter.value as? Expression.Negation)?.operand ?: parameter.value
+        ScriptHandle(parameter.name, role, (literal as? Expression.Literal)?.control, point, direction)
+    }

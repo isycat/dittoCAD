@@ -9,6 +9,7 @@ import dittocad.model.document.DocumentFormat
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
+import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.TargetScope
 import dittocad.model.evaluation.Evaluation
@@ -31,11 +32,11 @@ class CodeOperationsTest {
         "body(\"a\", cylinder(r, 30.mm).move(10.mm, 10.mm, -5.mm))\n" +
         "body(\"b\", cylinder(r, 30.mm).move(30.mm, 30.mm, -5.mm))\n"
 
-    private fun document(operation: Operation): Document = Document()
+    private fun document(operation: Operation): Part = Part()
         .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first
         .adding("pins", FeatureDefinition.Code(pins, operation)).first
 
-    private fun evaluate(document: Document): Evaluation = Evaluator(scripts = scripts).evaluate(document).also {
+    private fun evaluate(document: Part): Evaluation = Evaluator(scripts = scripts).evaluate(document).also {
         assertEquals(emptyList(), it.problems)
     }
 
@@ -87,14 +88,14 @@ class CodeOperationsTest {
     fun aTargetKeptInIsSavedAndConvertedWithTheScriptsOperation() {
         val listed = Operation.Cut(TargetScope(include = listOf(plate)))
         val document = document(listed)
-        assertEquals(document, DocumentFormat.decode(DocumentFormat.encode(document)))
+        assertEquals(document, DocumentFormat.decode(DocumentFormat.encode(Document.of(document))).parts.single())
         val cutting = FeatureDefinition.Extrude(
             ProfileDefinition.Circle("5 mm"),
             "30 mm",
             origin = listOf("10 mm", "10 mm", "-5 mm"),
             operation = listed,
         )
-        val drill = Document().adding("drill", cutting).first.feature(FeatureId("F1"))
+        val drill = Part().adding("drill", cutting).first.feature(FeatureId("F1"))
         val code = assertIs<Conversion.Converted>(Conversions(scripts).toCode(drill, emptyMap())).definition
         assertEquals(listed, assertIs<FeatureDefinition.Code>(code).operation)
         val back = assertIs<Conversion.Converted>(Conversions(scripts).toVisual(code, emptyMap())).definition

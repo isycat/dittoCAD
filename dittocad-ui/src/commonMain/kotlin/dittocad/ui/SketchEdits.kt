@@ -11,7 +11,6 @@ import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.SketchPointId
-import dittocad.numbers.Notation
 import dittocad.numbers.Precision
 
 /**
@@ -119,4 +118,4 @@ fun startingSize(length: Double): String = HUNDREDTHS.length(length)
 
 // How deep an extrusion of a sketch starts, and the finest step a new dimension starts at, through the one formatter.
 private const val DEPTH = "10 mm"
-private val HUNDREDTHS = Notation(precision = Precision(decimals = 2, significant = 1, finest = 2))
+private val HUNDREDTHS get() = Units.shown.copy(precision = Precision(decimals = 2, significant = 1, finest = 2))

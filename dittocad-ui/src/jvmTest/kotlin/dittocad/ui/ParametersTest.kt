@@ -114,6 +114,35 @@ class ParametersTest {
     }
 
     @Test
+    fun focusingAValueSelectsItButItsUnit() = runComposeUiTest {
+        assertEquals(androidx.compose.ui.text.TextRange(0, 2), valueRange("18 mm"))
+        assertEquals(androidx.compose.ui.text.TextRange(0, 13), valueRange("thickness + 2 mm"))
+        assertEquals(androidx.compose.ui.text.TextRange(0, 4), valueRange("hole"))
+        setContent { App(Workspace(session)) }
+        onNodeWithTag("$NUMBER_FIELD:thickness").performClick()
+        waitForIdle()
+        val field = onNodeWithTag("$NUMBER_FIELD:thickness").fetchSemanticsNode().config
+        assertEquals(
+            androidx.compose.ui.text.TextRange(0, 2),
+            field[androidx.compose.ui.semantics.SemanticsProperties.TextSelectionRange],
+            "20 of 20 mm",
+        )
+    }
+
+    @Test
+    fun aParametersNameSelectedInAValueOffersAGoButtonToIt() = runComposeUiTest {
+        session.view.select(Selection.Feature(dittocad.model.document.FeatureId("F3")))
+        setContent { App(Workspace(session)) }
+        onNodeWithTag("$NUMBER_FIELD:Radius").performClick()
+        waitForIdle()
+        // "hole" is all the field holds and it is selected on focus: the Go button shows.
+        onNodeWithTag(GO_TO).performClick()
+        waitForIdle()
+        assertEquals(Selection.Empty, session.view.selection, "the part's parameters show")
+        onNodeWithTag("$NUMBER_FIELD:hole").assertIsFocused()
+    }
+
+    @Test
     fun theNameUnderTheCaretIsTheOneItIsInOrTouches() {
         assertEquals("hole", nameAt("hole / 2 + 1 mm", 2))
         assertEquals("hole", nameAt("hole / 2 + 1 mm", 4))

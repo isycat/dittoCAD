@@ -12,10 +12,10 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.Conversion
 import dittocad.model.document.Conversions
-import dittocad.model.document.Document
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
+import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
 import kotlin.math.PI
@@ -33,8 +33,8 @@ class DualAuthoringTest {
     private val program = "val size by param(20.mm)\nbody(\"block\", box(size, size, size))"
 
     /** A code-defined block with a visual cut attached to it. */
-    private fun document(source: String = program): Document {
-        val (withCode, code) = Document().adding("block", FeatureDefinition.Code(source))
+    private fun document(source: String = program): Part {
+        val (withCode, code) = Part().adding("block", FeatureDefinition.Code(source))
         val cut = FeatureDefinition.Extrude(
             ProfileDefinition.Circle("4 mm"),
             "-30 mm",
@@ -47,12 +47,12 @@ class DualAuthoringTest {
 
     private fun evaluator() = Evaluator(scripts = scripts)
 
-    private fun sourceOf(document: Document) = (document.feature(FeatureId("F1")).definition as FeatureDefinition.Code).source
+    private fun sourceOf(document: Part) = (document.feature(FeatureId("F1")).definition as FeatureDefinition.Code).source
 
-    private fun withSource(document: Document, source: String) =
+    private fun withSource(document: Part, source: String) =
         document.updating(FeatureId("F1")) { it.copy(definition = FeatureDefinition.Code(source)) }
 
-    private fun volume(document: Document, body: String = "F1/block") =
+    private fun volume(document: Part, body: String = "F1/block") =
         MassProperties.of(evaluator().evaluate(document).bodies.getValue(BodyId(body))).volume
 
     @Test
@@ -106,8 +106,8 @@ class DualAuthoringTest {
     @Test
     fun anExtrusionConvertsToCodeAndBackUnchanged() {
         val extrude = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("w", "40 mm"), "h / 2", origin = listOf("5 mm", "0 mm", "w"))
-        val (document, id) = Document().withParameter("w", "30 mm").withParameter("h", "8 mm").adding("plate", extrude)
-        val parameters = evaluator().evaluate(document).parameters.document
+        val (document, id) = Part().withParameter("w", "30 mm").withParameter("h", "8 mm").adding("plate", extrude)
+        val parameters = evaluator().evaluate(document).parameters.inScope
         val code = assertIs<Conversion.Converted>(Conversions(scripts).toCode(document.feature(id), parameters)).definition
         assertEquals(FeatureDefinition.Code("body(\"plate\", box(w, 40.mm, h / 2).move(5.mm, 0.mm, w))\n"), code)
         val back = assertIs<Conversion.Converted>(Conversions(scripts).toVisual(code as FeatureDefinition.Code, parameters))
@@ -120,7 +120,7 @@ class DualAuthoringTest {
     @Test
     fun editingOneBodyOfAScriptRebuildsOnlyThatBody() {
         val source = "body(\"a\", box(10.mm, 10.mm, 10.mm))\nbody(\"b\", cylinder(5.mm, 20.mm).move(30.mm, 0.mm, 0.mm))\n"
-        val document = Document().adding("parts", FeatureDefinition.Code(source)).first
+        val document = Part().adding("parts", FeatureDefinition.Code(source)).first
         val evaluator = evaluator()
         evaluator.evaluate(document)
         assertEquals(3, evaluator.instructionsBuilt, "a's box, b's cylinder and b's move")
@@ -136,7 +136,7 @@ class DualAuthoringTest {
             body("cut", box(20.mm, 20.mm, 20.mm).subtract(box(10.mm, 10.mm, 30.mm).move(5.mm, 5.mm, -5.mm)))
             body("shared", intersect(box(20.mm, 20.mm, 20.mm), box(20.mm, 20.mm, 20.mm).move(10.mm, 10.mm, 10.mm)))
         """.trimIndent()
-        val document = Document().adding("parts", FeatureDefinition.Code(source)).first
+        val document = Part().adding("parts", FeatureDefinition.Code(source)).first
         assertNear(6000.0, volume(document, "F1/cut"))
         assertNear(1000.0, volume(document, "F1/shared"))
     }

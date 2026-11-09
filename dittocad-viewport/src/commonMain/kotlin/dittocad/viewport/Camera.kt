@@ -99,6 +99,14 @@ data class Camera(
 
     fun orbited(dYaw: Double, dPitch: Double) = copy(yaw = yaw + dYaw, pitch = (pitch + dPitch).coerceIn(-MAX_PITCH, MAX_PITCH))
 
+    /** Turned as [orbited] turns it, about [pivot], which stays where it is on the screen. */
+    fun orbitedAbout(pivot: Vec3, dYaw: Double, dPitch: Double): Camera {
+        val turned = orbited(dYaw, dPitch)
+        val offset = pivot - eye
+        val eye = pivot - turned.right * (offset dot right) - turned.up * (offset dot up) - turned.forward * (offset dot forward)
+        return turned.copy(target = eye + turned.forward * distance)
+    }
+
     /** Moved across the view as a drag of [dx], [dy] pixels in a view [height] pixels tall moves what is at the target. */
     fun panned(dx: Double, dy: Double, height: Int): Camera {
         val perPixel = 2.0 * tan(fieldOfView / 2) * distance / height

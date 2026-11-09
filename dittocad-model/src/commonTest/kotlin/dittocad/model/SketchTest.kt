@@ -3,11 +3,11 @@ package dittocad.model
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
-import dittocad.model.document.Document
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
+import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
@@ -54,12 +54,12 @@ class SketchTest {
         ).fold(withCircle, SketchDefinition::constrained)
     }
 
-    private fun document(sketch: SketchDefinition, distance: String = "10 mm"): Document = Document()
+    private fun document(sketch: SketchDefinition, distance: String = "10 mm"): Part = Part()
         .withParameter("width", "40 mm")
         .adding("outline", FeatureDefinition.Sketch(sketch)).first
         .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Sketched(FeatureId("F1")), distance)).first
 
-    private fun volume(document: Document) = MassProperties.of(Evaluator().evaluate(document).bodies.getValue(BodyId("F2"))).volume
+    private fun volume(document: Part) = MassProperties.of(Evaluator().evaluate(document).bodies.getValue(BodyId("F2"))).volume
 
     @Test
     fun aRoughlyDrawnSketchSolvesToItsConstraintsAndSweepsItsRegion() {
@@ -142,7 +142,7 @@ class SketchTest {
     }
 
     /** A plate `thickness` thick and a boss sketched on its top face, joined to it. */
-    private fun bossOnTop(face: String = "F1.top"): Document {
+    private fun bossOnTop(face: String = "F1.top"): Part {
         val (withCentre, centre) = SketchDefinition(face = FaceReference(face)).addingPoint(19.0, 11.0)
         val (withCircle, circle) = withCentre.addingCurve { SketchCurve.Circle(it, centre, 4.0) }
         val disc = listOf(
@@ -150,7 +150,7 @@ class SketchTest {
             SketchConstraint.HorizontalDistance(SketchPointId.ORIGIN, centre, "20 mm"),
             SketchConstraint.VerticalDistance(SketchPointId.ORIGIN, centre, "10 mm"),
         ).fold(withCircle, SketchDefinition::constrained)
-        return Document()
+        return Part()
             .withParameter("thickness", "8 mm")
             .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "20 mm"), "thickness")).first
             .adding("boss sketch", FeatureDefinition.Sketch(disc)).first

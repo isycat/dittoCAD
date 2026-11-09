@@ -5,8 +5,24 @@ import dittocad.code.units.Quantity
 import dittocad.code.units.Unit
 import kotlin.jvm.JvmInline
 
-/** A parameter a script adds to the model, defined by [value]; [span] is its declaration in the source. */
-data class DeclaredParameter(val name: String, val value: Expression, val span: Span)
+/**
+ * What a script's parameter is on the model, so the window can drag it there (owner report 88): a position along an
+ * axis, or a size. A parameter takes a role by how it is declared (`val left by xParam(10.mm)`), or else by its name
+ * ([named]: `val width by param(40.mm)`), unless another parameter is declared with that role.
+ */
+enum class ParameterRole(val named: String) {
+    X("x"),
+    Y("y"),
+    Z("z"),
+    WIDTH("width"),
+    HEIGHT("height"),
+}
+
+/**
+ * A parameter a script adds to the model, defined by [value]; [span] is its declaration in the source, and [role] what
+ * it is on the model, if it is one of those.
+ */
+data class DeclaredParameter(val name: String, val value: Expression, val span: Span, val role: ParameterRole? = null)
 
 /** A body a script adds to the model, made by [solid]; [span] is its declaration in the source. */
 data class DeclaredBody(val name: String, val solid: Solid, val span: Span)
@@ -40,10 +56,32 @@ data class ControlValue(val number: Decimal, val unit: Unit? = null, val negativ
 }
 
 /**
- * A literal of a script that the window can show and change: typing or dragging a value rewrites only its text, so the
- * script keeps its structure, names, comments and layout. [span] covers the literal with its sign and unit.
+ * How a script offers one of its literals as a control. The window offers a [PARAMETER]'s control always, a [VALUE]'s when the user asks for them, and never
+ * a [LITERAL]'s, which stays a control only so a drag on the model can rewrite it in place.
  */
-data class Control(val id: ControlId, val label: String, val value: ControlValue, val span: Span)
+enum class ControlOrigin {
+    /** The value a parameter is declared with: `val size by param(40.mm)`. */
+    PARAMETER,
+
+    /** The whole value of a top-level `val`: `val gap = 2.mm`. A `var` is never one. */
+    VALUE,
+
+    /** Any other literal: an argument, part of an expression, a `var`'s value. */
+    LITERAL,
+}
+
+/**
+ * A literal of a script that the window can show and change: typing or dragging a value rewrites only its text, so the
+ * script keeps its structure, names, comments and layout. [span] covers the literal with its sign and unit; [origin]
+ * says how the script offers it.
+ */
+data class Control(
+    val id: ControlId,
+    val label: String,
+    val value: ControlValue,
+    val span: Span,
+    val origin: ControlOrigin = ControlOrigin.LITERAL,
+)
 
 /** The sizes of a primitive a face can drag: a box's width, depth and height, a cylinder's radius and height. */
 enum class Size { WIDTH, DEPTH, HEIGHT, RADIUS }

@@ -10,10 +10,10 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
-import dittocad.model.document.Document
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
+import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
@@ -31,7 +31,7 @@ private val tallCylinder = Solids.cylinder(10.0, 30.0, "F4").orThrow()
 private val joinedPlate = Booleans.union(samplePlate, tallCylinder).orThrow()
 
 /** The app's sample document with that cylinder joined, [height] tall. */
-private fun joinedSample(height: String): Document = Document()
+private fun joinedSample(height: String): Part = Part()
     .withParameter("thickness", "20 mm")
     .withParameter("height", height)
     .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness")).first
@@ -63,7 +63,7 @@ private fun perforated(holes: Int, at: Vec3, name: String): Body {
 }
 
 /** A plate with [holes] circles in a sketch, each a face once swept, and a hole cut through it near one corner. */
-private fun drilledSketch(holes: Int, thickness: String): Document {
+private fun drilledSketch(holes: Int, thickness: String): Part {
     val side = (holes + 1) * 6.0
     val corners = listOf(0.0 to 0.0, side to 0.0, side to side, 0.0 to side)
     val (withCorners, ids) = corners.fold(SketchDefinition() to emptyList<dittocad.model.document.SketchPointId>()) {
@@ -81,7 +81,7 @@ private fun drilledSketch(holes: Int, thickness: String): Document {
         val (withCentre, centre) = sketch.addingPoint(pitch * (index % perRow + 1), pitch * (index / perRow + 1))
         withCentre.addingCurve { SketchCurve.Circle(it, centre, pitch / 4) }.first
     }
-    return Document()
+    return Part()
         .withParameter("thickness", thickness)
         .adding("outline", FeatureDefinition.Sketch(drilled)).first
         .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Sketched(FeatureId("F1")), "thickness")).first

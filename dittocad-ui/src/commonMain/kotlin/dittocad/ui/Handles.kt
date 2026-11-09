@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -33,6 +34,8 @@ class Handle(
     val moves: Moves,
     val axis: Pair<Vec3, Vec3>? = null,
     val start: Boolean = false,
+    /** A way along its face, square to [direction], that its foot lines up with: the face's longest straight edge. */
+    val lying: Vec3? = null,
 ) {
     /** Whether it drags; one that does not says why in [why]. */
     val drags: Boolean get() = moves is Moves.Numbers
@@ -54,7 +57,8 @@ class Handle(
     } ?: (length + ((point - at) dot direction))
 
     /** The same handle standing at [point], pointing [towards]. */
-    fun movedTo(point: Vec3, towards: Vec3 = direction) = Handle(name, point, towards, length, moves, axis, start)
+    fun movedTo(point: Vec3, towards: Vec3 = direction, lying: Vec3? = this.lying) =
+        Handle(name, point, towards, length, moves, axis, start, lying)
 }
 
 /** A handle held: [handle] as it was pressed, the size it sets now, and how that snaps. */
@@ -264,7 +268,7 @@ fun handlesMoving(face: FaceKey, handles: List<Handle>, mesh: FaceMesh?): List<H
         // can be anywhere round it.
         handle.axis != null && onFace -> handle
         middle == null -> handle.takeIf { onFace }
-        else -> handle.movedTo(middle, surface.normal(surface.parameters(middle)) * sign(normal dot handle.direction))
+        else -> handle.movedTo(middle, surface.normal(surface.parameters(middle)) * sign(normal dot handle.direction), longestEdgeOf(face))
     }
 }
 
@@ -287,6 +291,11 @@ private fun middleOf(face: FaceKey, mesh: FaceMesh): Vec3? {
         triangles.map { closestOn(onSurface, it) }.minByOrNull { it.distanceTo(onSurface) }
     }
 }
+
+/** The way [face]'s longest straight edge runs, where it has one. */
+private fun longestEdgeOf(face: FaceKey): Vec3? = face.face.edges.filter { it.curve is Line }
+    .maxByOrNull { it.startVertex.position.distanceTo(it.endVertex.position) }
+    ?.let { (it.endVertex.position - it.startVertex.position).normalized() }
 
 /** The point of triangle [corners] nearest [point]. */
 private fun closestOn(point: Vec3, corners: Triple<Vec3, Vec3, Vec3>): Vec3 {
@@ -329,6 +338,7 @@ class HeldHandles {
                 before.moves,
                 before.axis,
                 before.start,
+                before.lying,
             )
         }
     }
@@ -345,13 +355,15 @@ enum class Snap { ZOOM, LARGE, NONE }
  * handle a few pixels, ten times that for large steps, or the finest step for none.
  */
 fun stepFor(millimetresPerPixel: Double, snap: Snap = Snap.ZOOM): Double {
-    val zoom = STEPS.indexOfFirst { it >= millimetresPerPixel * SNAP_PIXELS }.let { if (it < 0) STEPS.lastIndex else it }
+    // Round in the unit lengths are shown in, then back to the model's millimetres.
+    val unit = Units.millimetresPerLength
+    val zoom = STEPS.indexOfFirst { it * unit >= millimetresPerPixel * SNAP_PIXELS }.let { if (it < 0) STEPS.lastIndex else it }
     val index = when (snap) {
         Snap.ZOOM -> zoom
         Snap.LARGE -> zoom + DECADE
         Snap.NONE -> 0
     }
-    return STEPS[index.coerceIn(0, STEPS.lastIndex)]
+    return STEPS[index.coerceIn(0, STEPS.lastIndex)] * unit
 }
 
 /** [length] rounded to a whole number of [step]s, never shorter than one step. */
