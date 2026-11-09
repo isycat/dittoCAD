@@ -8,11 +8,13 @@ import dittocad.code.Checked
 import dittocad.code.Control
 import dittocad.code.ControlId
 import dittocad.code.ControlOrigin
+import dittocad.code.ControlType
 import dittocad.code.ControlValue
 import dittocad.code.Decimal
 import dittocad.code.Diagnostic
 import dittocad.code.ParameterRole
 import dittocad.code.Span
+import dittocad.code.units.Dimension
 import dittocad.code.units.Unit
 
 /** The name a script writes a unit with, after a number: `20.mm`, `1.inch` (`in` is a Kotlin keyword), `30.deg`. */
@@ -28,20 +30,29 @@ internal enum class Declarer(val written: String, val role: ParameterRole? = nul
     Z_PARAM("zParam", ParameterRole.Z),
     WIDTH_PARAM("widthParam", ParameterRole.WIDTH),
     HEIGHT_PARAM("heightParam", ParameterRole.HEIGHT),
-    BODY("body"),
+    VOLUME("volume"),
     ;
 
     /** Whether the declarer declares a parameter, of a role or none. */
-    val isParameter: Boolean get() = this != BODY
+    val isParameter: Boolean get() = this != VOLUME
 }
 
-/** A number literal of a script: where it is written and exactly what it says, with the unit written after it. */
-internal data class SourceLiteral(val value: ControlValue, val numberStart: Int, val span: Span)
+/**
+ * A number literal of a script: where it is written and exactly what it says, with the unit written after it, and the
+ * type it has: a measure by its unit, else a whole or a decimal number as the lexer reads it.
+ */
+internal data class SourceLiteral(val value: ControlValue.Number, val numberStart: Int, val span: Span, val type: ControlType)
+
+/** A top-level `val` whose whole value is one literal: its [name], and the type it is written with, if any. */
+internal data class SourceValue(val name: String, val written: String?)
+
+/** A top-level `val` whose whole value is a choice's entry, `true` or `Style.ROUND`: its [entry] and [type], at [span]. */
+internal data class SourceChoice(val name: String, val entry: String, val type: ControlType, val span: Span)
 
 /** A number as the lexer reads it: where its digits are written, the kind of number, and its value. */
 internal data class SourceNumber(val start: Int, val end: Int, val kind: TokenType, val value: Number)
 
-/** A call that declares a parameter or a body, with the name it declares and the extent of the call. */
+/** A call that declares a parameter or a volume, with the name it declares and the extent of the call. */
 internal data class SourceDeclaration(val declarer: Declarer, val name: String, val span: Span)
 
 /**
@@ -99,19 +110,32 @@ internal class ScriptSource private constructor(val text: String, private val to
 
     val declarations: List<SourceDeclaration> = significant.indices.mapNotNull(::declarationAt)
 
-    /** The top-level `val`s whose whole value is one literal, by where the literal starts: `val gap = 2.mm`. */
-    private val values: Map<Int, String> = topLevelValues()
+    /** The enums the script declares, each with its entries in the order it declares them. */
+    private val enums: Map<String, List<String>> = significant.indices.mapNotNull(::enumAt).toMap()
+
+    // The top-level `val`s whose whole value is one literal, by where the literal starts, `val gap = 2.mm`, and those
+    // whose whole value is a choice's entry.
+    private val values: Map<Int, SourceValue>
+    private val choices: List<SourceChoice>
+
+    init {
+        val (numbers, entries) = topLevelValues()
+        values = numbers
+        choices = entries
+    }
 
     /**
      * Every literal as a control, marked with how the script offers it: one a parameter is declared as alone is named
-     * after the parameter, a top-level value's after the value, others by declaration and order.
+     * after the parameter, a top-level value's after the value, others by declaration and order; and each top-level
+     * value that is a choice's entry, named after the value. Each has the type its value is written with, or else its
+     * literal's.
      */
     val controls: List<Control> = literals.groupBy { literal -> declarations.firstOrNull { literal.span.start in it.span.range } }
         .flatMap { (declaration, inside) ->
             inside.mapIndexed { index, literal ->
                 val value = values[literal.span.start]?.takeIf { declaration == null }
                 val id = when {
-                    value != null -> value
+                    value != null -> value.name
                     declaration == null -> "#${literals.indexOf(literal)}"
                     declaration.declarer.isParameter && inside.size == 1 -> declaration.name
                     else -> "${declaration.name}#$index"
@@ -121,10 +145,12 @@ internal class ScriptSource private constructor(val text: String, private val to
                     value != null -> ControlOrigin.VALUE
                     else -> ControlOrigin.LITERAL
                 }
-                val label = declaration?.name ?: value ?: "line ${lineOf(literal.span.start)}"
-                Control(ControlId(id), label, literal.value, literal.span, origin)
+                val label = declaration?.name ?: value?.name ?: "line ${lineOf(literal.span.start)}"
+                val type = value?.written?.let(::numberTypeNamed) ?: literal.type
+                Control(ControlId(id), label, literal.value, literal.span, origin, type)
             }
         }
+        .plus(choices.map { Control(ControlId(it.name), it.name, ControlValue.Entry(it.entry), it.span, ControlOrigin.VALUE, it.type) })
         .sortedBy { it.span.start }
 
     private val controlsByNumber: Map<Int, Control> = literals.associate { literal ->
@@ -160,14 +186,21 @@ internal class ScriptSource private constructor(val text: String, private val to
         val end = if (unit != null) significant[at + 2].endExclusive.index else token.endExclusive.index
         val negative = isSymbol(at - 1, "-") && significant.getOrNull(at - 2).let { it == null || !endsOperand(it) }
         val start = if (negative) significant[at - 1].position.index else token.position.index
-        return SourceLiteral(ControlValue(number, unit, negative), token.position.index, Span(start, end))
+        val value = ControlValue(number, unit, negative)
+        val type = when {
+            unit != null -> ControlType.Measure(unit.dimension)
+            token.type == TokenType.Double -> ControlType.DecimalNumber
+            else -> ControlType.Whole
+        }
+        return SourceLiteral(value, token.position.index, Span(start, end), type)
     }
 
     /**
-     * `val name = <literal>` outside every brace, the literal its whole value (nothing follows it on its line): the
-     * literal's start, with the name. Names declared twice are left out, so a value's control is named after it alone.
+     * `val name = <value>` or `val name: Type = <value>` outside every brace, the value alone on its line: a literal,
+     * by where it starts, or a choice's entry, `true`, `false` or one of an enum's the script declares. Names declared
+     * twice are left out, so a value's control is named after it alone.
      */
-    private fun topLevelValues(): Map<Int, String> {
+    private fun topLevelValues(): Pair<Map<Int, SourceValue>, List<SourceChoice>> {
         val depths = significant.runningFold(0) { depth, token ->
             depth + when {
                 token.type == TokenType.Symbol && token.value == "{" -> 1
@@ -175,23 +208,84 @@ internal class ScriptSource private constructor(val text: String, private val to
                 else -> 0
             }
         }
-        val found = significant.indices.mapNotNull { at ->
-            val name = significant.getOrNull(at + 1)
-            val start = significant.getOrNull(at + 3)
-            val isValue = depths[at] == 0 && isWord(at, "val") && name?.type == TokenType.Identifier && isSymbol(at + 2, "=")
-            if (!isValue || start == null || name == null) return@mapNotNull null
-            val literal = literals.firstOrNull { it.span.start == start.position.index } ?: return@mapNotNull null
-            val next = significant.firstOrNull { it.position.index >= literal.span.end }
-            val alone = next == null || next.position.lineNum > lineOf(literal.span.end - 1) || next.value == ";"
-            if (alone) literal.span.start to name.value.toString() else null
+        val found = significant.indices.mapNotNull { at -> if (depths[at] == 0) topLevelValueAt(at) else null }
+        val repeated = found.groupBy { it.name }.filterValues { it.size > 1 }.keys
+        val kept = found.filter { it.name !in repeated }
+        val numbers = kept.mapNotNull { found -> found.literal?.let { it.span.start to SourceValue(found.name, found.written) } }.toMap()
+        return numbers to kept.mapNotNull { it.choice }
+    }
+
+    /** What a top-level value at token [at] is: one literal, or one choice's entry. */
+    private class TopLevel(val name: String, val written: String?, val literal: SourceLiteral?, val choice: SourceChoice?)
+
+    private fun topLevelValueAt(at: Int): TopLevel? {
+        val name = significant.getOrNull(at + 1)?.takeIf { isWord(at, "val") && it.type == TokenType.Identifier } ?: return null
+        val (value, written) = valueAfter(at) ?: return null
+        val literal = literals.firstOrNull { it.span.start == significant[value].position.index }
+        val choice = if (literal == null) choiceAt(value, name.value.toString(), written) else null
+        val end = literal?.span?.end ?: choice?.span?.end
+        return if (end != null && aloneUpTo(end)) TopLevel(name.value.toString(), written, literal, choice) else null
+    }
+
+    /** Where the value of a `val` at token [at] starts, after `=`, with the type written before it, if any. */
+    private fun valueAfter(at: Int): Pair<Int, String?>? {
+        val typed = isSymbol(at + 2, ":") && significant.getOrNull(at + 3)?.type == TokenType.Identifier && isSymbol(at + 4, "=")
+        val equals = if (typed) at + 4 else (at + 2).takeIf { isSymbol(it, "=") }
+        val written = if (typed) significant[at + 3].value.toString() else null
+        return equals?.plus(1)?.takeIf { it < significant.size }?.let { it to written }
+    }
+
+    /** Whether nothing follows [end] on its line but a semicolon. */
+    private fun aloneUpTo(end: Int): Boolean {
+        val next = significant.firstOrNull { it.position.index >= end }
+        return next == null || next.position.lineNum > lineOf(end - 1) || next.value == ";"
+    }
+
+    /** A choice's entry written at token [at]: `true` or `false`, or `Enum.ENTRY` of an enum the script declares. */
+    private fun choiceAt(at: Int, name: String, written: String?): SourceChoice? {
+        val first = significant.getOrNull(at)?.takeIf { it.type == TokenType.Identifier } ?: return null
+        val word = first.value.toString()
+        val truth = (word == "true" || word == "false") && (written == null || written == "Boolean")
+        val entries = enums[word]?.takeIf { (written == null || written == word) && isSymbol(at + 1, ".") }
+        val entry = entries?.let { significant.getOrNull(at + 2)?.value?.toString()?.takeIf { it in entries } }
+        return when {
+            truth -> SourceChoice(name, word, ControlType.Truth, Span(first.position.index, first.endExclusive.index))
+            entries != null && entry != null -> SourceChoice(
+                name,
+                entry,
+                ControlType.Choice(word, entries),
+                Span(first.position.index, significant[at + 2].endExclusive.index),
+            )
+            else -> null
         }
-        val repeated = found.groupBy { it.second }.filterValues { it.size > 1 }.keys
-        return found.filter { it.second !in repeated }.toMap()
+    }
+
+    /** An enum declared at token [at], `enum class Style { ROUND, SQUARE }`: its name and its entries in order. */
+    private fun enumAt(at: Int): Pair<String, List<String>>? {
+        val name = significant.getOrNull(at + 2)?.takeIf {
+            isWord(at, "enum") && isWord(at + 1, "class") && it.type == TokenType.Identifier
+        }
+        val open = name?.let { (at + 3 until significant.size).firstOrNull { index -> isSymbol(index, "{") } } ?: return null
+        val entries = mutableListOf<String>()
+        var index: Int? = open + 1
+        while (index != null && significant.getOrNull(index)?.type == TokenType.Identifier) {
+            entries += significant[index].value.toString()
+            index = afterEntry(index + 1)
+        }
+        return name.value.toString() to entries
+    }
+
+    /** Where the next entry of an enum starts, after one whose name ends before token [at]; null after the last. */
+    private fun afterEntry(at: Int): Int? {
+        // An entry's arguments and body are its own.
+        val arguments = if (isSymbol(at, "(")) closing(at, "(", ")")?.plus(1) else at
+        val body = arguments?.let { if (isSymbol(it, "{")) closing(it, "{", "}")?.plus(1) else it }
+        return body?.takeIf { isSymbol(it, ",") }?.plus(1)
     }
 
     /**
      * A declaration starting at token [at]: a property delegated to a declarer, `val name by param(...)`, or a
-     * declarer given the name written out, `param("name", ...)` or `body("name", ...)`.
+     * declarer given the name written out, `param("name", ...)` or `volume("name", ...)`.
      */
     private fun declarationAt(at: Int): SourceDeclaration? {
         val delegated = isWord(at, "val") && significant.getOrNull(at + 1)?.type == TokenType.Identifier && isWord(at + 2, "by")
@@ -209,11 +303,14 @@ internal class ScriptSource private constructor(val text: String, private val to
     private fun quotedAt(at: Int): String? = listOfNotNull(significant.getOrNull(at), significant.getOrNull(at + 1)).filter(::isQuote)
         .takeIf { it.size == 2 }?.let { (open, close) -> text.substring(open.endExclusive.index, close.position.index) }
 
-    private fun closingParenthesis(open: Int): Int? = (open until significant.size).asSequence()
+    private fun closingParenthesis(open: Int): Int? = closing(open, "(", ")")
+
+    /** The token that closes the bracket [opening] at token [open] with [closing], or null where it is left open. */
+    private fun closing(open: Int, opening: String, closing: String): Int? = (open until significant.size).asSequence()
         .runningFold(open to 0) { (_, depth), index ->
             index to depth + when {
-                isSymbol(index, "(") -> 1
-                isSymbol(index, ")") -> -1
+                isSymbol(index, opening) -> 1
+                isSymbol(index, closing) -> -1
                 else -> 0
             }
         }
@@ -234,6 +331,17 @@ internal class ScriptSource private constructor(val text: String, private val to
         private val OPERAND_ENDS = NUMBERS + setOf(TokenType.Identifier, TokenType.Char, TokenType.StringLiteral)
         private val QUOTES = setOf("\"", "\"\"\"")
         private val CLOSING_SYMBOLS = setOf(")", "]") + QUOTES
+
+        /** The control type a number's `val` is written with, or null for a type that is not a number's. */
+        fun numberTypeNamed(written: String): ControlType? = when (written) {
+            "Int", "Long", "Short", "Byte" -> ControlType.Whole
+            "Double", "Float" -> ControlType.DecimalNumber
+            else -> ScriptType.entries.firstOrNull {
+                it.written == written
+            }?.let { type -> SCRIPT_MEASURES[type]?.let(ControlType::Measure) }
+        }
+
+        private val SCRIPT_MEASURES = mapOf(ScriptType.LENGTH to Dimension.LENGTH, ScriptType.ANGLE to Dimension.ANGLE)
 
         /** Stands for a number in a [shape]; the lexer refuses it in a script, so no script text contains it. */
         private const val NUMBER_MARK = '\u0000'

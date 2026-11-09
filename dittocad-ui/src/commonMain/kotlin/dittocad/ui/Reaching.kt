@@ -10,21 +10,28 @@ import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Picking
 import dittocad.viewport.Scene
+import kotlin.math.abs
 
 /**
  * A size waiting for the model to be clicked, after a plain click on its handle: [handle] of [feature]'s. The next
  * click brings the size to what the pointer is on: a vertex within a few pixels of it, else an edge, else the point
- * on the face; [toward] is where it would go from where the pointer is now.
+ * on the face; while [planes] is held (Ctrl), the planes through the origin show and are what it reaches instead.
+ * [toward] is where it would go from where the pointer is now, at [pointer].
  */
 class Reaching(val feature: FeatureId, val handle: Handle) {
     var toward: Reach? by mutableStateOf(null)
+    var pointer: Offset? by mutableStateOf(null)
+    var planes: Boolean by mutableStateOf(false)
 }
 
-/** What a target is on: a vertex, an edge or a face. */
-enum class Snapped { VERTEX, EDGE, FACE }
+/** What a target is on: a vertex, an edge, a face, or one of the planes through the origin. */
+enum class Snapped { VERTEX, EDGE, FACE, PLANE }
 
-/** Where a click would bring a size: the [point] on the model, where it is on the screen, the size that reaches it, and what it is [on]. */
-class Reach(val point: Vec3, val pixel: Offset, val length: Double, val on: Snapped) {
+/**
+ * Where a click would bring a size: the [point] on the model, where it is on the screen, the size that reaches it, and
+ * what it is [on]; on a plane through the origin, which [plane].
+ */
+class Reach(val point: Vec3, val pixel: Offset, val length: Double, val on: Snapped, val plane: OriginPlane? = null) {
     /** Whether the size can go there: a size is never zero or less. */
     val reachable: Boolean get() = length > 0.0
 }
@@ -39,12 +46,17 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
     }.distinct()
     private val segments = scene.bodies.flatMap { body -> body.mesh.edges.flatMap { it.points.zipWithNext() } }
 
+    /** How far out from the origin the planes through it reach, as they are drawn. */
+    val planesHalf: Double by lazy { originPlanesHalf(scene) }
+
     /**
      * Where clicking at [pixel] would bring [handle]'s size: the vertex nearest the pointer within [snap] pixels, else
      * the nearest point of an edge within them, else the point on the face under the pointer; never anything hidden
-     * behind that face; null over nothing.
+     * behind that face; null over nothing. With [planes], a plane through the origin instead: one seen nearly edge-on
+     * where the pointer is within [snap] pixels of its line, else the nearest one the pointer is over.
      */
-    fun reachAt(handle: Handle, pixel: Offset): Reach? {
+    fun reachAt(handle: Handle, pixel: Offset, planes: Boolean = false): Reach? {
+        if (planes) return planeReachAt(handle, pixel)
         val ray = camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), size.first, size.second)
         val hit = picking.hitAt(ray)?.let { (_, distance) -> ray.origin + ray.direction * distance }
         val vertex = vertices.mapNotNull { near(it, pixel) }.filter { visible(it.first) }.minByOrNull { it.second }
@@ -57,6 +69,25 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
             else -> return null
         }
         return Reach(point, onScreen(point) ?: pixel, handle.lengthReaching(point), on)
+    }
+
+    private fun planeReachAt(handle: Handle, pixel: Offset): Reach? {
+        val ray = camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), size.first, size.second)
+        // A plane seen nearly edge-on is a line on the screen: its point there is the one at the pointer, at any depth.
+        val sight = ray.origin + ray.direction * ((camera.target - ray.origin) dot ray.direction)
+        val line = OriginPlane.entries.filter { abs(it.normal dot camera.facing) < GRAZING }.mapNotNull { plane ->
+            val point = sight - plane.normal * (sight dot plane.normal)
+            near(point, pixel)?.takeIf { plane.holds(point, planesHalf) }?.let { Triple(plane, point, it.second.toDouble()) }
+        }.minByOrNull { it.third }
+        val over = OriginPlane.entries.mapNotNull { plane ->
+            val along = ray.direction dot plane.normal
+            if (abs(along) < PARALLEL) return@mapNotNull null
+            val distance = -(ray.origin dot plane.normal) / along
+            val point = ray.origin + ray.direction * distance
+            Triple(plane, point, distance).takeIf { distance >= ray.from && plane.holds(point, planesHalf) }
+        }.minByOrNull { it.third }
+        val (plane, point) = (line ?: over)?.let { it.first to it.second } ?: return null
+        return Reach(point, onScreen(point) ?: pixel, handle.lengthReaching(point), Snapped.PLANE, plane)
     }
 
     /** The face drawn where [point] is on the screen, in front of it or behind it; null where only the background is. */
@@ -81,6 +112,9 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
         // How much nearer than a point, as a share of its distance, something may be and the point still be seen.
         const val SEEN = 1e-4
         const val PARALLEL = 1e-12
+
+        // A plane this near edge-on to the view, as the cosine of its normal to it, is aimed at by its line.
+        const val GRAZING = 0.05
 
         /** The point of segment [a] to [b] nearest the line through [origin] along unit [direction]. */
         fun closestToRay(a: Vec3, b: Vec3, origin: Vec3, direction: Vec3): Vec3? {

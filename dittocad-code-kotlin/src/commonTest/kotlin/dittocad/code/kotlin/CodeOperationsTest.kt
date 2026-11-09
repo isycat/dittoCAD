@@ -29,8 +29,8 @@ class CodeOperationsTest {
 
     /** Two cylinders of radius 5 mm through the 40 x 40 x 20 plate, one at (10, 10), one at (30, 30). */
     private val pins = "val r by param(5.mm)\n" +
-        "body(\"a\", cylinder(r, 30.mm).move(10.mm, 10.mm, -5.mm))\n" +
-        "body(\"b\", cylinder(r, 30.mm).move(30.mm, 30.mm, -5.mm))\n"
+        "volume(\"a\", cylinder(r, 30.mm).move(10.mm, 10.mm, -5.mm))\n" +
+        "volume(\"b\", cylinder(r, 30.mm).move(30.mm, 30.mm, -5.mm))\n"
 
     private fun document(operation: Operation): Part = Part()
         .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first

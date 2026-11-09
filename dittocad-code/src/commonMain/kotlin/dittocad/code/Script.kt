@@ -39,18 +39,62 @@ value class ControlId(val value: String) {
     override fun toString(): String = value
 }
 
-/** A signed number with an optional unit, as a control shows it and as a user types into it: `-2.5 mm`. */
-data class ControlValue(val number: Decimal, val unit: Unit? = null, val negative: Boolean = false) {
-    val dimension: Dimension get() = unit?.dimension ?: Dimension.NONE
+/**
+ * What a control is set to: a number with its unit ([Number]), or one entry of a choice by its name ([Entry]): `true`,
+ * `false` or an enum's entry.
+ */
+sealed interface ControlValue {
+    /** A signed number with an optional unit, as a control shows it and as a user types into it: `-2.5 mm`. */
+    data class Number(val number: Decimal, val unit: Unit? = null, val negative: Boolean = false) : ControlValue {
+        val dimension: Dimension get() = unit?.dimension ?: Dimension.NONE
 
-    override fun toString(): String = (if (negative) "-" else "") + listOfNotNull(number.text, unit?.symbol).joinToString(" ")
+        override fun toString(): String = (if (negative) "-" else "") + listOfNotNull(number.text, unit?.symbol).joinToString(" ")
+    }
+
+    /** One of a choice's entries by its name alone: `true`, or `ROUND` of an enum `Style`. */
+    data class Entry(val name: String) : ControlValue {
+        override fun toString(): String = name
+    }
 
     companion object {
-        /** The value [text] writes, as `25 mm` or `-3`; null when it writes anything but a signed number and a unit. */
-        fun parse(text: String): ControlValue? = when (val expression = parseMaths(text).valueOrNull()) {
-            is Expression.Literal -> ControlValue(expression.number, expression.unit)
-            is Expression.Negation -> (expression.operand as? Expression.Literal)?.let { ControlValue(it.number, it.unit, negative = true) }
+        /** The number [number] with [unit], negated where [negative]. */
+        operator fun invoke(number: Decimal, unit: Unit? = null, negative: Boolean = false): Number = Number(number, unit, negative)
+
+        /** The number [text] writes, as `25 mm` or `-3`; null when it writes anything but a signed number and a unit. */
+        fun parse(text: String): Number? = when (val expression = parseMaths(text).valueOrNull()) {
+            is Expression.Literal -> Number(expression.number, expression.unit)
+            is Expression.Negation -> (expression.operand as? Expression.Literal)?.let { Number(it.number, it.unit, negative = true) }
             else -> null
+        }
+    }
+}
+
+/**
+ * What a control holds, worked out once for each edit of the script: the type its `val` is written with, or else the
+ * type of the value it is written as.
+ */
+sealed interface ControlType {
+    /** A measure in units of [dimension]: a length, an angle. */
+    data class Measure(val dimension: Dimension) : ControlType
+
+    /** A whole number: an `Int` or a `Long`. */
+    data object Whole : ControlType
+
+    /** A number that may have a fraction: a `Double`. */
+    data object DecimalNumber : ControlType
+
+    /** `true` or `false`. */
+    data object Truth : ControlType
+
+    /** One of the [entries] of the enum [name], in the order it declares them; set, it is written `name.ENTRY`. */
+    data class Choice(val name: String, val entries: List<String>) : ControlType
+
+    companion object {
+        /** The type a number written as [value] has where nothing says otherwise: by its unit, else by its fraction. */
+        fun of(value: ControlValue.Number): ControlType = when {
+            value.unit != null -> Measure(value.unit.dimension)
+            value.number.text.any { it == '.' || it == 'e' || it == 'E' } -> DecimalNumber
+            else -> Whole
         }
     }
 }
@@ -73,7 +117,8 @@ enum class ControlOrigin {
 /**
  * A literal of a script that the window can show and change: typing or dragging a value rewrites only its text, so the
  * script keeps its structure, names, comments and layout. [span] covers the literal with its sign and unit; [origin]
- * says how the script offers it.
+ * says how the script offers it, and [type] what it holds: a [ControlValue.Number] for a measure or a number, an
+ * [ControlValue.Entry] for a truth or a choice.
  */
 data class Control(
     val id: ControlId,
@@ -81,6 +126,7 @@ data class Control(
     val value: ControlValue,
     val span: Span,
     val origin: ControlOrigin = ControlOrigin.LITERAL,
+    val type: ControlType = ControlType.of(requireNotNull(value as? ControlValue.Number) { "a choice's control is given its type" }),
 )
 
 /** The sizes of a primitive a face can drag: a box's width, depth and height, a cylinder's radius and height. */
@@ -109,16 +155,19 @@ fun Script.controlDriving(primitive: String, size: Size): Control? {
 
 /**
  * A language scripts are written in. A front end turns its source into the model's own structures and writes them back
- * as source; evaluation, caching, identities and dual editing never depend on the language.
+ * as source, and helps edit it ([Assist]); evaluation, caching, identities and dual editing never depend on the language.
  */
-interface Frontend {
+interface Frontend : Assist {
     /** Runs [source], which may read the model's [parameters]: what it declares and its controls, or why it stopped. */
     fun run(source: String, parameters: Map<String, Quantity>): Checked<Script>
 
     /** The names [source] reads that it does not declare: the model parameters it depends on. Empty when it does not read. */
     fun readNames(source: String): Set<String>
 
-    /** [source] with control [id] set to [value], written as typed; the rest of the text is unchanged. */
+    /**
+     * [source] with control [id] set to [value], written as typed: a number for a measure or a number, an entry for a
+     * truth or a choice (written `Enum.ENTRY`); the rest of the text is unchanged.
+     */
     fun withControl(source: String, id: ControlId, value: ControlValue): Checked<String>
 
     /** Source in this language that declares [declarations]. */

@@ -8,6 +8,7 @@ import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.round
 import kotlin.math.sin
 import kotlin.math.tan
 
@@ -39,6 +40,10 @@ data class Camera(
     val pitch: Double,
     val fieldOfView: Double = DEFAULT_FIELD_OF_VIEW,
     val projection: Projection = Projection.PERSPECTIVE_WITH_ORTHO_FACES,
+    /** Whether it was turned to look straight at a face, as a view cube's face turns it, and has not been orbited since. */
+    val turnedToFace: Boolean = false,
+    /** Whether, with ortho faces, coming face-on any other way, as by orbiting, makes the view parallel too. */
+    val orthoWhenFaceOn: Boolean = false,
 ) {
     /** The direction from the target to the eye. */
     val facing: Vec3 get() = Vec3(cos(pitch) * cos(yaw), cos(pitch) * sin(yaw), sin(pitch))
@@ -47,7 +52,8 @@ data class Camera(
     val orthographic: Boolean get() = when (projection) {
         Projection.ORTHOGRAPHIC -> true
         Projection.PERSPECTIVE -> false
-        Projection.PERSPECTIVE_WITH_ORTHO_FACES -> facing.let { maxOf(abs(it.x), abs(it.y), abs(it.z)) >= 1 - SQUARE }
+        Projection.PERSPECTIVE_WITH_ORTHO_FACES -> (turnedToFace || orthoWhenFaceOn) &&
+            facing.let { maxOf(abs(it.x), abs(it.y), abs(it.z)) >= 1 - SQUARE }
     }
 
     /** Where the view is seen from: the eye, or for a parallel view, afar the way the eye is. */
@@ -97,7 +103,8 @@ data class Camera(
     /** [direction] as the view shows it: how far right and how far up on the screen, for a model-space direction. */
     fun onScreen(direction: Vec3): Vec2 = Vec2(direction dot right, direction dot up)
 
-    fun orbited(dYaw: Double, dPitch: Double) = copy(yaw = yaw + dYaw, pitch = (pitch + dPitch).coerceIn(-MAX_PITCH, MAX_PITCH))
+    fun orbited(dYaw: Double, dPitch: Double) =
+        copy(yaw = yaw + dYaw, pitch = (pitch + dPitch).coerceIn(-MAX_PITCH, MAX_PITCH), turnedToFace = false)
 
     /** Turned as [orbited] turns it, about [pivot], which stays where it is on the screen. */
     fun orbitedAbout(pivot: Vec3, dYaw: Double, dPitch: Double): Camera {
@@ -124,22 +131,33 @@ data class Camera(
     }
 
     /**
-     * Looking at the target from [direction], as a view cube's face, edge or corner turns the view; straight down and
-     * straight up keep the front at the bottom of the screen.
+     * Looking at the target from [direction], as a view cube's face, edge or corner turns the view. Straight down and
+     * straight up keep the way the view is turned about the vertical, to the nearest quarter turn, so the side at the
+     * bottom of the screen is the one nearest it before.
      */
     fun turnedTo(direction: Vec3): Camera {
         val unit = direction.normalized()
         val vertical = abs(unit.x) < POLE && abs(unit.y) < POLE
-        return copy(yaw = if (vertical) FRONT_YAW else atan2(unit.y, unit.x), pitch = asin(unit.z.coerceIn(-1.0, 1.0)))
+        // A face's direction runs along one axis alone; an edge's or a corner's does not.
+        val face = listOf(unit.x, unit.y, unit.z).count { abs(it) > POLE } == 1
+        return copy(
+            yaw = if (vertical) quarterNearest(yaw) else atan2(unit.y, unit.x),
+            pitch = asin(unit.z.coerceIn(-1.0, 1.0)),
+            turnedToFace = face,
+        )
     }
+
+    /** Looking from [quarters] quarter turns further round the vertical, anticlockwise seen from above, at the same tilt. */
+    fun spun(quarters: Int): Camera = copy(yaw = yaw + quarters * QUARTER_TURN)
 
     companion object {
         const val DEFAULT_FIELD_OF_VIEW = 0.7
         private const val NEAR = 1e-3
         const val MAX_PITCH = PI / 2
+        const val QUARTER_TURN = PI / 2
 
-        // The yaw that looks along +Y, at the front.
-        private const val FRONT_YAW = -PI / 2
+        /** The quarter turn nearest [angle], in radians. */
+        fun quarterNearest(angle: Double): Double = round(angle / QUARTER_TURN) * QUARTER_TURN
 
         // How close to Z a direction is taken as straight up or down; far below any direction a view cube offers.
         private const val POLE = 1e-9

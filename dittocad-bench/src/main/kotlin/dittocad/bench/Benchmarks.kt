@@ -89,13 +89,13 @@ private fun modelTimings(): List<Timing> {
     )
 }
 
-private const val BLOCK_SCRIPT = "val size by param(40.mm)\nbody(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
+private const val BLOCK_SCRIPT = "val size by param(40.mm)\nvolume(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
 
 private const val COMB_SCRIPT = "val pitch by param(12.mm)\n" +
-    "body(\"comb\", union((0 until 4).map { i -> box(8.mm, 30.mm, 10.mm).move(pitch * i, 0.mm, 0.mm) }))\n"
+    "volume(\"comb\", union((0 until 4).map { i -> box(8.mm, 30.mm, 10.mm).move(pitch * i, 0.mm, 0.mm) }))\n"
 
 /** A block whose size is read from the model's parameter `thickness`. */
-private const val READING_SCRIPT = "body(\"block\", box(thickness * 2, thickness * 2, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
+private const val READING_SCRIPT = "volume(\"block\", box(thickness * 2, thickness * 2, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
 
 /** The app's sample: a plate drawn in the window, a block written as a script, one hole through both. */
 private fun sample(block: String, thickness: String = "20 mm"): Part = Part()
@@ -181,7 +181,7 @@ private fun styleTimings(): List<Timing> {
 /** [count] blocks in a row, written as code or drawn as extrusions, and a hole of [radius] through the first. */
 private fun blocks(count: Int, code: Boolean, radius: String): Part = (0 until count).fold(Part()) { document, i ->
     val definition = if (code) {
-        FeatureDefinition.Code("body(\"b\", box(8.mm, 8.mm, 8.mm).move(${i * 10}.mm, 0.mm, 0.mm))")
+        FeatureDefinition.Code("volume(\"b\", box(8.mm, 8.mm, 8.mm).move(${i * 10}.mm, 0.mm, 0.mm))")
     } else {
         FeatureDefinition.Extrude(ProfileDefinition.Rectangle("8 mm", "8 mm"), "8 mm", origin = listOf("${i * 10} mm", "0 mm", "0 mm"))
     }

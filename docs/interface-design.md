@@ -25,9 +25,14 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
   dimensions are drawn everywhere else.
 - **Nothing turns about empty space**. The view turns about the middle of what is selected, or about where the view's centre meets
   the model, else the XY plane, as the view menu chooses; that point stays where it is on the screen.
+- **Cut, never subtract**. Taking material
+  away is a cut, whatever does it; a slice is a cut with a plane, or a plane from a face, not a different thing.
 - **Nothing is in a layout fight.** A handle and its face's area each have one place, the area on the tail side of the
   handle; a size goes where its line is over empty space first, then another body, then another face of its own body,
-  over the picked face last, and lies in the picked face's plane unless the face is seen nearly edge-on.
+  over the picked face last, and lies in the picked face's plane unless the face is seen nearly edge-on; then it is set
+  off square to its line, on the side the face looks out of the part, never on the part or its edge (owner report
+  112). A size's text slides along its line off a handle in its way. A size too short on the screen to read, or seen
+  nearly end on, is not drawn.
 
 ## Layout
 
@@ -62,7 +67,10 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
   and why each was chosen, its code for a code element, its diagnostics. With nothing selected it shows the part:
   its parameters, units and material.
 - **View cube** (top right): the camera's orientation, with the X, Y and Z axes from its corner at the origin; a
-  click turns to a face, an edge or a corner view.
+  click turns to a face, an edge or a corner view, and a click on the view already shown turns to the opposite one.
+  Looking straight down or up keeps the view's turn about the vertical, to the nearest quarter. While the pointer is
+  over the cube, two curved arrows by its top right turn the view a quarter turn about the vertical, the model turning
+  on the screen the way each points. The camera never rolls: Z stays up.
 - **Status line** (bottom): evaluation state and time, the selection in words, the units, problems with a click to
   the first, and at its right end the eye: the view menu (orthographic, perspective, or perspective with ortho faces,
   the default; overall sizes or every edge's; what the view turns about; reset the view).

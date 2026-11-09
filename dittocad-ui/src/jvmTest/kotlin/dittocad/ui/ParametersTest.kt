@@ -143,6 +143,21 @@ class ParametersTest {
     }
 
     @Test
+    fun aFoldedPointIsThreeFieldsEditedInPlaceWithoutTheUnit() = runComposeUiTest {
+        assertEquals("70", bare("70 mm"))
+        assertEquals("thickness", bare("thickness"))
+        session.view.select(Selection.Feature(dittocad.model.document.FeatureId("F3")))
+        setContent { App(Workspace(session)) }
+        onNodeWithTag("$XYZ_FIELD:Origin:x").performTextReplacement("72")
+        onNodeWithTag("$XYZ_FIELD:Origin:x").performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        val cut = session.document.feature(
+            dittocad.model.document.FeatureId("F3"),
+        ).definition as dittocad.model.document.FeatureDefinition.Extrude
+        assertEquals("72 mm", cut.origin[0], "a bare number is a length in the unit")
+    }
+
+    @Test
     fun theNameUnderTheCaretIsTheOneItIsInOrTouches() {
         assertEquals("hole", nameAt("hole / 2 + 1 mm", 2))
         assertEquals("hole", nameAt("hole / 2 + 1 mm", 4))

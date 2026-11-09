@@ -5,12 +5,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -40,8 +40,8 @@ fun ThroughList(session: Session, through: Through) {
         DropdownMenu(expanded = true, onDismissRequest = ::close) {
             through.faces.forEachIndexed { index, face ->
                 val stands = Selection.Faces(listOf(face))
-                DropdownMenuItem(
-                    text = { Text(describe(session, stands).orEmpty(), style = MaterialTheme.typography.bodyMedium) },
+                MenuRow(
+                    describe(session, stands).orEmpty(),
                     onClick = {
                         session.view.select(face)
                         close()
@@ -70,33 +70,56 @@ fun ThroughList(session: Session, through: Through) {
 fun ThroughHighlight(session: Session, camera: Camera, width: Int, height: Int) {
     if (session.view.through == null) return
     val face = (session.view.pointing as? Selection.Faces)?.faces?.singleOrNull() ?: return
-    val mesh = session.view.shown.bodies.firstOrNull { it.id == face.body }?.mesh?.faces?.firstOrNull { it.face == face.face } ?: return
     val colour = MaterialTheme.colorScheme.primary
+    Canvas(Modifier.fillMaxSize()) { drawOver(session, listOf(face), camera, colour, Strength(FILL, BEHIND_FILL, STRIPE)) }
+}
+
+/**
+ * What is selected, drawn faintly over whatever is in front of it, as [camera] shows it in a [width] by [height]
+ * image: filled where it faces the viewer, striped where it faces away; where the view menu shows the selection
+ * through, which it does at first.
+ */
+@Composable
+fun SelectionThrough(session: Session, camera: Camera, width: Int, height: Int) {
+    if (!session.view.selectionThrough) return
+    val faces = highlightedFaces(session, session.view.selection)
+    if (faces.isEmpty() || width <= 0 || height <= 0) return
+    val colour = MaterialTheme.colorScheme.primary
+    Canvas(Modifier.fillMaxSize()) { drawOver(session, faces, camera, colour, Strength(SELECTED_FILL, SELECTED_BEHIND, SELECTED_STRIPE)) }
+}
+
+/** How strongly faces are drawn over everything: the [fill] of one facing the viewer; of one facing away, [behind] and its [stripe]. */
+private class Strength(val fill: Float, val behind: Float, val stripe: Float)
+
+/** [faces] over everything, as [camera] shows them in this drawing: filled where they face the viewer, else striped. */
+private fun DrawScope.drawOver(session: Session, faces: List<FaceKey>, camera: Camera, colour: Color, strength: Strength) {
+    val (width, height) = size.width.roundToInt().coerceAtLeast(1) to size.height.roundToInt().coerceAtLeast(1)
     fun pixel(point: Vec3) = camera.project(point, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
-    val path = Path()
-    for (t in mesh.triangles.indices step CORNERS) {
-        val corners = (0 until CORNERS).mapNotNull { pixel(mesh.positions[mesh.triangles[t + it]]) }
-        if (corners.size == CORNERS) {
-            path.moveTo(corners[0].x, corners[0].y)
-            corners.drop(1).forEach { path.lineTo(it.x, it.y) }
-            path.close()
+    faces.forEach { face ->
+        val mesh = session.view.shown.bodies.firstOrNull { it.id == face.body }?.mesh?.faces?.firstOrNull { it.face == face.face } ?: return@forEach
+        val path = Path()
+        for (t in mesh.triangles.indices step CORNERS) {
+            val corners = (0 until CORNERS).mapNotNull { pixel(mesh.positions[mesh.triangles[t + it]]) }
+            if (corners.size == CORNERS) {
+                path.moveTo(corners[0].x, corners[0].y)
+                corners.drop(1).forEach { path.lineTo(it.x, it.y) }
+                path.close()
+            }
         }
-    }
-    // Facing away where its normals, on the whole, point away from the viewer.
-    val away = (mesh.normals.fold(Vec3.ZERO) { sum, normal -> sum + normal } dot camera.facing) < 0
-    Canvas(Modifier.fillMaxSize()) {
+        // Facing away where its normals, on the whole, point away from the viewer.
+        val away = (mesh.normals.fold(Vec3.ZERO) { sum, normal -> sum + normal } dot camera.facing) < 0
         if (away) {
-            drawPath(path, colour.copy(alpha = BEHIND_FILL))
+            drawPath(path, colour.copy(alpha = strength.behind))
             clipPath(path) {
                 val gap = STRIPE_GAP.toPx()
                 var x = -size.height
                 while (x < size.width) {
-                    drawLine(colour.copy(alpha = STRIPE), Offset(x, 0f), Offset(x + size.height, size.height), STRIPE_WIDTH.toPx())
+                    drawLine(colour.copy(alpha = strength.stripe), Offset(x, 0f), Offset(x + size.height, size.height), STRIPE_WIDTH.toPx())
                     x += gap
                 }
             }
         } else {
-            drawPath(path, colour.copy(alpha = FILL))
+            drawPath(path, colour.copy(alpha = strength.fill))
         }
     }
 }
@@ -108,5 +131,10 @@ private const val CORNERS = 3
 private const val FILL = 0.45f
 private const val BEHIND_FILL = 0.12f
 private const val STRIPE = 0.6f
+
+// The selection through what is in front of it: fainter than a face pointed at in the list.
+private const val SELECTED_FILL = 0.14f
+private const val SELECTED_BEHIND = 0.06f
+private const val SELECTED_STRIPE = 0.3f
 private val STRIPE_GAP = 7.dp
 private val STRIPE_WIDTH = 2.dp

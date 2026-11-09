@@ -103,32 +103,57 @@ private fun AppMenu(expanded: Boolean, workspace: Workspace, close: () -> Unit) 
     }
 }
 
-/** A menu row as cardSTUDIO's: the command's icon and title, and the keys that do the same at the end; a click runs it. */
+/** A command's menu row: its icon and title, and the keys that do the same at the end; a click runs it. */
 @Composable
 fun CommandMenuItem(workspace: Workspace, command: Command, close: () -> Unit) {
     val shortcut = workspace.keymap.keysFor(command.id)
-    DropdownMenuItem(
-        text = { Text(command.title, style = MaterialTheme.typography.bodyMedium) },
-        leadingIcon = command.icon?.let { icon -> { Icon(icon, null, Modifier.size(MENU_ICON)) } },
-        trailingIcon = shortcut?.let { keys ->
+    MenuRow(
+        command.title,
+        onClick = {
+            close()
+            workspace.runCommand(command.id)
+        },
+        leading = command.icon?.let { icon -> { Icon(icon, null, Modifier.size(MENU_ICON)) } },
+        trailing = shortcut?.let { keys ->
             {
                 val muted = MaterialTheme.colorScheme.onSurfaceVariant
                 Text(keys, Modifier.padding(start = 24.dp), style = MaterialTheme.typography.bodySmall, color = muted)
             }
         },
         enabled = workspace.available(command.id),
-        onClick = {
-            close()
-            workspace.runCommand(command.id)
-        },
-        modifier = Modifier.height(MENU_ITEM_HEIGHT),
-        contentPadding = PaddingValues(horizontal = 12.dp),
     )
 }
+
+/** A menu row as cardSTUDIO's, the one every menu of the app has: compact, with [title] between what [leading] and [trailing] draw. */
+@Composable
+fun MenuRow(
+    title: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true,
+) = DropdownMenuItem(
+    text = { Text(title, style = MaterialTheme.typography.bodyMedium) },
+    onClick = onClick,
+    modifier = modifier.height(MENU_ITEM_HEIGHT),
+    leadingIcon = leading,
+    trailingIcon = trailing,
+    enabled = enabled,
+    contentPadding = PaddingValues(horizontal = MENU_ITEM_PADDING),
+)
 
 private val TAB_TITLE_MAX_WIDTH = 200.dp
 
 // The size compose-lib's bar centres the app's icon at.
 private val APP_ICON = 16.dp
-private val MENU_ITEM_HEIGHT = 34.dp
-private val MENU_ICON = 20.dp
+
+/** The height of a menu row, in every menu. */
+internal val MENU_ITEM_HEIGHT = 34.dp
+
+/** A menu row's room at its ends, and between its icon and its text. */
+internal val MENU_ITEM_PADDING = 12.dp
+internal val MENU_TEXT_GAP = 12.dp
+
+/** The size of a menu row's icon. */
+internal val MENU_ICON = 20.dp

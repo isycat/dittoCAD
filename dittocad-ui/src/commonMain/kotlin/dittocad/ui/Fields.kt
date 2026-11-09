@@ -32,6 +32,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -47,9 +48,11 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -132,6 +135,7 @@ fun Field(
     modifier: Modifier = Modifier,
     look: FieldLook = FieldLook(),
     transformation: VisualTransformation = VisualTransformation.None,
+    onTextLayout: (TextLayoutResult) -> Unit = {},
 ) {
     val interaction = remember { MutableInteractionSource() }
     val typing = LocalTyping.current
@@ -143,6 +147,7 @@ fun Field(
         singleLine = true,
         interactionSource = interaction,
         visualTransformation = transformation,
+        onTextLayout = onTextLayout,
         modifier = modifier.hoverable(interaction).onFocusChanged { typing(it.isFocused) },
         decorationBox = { inner -> FieldFrame(look, interaction, value.text.isEmpty(), inner) },
     )
@@ -198,11 +203,19 @@ val LocalGoToParameter = staticCompositionLocalOf<(String) -> Boolean> { { false
 val LocalParameterNames = compositionLocalOf<Set<String>> { emptySet() }
 
 /** A value's text with each name of one of [names] drawn as a link, in [colour] and underlined: Ctrl+click goes to it. */
-private data class ParameterLinks(val names: Set<String>, val colour: Color) : VisualTransformation {
+private data class ParameterLinks(val names: Set<String>, val colour: Color, val lit: IntRange? = null) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         val linked = AnnotatedString.Builder(text).apply {
             NAME.findAll(text.text).filter { it.value in names }.forEach {
                 addStyle(SpanStyle(color = colour, textDecoration = TextDecoration.Underline), it.range.first, it.range.last + 1)
+            }
+            // The name under the pointer while Ctrl is held: what a click goes to.
+            lit?.takeIf { it.last < text.length }?.let {
+                addStyle(
+                    SpanStyle(background = colour.copy(alpha = LIT_NAME)),
+                    it.first,
+                    it.last + 1,
+                )
             }
         }.toAnnotatedString()
         return TransformedText(linked, OffsetMapping.Identity)
@@ -255,21 +268,38 @@ fun NumberField(
 
     // Ctrl+click on a name goes to it once the click has put the caret there.
     var ctrlClicked by remember { mutableStateOf(false) }
+    // With Ctrl held, the parameter's name under the pointer, found on the text as laid out.
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var lit by remember { mutableStateOf<IntRange?>(null) }
+    val names = LocalParameterNames.current
+    val inset = with(LocalDensity.current) { FIELD_INSET.toPx() }
     val ctrlClicks = Modifier.pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 if (event.type == PointerEventType.Press && event.keyboardModifiers.isCtrlPressed) ctrlClicked = true
+                val at = event.changes.first().position
+                lit = layout?.takeIf { event.keyboardModifiers.isCtrlPressed && event.type != PointerEventType.Exit }?.let { laid ->
+                    val offset = laid.getOffsetForPosition(Offset(at.x - inset, laid.size.height / 2f))
+                    NAME.findAll(value.text).firstOrNull { it.value in names && offset in it.range.first..it.range.last + 1 }?.range
+                }
             }
         }
-    }
+    }.pointerHoverIcon(if (lit != null) PointerIcon.Hand else PointerIcon.Text, overrideDescendants = true)
+
+    // What was last taken from it, until its definition changes.
+    var taken by remember(definition) { mutableStateOf<String?>(null) }
 
     // Checked again at the moment it is taken: Escape may have put the definition back since the last composition.
     // Only Enter takes the definition unchanged; leaving the field never does.
     fun commit(entered: Boolean) {
         val now = check(value.text) as? FieldCheck.Valid ?: return
-        val changed = now.definition != definition
-        if (changed || (entered && takesUnchanged)) onCommit(now.definition)
+        // Taken once: leaving the field after Enter, before the new definition comes back, takes nothing again.
+        val changed = now.definition != definition && now.definition != taken
+        if (changed || (entered && takesUnchanged && taken == null)) {
+            taken = now.definition
+            onCommit(now.definition)
+        }
     }
     val keys = Modifier.onPreviewKeyEvent { event ->
         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -327,7 +357,8 @@ fun NumberField(
                     },
                     end = action,
                 ),
-                ParameterLinks(LocalParameterNames.current, MaterialTheme.colorScheme.primary),
+                ParameterLinks(names, MaterialTheme.colorScheme.primary, lit),
+                onTextLayout = { layout = it },
             )
         }
         (result as? FieldCheck.Invalid)?.let {
@@ -374,6 +405,9 @@ private fun GoTo(name: String, go: () -> Unit) {
 
 /** Marks the button that goes to a parameter selected in a value. */
 const val GO_TO = "go-to"
+
+// How strongly a parameter's name under the pointer lights while Ctrl is held.
+private const val LIT_NAME = 0.22f
 
 // How far above the field's foot the Go button sits, in pixels: over the field's own line.
 private const val GO_LIFT = -64

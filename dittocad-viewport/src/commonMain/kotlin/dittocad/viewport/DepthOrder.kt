@@ -15,8 +15,16 @@ class DepthOrder internal constructor(
     /** Each face's colour by its id in the scene; index 0, the background's, is unused. */
     internal val colors: List<Rgb>,
     private val tree: Tree,
+    /** How far the scene reaches across, at least 1. */
+    internal val size: Double,
 ) {
     val triangleCount: Int get() = mesh.triangleCount
+
+    /** How many nodes the partition has. */
+    internal val nodes: Int get() = tree.nodes
+
+    /** The plane [node] splits space by, or null for a leaf. */
+    internal fun plane(node: Int): PlaneOf? = tree.plane(node)
 
     /** Every triangle and stroke back to front from [viewer]: a triangle by its index, a stroke by -1 minus its index. */
     fun order(viewer: Viewer): IntArray = tree.order(viewer)
@@ -40,6 +48,10 @@ internal class Tree(
     private val ends: IntArray,
     private val items: IntArray,
 ) {
+    val nodes: Int get() = planes.size
+
+    fun plane(node: Int): PlaneOf? = planes[node]
+
     fun order(viewer: Viewer): IntArray {
         val order = IntArray(items.size)
         var count = 0

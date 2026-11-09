@@ -3,8 +3,8 @@ package dittocad.code
 import dittocad.code.units.Unit
 
 /**
- * Reads maths: an expression of numbers with units, parameter names, `+ - * /`, parentheses and the shared functions,
- * as `40 mm`, `width / 2` or `sqrt(area)`. It is how the window writes parameters and dimensions.
+ * Reads maths: an expression of numbers with units, parameter names, `+ - * /`, parentheses and the shared functions
+ * and constants, as `40 mm`, `width / 2`, `sqrt(area)` or `2 * PI`. It is how the window writes parameters and dimensions.
  */
 fun parseMaths(text: String): Checked<Expression> = checked { MathsReader(text).whole() }
 
@@ -18,7 +18,7 @@ fun Expression.toMaths(): String = when (this) {
         val right = right.toMaths().let { if (this.right.bindsLooser(operator, isRight = true)) "($it)" else it }
         "$left ${operator.symbol} $right"
     }
-    is Expression.Call -> "${function.written}(${arguments.joinToString { it.toMaths() }})"
+    is Expression.Call -> if (function.isConstant) function.written else "${function.written}(${arguments.joinToString { it.toMaths() }})"
 }
 
 /** Whether this operand of [operator] needs parentheses: arithmetic groups to the left, as maths reads it. */
@@ -120,7 +120,9 @@ private class MathsReader(private val text: String) {
     private fun nameOrCall(): Expression {
         val (name, at) = token to span
         advance()
-        if (!isSymbol('(')) return Expression.Name(name)
+        if (!isSymbol('(')) {
+            return MathFunction.named(name)?.takeIf { it.isConstant }?.let { Expression.Call(it, emptyList()) } ?: Expression.Name(name)
+        }
         val function = MathFunction.named(name) ?: sourceError("there is no function '$name'", at)
         advance()
         val arguments = buildList<Expression> {

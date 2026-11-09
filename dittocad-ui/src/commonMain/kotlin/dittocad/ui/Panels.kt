@@ -2,9 +2,11 @@ package dittocad.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.hoverable
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -121,6 +124,18 @@ class PanelPlaces(private val preferences: Preferences) {
     )
         private set
 
+    private var cubeAt: CubePlace by mutableStateOf(
+        preferences[CUBE]?.let { kept -> CubePlace.entries.firstOrNull { it.name.lowercase() == kept } } ?: CubePlace.TOP_RIGHT,
+    )
+
+    /** Where the view cube stands; kept as it changes. */
+    var cube: CubePlace
+        get() = cubeAt
+        set(place) {
+            cubeAt = place
+            preferences[CUBE] = place.name.lowercase()
+        }
+
     /** Puts [panel] just before [before] in the order, or last where that is null. */
     fun move(panel: Panel, before: Panel?) {
         val rest = order - panel
@@ -144,12 +159,15 @@ class PanelPlaces(private val preferences: Preferences) {
         }
         order = Panel.entries
         preferences[ORDER] = null
+        cubeAt = CubePlace.TOP_RIGHT
+        preferences[CUBE] = null
     }
 
     private fun key(panel: Panel) = "panel.${panel.name.lowercase()}"
 
     private companion object {
         const val ORDER = "panel.order"
+        const val CUBE = "panel.view-cube"
     }
 }
 
@@ -166,6 +184,12 @@ class PanelArea {
     var size: IntSize by mutableStateOf(IntSize.Zero)
     var moving: Panel? by mutableStateOf(null)
     var docking: Pair<Side, Dp>? by mutableStateOf(null)
+
+    /** While a panel is carried to an edge with other panels, the height in the window it would go in among them. */
+    var slot: Float? by mutableStateOf(null)
+
+    /** While the view cube is carried, where it would stand if let go now. */
+    var cubeSlot: CubePlace? by mutableStateOf(null)
 
     /** Where each panel is drawn in the window, as it last stood still. */
     val bounds = mutableStateMapOf<Panel, Rect>()
@@ -201,7 +225,7 @@ fun FloatingPanel(
     }
     val titleHover = remember { MutableInteractionSource() }
     val lit by titleHover.collectIsHoveredAsState()
-    val glow = if (lit) Brush.horizontalGradient(listOf(colors.primary.copy(alpha = TITLE_GLOW), Color.Transparent)) else NO_GLOW
+    val glow = if (lit) Brush.verticalGradient(0f to colors.primary.copy(alpha = TITLE_GLOW), GLOW_REACH to Color.Transparent) else NO_GLOW
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = colors.surfaceContainer.copy(alpha = PANEL_ALPHA),
@@ -248,7 +272,7 @@ fun FloatingPanel(
 private class Carrying(val title: Modifier, val modifier: Modifier)
 
 /**
- * The gestures of [panel]'s title bar: a click folds or opens it; a drag past the touch slop carries it, drawn where
+ * The gestures of [panel]'s title bar: a click folds or opens it; a drag past [CARRY_DEAD_ZONE] carries it, drawn where
  * the pointer takes it, and let go it floats there, or docks at the edge it is within [DOCK_NEAR] of.
  */
 @Composable
@@ -257,6 +281,10 @@ private fun rememberCarrying(panel: Panel, places: PanelPlaces): Carrying {
     val density = LocalDensity.current
     var shift by remember { mutableStateOf(Offset.Zero) }
     var bounds by remember { mutableStateOf(Rect.Zero) }
+    // Where on the title bar it was taken hold of.
+    var grip by remember { mutableStateOf(Offset.Zero) }
+    val pointer = { bounds.top + grip.y + shift.y }
+    fun docked(side: Side) = places.order.filter { it != panel && places[it].side == side && places[it].at == null }
     fun dropped(shifted: Offset): Pair<DpOffset, Side?> {
         val near = with(density) { DOCK_NEAR.toPx() }
         val gap = with(density) { PANEL_GAP.toPx() }
@@ -273,39 +301,54 @@ private fun rememberCarrying(panel: Panel, places: PanelPlaces): Carrying {
     }
     fun let() {
         val (at, side) = dropped(shift)
-        // Docked, it goes before the first panel of that edge whose middle is below where it was let go.
-        if (side != null) {
-            val middle = bounds.center.y + shift.y
-            val before = places.order.filter { it != panel && places[it].side == side && places[it].at == null }
-                .firstOrNull { other -> area.bounds[other]?.let { it.center.y > middle } == true }
-            places.move(panel, before)
-        }
+        // Docked, it goes before the first panel of that edge whose middle is below the pointer.
+        if (side != null) places.move(panel, docked(side).firstOrNull { other -> area.bounds[other]?.let { it.center.y > pointer() } == true })
         places[panel] = places[panel].copy(side = side ?: places[panel].side, at = if (side == null) at else null)
         shift = Offset.Zero
         area.moving = null
         area.docking = null
+        area.slot = null
     }
-    // Compose's own detectors: a drag past the slop takes the press, so it is no click.
-    val title = Modifier
-        .pointerInput(panel) { detectTapGestures { places[panel] = places[panel].let { it.copy(collapsed = !it.collapsed) } } }
-        .pointerInput(panel) {
-            val dead = DRAG_DEAD.toPx()
-            var travel = Offset.Zero
-            detectDragGestures(
-                onDragStart = { travel = Offset.Zero },
-                onDragEnd = { if (area.moving == panel) let() },
-                onDragCancel = { if (area.moving == panel) let() },
-            ) { change, amount ->
-                change.consume()
-                travel += amount
-                // Still, but for a wobble: the panel stays put until the title has been dragged past the dead zone.
-                if (area.moving != panel && travel.getDistance() > dead) area.moving = panel
-                if (area.moving == panel) {
-                    shift = travel
-                    area.docking = dropped(shift).second?.let { it to places[panel].width }
+
+    // Among the other panels at [side], the height the pointer would put it at: in the gap before the first whose
+    // middle is below the pointer, or after the last; null where there are none.
+    fun slotAt(side: Side): Float? {
+        val others = docked(side).mapNotNull { area.bounds[it] }
+        val half = with(density) { PANEL_GAP.toPx() } / 2
+        return others.firstOrNull { it.center.y > pointer() }?.let { it.top - half } ?: others.lastOrNull()?.let { it.bottom + half }
+    }
+    // A press that stays within the dead zone is a click; past it, the panel is carried with the pointer.
+    val deadZone = with(density) { CARRY_DEAD_ZONE.toPx() }
+    val title = Modifier.pointerInput(panel) {
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            grip = down.position
+            var pulled = Offset.Zero
+            var carried = false
+            try {
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) {
+                        if (!carried && !change.isConsumed) places[panel] = places[panel].let { it.copy(collapsed = !it.collapsed) }
+                        break
+                    }
+                    pulled += change.positionChange()
+                    if (!carried && pulled.getDistance() > deadZone) {
+                        carried = true
+                        area.moving = panel
+                    }
+                    if (carried) {
+                        change.consume()
+                        shift = pulled
+                        area.docking = dropped(shift).second?.let { it to places[panel].width }
+                        area.slot = area.docking?.let { (side, _) -> slotAt(side) }
+                    }
                 }
+            } finally {
+                if (carried) let()
             }
         }
+    }
     val drawn = Modifier.onGloballyPositioned {
         if (shift == Offset.Zero) {
             bounds = it.boundsInWindow()
@@ -339,13 +382,13 @@ fun Tip(text: String) = Surface(
     Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
 }
 
-/** The panels on one [side], top to bottom, sharing the height between them; [above] goes first. */
+/** The panels on one [side], top to bottom, sharing the height between them; [ends] at the top, then at the bottom. */
 @Composable
 fun PanelColumn(
     side: Side,
     places: PanelPlaces,
     modifier: Modifier = Modifier,
-    above: @Composable () -> Unit = {},
+    ends: @Composable (top: Boolean) -> Unit = {},
     panel: @Composable ColumnScope.(Panel) -> Unit,
 ) {
     Column(
@@ -353,8 +396,9 @@ fun PanelColumn(
         horizontalAlignment = if (side == Side.LEFT) Alignment.Start else Alignment.End,
         verticalArrangement = Arrangement.spacedBy(PANEL_GAP),
     ) {
-        above()
+        ends(true)
         places.order.filter { places[it].side == side && places[it].at == null }.forEach { panel(it) }
+        ends(false)
     }
 }
 
@@ -366,13 +410,29 @@ fun PanelColumn(
 fun FloatingPanels(places: PanelPlaces, width: Dp, height: Dp, panel: @Composable ColumnScope.(Panel) -> Unit) {
     val area = LocalPanelArea.current
     area.docking?.let { (side, wide) ->
+        val colors = MaterialTheme.colorScheme
+        // Where docked panels go at that edge: clear of the view cube where it stands there.
+        val cube = CUBE_SIZE + PANEL_GAP
         Box(Modifier.fillMaxHeight().width(width).padding(PANEL_GAP)) {
-            val colors = MaterialTheme.colorScheme
             Box(
-                Modifier.align(if (side == Side.LEFT) Alignment.TopStart else Alignment.TopEnd).width(wide).fillMaxHeight()
+                Modifier.align(if (side == Side.LEFT) Alignment.TopStart else Alignment.TopEnd)
+                    .padding(
+                        top = if (places.cube.at(side, top = true)) cube else 0.dp,
+                        bottom = if (places.cube.at(side, top = false)) cube else 0.dp,
+                    )
+                    .width(wide).fillMaxHeight()
                     .background(colors.primary.copy(alpha = DOCK_FILL), MaterialTheme.shapes.medium)
                     .border(1.dp, colors.primary.copy(alpha = DOCK_EDGE), MaterialTheme.shapes.medium),
             )
+        }
+        // Among the panels there, the gap it would go in.
+        area.slot?.let { slot ->
+            Canvas(Modifier.fillMaxHeight().width(width)) {
+                val (gap, across) = PANEL_GAP.toPx() to wide.toPx()
+                val left = if (side == Side.LEFT) gap else size.width - gap - across
+                val y = slot - area.origin.y
+                drawLine(colors.primary, Offset(left, y), Offset(left + across, y), SLOT_LINE.toPx(), StrokeCap.Round)
+            }
         }
     }
     Panel.entries.forEach { floating ->
@@ -392,16 +452,22 @@ private val PANEL_SHADOW = 6.dp
 
 // Panels let a little of the model through; a title bar under the pointer glows from its start this strongly.
 private const val PANEL_ALPHA = 0.92f
-private const val TITLE_GLOW = 0.16f
+private const val TITLE_GLOW = 0.05f
+
+// How far down the title bar the glow reaches before it is gone.
+private const val GLOW_REACH = 0.5f
 private val NO_GLOW = SolidColor(Color.Transparent)
 
 // A panel let go this near an edge docks there; where it would dock shows in the accent, this strong.
 private val DOCK_NEAR = 48.dp
 
-// How far a panel's title must be dragged before the panel moves.
-private val DRAG_DEAD = 8.dp
-private const val DOCK_FILL = 0.1f
-private const val DOCK_EDGE = 0.5f
+// How far a title bar is pulled before its panel moves: a click with a little shake folds it instead.
+internal val CARRY_DEAD_ZONE = 8.dp
+internal const val DOCK_FILL = 0.1f
+internal const val DOCK_EDGE = 0.5f
+
+// How thick the line is that shows the gap among docked panels a carried one would go in.
+private val SLOT_LINE = 3.dp
 
 /** The space between panels, and between them and the viewport's edges. */
 val PANEL_GAP = 10.dp

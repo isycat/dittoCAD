@@ -430,7 +430,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             bodies.reduceOrNull { joined, next -> kernel(Booleans.union(joined, next, tolerance)) } ?: throw FeatureFailure(
                 Problem(
                     "the script declares no body, and its bodies are the volume it ${verbOf(operation)}s with",
-                    remedy = "declare a body with body(\"name\", ...)",
+                    remedy = "declare a volume with volume(\"name\", ...)",
                 ),
             )
 

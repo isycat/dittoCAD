@@ -36,6 +36,8 @@ class Handle(
     val start: Boolean = false,
     /** A way along its face, square to [direction], that its foot lines up with: the face's longest straight edge. */
     val lying: Vec3? = null,
+    /** Whether it sets a position, which may be nothing or below, rather than a size, which may not. */
+    val free: Boolean = false,
 ) {
     /** Whether it drags; one that does not says why in [why]. */
     val drags: Boolean get() = moves is Moves.Numbers
@@ -58,7 +60,7 @@ class Handle(
 
     /** The same handle standing at [point], pointing [towards]. */
     fun movedTo(point: Vec3, towards: Vec3 = direction, lying: Vec3? = this.lying) =
-        Handle(name, point, towards, length, moves, axis, start, lying)
+        Handle(name, point, towards, length, moves, axis, start, lying, free)
 }
 
 /** A handle held: [handle] as it was pressed, the size it sets now, and how that snaps. */
@@ -91,6 +93,9 @@ sealed interface Target {
     data class Origin(val axis: Int) : Target
 
     data class Parameter(val name: String) : Target
+
+    /** A literal of a code volume's script, rewritten in place. */
+    data class Control(val id: dittocad.code.ControlId) : Target
 }
 
 /** One number set by a drag, to [expression]. */
@@ -339,6 +344,7 @@ class HeldHandles {
                 before.axis,
                 before.start,
                 before.lying,
+                before.free,
             )
         }
     }

@@ -110,6 +110,44 @@ class DrivenSizesTest {
     }
 
     @Test
+    fun facesMeasureTheirAreaAndTheOutlineRoundThem() {
+        // The plate's end at x = 0 is 40 by 20, uncut; its top meets it along a 40 edge.
+        val plate = sample.scene.faces.filter { it.body == "F1" && it.face.surface is dittocad.kernel.geometry.Plane }
+        val side = plate.first {
+            (it.face.surface as dittocad.kernel.geometry.Plane).frame.z.let { n -> abs(abs(n.x) - 1) < 1e-9 } &&
+                faceX(it) < 1e-9
+        }
+        assertEquals(120.0, outlineOf(listOf(side)), 1e-9, "a rectangle's perimeter")
+        val top = plate.first { it.face.name.value.startsWith("F1.top") }
+        // Two faces meeting at an edge: the edge they share is not on the outline round them.
+        val shared = top.face.edges.intersect(side.face.edges.toSet()).sumOf(::lengthOf)
+        assertEquals(outlineOf(listOf(top)) + outlineOf(listOf(side)) - 2 * shared, outlineOf(listOf(top, side)), 1e-9)
+        assertEquals(areaOf(listOf(top)) + areaOf(listOf(side)), areaOf(listOf(top, side)), 1e-9)
+    }
+
+    @Test
+    fun facesThatShareAnEdgeShowItsSizeOnceOnThatEdge() {
+        val plate = sample.scene.faces.filter { it.body == "F1" && it.face.surface is dittocad.kernel.geometry.Plane }
+        val end = plate.first {
+            (it.face.surface as dittocad.kernel.geometry.Plane).frame.z.let { n -> abs(abs(n.x) - 1) < 1e-9 } &&
+                faceX(it) < 1e-9
+        }
+        val top = plate.first { it.face.name.value.startsWith("F1.top") }
+        val shared = top.face.edges.filter { it in end.face.edges }
+        assertEquals(1, shared.size, "the top and the end meet along one edge")
+        val sizes = mainSizesOf(listOf(top, end), { Over.AIR }, camera.up, dittocad.numbers.Notation.ON_MODEL)
+        assertEquals(listOf("20", "40", "70"), sizes.map { it.text }.sorted(), "the 40 they share, once")
+        val forty = sizes.first { it.text == "40" } as Annotation.Span
+        assertEquals(
+            setOf(shared.single().startVertex.position, shared.single().endVertex.position),
+            setOf(forty.from, forty.to),
+            "on the shared edge",
+        )
+    }
+
+    private fun faceX(key: dittocad.viewport.FaceKey) = key.face.edges.maxOf { it.startVertex.position.x }
+
+    @Test
     fun aCirclesRadiusIsFromItsCentreToItsEdgeAsSeen() {
         val sizes = drivenSizes(sample.document.feature(FeatureId("F3")), values, camera).associateBy { it.label }
         val radius = sizes.getValue(SizeField.RADIUS.label).annotation as Annotation.Radius
@@ -122,6 +160,22 @@ class DrivenSizesTest {
     /** The number field opened on the model for [label], not the inspector's for the same number. */
     private fun ComposeUiTest.onModel(label: String) =
         onNode(hasTestTag("$NUMBER_FIELD:$label") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))
+
+    @Test
+    fun aSizeEditedOnTheModelIsOneUndo() = runComposeUiTest {
+        val workspace = Workspace(sample)
+        setContent { App(workspace) }
+        sample.view.select(Selection.Feature(FeatureId("F1")))
+        val before = sample.document
+        onNodeWithTag("$DRIVEN_SIZE:Distance").performClick()
+        onModel("Distance").performTextReplacement("25")
+        onModel("Distance").performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        onNodeWithTag(SIZE_EDITOR).assertDoesNotExist()
+        sample.undo()
+        assertEquals(before, sample.document, "one undo puts it back")
+        assertTrue(!sample.canUndo, "and nothing else was recorded")
+    }
 
     @Test
     fun aSizeIsEditedOnTheModelAndKeepsItsExpressionAsTyped() = runComposeUiTest {

@@ -60,6 +60,9 @@ class Session(document: Part, title: String, place: String? = null, private val 
     // The document as it was when a drag began: everything the drag changes is one edit, undone at once.
     private var gestureStart: Part? = null
 
+    /** Whether code volumes offer their top-level vals' values as controls, as well as their parameters'. */
+    var offerValues: Boolean by mutableStateOf(true)
+
     /** Starts a drag that changes the part as it goes; [endGesture] makes all it changed one edit. */
     fun beginGesture() {
         gestureStart = document
@@ -138,6 +141,8 @@ class Session(document: Part, title: String, place: String? = null, private val 
     }
 
     private fun edit(next: Part) {
+        // What changes nothing is no edit, and nothing to undo.
+        if (next == document) return
         if (gestureStart == null) {
             past = (past + document).takeLast(HISTORY)
             future = emptyList()

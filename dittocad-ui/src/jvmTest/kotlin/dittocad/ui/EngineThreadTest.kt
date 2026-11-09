@@ -22,8 +22,10 @@ class EngineThreadTest {
 
     @Test
     fun aQuickResultIsShownBeforeTheEditReturns() {
+        // Patient enough for a busy machine: what is tested is that a result within the patience is shown at once.
+        val patient = EngineThread(deliver = handed::put, patience = 5.seconds)
         var shown: Int? = null
-        engine.run({ 42 }) { shown = it }
+        patient.run({ 42 }) { shown = it }
         assertEquals(42, shown)
         assertTrue(handed.isEmpty())
     }

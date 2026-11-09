@@ -46,6 +46,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import dittocad.code.ControlValue
 import dittocad.code.units.Dimension
+import dittocad.kernel.check.MassProperties
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.topology.Body
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
@@ -64,6 +67,8 @@ import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.numbers.Notation
+import dittocad.viewport.Annotation
+import dittocad.viewport.annotate
 
 /**
  * The inspector's title for [selection]: the feature, the body, the faces or the element it shows, or with nothing
@@ -215,7 +220,7 @@ private fun NameField(name: String, onRename: (String) -> Unit) {
 
 /** What a feature makes, each drawn as its icon: the elements panel's for joining and cutting, and their kin. */
 private enum class Makes(val label: String, val icon: ImageVector) {
-    NEW_BODY("New body", Icons.Outlined.ViewInAr),
+    NEW_BODY("New volume", Icons.Outlined.ViewInAr),
     JOIN("Join", Icons.Outlined.AddCircleOutline),
     CUT("Cut", Icons.Outlined.RemoveCircleOutline),
     INTERSECT("Intersect", Icons.Outlined.JoinInner),
@@ -224,7 +229,7 @@ private enum class Makes(val label: String, val icon: ImageVector) {
 private enum class Outline(val label: String) { RECTANGLE("Rectangle"), CIRCLE("Circle") }
 
 /** How far an extrusion runs: as far as its distance, or without end. */
-private enum class Runs(val label: String) { DISTANCE("Distance"), THROUGH_ALL("Through all"), UP_TO("Up to plane") }
+private enum class Runs(val label: String) { DISTANCE("Distance"), THROUGH_ALL("Infinite"), UP_TO("Up to plane") }
 
 private fun directionLabel(direction: Direction): String = when (direction) {
     Direction.ALONG -> "Along"
@@ -272,7 +277,16 @@ private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: Feat
             Runs.THROUGH_ALL -> Extent.ThroughAll()
             Runs.UP_TO -> Extent.UpTo(planes.first().id)
         }
-        set(definition.copy(extent = extent))
+        // A volume without end can only take away: one that would add becomes a cut.
+        val adds = definition.operation == Operation.NewBody || definition.operation is Operation.Join
+        val operation = if (chosen == Runs.THROUGH_ALL &&
+            adds
+        ) {
+            Operation.Cut(definition.operation.targets ?: TargetScope())
+        } else {
+            definition.operation
+        }
+        set(definition.copy(extent = extent, operation = operation))
     }
     when (val extent = definition.extent) {
         Extent.Distance -> NumberField("Distance", definition.distance, length, { set(definition.copy(distance = it)) })
@@ -285,10 +299,8 @@ private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: Feat
     }
     if (definition.profile !is ProfileDefinition.Sketched) {
         Choice("Plane", SketchPlane.entries, definition.plane, SketchPlane::name) { set(definition.copy(plane = it)) }
-        AXES.forEachIndexed { index, axis ->
-            NumberField("Origin $axis", definition.origin[index], length, { written ->
-                set(definition.copy(origin = definition.origin.mapIndexed { at, old -> if (at == index) written else old }))
-            })
+        XyzField("Origin", definition.origin, length) { index, written ->
+            set(definition.copy(origin = definition.origin.mapIndexed { at, old -> if (at == index) written else old }))
         }
     }
     Targets(session, feature, definition.operation)
@@ -346,7 +358,7 @@ private fun OperationChoice(session: Session, feature: FeatureId, operation: Ope
         is Operation.Join -> Makes.JOIN
         is Operation.Intersect -> Makes.INTERSECT
     }
-    Choice("Makes", Makes.entries, makes, Makes::label, Makes::icon) { chosen ->
+    Choice("Type", Makes.entries, makes, Makes::label, Makes::icon) { chosen ->
         val scope = operation.targets ?: TargetScope()
         val next = when (chosen) {
             Makes.NEW_BODY -> Operation.NewBody
@@ -354,7 +366,15 @@ private fun OperationChoice(session: Session, feature: FeatureId, operation: Ope
             Makes.JOIN -> Operation.Join(scope)
             Makes.INTERSECT -> Operation.Intersect(scope)
         }
-        session.update(feature) { it.copy(definition = it.definition.withOperation(next)) }
+        session.update(feature) {
+            // What adds has an end: an infinite extrusion made to add runs a distance instead.
+            val changed = it.definition.withOperation(next)
+            val adds = next == Operation.NewBody || next is Operation.Join
+            val ended = (changed as? FeatureDefinition.Extrude)?.takeIf {
+                adds && it.extent is Extent.ThroughAll
+            }?.copy(extent = Extent.Distance)
+            it.copy(definition = ended ?: changed)
+        }
     }
 }
 
@@ -394,20 +414,25 @@ private fun CodeEditor(session: Session, feature: FeatureId, definition: Feature
     var text by remember(source) { mutableStateOf(source) }
     OperationChoice(session, feature, definition.operation)
     Targets(session, feature, definition.operation)
-    val controls = session.controls(feature)
-    if (controls.isNotEmpty()) {
-        Heading("Controls")
-        controls.forEach { control ->
-            NumberField(control.label, control.value.toString(), controlCheck(control), { written ->
-                ControlValue.parse(written)?.let { session.setControl(feature, control.id, it) }
-            })
-        }
-    }
+    ControlsSection(session, feature)
     Heading("Code")
     Field(text, { text = it }, Modifier.fillMaxWidth().height(CODE_HEIGHT), code = true, singleLine = false)
     Button(onClick = {
         session.update(feature) { it.copy(definition = definition.copy(source = text)) }
     }, enabled = text != source, modifier = Modifier.padding(vertical = 8.dp)) { Text("Run") }
+}
+
+/** The controls [feature]'s code offers, each a value to set. */
+@Composable
+private fun ControlsSection(session: Session, feature: FeatureId) {
+    val controls = session.controls(feature)
+    if (controls.isEmpty()) return
+    Heading("Controls")
+    controls.forEach { control ->
+        NumberField(control.label, control.value.toString(), controlCheck(control), { written ->
+            ControlValue.parse(written)?.let { session.setControl(feature, control.id, it) }
+        })
+    }
 }
 
 @Composable
@@ -440,17 +465,62 @@ private fun BodyInspector(session: Session, body: BodyId) {
 @Composable
 private fun FacesInspector(session: Session, selection: Selection.Faces) {
     val bodies = selection.faces.map { it.body }.distinct()
-    if (selection.faces.size >
-        1
-    ) {
+    // Several faces: what relates two of them, and what they measure together.
+    if (selection.faces.size > 1) {
         Caption(
-            "${selection.faces.size} faces on ${bodies.size} ${if (bodies.size == 1) "body" else "bodies"}",
+            "${selection.faces.size} faces on ${bodies.size} ${if (bodies.size == 1) "volume" else "volumes"}",
             Modifier.padding(top = 6.dp),
         )
+        Heading("Measures")
+        selection.faces.takeIf { it.size == 2 }?.let { relation(it[0], it[1], Units.shown) }?.let { related ->
+            ReadOnlyRow(if (related is Annotation.Angle) "Angle" else "Distance", related.text)
+        }
+        ReadOnlyRow("Total area", Units.shown.area(areaOf(selection.faces)))
+        ReadOnlyRow("Outline", Units.shown.length(outlineOf(selection.faces)))
+        return
     }
     val maker = featureOf(selection)?.let { id -> session.document.features.firstOrNull { it.id == id } } ?: return
-    FeatureInspector(session, maker, named = false)
+    val face = selection.faces.singleOrNull() ?: return
+    // A code volume is the exception: its face shows all of it, its type, targets, controls and code.
+    if (maker.definition is FeatureDefinition.Code) {
+        FeatureInspector(session, maker, named = false)
+    } else {
+        val fields = session.faceSizeFields(face)
+        if (fields.isNotEmpty()) Heading("Size")
+        var side = 0
+        fields.forEach { (own, driven) ->
+            val label = when {
+                own is Annotation.Radius -> "Radius"
+                own is Annotation.Span && own.away == null -> "Diameter"
+                // A curved face's other size runs along it: a cylinder's height.
+                face.face.surface !is Plane -> "Height"
+                else -> FACE_SIDES.getOrElse(side++) { "Size" }
+            }
+            if (driven != null) {
+                NumberField(label, driven.expression, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH), {
+                    session.setDrivenSize(maker.id, driven, it)
+                })
+            } else {
+                ReadOnlyRow(label, own.text)
+            }
+        }
+    }
+    // Any face's area and perimeter, to read: too rarely wanted to stand on the model.
+    ReadOnlyRow("Area", Units.shown.area(areaOf(listOf(face))))
+    ReadOnlyRow("Perimeter", Units.shown.length(outlineOf(listOf(face))))
 }
+
+/** A value to read, not to edit, on the inspector's grid. */
+@Composable
+private fun ReadOnlyRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+// A face's own sizes, in the order its main sizes come.
+private val FACE_SIDES = listOf("Width", "Height")
 
 /** Marks the link from a picked face to what made it. */
 const val MADE_BY = "made-by"

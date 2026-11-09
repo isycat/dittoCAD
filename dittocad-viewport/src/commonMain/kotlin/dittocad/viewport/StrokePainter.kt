@@ -13,34 +13,59 @@ internal class StrokePainter(private val view: View, private val look: Look) {
     private val solid = max(0.0, half - FADE / 2)
     private val outer = half + FADE / 2
 
-    // From one side of the line to the other: the offsets of its four rows of corners, and their opacity.
-    private val offsets = doubleArrayOf(outer, solid, -solid, -outer)
-    private val opacity = doubleArrayOf(0.0, 1.0, 1.0, 0.0)
+    // From one side of the line to the other: the offsets of its rows of corners, and their opacity; for the whole line,
+    // and for each half, from its middle out.
+    private val whole = Rows(doubleArrayOf(outer, solid, -solid, -outer), doubleArrayOf(0.0, 1.0, 1.0, 0.0))
+    private val positive = Rows(doubleArrayOf(outer, solid, 0.0), doubleArrayOf(0.0, 1.0, 1.0))
+    private val negative = Rows(doubleArrayOf(0.0, -solid, -outer), doubleArrayOf(1.0, 1.0, 0.0))
 
-    fun paint(stroke: Stroke, out: Out) {
+    /**
+     * Paints [stroke], squared off at its start and end as [capsFrom] and [capsTo] say: the whole line, or where [side]
+     * is not zero, the half on the side of the plane it lies along that [side] points out of. That half lies wholly on the plane's side of the line the plane shows as, along that line,
+     * even for a piece of the stroke that runs towards the eye and shows as hardly more than a point.
+     */
+    fun paint(stroke: Stroke, out: Out, side: Vec3 = Vec3.ZERO, capsFrom: Boolean = stroke.capsFrom, capsTo: Boolean = stroke.capsTo) {
         val (from, to) = visiblePart(stroke) ?: return
         val (ax, ay) = view.pixel(from)
         val (bx, by) = view.pixel(to)
         val length = lengthOf(bx - ax, by - ay)
-        if (length < SHORTEST) return
-        val along = Pair((bx - ax) / length, (by - ay) / length)
-        val start = if (stroke.capsFrom) ax - along.first * half.toFloat() to ay - along.second * half.toFloat() else ax to ay
-        val end = if (stroke.capsTo) bx + along.first * half.toFloat() to by + along.second * half.toFloat() else bx to by
-        val line = Line(start, end, -along.second to along.first, colorOf(stroke))
-        for (row in 0 until offsets.size - 1) {
-            if (offsets[row] != offsets[row + 1]) band(line, row, out)
+        val toward = ((side dot view.right).toFloat() to -(side dot view.up).toFloat()).let { (x, y) ->
+            lengthOf(x, y).takeIf { it > 0f }?.let { x / it to y / it }
+        }
+        val along = when {
+            // Along the plane's line, the way the stroke runs.
+            toward != null -> (-toward.second to toward.first).let { (x, y) ->
+                if (x * (bx - ax) + y * (by - ay) < 0f) -x to -y else x to y
+            }
+            length < SHORTEST -> return
+            else -> (bx - ax) / length to (by - ay) / length
+        }
+        val start = if (capsFrom) ax - along.first * half.toFloat() to ay - along.second * half.toFloat() else ax to ay
+        val end = if (capsTo) bx + along.first * half.toFloat() to by + along.second * half.toFloat() else bx to by
+        val across = -along.second to along.first
+        val line = Line(start, end, across, colorOf(stroke))
+        val rows = when {
+            toward == null -> whole
+            across.first * toward.first + across.second * toward.second > 0f -> positive
+            else -> negative
+        }
+        for (row in 0 until rows.offsets.size - 1) {
+            if (rows.offsets[row] != rows.offsets[row + 1]) band(line, rows, row, out)
         }
     }
+
+    /** A line's rows of corners from one side to the other: how far across each is, and how opaque. */
+    private class Rows(val offsets: DoubleArray, val opacity: DoubleArray)
 
     /** A line in pixels: where it starts and ends, the unit vector across it, and its colour. */
     private class Line(val start: Pair<Float, Float>, val end: Pair<Float, Float>, val across: Pair<Float, Float>, val color: Int)
 
-    /** One band of [line], between rows [row] and [row] + 1, as two triangles. */
-    private fun band(line: Line, row: Int, out: Out) {
+    /** One band of [line], between [rows]' [row] and [row] + 1, as two triangles. */
+    private fun band(line: Line, rows: Rows, row: Int, out: Out) {
         fun corner(at: Pair<Float, Float>, which: Int) = out.corner(
-            at.first + line.across.first * offsets[which].toFloat(),
-            at.second + line.across.second * offsets[which].toFloat(),
-            withAlpha(line.color, opacity[which]),
+            at.first + line.across.first * rows.offsets[which].toFloat(),
+            at.second + line.across.second * rows.offsets[which].toFloat(),
+            withAlpha(line.color, rows.opacity[which]),
         )
         corner(line.start, row)
         corner(line.start, row + 1)

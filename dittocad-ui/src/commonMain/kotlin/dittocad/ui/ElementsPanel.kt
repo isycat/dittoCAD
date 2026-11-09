@@ -34,12 +34,17 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -115,6 +120,9 @@ private fun adds(feature: Feature): Boolean = when (feature.definition.operation
 }
 
 private fun intersects(feature: Feature): Boolean = feature.definition.operation is Operation.Intersect
+
+/** Opens the part's right-button menu at a place in the window, for what was just picked. */
+val LocalRowMenu = staticCompositionLocalOf<(Offset) -> Unit> { {} }
 
 /**
  * The elements panel: what the part, or the element being edited in place, is composed of, not its history. Its
@@ -231,17 +239,27 @@ private fun TreeRow(
     val selected = session.view.selection == stands
     val doubleClick = LocalViewConfiguration.current.doubleTapTimeoutMillis
     var lastClick by remember { mutableStateOf<TimeMark?>(null) }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val menu = LocalRowMenu.current
     Row(
         Modifier.fillMaxWidth()
             .heightIn(min = ROW_HEIGHT)
             .testTag(tag)
             .background(if (selected) colors.secondaryContainer else Color.Transparent, MaterialTheme.shapes.small)
+            .onGloballyPositioned { origin = it.positionInWindow() }
             .pointerInput(stands) {
                 awaitPointerEventScope {
                     while (true) {
-                        when (awaitPointerEvent().type) {
+                        val event = awaitPointerEvent()
+                        when (event.type) {
                             PointerEventType.Enter -> session.view.pointing = stands
                             PointerEventType.Exit -> if (session.view.pointing == stands) session.view.pointing = null
+                            // The right button picks the row and opens the menu for it where the pointer is.
+                            PointerEventType.Press -> if (event.buttons.isSecondaryPressed) {
+                                session.view.select(stands)
+                                event.changes.forEach { it.consume() }
+                                menu(origin + event.changes.first().position)
+                            }
                         }
                     }
                 }

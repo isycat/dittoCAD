@@ -57,18 +57,40 @@ class HandleActions(val set: (List<Change>) -> Unit, val pick: (Handle) -> Unit)
  * handle, so the next click on the model brings its face there.
  */
 @Composable
-fun DragHandles(session: Session, handles: List<Handle>, camera: Camera, width: Int, height: Int, actions: HandleActions) {
+fun DragHandles(
+    session: Session,
+    handles: List<Handle>,
+    camera: Camera,
+    width: Int,
+    height: Int,
+    actions: HandleActions,
+    near: Boolean = false,
+) {
     val colors = MaterialTheme.colorScheme
     val arrow = with(LocalDensity.current) { ARROW.toPx() }
     val placed = handles.mapNotNull { handle -> onScreen(handle, camera, width, height)?.let { handle to it } }
     val waiting = session.view.reaching?.handle?.name
     Canvas(Modifier.fillMaxSize()) {
         placed.forEach { (handle, screen) ->
-            val colour = if (handle.name == waiting) colors.tertiary else colors.primary
+            // Near the pointer only: full close by, fading out over a zone, and gone further off, unless held.
+            val fade = if (near && session.view.dragging == null) nearness(session.view.pointer, screen, arrow) else 1f
+            if (fade <= 0f) return@forEach
+            val colour = (if (handle.name == waiting) colors.tertiary else colors.primary).let { it.copy(alpha = it.alpha * fade) }
             drawHandle(screen, arrow, colour, footOf(handle, camera, width, height, FOOT_SQUARE.toPx()))
         }
     }
     placed.forEach { (handle, screen) -> Grip(session, handle, screen, actions) }
+}
+
+/** How much a handle at [screen], its arrow [arrow] pixels long, shows with the pointer at [pointer]: 1 close by, 0 far off. */
+private fun DrawScope.nearness(pointer: Offset?, screen: ScreenHandle, arrow: Float): Float {
+    val at = pointer ?: return 0f
+    val tip = screen.at + screen.along * arrow
+    val along = ((at - screen.at).x * screen.along.x + (at - screen.at).y * screen.along.y).coerceIn(0f, arrow)
+    val distance = (at - (screen.at + screen.along * along)).getDistance()
+    val (full, gone) = NEAR_FULL.toPx() to NEAR_GONE.toPx()
+    val t = ((gone - distance) / (gone - full)).coerceIn(0f, 1f)
+    return if (tip == at) 1f else t * t * (1 + 2 * (1 - t))
 }
 
 /** Where a handle is on the screen: its foot, the unit direction its arrow points, and how many pixels a millimetre along it is. */
@@ -130,7 +152,8 @@ private fun Grip(session: Session, handle: Handle, screen: ScreenHandle, actions
                     // The change snaps, not the size: back where it was pressed, the size is exactly what it was.
                     val delta =
                         stepped(((travel.x * along.along.x + travel.y * along.along.y) / along.pixelsPerMillimetre).toDouble(), step)
-                    val length = (start + delta).coerceAtLeast(step)
+                    // A size never goes below one step; a position goes where it is dragged.
+                    val length = (start + delta).let { if (pressed.free) it else it.coerceAtLeast(step) }
                     session.view.dragging = LiveDrag(pressed, length, snap)
                     val next = if (length == start) null else pressed.drag(length)
                     if (next != last) {
@@ -212,6 +235,10 @@ private fun DrawScope.drawHandle(screen: ScreenHandle, length: Float, colour: Co
     }
     drawPath(arrowhead, colour)
 }
+
+// Near the pointer only, a handle shows fully within the first distance of it and fades out by the second.
+private val NEAR_FULL = 56.dp
+private val NEAR_GONE = 150.dp
 
 // How far a handle reaches from its foot: its arrow, with room for the grip at its end.
 val HANDLE_REACH = 44.dp

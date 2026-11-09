@@ -22,9 +22,11 @@ sealed interface Annotation {
 
     /**
      * The distance from [from] to [to]. With [away] it is drawn beside them, on the side [away] points to, with
-     * extension lines back to the geometry; without, it is drawn on them, as a diameter across its circle.
+     * extension lines back to the geometry; without, it is drawn on them, as a diameter across its circle. [normal],
+     * where a face of a part is set off in, is that face's normal out of the part: seen nearly edge-on, where [away]
+     * no longer shows, the size is set off to the side [normal] points to, off the part.
      */
-    data class Span(val from: Vec3, val to: Vec3, val away: Vec3?, override val text: String) : Annotation
+    data class Span(val from: Vec3, val to: Vec3, val away: Vec3?, override val text: String, val normal: Vec3? = null) : Annotation
 
     /** An arc's radius: an arrow from its [centre] to the arc at [to]. */
     data class Radius(val centre: Vec3, val to: Vec3, override val text: String) : Annotation
@@ -111,7 +113,13 @@ fun clearance(distance: Double, from: Vec3, to: Vec3, meshTolerance: Double, not
 private fun edgeSize(face: Face, edge: Edge, view: Vec3, tolerance: Tolerance, notation: Notation): Annotation? {
     val (start, end) = edge.startVertex.position to edge.endVertex.position
     return when (val curve = edge.curve) {
-        is Line -> Annotation.Span(start, end, outward(face, edge, tolerance), notation.length(start.distanceTo(end)))
+        is Line -> Annotation.Span(
+            start,
+            end,
+            outward(face, edge, tolerance),
+            notation.length(start.distanceTo(end)),
+            normal = face.normalAt(edge.midpoint).takeIf { face.surface is Plane },
+        )
         is Circle -> if (edge.isClosed) {
             across(curve.frame.origin, curve.frame.z, curve.radius, view, notation)
         } else {

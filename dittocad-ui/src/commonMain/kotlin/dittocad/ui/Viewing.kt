@@ -1,13 +1,20 @@
 package dittocad.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -18,8 +25,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
 import dittocad.viewport.Projection
@@ -35,6 +46,62 @@ class Viewing(private val preferences: Preferences) {
             ?: Projection.PERSPECTIVE_WITH_ORTHO_FACES,
     )
         private set
+
+    var grid: Boolean by mutableStateOf(preferences[GRID] != "off")
+        private set
+
+    /** Whether what is selected shows through what is in front of it; on at first. */
+    var selectionThrough: Boolean by mutableStateOf(preferences[THROUGH] != "off")
+        private set
+
+    /** Shows the selection through what is in front of it, or not, in every one of [parts] and those opened after. */
+    fun showSelectionThrough(shown: Boolean, parts: List<Session>) {
+        selectionThrough = shown
+        preferences[THROUGH] = if (shown) "on" else "off"
+        parts.forEach(::applyTo)
+    }
+
+    /** Whether, with ortho faces, the view goes parallel on coming face-on by orbiting too; off at first. */
+    var orthoWhenFaceOn: Boolean by mutableStateOf(preferences[ORTHO_FACE_ON] == "on")
+        private set
+
+    /** Has the view go parallel on coming face-on by orbiting, or not, in every one of [parts] and those opened after. */
+    fun orthoWhenFaceOn(on: Boolean, parts: List<Session>) {
+        orthoWhenFaceOn = on
+        preferences[ORTHO_FACE_ON] = if (on) "on" else "off"
+        parts.forEach(::applyTo)
+    }
+
+    /** When a selected volume's or element's handles show; near the pointer at first. */
+    var handleShow: HandleShow by mutableStateOf(
+        preferences[HANDLES]?.let { kept -> HandleShow.entries.firstOrNull { it.name == kept } } ?: HandleShow.NEAR,
+    )
+        private set
+
+    /** Makes [chosen] when handles show, in every one of [parts] and the parts opened after. */
+    fun choose(chosen: HandleShow, parts: List<Session>) {
+        handleShow = chosen
+        preferences[HANDLES] = chosen.name
+        parts.forEach(::applyTo)
+    }
+
+    /** Whether code volumes offer their top-level vals as controls; on at first. */
+    var offerValues: Boolean by mutableStateOf(preferences[VALUES] != "off")
+        private set
+
+    /** Has code volumes offer their top-level vals as controls or not, in every one of [parts] and those opened after. */
+    fun offerValues(offered: Boolean, parts: List<Session>) {
+        offerValues = offered
+        preferences[VALUES] = if (offered) "on" else "off"
+        parts.forEach(::applyTo)
+    }
+
+    /** Shows or hides the grid, in every one of [parts] and the parts opened after. */
+    fun showGrid(shown: Boolean, parts: List<Session>) {
+        grid = shown
+        preferences[GRID] = if (shown) "on" else "off"
+        parts.forEach(::applyTo)
+    }
 
     var orbitAbout: OrbitAbout by mutableStateOf(
         preferences[ORBIT]?.let { kept -> OrbitAbout.entries.firstOrNull { it.name == kept } } ?: OrbitAbout.SELECTION,
@@ -69,21 +136,31 @@ class Viewing(private val preferences: Preferences) {
 
     /** Has [session]'s view project, size faces and turn as chosen. */
     fun applyTo(session: Session) {
-        session.view.camera = session.view.camera.copy(projection = projection)
+        session.view.camera = session.view.camera.copy(projection = projection, orthoWhenFaceOn = orthoWhenFaceOn)
         session.view.faceSizes = faceSizes
         session.view.orbitAbout = orbitAbout
+        session.view.grid = grid
+        session.view.selectionThrough = selectionThrough
+        session.view.handleShow = handleShow
+        session.offerValues = offerValues
     }
 
     private companion object {
         const val PROJECTION = "view.projection"
         const val FACE_SIZES = "view.face-sizes"
         const val ORBIT = "view.orbit"
+        const val GRID = "view.grid"
+        const val THROUGH = "view.selection-through"
+        const val ORTHO_FACE_ON = "view.ortho-face-on"
+        const val HANDLES = "view.handles"
+        const val VALUES = "code.values"
     }
 }
 
 /**
- * The eye at the end of the status line: a menu of how the views project the model, of which sizes a picked face
- * shows and of what the view turns about, the ones in use ticked; and a reset of the part's view.
+ * The eye at the end of the status line: a menu of how the views project the model, the one in use ticked; whether a
+ * picked face shows only its significant sizes; what the view turns about, one pill of choices; and a reset of the
+ * part's view.
  */
 @Composable
 fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
@@ -101,21 +178,35 @@ fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
                     open = false
                 }
             }
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            SIZES.forEach { (sizes, title) ->
-                Choice(title, workspace.viewing.faceSizes == sizes, sizes.name) {
-                    workspace.viewing.choose(sizes, workspace.parts)
+            if (workspace.viewing.projection == Projection.PERSPECTIVE_WITH_ORTHO_FACES) {
+                Choice("Ortho when orbited face-on", workspace.viewing.orthoWhenFaceOn, ORTHO_FACE_ON_CHOICE) {
+                    workspace.viewing.orthoWhenFaceOn(!workspace.viewing.orthoWhenFaceOn, workspace.parts)
                     open = false
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            ORBITS.forEach { (about, title) ->
-                Choice(title, workspace.viewing.orbitAbout == about, about.name) {
-                    workspace.viewing.choose(about, workspace.parts)
-                    open = false
-                }
+            val significant = workspace.viewing.faceSizes == FaceSizes.OVERALL
+            Choice("Show only significant sizes", significant, SIGNIFICANT) {
+                workspace.viewing.choose(if (significant) FaceSizes.EVERY_EDGE else FaceSizes.OVERALL, workspace.parts)
+                open = false
+            }
+            OrbitRow(workspace.viewing.orbitAbout) { about ->
+                workspace.viewing.choose(about, workspace.parts)
+                open = false
+            }
+            PillRow(HANDLES_TITLE, HANDLE_SHOWS, workspace.viewing.handleShow, { "$VIEW_MENU:HANDLES:${it.name}" }) { show ->
+                workspace.viewing.choose(show, workspace.parts)
+                open = false
             }
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            Choice("Selection through objects", workspace.viewing.selectionThrough, THROUGH_CHOICE) {
+                workspace.viewing.showSelectionThrough(!workspace.viewing.selectionThrough, workspace.parts)
+                open = false
+            }
+            Choice("Grid", workspace.viewing.grid, GRID_CHOICE) {
+                workspace.viewing.showGrid(!workspace.viewing.grid, workspace.parts)
+                open = false
+            }
             Choice("Reset view", chosen = false, name = RESET) {
                 workspace.front?.view?.frameAll()
                 open = false
@@ -126,12 +217,51 @@ fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
 
 /** One of the view menu's choices, ticked where [chosen], tagged by [name]. */
 @Composable
-private fun Choice(title: String, chosen: Boolean, name: String, onClick: () -> Unit) = DropdownMenuItem(
-    text = { Text(title, style = MaterialTheme.typography.bodyMedium) },
-    leadingIcon = { Box(Modifier.size(TICK)) { if (chosen) Icon(Icons.Outlined.Check, null, Modifier.size(TICK)) } },
+private fun Choice(title: String, chosen: Boolean, name: String, onClick: () -> Unit) = MenuRow(
+    title,
     onClick = onClick,
     modifier = Modifier.testTag("$VIEW_MENU:$name"),
+    leading = { Box(Modifier.size(MENU_ICON)) { if (chosen) Icon(Icons.Outlined.Check, null, Modifier.size(MENU_ICON)) } },
 )
+
+/** The menu's row for what the view turns about: its title, then one pill of the choices, the one in use filled. */
+@Composable
+private fun <T> PillRow(title: String, options: List<Pair<T, String>>, chosen: T, tag: (T) -> String, choose: (T) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.height(MENU_ITEM_HEIGHT).padding(start = MENU_ITEM_PADDING + MENU_ICON_SLOT + MENU_TEXT_GAP, end = MENU_ITEM_PADDING),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyMedium)
+        Row(
+            Modifier.padding(start = MENU_TEXT_GAP).height(PILL_HEIGHT).clip(MaterialTheme.shapes.small)
+                .border(1.dp, colors.outline, MaterialTheme.shapes.small).selectableGroup(),
+        ) {
+            options.forEachIndexed { index, (option, name) ->
+                if (index > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(colors.outline))
+                val selected = option == chosen
+                Box(
+                    Modifier.fillMaxHeight().background(if (selected) colors.secondaryContainer else Color.Transparent)
+                        .selectable(selected = selected, role = Role.RadioButton, onClick = { choose(option) })
+                        .padding(horizontal = PILL_PADDING).testTag(tag(option)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        name,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (selected) colors.onSecondaryContainer else colors.onSurface,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The orbit row: what the view turns about, as one pill. */
+@Composable
+private fun OrbitRow(chosen: OrbitAbout, choose: (OrbitAbout) -> Unit) =
+    PillRow(ORBIT_TITLE, ORBITS, chosen, { "$VIEW_MENU:${it.name}" }, choose)
 
 /** The view menu's test tag; each choice's is this, a colon and its name. */
 const val VIEW_MENU = "view-menu"
@@ -145,19 +275,29 @@ private val PROJECTIONS = listOf(
     Projection.PERSPECTIVE_WITH_ORTHO_FACES to "Perspective with Ortho Faces",
 )
 
-// What the view turns about, each with its title; and the reset's name.
-private val ORBITS = listOf(
-    OrbitAbout.SELECTION to "Orbit around selection",
-    OrbitAbout.CENTRE to "Orbit around view centre",
-)
-private const val RESET = "RESET"
+// What the view turns about, each with its title, in the order the menu offers them; and the toggle's and reset's names.
+private const val ORBIT_TITLE = "Orbit around"
+private const val HANDLES_TITLE = "Handles"
 
-// Which sizes a picked face shows, each with its title.
-private val SIZES = listOf(
-    FaceSizes.OVERALL to "Main sizes",
-    FaceSizes.EVERY_EDGE to "Every edge's size",
+// When a selected volume's or element's handles show, each with its title.
+private val HANDLE_SHOWS = listOf(HandleShow.ALWAYS to "Always", HandleShow.NEAR to "Near pointer", HandleShow.OFF to "Off")
+private val ORBITS = listOf(
+    OrbitAbout.CENTRE to "View",
+    OrbitAbout.SELECTION to "Selection",
+    OrbitAbout.CURSOR to "Cursor",
 )
+private const val SIGNIFICANT = "SIGNIFICANT"
+private const val RESET = "RESET"
+private const val GRID_CHOICE = "GRID"
+private const val THROUGH_CHOICE = "SELECTION_THROUGH"
+private const val ORTHO_FACE_ON_CHOICE = "ORTHO_FACE_ON"
+
+// The orbit's pill: its height and each choice's room either side.
+private val PILL_HEIGHT = 24.dp
+
+// The room a menu row keeps for its icon, at least, whatever the icon's size.
+private val MENU_ICON_SLOT = 24.dp
+private val PILL_PADDING = 10.dp
 
 private val VIEW_BUTTON = 34.dp
 private val VIEW_ICON = 20.dp
-private val TICK = 20.dp

@@ -3,6 +3,7 @@ package dittocad.code
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.code.units.Unit
+import kotlin.math.pow
 
 /**
  * A value as maths or a script defines it: what a parameter, a dimension or an argument is. Exact: a literal keeps the
@@ -43,17 +44,50 @@ enum class Operator(val symbol: Char, val precedence: Int, val verb: String) {
     }
 }
 
-/** The functions maths and scripts share, each with the number of arguments it takes. */
-enum class MathFunction(val arity: Int) {
+/**
+ * The functions maths and scripts share, named as `kotlin.math` names them, each with the number of arguments it takes;
+ * without `random` (a model evaluates the same every time). Trigonometry takes an
+ * angle, or a plain number as radians; the inverses give angles. [PI] and [E] are constants: functions of nothing.
+ */
+enum class MathFunction(val arity: Int, private val symbol: String? = null) {
     SQRT(1),
+    CBRT(1),
     SIN(1),
     COS(1),
+    TAN(1),
+    ASIN(1),
+    ACOS(1),
+    ATAN(1),
+    ATAN2(2),
+    SINH(1),
+    COSH(1),
+    TANH(1),
+    ASINH(1),
+    ACOSH(1),
+    ATANH(1),
+    EXP(1),
+    LN(1),
+    LOG10(1),
+    LOG2(1),
+    LOG(2),
+    POW(2),
     ABS(1),
+    SIGN(1),
+    FLOOR(1),
+    CEIL(1),
+    ROUND(1),
+    TRUNCATE(1),
     MIN(2),
     MAX(2),
+    HYPOT(2),
+    PI(0, "PI"),
+    E(0, "E"),
     ;
 
-    val written: String get() = name.lowercase()
+    val written: String get() = symbol ?: name.lowercase()
+
+    /** A constant, written without parentheses: `PI`. */
+    val isConstant: Boolean get() = arity == 0
 
     companion object {
         fun named(text: String): MathFunction? = entries.firstOrNull { it.written == text }
@@ -117,25 +151,81 @@ private fun arithmetic(operator: Operator, left: Quantity, right: Quantity): Qua
 private fun sameDimension(operator: Operator, left: Quantity, right: Quantity, result: () -> Quantity): Quantity =
     if (left.dimension == right.dimension) result() else fail("cannot ${operator.verb} ${left.dimension} and ${right.dimension}")
 
+/** [function] at [arguments], as `kotlin.math` computes it: `sqrt` of a negative number is NaN, for what reads it to report. */
 private fun function(function: MathFunction, arguments: List<Quantity>): Quantity {
+    if (function == MathFunction.PI) return Quantity.number(kotlin.math.PI)
+    if (function == MathFunction.E) return Quantity.number(kotlin.math.E)
     val first = arguments.first()
+    val second = arguments.getOrNull(1)
+    fun plain(value: Quantity) = number(function, value)
     return when (function) {
-        MathFunction.SQRT -> {
-            val (length, angle) = first.dimension.length to first.dimension.angle
-            if (length % 2 != 0 || angle % 2 != 0) fail("cannot take the square root of ${first.dimension}")
-            Quantity(kotlin.math.sqrt(first.value), Dimension(length / 2, angle / 2))
-        }
+        MathFunction.SQRT -> root(function, first, SQUARE) { kotlin.math.sqrt(it) }
+        MathFunction.CBRT -> root(function, first, CUBE) { kotlin.math.cbrt(it) }
         MathFunction.SIN -> Quantity.number(kotlin.math.sin(angle(function, first)))
         MathFunction.COS -> Quantity.number(kotlin.math.cos(angle(function, first)))
+        MathFunction.TAN -> Quantity.number(kotlin.math.tan(angle(function, first)))
+        MathFunction.ASIN -> Quantity(kotlin.math.asin(plain(first)), Dimension.ANGLE)
+        MathFunction.ACOS -> Quantity(kotlin.math.acos(plain(first)), Dimension.ANGLE)
+        MathFunction.ATAN -> Quantity(kotlin.math.atan(plain(first)), Dimension.ANGLE)
+        MathFunction.ATAN2 -> Quantity(kotlin.math.atan2(first.value, alike(function, first, second!!).value), Dimension.ANGLE)
+        MathFunction.SINH -> Quantity.number(kotlin.math.sinh(plain(first)))
+        MathFunction.COSH -> Quantity.number(kotlin.math.cosh(plain(first)))
+        MathFunction.TANH -> Quantity.number(kotlin.math.tanh(plain(first)))
+        MathFunction.ASINH -> Quantity.number(kotlin.math.asinh(plain(first)))
+        MathFunction.ACOSH -> Quantity.number(kotlin.math.acosh(plain(first)))
+        MathFunction.ATANH -> Quantity.number(kotlin.math.atanh(plain(first)))
+        MathFunction.EXP -> Quantity.number(kotlin.math.exp(plain(first)))
+        MathFunction.LN -> Quantity.number(kotlin.math.ln(plain(first)))
+        MathFunction.LOG10 -> Quantity.number(kotlin.math.log10(plain(first)))
+        MathFunction.LOG2 -> Quantity.number(kotlin.math.log2(plain(first)))
+        MathFunction.LOG -> Quantity.number(kotlin.math.log(plain(first), plain(second!!)))
+        MathFunction.POW -> power(first, plain(second!!))
         MathFunction.ABS -> Quantity(kotlin.math.abs(first.value), first.dimension)
+        MathFunction.SIGN -> Quantity.number(kotlin.math.sign(first.value))
+        MathFunction.FLOOR -> Quantity.number(kotlin.math.floor(plain(first)))
+        MathFunction.CEIL -> Quantity.number(kotlin.math.ceil(plain(first)))
+        MathFunction.ROUND -> Quantity.number(kotlin.math.round(plain(first)))
+        MathFunction.TRUNCATE -> Quantity.number(kotlin.math.truncate(plain(first)))
         MathFunction.MIN, MathFunction.MAX -> {
-            val second = arguments[1]
-            if (first.dimension != second.dimension) fail("cannot compare ${first.dimension} and ${second.dimension}")
+            alike(function, first, second!!)
             val firstWins = if (function == MathFunction.MIN) first.value <= second.value else first.value >= second.value
             if (firstWins) first else second
         }
+        MathFunction.HYPOT -> Quantity(kotlin.math.hypot(first.value, alike(function, first, second!!).value), first.dimension)
+        MathFunction.PI, MathFunction.E -> error("constants are answered above")
     }
 }
 
-private fun angle(function: MathFunction, value: Quantity): Double =
-    if (value.dimension == Dimension.ANGLE) value.value else fail("${function.written} expects an angle but got ${value.dimension}")
+private const val SQUARE = 2
+
+private const val CUBE = 3
+
+/** The [degree]th root, of a quantity whose dimension it divides: the side of an area is a length. */
+private inline fun root(function: MathFunction, value: Quantity, degree: Int, root: (Double) -> Double): Quantity {
+    val (length, angle) = value.dimension.length to value.dimension.angle
+    if (length % degree != 0 || angle % degree != 0) fail("cannot take the ${function.written} of ${value.dimension}")
+    return Quantity(root(value.value), Dimension(length / degree, angle / degree))
+}
+
+/** [base] to the [exponent]: any power of a plain number, a whole power of a length or an angle. */
+private fun power(base: Quantity, exponent: Double): Quantity {
+    if (base.dimension == Dimension.NONE) return Quantity.number(base.value.pow(exponent))
+    if (exponent != kotlin.math.floor(exponent)) fail("a power of ${base.dimension} must be a whole number")
+    val whole = exponent.toInt()
+    return Quantity(base.value.pow(whole), Dimension(base.dimension.length * whole, base.dimension.angle * whole))
+}
+
+private fun angle(function: MathFunction, value: Quantity): Double = when (value.dimension) {
+    Dimension.ANGLE, Dimension.NONE -> value.value
+    else -> fail("${function.written} expects an angle but got ${value.dimension}")
+}
+
+private fun number(function: MathFunction, value: Quantity): Double =
+    if (value.dimension == Dimension.NONE) value.value else fail("${function.written} expects a plain number but got ${value.dimension}")
+
+/** [second], when it has [first]'s dimension, as [function] needs. */
+private fun alike(function: MathFunction, first: Quantity, second: Quantity): Quantity = if (first.dimension == second.dimension) {
+    second
+} else {
+    fail("${function.written} needs values of one kind, not ${first.dimension} and ${second.dimension}")
+}

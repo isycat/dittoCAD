@@ -4,6 +4,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
@@ -43,6 +44,12 @@ class PartView(private val session: Session) {
     /** A view to turn to, which the viewport eases towards and then lets go of. */
     var turning: Vec3? by mutableStateOf(null)
 
+    /**
+     * Quarter turns about the vertical asked for, as [dittocad.viewport.Camera.spun] takes them, which the viewport eases
+     * through in turn; those asked for while it turns are added on, and it lets go of them all once it is there.
+     */
+    var spinning: Int by mutableStateOf(0)
+
     /** A handle clicked: the next click on the model brings its size to what it picks; null while nothing waits. */
     var reaching: Reaching? by mutableStateOf(null)
 
@@ -57,6 +64,18 @@ class PartView(private val session: Session) {
 
     /** The faces under a press held still, listed for picking one through the others; null while none is. */
     var through: Through? by mutableStateOf(null)
+
+    /** Where the pointer is over the viewport, in its pixels; null while it is elsewhere. */
+    var pointer: Offset? by mutableStateOf(null)
+
+    /** When the handles of a selected volume or element show: always, near the pointer, or never. */
+    var handleShow: HandleShow by mutableStateOf(HandleShow.NEAR)
+
+    /** Whether what is selected shows through what is in front of it. */
+    var selectionThrough: Boolean by mutableStateOf(true)
+
+    /** Whether the grid on the XY plane shows. */
+    var grid: Boolean by mutableStateOf(true)
 
     /** What the view turns about. */
     var orbitAbout: OrbitAbout by mutableStateOf(OrbitAbout.SELECTION)

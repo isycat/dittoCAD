@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
@@ -152,6 +153,15 @@ class WindowContentTest {
         assertEquals("left,collapsed,272", preferences["panel.elements"], "a click on the title bar folds it")
         title.performClick()
         assertEquals("left,open,272", preferences["panel.elements"], "and opens it again")
+        // A click with a little shake in it is still a click: the title bar holds still within its dead zone.
+        title.performMouseInput {
+            press()
+            moveBy(Offset(3f, 2f))
+            release()
+        }
+        waitForIdle()
+        assertEquals("left,collapsed,272", preferences["panel.elements"], "a shaky click folds it and moves nothing")
+        title.performClick()
         // Carried into the middle, it floats where it is let go.
         title.performMouseInput {
             press()
@@ -249,6 +259,20 @@ class WindowContentTest {
     }
 
     @Test
+    fun anInfiniteExtentAndAnAddingTypeNeverClash() = runComposeUiTest {
+        val workspace = workspace()
+        val session = checkNotNull(workspace.front)
+        val plate = dittocad.model.document.FeatureId("F1")
+        session.view.select(Selection.Feature(plate))
+        setContent { App(workspace) }
+        onNodeWithText("Infinite").performClick()
+        waitForIdle()
+        val cut = session.document.feature(plate).definition as dittocad.model.document.FeatureDefinition.Extrude
+        assertTrue(cut.operation is dittocad.model.document.Operation.Cut, "an infinite plate cuts: ${cut.operation}")
+        assertTrue(session.evaluation.problems.none { "without end" in it.message }, "${session.evaluation.problems}")
+    }
+
+    @Test
     fun theEyeAtTheStatusLinesEndChoosesHowViewsProjectAndKeepsTheChoice() = runComposeUiTest {
         val preferences = RunPreferences()
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
@@ -259,6 +283,9 @@ class WindowContentTest {
         onNodeWithText("Orthographic").assertExists()
         onNodeWithText("Perspective").assertExists()
         onNodeWithText("Perspective with Ortho Faces").assertExists()
+        // As compact as every other menu's rows.
+        onNodeWithTag("$VIEW_MENU:RESET").assertHeightIsEqualTo(MENU_ITEM_HEIGHT)
+        onNodeWithTag("$VIEW_MENU:${Projection.ORTHOGRAPHIC.name}").assertHeightIsEqualTo(MENU_ITEM_HEIGHT)
         onNodeWithTag("$VIEW_MENU:${Projection.ORTHOGRAPHIC.name}").performClick()
         assertEquals(Projection.ORTHOGRAPHIC, session.view.camera.projection)
         assertTrue(session.view.camera.orthographic, "the view is parallel")
@@ -268,11 +295,26 @@ class WindowContentTest {
         assertEquals(Projection.ORTHOGRAPHIC, checkNotNull(workspace.front).view.camera.projection, "a new part takes the choice")
         assertEquals(FaceSizes.OVERALL, session.view.faceSizes, "a face shows its overall sizes at first")
         onNodeWithTag(VIEW_MENU).performClick()
-        onNodeWithTag("$VIEW_MENU:${FaceSizes.EVERY_EDGE.name}").performClick()
-        assertEquals(FaceSizes.EVERY_EDGE, session.view.faceSizes)
+        onNodeWithText("Show only significant sizes").assertExists()
+        onNodeWithTag("$VIEW_MENU:SIGNIFICANT").performClick()
+        assertEquals(FaceSizes.EVERY_EDGE, session.view.faceSizes, "one item toggles the sizes")
+        onNodeWithTag(VIEW_MENU).performClick()
+        onNodeWithText("Orbit around").assertExists()
+        listOf("View", "Selection", "Cursor").forEach { onNodeWithText(it).assertExists() }
+        onNodeWithTag("$VIEW_MENU:${OrbitAbout.CURSOR.name}").performClick()
+        assertEquals(OrbitAbout.CURSOR, session.view.orbitAbout, "one row chooses what the view turns about")
         val next = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
         assertEquals(Projection.ORTHOGRAPHIC, checkNotNull(next.front).view.camera.projection, "the choice is kept between runs")
         assertEquals(FaceSizes.EVERY_EDGE, checkNotNull(next.front).view.faceSizes, "and so is which sizes a face shows")
+        assertEquals(OrbitAbout.CURSOR, checkNotNull(next.front).view.orbitAbout, "and what the view turns about")
+        assertTrue(session.view.grid, "the grid shows at first")
+        onNodeWithTag(VIEW_MENU).performClick()
+        onNodeWithTag("$VIEW_MENU:GRID").performClick()
+        assertTrue(!session.view.grid, "the eye menu hides it")
+        assertTrue(
+            !checkNotNull(Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences).front).view.grid,
+            "and that is kept",
+        )
     }
 
     @Test

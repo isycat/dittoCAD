@@ -464,8 +464,6 @@ class BlendCorpusTest {
             }
         }
         assertTrue(kotlin.math.abs(meshVolume / checkedProperties(result).volume - 1) < 2e-3, "mesh volume $meshVolume")
-        val all = meeting + edge(stepped, "step.side1", "box.side0")
-        assertNotBuiltYet(Blends.fillet(stepped, all, r, "f"), "both kinds")
     }
 
     /** The step of the wrap test with its riser's far end moved [lean] along x, turning the riser about the vertical. */
@@ -537,13 +535,6 @@ class BlendCorpusTest {
             checkedProperties(filleted).volume,
             what = "the fillets against their swept sections cut away",
         )
-    }
-
-    @Test
-    fun threeOfFourEdgesFilletedAtAVertexAreNotBuiltYet() {
-        val body = pyramid()
-        val three = (0..2).flatMap { edge(body, "c$it.bottom", "c${it + 1}.bottom") }
-        assertNotBuiltYet(Blends.fillet(body, three, 1.0, "f"), "some but not all")
     }
 
     /** A pyramid whose four faces slope unevenly to an apex at (10, 15, 15), so fillets at its apex have balls meeting at no one point. */

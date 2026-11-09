@@ -12,6 +12,7 @@ import com.sunnychung.lib.multiplatform.kotlite.model.IntValue
 import com.sunnychung.lib.multiplatform.kotlite.model.KotlinValueHolder
 import com.sunnychung.lib.multiplatform.kotlite.model.LibraryModule
 import com.sunnychung.lib.multiplatform.kotlite.model.LongValue
+import com.sunnychung.lib.multiplatform.kotlite.model.NumberValue
 import com.sunnychung.lib.multiplatform.kotlite.model.ProvidedClassDefinition
 import com.sunnychung.lib.multiplatform.kotlite.model.RuntimeValue
 import com.sunnychung.lib.multiplatform.kotlite.model.SourcePosition
@@ -19,6 +20,7 @@ import com.sunnychung.lib.multiplatform.kotlite.model.StringValue
 import com.sunnychung.lib.multiplatform.kotlite.model.UnitValue
 import dittocad.code.Axis
 import dittocad.code.ControlId
+import dittocad.code.ControlValue
 import dittocad.code.Decimal
 import dittocad.code.Declarations
 import dittocad.code.DeclaredBody
@@ -108,36 +110,54 @@ internal class ScriptRun(
         }
     }
 
-    /** [subject] with [unit]: exact for a literal or a whole number, refused for a number the script computed in binary. */
+    /**
+     * [subject] with [unit]: exact for a literal, a whole number or a number a function defines (`sqrt(2.0).mm` is
+     * `sqrt(2.0) * 1.mm`), refused for a number the script computed in binary.
+     */
     fun measure(subject: RuntimeValue, unit: Unit, interpreter: Interpreter): Measure {
         val (expression, value) = number(subject, interpreter)
-        val literal = when (expression) {
-            is Expression.Literal -> expression.copy(unit = unit)
-            is Expression.Negation -> Expression.Negation((expression.operand as Expression.Literal).copy(unit = unit))
-            else -> expression
+        val operand = (expression as? Expression.Negation)?.operand ?: expression
+        val measured = when {
+            operand is Expression.Literal && operand.unit == null ->
+                operand.copy(unit = unit).let { if (expression is Expression.Negation) Expression.Negation(it) else it }
+            else -> Expression.Binary(Operator.TIMES, expression, Expression.Literal(Decimal.of(1), unit))
         }
-        return Measure(literal, Quantity.of(value, unit))
+        return Measure(measured, Quantity.of(value, unit))
     }
 
-    /** A plain number as an exact expression and its value. */
+    /** A plain number as an exact expression and its value; a number the script computed in binary is refused. */
     fun number(subject: RuntimeValue, interpreter: Interpreter): Pair<Expression, Double> {
-        val (literal, value) = when (subject) {
-            is IntValue -> subject.literal to subject.value.toDouble()
-            is LongValue -> subject.literal to subject.value.toDouble()
-            is DoubleValue -> subject.literal to subject.value
-            else -> throw ScriptFailure("expected a number", interpreter.providedCallPosition)
-        }
-        val written = literal?.let { source.controlAt(at(it.index)) }
+        val value = (subject as? NumberValue<*>)?.value?.toDouble()
+            ?: throw ScriptFailure("expected a number", interpreter.providedCallPosition)
+        val exact = exactly(subject) ?: throw ScriptFailure(
+            "this number is binary floating point, computed by the script, so it cannot reach the model exactly; " +
+                "write it as a literal, or compute with lengths, angles and the maths functions",
+            interpreter.providedCallPosition,
+        )
+        return exact to value
+    }
+
+    /**
+     * What a plain number is exactly: a literal as written, a whole number, or what a maths function defines it as;
+     * null for a number the script computed in binary floating point, or for what is not a number.
+     */
+    fun exactly(subject: RuntimeValue): Expression? = when (subject) {
+        is IntValue -> written(subject.literal, subject.value.toDouble(), isWhole = true)
+        is LongValue -> written(subject.literal, subject.value.toDouble(), isWhole = true)
+        is DoubleValue -> subject.definition as? Expression ?: written(subject.literal, subject.value, isWhole = false)
+        else -> null
+    }
+
+    /** The literal written at [literal] with its sign, or else a whole number as its digits: null for a binary double. */
+    private fun written(literal: SourcePosition?, value: Double, isWhole: Boolean): Expression? {
+        val control = literal?.let { source.controlAt(at(it.index)) }
         val unsigned = when {
-            written != null -> Expression.Literal(written.value.number, control = written.id)
-            subject is DoubleValue -> throw ScriptFailure(
-                "this number is binary floating point, computed by the script, so it cannot reach the model exactly; " +
-                    "write it as a literal, or compute with lengths and angles",
-                interpreter.providedCallPosition,
-            )
-            else -> Expression.Literal(Decimal.of(kotlin.math.abs(value.toLong())))
+            // A number's control holds a number.
+            control != null -> Expression.Literal((control.value as ControlValue.Number).number, control = control.id)
+            isWhole -> Expression.Literal(Decimal.of(kotlin.math.abs(value.toLong())))
+            else -> null
         }
-        return (if (value < 0) Expression.Negation(unsigned) else unsigned) to value
+        return unsigned?.let { if (value < 0) Expression.Negation(it) else it }
     }
 
     /** Notes that the literal behind [measure], if it is one written directly (with its sign), sets [role]. */
@@ -156,7 +176,7 @@ internal class ScriptRun(
 
     fun declareBody(name: String, solid: Solid, interpreter: Interpreter) {
         checkName(name, interpreter)
-        val span = source.declaration(Declarer.BODY, name)?.span ?: source.spanAt(at(interpreter.providedCallPosition.index))
+        val span = source.declaration(Declarer.VOLUME, name)?.span ?: source.spanAt(at(interpreter.providedCallPosition.index))
         bodies += DeclaredBody(name, named(solid, name), span)
     }
 
@@ -221,11 +241,13 @@ internal fun modelParameters(slot: RunSlot, model: Map<String, ScriptType>): Lis
 }
 
 /**
- * The modelling API scripts call: units on numbers, lengths and angles, solids, and the declarations of a model. One
- * instance serves every compilation of a front end; it acts on the run in [slot].
+ * The modelling API scripts call: units on numbers, lengths and angles, solids, the declarations of a model, and maths
+ * ([ScriptMaths]). One instance serves every compilation of a front end; it acts on the run in [slot].
  */
 internal class ModellingModule(private val slot: RunSlot) : LibraryModule("dittoCAD") {
     private val run: ScriptRun get() = slot.run
+
+    private val maths = ScriptMaths(slot)
 
     override val classes = ScriptType.entries.map { it.clazz }
 
@@ -242,9 +264,9 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
         }
     }
 
-    override val globalProperties: List<GlobalProperty> = emptyList()
+    override val globalProperties: List<GlobalProperty> = maths.constants
 
-    override val functions: List<CustomFunctionDefinition> = arithmetic() + solids() + declarations()
+    override val functions: List<CustomFunctionDefinition> = arithmetic() + solids() + declarations() + maths.functions
 
     private fun arithmetic(): List<CustomFunctionDefinition> = listOf(ScriptType.LENGTH, ScriptType.ANGLE).flatMap { type ->
         val t = type.written
@@ -299,10 +321,10 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
             global("union", s, listOf("solids" to s), vararg = true) { i, args -> solid(Solid.Union(solids(args[0], i)), i) },
             global("union", s, listOf("solids" to "List<$s>")) { i, args -> solid(Solid.Union(solids(args[0], i)), i) },
             global("intersect", s, listOf("solids" to s), vararg = true) { i, args -> solid(Solid.Intersection(solids(args[0], i)), i) },
-            member(s, "subtract", s, listOf("tools" to s), vararg = true) { i, subject, args ->
+            member(s, "cut", s, listOf("tools" to s), vararg = true) { i, subject, args ->
                 solid(Solid.Subtraction(solidOf(subject), solids(args[0], i)), i)
             },
-            global("subtract", s, listOf("target" to s, "tools" to s), vararg = true) { i, args ->
+            global("cut", s, listOf("target" to s, "tools" to s), vararg = true) { i, args ->
                 solid(Solid.Subtraction(solidOf(args[0]), solids(args[1], i)), i)
             },
         )
@@ -336,7 +358,7 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
         global(written, ScriptType.LENGTH_PARAMETER.written, listOf("value" to ScriptType.LENGTH.written)) { i, args ->
             parameterOf(ScriptType.LENGTH_PARAMETER, Pending(measure(args[0]), role), i)
         }
-    } + global("body", "Unit", listOf("name" to "String", "solid" to ScriptType.SOLID.written)) { i, args ->
+    } + global("volume", "Unit", listOf("name" to "String", "solid" to ScriptType.SOLID.written)) { i, args ->
         run.declareBody((args[0] as StringValue).value, solidOf(args[1]), i)
         UnitValue
     }
@@ -377,9 +399,9 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
     }
 }
 
-private val API_POSITION = SourcePosition("dittoCAD", 1, 1)
+internal val API_POSITION = SourcePosition("dittoCAD", 1, 1)
 
-private val NUMBER_TYPES = listOf("Int", "Long", "Double")
+internal val NUMBER_TYPES = listOf("Int", "Long", "Double")
 
 internal fun wrap(type: ScriptType, measure: Measure, interpreter: Interpreter): RuntimeValue =
     DelegatedValue(measure, type.clazz, symbolTable = interpreter.symbolTable())
@@ -387,7 +409,7 @@ internal fun wrap(type: ScriptType, measure: Measure, interpreter: Interpreter):
 private fun solid(solid: Solid, interpreter: Interpreter): RuntimeValue =
     DelegatedValue(solid, ScriptType.SOLID.clazz, symbolTable = interpreter.symbolTable())
 
-private fun measure(value: RuntimeValue?): Measure = (value as KotlinValueHolder<*>).value as Measure
+internal fun measure(value: RuntimeValue?): Measure = (value as KotlinValueHolder<*>).value as Measure
 
 /** What a parameter delegate holds: the value it declares, and the role it declares it with, if any. */
 private data class Pending(val measure: Measure, val role: ParameterRole?)
@@ -399,7 +421,7 @@ private fun pendingOf(value: RuntimeValue?): Pending = (value as KotlinValueHold
 
 private fun solidOf(value: RuntimeValue?): Solid = (value as KotlinValueHolder<*>).value as Solid
 
-private fun definition(
+internal fun definition(
     receiver: String?,
     name: String,
     returns: String,
@@ -419,7 +441,7 @@ private fun definition(
     executable = { interpreter, subject, args, _ -> run(interpreter, subject, args) },
 )
 
-private fun operator(
+internal fun operator(
     receiver: String,
     name: String,
     returns: String,
@@ -427,7 +449,7 @@ private fun operator(
     run: (Interpreter, RuntimeValue, List<RuntimeValue>) -> RuntimeValue,
 ) = member(receiver, name, returns, parameters.mapIndexed { index, type -> "p$index" to type }, setOf(FunctionModifier.operator), run = run)
 
-private fun member(
+internal fun member(
     receiver: String,
     name: String,
     returns: String,
@@ -439,7 +461,7 @@ private fun member(
     run(interpreter, checkNotNull(subject) { "$receiver.$name is called on a value" }, args)
 }
 
-private fun global(
+internal fun global(
     name: String,
     returns: String,
     parameters: List<Pair<String, String>>,

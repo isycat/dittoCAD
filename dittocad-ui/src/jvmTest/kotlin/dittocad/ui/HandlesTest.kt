@@ -1,14 +1,18 @@
 package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performMultiModalInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureDefinition
@@ -17,6 +21,8 @@ import dittocad.model.evaluation.makerOf
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Handles on the model move an extrusion's faces, as one edit; a parameter a size names keeps its link. */
@@ -104,6 +110,52 @@ class HandlesTest {
         val face = aim.reachAt(distance, pixel(Vec3(20.0, 20.0, 20.0)))
         assertEquals(Snapped.FACE, face?.on)
         assertEquals(20.0, face!!.length, 1e-6, "the top's own plane is where the distance already reaches")
+    }
+
+    @Test
+    fun withCtrlATargetIsAPlaneThroughTheOrigin() {
+        val camera = sample.view.camera.turnedTo(StandardView.FRONT.direction)
+        val size = 1024 to 768
+        val aim = Aim(sample.scene, dittocad.viewport.Picking(sample.scene), camera, size, snap = 10f)
+        val distance = handles().single { it.name == HandleName.DISTANCE }
+        fun pixel(point: Vec3) = camera.project(point, size.first, size.second)!!.pixel.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+        // From the front, YZ and XY are seen edge-on, as lines; XZ face-on, behind the plate's front.
+        val onLine = aim.reachAt(distance, pixel(Vec3(0.0, 0.0, 35.0)) + Offset(4f, 0f), planes = true)
+        assertEquals(OriginPlane.YZ, onLine?.plane, "near the YZ plane's line")
+        assertEquals(Snapped.PLANE, onLine?.on)
+        assertEquals(35.0, onLine!!.length, 1e-3, "the top brought up to the height pointed at on it")
+        val over = aim.reachAt(distance, pixel(Vec3(30.0, 0.0, 10.0)), planes = true)
+        assertEquals(OriginPlane.XZ, over?.plane, "over the plate, the plane behind it")
+        assertEquals(10.0, over!!.length, 1e-3)
+        assertEquals(Snapped.FACE, aim.reachAt(distance, pixel(Vec3(30.0, 0.0, 10.0)))?.on, "without Ctrl, the plate's front")
+        assertTrue(aim.planesHalf >= 70.0, "the planes reach past the model: ${aim.planesHalf}")
+    }
+
+    @Test
+    fun holdingCtrlWhileAHandleWaitsShowsThePlanesAndAClickBringsTheFaceToOne() = runComposeUiTest {
+        sample.view.select(Selection.Feature(plate))
+        sample.view.camera = sample.view.camera.turnedTo(StandardView.FRONT.direction)
+        setContent { App(Workspace(sample)) }
+        onNodeWithTag("$DRAG_HANDLE:${HandleName.DISTANCE}").performMouseInput { click(center) }
+        waitForIdle()
+        val waiting = assertNotNull(sample.view.reaching, "a plain click on a handle waits for a target")
+        val model = onNodeWithContentDescription("model view")
+        var at = Offset.Zero
+        model.performMultiModalInput {
+            at = sample.view.camera.project(Vec3(0.0, 0.0, 35.0), width, height)!!.pixel.let { Offset(it.x.toFloat() + 4f, it.y.toFloat()) }
+            key { keyDown(Key.CtrlLeft) }
+            mouse { moveTo(at) }
+        }
+        waitForIdle()
+        assertTrue(waiting.planes, "Ctrl shows the planes")
+        assertEquals(OriginPlane.YZ, waiting.toward?.plane, "the pointer is by the YZ plane's line")
+        model.performMultiModalInput {
+            mouse { click(at) }
+            key { keyUp(Key.CtrlLeft) }
+        }
+        waitForIdle()
+        assertNull(sample.view.reaching, "the click reached it")
+        assertEquals(35.0, handles().single { it.name == HandleName.DISTANCE }.length, 1e-3, "the top is where the plane was pointed at")
     }
 
     @Test

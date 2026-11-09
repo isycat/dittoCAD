@@ -27,7 +27,7 @@ class CompileCacheTest {
 
     @Test
     fun theModelsParametersChangingRunsTheCompiledScript() {
-        val source = "val count = if (w > 15.mm) 3 else 1\nvar i = 0\nwhile (i < count) {\n    body(\"b\$i\", box(w, w, w))\n    i++\n}"
+        val source = "val count = if (w > 15.mm) 3 else 1\nvar i = 0\nwhile (i < count) {\n    volume(\"b\$i\", box(w, w, w))\n    i++\n}"
         listOf(10.0, 20.0, 12.0, 40.0).forEach { width ->
             val bodies = accepted(runAsFresh(source, mapOf("w" to Quantity.length(width)))).declarations.bodies
             assertEquals(if (width > 15) 3 else 1, bodies.size, "with w = $width mm")
@@ -39,7 +39,7 @@ class CompileCacheTest {
 
     @Test
     fun aControlsEditRunsTheCompiledScriptWithTheNumberAsEdited() {
-        val source = "val size by param(40.mm)\nbody(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
+        val source = "val size by param(40.mm)\nvolume(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
         val controls = accepted(runAsFresh(source)).controls
         fun edit(text: String, id: String, value: String) =
             accepted(scripts.withControl(text, ControlId(id), assertNotNull(ControlValue.parse(value)))).also { runAsFresh(it) }
@@ -47,7 +47,7 @@ class CompileCacheTest {
         assertEquals(1, scripts.compilations, "a control dragged through eleven values, to three digits")
         val edited = edit(edit(dragged, "block#1", "-3 mm"), "block#0", "1 in")
         assertEquals(
-            "val size by param(125.mm)\nbody(\"block\", box(size, size, 1.inch).move(-3.mm, 0.mm, 0.mm))\n",
+            "val size by param(125.mm)\nvolume(\"block\", box(size, size, 1.inch).move(-3.mm, 0.mm, 0.mm))\n",
             edited,
         )
         val script = accepted(scripts.run(edited, emptyMap()))
@@ -60,7 +60,7 @@ class CompileCacheTest {
 
     @Test
     fun diagnosticsAfterAnEditSayWhereTheEditedTextIsWrong() {
-        val source = "val w by param(5.mm)\nval k = 0.1 + 0.2\nbody(\"b\", box(k.mm, 1.mm, 1.mm))"
+        val source = "val w by param(5.mm)\nval k = 0.1 + 0.2\nvolume(\"b\", box(k.mm, 1.mm, 1.mm))"
         rejected(runAsFresh(source))
         val edited = source.replace("5.mm", "12345.mm").replace("0.1 +", "0.125 +")
         val diagnostic = rejected(runAsFresh(edited))
@@ -71,29 +71,33 @@ class CompileCacheTest {
 
     @Test
     fun aStructuralEditCompilesOnceAndUndoingItCompilesNothing() {
-        val first = "body(\"a\", box(10.mm, 10.mm, 10.mm))"
-        val second = "$first\nbody(\"b\", cylinder(5.mm, 10.mm))"
+        val first = "volume(\"a\", box(10.mm, 10.mm, 10.mm))"
+        val second = "$first\nvolume(\"b\", cylinder(5.mm, 10.mm))"
         listOf(first, second, second, first, second).forEach { runAsFresh(it) }
         assertEquals(2, scripts.compilations)
     }
 
     @Test
     fun aBrokenScriptIsNotCheckedAgainForEachRun() {
-        val source = "body(\"b\", box(w, 10.deg, 5.mm))"
+        val source = "volume(\"b\", box(w, 10.deg, 5.mm))"
         listOf(1.0, 2.0, 3.0).forEach { rejected(runAsFresh(source, mapOf("w" to Quantity.length(it)))) }
         assertEquals(1, scripts.compilations)
     }
 
     @Test
     fun aNumberWhoseValueTheTypeCheckReadIsCheckedAgainWhenItChanges() {
-        accepted(runAsFresh("val b: Byte = 12\nbody(\"b\", box(1.mm, 1.mm, 1.mm))"))
-        rejected(runAsFresh("val b: Byte = 300\nbody(\"b\", box(1.mm, 1.mm, 1.mm))"))
+        accepted(runAsFresh("val b: Byte = 12\nvolume(\"b\", box(1.mm, 1.mm, 1.mm))"))
+        rejected(runAsFresh("val b: Byte = 300\nvolume(\"b\", box(1.mm, 1.mm, 1.mm))"))
         assertEquals(2, scripts.compilations)
     }
 
     @Test
     fun everyCompilationSharesOneLibrary() {
-        listOf("body(\"a\", box(1.mm, 1.mm, 1.mm))", "body(\"b\", cylinder(1.mm, 1.mm))", "val s by param(2.mm)\nbody(\"c\", box(s, s, s))")
+        listOf(
+            "volume(\"a\", box(1.mm, 1.mm, 1.mm))",
+            "volume(\"b\", cylinder(1.mm, 1.mm))",
+            "val s by param(2.mm)\nvolume(\"c\", box(s, s, s))",
+        )
             .forEach { accepted(runAsFresh(it)) }
         assertEquals(3, scripts.compilations)
         assertEquals(1, scripts.librariesSetUp, "kotl's library is set up once, not for each compilation")
@@ -102,7 +106,7 @@ class CompileCacheTest {
     @Test
     fun eachScriptSeesItsOwnDeclarationsAndTheModelsParameters() {
         fun script(order: String) = "class V(val n: Int) : Comparable<V> { override fun compareTo(other: V): Int = $order }\n" +
-            "val w = if (V(1) < V(2)) 10.mm else 1.mm\nbody(\"b\", box(w, depth, depth))"
+            "val w = if (V(1) < V(2)) 10.mm else 1.mm\nvolume(\"b\", box(w, depth, depth))"
         val ascending = script("n - other.n")
         val descending = script("other.n - n")
         val model = mapOf("depth" to Quantity.length(5.0))
@@ -115,13 +119,13 @@ class CompileCacheTest {
             assertEquals(Decimal.of(1), width(descending), "this one's descending, though both name the class V")
         }
         rejected(runAsFresh(ascending, emptyMap()))
-        rejected(runAsFresh("body(\"b\", box(V(1).n.mm, 1.mm, 1.mm))", model))
+        rejected(runAsFresh("volume(\"b\", box(V(1).n.mm, 1.mm, 1.mm))", model))
         assertEquals(1, scripts.librariesSetUp)
     }
 
     @Test
     fun theCacheKeepsTheShapesUsedLast() {
-        val shapes = (0..KotlinScripts.CACHED).map { "body(\"b$it\", box(1.mm, 1.mm, 1.mm))" }
+        val shapes = (0..KotlinScripts.CACHED).map { "volume(\"b$it\", box(1.mm, 1.mm, 1.mm))" }
         shapes.forEach { accepted(scripts.run(it, emptyMap())) }
         accepted(scripts.run(shapes.last(), emptyMap()))
         assertEquals(KotlinScripts.CACHED + 1, scripts.compilations)

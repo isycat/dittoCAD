@@ -84,7 +84,6 @@ object Commands {
     const val ADD_BOX = "create.box"
     const val ADD_CYLINDER = "create.cylinder"
     const val CUT_BOX = "create.cut-box"
-    const val CUT_CYLINDER = "create.cut-cylinder"
     const val JOIN_BOX = "create.join-box"
     const val ADD_PLANE = "create.plane"
     const val ADD_LINE = "create.line"
@@ -192,7 +191,7 @@ object Commands {
         ) { it.part.view.frameSelection() },
         Command(
             SHOW_ALL,
-            "Show all bodies",
+            "Show all volumes",
             VIEW,
             Icons.Outlined.Visibility,
             available = { it.hasPart { part -> part.view.hidden.isNotEmpty() } },
@@ -280,7 +279,7 @@ object Commands {
         listOf(NEW_TAB, NEW_PART, OPEN, SAVE, SAVE_AS, CLOSE_TAB),
         listOf(UNDO, REDO, DELETE),
         listOf(NEW_ELEMENT, EDIT_ELEMENT, SketchCommands.NEW_SKETCH, SketchCommands.EXTRUDE, BACK),
-        listOf(ADD_BOX, ADD_CYLINDER, CUT_CYLINDER, ADD_PLANE, ADD_LINE),
+        listOf(ADD_BOX, ADD_CYLINDER, ADD_PLANE, ADD_LINE),
         listOf(FRAME_ALL, SHOW_ALL, PALETTE),
         listOf(SETTINGS),
     )
@@ -314,14 +313,6 @@ private enum class Primitive(
         Icons.Outlined.ContentCut,
         "box cut",
         ProfileDefinition.Rectangle(SIZE, SIZE),
-        Operation.Cut(),
-    ),
-    HOLE(
-        Commands.CUT_CYLINDER,
-        "Cut with a cylinder",
-        Icons.Outlined.ContentCut,
-        "hole",
-        ProfileDefinition.Circle(RADIUS),
         Operation.Cut(),
     ),
     BOSS(Commands.JOIN_BOX, "Join a box", Icons.Outlined.AddBox, "boss", ProfileDefinition.Rectangle(SIZE, SIZE), Operation.Join()),

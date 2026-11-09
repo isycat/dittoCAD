@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.code.ControlValue
 import dittocad.model.document.BodyId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -20,6 +21,11 @@ fun Session.dragTo(feature: FeatureId, changes: List<Change>) = change(
     changes.fold(document) { next, step ->
         when (val target = step.number) {
             is Target.Parameter -> next.withParameter(target.name, step.expression)
+            is Target.Control -> next.updating(feature) { current ->
+                val code = current.definition as FeatureDefinition.Code
+                val written = ControlValue.parse(step.expression)?.let { scripts.withControl(code.source, target.id, it).valueOrNull() }
+                current.copy(definition = code.copy(source = written ?: code.source))
+            }
             else -> next.updating(feature) { current ->
                 current.copy(definition = (current.definition as FeatureDefinition.Extrude).withNumber(target, step.expression))
             }
@@ -31,7 +37,7 @@ fun Session.dragTo(feature: FeatureId, changes: List<Change>) = change(
 private fun FeatureDefinition.Extrude.withNumber(target: Target, expression: String): FeatureDefinition.Extrude = when (target) {
     is Target.Size -> withSize(target.field, expression)
     is Target.Origin -> copy(origin = origin.mapIndexed { axis, written -> if (axis == target.axis) expression else written })
-    is Target.Parameter -> this
+    is Target.Parameter, is Target.Control -> this
 }
 
 fun Session.setParameter(name: String, expression: String) = change(document.withParameter(name, expression))

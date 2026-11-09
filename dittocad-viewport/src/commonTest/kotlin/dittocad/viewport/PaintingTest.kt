@@ -150,6 +150,10 @@ class PaintingTest {
         }
         assertTrue(!camera.turnedTo(Vec3(1.0, 1.0, 0.0)).orthographic, "in perspective from an edge of the view cube")
         assertTrue(!camera.turnedTo(Vec3.Z).orbited(0.0, -0.01).orthographic, "in perspective once turned off the face")
+        // Orbited until it looks straight down, it stays in perspective unless asked otherwise.
+        val overhead = camera.orbited(0.0, Camera.MAX_PITCH)
+        assertTrue(!overhead.orthographic, "orbiting face-on keeps perspective")
+        assertTrue(overhead.copy(orthoWhenFaceOn = true).orthographic, "unless the option says so")
     }
 
     @Test

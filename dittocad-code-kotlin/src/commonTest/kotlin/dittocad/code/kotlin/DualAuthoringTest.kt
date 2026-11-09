@@ -30,7 +30,7 @@ import kotlin.test.assertTrue
 class DualAuthoringTest {
     private val scripts = KotlinScripts()
 
-    private val program = "val size by param(20.mm)\nbody(\"block\", box(size, size, size))"
+    private val program = "val size by param(20.mm)\nvolume(\"block\", box(size, size, size))"
 
     /** A code-defined block with a visual cut attached to it. */
     private fun document(source: String = program): Part {
@@ -63,7 +63,7 @@ class DualAuthoringTest {
         assertEquals(listOf(BodyId("F1/block")), evaluation.targetsOf(FeatureId("F2"))!!.targets)
         assertNear(8000.0 - PI * 16.0 * 20.0, volume(document))
         val edited = withSource(document, accepted(scripts.withControl(sourceOf(document), ControlId("size"), value("30 mm"))))
-        assertEquals("val size by param(30.mm)\nbody(\"block\", box(size, size, size))", sourceOf(edited))
+        assertEquals("val size by param(30.mm)\nvolume(\"block\", box(size, size, size))", sourceOf(edited))
         val after = evaluator().evaluate(edited)
         assertEquals(listOf(BodyId("F1/block")), after.targetsOf(FeatureId("F2"))!!.targets)
         assertNear(27000.0 - PI * 16.0 * 25.0, volume(edited))
@@ -76,14 +76,14 @@ class DualAuthoringTest {
         assertEquals(ControlId("size"), height.id)
         assertEquals("20 mm", height.value.toString())
         val dragged = accepted(scripts.withControl(program, height.id, value("25 mm")))
-        assertEquals("val size by param(25.mm)\nbody(\"block\", box(size, size, size))", dragged)
+        assertEquals("val size by param(25.mm)\nvolume(\"block\", box(size, size, size))", dragged)
     }
 
     @Test
     fun aScriptWithALoopHasNoVisualFormButStaysEditableThroughBoth() {
         val looped = """
             val pitch = param("pitch", 12.mm)
-            body("comb", union((0 until 4).map { i -> box(8.mm, 30.mm, 10.mm).move(pitch * i, 0.mm, 0.mm) }))
+            volume("comb", union((0 until 4).map { i -> box(8.mm, 30.mm, 10.mm).move(pitch * i, 0.mm, 0.mm) }))
         """.trimIndent()
         assertIs<Conversion.NotConvertible>(Conversions(scripts).toVisual(FeatureDefinition.Code(looped), emptyMap()))
         val controls = accepted(scripts.run(looped, emptyMap())).controls
@@ -109,7 +109,7 @@ class DualAuthoringTest {
         val (document, id) = Part().withParameter("w", "30 mm").withParameter("h", "8 mm").adding("plate", extrude)
         val parameters = evaluator().evaluate(document).parameters.inScope
         val code = assertIs<Conversion.Converted>(Conversions(scripts).toCode(document.feature(id), parameters)).definition
-        assertEquals(FeatureDefinition.Code("body(\"plate\", box(w, 40.mm, h / 2).move(5.mm, 0.mm, w))\n"), code)
+        assertEquals(FeatureDefinition.Code("volume(\"plate\", box(w, 40.mm, h / 2).move(5.mm, 0.mm, w))\n"), code)
         val back = assertIs<Conversion.Converted>(Conversions(scripts).toVisual(code as FeatureDefinition.Code, parameters))
         assertEquals(extrude, back.definition)
         val visual = evaluator().evaluate(document).bodies.getValue(BodyId("F1"))
@@ -119,7 +119,7 @@ class DualAuthoringTest {
 
     @Test
     fun editingOneBodyOfAScriptRebuildsOnlyThatBody() {
-        val source = "body(\"a\", box(10.mm, 10.mm, 10.mm))\nbody(\"b\", cylinder(5.mm, 20.mm).move(30.mm, 0.mm, 0.mm))\n"
+        val source = "volume(\"a\", box(10.mm, 10.mm, 10.mm))\nvolume(\"b\", cylinder(5.mm, 20.mm).move(30.mm, 0.mm, 0.mm))\n"
         val document = Part().adding("parts", FeatureDefinition.Code(source)).first
         val evaluator = evaluator()
         evaluator.evaluate(document)
@@ -133,8 +133,8 @@ class DualAuthoringTest {
     @Test
     fun scriptsSubtractAndIntersectSolids() {
         val source = """
-            body("cut", box(20.mm, 20.mm, 20.mm).subtract(box(10.mm, 10.mm, 30.mm).move(5.mm, 5.mm, -5.mm)))
-            body("shared", intersect(box(20.mm, 20.mm, 20.mm), box(20.mm, 20.mm, 20.mm).move(10.mm, 10.mm, 10.mm)))
+            volume("cut", box(20.mm, 20.mm, 20.mm).cut(box(10.mm, 10.mm, 30.mm).move(5.mm, 5.mm, -5.mm)))
+            volume("shared", intersect(box(20.mm, 20.mm, 20.mm), box(20.mm, 20.mm, 20.mm).move(10.mm, 10.mm, 10.mm)))
         """.trimIndent()
         val document = Part().adding("parts", FeatureDefinition.Code(source)).first
         assertNear(6000.0, volume(document, "F1/cut"))

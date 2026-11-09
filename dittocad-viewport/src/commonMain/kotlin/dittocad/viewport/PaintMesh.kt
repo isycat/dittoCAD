@@ -81,7 +81,8 @@ internal class PaintMesh {
  * are the edge's own ends rather than places where the stroke was split; a line is squared off there. [faces] holds
  * the ids of the faces it bounds, whose marks tint it. A stroke between two triangles of a curved face has the
  * triangles' normals as [turning]; it is painted only where it outlines the face, one triangle facing the eye and the
- * other facing away.
+ * other facing away. [along] holds, as [Along] codes, the planes of the partition it lies along, a hair to one side,
+ * and those a squared-off end of it is on.
  */
 internal class Stroke(
     val from: Vec3,
@@ -90,6 +91,7 @@ internal class Stroke(
     val capsTo: Boolean,
     val faces: IntArray,
     val turning: Pair<Vec3, Vec3>?,
+    val along: IntArray = IntArray(0),
 ) {
     /** Whether it is painted when seen from [eye]: an edge always, a curved face's stroke where it outlines the face. */
     fun shownFrom(viewer: Viewer): Boolean = turning?.let { (a, b) ->
@@ -100,6 +102,44 @@ internal class Stroke(
     /** The pieces either side of [at], [fraction] of the way along. */
     fun splitAt(fraction: Double): Pair<Stroke, Stroke> {
         val at = from + (to - from) * fraction
-        return Stroke(from, at, capsFrom, false, faces, turning) to Stroke(at, to, false, capsTo, faces, turning)
+        return Stroke(from, at, capsFrom, false, faces, turning, along.filter { !Along.endsTo(it) }.toIntArray()) to
+            Stroke(at, to, false, capsTo, faces, turning, along.filter { !Along.endsFrom(it) }.toIntArray())
     }
+
+    /** This stroke marked as lying along [node]'s plane, painted on its [front] or back, as itself or as the [copy] for there. */
+    fun along(node: Int, front: Boolean, copy: Boolean): Stroke = marked(Along.lying(node, front, copy))
+
+    /** This stroke marked as having its start, [atFrom], or its end on [node]'s plane. */
+    fun ending(node: Int, atFrom: Boolean): Stroke = marked(Along.ending(node, atFrom))
+
+    private fun marked(code: Int) = Stroke(from, to, capsFrom, capsTo, faces, turning, along + code)
+}
+
+/**
+ * How a stroke is placed by a plane of the partition, in one code with the plane's node. One lying along the plane is
+ * painted on its front or back, as the stroke itself, on the side it is set off to, or as its copy for the plane's other
+ * side: where the plane is seen edge-on, each paints the half of the line on its own side. One with a squared-off end
+ * on the plane, at its start or its end, is butted there where the plane is seen edge-on, so the square does not
+ * reach across the plane's line.
+ */
+internal object Along {
+    fun lying(node: Int, front: Boolean, copy: Boolean): Int = (node shl SHIFT) or (if (front) FRONT else 0) or (if (copy) COPY else 0)
+
+    fun ending(node: Int, atFrom: Boolean): Int = (node shl SHIFT) or (if (atFrom) FROM else TO)
+
+    fun node(code: Int): Int = code ushr SHIFT
+
+    fun front(code: Int): Boolean = code and FRONT != 0
+
+    fun copy(code: Int): Boolean = code and COPY != 0
+
+    fun endsFrom(code: Int): Boolean = code and FROM != 0
+
+    fun endsTo(code: Int): Boolean = code and TO != 0
+
+    private const val COPY = 1
+    private const val FRONT = 2
+    private const val FROM = 4
+    private const val TO = 8
+    private const val SHIFT = 4
 }

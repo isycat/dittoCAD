@@ -25,7 +25,7 @@ class ExtentTest {
         val before = session.evaluation.bodies.mapValues { MassProperties.of(it.value).volume }
         setContent { App(Workspace(session)) }
         onAllNodesWithTag(VOLUME_ROW)[2].performClick()
-        onNodeWithText("Through all").performClick()
+        onNodeWithText("Infinite").performClick()
         onNodeWithText("Against").performClick()
         waitForIdle()
         val hole = session.document.feature(FeatureId("F3")).definition as FeatureDefinition.Extrude

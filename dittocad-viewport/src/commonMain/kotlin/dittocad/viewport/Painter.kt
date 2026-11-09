@@ -1,6 +1,7 @@
 package dittocad.viewport
 
 import dittocad.kernel.math.Vec3
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sqrt
@@ -40,13 +41,16 @@ class Painter(private val order: DepthOrder) {
         shade(view, look)
         val out = Out()
         val strokes = StrokePainter(view, look)
+        val halves = Halves(order, camera, view, look.lineWidth)
         val viewer = camera.viewer
         for (code in order.order(viewer)) {
             if (code >= 0) {
                 if (viewer.over(mesh.plane(code)) > 0.0) triangle(code, view, out)
             } else {
                 val stroke = order.strokes[-1 - code]
-                if (stroke.shownFrom(viewer)) strokes.paint(stroke, out)
+                if (stroke.shownFrom(viewer) && halves.shows(stroke)) {
+                    strokes.paint(stroke, out, halves.side, halves.capsFrom, halves.capsTo)
+                }
             }
         }
         return out.painted()
@@ -106,6 +110,70 @@ class Painter(private val order: DepthOrder) {
             }
             out.triangle(face)
         }
+    }
+}
+
+/**
+ * Which part of each stroke a view paints. A stroke along a plane of the partition is painted whole, and its copy for
+ * the plane's other side not at all, unless the view sees the plane edge-on: so near it that points of the plane across
+ * the whole scene show less than half a line's width apart. The line drawn along the plane then shows on both of its
+ * sides on the screen, and each copy paints the half on its own side, in its own place in the order: so an edge behind
+ * a face that the plane cuts in two is hidden by both halves of the face, and an edge in view shows its full width.
+ */
+internal class Halves(private val order: DepthOrder, camera: Camera, view: View, lineWidth: Double) {
+    private val orthographic = camera.orthographic
+    private val facing = camera.facing
+    private val eye = camera.eye
+
+    // Pixels to a unit of the model at the target, and how close a plane's points must show to be seen edge-on.
+    private val perUnit = view.scale / camera.distance
+    private val within = lineWidth / 2
+    private val seen = ByteArray(order.nodes)
+
+    /** For the stroke last [shows] said is painted: the way out of a plane on the side whose half is, or zero for all of it. */
+    var side: Vec3 = Vec3.ZERO
+        private set
+
+    /** For that stroke, whether its start and its end are squared off: not where they are on a plane seen edge-on. */
+    var capsFrom = false
+        private set
+    var capsTo = false
+        private set
+
+    /** Whether any of [stroke] is painted; [side], [capsFrom] and [capsTo] say how. */
+    fun shows(stroke: Stroke): Boolean {
+        side = Vec3.ZERO
+        capsFrom = stroke.capsFrom
+        capsTo = stroke.capsTo
+        return stroke.along.all(::take)
+    }
+
+    /** Takes in what [code] says of the stroke being looked at; false where it leaves none of it to paint. */
+    private fun take(code: Int): Boolean {
+        val edgeOn = edgeOn(Along.node(code))
+        when {
+            Along.endsFrom(code) -> capsFrom = capsFrom && !edgeOn
+            Along.endsTo(code) -> capsTo = capsTo && !edgeOn
+            edgeOn -> side = checkNotNull(order.plane(Along.node(code))).normal.let { if (Along.front(code)) it else -it }
+            else -> return !Along.copy(code)
+        }
+        return true
+    }
+
+    private fun edgeOn(node: Int): Boolean {
+        if (seen[node] == UNSEEN) {
+            val plane = checkNotNull(order.plane(node))
+            // How far apart the plane's points show: across the scene's depth in a parallel view, at the target from the eye.
+            val apart = if (orthographic) abs(plane.normal dot facing) * order.size else abs(plane.distance(eye))
+            seen[node] = if (apart * perUnit < within) EDGE_ON else SLANTED
+        }
+        return seen[node] == EDGE_ON
+    }
+
+    private companion object {
+        const val UNSEEN: Byte = 0
+        const val EDGE_ON: Byte = 1
+        const val SLANTED: Byte = 2
     }
 }
 

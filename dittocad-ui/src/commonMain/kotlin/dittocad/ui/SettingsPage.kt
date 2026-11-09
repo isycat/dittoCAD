@@ -22,6 +22,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -70,7 +71,6 @@ fun SettingsPage(workspace: Workspace, modifier: Modifier = Modifier) {
         Column(Modifier.widthIn(max = PAGE_WIDTH).fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp)) {
             Text(SETTINGS_TITLE, style = MaterialTheme.typography.headlineSmall)
             Heading("Keys", Modifier.padding(top = 20.dp))
-            Caption("Every command and the keys that run it, kept for you. Click a command's keys, then press the new ones.")
             SearchField(
                 query,
                 { query = it },
@@ -102,10 +102,19 @@ fun SettingsPage(workspace: Workspace, modifier: Modifier = Modifier) {
                         }, onCancel = { conflict = null })
                     }
                 }
+            Heading("Code", Modifier.padding(top = 24.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Offer top-level vals as controls", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = workspace.viewing.offerValues,
+                    onCheckedChange = { workspace.viewing.offerValues(it, workspace.parts) },
+                    modifier = Modifier.testTag(OFFER_VALUES),
+                )
+            }
             Heading("Panels", Modifier.padding(top = 24.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Caption("Which edge each panel floats at, how wide it is and whether it is collapsed", Modifier.weight(1f))
-                OutlinedButton(onClick = workspace.panels::reset) { Text("Put back") }
+                Text("Panel layout", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                OutlinedButton(onClick = workspace.panels::reset) { Text("Reset") }
             }
         }
     }
@@ -230,3 +239,6 @@ private val ICON_COLUMN = 32.dp
 private val CATEGORY_COLUMN = 90.dp
 private val KEYS_COLUMN = 150.dp
 private val ACTIONS_COLUMN = 64.dp
+
+/** Marks the setting that has code volumes offer their top-level vals as controls. */
+const val OFFER_VALUES = "offer-values"

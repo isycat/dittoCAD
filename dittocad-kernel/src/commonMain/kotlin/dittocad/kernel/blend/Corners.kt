@@ -33,7 +33,6 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.sqrt
 
 /** A face's turn at a vertex: the use of an edge arriving there and the use leaving. */
 internal class Turn(val face: Face, val arriving: Coedge, val leaving: Coedge)
@@ -67,37 +66,50 @@ internal class Corners(
         }
         return when (blended.size) {
             1 -> if (faces.size == CORNER_FACES) end(vertex, blended.single(), faces, between) else fan(vertex, blended.single(), turns)
-            2 -> if (faces.size > CORNER_FACES) {
+            2 -> if (faces.size > CORNER_FACES && blended[0].shares(blended[1])) {
                 fanMitre(vertex, blended[0], blended[1], faces, between)
+            } else if (faces.size > CORNER_FACES) {
+                twoApart(vertex, blended[0], blended[1], between)
             } else if (blended[0].convex == blended[1].convex) {
                 mitre(vertex, blended[0], blended[1], between)
             } else {
                 wrapJoint(vertex, blended[0], blended[1], between)
             }
-            else -> corner(vertex, blended, faces)
+            else -> when {
+                blended.map(Sweep::convex).distinct().size > 1 -> MixedCorner(vertex, blended, faces, ::cornerName, tolerance).joint()
+                blended.size < faces.size -> threeOfFour(vertex, blended, faces, between)
+                else -> corner(vertex, blended, faces)
+            }
         }
     }
 
     private fun Turn.touches(edge: Edge) = arriving.edge === edge || leaving.edge === edge
+
+    private fun Sweep.shares(other: Sweep) =
+        forward === other.forward || forward === other.backward || backward === other.forward || backward === other.backward
 
     private fun requireBuildable(vertex: Vertex, edges: List<Edge>, faces: List<Face>) {
         val names = faces.map(Face::name)
         if (faces.size != edges.size || faces.size < CORNER_FACES) {
             notBuilt("a blend reaching a vertex whose faces do not fan round it once", vertex, names)
         }
-        val count = edges.count { it in sweeps }
-        val sharedPair = count == 2 && faces.size == CORNER_FACES + 1 && edges.filter { it in sweeps }.map(sweeps::getValue).let { (a, b) ->
-            setOf(a.forward, a.backward).intersect(setOf(b.forward, b.backward)).size == 1 && a.convex == b.convex
-        }
-        if (faces.size > CORNER_FACES && count in 2 until faces.size && !sharedPair) {
-            notBuilt("some but not all of the edges blended at a vertex where ${faces.size} faces meet", vertex, names)
-        }
+        if (faces.size > CORNER_FACES) requireFanBuildable(vertex, edges, faces)
         if (faces.any { it.surface !is Plane } || edges.any { it.curve !is Line }) {
             notBuilt("a blend reaching a vertex with curved faces or edges", vertex, names)
         }
+    }
+
+    /** At a vertex of more than three faces: one blend, two or three of four alike, or every edge blended alike. */
+    private fun requireFanBuildable(vertex: Vertex, edges: List<Edge>, faces: List<Face>) {
+        val names = faces.map(Face::name)
         val blended = edges.mapNotNull(sweeps::get)
+        val sharedPair = blended.size == 2 && faces.size == CORNER_FACES + 1 && blended.let { (a, b) -> a.convex == b.convex }
+        val threeOfFour = blended.size == CORNER_FACES && faces.size == CORNER_FACES + 1
+        if (blended.size in 2 until faces.size && !sharedPair && !threeOfFour) {
+            notBuilt("some but not all of the edges blended at a vertex where ${faces.size} faces meet", vertex, names)
+        }
         if (blended.map(Sweep::convex).distinct().size > 1 && blended.size > 2) {
-            notBuilt("three or more blends of both kinds meeting at a vertex", vertex, names)
+            notBuilt("three or more blends of both kinds meeting at a vertex of more than three faces", vertex, names)
         }
     }
 
@@ -180,7 +192,7 @@ internal class Corners(
     }
 
     /** Where a seam crosses [plane] nearest [near]: a chamfer's line in closed form, a fillet's ellipse by its harmonic. */
-    private fun seamCrossing(seam: Curve, plane: Plane, near: Vec3): Vec3 = when (seam) {
+    internal fun seamCrossing(seam: Curve, plane: Plane, near: Vec3): Vec3 = when (seam) {
         is Line -> crossing(seam, plane, tolerance)
         else -> curveSurfaceContact(seam, 0.0, checkNotNull(seam.period), plane, tolerance).parameters.map(seam::point)
             .minByOrNull { it.distanceTo(near) }
@@ -212,7 +224,7 @@ internal class Corners(
     }
 
     /** The curve two meeting blends share: for fillets the ellipse in the plane dividing them, for chamfers their planes' line. */
-    private fun seam(a: Sweep, b: Sweep, vertex: Vertex): Curve = when (a.section) {
+    internal fun seam(a: Sweep, b: Sweep, vertex: Vertex): Curve = when (a.section) {
         is Section.Round -> section(a.surface, mitrePlane(a, b, vertex), tolerance)
         is Section.Flat -> section(a.surface, b.surface as Plane, tolerance)
     }
@@ -224,7 +236,7 @@ internal class Corners(
     }
 
     /** The plane through the meeting of two fillets' axes in which they mirror each other: one radius, one side of a shared face. */
-    private fun mitrePlane(a: Sweep, b: Sweep, vertex: Vertex): Plane {
+    internal fun mitrePlane(a: Sweep, b: Sweep, vertex: Vertex): Plane {
         val meeting = meet(checkNotNull(a.axis), checkNotNull(b.axis), tolerance)
         return Plane(Frame.fromZ(meeting, a.towards(vertex) - b.towards(vertex)))
     }
@@ -489,11 +501,7 @@ internal fun Corners.wrapJoint(vertex: Vertex, a: Sweep, b: Sweep, between: (Fac
     }
     val (convex, concave) = if (a.convex) a to b else b to a
     val squared = listOf(convex to concave, concave to convex).firstOrNull { (core, wrapper) -> square(wrapper, core) }
-    val radius = (convex.section as? Section.Round)?.radius ?: fail(
-        FailureKind.UNSUPPORTED_GEOMETRY,
-        "convex and concave chamfers meeting at a vertex are not built yet",
-        listOf(vertex.position),
-    )
+    val radius = (convex.section as? Section.Round)?.radius ?: return chamferWrap(vertex, convex, concave, s, between)
     if (squared == null) return ObliqueWrap(vertex, Wrapping(convex, concave, s), between, name, tolerance).joint()
     val (core, wrapper) = squared
     val (x, y) = core.other(s) to wrapper.other(s)
@@ -508,7 +516,11 @@ internal fun Corners.wrapJoint(vertex: Vertex, a: Sweep, b: Sweep, between: (Fac
     val onWall = Vertex(junction - up * radius)
     val node = Vertex(centre + toX * radius)
     val wallCentre = centre - up * radius
-    val foot = Vertex(circleCrossing(g, vertex, wallCentre, 2 * radius))
+    val across = (up cross toX).let { if ((it dot toS) > 0.0) it else -it }
+    val section = TorusSection(centre, up, toX, across, 2 * radius, radius)
+    // Where x's section of the torus reaches the wall: on the third edge short of the corner where that edge is convex,
+    // as at a step, and past it where it is concave, as at a post's foot.
+    val foot = Vertex(section.point(3 * PI / 2))
     val middle = (toS + toX).normalized()
     val torus = Torus(Frame.fromZ(centre, up, -middle), 2 * radius, radius, PI / 4)
     val equator = along(Circle(Frame.fromZ(centre, up), radius), start, node, centre + middle * radius)
@@ -516,8 +528,7 @@ internal fun Corners.wrapJoint(vertex: Vertex, a: Sweep, b: Sweep, between: (Fac
     val junctionArc = along(junctionCircle, start, onWall, junction - (toS + up).normalized() * radius)
     val wallMiddle = ((onWall.position - wallCentre).normalized() + (foot.position - wallCentre).normalized()).normalized()
     val wallArc = along(Circle(Frame.fromZ(wallCentre, up), 2 * radius), onWall, foot, wallCentre + wallMiddle * (2 * radius))
-    val across = (up cross toX).let { if ((it dot toS) > 0.0) it else -it }
-    val cut = Edge(TorusSection(centre, up, toX, across, 2 * radius, radius), PI, 3 * PI / 2, node, foot)
+    val cut = Edge(section, PI, 3 * PI / 2, node, foot)
     val forward = wrapper.convex
     val patch = Face(
         torus,
@@ -532,17 +543,6 @@ internal fun Corners.wrapJoint(vertex: Vertex, a: Sweep, b: Sweep, between: (Fac
         blendEnds = mapOf(core.edge to listOf(equator), wrapper.edge to listOf(junctionArc)),
         corners = listOf(patch),
     )
-}
-
-/** Where straight [edge], leaving [vertex], meets the circle of [radius] about [centre] in a plane through it, beyond the vertex. */
-private fun circleCrossing(edge: Edge, vertex: Vertex, centre: Vec3, radius: Double): Vec3 {
-    val from = vertex.position
-    val away = if (edge.startVertex === vertex) lineOf(edge).direction else -lineOf(edge).direction
-    val offset = from - centre
-    val half = offset dot away
-    val reach = sqrt(maxOf(0.0, half * half - (offset dot offset) + radius * radius))
-    val ahead = listOf(-half - reach, -half + reach).filter { it > 0.0 }.minOrNull() ?: (-half + reach)
-    return from + away * ahead
 }
 
 /** How far [point] lies from [line]. */

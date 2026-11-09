@@ -22,7 +22,7 @@ class ParameterRolesTest {
         val left by xParam(30.mm)
         val width by param(40.mm)
         val size by heightParam(20.mm)
-        body("b", box(width, 10.mm, size).move(left, 0.mm, 0.mm))
+        volume("b", box(width, 10.mm, size).move(left, 0.mm, 0.mm))
     """.trimIndent()
 
     @Test

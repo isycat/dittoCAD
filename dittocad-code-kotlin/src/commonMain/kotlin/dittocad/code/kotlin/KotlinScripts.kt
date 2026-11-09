@@ -15,13 +15,17 @@ import com.sunnychung.lib.multiplatform.kotlite.stdlib.CollectionsLibModule
 import com.sunnychung.lib.multiplatform.kotlite.stdlib.CoreLibModule
 import com.sunnychung.lib.multiplatform.kotlite.stdlib.RangeLibModule
 import dittocad.code.Checked
+import dittocad.code.CodeToken
+import dittocad.code.Control
 import dittocad.code.ControlId
+import dittocad.code.ControlType
 import dittocad.code.ControlValue
 import dittocad.code.Declarations
 import dittocad.code.Diagnostic
 import dittocad.code.Frontend
 import dittocad.code.Script
 import dittocad.code.Span
+import dittocad.code.Suggestions
 import dittocad.code.units.Quantity
 
 /**
@@ -142,22 +146,66 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
 
     override fun readNames(source: String): Set<String> = ScriptSource.read(source).valueOrNull()?.identifiers.orEmpty()
 
-    override fun withControl(source: String, id: ControlId, value: ControlValue): Checked<String> =
-        when (val read = ScriptSource.read(source)) {
-            is Checked.Rejected -> read
-            is Checked.Accepted -> {
-                val control = read.value.controls.firstOrNull { it.id == id }
-                when {
-                    control == null -> Checked.Rejected(listOf(Diagnostic("there is no control '$id'", Span(0, 0))))
-                    value.dimension != control.value.dimension -> Checked.Rejected(
-                        listOf(Diagnostic("control '$id' holds ${control.value.dimension}, not ${value.dimension}", control.span)),
-                    )
-                    else -> Checked.Accepted(source.substring(0, control.span.start) + kotlinOf(value) + source.substring(control.span.end))
-                }
-            }
+    override fun withControl(source: String, id: ControlId, value: ControlValue): Checked<String> {
+        val read = when (val checked = ScriptSource.read(source)) {
+            is Checked.Rejected -> return checked
+            is Checked.Accepted -> checked.value
         }
+        val control =
+            read.controls.firstOrNull { it.id == id }
+                ?: return Checked.Rejected(listOf(Diagnostic("there is no control '$id'", Span(0, 0))))
+        return when (val written = written(control, value)) {
+            is Checked.Accepted -> Checked.Accepted(
+                source.substring(0, control.span.start) + written.value + source.substring(control.span.end),
+            )
+            is Checked.Rejected -> written
+        }
+    }
+
+    /**
+     * [value] as the script writes it for [control]: a measure's number in the control's dimension, a whole number with
+     * no fraction, a decimal one with one (`3.0`), `true` or `false`, or a choice's entry with its enum, `Style.SQUARE`.
+     */
+    private fun written(control: Control, value: ControlValue): Checked<String> {
+        val number = value as? ControlValue.Number
+        val entry = (value as? ControlValue.Entry)?.name
+        val text = when (val type = control.type) {
+            is ControlType.Measure -> number?.takeIf { it.dimension == type.dimension }?.let(::kotlinOf)
+            ControlType.Whole -> number?.takeIf { it.unit == null && ControlType.of(it) == ControlType.Whole }?.let(::kotlinOf)
+            ControlType.DecimalNumber -> number?.takeIf { it.unit == null }?.let(::kotlinOf)
+                ?.let { if (ControlType.of(number) == ControlType.Whole) "$it.0" else it }
+            ControlType.Truth -> entry?.takeIf { it == "true" || it == "false" }
+            is ControlType.Choice -> entry?.takeIf { it in type.entries }?.let { "${type.name}.$it" }
+        }
+        return text?.let { Checked.Accepted(it) } ?: Checked.Rejected(
+            listOf(Diagnostic("control '${control.id}' holds ${described(control.type)}, not ${described(value)}", control.span)),
+        )
+    }
+
+    /** What a control of [type] holds, for a message. */
+    private fun described(type: ControlType): String = when (type) {
+        is ControlType.Measure -> type.dimension.toString()
+        ControlType.Whole -> "a whole number"
+        ControlType.DecimalNumber -> "a decimal number"
+        ControlType.Truth -> "true or false"
+        is ControlType.Choice -> "one of ${type.name}'s entries, ${type.entries.joinToString(", ")}"
+    }
+
+    /** What [value] is, for a message. */
+    private fun described(value: ControlValue): String = when (value) {
+        is ControlValue.Number -> if (value.unit != null) value.dimension.toString() else described(ControlType.of(value))
+        is ControlValue.Entry -> "'${value.name}'"
+    }
 
     override fun write(declarations: Declarations): String = kotlinOf(declarations)
+
+    // What the library gives every script, listed once for suggestions, from the modelling API's own definitions.
+    private val catalogue by lazy { ModellingModule(RunSlot()).let { Catalogue(it.functions, it.globalProperties) } }
+
+    override fun tokens(source: String, parameters: Set<String>): List<CodeToken> = kotlinTokens(source, parameters)
+
+    override fun suggestions(source: String, caret: Int, parameters: Map<String, Quantity>): Suggestions =
+        KotlinSuggestions(catalogue).at(source, caret, parameters)
 
     /**
      * What a compilation is reused for: every text of a [shaped] text's shape, or only the exact [text], with the

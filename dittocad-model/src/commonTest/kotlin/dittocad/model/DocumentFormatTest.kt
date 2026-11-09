@@ -16,7 +16,7 @@ class DocumentFormatTest {
     @Test
     fun aDocumentReadsBackAsItWasSaved() {
         val document = Part().withParameter("thickness", "20 mm").adding("plate", plate).first
-            .adding("block", FeatureDefinition.Code("body(\"block\", box(10.mm, 10.mm, 10.mm))\n")).first
+            .adding("block", FeatureDefinition.Code("volume(\"block\", box(10.mm, 10.mm, 10.mm))\n")).first
         assertEquals(document, DocumentFormat.decode(DocumentFormat.encode(Document.of(document))).parts.single())
     }
 

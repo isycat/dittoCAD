@@ -133,6 +133,9 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
  * with Ctrl or Alt reach the keymap, so typing never runs a command.
  */
 fun handleKey(workspace: Workspace, event: KeyEvent): Boolean {
+    // Ctrl held while a handle waits shows the planes through the origin, to reach one.
+    val ctrl = event.key == Key.CtrlLeft || event.key == Key.CtrlRight
+    if (ctrl) workspace.front?.view?.reaching?.planes = event.type == KeyEventType.KeyDown
     if (event.type != KeyEventType.KeyDown) return false
     if (workspace.typing && !event.isCtrlPressed && !event.isAltPressed) return false
     return keysOf(event)?.let(workspace::runKeys) == true
@@ -151,6 +154,15 @@ private fun ColumnScope.PartScreen(workspace: Workspace, session: Session) {
             session.view.turning = null
         }
     }
+    LaunchedEffect(session.view.spinning != 0) {
+        var made = 0
+        while (session.view.spinning != made) {
+            val quarters = session.view.spinning - made
+            spinView(session, quarters)
+            made += quarters
+        }
+        session.view.spinning = 0
+    }
     // A name in a value goes to its parameter, opening the inspector where it is folded away.
     val goTo = { name: String ->
         session.goToParameter(name).also { found ->
@@ -159,7 +171,13 @@ private fun ColumnScope.PartScreen(workspace: Workspace, session: Session) {
     }
     val area = remember { PanelArea() }
     val names = session.document.parameters.map { it.name }.toSet()
-    CompositionLocalProvider(LocalGoToParameter provides goTo, LocalPanelArea provides area, LocalParameterNames provides names) {
+    val rowMenu = { inWindow: Offset -> menuAt = inWindow - area.origin }
+    CompositionLocalProvider(
+        LocalGoToParameter provides goTo,
+        LocalPanelArea provides area,
+        LocalParameterNames provides names,
+        LocalRowMenu provides rowMenu,
+    ) {
         PartArea(workspace, session, menuAt) { menuAt = it }
     }
 }
@@ -183,21 +201,25 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
             }
         }, modifier = Modifier.fillMaxSize())
         StartList(workspace, session, Modifier.align(Alignment.Center))
+        val cube = workspace.panels.cube
         Row(Modifier.fillMaxSize().padding(PANEL_GAP)) {
-            // A panel carried out of a column is drawn over the other column.
-            val carried = area.moving?.let { workspace.panels[it].side }
-            PanelColumn(Side.LEFT, workspace.panels, Modifier.zIndex(if (carried == Side.LEFT) 1f else 0f)) { panel ->
-                PanelFor(panel, workspace, session)
-            }
-            Spacer(Modifier.weight(1f))
-            PanelColumn(Side.RIGHT, workspace.panels, Modifier.zIndex(if (carried == Side.RIGHT) 1f else 0f), above = {
-                ViewCube(session.view.camera, { session.view.turning = it.direction })
-            }) { panel ->
-                PanelFor(panel, workspace, session)
+            // A panel or the view cube carried out of a column is drawn over the other column.
+            val carried = area.moving?.let { workspace.panels[it].side } ?: cube.side?.takeIf { area.cubeSlot != null }
+            Side.entries.forEach { side ->
+                if (side == Side.RIGHT) Spacer(Modifier.weight(1f))
+                PanelColumn(side, workspace.panels, Modifier.zIndex(if (carried == side) 1f else 0f), ends = { top ->
+                    if (cube.at(side, top)) PlacedViewCube(session, workspace.panels)
+                }) { panel ->
+                    PanelFor(panel, workspace, session)
+                }
             }
         }
+        if (cube.side == null) Box(Modifier.align(cube.alignment).padding(PANEL_GAP)) { PlacedViewCube(session, workspace.panels) }
+        CubeSlot()
         FloatingPanels(workspace.panels, maxWidth, maxHeight) { panel -> PanelFor(panel, workspace, session) }
-        val top = Modifier.align(Alignment.TopCenter).padding(top = PANEL_GAP)
+        // What stands at the top's middle stands under the view cube where that is there.
+        val underCube = if (cube == CubePlace.TOP_CENTRE) CUBE_SIZE + PANEL_GAP else 0.dp
+        val top = Modifier.align(Alignment.TopCenter).padding(top = PANEL_GAP + underCube)
         if (session.view.sketch.feature !=
             null
         ) {
@@ -205,7 +227,7 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         } else {
             EditingPath(session, workspace.keymap.keysFor(Commands.BACK), top)
         }
-        HeadsUp(session, Modifier.align(Alignment.TopCenter).padding(top = HEADS_UP_TOP))
+        HeadsUp(session, Modifier.align(Alignment.TopCenter).padding(top = HEADS_UP_TOP + underCube))
         menuAt?.let { at -> ContextMenu(workspace, at) { menu(null) } }
     }
     StatusLine(workspace, session)
@@ -344,7 +366,7 @@ private fun ColumnScope.PanelFor(panel: Panel, workspace: Workspace, session: Se
 
 /**
  * The status line: whether the part evaluated and how long that took, or its first problem, which a click selects;
- * the selection in words; the unit lengths are shown in; and at its very end, the view menu.
+ * the selection in words; and at its very end, the view menu.
  */
 @Composable
 private fun StatusLine(workspace: Workspace, session: Session) {
@@ -357,7 +379,6 @@ private fun StatusLine(workspace: Workspace, session: Session) {
         Status(session, Modifier.align(Alignment.CenterStart).fillMaxWidth(STATUS_SHARE))
         SelectionActions(workspace, Modifier.align(Alignment.Center))
         Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
-            Caption("Lengths in ${Units.length.symbol}", Modifier.padding(end = 8.dp))
             ViewMenu(workspace)
         }
     }
@@ -423,7 +444,7 @@ private fun ContextMenu(workspace: Workspace, at: Offset, close: () -> Unit) {
     val groups = listOf(
         workspace.commands.filter { it.forSelection && it.available(workspace) },
         listOf(Commands.FRAME_ALL, Commands.SHOW_ALL, Commands.CLEAR_SELECTION).map { id -> workspace.commands.first { it.id == id } },
-        listOf(Commands.ADD_BOX, Commands.ADD_CYLINDER, Commands.CUT_CYLINDER).map { id -> workspace.commands.first { it.id == id } },
+        listOf(Commands.ADD_BOX, Commands.ADD_CYLINDER).map { id -> workspace.commands.first { it.id == id } },
     ).filter { it.isNotEmpty() }
     Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
         DropdownMenu(expanded = true, onDismissRequest = close) {

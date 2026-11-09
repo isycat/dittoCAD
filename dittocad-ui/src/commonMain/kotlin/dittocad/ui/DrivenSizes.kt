@@ -156,7 +156,9 @@ private class Placing(
             view.over(beyond).rank * OVER_WEIGHT + (if (view.visible(middle)) SEEN else 0.0) + rank + (away dot camera.up)
         } ?: return null
         val away = awayOf(best)
-        return DrivenSize(field.label, expression, Annotation.Span(best.from, best.from + best.along, away, label(expression)))
+        // Set off along one of its faces' normals, it lies in the other face, out of which that one's normal points.
+        val normal = if (away == best.other) best.one else best.other
+        return DrivenSize(field.label, expression, Annotation.Span(best.from, best.from + best.along, away, label(expression), normal))
     }
 
     /**

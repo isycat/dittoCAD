@@ -22,6 +22,26 @@ class SessionTest {
     }
 
     @Test
+    fun aCodeVolumeOffersItsParametersAndItsValsOnlyWhenAskedAndItsRolesHaveHandles() {
+        val source = "val width by param(40.mm)\nval gap = 2.mm\nvolume(\"b\", box(width, 30.mm, 20.mm).move(gap, 0.mm, 0.mm))\n"
+        val (document, id) = dittocad.model.document.Part().adding("b", FeatureDefinition.Code(source))
+        val session = Session(document, "code")
+        assertEquals(2, session.controls(id).size, "its vals too, at first")
+        session.offerValues = false
+        assertEquals(listOf("width"), session.controls(id).map { it.label }, "a parameter's value only, with vals off")
+        session.offerValues = true
+        val offered = session.controls(id)
+        assertEquals(2, offered.size, "and the val's, when asked: ${offered.map { it.label }}")
+        assertTrue(offered.any { it.origin == dittocad.code.ControlOrigin.VALUE && "gap" in it.label })
+        val handle = session.scriptHandlesOf(id).single()
+        assertEquals("width", handle.name)
+        assertEquals(40.0, handle.length, 1e-9)
+        session.dragTo(id, checkNotNull(handle.drag(55.0)))
+        val written = (session.document.feature(id).definition as FeatureDefinition.Code).source
+        assertTrue("param(55" in written, "the drag writes the parameter's value: $written")
+    }
+
+    @Test
     fun aControlSetChangesTheSourceAloneNotWhatTheVolumeMakes() {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         val block = FeatureId("F2")

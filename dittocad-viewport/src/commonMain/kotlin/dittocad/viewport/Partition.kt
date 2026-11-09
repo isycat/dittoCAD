@@ -22,6 +22,9 @@ internal class Partition(private val scene: Scene) {
     // How far an edge's stroke is set off outwards from its faces: well clear of flat, and far below a pixel.
     private val nudge = size * NUDGE
 
+    // A stroke this near a plane all along lies along it: an edge of a face in that plane, set off from it.
+    private val alongside = nudge * ALONG
+
     fun build(): DepthOrder {
         scene.bodies.forEach(::add)
         val tree = TreeBuilder()
@@ -31,7 +34,7 @@ internal class Partition(private val scene: Scene) {
         val edges = Ints(strokes.size).also { all -> repeat(strokes.size, all::add) }
         queue.addLast(Work(root, triangles, edges))
         while (queue.isNotEmpty()) split(queue.removeLast(), tree, queue)
-        return DepthOrder(mesh, strokes.toList(), colors.toList(), tree.build())
+        return DepthOrder(mesh, strokes.toList(), colors.toList(), tree.build(), size)
     }
 
     /** A node to fill, with the triangles and strokes in its part of space. */
@@ -56,7 +59,7 @@ internal class Partition(private val scene: Scene) {
         val sides = Sides()
         for (index in 0 until work.triangles.size) sortTriangle(work.triangles[index], plane, sides)
         // Strokes on the plane are painted after its triangles, over them.
-        for (index in 0 until work.strokes.size) sortStroke(work.strokes[index], plane, sides)
+        for (index in 0 until work.strokes.size) sortStroke(work.strokes[index], plane, work.node, sides)
         val front = child(sides.front, sides.frontStrokes, tree, queue)
         val back = child(sides.back, sides.backStrokes, tree, queue)
         tree.fill(work.node, plane, front to back, sides.on)
@@ -152,22 +155,43 @@ internal class Partition(private val scene: Scene) {
         for (index in 1 until polygon.size - 1) into.add(mesh.addTriangle(polygon[0], polygon[index], polygon[index + 1], plane))
     }
 
-    private fun sortStroke(index: Int, plane: PlaneOf, sides: Sides) {
+    /**
+     * Sorts a stroke by [node]'s [plane]. One that lies along the plane, set off a hair, goes to the side it is on, and
+     * a copy of it to the other side: where the plane is seen edge-on, the line drawn along it shows on both sides on
+     * the screen, and each half is painted in its own place in the order, over what is behind it and under what is in
+     * front of it on that side.
+     */
+    private fun sortStroke(index: Int, plane: PlaneOf, node: Int, sides: Sides) {
         val stroke = strokes[index]
         val a = plane.distance(stroke.from).let { if (abs(it) <= flat) 0.0 else it }
         val b = plane.distance(stroke.to).let { if (abs(it) <= flat) 0.0 else it }
         when {
             a == 0.0 && b == 0.0 -> sides.on.add(-1 - index)
-            a >= 0.0 && b >= 0.0 -> sides.frontStrokes.add(index)
-            a <= 0.0 && b <= 0.0 -> sides.backStrokes.add(index)
-            else -> {
-                val (first, second) = stroke.splitAt(a / (a - b))
-                strokes[index] = first
-                strokes.add(second)
-                (if (a > 0.0) sides.frontStrokes else sides.backStrokes).add(index)
-                (if (a > 0.0) sides.backStrokes else sides.frontStrokes).add(strokes.size - 1)
+            abs(a) <= alongside && abs(b) <= alongside -> {
+                val front = a + b >= 0.0
+                twoWays(index, stroke.along(node, front, copy = false), stroke.along(node, !front, copy = true), front, sides)
             }
+            a >= 0.0 && b >= 0.0 -> sides.frontStrokes.add(endingOn(index, a, b, node))
+            a <= 0.0 && b <= 0.0 -> sides.backStrokes.add(endingOn(index, a, b, node))
+            else -> stroke.splitAt(a / (a - b)).let { (first, second) -> twoWays(index, first, second, a > 0.0, sides) }
         }
+    }
+
+    /** Puts [here] at [index] on the front, or the back where not [inFront], and [there] on the other side. */
+    private fun twoWays(index: Int, here: Stroke, there: Stroke, inFront: Boolean, sides: Sides) {
+        strokes[index] = here
+        strokes.add(there)
+        (if (inFront) sides.frontStrokes else sides.backStrokes).add(index)
+        (if (inFront) sides.backStrokes else sides.frontStrokes).add(strokes.size - 1)
+    }
+
+    /** [index], its stroke marked where a squared-off end of it, [a] and [b] from [node]'s plane, is on the plane. */
+    private fun endingOn(index: Int, a: Double, b: Double, node: Int): Int {
+        var stroke = strokes[index]
+        if (stroke.capsFrom && abs(a) <= alongside) stroke = stroke.ending(node, atFrom = true)
+        if (stroke.capsTo && abs(b) <= alongside) stroke = stroke.ending(node, atFrom = false)
+        strokes[index] = stroke
+        return index
     }
 
     private fun add(body: SceneBody) {
@@ -231,6 +255,7 @@ internal class Partition(private val scene: Scene) {
     private companion object {
         const val FLAT = 1e-9
         const val NUDGE = 1e-6
+        const val ALONG = 2.0
         const val CANDIDATES = 8
         const val SAMPLE = 128
         const val SPLIT_COST = 6
