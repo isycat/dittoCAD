@@ -48,6 +48,8 @@ data class Vec3(val x: Double, val y: Double, val z: Double) {
 
     fun distanceTo(other: Vec3): Double = (this - other).length
 
+    val isFinite: Boolean get() = x.isFinite() && y.isFinite() && z.isFinite()
+
     fun normalized(): Vec3 {
         val length = length
         require(length > 0.0) { "a zero vector has no direction" }

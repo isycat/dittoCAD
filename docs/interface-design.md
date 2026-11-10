@@ -16,6 +16,10 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
 - **The same conventions everywhere.** One way to enter a number, an expression or a unit; one way to select, preview,
   confirm and undo; one way failures are shown.
 - **Calm.** No dialogs that block the model, no toasts for routine events, nothing moves unless the user moves it.
+- **One look, one meaning**. Each way of drawing means one thing everywhere: stripes mean
+  a face hidden behind something or seen from behind, and nothing else. What is selected is tinted in the accent where
+  it is seen, lightly for a volume, element or part selected whole, so it still reads shaded, and striped only where it
+  is hidden; a tool volume is shaded and see-through, as the model is.
 - **Good UX does not have to explain itself**. No
   tooltip, note or hint tells the user how to use a control or what keys do: what a thing does shows by what it is
   and how it answers. A tooltip names an icon-only button, and says nothing more.
@@ -77,8 +81,11 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
   Looking straight down or up keeps the view's turn about the vertical, to the nearest quarter. While the pointer is
   over the cube, two curved arrows by its top right turn the view a quarter turn about the vertical, the way each
   points, the model turning on the screen the other way. The camera never rolls: Z stays up.
-- **Move handle** (on the model): a selected volume with an origin of its own (an extrusion of a rectangle or a
-  circle, a sketch placed by its own origin, a construction plane or line) shows moonshine's move gizmo at that origin:
+- **Move handle** (on the model): whatever is selected with an origin of its own (an extrusion of a rectangle or a
+  circle, a sketch placed by its own origin, a construction plane or line, a code volume, whose script's zero it is,
+  an element, which everything it holds stands from, a part, among the document's parts, a draft's neutral plane, a
+  pattern's centre, a principal plane a mirror or a cut names) shows moonshine's move
+  gizmo at that origin, one shared handle for all of them:
   an arrow along each of X, Y and Z in the axis's colour, the same length on the screen at any zoom, and a square in
   each plane of two of them, put away as it turns edge on, and at the origin a small cube lying in the model as the
   arrows do. Construction geometry has only the arrows that move what it places: a plane one along its own normal,
@@ -88,12 +95,17 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
   edit that undoes at once. A click on an arrow waits for a target to bring the origin to, any corner, edge or face on
   either side of the origin or in line with it, and opens the coordinate for typing past the arrow's head; a click on
   the cube waits for the place to bring the origin to in all three axes at once. What has no origin of its own (a
-  script, a sketched extrusion, which starts on its sketch, a sketch on a face or plane, an element, the part) shows
-  none: never one at a centre.
+  sketched extrusion, which starts on its sketch, a sketch on a face or plane) shows none: never one at a centre.
+  Everything in an element or a part is placed from where it stands: an origin, a principal plane, a sketch on one,
+  construction geometry; what follows a face follows it wherever it went.
 - **Handles** (on the model): every handle is found before anything else in the view, anywhere on it, its arrow's
   head and its foot included, whatever is in front of it; the one under the pointer, or held, lights whole in
   moonshine's highlight. A volume's face handles show near the pointer, as the view menu says; one under the pointer
-  always shows, and while one is dragged the others stay as they were. Of a size's two sides the one turned most to
+  always shows, and while one is dragged the others stay as they were. A picked face's handle drags its maker's size
+  where that size moves this face alone, its name on one body; any other flat face, of a script, a cut, a piece a
+  cutting plane left, presses or pulls alone: the first drag adds a press-pull of it, on its own body where its name is
+  on several, and dragging its end again changes that press-pull, as does the press-pull's own handle when it is selected; the
+  face stays picked as it moves. Of a size's two sides the one turned most to
   the eye of those that drag shows, so an extrusion's depth has its handle from every side. A sketch swept while it
   is seen square on turns the view three-quarters about it, from the side it was seen from, so the new volume's depth
   and its handle read at once.
@@ -166,7 +178,10 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
 - Lengths beside their edges, diameters across their circles, radii from their centres, angles as arcs, clearances
   between nearest points, each with arrows, already drawn for the selection (`dittocad-viewport`'s annotations).
 - A size that a parameter or expression drives is edited on it: a click opens a field at the size, with the
-  expression as written (exact, with units); Enter evaluates and the model follows, Escape leaves it.
+  expression as written (exact, with units); Enter evaluates and the model follows, Escape leaves it. A size a code
+  volume's script writes as a number is edited the same way, rewriting only that number.
+- Every size is dragged by its text to where it reads best and stays there, as one undo: a sketch's in the sketch, a
+  volume's with its feature (format 28), from the middle of what it measures, so it moves with it.
 - A size nothing drives is shown as measured, and offers to become driven (a constraint or a parameter).
 - Angles to the global and local axes are drawn only where they say something.
 

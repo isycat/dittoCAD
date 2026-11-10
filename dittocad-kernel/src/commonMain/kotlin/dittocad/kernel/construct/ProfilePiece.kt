@@ -1,0 +1,118 @@
+package dittocad.kernel.construct
+
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.TWO_PI
+import dittocad.kernel.geometry.wrapped
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Vertex
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * One piece of a profile loop as a sweep carries it: a line, or an arc round [centre], from [from] to [to], and the side
+ * of it its loop's material lies.
+ */
+internal class ProfilePiece(
+    val from: Vec2,
+    val to: Vec2,
+    val centre: Vec2?,
+    val counterclockwise: Boolean,
+    val name: String,
+    val materialLeft: Boolean,
+) {
+    /** The angle from an arc's centre to its start. */
+    private fun beginRound(centre: Vec2): Double = atan2(from.y - centre.y, from.x - centre.x)
+
+    /** An arc's turn from its start, signed: positive counterclockwise. A line turns nothing. */
+    val sweep: Double get() = centre?.let { arcSweep(from, to, it, counterclockwise) } ?: 0.0
+
+    /** The direction of travel at [p] on the piece. */
+    fun tangentAt(p: Vec2): Vec2 {
+        val centre = centre ?: return (to - from).let { it * (1.0 / it.length) }
+        val out = (p - centre).let { it * (1.0 / it.length) }
+        return if (counterclockwise) Vec2(-out.y, out.x) else Vec2(out.y, -out.x)
+    }
+
+    /** The profile's outward normal at [p] on the piece, in its plane: to the side away from its loop's material. */
+    fun outwardAt(p: Vec2): Vec2 {
+        val travel = tangentAt(p)
+        val right = Vec2(travel.y, -travel.x)
+        return if (materialLeft) right else right * -1.0
+    }
+
+    val midpoint: Vec2
+        get() {
+            val centre = centre ?: return (from + to) * HALF
+            val turn = beginRound(centre) + sweep / 2
+            return centre + Vec2(cos(turn), sin(turn)) * centre.distanceTo(from)
+        }
+
+    /** The least x on the piece: at an end, or where an arc passes its circle's near side. */
+    val leastX: Double
+        get() {
+            val ends = minOf(from.x, to.x)
+            val centre = centre ?: return ends
+            val turn = sweep
+            val toNear = wrapped(PI - beginRound(centre), if (turn > 0.0) 0.0 else -TWO_PI, TWO_PI)
+            return if (toNear / turn <= 1.0) minOf(ends, centre.x - centre.distanceTo(from)) else ends
+        }
+
+    /** The piece's edge between [start] and [end], drawn in [section]'s xy plane, run as its curve runs. */
+    fun edgeIn(section: Frame, start: Vertex, end: Vertex): Edge {
+        val centre = centre
+        if (centre == null) {
+            val length = start.position.distanceTo(end.position)
+            return Edge(Line(start.position, (end.position - start.position) / length), 0.0, length, start, end)
+        }
+        val circle = Circle(section.copy(origin = section.toWorld(Vec3(centre.x, centre.y, 0.0))), centre.distanceTo(from))
+        val begin = beginRound(centre)
+        val turn = sweep
+        return if (turn > 0.0) Edge(circle, begin, begin + turn, start, end) else Edge(circle, begin + turn, begin, end, start)
+    }
+
+    /**
+     * The piece's edge between [start] and [end] where [cut] ends the leg it is carried along, square to [section]: a
+     * line stays a line, and an arc runs out along the leg onto the cut as an arc of an ellipse, its short axis the
+     * corner's, where the cut and the section meet, and its long axis the arc's radius stretched across it.
+     */
+    fun edgeAcross(section: Frame, cut: Mitre, start: Vertex, end: Vertex): Edge {
+        val centre = centre ?: return edgeIn(section, start, end)
+        val radius = centre.distanceTo(from)
+        val short = cut.axis(section.z)
+        val across = section.z cross short
+        val long = cut.onto(section.origin + across, section.z) - cut.onto(section.origin, section.z)
+        val middle = cut.onto(section.toWorld(Vec3(centre.x, centre.y, 0.0)), section.z)
+        val ellipse = Ellipse(Frame(middle, long.normalized(), -short), radius * cut.stretch(section.z), radius)
+        // The ellipse's angle runs a quarter turn behind the arc's, measured from the corner's axis.
+        val begin = beginRound(centre) - atan2(short dot section.y, short dot section.x) - PI / 2
+        val turn = sweep
+        return if (turn > 0.0) Edge(ellipse, begin, begin + turn, start, end) else Edge(ellipse, begin + turn, begin, end, start)
+    }
+
+    private companion object {
+        const val HALF = 0.5
+    }
+}
+
+/** The turn of an arc round [centre] from [from] to [to], signed: positive counterclockwise. */
+internal fun arcSweep(from: Vec2, to: Vec2, centre: Vec2, counterclockwise: Boolean): Double {
+    val begin = atan2(from.y - centre.y, from.x - centre.x)
+    return wrapped(atan2(to.y - centre.y, to.x - centre.x) - begin, if (counterclockwise) 0.0 else -TWO_PI, TWO_PI)
+}
+
+/** The loop as pieces from a start: a circle as two arcs, from its far side in x round to its near side and back. */
+internal fun ProfileLoop.asPath(): ProfileLoop.Path = when (this) {
+    is ProfileLoop.Path -> this
+    is ProfileLoop.Round -> {
+        val near = Vec2(centre.x - radius, centre.y)
+        val far = Vec2(centre.x + radius, centre.y)
+        ProfileLoop.Path(far, listOf(Segment.ArcTo(near, centre, counterclockwise), Segment.ArcTo(far, centre, counterclockwise)))
+    }
+}

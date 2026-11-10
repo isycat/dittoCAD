@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -17,14 +18,22 @@ import androidx.compose.material.icons.outlined.FilterNone
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.LineStyle
 import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dittocad.model.document.FeatureId
@@ -97,9 +106,13 @@ fun RowScope.SketchActions(workspace: Workspace, session: Session) {
 private fun Divider() =
     VerticalDivider(Modifier.height(DIVIDER).padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
 
-/** How defined the sketch is; where something can still move, a click picks all of it, lit in the drawing. */
+/**
+ * How defined the sketch is; where something can still move, a click opens the list of what can, each named as the
+ * Elements panel names it, lit in the drawing while the pointer is on it, picked by a click, added with Shift.
+ */
 @Composable
 private fun Freedom(session: Session, solved: SolvedSketch) {
+    var listed by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val free = freeItems(session, solved)
     val (text, colour) = when {
@@ -107,13 +120,44 @@ private fun Freedom(session: Session, solved: SolvedSketch) {
         solved.freedom.count == 0 -> "Fully defined" to colors.onSurfaceVariant
         else -> "${solved.freedom.count} free" to colors.primary
     }
-    val pick = Modifier.clickable(enabled = free.isNotEmpty()) { session.view.sketch.picked = free }
+    val pick = Modifier.clickable(enabled = free.isNotEmpty()) { listed = true }
     // As wide as its longest wording, so the buttons after it never move under the pointer as the sketch changes.
     Box(
         Modifier.testTag(SKETCH_FREEDOM).then(pick).widthIn(min = FREEDOM_WIDTH).padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(text, style = MaterialTheme.typography.labelLarge, color = colour)
+        if (listed && free.isNotEmpty()) FreeList(session, solved, free) { listed = false }
+    }
+}
+
+/** Marks each row of the list of what can still move in a sketch. */
+const val FREE_ROW = "free-row"
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun FreeList(session: Session, solved: SolvedSketch, free: List<SketchItem>, close: () -> Unit) {
+    val mode = session.view.sketch
+    val names = sketchOf(session, mode.feature)?.let { SketchNames(it, solved) } ?: return
+    DropdownMenu(expanded = true, onDismissRequest = {
+        mode.hovered = null
+        close()
+    }) {
+        free.forEach { item ->
+            val name = when (item) {
+                is SketchItem.Point -> names.point(item.id)
+                is SketchItem.Curve -> names.curve(item.id)
+                is SketchItem.Constraint, is SketchItem.Region -> return@forEach
+            }
+            Text(
+                name,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxWidth().testTag(FREE_ROW).padding(horizontal = 12.dp, vertical = 6.dp)
+                    .onPointerEvent(PointerEventType.Enter) { mode.hovered = item }
+                    .onPointerEvent(PointerEventType.Exit) { if (mode.hovered == item) mode.hovered = null }
+                    .onPointerEvent(PointerEventType.Press) { mode.pick(item, adding = it.keyboardModifiers.isShiftPressed) },
+            )
+        }
     }
 }
 
@@ -137,12 +181,7 @@ fun ConflictPrompt(session: Session, feature: FeatureId) {
     if (added == null || sketch == null || solved == null) return
     val others = (solved.conflicting - added).sorted()
     val colors = MaterialTheme.colorScheme
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = colors.surfaceContainerHigh,
-        shadowElevation = BAR_SHADOW,
-        modifier = Modifier.padding(top = 8.dp).width(PROMPT_WIDTH).testTag(CONFLICT_PROMPT),
-    ) {
+    FloatingSurface(Modifier.padding(top = 8.dp).width(PROMPT_WIDTH).testTag(CONFLICT_PROMPT)) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text("This constraint over-constrains the sketch", style = MaterialTheme.typography.titleSmall, color = colors.error)
             Caption("It cannot hold together with:", Modifier.padding(top = 6.dp))

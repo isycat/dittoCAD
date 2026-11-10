@@ -40,7 +40,11 @@ class DatumVisibilityTest {
         // Its row's eye, as any element's.
         onNode(hasContentDescription("Hide") and inRowOf("deck"), useUnmergedTree = true).performClick()
         assertFalse(shown(deck), "hidden from its row")
-        assertEquals(Selection.Empty, bracket.view.selection, "a hidden plane is let go of")
+        assertEquals(
+            Selection.Feature(deck),
+            bracket.view.selection,
+            "a hidden plane stays selected, so the hide key shows it again (report 264)",
+        )
         onNode(hasContentDescription("Show") and inRowOf("deck"), useUnmergedTree = true).performClick()
         assertTrue(shown(deck), "shown again from its row")
         // Selected and hidden as a volume is, then every hidden thing shown again.

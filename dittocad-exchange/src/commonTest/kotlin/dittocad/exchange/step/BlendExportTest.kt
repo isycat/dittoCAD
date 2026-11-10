@@ -1,0 +1,105 @@
+package dittocad.exchange.step
+
+import dittocad.kernel.blend.Blends
+import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.Pipe
+import dittocad.kernel.geometry.Ruled
+import dittocad.kernel.geometry.SetbackPatch
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.transformed
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * Blend faces, on surfaces STEP has no entity for, are written as B-splines. Read back from the file by the reader's own
+ * evaluator, every point of each lies on the kernel's exact surface within the error the file states, and the B-spline reaches
+ * every vertex of its face, so the face's edges lie on it.
+ */
+class BlendExportTest {
+    private val tolerance = StepExport.APPROXIMATION
+
+    /** A cylinder cut by a plane through its axis tilted 0.4 rad: its rim an ellipse. */
+    private fun slanted(): Body = Booleans.subtract(
+        Solids.cylinder(10.0, 20.0, "cylinder", Frame.WORLD).orThrow(),
+        Solids.box(Vec3(40.0, 40.0, 20.0), "cut", Frame(Vec3(-20.0, -20.0, 0.0), Vec3.X, Vec3.Y)).orThrow()
+            .transformed(Transform.translation(Vec3(0.0, 0.0, 15.0)) after Transform.rotation(Vec3.X, 0.4)),
+    ).orThrow()
+
+    private fun rim(body: Body) = Blends.edgesBetween(body, FaceName("cylinder.side0"), FaceName("cut.bottom"))
+
+    private fun at(spline: BSplineSurface, a: Double, b: Double): Vec3 {
+        val (us, vs) = spline.uRange to spline.vRange
+        return spline.point(us.start + (us.endInclusive - us.start) * a, vs.start + (vs.endInclusive - vs.start) * b)
+    }
+
+    private fun assertWrittenOnTheirSurfaces(body: Body, expected: Int) {
+        val text = StepExport.write("blended", listOf(StepSolid("blended", body)), "2026-11-10T00:00:00")
+        val file = StepFile.parse(text)
+        assertEquals(body.faces.size, file.ofType("ADVANCED_FACE").size)
+        val written = file.ofType("ADVANCED_FACE").filter { file[it.attributes()[2]].has("B_SPLINE_SURFACE_WITH_KNOTS") }
+        assertEquals(expected, written.size, "faces written as B-splines")
+        assertTrue(expected > 0)
+        for (entry in written) {
+            val face = body.faces.single { it.name.value == entry.attributes()[0].text() }
+            val spline = BSplineSurface.of(file[entry.attributes()[2]], file, 1.0)
+            val farthest = (0..GRID).maxOf { i ->
+                (0..GRID).maxOf { j ->
+                    val p = at(spline, i.toDouble() / GRID, j.toDouble() / GRID)
+                    p.distanceTo(face.surface.point(face.surface.parameters(p)))
+                }
+            }
+            assertTrue(farthest <= tolerance, "${face.name}'s B-spline strays $farthest mm from its surface")
+            for (vertex in face.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()) {
+                val gap = nearest(spline, vertex.position)
+                assertTrue(gap <= tolerance, "${face.name}'s B-spline misses its vertex ${vertex.position} by $gap mm")
+            }
+        }
+    }
+
+    /** The distance from [p] to [spline]: the nearest point of a grid, then refined by halving steps about it. */
+    private fun nearest(spline: BSplineSurface, p: Vec3): Double {
+        val grid = (0..GRID).flatMap { i -> (0..GRID).map { j -> i.toDouble() / GRID to j.toDouble() / GRID } }
+        var best = grid.minBy { (a, b) -> at(spline, a, b).distanceTo(p) }
+        var step = 1.0 / GRID
+        repeat(REFINE) {
+            val around = listOf(-1, 0, 1).flatMap { da ->
+                listOf(-1, 0, 1).map { db -> (best.first + da * step).coerceIn(0.0, 1.0) to (best.second + db * step).coerceIn(0.0, 1.0) }
+            }
+            best = around.minBy { (a, b) -> at(spline, a, b).distanceTo(p) }
+            step /= 2
+        }
+        return at(spline, best.first, best.second).distanceTo(p)
+    }
+
+    @Test
+    fun aFilletRoundAnEllipseIsWrittenAsABSplineOnItsPipe() {
+        val filleted = slanted().let { Blends.fillet(it, rim(it), 1.0, "f") }.orThrow()
+        assertWrittenOnTheirSurfaces(filleted, filleted.faces.count { it.surface is Pipe })
+    }
+
+    @Test
+    fun aChamferRoundAnEllipseIsWrittenAsABSplineOnItsRuledSurface() {
+        val chamfered = slanted().let { Blends.chamfer(it, rim(it), 1.0, "c") }.orThrow()
+        assertWrittenOnTheirSurfaces(chamfered, chamfered.faces.count { it.surface is Ruled })
+    }
+
+    @Test
+    fun aSetBackCornerIsWrittenAsABSplineOverItsThreeSidedPatch() {
+        val body = Solids.box(Vec3(40.0, 30.0, 20.0), "box", Frame.WORLD).orThrow()
+        val edge = { a: String, b: String -> Blends.edgesBetween(body, FaceName(a), FaceName(b)) }
+        val three = edge("box.top", "box.side0") + edge("box.top", "box.side1") + edge("box.side0", "box.side1")
+        val blended = Blends.filletVarying(body, three, 2.0, 4.0, "f").orThrow()
+        assertWrittenOnTheirSurfaces(blended, blended.faces.count { it.surface is SetbackPatch })
+    }
+
+    private companion object {
+        const val GRID = 20
+        const val REFINE = 40
+    }
+}

@@ -270,7 +270,8 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
         val corners = triangle.map(triangulation.points::get)
         val centre = Vec2(corners.sumOf { it.x } / TRIANGLE, corners.sumOf { it.y } / TRIANGLE)
         val flat = corners.map(chart::point).reduce(Vec3::plus) / TRIANGLE.toDouble()
-        return chart.point(centre).distanceTo(flat)
+        // Square to the surface: the triangle's centre may lie along the surface from the chart's, which is no straying.
+        return abs((chart.point(centre) - flat) dot chart.normal(centre))
     }
 
     private companion object {
@@ -335,6 +336,8 @@ private class Chart(
     }
 
     fun point(chart: Vec2): Vec3 = face.surface.point(Vec2(chart.x / scaleU, chart.y / scaleV))
+
+    fun normal(chart: Vec2): Vec3 = face.surface.normal(Vec2(chart.x / scaleU, chart.y / scaleV))
 
     /** A loop's points in chart coordinates, u continuous across the periodic seam. */
     fun unwrap(points: List<Vec3>): List<Vec2> {

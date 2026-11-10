@@ -1,0 +1,131 @@
+package dittocad.kernel.construct
+
+import dittocad.kernel.blend.closedLoop
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Vertex
+
+/** The roles of the faces a sweep makes; a face is named `<prefix>.<role>`. */
+object SweepRoles {
+    /** The profile where an open path starts, and where it ends. */
+    const val START = "start"
+    const val END = "end"
+
+    /** The side swept by piece [piece] of loop [loop] along leg [leg] of the path; a circle is two pieces. */
+    fun side(loop: Int, piece: Int, leg: Int) = along(ExtrusionRoles.side(loop, piece), leg)
+
+    internal fun along(side: String, leg: Int) = "$side.leg$leg"
+}
+
+/**
+ * A profile drawn in [frame]'s xy plane carried along [course], square to it throughout. Each piece of the profile
+ * sweeps one face along each leg, in closed form: planes and cylinders along a line, surfaces of revolution round an
+ * arc. At a corner between two lines the faces either side end on its mitre. An open path is closed by the profile at
+ * either end; a closed one has no ends.
+ */
+internal class PathSweep(
+    private val frame: Frame,
+    private val course: Course,
+    private val prefix: String,
+    private val tolerance: Tolerance,
+) {
+    private val legs = course.legs
+
+    /** The profile's frame where each leg starts, and where an open path ends. */
+    private val sections: List<Frame> =
+        (legs.map(Leg::before) + listOfNotNull(legs.last().motion(1.0).takeUnless { course.closed })).map(frame::transformed)
+
+    private val vertices = HashMap<Pair<Vec2, Int>, Vertex>()
+    private val sectionEdges = HashMap<Pair<ProfilePiece, Int>, Edge>()
+    private val rails = HashMap<Pair<Vec2, Int>, Edge>()
+
+    fun build(profile: Profile): Body {
+        val loops = profile.loops.mapIndexed { index, loop -> piecesOf(loop, index) }
+        if (course.closed) requireReturned(loops.flatten())
+        val sides = legs.indices.flatMap { leg -> loops.flatten().map { side(it, leg) } }
+        val caps = if (course.closed) {
+            emptyList()
+        } else {
+            listOf(cap(loops, 0, !course.ahead, SweepRoles.START), cap(loops, legs.size, course.ahead, SweepRoles.END))
+        }
+        return Body(sides + caps)
+    }
+
+    private fun piecesOf(loop: ProfileLoop, index: Int): List<ProfilePiece> {
+        val degenerate = when (loop) {
+            is ProfileLoop.Round -> loop.radius <= tolerance.linear
+            is ProfileLoop.Path -> loop.hasDegeneratePiece(tolerance.linear)
+        }
+        if (degenerate) {
+            fail(FailureKind.INVALID_INPUT, "loop $index of the profile has a piece of zero length or an arc off its circle")
+        }
+        // Loops are normalised, so the material lies left of travel round each.
+        return loop.asPath().pieces.mapIndexed { at, (from, segment) ->
+            val arc = segment as? Segment.ArcTo
+            ProfilePiece(from, segment.end, arc?.centre, arc?.counterclockwise ?: true, ExtrusionRoles.side(index, at), materialLeft = true)
+        }
+    }
+
+    /** A closed path brings every corner of the profile back to where it left, within what its legs may each be out by. */
+    private fun requireReturned(pieces: List<ProfilePiece>) {
+        val back = frame.transformed(course.whole)
+        if (pieces.any { back.place(it.from).distanceTo(frame.place(it.from)) > tolerance.linear * legs.size }) {
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "sweeping along a closed path that brings its profile back turned is not built yet",
+                listOf(frame.origin),
+            )
+        }
+    }
+
+    private fun station(index: Int) = index % sections.size
+
+    /** A corner of the profile at a station: where it is drawn there, or run out along the leg onto the station's mitre. */
+    private fun vertex(p: Vec2, at: Int): Vertex = vertices.getOrPut(p to station(at)) {
+        val section = sections[station(at)]
+        Vertex(section.place(p).let { square -> course.mitres[station(at)]?.onto(square, section.z) ?: square })
+    }
+
+    /** A piece of the profile where a leg starts or ends, shared by the faces either side of it. */
+    private fun sectionEdge(piece: ProfilePiece, at: Int): Edge = sectionEdges.getOrPut(piece to station(at)) {
+        val (start, end) = vertex(piece.from, at) to vertex(piece.to, at)
+        course.mitres[station(at)]?.let { piece.edgeAcross(sections[station(at)], it, start, end) }
+            ?: piece.edgeIn(sections[station(at)], start, end)
+    }
+
+    /** What a corner of the profile runs along a leg, shared by the faces either side of it. */
+    private fun rail(p: Vec2, leg: Int): Edge = rails.getOrPut(p to leg) { legs[leg].rail(vertex(p, leg), vertex(p, leg + 1), tolerance) }
+
+    /** The face [piece] sweeps along leg [index], its outward normal pointing away from the profile's material. */
+    private fun side(piece: ProfilePiece, index: Int): Face {
+        val surface = legs[index].surfaceOf(piece, sections[index], tolerance)
+        val halfway = frame.transformed(legs[index].motion(HALF))
+        val middle = piece.midpoint
+        val outward = piece.outwardAt(middle).let { halfway.x * it.x + halfway.y * it.y }
+        val forward = (surface.normal(surface.parameters(halfway.place(middle))) dot outward) > 0.0
+        val edges = listOf(sectionEdge(piece, index), rail(piece.to, index), sectionEdge(piece, index + 1), rail(piece.from, index))
+        val name = FaceName("$prefix.${SweepRoles.along(piece.name, index)}")
+        return Face(surface, forward, listOf(closedLoop(edges, surface, forward)), name)
+    }
+
+    /** The profile where the path starts or ends, on the section's plane, whose normal points out of the solid when [forward]. */
+    private fun cap(loops: List<List<ProfilePiece>>, at: Int, forward: Boolean, role: String): Face {
+        val plane = Plane(sections[at])
+        val faceLoops = loops.mapIndexed { index, pieces ->
+            closedLoop(pieces.map { sectionEdge(it, at) }, plane, if (index == 0) forward else !forward)
+        }
+        return Face(plane, forward, faceLoops, FaceName("$prefix.$role"))
+    }
+
+    private companion object {
+        const val HALF = 0.5
+    }
+}

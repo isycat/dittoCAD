@@ -46,10 +46,20 @@ value class ElementId(val value: String) : Comparable<ElementId> {
  * A part of the part: the features and elements whose element or [parent] it is. Its features act on its own bodies
  * only, those it and its elements make; the features around it act on those bodies as on any other. The part itself
  * is the element with no id, so [parent] null means the part. [priority] orders it among the features and elements
- * beside it, as a feature's does: lower first, where dependencies leave a choice.
+ * beside it, as a feature's does: lower first, where dependencies leave a choice. Everything made in it stands at its
+ * [origin], three lengths from the origin of what holds it: moving the origin moves all of it as it is.
  */
 @Serializable
-data class Element(val id: ElementId, val name: String, val parent: ElementId? = null, val priority: Int = 0)
+data class Element(
+    val id: ElementId,
+    val name: String,
+    val parent: ElementId? = null,
+    val priority: Int = 0,
+    val origin: List<String> = AT_ORIGIN,
+)
+
+/** Three lengths of nothing: an origin where what holds it has its own. */
+val AT_ORIGIN = listOf("0 mm", "0 mm", "0 mm")
 
 /** A body's identity: the feature that made it, and for a program, the name it declared the body under. */
 @Serializable
@@ -256,6 +266,9 @@ sealed interface Datum {
     /** A point it passes through, as expressions for x, y and z. */
     val origin: List<String>
 
+    /** Whether this is a plane of any kind, not a line or a point. */
+    val isPlane: Boolean get() = this !is Line && this !is Point
+
     /** The plane [plane] moved to pass through [origin], without bounds. */
     @Serializable
     @SerialName("plane")
@@ -287,6 +300,20 @@ sealed interface Datum {
     data class ThroughPoints(val points: List<List<String>>) : Datum {
         override val origin: List<String> get() = points.first()
     }
+
+    /**
+     * The plane of the flat face [link] finds, moved to [origin] read in the face's axes: across it, and along its
+     * outward normal by the last, so (0, 0, d) is the face's plane moved d out from the body. It follows the face as edits
+     * move it, placed among the features after those that made and changed the face, and waits while it is not there.
+     */
+    @Serializable
+    @SerialName("on-face")
+    data class OnFace(val link: FaceLink, override val origin: List<String> = listOf("0 mm", "0 mm", "0 mm")) : Datum
+
+    /** A plane fixed where a face it was linked to lay, moved to [origin] read in its axes as [OnFace]'s is. */
+    @Serializable
+    @SerialName("fixed-plane")
+    data class Fixed(val plane: FixedPlane, override val origin: List<String> = listOf("0 mm", "0 mm", "0 mm")) : Datum
 }
 
 /** Which way an extrusion without end runs from its profile: along its plane's normal, against it, or both ways. */
@@ -349,20 +376,24 @@ sealed interface FeatureDefinition {
 
     /**
      * A Kotlin script whose `param` declarations become parameters and whose `body` declarations become bodies, or, for
-     * an [operation] other than a new body, together the volume it cuts, adds to or intersects its targets with.
+     * an [operation] other than a new body, together the volume it cuts, adds to or intersects its targets with. What it
+     * makes stands at [origin], the script's own zero, so moving the origin moves what it makes as it is.
      */
     @Serializable
     @SerialName("code")
-    data class Code(val source: String, override val operation: Operation = Operation.NewBody) : FeatureDefinition
+    data class Code(val source: String, override val operation: Operation = Operation.NewBody, val origin: List<String> = AT_ORIGIN) :
+        FeatureDefinition
 
     /**
      * A flat face of a body pushed or pulled along its outward normal by [distance]: pulled out for a positive distance,
      * adding the prism it sweeps to its body, pushed in for a negative one, taking it away. [face] names one piece of a
-     * face a later feature split, by that piece's own name, or the whole face, by the name all its pieces keep.
+     * face a later feature split, by that piece's own name, or the whole face, by the name all its pieces keep. Where
+     * [body] is named, only that body's faces move: an edit of its own on one piece of a split, whose faces share their
+     * names with the other pieces'.
      */
     @Serializable
     @SerialName("press-pull")
-    data class PressPull(val face: FaceReference, val distance: String) : FeatureDefinition
+    data class PressPull(val face: FaceReference, val distance: String, val body: BodyId? = null) : FeatureDefinition
 
     /**
      * Copies of the volume feature [source] made or acted with, or of [body] as every other feature leaves it where one
@@ -408,6 +439,17 @@ sealed interface FeatureDefinition {
     ) : FeatureDefinition
 
     /**
+     * A sketch's regions carried along [path], kept square to it: along each line of the path they move straight, and
+     * round each arc they turn about its centre. An open path starts or ends on the regions' plane and a closed one
+     * crosses it, square to it there. What they sweep is the feature's volume, made, cut, added or intersected as
+     * [operation] says.
+     */
+    @Serializable
+    @SerialName("sweep")
+    data class Sweep(val profile: ProfileDefinition, val path: PathReference, override val operation: Operation = Operation.NewBody) :
+        FeatureDefinition
+
+    /**
      * The bodies the faces [open] lie on, and the [bodies] named, hollowed to walls [thickness] thick: what lies within
      * that of their outside kept, the rest cut away, and the faces [open] taken off so the hollow opens through them.
      */
@@ -451,29 +493,76 @@ sealed interface FeatureDefinition {
     data class PlaneCut(val plane: PlaneReference, val flipped: Boolean = false, override val operation: Operation.Cut = Operation.Cut()) :
         FeatureDefinition
 
-    /** Construction geometry without bounds: it makes no body, and is there for sketches and extents to use. */
+    /**
+     * Construction geometry without bounds: it makes no body, and is there for sketches and extents to use. A plane that
+     * is [cutting] also splits the volumes it crosses into the pieces it leaves on each side.
+     */
     @Serializable
     @SerialName("construction")
-    data class Construction(val datum: Datum) : FeatureDefinition
+    data class Construction(val datum: Datum, val cutting: Cutting? = null) : FeatureDefinition
 
     /** A sketch: it makes no body itself, and the features that sweep its regions do. */
     @Serializable
     @SerialName("sketch")
     data class Sketch(val sketch: SketchDefinition) : FeatureDefinition
+
+    /**
+     * The solids of a STEP file, [step] its text as it was read, each a new volume named as the file names it, its faces
+     * keeping the file's names under the feature's own. [file] is the name it was read from.
+     */
+    @Serializable
+    @SerialName("imported")
+    data class Imported(val file: String, val step: String) : FeatureDefinition {
+        override fun toString(): String = "Imported(file=$file, step=${step.length} characters #${step.hashCode()})"
+    }
 }
+
+/** Which pieces a cutting plane goes on with: those behind it, against its normal, those in front of it, or both. */
+@Serializable
+enum class Keep {
+    @SerialName("behind")
+    BEHIND,
+
+    @SerialName("both")
+    BOTH,
+
+    @SerialName("in-front")
+    IN_FRONT,
+}
+
+/**
+ * What makes a plane a cutting plane: it splits every volume it crosses, those [targets] picks, by the whole unbounded
+ * plane, and each volume split goes on as the pieces it [keep]s, derived from it, after it. Where [separate], each
+ * piece that comes apart from the others is a volume of its own, those on one side together in a composite; otherwise
+ * each side's pieces stay one volume, to be split later.
+ */
+@Serializable
+data class Cutting(val keep: Keep = Keep.BOTH, val separate: Boolean = true, val targets: TargetScope = TargetScope())
 
 /** The definition with [operation] in place of its own; a sketch, a press-pull or a blend, which take none, stay as they are. */
 fun FeatureDefinition.withOperation(operation: Operation): FeatureDefinition = when (this) {
     is FeatureDefinition.Extrude -> copy(operation = operation)
     is FeatureDefinition.Code -> copy(operation = operation)
     is FeatureDefinition.Revolve -> copy(operation = operation)
+    is FeatureDefinition.Sweep -> copy(operation = operation)
     is FeatureDefinition.Pattern -> copy(operation = operation)
     is FeatureDefinition.Mirror -> copy(operation = operation)
     // A cut by a plane only cuts: another operation leaves it as it is.
     is FeatureDefinition.PlaneCut -> (operation as? Operation.Cut)?.let { copy(operation = it) } ?: this
     is FeatureDefinition.Sketch, is FeatureDefinition.PressPull, is FeatureDefinition.Blend, is FeatureDefinition.Construction,
-    is FeatureDefinition.Shell, is FeatureDefinition.Draft,
+    is FeatureDefinition.Shell, is FeatureDefinition.Draft, is FeatureDefinition.Imported,
     -> this
+}
+
+/** The bodies the feature acts on: an operation's targets, or a cutting plane's; null for a feature that acts on none. */
+val FeatureDefinition.targets: TargetScope?
+    get() = operation?.targets ?: (this as? FeatureDefinition.Construction)?.cutting?.targets
+
+/** The definition acting on [scope]: an operation's targets, or a cutting plane's; one that acts on none stays as it is. */
+fun FeatureDefinition.withTargets(scope: TargetScope): FeatureDefinition = when {
+    operation != null -> withOperation(checkNotNull(operation).withTargets(scope))
+    this is FeatureDefinition.Construction && cutting != null -> copy(cutting = cutting.copy(targets = scope))
+    else -> this
 }
 
 /** A plane a feature reads: the plane a mirror reflects in, or a cut by a plane cuts with. */
@@ -551,6 +640,10 @@ sealed interface Placement {
     ) : Placement
 }
 
+/** The path [curves] of sketch [sketch] make, meeting end to end: lines and arcs, or one circle. */
+@Serializable
+data class PathReference(val sketch: FeatureId, val curves: List<SketchCurveId>)
+
 /** The line a revolve turns its profile about: a straight line of its sketch, or the sketch's own x or y axis. */
 @Serializable
 sealed interface RevolveAxis {
@@ -596,7 +689,10 @@ enum class BlendShape(val word: String) {
 
 /**
  * A feature, in [element], or the part itself when that is null. [priority] orders it after features of lower priority
- * wherever order matters and dependencies leave a choice; the default 0 suits almost every feature.
+ * wherever order matters and dependencies leave a choice; the default 0 suits almost every feature. [sizesAt] says
+ * where each of its sizes on the model was dragged to, by the size's name; one not there is shown where it reads best.
+ * None of it changes what the feature makes. Where [apart], each volume the feature leaves in pieces that do not touch,
+ * as an extrusion of separate regions or a cut through a volume, goes on as one derived volume per piece.
  */
 @Serializable
 data class Feature(
@@ -606,11 +702,21 @@ data class Feature(
     val priority: Int = 0,
     val suppressed: Boolean = false,
     val element: ElementId? = null,
+    val sizesAt: Map<String, SizeAt> = emptyMap(),
+    val apart: Boolean = false,
 )
 
 /**
+ * Where a size on the model was dragged to: its text this far from the middle of what it measures, in millimetres along
+ * the model's axes, so it moves with what it measures. A place on the screen, never a size, so not exact.
+ */
+@Serializable
+data class SizeAt(val x: Double, val y: Double, val z: Double)
+
+/**
  * A part of a [Document]: its own parameters, its features and the elements they are composed into, evaluated on its
- * own with the document's parameters in scope. The order features evaluate in is derived, never stored.
+ * own with the document's parameters in scope. The order features evaluate in is derived, never stored. It stands at
+ * its [origin] among the document's parts: everything in it is placed from there.
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -623,6 +729,7 @@ data class Part(
     val nextFeature: Int = 1,
     val elements: List<Element> = emptyList(),
     val nextElement: Int = 1,
+    val origin: List<String> = AT_ORIGIN,
 ) {
     fun feature(id: FeatureId): Feature = features.first { it.id == id }
 
@@ -712,10 +819,15 @@ data class Document(
         // patterns, version 21 points held mirrored about a sketch's line, version 22 a sketch's curves held offset
         // from others, version 23 mirrors, version 24 patterns along a path, version 25 a sketch's construction curves,
         // which bound no region, version 26 adds, which earlier versions called joins, version 27 sketches within
-        // sketches, sketches linked to faces that last, and links that unlink to frozen copies naming them, version 30
-        // cuts by a plane, version 31 construction points, version 32 an element's priority, version 33 shells and drafts,
-        // and version 34 patterns and mirrors of whole bodies (28 and 29 are reserved in docs/format-versions.md).
-        const val VERSION = 34
+        // sketches, sketches linked to faces that last, and links that unlink to frozen copies naming them, version 28
+        // where each size on a volume was dragged to, version 30 cuts by a plane, version 31 construction points, version
+        // 32 an element's priority, version 33 shells and drafts, version 34 patterns and mirrors of whole bodies, version
+        // 35 construction planes on a face, version 36 cutting planes, which split the volumes they cross into derived
+        // pieces, and press-pulls on one piece alone, version 37 solids imported from STEP files, version 38 where a
+        // sketch's measured sizes were dragged to, version 29, landed after them, placements: an origin on parts, elements
+        // and code volumes, version 39 features whose volumes go on apart, one per piece, and version 40 sweeps along a
+        // path.
+        const val VERSION = 40
 
         /** A document of [part] alone, without parameters of its own. */
         fun of(part: Part): Document = Document(

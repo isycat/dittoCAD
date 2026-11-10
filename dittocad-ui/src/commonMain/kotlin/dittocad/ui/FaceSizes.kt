@@ -168,7 +168,16 @@ internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, express
  */
 fun Session.faceSizeFields(face: FaceKey): List<Pair<Annotation, DrivenSize?>> {
     val feature = part.features.firstOrNull { it.id == makerOf(face.face.name) }
-    val driven = feature?.let { drivenSizes(it, evaluation.parameters.inScope, view.camera, onFaceOf(face), scene = view.shown) }.orEmpty()
+    val driven = feature?.let {
+        drivenSizes(
+            it,
+            evaluation.parameters.inScope,
+            view.camera,
+            onFaceOf(face),
+            scene = view.shown,
+            scope = evaluation.offsetOf(it.element),
+        )
+    }.orEmpty()
     // A curved face's sizes are those of its feature that lie on it: a cylinder's radius and height.
     val own = mainSizes(face, { Over.AIR }, view.camera.up, Units.shown) ?: return driven.map { it.annotation to it }
     // A blend's face: the blend's size, then the face's own sizes it does not stand for.

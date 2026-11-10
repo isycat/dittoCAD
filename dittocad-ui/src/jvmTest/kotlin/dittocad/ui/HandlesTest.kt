@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performMultiModalInput
 import androidx.compose.ui.test.v2.runComposeUiTest
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -305,12 +306,13 @@ class HandlesTest {
     }
 
     @Test
-    fun aFaceNothingCanDragShowsNoHandle() = runComposeUiTest {
-        sample.view.select(sample.scene.faces.first { makerOf(it.face.name) == FeatureId("F2") })
+    fun aCodeVolumesFlatFaceHasAPressPullHandleAndNoHandleThatCannotDrag() = runComposeUiTest {
+        sample.view.select(sample.scene.faces.first { makerOf(it.face.name) == FeatureId("F2") && it.face.surface is Plane })
         setContent { App(Workspace(sample)) }
         waitForIdle()
-        assertEquals(null, handlesShown(sample), "the code volume's face has no handle")
-        onAllNodes(hasTestTag("$DRAG_HANDLE:${HandleName.DISTANCE}")).assertCountEquals(0)
+        val shown = assertNotNull(handlesShown(sample), "the code volume's flat face presses and pulls (report 4b)").second
+        assertTrue(shown.all { it.drags }, "a handle that cannot drag is never shown (report 65)")
+        onAllNodes(hasTestTag("$DRAG_HANDLE:${HandleName.DISTANCE}")).assertCountEquals(1)
     }
 
     @Test

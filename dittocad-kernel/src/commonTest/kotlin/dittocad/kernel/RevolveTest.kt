@@ -1,5 +1,6 @@
 package dittocad.kernel
 
+import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
@@ -12,10 +13,12 @@ import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -78,6 +81,30 @@ class RevolveTest {
         assertSolid(ring, 2 * PI * 10.0 * PI * 9.0, 4 * PI * PI * 10.0 * 3.0, faces = 2)
         assertTrue(ring.faces.all { it.surface is Torus })
         assertMeshAgrees(ring)
+    }
+
+    @Test
+    fun aLineNearlySquareToTheAxisTurnsIntoAFlatConeThatMeshes() {
+        // A trapezium 3 tall at x = 10 and 2 tall at x = 20, its foot rising 1 in 10: area 25, its centroid 10 + 10 · 7/15 out.
+        val washer = turned(polygon(10.0 to 0.0, 20.0 to 1.0, 20.0 to 3.0, 10.0 to 3.0))
+        val area = 2 * PI * 15.0 * sqrt(101.0) + 2 * PI * 20.0 * 2.0 + PI * (400.0 - 100.0) + 2 * PI * 10.0 * 3.0
+        assertSolid(washer, 2 * PI * 1100.0 / 3, area, faces = 4)
+        assertTrue(washer.faces.any { it.surface is Cone })
+        assertMeshAgrees(washer)
+    }
+
+    @Test
+    fun aRingCutAcrossItsTubeKeepsOneFaceRoundTheRestOfIt() {
+        // The ring's tube is two faces, above and below its middle. A slab takes all above y = 1: a segment of the
+        // tube's disc, r² acos(d/r) - d √(r² - d²), turned about the axis at the disc's own distance.
+        val ring = turned(Profile(ProfileLoop.Round(Vec2(10.0, 0.0), 3.0)))
+        val slab = box(40.0, 10.0, 40.0, at = Vec3(-20.0, 1.0, -20.0))
+        val segment = 9.0 * acos(1.0 / 3) - sqrt(8.0)
+        val cut = Booleans.subtract(ring, slab).orThrow()
+        // What is left of the tube runs 2π less the segment's angle round it, and the cut is a flat ring 2 √8 wide.
+        val tube = 2 * PI * 10.0 * 3.0 * (2 * PI - 2 * acos(1.0 / 3))
+        assertSolid(cut, 2 * PI * 10.0 * (9.0 * PI - segment), tube + 2 * PI * 10.0 * 2 * sqrt(8.0), faces = 2)
+        assertMeshAgrees(cut)
     }
 
     @Test

@@ -6,6 +6,7 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SizeAt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -19,6 +20,15 @@ class DocumentFormatTest {
         val document = Part().withParameter("thickness", "20 mm").adding("plate", plate).first
             .adding("block", FeatureDefinition.Code("volume(\"block\", box(10.mm, 10.mm, 10.mm))\n")).first
         assertEquals(document, DocumentFormat.decode(DocumentFormat.encode(Document.of(document))).parts.single())
+    }
+
+    @Test
+    fun whereAVolumesSizesWereDraggedToReadsBackAndAnOlderFileHasNone() {
+        val (part, id) = Part().adding("plate", plate)
+        val placed = part.updating(id) { it.copy(sizesAt = mapOf("Distance" to SizeAt(12.5, -3.0, 40.0))) }
+        val saved = DocumentFormat.encode(Document.of(placed))
+        assertEquals(placed, DocumentFormat.decode(saved).parts.single())
+        assertTrue("sizesAt" !in DocumentFormat.encode(Document.of(part)), "a feature with none writes none")
     }
 
     @Test

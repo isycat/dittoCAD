@@ -106,7 +106,11 @@ class DatumMoveTest {
         val deck = place(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "-30 mm")))
         sample.view.select(Selection.Empty)
         sample.view.isolate(Showing(datums = sample.evaluation.datums.keys))
-        setContent { App(Workspace(sample)) }
+        // The panels folded, so the point picked stands under none whatever the window's size.
+        val workspace = Workspace(sample)
+        Panel.entries.forEach { workspace.panels[it] = workspace.panels[it].copy(collapsed = true) }
+        setContent { App(workspace) }
+        waitForIdle()
         val reach = DatumReach.of(sample)
         val plane = assertIs<DatumGeometry.Plane>(sample.evaluation.datums[deck])
         // Out where it has faded to a third of its opacity, well past where it is solid.

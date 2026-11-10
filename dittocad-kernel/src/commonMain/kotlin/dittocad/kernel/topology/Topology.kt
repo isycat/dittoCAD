@@ -109,7 +109,8 @@ class Face(
 ) {
     val edges: List<Edge> by cached { loops.flatMap { loop -> loop.coedges.map(Coedge::edge) }.distinct() }
 
-    val bounds: Aabb by cached { edges.map(Edge::bounds).reduce(Aabb::union) }
+    /** Tight bounds: its edges' and, on a surface that swells beyond them, where it does ([boxFrom]). */
+    val bounds: Aabb by cached { boxFrom(edges.map(Edge::bounds).reduce(Aabb::union)) }
 
     /** The outward unit normal at [p], a point on the face. */
     fun normalAt(p: Vec3): Vec3 {

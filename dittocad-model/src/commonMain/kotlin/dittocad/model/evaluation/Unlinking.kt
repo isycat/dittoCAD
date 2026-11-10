@@ -5,6 +5,7 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
+import dittocad.model.document.Datum
 import dittocad.model.document.Extent
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceReference
@@ -48,6 +49,9 @@ private fun Part.frozenDefinition(feature: FeatureId, link: Link, evaluation: Ev
         is FeatureDefinition.Sketch -> fixed?.let {
             definition.copy(sketch = definition.sketch.copy(face = null, faceLink = null, on = null, fixed = it))
         }
+        is FeatureDefinition.Construction -> (definition.datum as? Datum.OnFace)?.let { onFace ->
+            fixed?.let { definition.copy(datum = Datum.Fixed(it, onFace.origin)) }
+        }
         else -> null
     }
 }
@@ -62,6 +66,7 @@ fun Part.frozenOf(feature: FeatureId): List<Link> = when (val definition = featu
     is FeatureDefinition.Mirror -> listOfNotNull((definition.plane as? PlaneReference.Fixed)?.plane?.from)
     is FeatureDefinition.PlaneCut -> listOfNotNull((definition.plane as? PlaneReference.Fixed)?.plane?.from)
     is FeatureDefinition.Sketch -> listOfNotNull(definition.sketch.fixed?.from)
+    is FeatureDefinition.Construction -> listOfNotNull((definition.datum as? Datum.Fixed)?.plane?.from)
     else -> emptyList()
 }
 
@@ -95,6 +100,9 @@ private fun linkedDefinition(definition: FeatureDefinition, link: Link): Feature
         is Link.Face -> definition.sketch.copy(fixed = null, faceLink = link.face)
         is Link.Sketch -> null
     }?.let { definition.copy(sketch = it) }
+    is FeatureDefinition.Construction -> (definition.datum as? Datum.Fixed)?.takeIf { link is Link.Face }?.let { fixed ->
+        definition.copy(datum = Datum.OnFace((link as Link.Face).face, fixed.origin))
+    }
     else -> null
 }
 

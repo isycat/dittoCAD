@@ -108,6 +108,25 @@ object Solids {
         )
         Revolution(turned, angle.coerceAtMost(TWO_PI), name, tolerance).build(profile.mapped(local, mirrored))
     }
+
+    /**
+     * [profile], drawn in [frame]'s xy plane, carried along [path] and kept square to it: along a line it moves straight,
+     * round an arc it turns about the arc's axis. The path starts on the profile's plane, square to it, to either side,
+     * and each piece leaves as the last arrived. An open path is closed by the profile at either end ([SweepRoles]); one
+     * that ends where it starts has no ends.
+     */
+    fun sweep(profile: Profile, frame: Frame, path: SweepPath, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
+        outcomeOf {
+            if (!path.isFinite || profile.loops.any { !it.isFinite }) {
+                fail(
+                    FailureKind.INVALID_INPUT,
+                    "a sweep's path or profile is not a finite number",
+                    at = listOf(frame.origin),
+                    remedy = "check its sizes: a square root of a negative size, or one too large to hold, has no value",
+                )
+            }
+            PathSweep(frame, CourseReader(frame, path, tolerance).read(), name, tolerance).build(profile)
+        }
 }
 
 /** A line in a profile's plane, in its frame's xy coordinates: through [point], along [direction]. */

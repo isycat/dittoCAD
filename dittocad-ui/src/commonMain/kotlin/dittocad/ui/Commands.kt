@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.AccountTree
@@ -20,11 +21,13 @@ import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.CropSquare
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Deselect
+import androidx.compose.material.icons.outlined.Details
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -43,6 +46,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.graphics.vector.ImageVector
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BlendShape
+import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.FeatureDefinition
@@ -77,6 +81,8 @@ object Commands {
     const val OPEN = "document.open"
     const val SAVE = "document.save"
     const val SAVE_AS = "document.save-as"
+    const val SAVE_AS_STEP = "document.save-as-step"
+    const val SAVE_AS_STEPX = "document.save-as-stepx"
     const val SETTINGS = "app.settings"
     const val UNDO = "edit.undo"
     const val REDO = "edit.redo"
@@ -94,6 +100,7 @@ object Commands {
     const val NEXT = "selection.next"
     const val EDIT_ELEMENT = "element.edit"
     const val NEW_ELEMENT = "element.new"
+    const val DISSOLVE = "element.dissolve"
     const val RENAME = "selection.rename"
     const val MAKE_ELEMENT = "element.make"
     const val HIDE = "selection.hide"
@@ -101,8 +108,11 @@ object Commands {
     const val SELECT_FEATURE = "selection.feature"
     const val FILLET = "feature.fillet"
     const val CHAMFER = "feature.chamfer"
+    const val SHELL = "feature.shell"
+    const val DRAFT = "feature.draft"
     const val PATTERN = "feature.pattern"
-    const val CUT_WITH_PLANE = "feature.cut-with-plane"
+    const val CUTTING_PLANE = "feature.cutting-plane"
+    const val PLAIN_PLANE = "feature.plain-plane"
     const val CUT_WITH_FACE = "feature.cut-with-face"
     const val MIRROR = "feature.mirror"
     const val ADD_BOX = "create.box"
@@ -150,6 +160,16 @@ object Commands {
         is Selection.Feature -> Repeated(selection.id)
         else -> null
     }?.takeIf { volumesOf(it).isNotEmpty() }
+
+    /** The picked faces a feature can name: none of a tool volume's. */
+    private fun Session.pickedFaces() = view.selection.picks.faces.filter { toolOf(it.body) == null }
+
+    /** The bodies a picked volume or body is: what a shell closed all round hollows. */
+    private fun Session.pickedBodies(): List<BodyId> = when (val selection = view.selection) {
+        is Selection.Body -> listOf(selection.id)
+        is Selection.Feature -> evaluation.featureBodies[selection.id]?.keys?.toList().orEmpty()
+        else -> emptyList()
+    }
 
     /** The picked edges that lie between two faces: those a blend can name. */
     private fun Session.pickedEdges() =
@@ -236,6 +256,12 @@ object Commands {
         },
         Command(SAVE_AS, "Save as…", FILE, Icons.Outlined.SaveAs, available = { it.files != null && it.hasPart() }) {
             checkNotNull(it.files).request(FileRequest.Save(it.session, ask = true))
+        },
+        Command(SAVE_AS_STEP, "Save as STEP…", FILE, Icons.Outlined.SaveAs, available = { it.files != null && it.hasPart() }) {
+            checkNotNull(it.files).request(FileRequest.Save(it.session, ask = true, form = FileForm.STEP))
+        },
+        Command(SAVE_AS_STEPX, "Save as STEPX…", FILE, Icons.Outlined.SaveAs, available = { it.files != null && it.hasPart() }) {
+            checkNotNull(it.files).request(FileRequest.Save(it.session, ask = true, form = FileForm.STEPX))
         },
         Command(SETTINGS, "Settings", FILE, Icons.Outlined.Settings) { it.openSettings() },
         Command(UNDO, "Undo", EDIT, Icons.AutoMirrored.Outlined.Undo, available = { it.hasPart(Session::canUndo) }) { it.session.undo() },
@@ -353,6 +379,15 @@ object Commands {
             available = { it.onPart { session -> session.view.selection.renamable() } },
         ) { it.session.view.renaming = it.session.view.selection },
         Command(NEW_ELEMENT, "New element", ELEMENT, Icons.Outlined.Category, available = { it.hasPart() }) { it.session.newElement() },
+        // Any element, composed of volumes or of other elements: what it holds goes in its place.
+        Command(
+            DISSOLVE,
+            "Dissolve element",
+            ELEMENT,
+            Icons.AutoMirrored.Outlined.CallSplit,
+            forSelection = true,
+            available = { it.onPart { session -> session.selectedElement() != null } },
+        ) { it.session.dissolve(checkNotNull(it.session.selectedElement())) },
         Command(
             UNLINK,
             "Unlink",
@@ -391,12 +426,12 @@ object Commands {
         ) { it.session.makeElementOf(checkNotNull(it.session.selectedFeature())) },
         Command(
             HIDE,
-            "Hide",
+            "Hide or show",
             SELECTION,
             Icons.Outlined.VisibilityOff,
             forSelection = true,
             available = { it.onPart { session -> !session.selectedShown().isEmpty() } },
-        ) { it.session.view.setHidden(it.session.selectedShown(), true) },
+        ) { it.session.view.toggleHidden(it.session.selectedShown()) },
         Command(
             ISOLATE,
             "Isolate",
@@ -428,14 +463,41 @@ object Commands {
             available = { it.onPart { session -> session.pickedEdges().isNotEmpty() } },
         ) { it.session.blend(it.session.pickedEdges(), shape) }
     } + listOf(
+        // Faces picked are the openings of the volumes they lie on; a volume or body picked is hollowed closed all round.
         Command(
-            CUT_WITH_PLANE,
-            "Cut with this plane",
+            SHELL,
+            "Shell",
+            CREATE,
+            Icons.Outlined.Inventory2,
+            forSelection = true,
+            available = { it.onPart { session -> session.pickedFaces().isNotEmpty() || session.pickedBodies().isNotEmpty() } },
+        ) { it.session.shell(it.session.pickedFaces(), it.session.pickedBodies()) },
+        Command(
+            DRAFT,
+            "Draft",
+            CREATE,
+            Icons.Outlined.Details,
+            forSelection = true,
+            available = { it.onPart { session -> session.pickedFaces().isNotEmpty() } },
+        ) { it.session.draft(it.session.pickedFaces()) },
+    ) + listOf(
+        // A plane is made a cutting plane, or plain again: one element either way.
+        Command(
+            CUTTING_PLANE,
+            "Make cutting plane",
             CREATE,
             Icons.Outlined.ContentCut,
             forSelection = true,
-            available = { it.onPart { session -> session.selectedPlane() != null } },
-        ) { it.session.cutWith(checkNotNull(it.session.selectedPlane())) },
+            available = { it.onPart { session -> session.selectedPlane()?.let { plane -> !session.cuts(plane) } == true } },
+        ) { it.session.setCutting(checkNotNull(it.session.selectedPlane()), cutting = true) },
+        Command(
+            PLAIN_PLANE,
+            "Make plain plane",
+            CREATE,
+            Icons.Outlined.CropSquare,
+            forSelection = true,
+            available = { it.onPart { session -> session.selectedPlane()?.let(session::cuts) == true } },
+        ) { it.session.setCutting(checkNotNull(it.session.selectedPlane()), cutting = false) },
         Command(
             CUT_WITH_FACE,
             "Cut with this face",
@@ -493,7 +555,7 @@ object Commands {
 
     /** The menu's groups, in order, a divider between each. */
     val MENU: List<List<String>> = listOf(
-        listOf(NEW_TAB, NEW_DOCUMENT, OPEN, SAVE, SAVE_AS, CLOSE_TAB),
+        listOf(NEW_TAB, NEW_DOCUMENT, OPEN, SAVE, SAVE_AS, SAVE_AS_STEP, SAVE_AS_STEPX, CLOSE_TAB),
         listOf(UNDO, REDO, DELETE),
         listOf(ADD_PART, NEW_ELEMENT, EDIT_ELEMENT, SketchCommands.NEW_SKETCH, SketchCommands.EXTRUDE, BACK),
         listOf(ADD_BOX, ADD_CYLINDER, ADD_PLANE, ADD_LINE, ADD_RAY, ADD_POINT),

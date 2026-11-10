@@ -4,18 +4,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.isycat.compose.components.HoverTooltip
 
 /** Marks the action bar's surface while it offers what can be made. */
 const val CREATE_BAR = "create-bar"
@@ -38,12 +31,7 @@ fun RowScope.CreateActions(workspace: Workspace, session: Session) {
 /** A bar of actions over the viewport: [content] in a row on the raised surface bars have. */
 @Composable
 fun ActionBar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = BAR_SHADOW,
-        modifier = modifier,
-    ) {
+    FloatingSurface(modifier) {
         Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, content = content)
     }
 }
@@ -54,23 +42,13 @@ fun ActionBar(modifier: Modifier = Modifier, content: @Composable RowScope.() ->
  */
 @Composable
 fun ToolButton(icon: ImageVector, description: String, lit: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
-    Surface(shape = MaterialTheme.shapes.small, color = if (lit) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent) {
-        HoverTooltip(tooltip = { Tip(description) }) {
-            IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(TOOL_BUTTON)) {
-                // Dimmed where it cannot act, as Material dims a disabled button, so it never looks like one that can.
-                val tint = MaterialTheme.colorScheme.onSurfaceVariant.let { if (enabled) it else it.copy(alpha = DISABLED) }
-                Icon(icon, description, Modifier.size(TOOL_ICON), tint = tint)
-            }
-        }
-    }
+    // Dimmed where it cannot act, and lit while it waits, as every icon button is.
+    PanelButton(icon, description, enabled, selected = lit, size = TOOL_BUTTON, iconSize = TOOL_ICON, onClick = onClick)
 }
 
 // A bar's tools: the button, and the icon in it.
 private val TOOL_BUTTON = 36.dp
 private val TOOL_ICON = 22.dp
-
-// How strongly a tool that cannot act now is drawn: Material's disabled content alpha.
-private const val DISABLED = 0.38f
 
 /** A command's keys as a tooltip adds them, " (Ctrl+K)", or nothing for a command without keys. */
 fun keysOf(workspace: Workspace, command: String): String = workspace.keymap.keysFor(command)?.let { " ($it)" }.orEmpty()

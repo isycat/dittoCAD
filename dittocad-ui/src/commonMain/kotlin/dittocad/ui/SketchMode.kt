@@ -21,12 +21,12 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /** What draws in a sketch being edited: picking, or one of the curves. */
-enum class SketchTool(val title: String) {
+enum class SketchTool(val title: String, val places: Boolean = false) {
     SELECT("Select"),
-    LINE("Line"),
-    RECTANGLE("Rectangle"),
-    CIRCLE("Circle"),
-    ARC("Arc"),
+    LINE("Line", places = true),
+    RECTANGLE("Rectangle", places = true),
+    CIRCLE("Circle", places = true),
+    ARC("Arc", places = true),
     TRIM("Trim"),
     FILLET("Fillet"),
 }
@@ -101,6 +101,12 @@ class SketchMode(private val changed: () -> Unit = {}) {
     /** Where the tool has been clicked for the curve it is drawing; empty between curves. */
     var placed: List<Placed> by mutableStateOf(emptyList())
     var pointer: Vec2? by mutableStateOf(null)
+
+    /** The size being typed for the next point the tool places, while one is. */
+    var typed: String? by mutableStateOf(null)
+
+    /** The radius typed for the arc being drawn, which holds it once it is drawn. */
+    var arcRadius: String? by mutableStateOf(null)
     var hovered: SketchItem? by mutableStateOf(null)
 
     // What is picked, as [picked] sets it.
@@ -119,6 +125,9 @@ class SketchMode(private val changed: () -> Unit = {}) {
 
     /** Whether the curves drawn from here on are construction curves, which bound no region. */
     var construction: Boolean by mutableStateOf(false)
+
+    /** With a tool that places points, where a click would place the next: on a point, held on a curve, or free. */
+    var snap: Placed? by mutableStateOf(null)
 
     /** With the trim tool, the piece of the curve under the pointer a click would take. */
     var trimming: TrimPiece? by mutableStateOf(null)
@@ -155,6 +164,8 @@ class SketchMode(private val changed: () -> Unit = {}) {
     fun use(next: SketchTool) {
         tool = next
         placed = emptyList()
+        typed = null
+        arcRadius = null
         hovered = null
         trimming = null
     }

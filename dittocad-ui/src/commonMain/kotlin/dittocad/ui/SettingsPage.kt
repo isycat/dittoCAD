@@ -122,6 +122,15 @@ private fun GeneralSettings(workspace: Workspace) = SettingsColumn {
             modifier = Modifier.testTag(OFFER_VALUES),
         )
     }
+    Heading("Modelling", Modifier.padding(top = 24.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Separate regions swept apart", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(
+            checked = workspace.modelling.splitsRegions,
+            onCheckedChange = { workspace.modelling.splitsRegions(it, workspace.documents) },
+            modifier = Modifier.testTag(SPLIT_REGIONS_SWITCH),
+        )
+    }
     Heading("Panels", Modifier.padding(top = 24.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Panel layout", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
@@ -338,6 +347,7 @@ private val ACTIONS_COLUMN = 64.dp
 
 /** Marks the setting that has code volumes offer their top-level vals as controls. */
 const val OFFER_VALUES = "offer-values"
+const val SPLIT_REGIONS_SWITCH = "split-regions"
 
 /** Marks the switch that locks the view to ortho on coming face-on by orbiting. */
 const val ORTHO_LOCK = "ortho-lock"

@@ -1,0 +1,199 @@
+package dittocad.ui
+
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.v2.runComposeUiTest
+import dittocad.kernel.check.MassProperties
+import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BodyId
+import dittocad.model.document.Cutting
+import dittocad.model.document.Datum
+import dittocad.model.document.Direction
+import dittocad.model.document.Extent
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
+import dittocad.model.document.Keep
+import dittocad.model.document.Operation
+import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SketchPlane
+import dittocad.model.document.TargetMode
+import dittocad.model.document.TargetScope
+import dittocad.model.evaluation.Side
+import dittocad.model.evaluation.pieceId
+import dittocad.model.evaluation.pressingOrPulling
+import dittocad.viewport.FaceKey
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/**
+ * A plane made a cutting plane from the window: one element, red, splitting what it crosses into derived pieces listed
+ * after it, each named after what it came from (owner reports 245 to 250 and 262).
+ */
+@OptIn(ExperimentalTestApi::class)
+class CuttingPlaneCommandTest {
+    private val plane = FeatureId("F2")
+    private val behind = pieceId(plane, BodyId("F1"), Side.BEHIND, 1)
+    private val inFront = pieceId(plane, BodyId("F1"), Side.IN_FRONT, 1)
+
+    private fun volume(session: Session, body: BodyId) = MassProperties.of(session.evaluation.bodies.getValue(body)).volume
+
+    private fun assertNear(expected: Double, actual: Double, what: String) =
+        assertTrue(abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
+
+    private fun blockAndPlane(): Session {
+        val block = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "20 mm"), "10 mm")
+        val plane = FeatureDefinition.Construction(Datum.Plane(SketchPlane.YZ, listOf("10 mm", "0 mm", "0 mm")))
+        return Session(Part().adding("block", block).first.adding("plane", plane).first, "block")
+    }
+
+    @Test
+    fun aPickedPlaneBecomesACuttingPlaneItselfAndItsPiecesAreListedAfterIt() = runComposeUiTest {
+        val session = blockAndPlane()
+        val workspace = Workspace(session)
+        assertFalse(workspace.available(Commands.CUTTING_PLANE), "not without a plane picked")
+        session.view.select(Selection.Feature(plane))
+        assertFalse(workspace.available(Commands.PLAIN_PLANE), "a plain plane is plain already")
+        assertTrue(workspace.runCommand(Commands.CUTTING_PLANE))
+        assertEquals(2, session.part.features.size, "one element, the plane itself, not a plane and a cut")
+        assertEquals(Cutting(), assertIs<FeatureDefinition.Construction>(session.part.feature(plane).definition).cutting)
+        assertEquals(emptyList(), session.evaluation.problems)
+        assertEquals(setOf(behind, inFront), session.evaluation.bodies.keys)
+        assertNear(10.0 * 20.0 * 10.0, volume(session, behind), "the block behind x = 10")
+        assertNear(30.0 * 20.0 * 10.0, volume(session, inFront), "and in front of it")
+        assertEquals("block behind", bodyName(session, behind.value))
+
+        setContent { App(workspace) }
+        onNodeWithText("block in front").assertExists()
+        assertEquals(2, onAllNodesWithTag(PIECE_ROW).fetchSemanticsNodes().size, "a row for each piece")
+        // The inspector keeps one side: what goes on from here.
+        onNodeWithText("In front").performClick()
+        waitForIdle()
+        assertEquals(Keep.IN_FRONT, (session.part.feature(plane).definition as FeatureDefinition.Construction).cutting?.keep)
+        assertEquals(setOf(inFront), session.evaluation.bodies.keys)
+
+        session.view.select(Selection.Feature(plane))
+        assertTrue(workspace.runCommand(Commands.PLAIN_PLANE))
+        assertEquals(setOf(BodyId("F1")), session.evaluation.bodies.keys, "plain again, the block is whole")
+    }
+
+    @Test
+    fun aPieceEditedOnItsOwnIsListedUnderItsPiece() = runComposeUiTest {
+        val session = blockAndPlane()
+        session.view.select(Selection.Feature(plane))
+        Workspace(session).runCommand(Commands.CUTTING_PLANE)
+        val (pulled, pull) = session.part.pressingOrPulling(FaceName("F1.top"), "5 mm", body = inFront)
+        session.change(pulled)
+        assertNear(30.0 * 20.0 * 15.0, volume(session, inFront), "the piece in front pulled higher, alone")
+        assertNear(10.0 * 20.0 * 10.0, volume(session, behind), "the piece behind as it was")
+        setContent { App(Workspace(session)) }
+        val rows = onAllNodesWithTag(VOLUME_ROW).fetchSemanticsNodes().size + onAllNodesWithTag(PIECE_ROW).fetchSemanticsNodes().size
+        assertEquals(5, rows, "block, plane, its two pieces, and the pull under its piece")
+        onNodeWithText(session.part.feature(pull).name).assertExists()
+    }
+
+    @Test
+    fun theRowOfASideThatCameApartSelectsAllItsPiecesAndHidesThemTogether() = runComposeUiTest {
+        // A base with a post at each end, the plane z = 8 across the posts: two tops come off in front of it.
+        val base = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("30 mm", "10 mm"), "5 mm")
+        fun post(x: String) = FeatureDefinition.Extrude(
+            ProfileDefinition.Rectangle("5 mm", "10 mm"),
+            "10 mm",
+            origin = listOf(x, "0 mm", "5 mm"),
+            operation = Operation.Add(TargetScope(TargetMode.LISTED, include = listOf(BodyId("F1")))),
+        )
+        val across = FeatureDefinition.Construction(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "8 mm")), Cutting())
+        val part = Part().adding("base", base).first.adding("post", post("0 mm")).first.adding("post 2", post("25 mm")).first
+            .adding("across", across).first
+        val session = Session(part, "base")
+        val tops = (1..2).map { pieceId(FeatureId("F4"), BodyId("F1"), Side.IN_FRONT, it) }
+        assertEquals(emptyList(), session.evaluation.problems)
+        setContent { App(Workspace(session)) }
+        onNodeWithText("base in front").performClick()
+        waitForIdle()
+        assertEquals(Selection.Bodies(tops), session.view.selection, "the side's row stands for all its pieces")
+        assertEquals(tops.toSet(), session.view.bodiesOf(session.view.selection), "both pieces lit")
+        assertEquals("base in front 1, base in front 2", inspectorTitle(session, session.view.selection))
+        assertTrue(Workspace(session).runCommand(Commands.HIDE))
+        assertTrue(session.view.hidden.containsAll(tops), "hidden together")
+    }
+
+    @Test
+    fun anyVolumeCutInTwoGoesOnAsOnePerPieceWhenItsPiecesAreSeparate() = runComposeUiTest {
+        val bar = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("30 mm", "10 mm"), "10 mm")
+        val slot = FeatureDefinition.Extrude(
+            ProfileDefinition.Rectangle("10 mm", "30 mm"),
+            "5 mm",
+            origin = listOf("10 mm", "-10 mm", "-1 mm"),
+            operation = Operation.Cut(),
+            extent = Extent.ThroughAll(Direction.ALONG),
+        )
+        val session = Session(Part().adding("bar", bar).first.adding("slot", slot).first, "bar")
+        assertEquals(setOf(BodyId("F1")), session.evaluation.bodies.keys)
+        session.view.select(Selection.Feature(FeatureId("F2")))
+        setContent { App(Workspace(session)) }
+        // The choice may sit under what floats over the window's foot in the test's small window: its click is asked of it.
+        onNodeWithText("Separate").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        waitForIdle()
+        assertTrue(session.part.feature(FeatureId("F2")).apart, "the Pieces choice in the inspector")
+        val pieces = (1..2).map { pieceId(FeatureId("F2"), BodyId("F1"), null, it) }
+        assertEquals(pieces.toSet(), session.evaluation.bodies.keys, "one volume per piece")
+        onNodeWithText("bar 1").assertExists()
+        onNodeWithText("bar 2").assertExists()
+    }
+
+    @Test
+    fun aPiecesFacePulledMovesThatPieceAloneAndTheSourcesHeightStillReachesBoth() {
+        // The owner's example (reports 250, 258): a block cut in half, one half pulled longer, the block made taller.
+        val block = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("20 mm", "10 mm"), "height")
+        val across = FeatureDefinition.Construction(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "5 mm")), Cutting())
+        val session = Session(Part().withParameter("height", "10 mm").adding("block", block).first.adding("across", across).first, "block")
+        val lower = pieceId(FeatureId("F2"), BodyId("F1"), Side.BEHIND, 1)
+        val upper = pieceId(FeatureId("F2"), BodyId("F1"), Side.IN_FRONT, 1)
+        val top = session.view.shown.faces.single { it.body == upper.value && it.face.name.value == "F1.top" }
+        session.view.select(Selection.Faces(listOf(top)))
+        val handle = assertNotNull(handlesShown(session)).second.single()
+        val term = (handle.moves as Moves.Numbers).terms.single()
+        assertEquals(
+            Target.PressPull(top.face.name, upper),
+            term.number,
+            "the piece's own face, pressed or pulled on it alone, never the block's height",
+        )
+        session.dragTo(null, listOf(Change(term.number, "5 mm")))
+        assertEquals("10 mm", session.part.parameters.single { it.name == "height" }.expression, "the block's height as it was")
+        assertNear(20.0 * 10.0 * 10.0, volume(session, upper), "the upper half pulled 5 mm higher")
+        assertNear(20.0 * 10.0 * 5.0, volume(session, lower), "the lower half as it was")
+        session.change(session.part.withParameter("height", "20 mm"))
+        assertNear(20.0 * 10.0 * 20.0, volume(session, upper), "the block made taller reaches the upper half, its pull on top")
+        assertNear(20.0 * 10.0 * 5.0, volume(session, lower), "and the lower half, below the plane, as it was")
+    }
+
+    @Test
+    fun aPickedFaceMakesACuttingPlaneOnItThatSplitsWhatItsPlaneCrosses() {
+        val plate = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "10 mm")
+        val post = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("10 mm", "10 mm"), "30 mm")
+        val session = Session(Part().adding("plate", plate).first.adding("post", post).first, "plate")
+        val top = session.evaluation.bodies.getValue(BodyId("F1")).faces.single { it.name.value == "F1.top" }
+        session.view.select(Selection.Faces(listOf(FaceKey("F1", top))))
+        assertTrue(Workspace(session).runCommand(Commands.CUT_WITH_FACE))
+        val made = session.part.features.last()
+        assertEquals(Cutting(), assertIs<FeatureDefinition.Construction>(made.definition).cutting)
+        assertEquals(Selection.Feature(made.id), session.view.selection)
+        assertEquals(emptyList(), session.evaluation.problems)
+        assertTrue(BodyId("F1") in session.evaluation.bodies, "the plate, which the plane only touches, stays whole")
+        val low = pieceId(made.id, BodyId("F2"), Side.BEHIND, 1)
+        val high = pieceId(made.id, BodyId("F2"), Side.IN_FRONT, 1)
+        assertNear(10.0 * 10.0 * 10.0, volume(session, low), "the post up to the plate's top")
+        assertNear(10.0 * 10.0 * 20.0, volume(session, high), "the post above it")
+    }
+}

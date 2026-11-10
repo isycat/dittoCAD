@@ -23,6 +23,7 @@ fun HeadsUp(session: Session, modifier: Modifier) {
     val dragging = view.dragging
     val reaching = view.reaching
     when {
+        view.sketch.typed != null -> Readout(checkNotNull(view.sketch.typed), null, modifier)
         view.sketch.placing -> Readout(placingText(view.sketch.aimed, session::nameOf), null, modifier)
         view.pickingFace != null -> {
             val text = when (session.part.features.firstOrNull { it.id == view.pickingFace }?.definition) {

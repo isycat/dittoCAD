@@ -49,6 +49,7 @@ import dittocad.kernel.topology.Body
 import dittocad.model.document.Axis
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
+import dittocad.model.document.Cutting
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.Element
@@ -56,6 +57,7 @@ import dittocad.model.document.Extent
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Keep
 import dittocad.model.document.Link
 import dittocad.model.document.Operation
 import dittocad.model.document.PartId
@@ -69,6 +71,7 @@ import dittocad.model.document.SketchPlane
 import dittocad.model.document.TargetScope
 import dittocad.model.document.withOperation
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.numbers.Notation
@@ -84,6 +87,7 @@ fun inspectorTitle(session: Session, selection: Selection): String = when (selec
     is Selection.Part -> session.document.parts.firstOrNull { it.id == selection.id }?.name ?: PART
     is Selection.Feature -> session.part.features.firstOrNull { it.id == selection.id }?.name ?: PART
     is Selection.Body -> bodyName(session, selection.id.value)
+    is Selection.Bodies -> namesOf(session, selection)
     is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed -> describe(session, selection) ?: PART
     is Selection.Element -> session.part.elements.firstOrNull { it.id == selection.id }?.name ?: PART
 }
@@ -107,6 +111,10 @@ fun InspectorContent(session: Session) {
             is Selection.Part -> PartInspector(session, selection.id)
             is Selection.Feature -> session.part.features.firstOrNull { it.id == selection.id }?.let { FeatureInspector(session, it) }
             is Selection.Body -> BodyInspector(session, selection.id)
+            is Selection.Bodies -> selection.ids.forEach { body ->
+                Heading(bodyName(session, body.value))
+                BodyInspector(session, body)
+            }
             is Selection.Faces -> FacesInspector(session, selection)
             is Selection.Edges -> EdgesInspector(selection)
             is Selection.Vertices -> VerticesInspector(selection)
@@ -121,6 +129,13 @@ fun InspectorContent(session: Session) {
 private fun PartInspector(session: Session, part: PartId) {
     val shown = session.document.parts.firstOrNull { it.id == part } ?: return
     NameField(shown.name) { session.renamePart(part, it) }
+    // Where it stands among the document's parts, by its own parameters.
+    XyzField("Origin", shown.origin, expressionCheck(session.resultOf(part).evaluation.parameters.inScope, Dimension.LENGTH)) {
+            index,
+            written,
+        ->
+        session.dragTo(null, listOf(Change(Target.PartOrigin(part, index), written)))
+    }
     ParametersSection(session, ParameterScope.OfPart(part))
     ParametersSection(session, ParameterScope.OfDocument)
     // A problem names a feature of its own part, which is selected only where that part is being edited.
@@ -165,6 +180,10 @@ private fun ElementInspector(session: Session, element: Element) {
     val part = session.part
     NameField(element.name) { session.renameElement(element.id, it) }
     Caption(element.parent?.let { "In ${part.element(it).name}" } ?: "In the part", Modifier.padding(top = 2.dp))
+    // Where all it holds stands, from where what holds it stands.
+    XyzField("Origin", element.origin, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)) { index, written ->
+        session.dragTo(null, listOf(Change(Target.ElementOrigin(element.id, index), written)))
+    }
     Heading("Made of")
     val elements = part.elements.filter { it.parent == element.id }
     val features = part.features.filter { it.element == element.id }
@@ -208,12 +227,18 @@ private fun FeatureInspector(session: Session, feature: Feature, named: Boolean 
         is FeatureDefinition.PressPull -> PressPullEditor(session, feature.id, definition)
         is FeatureDefinition.Blend -> BlendEditor(session, feature.id, definition)
         is FeatureDefinition.Revolve -> RevolveEditor(session, feature.id, definition)
+        is FeatureDefinition.Sweep -> SweepEditor(session, feature.id, definition)
         is FeatureDefinition.Pattern -> PatternEditor(session, feature.id, definition)
         is FeatureDefinition.Mirror -> MirrorEditor(session, feature.id, definition)
         is FeatureDefinition.PlaneCut -> PlaneCutEditor(session, feature.id, definition)
         is FeatureDefinition.Shell -> ShellEditor(session, feature.id, definition)
         is FeatureDefinition.Draft -> DraftEditor(session, feature.id, definition)
-        is FeatureDefinition.Construction -> ConstructionEditor(session, feature.id, definition.datum)
+        is FeatureDefinition.Construction -> ConstructionEditor(session, feature.id, definition)
+        is FeatureDefinition.Imported -> ImportedEditor(session, feature.id, definition)
+    }
+    // What a feature leaves in pieces that do not touch goes on as one volume, or as one per piece.
+    if (feature.definition !is FeatureDefinition.Sketch && feature.definition !is FeatureDefinition.Construction) {
+        Choice("Pieces", listOf(false, true), feature.apart, { if (it) "Separate" else "Together" }) { session.setApart(feature.id, it) }
     }
     LinksSection(session, feature.id)
     PriorityRow(feature.priority) { priority -> session.update(feature.id) { it.copy(priority = priority) } }
@@ -373,16 +398,15 @@ private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: Feat
             set(definition.copy(origin = definition.origin.mapIndexed { at, old -> if (at == index) written else old }))
         }
     }
-    Targets(session, feature, definition.operation)
+    Targets(session, feature, definition.operation.targets)
 }
-
-private val AXES = listOf("x", "y", "z")
 
 /** A construction plane, line or point: which way it lies, and a point it passes through, or where it is. */
 @Composable
-private fun ConstructionEditor(session: Session, feature: FeatureId, datum: Datum) {
+private fun ConstructionEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Construction) {
+    val datum = definition.datum
     val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
-    fun set(changed: Datum) = session.update(feature) { it.copy(definition = FeatureDefinition.Construction(changed)) }
+    fun set(changed: Datum) = session.update(feature) { it.copy(definition = definition.copy(datum = changed)) }
     when (datum) {
         is Datum.Plane -> {
             Heading("Construction plane")
@@ -395,6 +419,14 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, datum: Datu
             Choice("Runs", Direction.entries, datum.runs, ::runsLabel) { set(datum.copy(runs = it)) }
         }
         is Datum.Point -> Heading("Construction point")
+        is Datum.OnFace -> {
+            Heading("Construction plane")
+            Caption("On the face ${Names.onLink(session.part, datum.link)}, moved across it and out from it by its point")
+        }
+        is Datum.Fixed -> {
+            Heading("Construction plane")
+            Caption("Fixed where the face it was linked to lay, moved by its point")
+        }
         is Datum.ThroughPoints -> {
             Heading("Construction plane")
             Caption("A plane without bounds through three points")
@@ -408,20 +440,43 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, datum: Datu
     }
     // A plane through three points is placed by its points, above; the others by a point they pass through.
     if (datum !is Datum.ThroughPoints) {
-        AXES.forEachIndexed { index, axis ->
-            NumberField("Through $axis", datum.origin[index], length, { written ->
-                val origin = datum.origin.mapIndexed { at, old -> if (at == index) written else old }
-                set(
-                    when (datum) {
-                        is Datum.Plane -> datum.copy(origin = origin)
-                        is Datum.Line -> datum.copy(origin = origin)
-                        is Datum.Point -> datum.copy(origin = origin)
-                        is Datum.ThroughPoints -> datum
-                    },
-                )
-            })
+        XyzField("Through", datum.origin, length) { index, written ->
+            val origin = datum.origin.mapIndexed { at, old -> if (at == index) written else old }
+            set(
+                when (datum) {
+                    is Datum.Plane -> datum.copy(origin = origin)
+                    is Datum.Line -> datum.copy(origin = origin)
+                    is Datum.Point -> datum.copy(origin = origin)
+                    is Datum.OnFace -> datum.copy(origin = origin)
+                    is Datum.Fixed -> datum.copy(origin = origin)
+                    is Datum.ThroughPoints -> datum
+                },
+            )
         }
     }
+    if (datum.isPlane) CuttingEditor(session, feature, definition)
+}
+
+/**
+ * Whether a plane cuts: a plain plane, or a cutting plane that splits the volumes it crosses, with which pieces it keeps,
+ * whether pieces that come apart are volumes of their own, and the volumes it splits.
+ */
+@Composable
+private fun CuttingEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Construction) {
+    val cutting = definition.cutting
+    fun set(changed: Cutting?) = session.update(feature) { it.copy(definition = definition.copy(cutting = changed)) }
+    Choice("Kind", listOf(false, true), cutting != null, { if (it) "Cutting" else "Plain" }) { set(if (it) Cutting() else null) }
+    if (cutting == null) return
+    Choice("Keep", Keep.entries, cutting.keep, ::keepLabel) { set(cutting.copy(keep = it)) }
+    Choice("Pieces", listOf(true, false), cutting.separate, { if (it) "Separate" else "Together" }) { set(cutting.copy(separate = it)) }
+    Targets(session, feature, cutting.targets)
+}
+
+/** What a cutting plane keeping [keep] keeps, as its choice says it. */
+internal fun keepLabel(keep: Keep): String = when (keep) {
+    Keep.BEHIND -> "Behind"
+    Keep.BOTH -> "Both"
+    Keep.IN_FRONT -> "In front"
 }
 
 /** A shell: how thick its walls are, and how many faces it opens. */
@@ -433,6 +488,15 @@ private fun ShellEditor(session: Session, feature: FeatureId, definition: Featur
     ReadOnlyRow("Open faces", "${definition.open.size}")
 }
 
+/** Solids imported from a file: the file's name, the volumes made of them, and what the check found wrong with them. */
+@Composable
+private fun ImportedEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Imported) {
+    val outcome = session.evaluation.outcomes[feature]
+    ReadOnlyRow("File", definition.file)
+    (outcome as? FeatureOutcome.Done)?.let { ReadOnlyRow("Volumes", "${it.created.size}") }
+    if (outcome !is FeatureOutcome.Failed) session.evaluation.problems.filter { it.feature == feature }.forEach { ProblemCard(it) }
+}
+
 /** A draft: its angle, the neutral plane it turns faces about, which way the pull runs, and how many faces it tilts. */
 @Composable
 private fun DraftEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Draft) {
@@ -440,10 +504,8 @@ private fun DraftEditor(session: Session, feature: FeatureId, definition: Featur
     val set = { changed: FeatureDefinition.Draft -> session.update(feature) { it.copy(definition = changed) } }
     NumberField("Angle", definition.angle, expressionCheck(scope, Dimension.ANGLE), { set(definition.copy(angle = it)) })
     Choice("Neutral plane", SketchPlane.entries, definition.plane, SketchPlane::name) { set(definition.copy(plane = it)) }
-    AXES.forEachIndexed { index, axis ->
-        NumberField("Through $axis", definition.origin[index], expressionCheck(scope, Dimension.LENGTH), { written ->
-            set(definition.copy(origin = definition.origin.mapIndexed { at, old -> if (at == index) written else old }))
-        })
+    XyzField("Through", definition.origin, expressionCheck(scope, Dimension.LENGTH)) { index, written ->
+        set(definition.copy(origin = definition.origin.mapIndexed { at, old -> if (at == index) written else old }))
     }
     Choice("Pull", listOf(false, true), definition.flipped, { if (it) "Against the normal" else "Along the normal" }) {
         set(definition.copy(flipped = it))
@@ -456,7 +518,7 @@ private fun DraftEditor(session: Session, feature: FeatureId, definition: Featur
 private fun PressPullEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.PressPull) {
     val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
     Heading("Press-pull")
-    Caption("Moves the face ${definition.face}")
+    Caption("Moves the face ${Names.ofFace(session.part, definition.face.value)}")
     NumberField("Distance", definition.distance, length, { written ->
         session.update(feature) { it.copy(definition = definition.copy(distance = written)) }
     })
@@ -474,7 +536,14 @@ private fun RevolveEditor(session: Session, feature: FeatureId, definition: Feat
     NumberField("Angle", definition.angle, expressionCheck(session.evaluation.parameters.inScope, Dimension.ANGLE), { written ->
         session.update(feature) { it.copy(definition = definition.copy(angle = written)) }
     })
-    Targets(session, feature, definition.operation)
+    Targets(session, feature, definition.operation.targets)
+}
+
+/** A sweep: what it makes, and the volumes it acts on. */
+@Composable
+private fun SweepEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Sweep) {
+    OperationChoice(session, feature, definition.operation)
+    Targets(session, feature, definition.operation.targets)
 }
 
 /** A pattern: what its copies make, how many there are with the source, and how each is placed on from the last. */
@@ -506,10 +575,8 @@ private fun PatternEditor(session: Session, feature: FeatureId, definition: Feat
         }
         is Placement.Around -> {
             Choice("Around", Axis.entries, placement.axis, Axis::name) { set(placement.copy(axis = it)) }
-            AXES.forEachIndexed { index, axis ->
-                NumberField("Through $axis", placement.origin[index], length, { written ->
-                    set(placement.copy(origin = placement.origin.mapIndexed { at, old -> if (at == index) written else old }))
-                })
+            XyzField("Through", placement.origin, length) { index, written ->
+                set(placement.copy(origin = placement.origin.mapIndexed { at, old -> if (at == index) written else old }))
             }
             NumberField("Angle", placement.angle, expressionCheck(inScope, Dimension.ANGLE), { set(placement.copy(angle = it)) })
         }
@@ -530,7 +597,7 @@ private fun PatternEditor(session: Session, feature: FeatureId, definition: Feat
             Choice("Turns", listOf(false, true), placement.follows, { if (it) "With path" else "No" }) { set(placement.copy(follows = it)) }
         }
     }
-    Targets(session, feature, definition.operation)
+    Targets(session, feature, definition.operation.targets)
 }
 
 /** A mirror: what its image makes, and the plane it reflects in, a principal plane's origin edited here. */
@@ -540,7 +607,7 @@ private fun MirrorEditor(session: Session, feature: FeatureId, definition: Featu
     OperationChoice(session, feature, definition.operation)
     ReadOnlyRow("Reflects", session.repeatedName(definition.source, definition.body))
     PlaneChoice(session, feature, definition.plane, set)
-    Targets(session, feature, definition.operation)
+    Targets(session, feature, definition.operation.targets)
 }
 
 /** What a pattern or a mirror repeats, as the elements panel names it: the body picked, or the feature. */
@@ -571,7 +638,7 @@ private fun PlaneCutEditor(session: Session, feature: FeatureId, definition: Fea
     val set = { next: FeatureDefinition.PlaneCut -> session.update(feature) { it.copy(definition = next) } }
     PlaneChoice(session, feature, definition.plane) { set(definition.copy(plane = it)) }
     Choice("Keeps", listOf(false, true), definition.flipped, { if (it) "In front" else "Behind" }) { set(definition.copy(flipped = it)) }
-    Targets(session, feature, definition.operation)
+    Targets(session, feature, definition.operation.targets)
 }
 
 /**
@@ -603,7 +670,7 @@ private fun PlaneChoice(session: Session, feature: FeatureId, current: PlaneRefe
         when (option) {
             PlaneOption.Principal -> "Plane"
             PlaneOption.Face -> "Face"
-            is PlaneOption.Construction -> planes.firstOrNull { it.id == option.plane }?.name ?: "${option.plane}"
+            is PlaneOption.Construction -> planes.firstOrNull { it.id == option.plane }?.name ?: "a plane no longer there"
         }
     }
     Choice("In", options, chosen, named) { option ->
@@ -618,10 +685,8 @@ private fun PlaneChoice(session: Session, feature: FeatureId, current: PlaneRefe
     when (val plane = current) {
         is PlaneReference.Principal -> {
             Choice("Parallel to", SketchPlane.entries, plane.plane, SketchPlane::name) { set(plane.copy(plane = it)) }
-            AXES.forEachIndexed { index, axis ->
-                NumberField("Through $axis", plane.origin[index], length, { written ->
-                    set(plane.copy(origin = plane.origin.mapIndexed { at, old -> if (at == index) written else old }))
-                })
+            XyzField("Through", plane.origin, length) { index, written ->
+                set(plane.copy(origin = plane.origin.mapIndexed { at, old -> if (at == index) written else old }))
             }
         }
         is PlaneReference.Construction -> Unit
@@ -644,9 +709,9 @@ private sealed interface PlaneOption {
     data object Face : PlaneOption
 }
 
-/** The part's construction planes of either kind: parallel to one of the model's planes, or through three points. */
+/** The part's construction planes of every kind. */
 private fun Session.constructionPlanes() = part.features.filter { feature ->
-    (feature.definition as? FeatureDefinition.Construction)?.datum.let { it is Datum.Plane || it is Datum.ThroughPoints }
+    (feature.definition as? FeatureDefinition.Construction)?.datum?.isPlane == true
 }
 
 /** What a revolve's axis is called in its choice: the sketch's x or y, or the line picked for it. */
@@ -700,8 +765,8 @@ private fun OperationChoice(session: Session, feature: FeatureId, operation: Ope
 
 /** Why each body is or is not a target of [feature]'s [operation]; nothing for one that makes a new body. */
 @Composable
-private fun Targets(session: Session, feature: FeatureId, operation: Operation) {
-    val scope = operation.targets ?: return
+private fun Targets(session: Session, feature: FeatureId, targets: TargetScope?) {
+    val scope = targets ?: return
     val resolution = session.evaluation.targetsOf(feature)
     Heading("Targets")
     if (resolution == null) {
@@ -742,7 +807,11 @@ private fun CodeEditor(session: Session, feature: FeatureId, definition: Feature
         if (text.text != source) session.update(feature) { it.copy(definition = definition.copy(source = text.text)) }
     }
     OperationChoice(session, feature, definition.operation)
-    Targets(session, feature, definition.operation)
+    // Where what it makes stands: the script's own zero.
+    XyzField("Origin", definition.origin, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)) { index, written ->
+        session.dragTo(feature, listOf(Change(Target.Origin(index), written)))
+    }
+    Targets(session, feature, definition.operation.targets)
     ControlsSection(session, feature)
     Heading("Code")
     ScriptEditor(
@@ -892,7 +961,7 @@ private fun MixedInspector(selection: Selection.Mixed) {
 
 /** A value to read, not to edit, on the inspector's grid. */
 @Composable
-private fun ReadOnlyRow(label: String, value: String) {
+internal fun ReadOnlyRow(label: String, value: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
         Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

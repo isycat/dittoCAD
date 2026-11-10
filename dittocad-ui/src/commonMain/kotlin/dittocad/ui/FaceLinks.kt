@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FeatureId
@@ -8,6 +9,7 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.extrudingFace
 import dittocad.model.evaluation.linkTo
+import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
 
 /** The flat face of a body picked on its own, which a volume can be extruded from; null for anything else. */
@@ -33,7 +35,7 @@ fun Session.sweptBy(feature: FeatureId): ProfileDefinition.Frozen? = (evaluation
  * name of the feature that made it.
  */
 fun Session.describe(link: FaceLink): String {
-    val maker = part.features.firstOrNull { it.id == FeatureId(link.made.substringBefore('.')) }?.name
+    val maker = part.features.firstOrNull { it.id == makerOf(FaceName(link.made)) }?.name
     val body = part.features.firstOrNull { it.id == link.body.creator }?.name
     return when {
         maker == null || body == null -> "a face that is gone"

@@ -2,7 +2,9 @@ package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.FeatureId
+import dittocad.model.evaluation.baseOf
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Scene
@@ -133,15 +135,29 @@ fun verticesOrEmpty(vertices: List<VertexKey>): Selection = picked(vertices = ve
  * [picked] faces, edges and vertices found again in [scene], made anew by an edit: a face by its name, an edge or a
  * vertex among [now], the scene's pickables, as [again] finds it; those gone are let go. Any other selection is kept.
  */
-internal fun foundAgain(picked: Selection, scene: Scene, now: () -> Pickables): Selection {
+internal fun foundAgain(picked: Selection, scene: Scene, renamed: (FaceName) -> FaceName? = { null }, now: () -> Pickables): Selection {
     val picks = picked.picks
     if (picks.faces.isEmpty() && picks.edges.isEmpty() && picks.vertices.isEmpty()) return picked
     val pickables by lazy(now)
     return picked(
-        picks.faces.mapNotNull { key -> scene.faces.firstOrNull { it.body == key.body && it.face.name == key.face.name } },
+        picks.faces.mapNotNull { faceAgain(it, scene, renamed) },
         picks.edges.mapNotNull { pickables.again(it) },
         picks.vertices.mapNotNull { pickables.again(it) },
     )
+}
+
+/**
+ * [key] found again after an edit: the face of its name on its body, else of the name the edit gave it, as a pressed
+ * or pulled face's end has; else of its name on the body another volume joined it into; else, where a cut split it, the
+ * piece of what made it nearest where it was. Null where none of it is left.
+ */
+private fun faceAgain(key: FaceKey, scene: Scene, renamed: (FaceName) -> FaceName?): FaceKey? {
+    val names = listOf(key.face.name) + listOfNotNull(renamed(key.face.name))
+    val middle = key.face.bounds.center
+    fun nearest(faces: List<FaceKey>) = faces.minByOrNull { it.face.bounds.center.distanceTo(middle) }
+    return names.firstNotNullOfOrNull { name -> scene.faces.firstOrNull { it.body == key.body && it.face.name == name } }
+        ?: names.firstNotNullOfOrNull { name -> nearest(scene.faces.filter { it.face.name == name }) }
+        ?: nearest(scene.faces.filter { face -> names.any { baseOf(face.face.name) == baseOf(it) } })
 }
 
 /** This list with [item] taken out where it is in it, else added at its end. */

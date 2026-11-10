@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,8 +29,14 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -51,7 +56,9 @@ import dittocad.viewport.Camera
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlin.math.sin
@@ -65,9 +72,12 @@ const val SIZE_EDITOR = "size-editor"
  * lines and arrows, a diameter across its circle, a radius from its centre, an area in its face. Each reads in the
  * colour of its arrows, with no chip behind it, parallel to its arrow and upright: in a gap in the middle of an arrow
  * long enough to hold it, beside a shorter one. Lengths go without the part's unit. A size that would lie under one of
- * [avoid]'s points is moved clear of it. The [driven] sizes, those a definition drives, are edited on the model: a
+ * [avoid]'s points is moved clear of it, and one whose text would stand under what [covered] holds, the panels over the
+ * viewport, moved clear of them where it can be. The [driven] sizes, those a definition drives, are edited on the model: a
  * click on one opens the one number field there, with its expression as written, which [check] checks as it is typed
- * and Enter gives to [onSet]; Escape leaves it.
+ * and Enter gives to [onSet]; Escape leaves it. A size that [DrivenSize.stands] for an item, a sketch's dimension, is
+ * that item as [items] says: a click picks it as it opens, the right button picks it and opens the menu on it, and
+ * Delete removes it, its field open or not.
  */
 @Composable
 fun Dimensions(
@@ -79,8 +89,10 @@ fun Dimensions(
     check: (DrivenSize) -> (String) -> FieldCheck = { { text -> FieldCheck.Valid(null, text.trim()) } },
     onSet: (DrivenSize, String) -> Unit = { _, _ -> },
     avoid: List<Pair<Offset, Offset>> = emptyList(),
+    covered: List<Rect> = emptyList(),
     editing: String? = null,
     edit: (String?) -> Unit = {},
+    items: SizeItems = SizeItems.NONE,
 ) {
     val measurer = rememberTextMeasurer()
     val colors = MaterialTheme.colorScheme
@@ -99,6 +111,7 @@ fun Dimensions(
             LabelPlacing(placeOf(annotation, project, density, size, clear), size, fixed = labelOf(annotation) != null)
         },
         with(density) { APART.toPx() },
+        covered,
     )
     Canvas(Modifier.fillMaxSize()) {
         all.forEachIndexed { index, annotation ->
@@ -110,16 +123,51 @@ fun Dimensions(
         val centre by rememberUpdatedState(place.centre)
         Centred(place.centre) {
             if (editing == size.key) {
-                SizeEditor(size, check(size), onSet = { onSet(size, it) }, close = { edit(null) })
+                SizeEditor(size, check(size), onSet = { onSet(size, it) }, close = { edit(null) }, remove = { items.remove(size) })
             } else {
                 Text(
                     size.annotation.text,
                     style = styles[annotations.size + index].text,
                     modifier = Modifier.then(size.move?.let { dragged(size.key, it) { centre } } ?: Modifier)
                         .rotate(place.angle).testTag("$DRIVEN_SIZE:${size.key}").pointerHoverIcon(PointerIcon.Hand)
-                        .clickable { edit(size.key) }
+                        .then(
+                            if (size.stands == null ||
+                                items === SizeItems.NONE
+                            ) {
+                                Modifier
+                            } else {
+                                menuOn(size.key) { items.menu(size, centre) }
+                            },
+                        )
+                        .clickable {
+                            items.pick(size)
+                            edit(size.key)
+                        }
                         .padding(horizontal = 2.dp),
                 )
+            }
+        }
+    }
+}
+
+/**
+ * What sizes that stand for items do besides opening: [pick] picks one's item, [menu] picks it and opens the menu there,
+ * at a point of the view, and [remove] removes it, saying whether it did.
+ */
+class SizeItems(val pick: (DrivenSize) -> Unit, val menu: (DrivenSize, Offset) -> Unit, val remove: (DrivenSize) -> Boolean) {
+    companion object {
+        val NONE = SizeItems({}, { _, _ -> }, { false })
+    }
+}
+
+/** The right button pressed on a size's text, which [open]s the menu on it. */
+private fun menuOn(key: String, open: () -> Unit): Modifier = Modifier.pointerInput(key) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent()
+            if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                event.changes.forEach { it.consume() }
+                open()
             }
         }
     }
@@ -146,21 +194,26 @@ private fun dragged(key: String, move: SizeMove, centre: () -> Offset): Modifier
 private class LabelPlacing(val place: LabelPlace?, val size: IntSize, val fixed: Boolean)
 
 /**
- * [placings] kept apart, so no size's text is drawn over another's: those put by hand where they were put, first, then
- * each other where it reads best or, where that is taken, moved square to its line, [step] pixels at a time beyond its
- * own height, to the nearest place that is free; where none is near, where it reads best.
+ * [placings] kept apart, so no size's text is drawn over another's or under what [covered] holds: those put by hand
+ * where they were put, first, then each other where it reads best or, where that is taken, moved square to its line,
+ * [step] pixels at a time beyond its own height, to the nearest place that is free, as far as it takes to come out from
+ * under what covers it; where none is near, where it reads best.
  */
-private fun apart(placings: List<LabelPlacing>, step: Float): List<LabelPlace?> {
+private fun apart(placings: List<LabelPlacing>, step: Float, covered: List<Rect>): List<LabelPlace?> {
     val order = placings.indices.sortedBy { !placings[it].fixed }
-    return order.fold(emptyMap<Int, LabelPlace>() to emptyList<Rect>()) { (placed, taken), index ->
+    return order.fold(emptyMap<Int, LabelPlace>() to covered) { (placed, taken), index ->
         val placing = placings[index]
         val place = placing.place ?: return@fold placed to taken
         val chosen = if (placing.fixed || place.printed != null) {
             place
         } else {
             val radians = place.angle * PI.toFloat() / HALF_TURN
-            val square = Offset(-sin(radians), cos(radians)) * (placing.size.height + step)
-            (listOf(0) + (1..TRIES).flatMap { listOf(it, -it) }).asSequence()
+            val unit = placing.size.height + step
+            val square = Offset(-sin(radians), cos(radians)) * unit
+            val box = boxOf(place, placing.size)
+            val tries = covered.filter { it.overlaps(box) }.maxOfOrNull { ceil(max(it.width, it.height) / unit).toInt() + 1 }
+                ?.coerceAtLeast(TRIES) ?: TRIES
+            (listOf(0) + (1..tries).flatMap { listOf(it, -it) }).asSequence()
                 .map { if (it == 0) place else LabelPlace(place.centre + square * it.toFloat(), place.angle, gap = false) }
                 .firstOrNull { tried -> taken.none { it.overlaps(boxOf(tried, placing.size)) } } ?: place
         }
@@ -184,14 +237,17 @@ private fun labelOf(annotation: Annotation): Vec3? = when (annotation) {
     is Annotation.Note -> null
 }
 
-/** The one number field, open on the model at a size: focused at once; Enter takes what checks, Escape or leaving closes it. */
+/**
+ * The one number field, open on the model at a size: focused at once; Enter takes what checks, Escape or leaving closes
+ * it; Delete takes out the item the size stands for, where [remove] does.
+ */
 @Composable
-private fun SizeEditor(size: DrivenSize, check: (String) -> FieldCheck, onSet: (String) -> Unit, close: () -> Unit) {
+private fun SizeEditor(size: DrivenSize, check: (String) -> FieldCheck, onSet: (String) -> Unit, close: () -> Unit, remove: () -> Boolean) {
     val home = LocalHome.current
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 8.dp) {
+    FloatingSurface {
         NumberField(
             size.label,
             size.expression,
@@ -210,6 +266,14 @@ private fun SizeEditor(size: DrivenSize, check: (String) -> FieldCheck, onSet: (
                     // Escape in the field has put the value back and left it by then, so leaving never takes it.
                     if (focused && !state.hasFocus) close()
                     focused = state.hasFocus
+                }
+                .onPreviewKeyEvent { event ->
+                    val removed = event.type == KeyEventType.KeyDown && event.key == Key.Delete && size.stands != null && remove()
+                    if (removed) {
+                        close()
+                        home?.requestFocus()
+                    }
+                    removed
                 },
         )
     }

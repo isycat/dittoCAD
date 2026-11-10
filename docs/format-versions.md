@@ -14,13 +14,16 @@ that lands out of order is fine: a reader accepts every version up to the newest
 | 25 | Construction curves in a sketch, kept out of regions (report 224) | Sketch | landed |
 | 26 | Add in place of join, the old name still read; an add that meets nothing makes its volume (reports 217, 227) | Kotlin scripts | landed |
 | 27 | Sketches within sketches, placed in their parent; links that follow what they were made from, and what a cut link froze (reports 220, 221, 223) | Kernel | landed (80719f5) |
-| 28 | Where each size on a volume was dragged to (report 196) | Dimensions | reserved |
-| 29 | Placements: an origin on code volumes; a placement on elements and parts that the move handle sets (reports 180, 185, 208) | View cube | reserved |
+| 28 | Where each size on a volume was dragged to (report 196) | Dimensions | landed |
+| 29 | Placements: an origin on code volumes; a placement on elements and parts that the move handle sets (reports 180, 185, 208) | Handles | landed |
 | 30 | Cuts by a plane or a face (report 230), moved from 26 so 217 and 227 land first; the plane a cut names became any plane reference the same day, the first shape still read | Kotlin scripts | landed |
 | 31 | Construction points (report 232) | View cube | landed |
 | 32 | An element's priority, ordering it among the features and elements beside it as a feature's does (reports 208, 209) | UI/UX | landed |
 | 33 | Shells and drafts of bodies (K6) | Kernel | landed |
 | 34 | Patterns and mirrors of a whole body as the other features leave it, not only what one feature made (plan §14, items 16 and 17) | Kotlin scripts | landed |
-| 35 | Construction planes on a face, linked to it and moved off it by a distance (report 27; the face cut of 230 shows one) | Kernel | reserved |
-| 36 | Cutting planes: a property of any plane, its Keep (behind, both, in front) and how pieces are grouped; derived pieces forked after their sources with edits of their own, a face pulled alone (reports 245-250, 258) | Cutting plane and derived volumes | reserved |
-| 37 | Imported solids: a feature holding a STEP file's text as given, its solids made bodies with their face names (report 259) | STEP | reserved |
+| 35 | Construction planes on a face, linked to it and moved off it by a distance (report 27; the face cut of 230 shows one) | Kernel | landed |
+| 36 | Cutting planes: a property of any plane, its Keep (behind, both, in front) and how pieces are grouped; derived pieces forked after their sources with edits of their own, a face pulled alone (reports 245-250, 258) | Cutting plane and derived volumes | landed |
+| 37 | Imported solids: a feature holding a STEP file's text as given, its solids made bodies with their face names (report 259) | STEP | landed |
+| 38 | Where each measured size of a sketch, one no dimension holds, was dragged to (report 252) | Sketch | landed |
+| 39 | Pieces apart: any feature whose volume comes apart into disconnected pieces leaves each as a derived volume of its own (report 255) | Cutting plane and derived volumes | landed |
+| 40 | Sweeps: a sketch's regions carried along a path of another sketch's curves, square to it (K5) | Kernel | landed |

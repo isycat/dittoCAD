@@ -5,14 +5,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import dittocad.kernel.construct.ExtrusionRoles
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
+import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.evaluation.SolvedSketch
+import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Scene
@@ -32,7 +37,7 @@ class PartView(internal val session: Session) {
     var editing: ElementId? by mutableStateOf(null)
         private set
 
-    /** The operation being edited in its own context, inside [editing]; null where none is. */
+    /** The feature being edited in its own context, inside [editing]: an operation, or any volume; null where none is. */
     var operation: FeatureId? by mutableStateOf(null)
         private set
 
@@ -117,6 +122,9 @@ class PartView(internal val session: Session) {
 
     /** A view to turn to, which the viewport eases towards and then lets go of. */
     var turning: Vec3? by mutableStateOf(null)
+
+    /** Where the view turning puts its right, straight up or down: an open sketch's x axis; null to keep its own. */
+    var turningRight: Vec3? by mutableStateOf(null)
 
     /**
      * Quarter turns about the vertical asked for, as [dittocad.viewport.Camera.spun] takes them, which the viewport eases
@@ -323,6 +331,12 @@ class PartView(internal val session: Session) {
         hiddenDatums = emptySet()
     }
 
+    /** Every body there is to draw, hidden or not, by each feature that made one of its faces. */
+    internal val bodiesByMaker: Map<FeatureId, Set<BodyId>> by derivedStateOf {
+        drawing.every.flatMap { body -> body.mesh.faces.map { makerOf(it.face.name) to BodyId(body.id) } }
+            .groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }
+    }
+
     /** The bodies [picked] touches: those of the picked faces, the picked body, or those a picked feature made or changed. */
     fun bodiesOf(picked: Selection): Set<BodyId> = highlightedFaces(session, picked).map { BodyId(it.body) }.toSet()
 
@@ -337,8 +351,15 @@ class PartView(internal val session: Session) {
         hiddenDatums = hiddenDatums.filter { it in session.evaluation.datums }.toSet()
         selection = when (val picked = selection) {
             is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed ->
-                foundAgain(picked, scene) { Pickables(scene) }
+                foundAgain(picked, scene, session.part::pulledEnd) { Pickables(scene) }
             is Selection.Body -> if (picked.id in bodies) picked else Selection.Empty
+            is Selection.Bodies -> picked.ids.filter { it in bodies }.let { kept ->
+                when (kept.size) {
+                    0 -> Selection.Empty
+                    picked.ids.size -> picked
+                    else -> Selection.Bodies(kept)
+                }
+            }
             is Selection.Feature -> if (session.part.features.any { it.id == picked.id }) picked else Selection.Empty
             is Selection.Element -> if (session.part.elements.any { it.id == picked.id }) picked else Selection.Empty
             is Selection.Part -> if (session.document.parts.any { it.id == picked.id }) picked else Selection.Empty
@@ -347,13 +368,13 @@ class PartView(internal val session: Session) {
         pointing = null
     }
 
+    // Picked faces, edges and corners hidden can be picked no more, so they are let go; a volume, a feature, an element or
+    // a part hidden stays selected, so the hide key, pressed again, shows it (report 264).
     private fun Selection.without(gone: Showing): Selection = when (this) {
         is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed -> picks.let { now ->
             fun kept(key: String) = BodyId(key) !in gone.bodies
             picked(now.faces.filter { kept(it.body) }, now.edges.filter { kept(it.body) }, now.vertices.filter { kept(it.body) })
         }
-        is Selection.Body -> if (id in gone.bodies) Selection.Empty else this
-        is Selection.Feature -> if (id in gone.datums) Selection.Empty else this
         else -> this
     }
 }
@@ -408,5 +429,16 @@ class Drawing(
 /** The operation whose tool volume the body [body] of the scene is, or null for any other body. */
 fun toolOf(body: String): FeatureId? = body.takeIf { it.startsWith(Session.TOOL) }?.let { FeatureId(it.removePrefix(Session.TOOL)) }
 
+/**
+ * Whether [feature] opens in an edit context of its own: any feature that made or changed a volume in the last
+ * evaluation, an extrusion as a cut; not a sketch, a construction or a feature that failed.
+ */
+fun Session.hasContext(feature: FeatureId): Boolean = evaluation.featureBodies[feature].orEmpty().isNotEmpty()
+
 // Between a part's id and its body's in the ids of the bodies of parts not being edited.
 private const val PART_MARK = ":"
+
+/** The end of the press-pull that pulls or presses [face], which the face has become: its moved face; null for any other face. */
+internal fun Part.pulledEnd(face: FaceName): FaceName? = features.firstOrNull { feature ->
+    (feature.definition as? FeatureDefinition.PressPull)?.face?.value == face.value
+}?.let { FaceName("${it.id.value}.${ExtrusionRoles.TOP}") }

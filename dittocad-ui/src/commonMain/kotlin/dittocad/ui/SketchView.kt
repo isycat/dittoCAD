@@ -134,6 +134,22 @@ fun SketchOverlay(session: Session, camera: Camera, width: Int, height: Int) {
 
 /** Where the drawing tool's next curve would go, from the points clicked so far to the pointer. */
 private fun DrawScope.preview(mode: SketchMode, screen: (Vec2) -> Offset?, colour: Color) {
+    // Where the next point snaps: a ring round a point it lands on, a diamond on a curve it is held on.
+    when (val snap = mode.snap) {
+        is Placed.OnPoint -> screen(snap.at)?.let { drawCircle(colour, SNAP.toPx(), it, style = Stroke(STROKE.toPx())) }
+        is Placed.OnCurve -> screen(snap.at)?.let { at ->
+            val r = SNAP.toPx()
+            val diamond = Path().apply {
+                moveTo(at.x, at.y - r)
+                lineTo(at.x + r, at.y)
+                lineTo(at.x, at.y + r)
+                lineTo(at.x - r, at.y)
+                close()
+            }
+            drawPath(diamond, colour, style = Stroke(STROKE.toPx()))
+        }
+        is Placed.Free, null -> Unit
+    }
     val pointer = mode.pointer ?: return
     val placed = mode.placed.map { it.at }
     val width = STROKE.toPx()
@@ -240,7 +256,7 @@ fun sketchSizes(sketch: SketchDefinition, solved: SolvedSketch, parameters: Map<
         val dimension = if (constraint is SketchConstraint.Angle) Dimension.ANGLE else Dimension.LENGTH
         annotationOf(constraint, sketch, solved, text)?.let {
             index to
-                DrivenSize("Size ${index + 1}", expression, it, dimension = dimension)
+                DrivenSize("Size ${index + 1}", expression, it, dimension = dimension, stands = SketchItem.Constraint(index))
         }
     }
 
@@ -384,6 +400,7 @@ class SketchPointer(
         mode.pointer = (pointAt(at)?.let { solved?.geometry?.points?.get(it) }) ?: onPlane(at)
         mode.hovered = itemAt(at)
         mode.trimming = if (mode.tool == SketchTool.TRIM) trimAt(at) else null
+        mode.snap = if (mode.tool.places) placedAt(at) else null
     }
 
     /** A click at [at]: it picks with the selection tool, and places the next point of the curve any other tool draws. */
@@ -403,7 +420,11 @@ class SketchPointer(
                 }
             }
             SketchTool.CIRCLE -> if (before.isEmpty()) mode.placed = listOf(placed) else draw { it.withCircle(before.first(), placed.at) }
-            SketchTool.ARC -> if (before.size < 2) mode.placed = before + placed else draw { it.withArc(before[0], before[1], placed) }
+            SketchTool.ARC -> if (before.size < 2) {
+                mode.placed = before + placed
+            } else {
+                draw { heldAtTypedRadius(it.withArc(before[0], before[1], placed), mode) }
+            }
             SketchTool.FILLET, SketchTool.TRIM -> reshape(at)
         }
     }
@@ -608,6 +629,7 @@ private val BOLD = 2.5.dp
 private val AXIS = 1.dp
 private val DOT = 3.dp
 private val DOT_HOVERED = 5.dp
+private val SNAP = 7.dp
 private val DASH = 5.dp
 private const val GHOST = 0.35f
 private const val CIRCLE_STEPS = 72

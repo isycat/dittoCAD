@@ -57,6 +57,8 @@ class CodeSizesTest {
 
     @Test
     fun aSizeOfACodeVolumesFaceIsEditedOnTheModelAndWritesTheScriptsNumber() = runComposeUiTest {
+        // The panels folded, so no size on the model stands under one whatever the window's size.
+        Panel.entries.forEach { workspace.panels[it] = workspace.panels[it].copy(collapsed = true) }
         setContent { App(workspace) }
         sample.view.select(Pick.OnFace(face(Vec3.Z, Vec3(90.0, 20.0, 20.0))))
         // In the middle of the view, clear of the panels.

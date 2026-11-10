@@ -24,17 +24,19 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
+import dittocad.viewport.Painted
 import dittocad.viewport.Projector
 import dittocad.viewport.Scene
-import org.jetbrains.skia.BlendMode
 import org.jetbrains.skia.Color4f
 import org.jetbrains.skia.FilterTileMode
 import org.jetbrains.skia.Gradient
 import org.jetbrains.skia.Paint
+import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Shader
 import org.jetbrains.skia.VertexMode
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+import org.jetbrains.skia.BlendMode as SkiaBlend
 
 /** What a press held still on the model reaches: every face under it, nearest first, listed at [at] on the screen. */
 class Through(val at: Offset, val faces: List<FaceKey>)
@@ -76,38 +78,34 @@ fun ThroughList(session: Session, through: Through) {
 }
 
 /**
- * The face pointed at in the list of faces under a held press, drawn over everything in front of it as [camera] shows
- * it: filled in the accent where it faces the viewer, striped where it faces away.
+ * What the viewport draws over the painted view where it is hidden: what is selected, where the view menu shows the
+ * selection through, which it does at first; and, more strongly, the face pointed at in the list of faces under a held
+ * press. A tool volume is see-through already, and is left out.
  */
 @Composable
-fun ThroughHighlight(session: Session, camera: Camera) {
-    if (session.view.through == null) return
-    val face = (session.view.pointing as? Selection.Faces)?.faces?.singleOrNull() ?: return
-    val colour = MaterialTheme.colorScheme.primary
+internal fun hiddenDrawings(session: Session): List<HiddenDrawing> {
     val shown = session.view.shown
-    val overlay = remember(face, shown) { Overlay(meshesOf(shown, listOf(face))) }
-    Canvas(Modifier.fillMaxSize()) { overlay.draw(this, camera, colour, Strength(FILL, BEHIND_FILL, STRIPE)) }
+    val colour = MaterialTheme.colorScheme.primary
+    val selected = highlightedFaces(session, session.view.selection).filterNot { session.view.drawing.seeThrough(it.body) }
+        .takeIf { session.view.selectionThrough }.orEmpty()
+    val pointed = (session.view.pointing as? Selection.Faces)?.faces?.singleOrNull()?.takeIf { session.view.through != null }
+    val seeThrough = session.view.drawing::seeThrough
+    val forSelected = remember(selected, shown) { selected.takeIf { it.isNotEmpty() }?.let { HiddenFaces(shown, it, seeThrough) } }
+    val forPointed = remember(pointed, shown) { pointed?.let { HiddenFaces(shown, listOf(it), seeThrough) } }
+    return listOfNotNull(
+        forSelected?.let { HiddenDrawing(it, colour, Strength(SELECTED_BEHIND, SELECTED_STRIPE)) },
+        forPointed?.let { HiddenDrawing(it, colour, Strength(POINTED_BEHIND, POINTED_STRIPE)) },
+    )
 }
 
-/**
- * What is selected, drawn faintly over whatever is in front of it, as [camera] shows it in a [width] by [height]
- * image: filled where it faces the viewer, striped where it faces away; where the view menu shows the selection
- * through, which it does at first.
- */
-@Composable
-fun SelectionThrough(session: Session, camera: Camera, width: Int, height: Int) {
-    if (!session.view.selectionThrough) return
-    // A tool volume is see-through already.
-    val faces = highlightedFaces(session, session.view.selection).filterNot { session.view.drawing.seeThrough(it.body) }
-    if (faces.isEmpty() || width <= 0 || height <= 0) return
-    val colour = MaterialTheme.colorScheme.primary
-    val shown = session.view.shown
-    val overlay = remember(faces, shown) { Overlay(meshesOf(shown, faces)) }
-    Canvas(Modifier.fillMaxSize()) { overlay.draw(this, camera, colour, Strength(SELECTED_FILL, SELECTED_BEHIND, SELECTED_STRIPE)) }
+/** [faces] drawn where they are hidden, in [colour], as strongly as [strength] says. */
+internal class HiddenDrawing(private val faces: HiddenFaces, private val colour: Color, private val strength: Strength) {
+    /** Draws them over [painted], the view [camera] shows, painted into this drawing. */
+    fun draw(scope: DrawScope, camera: Camera, painted: Painted) = faces.draw(scope, camera, painted, colour, strength)
 }
 
-/** How strongly faces are drawn over everything: the [fill] of one facing the viewer; of one facing away, [behind] and its [stripe]. */
-private class Strength(val fill: Float, val behind: Float, val stripe: Float)
+/** How strongly hidden faces are drawn: the fill [behind] the stripes, and the [stripe] over it. */
+internal class Strength(val behind: Float, val stripe: Float)
 
 /** The meshes of [faces] as [scene] draws them. */
 private fun meshesOf(scene: Scene, faces: List<FaceKey>): List<FaceMesh> = faces.mapNotNull { face ->
@@ -115,69 +113,74 @@ private fun meshesOf(scene: Scene, faces: List<FaceKey>): List<FaceMesh> = faces
 }
 
 /**
- * Faces drawn over everything, their triangles taken once from [meshes] and projected afresh each frame: filled where
- * they face the viewer, else striped. Each triangle goes by its own facing, so a curved face, a cylinder's side, shows
- * its near half filled and its far half striped rather than the two cancelling out. Each kind is one call to the GPU:
- * triangles with no outline to smooth and nothing to clip, which a path of them would need every frame.
+ * [faces] of [scene] drawn over the painted view only where they are hidden: filled faintly and striped wherever a face
+ * not among them is what is seen in front of them, or they face away; nothing where one of them is what is seen. So a
+ * volume selected whole is striped only where something else hides it, never over itself, and stripes mean hidden and
+ * nothing else. Their triangles are taken once and projected afresh each frame; what is seen comes from the painted
+ * frame itself, each of its triangles drawn again, in order, white where it is one of them and clear elsewhere, each
+ * replacing what is under it, so the last over a pixel, the one seen there, says. A body [seeThrough] says is painted
+ * see-through, a tool volume, hides nothing. Each is one call to the GPU.
  */
-private class Overlay(meshes: List<FaceMesh>) {
-    // Every mesh's points; each triangle as three of them, and the sum of its corners' normals.
-    private val points: List<Vec3> = meshes.flatMap { it.positions }
-    private val corners: IntArray
-    private val normals: List<Vec3>
+internal class HiddenFaces(scene: Scene, faces: List<FaceKey>, seeThrough: (String) -> Boolean) {
+    private val meshes = meshesOf(scene, faces)
 
-    init {
-        val starts = meshes.runningFold(0) { start, mesh -> start + mesh.positions.size }
-        corners = meshes.indices.flatMap { m -> meshes[m].triangles.map { it + starts[m] } }.toIntArray()
-        val meshNormals = meshes.flatMap { it.normals }
-        normals = (corners.indices step CORNERS).map { t ->
-            meshNormals[corners[t]] + meshNormals[corners[t + 1]] + meshNormals[corners[t + 2]]
-        }
+    // Every mesh's points, and each triangle as three of them.
+    private val points: List<Vec3> = meshes.flatMap { it.positions }
+    private val corners: IntArray = meshes.runningFold(0) { start, mesh -> start + mesh.positions.size }.let { starts ->
+        meshes.indices.flatMap { m -> meshes[m].triangles.map { it + starts[m] } }.toIntArray()
     }
+
+    /** Which face ids of the scene are of [faces], by id. */
+    val ids: BooleanArray = BooleanArray(scene.faces.size + 1).also { picked -> faces.forEach { picked[scene.idOf(it)] = true } }
+
+    /** Which face ids of the scene are of a body painted see-through, which hides nothing. */
+    private val clear: BooleanArray = BooleanArray(scene.faces.size + 1) { id -> id > 0 && seeThrough(scene.faces[id - 1].body) }
 
     private val pixels = FloatArray(points.size * 2)
     private val seen = BooleanArray(points.size)
-    private val towards = FloatArray(corners.size * 2)
-    private val away = FloatArray(corners.size * 2)
-    private val paint = Paint()
-    private var stripes: Pair<List<Any>, Shader>? = null
+    private val placed = FloatArray(corners.size * 2)
+    private val white = IntArray(corners.size) { WHITE }
+    private val stripes = Paint().apply { blendMode = SkiaBlend.SRC }
+    private val erase = Paint().apply { blendMode = SkiaBlend.DST_OUT }
+    private val replace = Paint().apply { blendMode = SkiaBlend.SRC }
+    private var shader: Pair<List<Any>, Shader>? = null
 
-    fun draw(scope: DrawScope, camera: Camera, colour: Color, strength: Strength) = with(scope) {
+    fun draw(scope: DrawScope, camera: Camera, painted: Painted, colour: Color, strength: Strength) = with(scope) {
         val projector = Projector(camera, size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1))
         for (point in points.indices) seen[point] = projector.projectInto(points[point], pixels, 2 * point)
-        val facing = camera.facing
-        var near = 0
-        var far = 0
-        for (triangle in normals.indices) {
-            val first = triangle * CORNERS
+        var count = 0
+        for (first in corners.indices step CORNERS) {
             if ((0 until CORNERS).any { !seen[corners[first + it]] }) continue
-            if ((normals[triangle] dot facing) < 0) far = put(away, far, first) else near = put(towards, near, first)
+            for (corner in 0 until CORNERS) {
+                val point = corners[first + corner]
+                placed[count++] = pixels[2 * point]
+                placed[count++] = pixels[2 * point + 1]
+            }
         }
+        if (count == 0) return@with
+        // Nothing outside the box round the faces on the screen can hide them, and nothing needs drawing there.
+        val box = ScreenBox.round(placed, count)
+        val mask = seenMask(painted, ids, clear, box)
+        // Where nothing else is painted over them, all of them is seen: a closed volume's back lies behind its front.
+        if (!mask.covered) return@with
+        val drawn = if (count == placed.size) placed else placed.copyOf(count)
+        val whites = if (count == placed.size) white else white.copyOf(count / 2)
+        val bounds = Rect.makeLTRB(box.left, box.top, box.right, box.bottom)
         // Each corner carries its colour, and the stripes their place on the screen: the GPU draws no triangles given
         // neither, which only the CPU's drawing fills with the paint.
         drawIntoCanvas { canvas ->
-            if (near > 0) {
-                val colours = IntArray(near / 2) { colour.copy(alpha = strength.fill).toArgb() }
-                canvas.skiaCanvas.drawVertices(VertexMode.TRIANGLES, towards.copyOf(near), colours, null, null, BlendMode.DST, paint)
+            val skia = canvas.skiaCanvas
+            skia.saveLayer(bounds, null)
+            stripes.shader = stripesOf(colour, strength, STRIPE_GAP.toPx(), STRIPE_WIDTH.toPx())
+            skia.drawVertices(VertexMode.TRIANGLES, drawn, whites, drawn, null, SkiaBlend.SRC, stripes)
+            // Taken away again wherever one of the faces is what is seen.
+            if (mask.where.isNotEmpty()) {
+                skia.saveLayer(bounds, erase)
+                skia.drawVertices(VertexMode.TRIANGLES, mask.where, mask.colours, null, null, SkiaBlend.DST, replace)
+                skia.restore()
             }
-            if (far > 0) {
-                val placed = away.copyOf(far)
-                paint.shader = stripesOf(colour, strength, STRIPE_GAP.toPx(), STRIPE_WIDTH.toPx())
-                val white = IntArray(far / 2) { WHITE }
-                canvas.skiaCanvas.drawVertices(VertexMode.TRIANGLES, placed, white, placed, null, BlendMode.SRC, paint)
-                paint.shader = null
-            }
+            skia.restore()
         }
-    }
-
-    /** Puts the pixels of the triangle whose corners start at [first] into [into] from [at]; where the next goes. */
-    private fun put(into: FloatArray, at: Int, first: Int): Int {
-        for (corner in 0 until CORNERS) {
-            val point = corners[first + corner]
-            into[at + 2 * corner] = pixels[2 * point]
-            into[at + 2 * corner + 1] = pixels[2 * point + 1]
-        }
-        return at + 2 * CORNERS
     }
 
     /**
@@ -186,7 +189,7 @@ private class Overlay(meshes: List<FaceMesh>) {
      */
     private fun stripesOf(colour: Color, strength: Strength, gap: Float, width: Float): Shader {
         val key = listOf(colour, strength.behind, strength.stripe, gap, width)
-        stripes?.takeIf { it.first == key }?.let { return it.second }
+        shader?.takeIf { it.first == key }?.let { return it.second }
         // Square across the stripes, which run down and to the right, one gap along the screen is this far.
         val period = gap / SQRT_2
         val share = (width / period).coerceIn(0f, 1f)
@@ -198,26 +201,90 @@ private class Overlay(meshes: List<FaceMesh>) {
             floatArrayOf(0f, share, share + soft, 1f - soft, 1f),
             FilterTileMode.REPEAT,
         )
-        val shader = Shader.makeLinearGradient(0f, 0f, gap / 2, -gap / 2, Gradient(colours, Gradient.Interpolation()))
-        stripes = key to shader
-        return shader
+        val made = Shader.makeLinearGradient(0f, 0f, gap / 2, -gap / 2, Gradient(colours, Gradient.Interpolation()))
+        shader = key to made
+        return made
     }
 }
+
+/** A box on the screen, in pixels: [left] to [right] across, [top] to [bottom] down. */
+internal class ScreenBox(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    /** Whether the box round the triangle whose corners start at [from] in [positions] reaches into this one. */
+    fun meets(positions: FloatArray, from: Int): Boolean {
+        fun x(corner: Int) = positions[from + 2 * corner]
+        fun y(corner: Int) = positions[from + 2 * corner + 1]
+        return maxOf(x(0), x(1), x(2)) >= left && minOf(x(0), x(1), x(2)) <= right &&
+            maxOf(y(0), y(1), y(2)) >= top && minOf(y(0), y(1), y(2)) <= bottom
+    }
+
+    companion object {
+        /** The box round the first [count] numbers of [positions], x then y. */
+        fun round(positions: FloatArray, count: Int): ScreenBox {
+            var (left, top, right, bottom) = listOf(Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE)
+            for (at in 0 until count step 2) {
+                left = minOf(left, positions[at])
+                right = maxOf(right, positions[at])
+                top = minOf(top, positions[at + 1])
+                bottom = maxOf(bottom, positions[at + 1])
+            }
+            return ScreenBox(left, top, right, bottom)
+        }
+    }
+}
+
+/**
+ * The faces' triangles of [painted], in its order, with each corner white where its face is one [ids] marks and clear
+ * elsewhere: drawn each over the last, what remains white is where one of those faces is what is seen. Edges' strokes
+ * are left out, so a face's own outline does not hide it, and so are construction planes' see-through sheets and the
+ * faces [clear] marks, a tool volume's, painted see-through over what it acts on. So are the triangles painted before
+ * the first of those faces', which cover none of them, and those off [box], the box round those faces on the screen.
+ */
+internal fun seenMask(painted: Painted, ids: BooleanArray, clear: BooleanArray, box: ScreenBox): SeenMask {
+    val faces = painted.faces
+    // None of them painted, all turned away, nothing shows them: all of them is hidden.
+    val first = faces.indexOfFirst { it in 1 until ids.size && ids[it] }.takeIf { it >= 0 }
+        ?: return SeenMask(FloatArray(0), IntArray(0), true)
+    fun kept(triangle: Int): Boolean {
+        val face = faces[triangle]
+        // A stroke, a construction plane's sheet past the scene's faces, or a see-through tool: none hides the selection.
+        return face != 0 && face < ids.size && !clear[face] && box.meets(painted.positions, triangle * CORNERS * 2)
+    }
+    val triangles = (first until faces.size).count(::kept)
+    val where = FloatArray(triangles * CORNERS * 2)
+    val colours = IntArray(triangles * CORNERS)
+    var at = 0
+    var covered = false
+    for (triangle in first until faces.size) {
+        if (!kept(triangle)) continue
+        val picked = ids[faces[triangle]]
+        covered = covered || !picked
+        painted.positions.copyInto(where, at * 2, triangle * CORNERS * 2, (triangle + 1) * CORNERS * 2)
+        colours.fill(if (picked) WHITE else CLEAR, at, at + CORNERS)
+        at += CORNERS
+    }
+    return SeenMask(where, colours, covered)
+}
+
+/**
+ * A seen mask: its triangles' corners [where] and [colours], and whether the picked faces are [covered] anywhere: by
+ * another face, or not painted at all.
+ */
+internal class SeenMask(val where: FloatArray, val colours: IntArray, val covered: Boolean)
 
 /** Marks each entry of the list of faces under a held press, by its place in the list, nearest first. */
 const val THROUGH = "through"
 
 private const val CORNERS = 3
 private const val WHITE = -1
+private const val CLEAR = 0
 private val SQRT_2 = sqrt(2f)
 
-private const val FILL = 0.45f
-private const val BEHIND_FILL = 0.12f
-private const val STRIPE = 0.6f
+// The face pointed at in the list under a held press: plain to see.
+private const val POINTED_BEHIND = 0.15f
+private const val POINTED_STRIPE = 0.6f
 
 // The selection through what is in front of it: fainter than a face pointed at in the list.
-private const val SELECTED_FILL = 0.14f
-private const val SELECTED_BEHIND = 0.06f
+private const val SELECTED_BEHIND = 0.08f
 private const val SELECTED_STRIPE = 0.3f
 private val STRIPE_GAP = 7.dp
 private val STRIPE_WIDTH = 2.dp

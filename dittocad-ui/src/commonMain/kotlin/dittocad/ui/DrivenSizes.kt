@@ -3,26 +3,39 @@ package dittocad.ui
 import dittocad.code.ControlId
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
 import dittocad.model.document.Extent
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.frameOn
+import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 import dittocad.viewport.Scene
+import kotlin.math.abs
 
-/** The numbers of an extrusion's definition that are sizes on the model. */
-enum class SizeField(val label: String) { WIDTH("Width"), HEIGHT("Height"), RADIUS("Radius"), DISTANCE("Distance") }
+/** The numbers of a volume's definition that are sizes on the model. */
+enum class SizeField(val label: String) {
+    WIDTH("Width"),
+    HEIGHT("Height"),
+    RADIUS("Radius"),
+    DISTANCE("Distance"),
+    ANGLE("Angle"),
+    SPACING("Spacing"),
+    COUNT("Count"),
+    THICKNESS("Thickness"),
+}
 
 /**
  * A size a definition drives: which number it is, by its [label], its expression as written, and where it is drawn.
  * A [measured] one is what the geometry measures where nothing drives it yet; set, it becomes a dimension. One that can
  * be dragged to where it reads best has a [move]. Its number is of [dimension]: a length, or an angle. One a code
  * volume's script writes is that script's [control]. Its [key] tells it from the others shown, which a number that
- * drives two sizes shares its label with.
+ * drives two sizes shares its label with. One that is an item of a sketch, a dimension, [stands] for it, to be picked.
  */
 class DrivenSize(
     val label: String,
@@ -33,6 +46,7 @@ class DrivenSize(
     val dimension: Dimension = Dimension.LENGTH,
     val control: ControlId? = null,
     val key: String = label,
+    val stands: SketchItem? = null,
 )
 
 /** [sizes] each with a key of its own: where several share one, as two sizes one number drives, the second on numbered. */
@@ -44,7 +58,7 @@ internal fun keyedApart(sizes: List<DrivenSize>): List<DrivenSize> {
         if (count == 1) {
             size
         } else {
-            with(size) { DrivenSize(label, expression, annotation, measured, move, dimension, control, "$key $count") }
+            with(size) { DrivenSize(label, expression, annotation, measured, move, dimension, control, "$key $count", stands) }
         }
     }
 }
@@ -84,24 +98,91 @@ fun drivenSizes(
     visible: (Vec3) -> Boolean = { true },
     over: (Vec3) -> Over = { Over.AIR },
     scene: Scene? = null,
+    sketches: SketchLookup = { null },
+    tool: Body? = null,
+    scope: Vec3 = Vec3.ZERO,
 ): List<DrivenSize> {
-    if (feature.definition is FeatureDefinition.Blend) {
-        return scene?.let { blendSizes(feature, parameters, it, SizeView(camera, onFace, visible, over)) }.orEmpty()
+    val view = SizeView(camera, onFace, visible, over)
+    val choosing = Choosing(view) { labelOf(it, parameters) }
+    // What sizes stand on: the scene's bodies, and the prism the feature adds or takes away.
+    val bodies = scene?.bodies?.map { it.body }.orEmpty() + listOfNotNull(tool)
+    return when (val definition = feature.definition) {
+        is FeatureDefinition.Extrude -> extrusionSizes(feature, parameters, bodies, choosing, scope)
+        is FeatureDefinition.PressPull -> listOfNotNull(sweptDistance(feature, definition.distance, parameters, bodies, choosing))
+        is FeatureDefinition.Blend -> scene?.let { blendSizes(feature, parameters, it, view) }.orEmpty()
+        is FeatureDefinition.Revolve -> listOfNotNull(scene?.let { turnSize(feature, parameters, it, sketches) })
+        is FeatureDefinition.Pattern -> scene?.let { repeatSizes(feature, parameters, it, camera) }.orEmpty()
+        is FeatureDefinition.Shell -> listOfNotNull(scene?.let { wallSize(feature, parameters, it, view) })
+        is FeatureDefinition.Draft -> listOfNotNull(scene?.let { draftSize(feature, parameters, it, view) })
+        // A code volume's sizes are its script's numbers' (codeSizes); a mirror and a cut by a plane have only a plane;
+        // a sketch's sizes are its own, construction geometry has a place, not a size, and an import is as its file gives it.
+        is FeatureDefinition.Code, is FeatureDefinition.Mirror, is FeatureDefinition.PlaneCut, is FeatureDefinition.Sketch,
+        // A sweep's sizes are its sketches'.
+        is FeatureDefinition.Construction, is FeatureDefinition.Imported, is FeatureDefinition.Sweep,
+        -> emptyList()
     }
-    val extrude = feature.definition as? FeatureDefinition.Extrude ?: return emptyList()
+}
+
+/**
+ * The sizes of [feature], an extrusion, with [parameters]' values: a rectangle's or a circle's own and its distance, as
+ * [Placing] places them; an extrusion of a sketch or a face its distance, on [bodies] as [sweptDistance] finds it.
+ */
+private fun extrusionSizes(
+    feature: Feature,
+    parameters: Map<String, Quantity>,
+    bodies: List<Body>,
+    choosing: Choosing,
+    scope: Vec3,
+): List<DrivenSize> {
+    val extrude = feature.definition as FeatureDefinition.Extrude
+    // Its distance is a size only where it runs its distance: without end, or up to a plane or a face, it has none.
+    val runs = extrude.extent == Extent.Distance
     val profile = when (val shape = extrude.profile) {
         is ProfileDefinition.Rectangle -> listOf(shape.width, shape.height)
         is ProfileDefinition.Circle -> listOf(shape.radius)
-        // A sketch's sizes are its own, edited in the sketch; a face's outline has none.
-        is ProfileDefinition.Sketched, is ProfileDefinition.Face, is ProfileDefinition.Frozen -> return emptyList()
+        // A sketch's sizes are its own, edited in the sketch; a face's outline has none. Its distance is the extrusion's.
+        is ProfileDefinition.Sketched, is ProfileDefinition.Face, is ProfileDefinition.Frozen ->
+            return if (runs) listOfNotNull(sweptDistance(feature, extrude.distance, parameters, bodies, choosing)) else emptyList()
     }
-    val lengths = (extrude.origin + extrude.distance + profile).associateWith { expression ->
-        evaluateExpression(expression, parameters).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH }?.value
-    }
+    val lengths = (extrude.origin + extrude.distance + profile).associateWith { lengthOf(it, parameters) }
     val known = lengths.mapNotNull { (expression, value) -> value?.let { expression to it } }.toMap()
-    if (known.size < lengths.size) return emptyList()
-    return Placing(extrude, known::getValue, SizeView(camera, onFace, visible, over)) { labelOf(it, parameters) }.sizes()
+    return if (known.size < lengths.size) emptyList() else Placing(extrude, known::getValue, choosing.view, choosing, scope).sizes()
 }
+
+/** What [expression] comes to with [parameters]' values, where it is of [dimension]; null where it is not, or fails. */
+internal fun quantityOf(expression: String, parameters: Map<String, Quantity>, dimension: Dimension): Quantity? =
+    evaluateExpression(expression, parameters).valueOrNull()?.takeIf { it.dimension == dimension }
+
+/**
+ * The [distance] [feature] sweeps a profile, an extrusion's of a sketch or a face or a face pressed or pulled, with
+ * [parameters]' values: on a straight edge two of its sides meet along, swept the whole way, in [bodies], those drawn
+ * and the prism it adds or takes away, chosen as [choosing] chooses; none where its distance does not evaluate or no
+ * such edge is left whole.
+ */
+private fun sweptDistance(
+    feature: Feature,
+    distance: String,
+    parameters: Map<String, Quantity>,
+    bodies: List<Body>,
+    choosing: Choosing,
+): DrivenSize? {
+    val length = lengthOf(distance, parameters)?.let(::abs)?.takeIf { it > 0.0 } ?: return null
+    val sides = bodies.flatMap { it.faces }
+        .filter { makerOf(it.name) == feature.id && it.name.value.contains(SIDE) }
+    val candidates = sides.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
+        .mapNotNull { (edge, faces) ->
+            val (from, to) = edge.startVertex.position to edge.endVertex.position
+            val along = to - from
+            val (one, other) = faces.takeIf { it.size == 2 && edge.curve is Line && abs(along.length - length) <= length * WHOLE }
+                ?: return@mapNotNull null
+            Candidate(from, along, one.normalAt(edge.midpoint), other.normalAt(edge.midpoint))
+        }
+    return choosing.size(SizeField.DISTANCE, distance, candidates)
+}
+
+// What names an extrusion's side; an edge as long as its distance to this share of it was swept the whole way.
+private const val SIDE = "side"
+private const val WHOLE = 1e-9
 
 /** An edge a size can be drawn on, from [from] along [along], between faces whose outward normals are [one] and [other]. */
 private class Candidate(val from: Vec3, val along: Vec3, val one: Vec3, val other: Vec3)
@@ -112,17 +193,20 @@ private class Candidate(val from: Vec3, val along: Vec3, val one: Vec3, val othe
  */
 internal class SizeView(val camera: Camera, val onFace: ((Vec3) -> Boolean)?, val visible: (Vec3) -> Boolean, val over: (Vec3) -> Over)
 
-/** Places an extrusion's sizes: each number's value given by [length], each label by [label], as [view] sees it. */
+/** Places an extrusion's sizes: each number's value given by [length], as [view] sees it, each on what [choosing] chooses. */
 private class Placing(
     val extrude: FeatureDefinition.Extrude,
     val length: (String) -> Double,
     val view: SizeView,
-    val label: (String) -> String,
+    val choosing: Choosing,
+    val scope: Vec3,
 ) {
     private val camera = view.camera
     private val onFace = view.onFace
+    private val label = choosing.label
 
-    private val start = extrude.origin.map(length).let { (x, y, z) -> Vec3(x, y, z) }
+    // Its origin, from where its scope stands.
+    private val start = scope + extrude.origin.map(length).let { (x, y, z) -> Vec3(x, y, z) }
     private val frame = frameOn(extrude.plane, start)
     private val distance = length(extrude.distance)
 
@@ -148,9 +232,9 @@ private class Placing(
         val heights = xs.flatMap { (at, side) -> zs.map { (z, cap) -> Candidate(start + x * at + z, y * height, side, cap) } }
         val lengths = xs.flatMap { (ax, sx) -> ys.map { (ay, sy) -> Candidate(start + x * ax + y * ay, sweep, sx, sy) } }
         return listOfNotNull(
-            size(SizeField.WIDTH, shape.width, widths),
-            size(SizeField.HEIGHT, shape.height, heights),
-            size(SizeField.DISTANCE, extrude.distance, lengths).takeIf { runsItsDistance },
+            choosing.size(SizeField.WIDTH, shape.width, widths),
+            choosing.size(SizeField.HEIGHT, shape.height, heights),
+            choosing.size(SizeField.DISTANCE, extrude.distance, lengths).takeIf { runsItsDistance },
         )
     }
 
@@ -173,12 +257,26 @@ private class Placing(
         return listOfNotNull(radiusSize, distanceSize.takeIf { runsItsDistance })
     }
 
+    private companion object {
+        const val HALF = 0.5
+
+        // How many sides of a circle are tried for a picked face's sizes, where its side across the view is not on it.
+        const val AROUND = 24
+        const val SIDE_ON = 1e-6
+    }
+}
+
+/** Chooses where a size goes among edges it could be drawn on, as [view] sees them, each read as [label] writes it. */
+private class Choosing(val view: SizeView, val label: (String) -> String) {
+    private val camera = view.camera
+    private val onFace = view.onFace
+
     /**
      * [field]'s size on the best of [candidates]: the one whose line would be drawn over what is least in the way, as
      * the view's [SizeView.over] ranks it; then one seen; then one on the outline as seen, one face towards the viewer and
      * the other away; of those, the one set off most upwards on the screen, above or beside the part as drawings are.
      */
-    private fun size(field: SizeField, expression: String, candidates: List<Candidate>): DrivenSize? {
+    fun size(field: SizeField, expression: String, candidates: List<Candidate>): DrivenSize? {
         val facing = camera.facing
         fun seen(normal: Vec3) = (normal dot facing) > 0
         val kept = candidates.filter { onFace?.invoke(it.from + it.along * HALF) != false }
@@ -219,10 +317,6 @@ private class Placing(
     private companion object {
         const val HALF = 0.5
 
-        // How many sides of a circle are tried for a picked face's sizes, where its side across the view is not on it.
-        const val AROUND = 24
-        const val SIDE_ON = 1e-6
-
         // How an edge ranks: on the outline as seen best, between two seen faces next, behind the part last.
         const val OUTLINE = 4.0
         const val INSIDE = 2.0
@@ -251,4 +345,5 @@ fun FeatureDefinition.Extrude.withSize(field: SizeField, expression: String): Fe
     SizeField.WIDTH -> copy(profile = (profile as ProfileDefinition.Rectangle).copy(width = expression))
     SizeField.HEIGHT -> copy(profile = (profile as ProfileDefinition.Rectangle).copy(height = expression))
     SizeField.RADIUS -> copy(profile = (profile as ProfileDefinition.Circle).copy(radius = expression))
+    SizeField.ANGLE, SizeField.SPACING, SizeField.COUNT, SizeField.THICKNESS -> this
 }

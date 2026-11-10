@@ -58,6 +58,7 @@ object SketchCommands {
     const val OFFSET = "sketch.offset"
     const val CONSTRUCTION = "sketch.construction"
     const val SPLIT = "sketch.split"
+    const val SPLIT_BY_REGION = "sketch.split-by-region"
 
     /** The command that draws with [tool]. */
     fun toolCommand(tool: SketchTool) = "sketch.tool.${tool.name.lowercase()}"
@@ -121,7 +122,7 @@ object SketchCommands {
     private fun Workspace.placingAllowed() = front?.let { it.view.sketch.feature == null } == true
 
     private fun sweep(sweep: Sweep, icon: ImageVector, id: String) =
-        Command(id, "${sweep.title} the sketch", CREATE, icon, forSelection = true, available = { it.sketchToSweep() != null }) {
+        Command(id, sweep.title, CREATE, icon, forSelection = true, available = { it.sketchToSweep() != null }) {
             val (part, sketch) = checkNotNull(it.sketchToSweep())
             part.sweepSketch(sketch, sweep)
         }
@@ -152,8 +153,26 @@ object SketchCommands {
             val curves = checkNotNull(workspace.splitPicked())
             // A sweep whose regions the split would tear between the two sketches keeps its outline, frozen.
             val (next, child) = part.part.keepingTorn(sketch, curves, part.evaluation).splittingSketch(sketch, curves)
-            part.change(next)
+            // Named after the sketch it came out of, numbered past every name taken, so the two are told apart.
+            val name = freeName(next.feature(sketch).name, next.features.filter { it.id != child }.map { it.name })
+            part.change(next.updating(child) { it.copy(name = name) })
             part.openSketch(child)
+        },
+        // A sweep of regions apart from each other made one derived volume per group of regions that share edges.
+        Command(
+            SPLIT_BY_REGION,
+            "Split into one per region",
+            CREATE,
+            Icons.AutoMirrored.Outlined.CallSplit,
+            forSelection = true,
+            available = {
+                it.front?.let { part -> (part.view.selection as? Selection.Feature)?.id?.let(part::regionGroupsOf) } != null
+            },
+        ) { workspace ->
+            val part = checkNotNull(workspace.front)
+            val feature = (part.view.selection as Selection.Feature).id
+            // Its pieces go on as derived volumes, one per group of regions, that follow it.
+            part.setApart(feature, true)
         },
         // The curves picked made construction curves, or back; with none picked, construction drawing on or off.
         Command(CONSTRUCTION, "Construction", SKETCH, Icons.Outlined.LineStyle, available = { it.openSketch() != null }) { workspace ->

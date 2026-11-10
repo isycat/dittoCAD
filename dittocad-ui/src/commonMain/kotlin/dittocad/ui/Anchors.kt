@@ -72,7 +72,9 @@ fun rememberAnchorCarrying(current: Anchor, place: (Anchor) -> Unit): AnchorCarr
         Anchor.nearest(it.x, it.y, area.size.width.toFloat(), area.size.height.toFloat())
     }
     val size = with(density) { DpSize(bounds.width.toDp(), bounds.height.toDp()) }
-    val modifier = Modifier.onGloballyPositioned { if (shift == Offset.Zero) bounds = it.boundsInWindow() }.graphicsLayer {
+    val key = remember { Any() }
+    val standing = standingOver(area, key) { shift == Offset.Zero }
+    val modifier = Modifier.onGloballyPositioned { if (shift == Offset.Zero) bounds = it.boundsInWindow() }.then(standing).graphicsLayer {
         translationX = shift.x
         translationY = shift.y
     }

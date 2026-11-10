@@ -14,8 +14,8 @@ import kotlin.math.roundToInt
 
 /**
  * A grid on the XY plane round where the view's centre meets it, under the model: lines a round number of the unit
- * lengths are shown in apart, about [GRID_PIXELS] on the screen, every fifth stronger, fading out towards its edge, the
- * X and Y axes in their colours.
+ * lengths are shown in apart, about [GRID_PIXELS] on the screen at the depth of the view's target, as [gridStep] has
+ * it, every fifth stronger, fading out towards its edge, the X and Y axes in their colours.
  */
 fun DrawScope.drawGrid(camera: Camera, line: Color, xAxis: Color, yAxis: Color) {
     val (width, height) = size.width.roundToInt().coerceAtLeast(1) to size.height.roundToInt().coerceAtLeast(1)
@@ -23,9 +23,7 @@ fun DrawScope.drawGrid(camera: Camera, line: Color, xAxis: Color, yAxis: Color) 
     val ray = camera.ray(width / 2.0, height / 2.0, width, height)
     val meets = ray.direction.z.takeIf { abs(it) > GRAZING }?.let { -ray.origin.z / it }?.takeIf { it >= ray.from }
     val centre = meets?.let { ray.origin + ray.direction * it } ?: Vec3(camera.target.x, camera.target.y, 0.0)
-    val foot = pixel(centre) ?: return
-    val perMillimetre = pixel(centre + camera.right)?.let { (it - foot).getDistance() }?.takeIf { it > 0f } ?: return
-    val step = roundStep(GRID_PIXELS.toPx() / perMillimetre)
+    val step = gridStep(camera, width, height, GRID_PIXELS.toPx()) ?: return
     val (x0, y0) = floor(centre.x / step) * step to floor(centre.y / step) * step
     val reach = step * LINES
     for (k in -LINES..LINES) {
@@ -53,6 +51,18 @@ fun DrawScope.drawGrid(camera: Camera, line: Color, xAxis: Color, yAxis: Color) 
             ::pixel,
         )
     }
+}
+
+/**
+ * How far apart the grid's lines are, a round number of the unit lengths are shown in, about [apart] pixels on a
+ * [width] by [height] screen as [camera] shows what is as far away as its target: so the zoom sets it, and panning,
+ * which moves the target without bringing it nearer, never does. Null where the target is behind the eye.
+ */
+internal fun gridStep(camera: Camera, width: Int, height: Int, apart: Float): Double? {
+    fun pixel(point: Vec3) = camera.project(point, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+    val foot = pixel(camera.target) ?: return null
+    val perMillimetre = pixel(camera.target + camera.right)?.let { (it - foot).getDistance() }?.takeIf { it > 0f } ?: return null
+    return roundStep(apart / perMillimetre)
 }
 
 /**

@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.FeatureDefinition
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -19,13 +20,13 @@ class PartFilesTest {
         override suspend fun pick(): OpenedFile? = picked?.let { read(it) }
 
         override suspend fun read(place: String): OpenedFile =
-            stored[place]?.let { OpenedFile(place.removeSuffix(".$PART_EXTENSION"), it, place) }
+            stored[place]?.let { OpenedFile(place.substringBeforeLast('.'), it, place, FileForm.of(place)) }
                 ?: throw FileFailure("$place is not there any more")
 
-        override suspend fun write(text: String, name: String, place: String?): SavedFile? {
+        override suspend fun write(text: String, name: String, place: String?, form: FileForm): SavedFile? {
             val at = place ?: chosen ?: return null
             stored[at] = text
-            return SavedFile(at.removeSuffix(".$PART_EXTENSION"), at)
+            return SavedFile(at.substringBeforeLast('.'), at)
         }
     }
 
@@ -132,5 +133,34 @@ class PartFilesTest {
         partFiles.perform(FileRequest.Save(sample, ask = false, thenClose = true))
         assertFalse(sampleTab in workspace.tabs, "saved, then closed")
         assertTrue(files.stored.containsKey("sample.dittocad"))
+    }
+
+    @Test
+    fun aStepFileOpensAsItsSolidsAndIsSavedAsAStepxThenInPlace() = runBlocking {
+        files.chosen = "bracket.step"
+        partFiles.perform(FileRequest.Save(sample, ask = true, form = FileForm.STEP))
+        assertEquals(null, partFiles.failure)
+        val step = checkNotNull(files.stored["bracket.step"])
+        assertTrue(step.startsWith("ISO-10303-21;"), "a STEP file")
+        assertEquals(null, sample.place, "a plain STEP file cannot hold the part: it is still to be saved")
+        files.picked = "bracket.step"
+        partFiles.perform(FileRequest.Open)
+        assertEquals(null, partFiles.failure)
+        val opened = checkNotNull(workspace.front)
+        assertEquals(null, opened.place, "geometry alone is saved where the user says")
+        assertTrue(opened.part.features.single().definition is FeatureDefinition.Imported)
+        assertEquals(sample.evaluation.bodies.size, opened.evaluation.bodies.size)
+        files.chosen = "bracket.stepx"
+        partFiles.perform(FileRequest.Save(opened, ask = true, form = FileForm.STEPX))
+        assertEquals("bracket.stepx", opened.place)
+        assertFalse(opened.dirty)
+        opened.update(opened.part.features.single().id) { it.copy(name = "Bought bracket") }
+        files.chosen = null
+        partFiles.perform(FileRequest.Save(opened, ask = false))
+        files.picked = "bracket.stepx"
+        workspace.close(Tab.Part(opened))
+        partFiles.perform(FileRequest.Open)
+        assertEquals("Bought bracket", checkNotNull(workspace.front).part.features.single().name, "the document came back from the .stepx")
+        assertEquals("bracket.stepx", checkNotNull(workspace.front).place)
     }
 }

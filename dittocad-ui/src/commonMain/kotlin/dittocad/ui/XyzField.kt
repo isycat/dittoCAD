@@ -20,7 +20,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
@@ -55,30 +54,13 @@ fun XyzField(label: String, values: List<String>, check: (String) -> FieldCheck,
 }
 
 /**
- * One value of a folded point: shown [bare], edited as typed, a bare number taken in the unit lengths are shown in;
- * Enter or leaving it takes what checks, Escape puts it back.
+ * One value of a folded point: shown [bare], edited as any value is, a bare number taken in the unit lengths are shown
+ * in; its parameters' names links as in any value.
  */
 @Composable
 private fun InlineValue(definition: String, check: (String) -> FieldCheck, onCommit: (String) -> Unit, modifier: Modifier) {
-    var text by remember(definition) { mutableStateOf(bare(definition)) }
-    val result = check(text)
-    var focused by remember { mutableStateOf(false) }
-
-    // Checked as it is taken: Escape may have put the value back since the last composition.
-    fun commit() {
-        val valid = check(text) as? FieldCheck.Valid ?: return
-        if (valid.definition != definition) onCommit(valid.definition)
-    }
-    val home = LocalHome.current
-    Field(
-        text,
-        { text = it },
-        modifier.onFocusChanged { state ->
-            if (focused && !state.isFocused) if (check(text) is FieldCheck.Valid) commit() else text = bare(definition)
-            focused = state.isFocused
-        }.valueKeys(home, take = { commit() }, putBack = { text = bare(definition) }),
-        invalid = result is FieldCheck.Invalid,
-    )
+    val edit = rememberValueEdit(definition, bare(definition), check, onCommit)
+    ValueBox(edit, modifier, FieldLook(invalid = edit.result is FieldCheck.Invalid))
 }
 
 /** [value] without its unit where it is a plain number in the unit lengths are shown in. */

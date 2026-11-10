@@ -33,11 +33,11 @@ import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
 import com.isycat.compose.components.ScrollHints
+import com.isycat.compose.components.SquareButton
 import com.isycat.compose.components.middleClickAutoScroll
 
 /** Which edge of the viewport a panel docks at. */
@@ -206,6 +207,19 @@ class PanelArea {
 
     /** Where each panel is drawn in the window, as it last stood still. */
     val bounds = mutableStateMapOf<Panel, Rect>()
+
+    /**
+     * Where each thing standing over the viewport is drawn in the window, as it last stood still: the panels, the view
+     * cube and the action bar, each by a key of its own. What is written on the model keeps clear of them.
+     */
+    val over = mutableStateMapOf<Any, Rect>()
+}
+
+/** Keeps where the element it modifies is drawn in [area]'s [PanelArea.over] under [key], while it [stands] still, until it leaves. */
+@Composable
+fun standingOver(area: PanelArea, key: Any, stands: () -> Boolean): Modifier {
+    DisposableEffect(area, key) { onDispose { area.over -= key } }
+    return Modifier.onGloballyPositioned { if (stands()) area.over[key] = it.boundsInWindow() }
 }
 
 /** The panels' room in the part shown. */
@@ -239,12 +253,8 @@ fun FloatingPanel(
     val titleHover = remember { MutableInteractionSource() }
     val lit by titleHover.collectIsHoveredAsState()
     val glow = if (lit) Brush.verticalGradient(0f to colors.primary.copy(alpha = TITLE_GLOW), GLOW_REACH to Color.Transparent) else NO_GLOW
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = colors.surfaceContainer.copy(alpha = PANEL_ALPHA),
-        shadowElevation = PANEL_SHADOW,
-        modifier = (if (place.collapsed) Modifier else modifier).width(place.width).then(carrying.modifier)
-            .testTag("$PANEL:${panel.title}"),
+    FloatingSurface(
+        (if (place.collapsed) Modifier else modifier).width(place.width).then(carrying.modifier).testTag("$PANEL:${panel.title}"),
     ) {
         Box {
             Column(Modifier.padding(bottom = if (place.collapsed) 0.dp else 8.dp)) {
@@ -375,6 +385,7 @@ private fun rememberCarrying(panel: Panel, places: PanelPlaces): Carrying {
             area.bounds[panel] = bounds
         }
     }
+        .then(standingOver(area, panel) { shift == Offset.Zero })
         .graphicsLayer {
             translationX = shift.x
             translationY = shift.y
@@ -382,12 +393,24 @@ private fun rememberCarrying(panel: Panel, places: PanelPlaces): Carrying {
     return Carrying(title, drawn)
 }
 
-/** A small icon button in a panel's header or rows, with its [description] as a tooltip. */
+/**
+ * The app's one icon button, in panels, rows, bars and menus alike: lit square under the pointer and while [selected],
+ * as the title bar's buttons are (owner report 235), with its [description] as a tooltip.
+ */
 @Composable
-fun PanelButton(icon: ImageVector, description: String, enabled: Boolean = true, onClick: () -> Unit) {
+fun PanelButton(
+    icon: ImageVector,
+    description: String,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    size: Dp = BUTTON,
+    iconSize: Dp = ICON,
+    onClick: () -> Unit,
+) {
     HoverTooltip(tooltip = { Tip(description) }) {
-        IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(BUTTON)) {
-            Icon(icon, description, Modifier.size(ICON), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        SquareButton(description, modifier, enabled, selected, width = size, onClick = onClick) { tint ->
+            Icon(icon, null, Modifier.size(iconSize), tint = tint)
         }
     }
 }
@@ -489,10 +512,7 @@ private val HEADER = 40.dp
 private val BUTTON = 28.dp
 private val ICON = 18.dp
 private val HANDLE = 6.dp
-private val PANEL_SHADOW = 6.dp
 
-// Panels let a little of the model through; a title bar under the pointer glows from its start this strongly.
-private const val PANEL_ALPHA = 0.92f
 private const val TITLE_GLOW = 0.05f
 
 // How far down the title bar the glow reaches before it is gone.

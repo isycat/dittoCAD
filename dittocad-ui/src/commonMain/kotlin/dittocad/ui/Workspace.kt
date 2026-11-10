@@ -48,6 +48,7 @@ class Workspace(
     val keymap = Keymap(preferences)
     val panels = PanelPlaces(preferences)
     val viewing = Viewing(preferences)
+    val modelling = Modelling(preferences)
     val codeThemes = CodeThemeChoice(preferences)
     private val documentFiles = documentFiles
     val commands: List<Command> = Commands.STANDARD
@@ -129,10 +130,12 @@ class Workspace(
 
     init {
         viewing.applyTo(first)
+        modelling.applyTo(first)
     }
 
     private fun place(tab: Tab) {
         (tab as? Tab.Part)?.session?.let(viewing::applyTo)
+        (tab as? Tab.Part)?.session?.let(modelling::applyTo)
         val start = shown as? Tab.Start
         tabs = if (start == null) tabs + tab else tabs.map { if (it == start) tab else it }
         shown = tab

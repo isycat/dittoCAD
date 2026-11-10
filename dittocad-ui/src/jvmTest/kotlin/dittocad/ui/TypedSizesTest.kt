@@ -1,0 +1,131 @@
+package dittocad.ui
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.v2.runComposeUiTest
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
+import dittocad.model.document.SketchConstraint
+import dittocad.model.document.SketchCurve
+import dittocad.viewport.Camera
+import kotlin.math.PI
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+
+/**
+ * Typing a size while a tool draws places the next point at it and dimensions it (UI/UX report 3c): a line's length,
+ * a circle's or an arc's radius, a rectangle's width and height; a bare number in the unit shown.
+ */
+@OptIn(ExperimentalTestApi::class)
+class TypedSizesTest {
+    private val part = Session(Part(), "bracket")
+    private val workspace = Workspace(part)
+    private val sketch = FeatureId("F1")
+    private val camera = Camera(Vec3.ZERO, 200.0, -PI / 2, PI / 2)
+    private val size = 800 to 600
+
+    private fun pointer() = SketchPointer(part, sketch, camera, size, reach = 8f)
+
+    private fun pixel(x: Double, y: Double): Offset = camera.project(Vec3(x, y, 0.0), size.first, size.second)!!.pixel.let {
+        Offset(it.x.toFloat(), it.y.toFloat())
+    }
+
+    private fun definition() = (part.part.feature(sketch).definition as FeatureDefinition.Sketch).sketch
+
+    private fun solved() = part.evaluation.sketches.getValue(sketch)
+
+    private fun type(text: String) = text.forEach { part.typeSize(it) }
+
+    /** The sketch open, [key]'s tool, its first point at (10, 10), the pointer at [toward]. */
+    private fun started(key: String, toward: Vec2) {
+        part.newSketch()
+        workspace.runKeys(key)
+        pointer().click(pixel(10.0, 10.0), adding = false)
+        pointer().hover(pixel(toward.x, toward.y))
+    }
+
+    @Test
+    fun aLengthTypedPlacesTheLinesEndAlongThePointerAndHoldsIt() {
+        started("L", Vec2(50.0, 40.0))
+        type("25")
+        assertEquals("25", part.view.sketch.typed)
+        assertEquals(true, part.placeTyped())
+        val line = definition().curves.single() as SketchCurve.Line
+        val (a, b) = solved().geometry.points.let { it.getValue(line.start) to it.getValue(line.end) }
+        assertEquals(25.0, a.distanceTo(b), 1e-9)
+        val way = (b - a) * (1.0 / 25.0)
+        assertEquals(0.0, way.distanceTo(Vec2(40.0, 30.0) * (1.0 / 50.0)), 1e-6, "along the way the pointer is")
+        assertEquals("25 mm", definition().constraints.filterIsInstance<SketchConstraint.Distance>().single().value)
+        assertEquals(1, part.view.sketch.placed.size, "the line goes on from its end")
+        assertNull(part.view.sketch.typed)
+    }
+
+    @Test
+    fun aRadiusTypedDrawsTheCircleAndHoldsIt() {
+        started("C", Vec2(30.0, 10.0))
+        type("7.5")
+        part.placeTyped()
+        val circle = definition().curves.single() as SketchCurve.Circle
+        assertEquals(7.5, solved().geometry.radii.getValue(circle.id), 1e-9)
+        assertEquals("7.5 mm", definition().constraints.filterIsInstance<SketchConstraint.Radius>().single().value)
+    }
+
+    @Test
+    fun aWidthAndHeightTypedDrawTheRectangleAndHoldBoth() {
+        started("R", Vec2(40.0, 30.0))
+        type("12, 8")
+        part.placeTyped()
+        val points = solved().geometry.points.filterKeys { it != dittocad.model.document.SketchPointId.ORIGIN }.values
+        val xs = points.map { it.x }.distinct().sorted()
+        val ys = points.map { it.y }.distinct().sorted()
+        assertEquals(12.0, xs.last() - xs.first(), 1e-9)
+        assertEquals(8.0, ys.last() - ys.first(), 1e-9)
+        assertEquals("12 mm", definition().constraints.filterIsInstance<SketchConstraint.HorizontalDistance>().single().value)
+        assertEquals("8 mm", definition().constraints.filterIsInstance<SketchConstraint.VerticalDistance>().single().value)
+    }
+
+    @Test
+    fun aRadiusTypedForAnArcHoldsItOnceDrawn() {
+        started("A", Vec2(30.0, 10.0))
+        type("5")
+        part.placeTyped()
+        pointer().click(pixel(10.0, 30.0), adding = false)
+        val arc = definition().curves.single() as SketchCurve.Arc
+        assertEquals(5.0, solved().geometry.radii.getValue(arc.id), 1e-9)
+        assertEquals("5 mm", definition().constraints.filterIsInstance<SketchConstraint.Radius>().single().value)
+    }
+
+    @Test
+    fun whatIsNoLengthIsNotPlacedAndBeforeTheFirstPointNothingIsTyped() {
+        part.newSketch()
+        workspace.runKeys("L")
+        assertFalse(part.typeSize('2'), "nothing is placed yet: the key does what it always does")
+        pointer().click(pixel(10.0, 10.0), adding = false)
+        type("2x")
+        assertFalse(part.placeTyped())
+        assertEquals("2x", part.view.sketch.typed, "it waits to be put right")
+    }
+
+    @Test
+    fun theKeysTypeTheSizeAndEnterPlacesIt() = runComposeUiTest {
+        started("L", Vec2(50.0, 10.0))
+        setContent { App(workspace) }
+        waitForIdle()
+        onRoot().performKeyInput {
+            pressKey(Key.Four)
+            pressKey(Key.Zero)
+            pressKey(Key.Enter)
+        }
+        waitForIdle()
+        assertEquals("40 mm", definition().constraints.filterIsInstance<SketchConstraint.Distance>().single().value)
+    }
+}

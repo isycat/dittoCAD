@@ -17,6 +17,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":dittocad-kernel"))
+            api(project(":dittocad-exchange"))
             implementation(project(":dittocad-constraints"))
             api(project(":dittocad-code"))
             implementation(libs.kotlinx.serialization.json)

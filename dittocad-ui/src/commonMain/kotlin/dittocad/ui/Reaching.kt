@@ -13,13 +13,14 @@ import dittocad.viewport.Scene
 import kotlin.math.abs
 
 /**
- * A size waiting for the model to be clicked, after a plain click on its handle: [handle] of [feature]'s. The next
+ * A size waiting for the model to be clicked, after a plain click on its handle: [handle] of [feature]'s, null for an
+ * element's or a part's move handle. The next
  * click brings the size to what the pointer is on: a vertex within a few pixels of it, else an edge, else the point
  * on the face; while [planes] is held (Ctrl), the planes through the origin show and are what it reaches instead.
  * [toward] is where it would go from where the pointer is now, at [pointer]. After a click on the move handle's origin
  * point, its three arrows wait [together]: the origin goes to the point clicked, in all three axes at once.
  */
-class Reaching(val feature: FeatureId, val handle: Handle, val together: List<Handle> = listOf(handle)) {
+class Reaching(val feature: FeatureId?, val handle: Handle, val together: List<Handle> = listOf(handle)) {
     var toward: Reach? by mutableStateOf(null)
     var pointer: Offset? by mutableStateOf(null)
     var planes: Boolean by mutableStateOf(false)

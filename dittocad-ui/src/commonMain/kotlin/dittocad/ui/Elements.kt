@@ -71,7 +71,7 @@ fun Part.childOf(scope: ElementId?, feature: FeatureId): ElementId? {
 
 private const val ELEMENT = "element"
 
-/** Whether [feature] cuts, adds or intersects: an operation, which has an edit context of its own. */
+/** Whether [feature] cuts, adds or intersects: an operation, which has a tool volume of its own. */
 fun Part.isOperation(feature: FeatureId): Boolean = features.firstOrNull { it.id == feature }?.definition?.operation.let {
     it is Operation.Cut || it is Operation.Add || it is Operation.Intersect
 }

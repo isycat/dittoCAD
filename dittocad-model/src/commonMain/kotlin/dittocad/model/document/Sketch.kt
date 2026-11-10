@@ -187,13 +187,18 @@ sealed interface SketchConstraint {
 @Serializable
 data class ShownAt(val x: Double, val y: Double)
 
+/** Where the size a sketch measures of [curve], its length or its radius where no dimension holds it, was dragged [to]. */
+@Serializable
+data class MeasuredAt(val curve: SketchCurveId, val to: ShownAt)
+
 /**
  * A sketch: points and curves held in shape by its constraints, whose closed loops bound the regions a feature sweeps.
  * It lies on the principal [plane] through [origin]; or, with [origin] read in that frame's axes as where it is moved
  * to, in its [parent] sketch's frame, on the frozen plane [fixed], on the flat face [faceLink] finds (or, as older files
  * name it, [face]), or on the construction plane [on]. On a face, the sketch's axes are the face's and its normal points
  * out of the body. It follows what it lies on as the part changes: a child sketch moves with its parent, which never
- * reads its children nor they each other.
+ * reads its children nor they each other. A size it measures, where no dimension holds it, is shown where [measuredAt]
+ * says it was dragged to.
  */
 @Serializable
 data class SketchDefinition(
@@ -208,6 +213,7 @@ data class SketchDefinition(
     val parent: FeatureId? = null,
     val faceLink: FaceLink? = null,
     val fixed: FixedPlane? = null,
+    val measuredAt: List<MeasuredAt> = emptyList(),
 ) {
     /** A new point at ([x], [y]); returns the sketch and the point's id. */
     fun addingPoint(x: Double, y: Double): Pair<SketchDefinition, SketchPointId> {

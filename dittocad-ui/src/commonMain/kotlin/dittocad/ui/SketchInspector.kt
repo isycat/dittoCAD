@@ -1,5 +1,7 @@
 package dittocad.ui
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -8,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,11 +21,16 @@ import androidx.compose.ui.unit.dp
 import dittocad.code.units.Dimension
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BodyId
+import dittocad.model.document.FaceLink
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPlane
 import dittocad.model.evaluation.SketchRegion
+import dittocad.model.evaluation.SolvedSketch
+import dittocad.model.evaluation.makerOf
 
 /** Marks each constraint's row in a sketch's inspector. */
 const val CONSTRAINT_ROW = "constraint-row"
@@ -35,6 +43,8 @@ const val CONSTRAINT_ROW = "constraint-row"
 fun SketchEditor(session: Session, feature: FeatureId, sketch: SketchDefinition) {
     val solved = session.evaluation.sketches[feature]
     val open = session.view.sketch.feature == feature
+    val regions = session.view.sketch.picked.filterIsInstance<SketchItem.Region>().map { it.name }.takeIf { open }.orEmpty()
+    if (solved != null && regions.isNotEmpty()) RegionsSection(session, feature, solved, regions)
     Heading("Sketch")
     Caption(
         when {
@@ -49,11 +59,13 @@ fun SketchEditor(session: Session, feature: FeatureId, sketch: SketchDefinition)
     // Where it is drawn: in a sketch it is part of, on a face it follows, on a plane through the origin; moved from
     // there by its origin, in the axes of what it is on.
     val parent = sketch.parent?.let { id -> session.part.features.firstOrNull { it.id == id } }
-    val face = sketch.faceLink?.made ?: sketch.face?.value
+    // A face by the feature that made it and the volume it is on, never by its name in the model.
+    val face = sketch.faceLink?.let(session::describe)
+        ?: sketch.face?.let { session.describe(FaceLink(BodyId(makerOf(FaceName(it.value)).value), it.value)) }
     when {
         parent != null -> Caption("Drawn in the sketch ${parent.name}, which it moves with", Modifier.padding(vertical = 4.dp))
         face != null -> {
-            Caption("Drawn on the face $face, which it follows as the part changes", Modifier.padding(vertical = 4.dp))
+            Caption("Drawn on $face, which it follows as the part changes", Modifier.padding(vertical = 4.dp))
             TextButton(onClick = {
                 session.editSketch(feature) { it.copy(face = null, faceLink = null) }
             }) { Text("Draw it on a plane instead") }
@@ -64,10 +76,8 @@ fun SketchEditor(session: Session, feature: FeatureId, sketch: SketchDefinition)
     }
     val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
     val placed = parent != null || face != null || sketch.on != null
-    AXES.forEachIndexed { index, axis ->
-        NumberField(if (placed) "Offset $axis" else "Origin $axis", sketch.origin[index], length, { written ->
-            session.editSketch(feature) { it.copy(origin = it.origin.mapIndexed { at, old -> if (at == index) written else old }) }
-        })
+    XyzField(if (placed) "Offset" else "Origin", sketch.origin, length) { index, written ->
+        session.editSketch(feature) { it.copy(origin = it.origin.mapIndexed { at, old -> if (at == index) written else old }) }
     }
     Heading("Constraints")
     if (sketch.constraints.isEmpty()) Caption("None")
@@ -90,7 +100,25 @@ fun SketchEditor(session: Session, feature: FeatureId, sketch: SketchDefinition)
     }
 }
 
-private val AXES = listOf("x", "y", "z")
+/** Marks the inspector's section on the regions picked in a sketch. */
+const val REGIONS_SECTION = "regions-section"
+
+/** The regions [picked] in sketch [feature], as [solved] has them: what they measure together, and what can be made of them. */
+@Composable
+private fun RegionsSection(session: Session, feature: FeatureId, solved: SolvedSketch, picked: List<String>) {
+    val measures = measuresOf(regionsOf(solved).filter { it.name in picked })
+    Column(Modifier.testTag(REGIONS_SECTION)) {
+        Heading(if (picked.size == 1) "Region" else "${picked.size} regions")
+        ReadOnlyRow("Area", Units.shown.area(measures.area))
+        ReadOnlyRow("Perimeter", Units.shown.length(measures.perimeter))
+        ReadOnlyRow("Holes", "${measures.holes}")
+        Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(Sweep.EXTRUDE, Sweep.CUT, Sweep.REVOLVE).forEach { sweep ->
+                OutlinedButton(onClick = { session.sweepSketch(feature, sweep) }) { Text(sweep.title) }
+            }
+        }
+    }
+}
 
 /**
  * What a sketch's curves enclose, in words: how many regions, or that none is closed yet, which is how every drawing
@@ -105,7 +133,7 @@ fun regionsText(regions: Outcome<List<SketchRegion>>): String = when (regions) {
     is Outcome.Failed -> if (regions.failure.kind ==
         FailureKind.OPEN_BOUNDARY
     ) {
-        "Open: encloses no region yet"
+        "Encloses no region yet"
     } else {
         Units.written(regions.failure.said)
     }

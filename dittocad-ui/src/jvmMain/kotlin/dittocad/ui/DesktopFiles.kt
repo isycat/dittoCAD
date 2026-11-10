@@ -16,7 +16,7 @@ import java.nio.file.StandardCopyOption
  */
 class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
     override suspend fun pick(): OpenedFile? =
-        NativeFileDialogs.openFiles(owner(), "Open part", filters = listOf(PARTS)).firstOrNull()?.let { read(it.path) }
+        NativeFileDialogs.openFiles(owner(), "Open part", filters = listOf(OPENED)).firstOrNull()?.let { read(it.path) }
 
     override suspend fun pickText(title: String, kind: String, extensions: List<String>): PickedText? {
         val file =
@@ -34,15 +34,20 @@ class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
         val file = File(place)
         if (!file.isFile) throw FileFailure("${file.path} is not there any more")
         try {
-            OpenedFile(file.nameWithoutExtension, file.readText(), file.path)
+            OpenedFile(file.nameWithoutExtension, file.readText(), file.path, FileForm.of(file.name))
         } catch (failed: IOException) {
             throw FileFailure("${file.path} could not be read: ${failed.message}", failed)
         }
     }
 
-    override suspend fun write(text: String, name: String, place: String?): SavedFile? {
+    override suspend fun write(text: String, name: String, place: String?, form: FileForm): SavedFile? {
         val file = place?.let(::File)
-            ?: NativeFileDialogs.saveFile(owner(), "Save part", fileName = "$name.$PART_EXTENSION", filter = PARTS)
+            ?: NativeFileDialogs.saveFile(
+                owner(),
+                "Save part",
+                fileName = "$name.${form.extension}",
+                filter = FileTypeFilter(form.kind, form.extension),
+            )
             ?: return null
         withContext(Dispatchers.IO) {
             try {
@@ -57,6 +62,6 @@ class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
     }
 
     private companion object {
-        val PARTS = FileTypeFilter("dittoCAD parts", PART_EXTENSION)
+        val OPENED = FileTypeFilter("dittoCAD parts and STEP files", FileForm.OPENED)
     }
 }

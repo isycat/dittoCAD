@@ -1,11 +1,19 @@
 package dittocad.model.evaluation
 
+import dittocad.kernel.construct.PathPiece
+import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.ProfileLoop
+import dittocad.kernel.construct.SweepPath
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
@@ -19,6 +27,15 @@ internal class SketchPath private constructor(private val pieces: List<Piece>, v
 
         /** The point [s] along the piece from its start, and the unit tangent there, the way the path runs. */
         fun at(s: Double): Pair<Vec2, Vec2>
+
+        /** The piece between [from] and [to] along it, run from the one to the other: backwards where [to] comes first. */
+        fun part(from: Double, to: Double): Piece
+
+        /** How far along the piece [height], which rises evenly across the plane, is nothing, to within [linear]. */
+        fun crossings(height: (Vec2) -> Double, linear: Double): List<Double>
+
+        /** The piece for the kernel to sweep along, drawn in [frame]'s xy plane. */
+        fun swept(frame: Frame): PathPiece
     }
 
     private class Straight(val start: Vec2, val end: Vec2) : Piece {
@@ -28,6 +45,20 @@ internal class SketchPath private constructor(private val pieces: List<Piece>, v
             val along = (end - start) * (1.0 / length)
             return start + along * s to along
         }
+
+        override fun part(from: Double, to: Double): Piece = Straight(at(from).first, at(to).first)
+
+        override fun crossings(height: (Vec2) -> Double, linear: Double): List<Double> {
+            val (first, last) = height(start) to height(end)
+            return when {
+                abs(first) <= linear -> listOf(0.0)
+                abs(last) <= linear -> listOf(length)
+                first * last < 0.0 -> listOf(length * first / (first - last))
+                else -> emptyList()
+            }
+        }
+
+        override fun swept(frame: Frame): PathPiece = PathPiece.LineTo(frame.place(end))
     }
 
     /** Round [centre] at [radius] from the angle [from], [sweep] radians, counterclockwise where it is positive. */
@@ -40,6 +71,32 @@ internal class SketchPath private constructor(private val pieces: List<Piece>, v
             val radial = Vec2(cos(angle), sin(angle))
             return centre + radial * radius to Vec2(-radial.y, radial.x) * turn
         }
+
+        private val turn = if (sweep >= 0.0) 1.0 else -1.0
+
+        override fun part(from: Double, to: Double): Piece = Round(
+            centre,
+            radius,
+            this.from + turn * from / radius,
+            turn * (to - from) / radius,
+        )
+
+        // The height round the circle is a cos θ + b sin θ + c, nothing at two angles where the circle reaches the line.
+        override fun crossings(height: (Vec2) -> Double, linear: Double): List<Double> {
+            val c = height(centre)
+            val (a, b) = height(centre + Vec2(radius, 0.0)) - c to height(centre + Vec2(0.0, radius)) - c
+            val reach = hypot(a, b)
+            if (abs(c) > reach + linear || reach <= linear) return emptyList()
+            val spread = acos((-c / reach).coerceIn(-1.0, 1.0))
+            return listOf(atan2(b, a) + spread, atan2(b, a) - spread)
+                .map { angle -> radius * ((angle - from) * turn).mod(FULL_TURN) }
+                .map { if (it > length && FULL_TURN * radius - it <= linear) 0.0 else it }
+                .filter { it <= length + linear }
+                .map { it.coerceAtMost(length) }
+                .distinct()
+        }
+
+        override fun swept(frame: Frame): PathPiece = PathPiece.ArcTo(frame.place(at(length).first), frame.place(centre), frame.z * turn)
     }
 
     val length: Double = pieces.sumOf { it.length }
@@ -53,6 +110,29 @@ internal class SketchPath private constructor(private val pieces: List<Piece>, v
         }
         error("a path has at least one piece")
     }
+
+    /** The same path run the other way, from its end to its start. */
+    fun reversed(): SketchPath = SketchPath(pieces.asReversed().map { it.part(it.length, 0.0) }, closed)
+
+    /** How far along the path [height], which rises evenly across its plane, is nothing, to within [linear], in order. */
+    fun crossings(height: (Vec2) -> Double, linear: Double): List<Double> {
+        val starts = pieces.runningFold(0.0) { before, piece -> before + piece.length }
+        return pieces.flatMapIndexed { index, piece -> piece.crossings(height, linear).map { starts[index] + it } }.sorted()
+    }
+
+    /** This closed path run from the point [s] along it, round to that point again. */
+    fun from(s: Double, linear: Double): SketchPath {
+        val starts = pieces.runningFold(0.0) { before, piece -> before + piece.length }
+        val index = pieces.indices.last { starts[it] <= s }
+        val within = (s - starts[index]).coerceIn(0.0, pieces[index].length)
+        val split = pieces[index]
+        val ahead = listOf(split.part(within, split.length)) + pieces.drop(index + 1)
+        val behind = pieces.take(index) + split.part(0.0, within)
+        return SketchPath((ahead + behind).filter { it.length > linear }, closed)
+    }
+
+    /** The path for the kernel to sweep along, drawn in [frame]'s xy plane. */
+    fun swept(frame: Frame): SweepPath = SweepPath(frame.place(at(0.0).first), pieces.map { it.swept(frame) })
 
     companion object {
         /**
@@ -128,10 +208,31 @@ internal class SketchPath private constructor(private val pieces: List<Piece>, v
         }
 
         private const val FULL = 2 * kotlin.math.PI
+        private const val FULL_TURN = FULL
     }
 
     /** A curve run one way, from [startPoint] to [endPoint], and the same curve run back. */
     private class Run(val startPoint: Vec2, val endPoint: Vec2, val piece: Piece, private val back: () -> Piece) {
         fun flipped(): Run = Run(endPoint, startPoint, back()) { piece }
     }
+}
+
+private fun Frame.place(p: Vec2): Vec3 = toWorld(Vec3(p.x, p.y, 0.0))
+
+/**
+ * The path a sweep carries [region] along, for the kernel: [path], drawn in [drawn]'s plane, run from where it meets the
+ * plane of [profile], which [region] is drawn in. An open path meets it at its start or its end, and is run from there;
+ * a closed one is run from where it crosses the plane nearest the region. Null where the path does not meet the plane so.
+ */
+internal fun sweepPath(path: SketchPath, drawn: Frame, profile: Frame, region: Profile, linear: Double): SweepPath? {
+    val height = { p: Vec2 -> (drawn.place(p) - profile.origin) dot profile.z }
+    if (!path.closed) {
+        return listOf(path, path.reversed()).firstOrNull { abs(height(it.at(0.0).first)) <= linear }?.swept(drawn)
+    }
+    val near = when (val outer = region.outer) {
+        is ProfileLoop.Path -> outer.start
+        is ProfileLoop.Round -> outer.centre
+    }.let(profile::place)
+    val nearest = path.crossings(height, linear).minByOrNull { drawn.place(path.at(it).first).distanceTo(near) } ?: return null
+    return path.from(nearest, linear).swept(drawn)
 }

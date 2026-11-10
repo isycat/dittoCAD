@@ -134,15 +134,20 @@ data class Camera(
     /**
      * Looking at the target from [direction], as a view cube's face, edge or corner turns the view. Straight down and
      * straight up keep the way the view is turned about the vertical, to the nearest quarter turn, so the side at the
-     * bottom of the screen is the one nearest it before.
+     * bottom of the screen is the one nearest it before; or, given [right], turn it so that way is to the right.
      */
-    fun turnedTo(direction: Vec3): Camera {
+    fun turnedTo(direction: Vec3, right: Vec3? = null): Camera {
         val unit = direction.normalized()
         val vertical = abs(unit.x) < POLE && abs(unit.y) < POLE
         // A face's direction runs along one axis alone; an edge's or a corner's does not.
         val face = listOf(unit.x, unit.y, unit.z).count { abs(it) > POLE } == 1
         return copy(
-            yaw = if (vertical) quarterNearest(yaw) else atan2(unit.y, unit.x),
+            // Straight up or down, the view turns about the vertical to put [right] to the right where it is given.
+            yaw = when {
+                !vertical -> atan2(unit.y, unit.x)
+                right != null && abs(right.x) + abs(right.y) > POLE -> atan2(-right.x, right.y)
+                else -> quarterNearest(yaw)
+            },
             pitch = asin(unit.z.coerceIn(-1.0, 1.0)),
             turnedToFace = face,
         )

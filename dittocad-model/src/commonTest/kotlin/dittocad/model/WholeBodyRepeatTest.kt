@@ -84,7 +84,7 @@ class WholeBodyRepeatTest {
         val (part, mirror) = Part().adding("plate", plate).first
             .adding("image", FeatureDefinition.Mirror(FeatureId("F1"), PlaneReference.Principal(), body = BodyId("F1/gone")))
         val problem = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(part).outcomes[mirror]).problem
-        assertTrue("F1/gone it repeats is not there" in problem.message, problem.message)
+        assertTrue("the volume it repeats, \"gone\", is not there" in problem.message, problem.message)
         assertEquals(part, DocumentFormat.decode(DocumentFormat.encode(Document.of(part))).parts.single())
     }
 }

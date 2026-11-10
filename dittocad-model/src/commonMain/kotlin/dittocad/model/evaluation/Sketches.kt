@@ -17,6 +17,7 @@ import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.cut
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.exact.Predicates
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -115,8 +116,11 @@ fun solveSketch(sketch: SketchDefinition, parameters: Map<String, Quantity>): Sk
     val radii = setup.circular.keys.associateWith { solution.radii[setup.circular.getValue(it)] }
     val ownerOf = { relation: Int -> setup.owners[relation] }
     val geometry = SketchGeometry(points, radii)
-    return when (solution) {
-        is SketchSolution.Solved -> SketchSolve(
+    // Constraints met only by drawing a line down to nothing, as level and upright on one line, cannot all hold.
+    val collapsing = (solution as? SketchSolution.Solved)?.let { collapsingConstraints(sketch, points) }.orEmpty()
+    return when {
+        collapsing.isNotEmpty() -> SketchSolve(sketch, geometry, SketchFreedom(0, emptySet(), emptySet()), emptySet(), collapsing)
+        solution is SketchSolution.Solved -> SketchSolve(
             sketch,
             geometry,
             SketchFreedom(
@@ -127,19 +131,57 @@ fun solveSketch(sketch: SketchDefinition, parameters: Map<String, Quantity>): Sk
             solution.redundant.mapNotNull(ownerOf).toSet(),
             emptySet(),
         )
-        is SketchSolution.Conflict -> SketchSolve(
+        solution is SketchSolution.Conflict -> SketchSolve(
             sketch,
             geometry,
             SketchFreedom(0, emptySet(), emptySet()),
             emptySet(),
             solution.conflicting.mapNotNull(ownerOf).toSet(),
         )
-        is SketchSolution.Unsettled -> throw SketchSetupFailure(
+        else -> throw SketchSetupFailure(
             Problem(
-                "solving the sketch did not settle within the ${solution.steps} steps its points allow",
+                "solving the sketch did not settle within the ${(solution as SketchSolution.Unsettled).steps} steps its points allow",
                 remedy = "draw its points nearer where its constraints put them, or remove a constraint",
             ),
         )
+    }
+}
+
+/**
+ * The constraints on the lines of [sketch] that [points] solve down to nothing, though they are drawn apart: what holds
+ * such a line holds it only so. None where every line drawn has a length.
+ */
+private fun collapsingConstraints(sketch: SketchDefinition, points: Map<SketchPointId, Vec2>): Set<Int> {
+    val drawn = sketch.points.associate { it.id to Vec2(it.x, it.y) } + (SketchPointId.ORIGIN to Vec2(0.0, 0.0))
+    val collapsed = sketch.curves.filterIsInstance<SketchCurve.Line>().filter { line ->
+        val before = drawn[line.start]?.let { a -> drawn[line.end]?.distanceTo(a) } ?: 0.0
+        val after = points[line.start]?.let { a -> points[line.end]?.distanceTo(a) } ?: before
+        before > 0.0 && after <= Tolerance.DEFAULT.linear * maxOf(1.0, before)
+    }
+    if (collapsed.isEmpty()) return emptySet()
+    return sketch.constraints.indices.filter { index -> collapsed.any { holds(sketch.constraints[index], it) } }.toSet()
+}
+
+/** Whether [constraint] holds [line]: names it, or spaces or joins its two ends. */
+private fun holds(constraint: SketchConstraint, line: SketchCurve.Line): Boolean {
+    val ends = setOf(line.start, line.end)
+    return when (constraint) {
+        is SketchConstraint.Horizontal -> constraint.line == line.id
+        is SketchConstraint.Vertical -> constraint.line == line.id
+        is SketchConstraint.Parallel -> line.id in setOf(constraint.a, constraint.b)
+        is SketchConstraint.Perpendicular -> line.id in setOf(constraint.a, constraint.b)
+        is SketchConstraint.Collinear -> line.id in setOf(constraint.a, constraint.b)
+        is SketchConstraint.Equal -> line.id in setOf(constraint.a, constraint.b)
+        is SketchConstraint.Angle -> line.id in setOf(constraint.a, constraint.b)
+        is SketchConstraint.Tangent -> constraint.line == line.id
+        is SketchConstraint.Offset -> line.id in setOf(constraint.curve, constraint.from)
+        is SketchConstraint.Symmetric -> constraint.line == line.id
+        is SketchConstraint.OnCurve -> constraint.curve == line.id
+        is SketchConstraint.Coincident -> setOf(constraint.a, constraint.b) == ends
+        is SketchConstraint.Distance -> setOf(constraint.a, constraint.b) == ends
+        is SketchConstraint.HorizontalDistance -> setOf(constraint.a, constraint.b) == ends
+        is SketchConstraint.VerticalDistance -> setOf(constraint.a, constraint.b) == ends
+        is SketchConstraint.Radius, is SketchConstraint.Fixed -> false
     }
 }
 

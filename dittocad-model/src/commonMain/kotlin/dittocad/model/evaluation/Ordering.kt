@@ -1,5 +1,7 @@
 package dittocad.model.evaluation
 
+import dittocad.model.document.Cutting
+import dittocad.model.document.Datum
 import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
 import dittocad.model.document.FaceLink
@@ -14,16 +16,19 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.TargetScope
 import dittocad.model.document.repeated
 import dittocad.model.document.repeatedBody
+import dittocad.model.document.targets
 
 /** How a feature changes the model, which decides its place where dependencies leave a choice. */
-private enum class Effect { CREATES, ADDS, INTERSECTS, REMOVES, DRAFTS, BLENDS, SHELLS, COPIES }
+private enum class Effect { CREATES, ADDS, INTERSECTS, REMOVES, DRAFTS, BLENDS, SHELLS, COPIES, SPLITS }
 
 // A draft tilts walls before blends round their edges, and a shell hollows what blends and the rest made; a copy of a
 // whole body comes after even that.
 // A sketch makes nothing and is solved before any feature applies; it never takes a place among them. A press-pull
 // moves a face where the features it depends on left it, with what adds material, before cuts take any away. A blend
 // rounds the edges the rest left, after all of those. A pattern or a mirror of a whole body copies it as every other
-// feature leaves it: last.
+// feature leaves it. A cutting plane splits what all of those left, last, so what its pieces derive from is whole
+// before it forks, a hollow box splitting into two open halves; an edit of one of its pieces comes after it, since it
+// acts on that piece.
 private val Feature.effect: Effect
     get() = if (definition.repeatedBody != null) {
         Effect.COPIES
@@ -33,6 +38,7 @@ private val Feature.effect: Effect
             null -> when (definition) {
                 is FeatureDefinition.PressPull -> Effect.ADDS
                 is FeatureDefinition.Blend -> Effect.BLENDS
+                is FeatureDefinition.Construction -> if (cutting == null) Effect.CREATES else Effect.SPLITS
                 is FeatureDefinition.Draft -> Effect.DRAFTS
                 is FeatureDefinition.Shell -> Effect.SHELLS
                 else -> Effect.CREATES
@@ -44,13 +50,22 @@ private val Feature.effect: Effect
     }
 
 /** The bodies a cut, add or intersection chooses among; null for features that only make bodies. */
-internal val Feature.scope: TargetScope? get() = definition.operation?.targets
+internal val Feature.scope: TargetScope? get() = definition.targets
+
+/** What makes the feature a cutting plane; null for any other feature. */
+internal val Feature.cutting: Cutting? get() = (definition as? FeatureDefinition.Construction)?.cutting
 
 /** Whether the feature acts on bodies other features made, so its result depends on them. */
 internal val Feature.readsBodies: Boolean
-    get() = scope != null || definition is FeatureDefinition.PressPull || definition is FeatureDefinition.Blend || link != null ||
+    get() = scope != null || definition is FeatureDefinition.PressPull || definition is FeatureDefinition.Blend || faceRead != null ||
         definition.repeated != null || definition is FeatureDefinition.Shell || definition is FeatureDefinition.Draft ||
         (definition as? FeatureDefinition.Extrude)?.extent is Extent.UpToFace
+
+/** The face a construction plane lies on, where it is one on a face. */
+internal val Feature.planeOn: FaceLink? get() = ((definition as? FeatureDefinition.Construction)?.datum as? Datum.OnFace)?.link
+
+/** The face a feature reads as the features made before it leave it: a linked extrusion's, a plane on a face's. */
+internal val Feature.faceRead: FaceLink? get() = link ?: planeOn
 
 /** The face an extrusion's profile is linked to, if it is. */
 internal val Feature.link: FaceLink? get() = ((definition as? FeatureDefinition.Extrude)?.profile as? ProfileDefinition.Face)?.link
@@ -64,8 +79,10 @@ internal fun Feature.dependencies(): Set<FeatureId> = scope?.include?.map {
     it.creator
 }?.toSet().orEmpty() + (definition as? FeatureDefinition.PressPull)?.face?.let(::featuresIn).orEmpty() +
     (definition as? FeatureDefinition.Blend)?.edges?.flatMap { featuresIn(it.first) + featuresIn(it.second) }.orEmpty() +
-    link?.let { featuresIn(FaceReference(it.made)) + it.body.creator }.orEmpty() +
-    listOfNotNull(definition.repeated) +
+    faceRead?.let { featuresIn(FaceReference(it.made)) + it.body.creator }.orEmpty() +
+    listOfNotNull(definition.repeated, ((definition as? FeatureDefinition.Extrude)?.extent as? Extent.UpTo)?.plane) +
+    // An edit of one piece of a split comes after the plane that made it.
+    listOfNotNull((definition as? FeatureDefinition.PressPull)?.body?.creator) +
     (definition as? FeatureDefinition.Shell)?.let { shell ->
         shell.open.flatMap(::featuresIn) + shell.bodies.map { it.creator }
     }.orEmpty() +
@@ -96,6 +113,7 @@ internal sealed interface Step {
 /** The faces a feature reads by link: the face it extrudes, the face it runs up to, the face it reflects in. */
 internal val Feature.faceLinks: List<FaceLink>
     get() = listOfNotNull(
+        planeOn,
         link,
         ((definition as? FeatureDefinition.Extrude)?.extent as? Extent.UpToFace)?.link,
         (planeRead as? PlaneReference.Face)?.link,
@@ -112,9 +130,12 @@ internal val Feature.faceLinks: List<FaceLink>
  * a linked face reads it as the features made before it leave it: it comes after each of them that could change the
  * face's body, by adding to, cutting, intersecting, moving or blending it, unless that one builds on it.
  */
-internal fun scopeOrder(part: Part, element: ElementId?, alsoNeeds: (Feature) -> FeatureId?): Pair<List<Step>, List<FeatureId>> {
+internal fun scopeOrder(part: Part, element: ElementId?, alsoNeeds: (Feature) -> List<FeatureId>): Pair<List<Step>, List<FeatureId>> {
+    // Of construction geometry a plane on a face takes a place, where the features before it leave the face, and a
+    // cutting plane, which splits the volumes there when it does.
     val active = part.features.filterNot {
-        it.suppressed || it.definition is FeatureDefinition.Sketch || it.definition is FeatureDefinition.Construction
+        it.suppressed || it.definition is FeatureDefinition.Sketch ||
+            (it.definition is FeatureDefinition.Construction && it.planeOn == null && it.cutting == null)
     }
     val byId = active.associateBy { it.id }
     val needs = featureNeeds(part, active, alsoNeeds)
@@ -168,18 +189,18 @@ internal fun scopeOrder(part: Part, element: ElementId?, alsoNeeds: (Feature) ->
  * before it that could change the face's body, those of its body's scope and the scopes around that, that add, cut,
  * intersect, move or blend, less any that build on it.
  */
-private fun featureNeeds(part: Part, active: List<Feature>, alsoNeeds: (Feature) -> FeatureId?): Map<FeatureId, Set<FeatureId>> {
+private fun featureNeeds(part: Part, active: List<Feature>, alsoNeeds: (Feature) -> List<FeatureId>): Map<FeatureId, Set<FeatureId>> {
     val ids = active.map { it.id }.toSet()
     val base = active.associate { feature ->
-        feature.id to (feature.dependencies() + listOfNotNull(alsoNeeds(feature))).filter { it in ids && it != feature.id }.toSet()
+        feature.id to (feature.dependencies() + alsoNeeds(feature)).filter { it in ids && it != feature.id }.toSet()
     }
-    val linked = active.filter { it.link != null }
+    val linked = active.filter { it.faceRead != null }
     if (linked.isEmpty()) return base
     val neededBy = base.entries.flatMap { (id, needed) -> needed.map { it to id } }.groupBy({ it.first }, { it.second })
     val made = active.withIndex().associate { (index, feature) -> feature.id to index }
     val byId = active.associateBy { it.id }
     return base + linked.associate { feature ->
-        val link = checkNotNull(feature.link)
+        val link = checkNotNull(feature.faceRead)
         val bodyScope = byId[link.body.creator]?.element
         val reaching = (listOfNotNull(bodyScope) + bodyScope?.let(part::ancestors).orEmpty()).toSet<ElementId?>() + null
         val buildsOnIt = reachable(feature.id) { neededBy[it].orEmpty() }

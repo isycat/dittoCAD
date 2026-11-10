@@ -34,10 +34,10 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.round
-import kotlin.math.sqrt
 
 /**
  * Heights along [scan] where this loop's edges cross it, by the half-open rule: a crossing is a sign change of the
@@ -65,29 +65,49 @@ internal fun Edge.crossings(scan: Scan): List<Double> {
 private fun Edge.rootOn(scan: Scan, from: Double, to: Double): Double = monotoneRoot({ t -> scan.offset(curve.point(t)) }, from, to)
 
 /**
- * A box holding the whole face. A face on a plane, cylinder or cone lies within the hull of its edges, since a line of
- * the surface through any of its points leaves it at its boundary both ways; a face on a sphere or a torus can swell
- * beyond its edges, so it gets the box of the whole surface.
+ * The face's box, given [rim], the box of its edges. A face on a plane, a cylinder, a cone or a ruled surface lies within
+ * its edges' box, since a straight line of the surface through any of its points leaves it at its boundary both ways. A
+ * face on a sphere or a torus can swell beyond its edges, to where the surface turns back along an axis: each such
+ * point the face holds is added. Where a torus turns back along a whole circle, the circle crosses the face's edges,
+ * which then hold its height, or lies in the face with every one of its points, so one point of it serves. A pipe's
+ * face and a set-back corner's swell too, by how much is not worked out: theirs is their edges' box, and [extent] holds
+ * them whole.
+ */
+internal fun Face.boxFrom(rim: Aabb): Aabb = when (val shape = surface) {
+    is Plane, is Cylinder, is Cone, is Ruled, is Pipe, is SetbackPatch -> rim
+    is Sphere -> swollen(rim, AXES.flatMap { listOf(shape.frame.origin + it * shape.radius, shape.frame.origin - it * shape.radius) })
+    is Torus -> swollen(rim, AXES.flatMap(shape::turningPoints))
+}
+
+/**
+ * A box holding the whole face: its bounds, or for a pipe's face those grown by its widest ball, and for a set-back
+ * corner's its patch's own box.
  */
 internal val Face.extent: Aabb
     get() = when (val shape = surface) {
-        is Plane, is Cylinder, is Cone -> bounds
-        is Sphere -> box(shape.frame.origin, Vec3(shape.radius, shape.radius, shape.radius))
-        is Torus -> {
-            val axis = shape.frame.z
-            val half = { share: Double -> shape.major * sqrt(max(0.0, 1.0 - share * share)) + shape.minor }
-            box(shape.frame.origin, Vec3(half(axis.x), half(axis.y), half(axis.z)))
-        }
+        is Plane, is Cylinder, is Cone, is Ruled, is Sphere, is Torus -> bounds
         is Pipe -> {
             val widest = edges.flatMap { edge -> listOf(edge.start, edge.end, (edge.start + edge.end) / 2).map(edge.curve::point) }
                 .maxOf { shape.radiusAt(shape.spine.parameter(it)) }
             Vec3(widest, widest, widest).let { swell -> Aabb(bounds.min - swell * 2.0, bounds.max + swell * 2.0) }
         }
-        is Ruled -> bounds
         is SetbackPatch -> shape.box
     }
 
-private fun box(centre: Vec3, half: Vec3) = Aabb(centre - half, centre + half)
+private val AXES = listOf(Vec3.X, Vec3.Y, Vec3.Z)
+
+/** [rim] grown to hold each of [points] that lies outside it and on the face. */
+private fun Face.swollen(rim: Aabb, points: List<Vec3>): Aabb =
+    points.filter { !rim.contains(it) && locate(it, Tolerance.DEFAULT) != Containment.OUTSIDE }.fold(rim, Aabb::including)
+
+/** Where the torus turns back along [axis]: its highest and lowest points along it and the two saddles between. */
+private fun Torus.turningPoints(axis: Vec3): List<Vec3> {
+    val along = axis dot frame.z
+    val across = axis - frame.z * along
+    val u = atan2(across dot frame.y, across dot frame.x)
+    val v = atan2(along, across.length)
+    return listOf(Vec2(u, v), Vec2(u, v + PI), Vec2(u + PI, PI - v), Vec2(u + PI, -v)).map(::point)
+}
 
 /** Whether [p], near this face's surface, lies inside the face, on its boundary or outside it. */
 fun Face.locate(p: Vec3, tolerance: Tolerance): Containment {

@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -24,10 +25,22 @@ class OperationContextTest {
     private val workspace = Workspace(bracket)
 
     @Test
-    fun cutsJoinsAndIntersectionsHaveAContextAndOtherVolumesDoNot() {
-        assertTrue(bracket.part.isOperation(bore))
+    fun everyVolumeHasAContextOfItsOwnAndOnlyOperationsATool() {
+        assertTrue(bracket.hasContext(bore))
+        assertTrue(bracket.hasContext(slots))
+        assertTrue(bracket.hasContext(FeatureId("F1")), "the plate, an extrusion, as a cut")
         assertTrue(bracket.part.isOperation(slots))
-        assertFalse(bracket.part.isOperation(FeatureId("F1")), "the plate is a volume of its own")
+        assertFalse(bracket.part.isOperation(FeatureId("F1")), "the plate is a volume of its own, with no tool")
+    }
+
+    @Test
+    fun anExtrusionsContextDrawsItsVolumeAndReachesOnlyIt() {
+        val plate = FeatureId("F1")
+        bracket.view.enter(null, plate)
+        assertEquals(plate, bracket.view.operation)
+        assertTrue(bracket.view.drawing.tools.isEmpty(), "an extrusion of its own has no tool")
+        val reached = bracket.view.shown.faces.filter { bracket.view.reaches(it) }.map { it.body }.toSet()
+        assertEquals(setOf("F1"), reached, "the plate alone")
     }
 
     @Test
@@ -100,6 +113,16 @@ class OperationContextTest {
         mainClock.advanceTimeByFrame()
         assertEquals(slots, bracket.view.operation, "the two clicks came close together, however late the second was handled")
         assertEquals(Selection.Empty, bracket.view.selection)
+    }
+
+    @Test
+    fun aDoubleClickOnAnExtrusionsRowOpensItsContextAsACutsDoes() = runComposeUiTest {
+        setContent { App(workspace) }
+        val row = onNode(hasTestTag(VOLUME_ROW) and hasText("plate", substring = true))
+        row.performMouseInput { doubleClick() }
+        waitForIdle()
+        assertEquals(FeatureId("F1"), bracket.view.operation, "the plate opened in its own context")
+        onNodeWithTag(EDITING_PATH).assertExists()
     }
 
     private companion object {

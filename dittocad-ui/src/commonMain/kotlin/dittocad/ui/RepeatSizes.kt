@@ -1,0 +1,127 @@
+package dittocad.ui
+
+import dittocad.code.units.Dimension
+import dittocad.code.units.Quantity
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.Axis
+import dittocad.model.document.Feature
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.Placement
+import dittocad.viewport.Annotation
+import dittocad.viewport.Camera
+import dittocad.viewport.Scene
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * The sizes [feature], a pattern, has, with [parameters]' values, as [camera] sees what it made in [scene]: how many it
+ * holds with its source, beside its last copy; along an axis, its spacing, from a point of the source to the same
+ * point of the first copy, the one highest on the screen; round an axis, its angle, an arc about the axis from that
+ * point of the source round to the last copy, a whole turn a whole circle; along a path, the distance it spreads over
+ * where it has one, beside the last copy. None where its numbers do not evaluate or none of its copies is in the scene.
+ */
+internal fun repeatSizes(feature: Feature, parameters: Map<String, Quantity>, scene: Scene, camera: Camera): List<DrivenSize> {
+    val pattern = feature.definition as? FeatureDefinition.Pattern ?: return emptyList()
+    val counted = quantityOf(pattern.count, parameters, Dimension.NONE) ?: return emptyList()
+    val count = counted.value.toInt().takeIf { it >= 2 } ?: return emptyList()
+    val copies = Copies(feature, scene, count, camera)
+    if (copies.first.isEmpty()) return emptyList()
+    val countSize = DrivenSize(
+        SizeField.COUNT.label,
+        pattern.count,
+        Annotation.Note(copies.lastMiddle, sizeLabel(pattern.count, counted), beside = true),
+        dimension = Dimension.NONE,
+    )
+    val placed = when (val placement = pattern.placement) {
+        is Placement.Along -> quantityOf(placement.spacing, parameters, Dimension.LENGTH)?.let {
+            spacingSize(placement, it, copies, camera)
+        }
+        is Placement.Around -> quantityOf(placement.angle, parameters, Dimension.ANGLE)?.let {
+            angleSize(placement, it, parameters, copies)
+        }
+        is Placement.Path -> placement.distance?.let { written ->
+            quantityOf(written, parameters, Dimension.LENGTH)?.let { distance ->
+                DrivenSize(
+                    SizeField.DISTANCE.label,
+                    written,
+                    Annotation.Note(copies.highest(copies.last), sizeLabel(written, distance), beside = true),
+                )
+            }
+        }
+    }
+    return listOfNotNull(placed, countSize)
+}
+
+/** What a pattern, [feature], made in [scene], as [camera] sees it: the points of its first copy and of its last, the [count]th. */
+private class Copies(private val feature: Feature, private val scene: Scene, val count: Int, private val camera: Camera) {
+    private fun copy(place: Int) = scene.bodies.flatMap { body ->
+        body.mesh.faces.filter { it.face.name.value.startsWith("${feature.id.value}.$place.") }.flatMap { it.positions }
+    }
+
+    val first = copy(FIRST_COPY)
+    val last = copy(count).ifEmpty { first }
+    val lastMiddle: Vec3 get() = last.fold(Vec3.ZERO) { sum, point -> sum + point } / last.size.toDouble()
+
+    /** The one of [points] highest on the screen. */
+    fun highest(points: List<Vec3>): Vec3 = points.maxBy { it dot camera.up }
+}
+
+/** A pattern's [spacing] along its axis, from a point of the source to the same point of the first copy, set off upwards. */
+private fun spacingSize(placement: Placement.Along, spacing: Quantity, copies: Copies, camera: Camera): DrivenSize {
+    val step = directionOf(placement.axis) * spacing.value
+    val at = copies.highest(copies.first)
+    val square = (camera.up - step * ((camera.up dot step) / (step dot step))).takeIf { it.length > 0.0 }?.normalized()
+    return DrivenSize(
+        SizeField.SPACING.label,
+        placement.spacing,
+        Annotation.Span(at - step, at, square, sizeLabel(placement.spacing, spacing)),
+    )
+}
+
+/**
+ * A pattern's [angle] round its axis: an arc from a point of the source round to the same point of the last copy, a
+ * whole turn a whole circle; null where its axis's place does not evaluate or the point is on the axis.
+ */
+private fun angleSize(placement: Placement.Around, angle: Quantity, parameters: Map<String, Quantity>, copies: Copies): DrivenSize? {
+    val origin = placement.origin.map { quantityOf(it, parameters, Dimension.LENGTH)?.value }.takeIf { null !in it }?.filterNotNull()
+        ?: return null
+    val along = directionOf(placement.axis)
+    val point = copies.highest(copies.first)
+    val out = (point - Vec3(origin[0], origin[1], origin[2])).let { it - along * (it dot along) }
+    val radius = out.length.takeIf { it > 0.0 } ?: return null
+    val axis = along * (if (angle.value < 0) -1.0 else 1.0)
+    val turn = abs(angle.value).coerceAtMost(FULL_TURN)
+    val whole = abs(turn - FULL_TURN) <= Tolerance.DEFAULT.angular
+    // The first copy is a step round from the source: round a whole turn the copies share it, else the last ends it.
+    val step = if (whole) turn / copies.count else turn / (copies.count - 1)
+    val reached = out / radius
+    val from = reached * cos(step) - (axis cross reached) * sin(step)
+    val to = if (whole) from else from * cos(turn) + (axis cross from) * sin(turn)
+    return DrivenSize(
+        SizeField.ANGLE.label,
+        placement.angle,
+        Annotation.Angle(point - out, from, to, radius, sizeLabel(placement.angle, angle), about = axis),
+        dimension = Dimension.ANGLE,
+    )
+}
+
+private fun directionOf(axis: Axis): Vec3 = when (axis) {
+    Axis.X -> Vec3.X
+    Axis.Y -> Vec3.Y
+    Axis.Z -> Vec3.Z
+}
+
+/** [definition] with its number [field] stands for written as [expression]; as it was where it has no such number. */
+internal fun FeatureDefinition.Pattern.withSize(field: SizeField, expression: String): FeatureDefinition.Pattern = when (field) {
+    SizeField.COUNT -> copy(count = expression)
+    SizeField.SPACING -> (placement as? Placement.Along)?.let { copy(placement = it.copy(spacing = expression)) } ?: this
+    SizeField.ANGLE -> (placement as? Placement.Around)?.let { copy(placement = it.copy(angle = expression)) } ?: this
+    SizeField.DISTANCE -> (placement as? Placement.Path)?.let { copy(placement = it.copy(distance = expression)) } ?: this
+    SizeField.WIDTH, SizeField.HEIGHT, SizeField.RADIUS, SizeField.THICKNESS -> this
+}
+
+// The copies are numbered from the source, 1.
+private const val FIRST_COPY = 2
+private const val FULL_TURN = 2 * kotlin.math.PI

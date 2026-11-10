@@ -1,0 +1,145 @@
+package dittocad.ui
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+
+/**
+ * A value being edited in a field: what it holds as typed, from [shown], the [definition] as the field writes it, and
+ * whether it is [focused]. What is typed is checked by [check] and given to [onCommit] as it is taken: changed, or with
+ * [takesUnchanged] as it was, on Enter.
+ */
+@Stable
+internal class ValueEdit(private val definition: String, private val shown: String, private val takesUnchanged: Boolean) {
+    var value by mutableStateOf(TextFieldValue(shown))
+    var focused by mutableStateOf(false)
+    var check: (String) -> FieldCheck = { FieldCheck.Invalid("") }
+    var onCommit: (String) -> Unit = {}
+
+    // What was last taken from it, until its definition changes.
+    private var taken by mutableStateOf<String?>(null)
+
+    val result: FieldCheck get() = check(value.text)
+
+    /**
+     * Takes what is typed where it checks, checked again now: Escape may have put the definition back since the last
+     * composition. Only Enter, [entered], takes the definition unchanged; leaving the field never does.
+     */
+    fun commit(entered: Boolean) {
+        val now = check(value.text) as? FieldCheck.Valid ?: return
+        // Taken once: leaving the field after Enter, before the new definition comes back, takes nothing again.
+        val changed = now.definition != definition && now.definition != taken
+        val again = entered && takesUnchanged && taken == null
+        if (changed || again) {
+            taken = now.definition
+            onCommit(now.definition)
+        }
+    }
+
+    fun putBack() {
+        value = TextFieldValue(shown)
+    }
+}
+
+/** A [ValueEdit] of [definition], shown as [shown], kept until either changes. */
+@Composable
+internal fun rememberValueEdit(
+    definition: String,
+    shown: String,
+    check: (String) -> FieldCheck,
+    onCommit: (String) -> Unit,
+    takesUnchanged: Boolean = false,
+): ValueEdit = remember(definition, shown) { ValueEdit(definition, shown, takesUnchanged) }.also {
+    it.check = check
+    it.onCommit = onCommit
+}
+
+/**
+ * The box a value is typed in, for [edit]: focused, it selects the value; Enter takes it, Escape puts it back, leaving
+ * takes what checks; each name of a parameter in it is a link, and with Ctrl held the one under the pointer lights up,
+ * the pointer a hand, and a click goes to it, as Ctrl+Enter does from the caret.
+ */
+@Composable
+internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
+    // When the field took the keyboard, while the click that gave it may still be putting its caret down.
+    var selectingSince by remember { mutableStateOf<TimeMark?>(null) }
+    val home = LocalHome.current
+    val goTo = LocalGoToParameter.current
+    // Ctrl+click on a name goes to it once the click has put the caret there.
+    var ctrlClicked by remember { mutableStateOf(false) }
+    // With Ctrl held, the parameter's name under the pointer, found on the text as laid out.
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var lit by remember { mutableStateOf<IntRange?>(null) }
+    val names = LocalParameterNames.current
+    val inset = with(LocalDensity.current) { FIELD_INSET.toPx() }
+    val ctrlClicks = Modifier.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.type == PointerEventType.Press && event.keyboardModifiers.isCtrlPressed) ctrlClicked = true
+                // The click that focused it puts its caret down as it is let go, however long it was held.
+                if (event.type == PointerEventType.Release && selectingSince != null) selectingSince = TimeSource.Monotonic.markNow()
+                val at = event.changes.first().position
+                lit = layout?.takeIf { event.keyboardModifiers.isCtrlPressed && event.type != PointerEventType.Exit }?.let { laid ->
+                    val offset = laid.getOffsetForPosition(Offset(at.x - inset, laid.size.height / 2f))
+                    NAME.findAll(edit.value.text).firstOrNull { it.value in names && offset in it.range.first..it.range.last + 1 }?.range
+                }
+            }
+        }
+    }.pointerHoverIcon(if (lit != null) PointerIcon.Hand else PointerIcon.Text, overrideDescendants = true)
+    val keys = Modifier.valueKeys(
+        home,
+        take = { ctrl ->
+            if (!(ctrl && nameAt(edit.value.text, edit.value.selection.start)?.let(goTo) == true)) edit.commit(entered = true)
+        },
+        putBack = edit::putBack,
+    )
+    Field(
+        edit.value,
+        { next ->
+            val value = edit.value
+            // Just focused, the caret the click put down gives way to the value selected, but for Ctrl+click.
+            val placing = selectingSince?.let { it.elapsedNow() < SELECTING } == true && next.text == value.text && !ctrlClicked
+            edit.value = if (placing) next.copy(selection = valueRange(next.text)) else next
+            if (next.text != value.text || !placing) selectingSince = null
+            if (ctrlClicked) {
+                ctrlClicked = false
+                nameAt(next.text, next.selection.start)?.let(goTo)
+            }
+        },
+        modifier.then(keys).then(ctrlClicks).onFocusChanged { state ->
+            if (edit.focused && !state.isFocused) {
+                if (edit.result is FieldCheck.Valid) edit.commit(entered = false) else edit.putBack()
+                // Let go, it keeps no selection.
+                edit.value = edit.value.copy(selection = TextRange(edit.value.text.length))
+            }
+            if (!edit.focused && state.isFocused) {
+                edit.value = edit.value.copy(selection = valueRange(edit.value.text))
+                selectingSince = TimeSource.Monotonic.markNow()
+            }
+            edit.focused = state.isFocused
+        },
+        look,
+        ParameterLinks(names, MaterialTheme.colorScheme.primary, lit),
+        onTextLayout = { layout = it },
+    )
+}

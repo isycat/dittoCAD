@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ui.TabbedTitleBar
@@ -145,7 +146,8 @@ fun MenuRow(
 ) = DropdownMenuItem(
     text = { Text(title, style = MaterialTheme.typography.bodyMedium) },
     onClick = onClick,
-    modifier = modifier.height(MENU_ITEM_HEIGHT),
+    // Lit under the pointer in the rounded shape every row of the app is lit in (owner report 236).
+    modifier = modifier.height(MENU_ITEM_HEIGHT).padding(horizontal = MENU_ROW_INSET).clip(MaterialTheme.shapes.small),
     leadingIcon = leading,
     trailingIcon = trailing,
     enabled = enabled,
@@ -163,6 +165,9 @@ internal val MENU_ITEM_HEIGHT = 34.dp
 /** A menu row's room at its ends, and between its icon and its text. */
 internal val MENU_ITEM_PADDING = 12.dp
 internal val MENU_TEXT_GAP = 12.dp
+
+// How far in from the menu's sides a row's highlight stands.
+private val MENU_ROW_INSET = 4.dp
 
 /** The size of a menu row's icon. */
 internal val MENU_ICON = 20.dp

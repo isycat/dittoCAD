@@ -177,9 +177,9 @@ class SketchTest {
     fun aSketchWhoseFaceIsGoneSaysSoAndSoDoesWhatSweepsIt() {
         val evaluation = Evaluator().evaluate(bossOnTop(face = "F9.top"))
         val sketch = assertIs<FeatureOutcome.Failed>(evaluation.outcomes[FeatureId("F2")]).problem
-        assertTrue(sketch.message.startsWith("the face F9.top it is drawn on is not there"), sketch.message)
+        assertTrue(sketch.message.startsWith("the face it is drawn on, top, is not there"), sketch.message)
         val boss = assertIs<FeatureOutcome.Failed>(evaluation.outcomes[FeatureId("F3")]).problem
-        assertTrue(boss.message.contains("F9.top"), boss.message)
+        assertTrue(boss.message.contains("\"boss sketch\" is drawn on, top,"), boss.message)
     }
 
     private fun assertNear(expected: Double, actual: Double, what: String) {

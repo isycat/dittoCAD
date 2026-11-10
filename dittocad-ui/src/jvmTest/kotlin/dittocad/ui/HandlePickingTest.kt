@@ -76,6 +76,27 @@ class HandlePickingTest {
     private fun faceHandles() = assertNotNull(handlesShown(sample)).second.filter { it.gizmoAxis == null }
 
     @Test
+    fun nearThePointerTheMoveHandleFadesInAsOneAndIsUnseenFarFromIt() = runComposeUiTest {
+        sample.view.handleShow = HandleShow.NEAR
+        sample.view.select(Selection.Feature(hole))
+        setContent { App(Workspace(sample)) }
+        val onX = onArrow(0, 0.6)
+        // Far from the pointer it is not drawn: what is there is what the model view shows without it.
+        view().performMouseInput { moveTo(Offset(5f, 5f)) }
+        waitForIdle()
+        val unseen = colourAt(onX)
+        sample.view.handleShow = HandleShow.ALWAYS
+        waitForIdle()
+        val drawn = colourAt(onX)
+        assertTrue(!alike(unseen, drawn), "the arrow is drawn always ($drawn) and not far from the pointer ($unseen)")
+        // The pointer near its origin, the whole move handle shows, its X arrow too.
+        sample.view.handleShow = HandleShow.NEAR
+        view().performMouseInput { moveTo(onArrow(1, 0.1)) }
+        waitForIdle()
+        assertTrue(alike(drawn, colourAt(onX)), "near any part of it, all of it shows")
+    }
+
+    @Test
     fun aPressAnywhereOnAnArrowTakesItBeforeWhateverIsThereItsHeadIncluded() = runComposeUiTest {
         sample.view.select(Selection.Feature(hole))
         setContent { App(Workspace(sample)) }
@@ -91,6 +112,9 @@ class HandlePickingTest {
         sample.view.select(Selection.Feature(hole))
         setContent { App(Workspace(sample)) }
         val head = onArrow(0, HEAD)
+        // Near the pointer, as the view menu has it by default (report 138).
+        view().performMouseInput { moveTo(onArrow(1, 0.1)) }
+        waitForIdle()
         assertTrue(alike(colourAt(head), X_AXIS), "drawn in its axis's colour: ${colourAt(head)}")
         view().performMouseInput { moveTo(onArrow(0, SHAFT.toDouble())) }
         waitForIdle()

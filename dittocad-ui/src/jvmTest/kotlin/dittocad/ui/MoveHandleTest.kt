@@ -34,7 +34,6 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class MoveHandleTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)
-    private val block = FeatureId("F2")
     private val hole = FeatureId("F3")
 
     private fun originOf(id: FeatureId) = (sample.part.feature(id).definition as FeatureDefinition.Extrude).origin
@@ -53,7 +52,6 @@ class MoveHandleTest {
 
     @Test
     fun whatHasNoOriginOfItsOwnHasNoMoveHandle() {
-        assertEquals(emptyList(), arrows(block), "a script places what it makes itself")
         val (withSketch, sketch) = Part().adding("sketch", FeatureDefinition.Sketch(SketchDefinition()))
         val (part, sketched) = withSketch.adding("swept", FeatureDefinition.Extrude(ProfileDefinition.Sketched(sketch), "10 mm"))
         assertEquals(emptyList(), originHandlesOf(part.feature(sketched), emptyMap()), "a sketched extrusion starts on its sketch")
@@ -127,12 +125,14 @@ class MoveHandleTest {
     }
 
     @Test
-    fun anElementOrThePartShowsNoMoveHandleAndNeitherDoesAFace() {
+    fun anElementAndThePartHaveTheMoveHandleAndAFaceDoesNot() {
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
         bracket.view.select(Selection.Element(bracket.part.elements.first().id))
-        assertTrue(handlesShown(bracket)?.second.orEmpty().none { it.gizmoAxis != null }, "an element has no origin")
+        assertEquals(3, handlesShown(bracket)?.second.orEmpty().count { it.gizmoAxis != null }, "an element has its origin")
+        bracket.view.select(Selection.Part(bracket.active))
+        assertEquals(3, handlesShown(bracket)?.second.orEmpty().count { it.gizmoAxis != null }, "and so has the part")
         bracket.view.select(Selection.Empty)
-        assertEquals(null, handlesShown(bracket), "nor has the part")
+        assertEquals(null, handlesShown(bracket), "nothing selected, nothing to move")
         val face = sample.scene.faces.first { makerOf(it.face.name) == FeatureId("F1") }
         sample.view.select(face)
         assertTrue(handlesShown(sample)?.second.orEmpty().none { it.gizmoAxis != null }, "a face moves by its own handle")

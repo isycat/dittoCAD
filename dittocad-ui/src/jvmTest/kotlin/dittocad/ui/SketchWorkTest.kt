@@ -160,7 +160,7 @@ class SketchWorkTest {
         workspace.runKeys("L")
         pointer().click(pixel(0.0, 0.0), adding = false)
         pointer().click(pixel(10.0, 0.0), adding = false)
-        assertEquals("Open: encloses no region yet", regionsText(solved().regions))
+        assertEquals("Encloses no region yet", regionsText(solved().regions), "an open drawing, in plain words")
     }
 
     @Test

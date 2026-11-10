@@ -4,6 +4,7 @@ import dittocad.code.units.Quantity
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.model.document.FeatureId
+import dittocad.model.document.MeasuredAt
 import dittocad.model.document.ShownAt
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
@@ -49,6 +50,29 @@ fun sketchSizesShown(sketch: SketchDefinition, solved: SolvedSketch, parameters:
 }
 
 /**
+ * What a sketch's dimension shown on it is, as an item of the open sketch: picked by a click on it, picked with the
+ * menu opened at it by the right button, and taken out with Delete; outside a sketch, nothing.
+ */
+fun sketchSizeItems(session: Session, menu: (androidx.compose.ui.geometry.Offset) -> Unit): SizeItems {
+    val mode = session.view.sketch
+    val sketch = mode.feature ?: return SizeItems.NONE
+    fun pick(size: DrivenSize) = size.stands?.let { mode.picked = listOf(it) }
+    return SizeItems(
+        pick = ::pick,
+        menu = { size, at ->
+            pick(size)
+            menu(at)
+        },
+        remove = { size ->
+            size.stands?.let { item ->
+                session.editSketch(sketch) { it.without(listOf(item)) }
+                mode.picked = emptyList()
+            } != null
+        },
+    )
+}
+
+/**
  * The size as shown on sketch [feature] seen through [camera], an image [size] pixels: a dimension dragged on the screen
  * to a point of the sketch's plane, [frame], is shown there, the whole drag one step of undo.
  */
@@ -59,14 +83,14 @@ fun SketchSize.dragged(session: Session, feature: FeatureId, camera: Camera, fra
             session.editSketch(feature) { place(it, point) }
         }
     })
-    return DrivenSize(shown.label, shown.expression, shown.annotation, shown.measured, move, shown.dimension)
+    return with(shown) { DrivenSize(label, expression, annotation, measured, move, dimension, control, key, stands) }
 }
 
 private fun measuredSizes(sketch: SketchDefinition, solved: SolvedSketch): List<SketchSize> {
     val sized = sketch.constraints.flatMap { sizedCurves(it, sketch) }.toSet()
     val unsized = sketch.curves.filter { it.id !in sized }
     val lines = unsized.filterIsInstance<SketchCurve.Line>().filterNot { repeats(it, unsized, sketch, solved) }
-    return lines.mapNotNull { measuredLength(it, solved) } + unsized.mapNotNull { measuredRadius(it, solved) }
+    return lines.mapNotNull { measuredLength(it, sketch, solved) } + unsized.mapNotNull { measuredRadius(it, sketch, solved) }
 }
 
 /** The curves a sizing constraint sizes: a line whose two ends it spaces, or the circle or arc whose radius it holds. */
@@ -110,31 +134,59 @@ private fun lengthOf(line: SketchCurve.Line, solved: SolvedSketch): Double? {
     return points[line.start]?.let { a -> points[line.end]?.let { b -> a.distanceTo(b) } }
 }
 
-private fun measuredLength(line: SketchCurve.Line, solved: SolvedSketch): SketchSize? {
+/**
+ * What [line] measures, where no dimension holds its length: shown where it was dragged to, from the middle of the
+ * line, and dragged there again; set, a dimension shown where it was.
+ */
+private fun measuredLength(line: SketchCurve.Line, sketch: SketchDefinition, solved: SolvedSketch): SketchSize? {
     val points = solved.geometry.points
     val length = lengthOf(line, solved)?.takeIf { it > 0.0 } ?: return null
     val a = points.getValue(line.start)
     val b = points.getValue(line.end)
     val frame = solved.frame
+    val middle = (a + b) * MIDDLE
+    val at = sketch.measuredAt.firstOrNull { it.curve == line.id }?.to
     val annotation = Annotation.Span(
         lifted(frame, a),
         lifted(frame, b),
         aside(frame, a, b, middleOf(solved)),
         Units.onModel.length(length),
+        label = at?.let { lifted(frame, middle + Vec2(it.x, it.y)) },
     )
-    return SketchSize(DrivenSize("Length of ${line.id}", startingSize(length), annotation, measured = true)) { definition, expression ->
-        definition.constrained(SketchConstraint.Distance(line.start, line.end, expression))
+    return SketchSize(
+        DrivenSize("Length of the line", startingSize(length), annotation, measured = true),
+        place = { definition, to -> definition.measuredAt(line.id, ShownAt(to.x - middle.x, to.y - middle.y)) },
+    ) { definition, expression ->
+        definition.unmeasured(line.id).constrained(SketchConstraint.Distance(line.start, line.end, expression, at))
     }
 }
 
-private fun measuredRadius(curve: SketchCurve, solved: SolvedSketch): SketchSize? {
+/** What a circle or an arc measures, where no dimension holds its radius, as [measuredLength] a line's, from its centre. */
+private fun measuredRadius(curve: SketchCurve, sketch: SketchDefinition, solved: SolvedSketch): SketchSize? {
     if (curve is SketchCurve.Line) return null
     val radius = solved.geometry.radii[curve.id] ?: return null
-    val annotation = radiusOf(curve, solved, "R ${Units.onModel.length(radius)}") ?: return null
-    return SketchSize(DrivenSize("Radius of ${curve.id}", startingSize(radius), annotation, measured = true)) { definition, expression ->
-        definition.constrained(SketchConstraint.Radius(curve.id, expression))
+    val centre = centreOf(curve)?.let(solved.geometry.points::get) ?: return null
+    val at = sketch.measuredAt.firstOrNull { it.curve == curve.id }?.to
+    val annotation = radiusOf(curve, solved, "R ${Units.onModel.length(radius)}", at) ?: return null
+    return SketchSize(
+        DrivenSize(
+            "Radius of the ${if (curve is SketchCurve.Circle) "circle" else "arc"}",
+            startingSize(radius),
+            annotation,
+            measured = true,
+        ),
+        place = { definition, to -> definition.measuredAt(curve.id, ShownAt(to.x - centre.x, to.y - centre.y)) },
+    ) { definition, expression ->
+        definition.unmeasured(curve.id).constrained(SketchConstraint.Radius(curve.id, expression, at))
     }
 }
+
+/** [this] sketch with the size it measures of [curve] shown [at]. */
+private fun SketchDefinition.measuredAt(curve: SketchCurveId, at: ShownAt) =
+    copy(measuredAt = unmeasured(curve).measuredAt + MeasuredAt(curve, at))
+
+/** [this] sketch with no place kept for the size it measures of [curve]. */
+internal fun SketchDefinition.unmeasured(curve: SketchCurveId) = copy(measuredAt = measuredAt.filterNot { it.curve == curve })
 
 /** The two ends of what a distance measures, on the sketch's plane: a level or upright one's along its axis. */
 internal fun measuredBetween(constraint: SketchConstraint, sketch: SketchDefinition, solved: SolvedSketch): Pair<Vec2, Vec2>? {

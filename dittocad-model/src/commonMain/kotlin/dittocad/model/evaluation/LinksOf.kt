@@ -5,6 +5,7 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
+import dittocad.model.document.Datum
 import dittocad.model.document.Extent
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceReference
@@ -27,9 +28,11 @@ import dittocad.model.document.SketchDefinition
 fun Part.linksOf(feature: FeatureId): List<Link> = when (val definition = feature(feature).definition) {
     is FeatureDefinition.Extrude -> listOfNotNull(linkOf(definition.profile, null), linkOf(definition.extent))
     is FeatureDefinition.Revolve -> listOfNotNull(linkOf(definition.profile, definition.axis))
+    is FeatureDefinition.Sweep -> listOfNotNull(linkOf(definition.profile, null))
     is FeatureDefinition.Mirror -> listOfNotNull(linkOf(definition.plane))
     is FeatureDefinition.PlaneCut -> listOfNotNull(linkOf(definition.plane))
     is FeatureDefinition.Sketch -> listOfNotNull(linkOf(definition.sketch))
+    is FeatureDefinition.Construction -> listOfNotNull((definition.datum as? Datum.OnFace)?.link?.let(Link::Face))
     else -> emptyList()
 }
 

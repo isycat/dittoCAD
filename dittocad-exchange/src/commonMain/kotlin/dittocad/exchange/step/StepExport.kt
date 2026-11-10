@@ -1,0 +1,243 @@
+package dittocad.exchange.step
+
+import dittocad.exchange.step.StepWriter.Companion.list
+import dittocad.exchange.step.StepWriter.Companion.real
+import dittocad.exchange.step.StepWriter.Companion.text
+import dittocad.kernel.check.MassProperties
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Containment
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.locate
+import kotlin.math.atan
+
+/** A solid to exchange: a body under the name it is known by. */
+class StepSolid(val name: String, val body: Body)
+
+/**
+ * Writes solids as a STEP file of AP242 (ISO 10303-242), the managed model-based 3D engineering protocol: each solid an
+ * exact B-rep in millimetres, its faces on planes, cylinders, cones, spheres and tori, its edges on lines, circles and
+ * ellipses, and every other curve as a cubic B-spline within the model's tolerance. Faces keep their names.
+ */
+object StepExport {
+    /**
+     * The error a surface STEP has no entity for may be written with, as a B-spline, in millimetres: well within what
+     * any CAD system works to, and stated as the file's uncertainty whenever a surface is approximated.
+     */
+    const val APPROXIMATION = 1e-4
+
+    /** The schema the file declares. */
+    const val SCHEMA = "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }"
+
+    /**
+     * The file for [solids] of the part [name], stamped with [timestamp] (ISO 8601): a plain STEP file, or with [document]
+     * embedded, the `.stepx` form ([EmbeddedDocument]).
+     */
+    fun write(
+        name: String,
+        solids: List<StepSolid>,
+        timestamp: String,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+        document: String? = null,
+    ): String {
+        val writer = StepWriter()
+        val writing = Writing(writer, tolerance)
+        val items = solids.flatMap { writing.solids(it) } + writing.placement(Frame.WORLD)
+        // The context says how accurate the geometry is: the model's tolerance, or the stated error of any surface approximated.
+        val context = writing.context()
+        val representation = writer.add("ADVANCED_BREP_SHAPE_REPRESENTATION", text(name), list(items), context)
+        val definition = writing.product(name, representation)
+        val plain = writer.file(name, SCHEMA, timestamp)
+        if (document == null) return plain
+        EmbeddedDocument.write(writer, definition, EmbeddedDocument.geometryHash(StepFile.parse(plain)), document)
+        return writer.file(name, SCHEMA, timestamp)
+    }
+}
+
+private class Writing(private val w: StepWriter, private val tolerance: Tolerance) {
+    private val vertices = HashMap<Vertex, String>()
+    private val edges = HashMap<Edge, String>()
+
+    /** Whether any surface was written as an approximation. */
+    private var approximated = false
+
+    fun point(p: Vec3) = w.add("CARTESIAN_POINT", "''", list(listOf(real(p.x), real(p.y), real(p.z))))
+
+    fun direction(v: Vec3) = w.add("DIRECTION", "''", list(listOf(real(v.x), real(v.y), real(v.z))))
+
+    fun placement(frame: Frame) = w.add("AXIS2_PLACEMENT_3D", "''", point(frame.origin), direction(frame.z), direction(frame.x))
+
+    /** The units, millimetres and radians, and the tolerance edges and vertices are written to. */
+    fun context(): String {
+        val length = w.complex("LENGTH_UNIT()", "NAMED_UNIT(*)", "SI_UNIT(.MILLI.,.METRE.)")
+        val angle = w.complex("NAMED_UNIT(*)", "PLANE_ANGLE_UNIT()", "SI_UNIT($,.RADIAN.)")
+        val solidAngle = w.complex("NAMED_UNIT(*)", "SI_UNIT($,.STERADIAN.)", "SOLID_ANGLE_UNIT()")
+        val uncertainty = w.add(
+            "UNCERTAINTY_MEASURE_WITH_UNIT",
+            "LENGTH_MEASURE(${real(if (approximated) maxOf(tolerance.linear, StepExport.APPROXIMATION) else tolerance.linear)})",
+            length,
+            "'distance_accuracy_value'",
+            "'confusion accuracy'",
+        )
+        return w.complex(
+            "GEOMETRIC_REPRESENTATION_CONTEXT(3)",
+            "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT(($uncertainty))",
+            "GLOBAL_UNIT_ASSIGNED_CONTEXT(($length,$angle,$solidAngle))",
+            "REPRESENTATION_CONTEXT('Context #1','3D Context with UNIT and UNCERTAINTY')",
+        )
+    }
+
+    /** The product the shape belongs to, as every AP242 reader looks for it; its definition, which properties attach to. */
+    fun product(name: String, representation: String): String {
+        val application = w.add("APPLICATION_CONTEXT", "'managed model based 3d engineering'")
+        w.add(
+            "APPLICATION_PROTOCOL_DEFINITION",
+            "'international standard'",
+            "'ap242_managed_model_based_3d_engineering'",
+            "2014",
+            application,
+        )
+        val productContext = w.add("PRODUCT_CONTEXT", "''", application, "'mechanical'")
+        val product = w.add("PRODUCT", text(name), text(name), "''", list(listOf(productContext)))
+        w.add("PRODUCT_RELATED_PRODUCT_CATEGORY", "'part'", "$", list(listOf(product)))
+        val formation = w.add("PRODUCT_DEFINITION_FORMATION", "''", "''", product)
+        val definitionContext = w.add("PRODUCT_DEFINITION_CONTEXT", "'part definition'", application, "'design'")
+        val definition = w.add("PRODUCT_DEFINITION", "'design'", "''", formation, definitionContext)
+        val shape = w.add("PRODUCT_DEFINITION_SHAPE", "''", "''", definition)
+        w.add("SHAPE_DEFINITION_REPRESENTATION", shape, representation)
+        return definition
+    }
+
+    /**
+     * The solid's shells, each outer shell a solid with the voids inside it. A void's faces face into it, away from the
+     * material; STEP writes a void as the closed shell around it, turned round.
+     */
+    fun solids(solid: StepSolid): List<String> {
+        // Each shell's faces in the body's own order, so a reader builds the same body, face for face.
+        val order = solid.body.faces.withIndex().associate { (index, face) -> face to index }
+        val shells = solid.body.shells.map { shell -> shell.sortedBy(order::getValue) }
+        val (outer, voids) = shells.partition { MassProperties.of(Body(it)).volume > 0.0 }
+        return outer.map { shell ->
+            val inside = voids.filter { void ->
+                Body(shell).locate(void.first().edges.first().startVertex.position, tolerance) ==
+                    Containment.INSIDE
+            }
+            val closed = w.add("CLOSED_SHELL", "''", list(shell.map { face(it, solid.name, turned = false) }))
+            if (inside.isEmpty()) {
+                w.add("MANIFOLD_SOLID_BREP", text(solid.name), closed)
+            } else {
+                val holes = inside.map { void ->
+                    val around = w.add("CLOSED_SHELL", "''", list(void.map { face(it, solid.name, turned = true) }))
+                    w.add("ORIENTED_CLOSED_SHELL", "''", "*", around, ".F.")
+                }
+                w.add("BREP_WITH_VOIDS", text(solid.name), closed, list(holes))
+            }
+        }
+    }
+
+    private fun face(face: Face, solid: String, turned: Boolean): String {
+        val bounds = face.loops.map { loop -> bound(if (turned) loop.reversed() else loop) }
+        val (surface, against) = surface(face.surface, face, solid)
+        val sense = (face.forward != turned) != against
+        return w.add("ADVANCED_FACE", text(face.name.value), list(bounds), surface, flag(sense))
+    }
+
+    private fun bound(loop: Loop): String {
+        val uses = loop.coedges.map { w.add("ORIENTED_EDGE", "''", "*", "*", edge(it.edge), flag(it.forward)) }
+        return w.add("FACE_BOUND", "''", w.add("EDGE_LOOP", "''", list(uses)), ".T.")
+    }
+
+    private fun edge(edge: Edge): String = edges.getOrPut(edge) {
+        w.add("EDGE_CURVE", "''", vertex(edge.startVertex), vertex(edge.endVertex), curve(edge), ".T.")
+    }
+
+    private fun vertex(vertex: Vertex): String = vertices.getOrPut(vertex) { w.add("VERTEX_POINT", "''", point(vertex.position)) }
+
+    private fun curve(edge: Edge): String = when (val curve = edge.curve) {
+        is Line -> w.add("LINE", "''", point(curve.origin), w.add("VECTOR", "''", direction(curve.direction), real(1.0)))
+        is Circle -> w.add("CIRCLE", "''", placement(curve.frame), real(curve.radius))
+        is Ellipse -> w.add("ELLIPSE", "''", placement(curve.frame), real(curve.major), real(curve.minor))
+        else -> bSpline(cubicFit(curve, edge.start, edge.end, tolerance.linear / 2))
+    }
+
+    private fun bSpline(fit: CubicFit): String = w.add(
+        "B_SPLINE_CURVE_WITH_KNOTS",
+        "''",
+        "3",
+        list(fit.points.map(::point)),
+        ".UNSPECIFIED.",
+        ".F.",
+        ".F.",
+        list(fit.multiplicities.map(Int::toString)),
+        list(fit.knots.map(::real)),
+        ".UNSPECIFIED.",
+    )
+
+    /**
+     * The surface [face] lies on, and whether its natural normal runs against the kernel's: planes, cylinders, spheres,
+     * tori and cones as themselves, any other surface as a cubic B-spline within the tolerance over the face.
+     */
+    private fun surface(surface: Surface, face: Face, solid: String): Pair<String, Boolean> = when (surface) {
+        is Plane -> w.add("PLANE", "''", placement(surface.frame)) to false
+        is Cylinder -> w.add("CYLINDRICAL_SURFACE", "''", placement(surface.frame), real(surface.radius)) to false
+        is Sphere -> w.add("SPHERICAL_SURFACE", "''", placement(surface.frame), real(surface.radius)) to false
+        is Torus -> w.add("TOROIDAL_SURFACE", "''", placement(surface.frame), real(surface.major), real(surface.minor)) to false
+        is Cone -> cone(surface) to false
+        else -> fitFace(face, StepExport.APPROXIMATION / 2, "${face.name} of $solid").let {
+            approximated = true
+            bSpline(it.surface) to it.turned
+        }
+    }
+
+    private fun bSpline(surface: SplineSurface): String {
+        val (sKnots, sTimes) = distinct(surface.sKnots)
+        val (tKnots, tTimes) = distinct(surface.tKnots)
+        return w.add(
+            "B_SPLINE_SURFACE_WITH_KNOTS",
+            "''",
+            "3",
+            "3",
+            list(surface.net.map { row -> list(row.map(::point)) }),
+            ".UNSPECIFIED.",
+            flag(surface.closed),
+            ".F.",
+            ".F.",
+            list(sTimes.map(Int::toString)),
+            list(tTimes.map(Int::toString)),
+            list(sKnots.map(::real)),
+            list(tKnots.map(::real)),
+            ".UNSPECIFIED.",
+        )
+    }
+
+    /** A full knot vector as its distinct knots and how many times each comes. */
+    private fun distinct(knots: DoubleArray): Pair<List<Double>, List<Int>> {
+        val runs = knots.toList().fold(emptyList<Pair<Double, Int>>()) { runs, knot ->
+            if (runs.lastOrNull()?.first == knot) runs.dropLast(1) + (knot to runs.last().second + 1) else runs + (knot to 1)
+        }
+        return runs.map { it.first } to runs.map { it.second }
+    }
+
+    /** STEP's cone widens along its axis by a positive semi-angle: a narrowing cone is written with its axis turned round. */
+    private fun cone(cone: Cone): String {
+        if (cone.slope == 0.0) return w.add("CYLINDRICAL_SURFACE", "''", placement(cone.frame), real(cone.radius))
+        val frame = if (cone.slope > 0.0) cone.frame else Frame(cone.frame.origin, cone.frame.x, -cone.frame.y)
+        return w.add("CONICAL_SURFACE", "''", placement(frame), real(cone.radius), real(atan(kotlin.math.abs(cone.slope))))
+    }
+
+    private fun flag(value: Boolean) = if (value) ".T." else ".F."
+}

@@ -1,0 +1,171 @@
+package dittocad.ui
+
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.utf16CodePoint
+import dittocad.code.units.Dimension
+import dittocad.kernel.math.Vec2
+import dittocad.model.document.SketchConstraint
+import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchPointId
+import dittocad.model.evaluation.evaluateExpression
+
+/**
+ * Whether a size can be typed for what the tool draws in [session]'s open sketch now: once its first point is placed,
+ * the next is placed at a size, a line's length, a circle's or an arc's radius, a rectangle's width and height.
+ */
+fun typesSize(session: Session): Boolean {
+    val mode = session.view.sketch
+    return mode.feature != null && mode.tool.places && mode.placed.size == 1
+}
+
+/**
+ * What [event] does to the size typed in [session]'s open sketch: a character types it, Backspace takes one back,
+ * Enter places the point at it, Escape stops typing; true where it did one of those.
+ */
+fun typedSize(session: Session, event: KeyEvent): Boolean {
+    val typing = session.view.sketch.typed != null
+    return when {
+        event.isCtrlPressed || event.isAltPressed -> false
+        typing && event.key == Key.Enter -> session.placeTyped()
+        typing && event.key == Key.Backspace -> session.untypeSize()
+        typing && event.key == Key.Escape -> true.also { session.view.sketch.typed = null }
+        else -> event.utf16CodePoint.takeIf { it > 0 }?.toChar()?.let(session::typeSize) == true
+    }
+}
+
+/** Starts or goes on typing a size with [char], where one can be typed; a size starts with a digit or a point. */
+fun Session.typeSize(char: Char): Boolean {
+    val mode = view.sketch
+    val typed = mode.typed
+    return when {
+        !typesSize(this) -> false.also { mode.typed = null }
+        typed == null && (char.isDigit() || char == '.') -> true.also { mode.typed = char.toString() }
+        typed != null && !char.isISOControl() -> true.also { mode.typed = typed + char }
+        else -> false
+    }
+}
+
+/** Takes back the last character typed; with none left, typing stops. */
+fun Session.untypeSize(): Boolean {
+    val mode = view.sketch
+    val typed = mode.typed ?: return false
+    mode.typed = typed.dropLast(1).ifEmpty { null }
+    return true
+}
+
+/**
+ * Places the next point of what the tool draws at the size typed, from the point placed, the way the pointer is from
+ * it, and holds it there with a dimension: a line's length, a circle's radius, a rectangle's width and, after a comma,
+ * height. An arc's start goes at the radius typed, which holds the arc once it is drawn. False, typing on, where what is
+ * typed is no length.
+ */
+fun Session.placeTyped(): Boolean {
+    val mode = view.sketch
+    val feature = mode.feature
+    val typed = mode.typed
+    val from = mode.placed.singleOrNull()
+    // Each size kept as a field keeps it: a bare number in the length unit shown, a parameter by its name.
+    val values = evaluation.parameters.inScope
+    val sizes = typed?.split(',')?.map { definitionOf(it.trim(), Dimension.LENGTH, values) }.orEmpty()
+    val lengths = sizes.map { written ->
+        evaluateExpression(written, values).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH && it.value > 0.0 }?.value
+    }
+    val known = lengths.filterNotNull().takeIf { it.isNotEmpty() && it.size == lengths.size }
+    if (feature == null || from == null || known == null) return false
+    mode.typed = null
+    Typed(this, feature, from, sizes.zip(known)).place(mode.tool)
+    return true
+}
+
+/** The [sizes] typed, each as written with its length, for the tool's next point after [from], in sketch [feature]. */
+private class Typed(
+    val session: Session,
+    val feature: dittocad.model.document.FeatureId,
+    val from: Placed,
+    val sizes: List<Pair<String, Double>>,
+) {
+    private val mode = session.view.sketch
+    private val pointer = mode.pointer ?: (from.at + Vec2(1.0, 1.0))
+    private val way = (pointer - from.at).let { if (it.length == 0.0) Vec2(1.0, 0.0) else it * (1.0 / it.length) }
+    private val first = sizes.first()
+
+    private fun at(length: Double) = from.at + way * length
+
+    fun place(tool: SketchTool) = when (tool) {
+        SketchTool.LINE -> line()
+        SketchTool.CIRCLE -> circle()
+        SketchTool.RECTANGLE -> rectangle()
+        SketchTool.ARC -> {
+            mode.placed = listOf(from, Placed.Free(at(first.second)))
+            mode.arcRadius = first.first
+        }
+        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET -> Unit
+    }
+
+    private fun line() {
+        val end = Placed.Free(at(first.second))
+        var made: SketchPointId? = null
+        session.editSketch(feature) { sketch ->
+            val drawn = drawnSo(sketch, mode) { it.withLine(from, end).also { (_, id) -> made = id }.first }
+            val line = drawn.curves.last() as SketchCurve.Line
+            drawn.constrained(SketchConstraint.Distance(line.start, line.end, first.first))
+        }
+        mode.placed = listOfNotNull(made?.let { Placed.OnPoint(it, end.at) })
+    }
+
+    private fun circle() {
+        session.editSketch(feature) { sketch ->
+            val drawn = drawnSo(sketch, mode) { it.withCircle(from, at(first.second)) }
+            drawn.constrained(SketchConstraint.Radius(drawn.curves.last().id, first.first))
+        }
+        mode.placed = emptyList()
+    }
+
+    // A width alone takes its height from the pointer; a width and a height, both.
+    private fun rectangle() {
+        val height = sizes.getOrNull(1)
+        val corner = Vec2(
+            from.at.x + first.second * sign(way.x),
+            from.at.y + (height?.second ?: kotlin.math.abs(pointer.y - from.at.y)) * sign(way.y),
+        )
+        session.editSketch(feature) { sketch ->
+            val drawn = drawnSo(sketch, mode) { it.withRectangle(from, Placed.Free(corner)) }
+            val (a, c) = cornersOf(sketch, drawn, from)
+            val wide = drawn.constrained(SketchConstraint.HorizontalDistance(a, c, first.first))
+            height?.let { wide.constrained(SketchConstraint.VerticalDistance(a, c, it.first)) } ?: wide
+        }
+        mode.placed = emptyList()
+    }
+}
+
+/** [sketch] with the arc just drawn held at the radius typed for it, if one was; the radius typed is used up. */
+internal fun heldAtTypedRadius(sketch: SketchDefinition, mode: SketchMode): SketchDefinition {
+    val radius = mode.arcRadius ?: return sketch
+    mode.arcRadius = null
+    val arc = sketch.curves.lastOrNull() as? SketchCurve.Arc ?: return sketch
+    return sketch.constrained(SketchConstraint.Radius(arc.id, radius))
+}
+
+/** [sketch] with what [draw] draws, its curves construction curves while construction drawing is on. */
+private fun drawnSo(sketch: SketchDefinition, mode: SketchMode, draw: (SketchDefinition) -> SketchDefinition): SketchDefinition {
+    val after = draw(sketch)
+    if (!mode.construction) return after
+    val old = sketch.curves.map { it.id }.toSet()
+    return after.copy(curves = after.curves.map { if (it.id in old) it else it.asConstruction(true) })
+}
+
+/** A rectangle's corner it was started from, [from], and the one across from it, as [after] drew it on [before]. */
+private fun cornersOf(before: SketchDefinition, after: SketchDefinition, from: Placed): Pair<SketchPointId, SketchPointId> {
+    val made = after.points.map { it.id } - before.points.map { it.id }.toSet()
+    // Its corners are made in order: the one started from, unless it was a point already, then the next three.
+    val start = (from as? Placed.OnPoint)?.id ?: made.first()
+    val rest = if (from is Placed.OnPoint) made else made.drop(1)
+    return start to rest[1]
+}
+
+private fun sign(value: Double) = if (value < 0) -1.0 else 1.0

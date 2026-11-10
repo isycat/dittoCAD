@@ -46,6 +46,7 @@ includeBuild("kotl") {
 
 include(":dittocad-numbers")
 include(":dittocad-kernel")
+include(":dittocad-exchange")
 include(":dittocad-code")
 include(":dittocad-code-kotlin")
 include(":dittocad-model")

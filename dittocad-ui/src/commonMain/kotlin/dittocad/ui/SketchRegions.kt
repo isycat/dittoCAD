@@ -30,11 +30,17 @@ fun loopPoints(loop: ProfileLoop): List<Vec2> = when (loop) {
     }
 }
 
+/** How far [arc] turns from [from] to [to], about its centre: positive counterclockwise. */
+private fun turnOf(from: Vec2, to: Vec2, arc: Segment.ArcTo): Double {
+    val start = atan2(from.y - arc.centre.y, from.x - arc.centre.x)
+    val end = atan2(to.y - arc.centre.y, to.x - arc.centre.x)
+    return (end - start).let { if (arc.counterclockwise) (it + 2 * PI) % (2 * PI) else -((start - end + 2 * PI) % (2 * PI)) }
+}
+
 private fun arcSteps(from: Vec2, to: Vec2, arc: Segment.ArcTo): List<Vec2> {
     val radius = from.distanceTo(arc.centre)
     val start = atan2(from.y - arc.centre.y, from.x - arc.centre.x)
-    val end = atan2(to.y - arc.centre.y, to.x - arc.centre.x)
-    val turn = (end - start).let { if (arc.counterclockwise) (it + 2 * PI) % (2 * PI) else -((start - end + 2 * PI) % (2 * PI)) }
+    val turn = turnOf(from, to, arc)
     return (0 until STEPS).map { arc.centre + Vec2(cos(start + turn * it / STEPS), sin(start + turn * it / STEPS)) * radius }
 }
 
@@ -44,6 +50,33 @@ private fun inside(points: List<Vec2>, at: Vec2): Boolean = points.indices.count
     val b = points[(index + 1) % points.size]
     (a.y > at.y) != (b.y > at.y) && at.x < a.x + (at.y - a.y) / (b.y - a.y) * (b.x - a.x)
 } % 2 == 1
+
+/** [loop]'s area, whichever way it runs. */
+private fun areaOf(loop: ProfileLoop): Double = when (loop) {
+    is ProfileLoop.Round -> PI * loop.radius * loop.radius
+    is ProfileLoop.Path -> kotlin.math.abs(loop.signedArea())
+}
+
+/** How long [loop] runs round. */
+private fun lengthOf(loop: ProfileLoop): Double = when (loop) {
+    is ProfileLoop.Round -> 2 * PI * loop.radius
+    is ProfileLoop.Path -> (listOf(loop.start) + loop.segments.map { it.end }).zip(loop.segments) { from, segment ->
+        when (segment) {
+            is Segment.LineTo -> from.distanceTo(segment.end)
+            is Segment.ArcTo -> from.distanceTo(segment.centre) * kotlin.math.abs(turnOf(from, segment.end, segment))
+        }
+    }.sum()
+}
+
+/** What a region measures: its [area] inside its outside and outside its holes, its [perimeter] round both, its [holes]. */
+class RegionMeasures(val area: Double, val perimeter: Double, val holes: Int)
+
+/** What [regions] measure together. */
+fun measuresOf(regions: List<SketchRegion>): RegionMeasures = RegionMeasures(
+    regions.sumOf { r -> areaOf(r.profile.outer) - r.profile.holes.sumOf(::areaOf) },
+    regions.sumOf { r -> lengthOf(r.profile.outer) + r.profile.holes.sumOf(::lengthOf) },
+    regions.sumOf { it.profile.holes.size },
+)
 
 // How finely an arc or a circle is followed, to fill a region and to find the one under the pointer.
 private const val STEPS = 72

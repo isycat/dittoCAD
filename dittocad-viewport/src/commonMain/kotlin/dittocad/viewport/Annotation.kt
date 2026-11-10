@@ -56,7 +56,9 @@ sealed interface Annotation {
 
     /**
      * The angle at [vertex] from the unit direction [from] round to the unit direction [to], drawn as an arc of
-     * [radius] between them with an arrow at each end; its text at [label] where it was dragged there.
+     * [radius] between them with an arrow at each end; its text at [label] where it was dragged there. One turning
+     * [about] a unit axis goes round it the right-handed way, so it may pass half a turn and be a whole one, where [to]
+     * is [from]; one with none goes the shorter way.
      */
     data class Angle(
         val vertex: Vec3,
@@ -65,12 +67,19 @@ sealed interface Annotation {
         val radius: Double,
         override val text: String,
         val label: Vec3? = null,
+        val about: Vec3? = null,
     ) : Annotation {
+        /** How far round it goes, in radians. */
+        val turn: Double
+            get() = about?.let { axis ->
+                kotlin.math.atan2((from cross to) dot axis, from dot to).let { if (it <= 0.0) it + 2 * kotlin.math.PI else it }
+            } ?: kotlin.math.acos((from dot to).coerceIn(-1.0, 1.0))
+
         /** The point [share] of the way round the arc, from [from] to [to]. */
         fun at(share: Double): Vec3 {
-            val turn = kotlin.math.acos((from dot to).coerceIn(-1.0, 1.0)) * share
-            val across = (to - from * (from dot to)).let { if (it.length == 0.0) it else it.normalized() }
-            return vertex + (from * kotlin.math.cos(turn) + across * kotlin.math.sin(turn)) * radius
+            val round = turn * share
+            val across = about?.let { it cross from } ?: (to - from * (from dot to)).let { if (it.length == 0.0) it else it.normalized() }
+            return vertex + (from * kotlin.math.cos(round) + across * kotlin.math.sin(round)) * radius
         }
     }
 }

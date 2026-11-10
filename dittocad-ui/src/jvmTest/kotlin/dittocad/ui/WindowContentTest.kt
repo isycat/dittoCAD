@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -365,6 +366,9 @@ class WindowContentTest {
         workspace.openSettings()
         waitForIdle()
         onNodeWithText("Keybindings").performClick()
+        // Found as a user finds it, by its name: the list is longer than the window.
+        onNode(hasSetTextAction()).performTextInput("Frame all")
+        waitForIdle()
         onNodeWithText("F").performClick()
         onNodeWithTag(KEY_RECORDER).performKeyInput { pressKey(Key.G) }
         waitForIdle()
@@ -392,7 +396,7 @@ class WindowContentTest {
         onNodeWithText("Cancel").performClick()
         assertEquals(Tab.Part(session), workspace.shown, "cancelling keeps the tab")
         assertTrue(workspace.runCommand(Commands.CLOSE_TAB))
-        onNodeWithText("Close without saving").performClick()
+        onNodeWithText("Don't save").performClick()
         assertTrue(workspace.tabs.single() is Tab.Start)
     }
 

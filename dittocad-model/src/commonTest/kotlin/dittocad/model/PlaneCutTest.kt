@@ -157,7 +157,7 @@ class PlaneCutTest {
             block,
         ).first.adding("cut", FeatureDefinition.PlaneCut(PlaneReference.Construction(FeatureId("F9"))))
         val problem = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(part).outcomes[plane]).problem
-        assertTrue("F9 it cuts with is not there" in problem.message, problem.message)
+        assertTrue("the construction plane it cuts with is not there" in problem.message, problem.message)
         val (written, _) = cut(block, atTen, flipped = true)
         assertEquals(written, DocumentFormat.decode(DocumentFormat.encode(Document.of(written))).parts.single())
     }

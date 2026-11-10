@@ -2,6 +2,7 @@ package dittocad.web
 
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.window.ComposeViewport
+import com.isycat.compose.web.focusCanvasOnPress
 import dittocad.ui.App
 import dittocad.ui.BrowserDocumentFiles
 import dittocad.ui.SampleModel
@@ -22,6 +23,8 @@ fun main() {
     listOf("mousedown", "mouseup", "auxclick").forEach { type ->
         window.addEventListener(type) { event -> if (event.unsafeCast<MouseEvent>().button.toInt() in SIDE_BUTTONS) event.preventDefault() }
     }
+    // A click that moves the page's focus onto the app, after typing in a field, counts as any other.
+    focusCanvasOnPress()
     ComposeViewport(checkNotNull(document.body) { "The page has no body" }) { App(workspace) }
 }
 

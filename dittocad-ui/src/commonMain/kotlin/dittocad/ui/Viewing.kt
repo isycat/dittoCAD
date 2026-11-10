@@ -17,7 +17,6 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,7 +31,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.isycat.compose.components.HoverTooltip
 import dittocad.code.Checked
 import dittocad.code.units.Dimension
 import dittocad.model.evaluation.evaluateExpression
@@ -218,11 +216,14 @@ private fun angleOf(definition: String): Double? =
 fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
-        HoverTooltip(tooltip = { Tip(VIEW_TITLE) }) {
-            IconButton(onClick = { open = true }, modifier = Modifier.size(VIEW_BUTTON).testTag(VIEW_MENU)) {
-                Icon(Icons.Outlined.Visibility, VIEW_TITLE, Modifier.size(VIEW_ICON), tint = MaterialTheme.colorScheme.onSurface)
-            }
-        }
+        PanelButton(
+            Icons.Outlined.Visibility,
+            VIEW_TITLE,
+            modifier = Modifier.testTag(VIEW_MENU),
+            selected = open,
+            size = VIEW_BUTTON,
+            iconSize = VIEW_ICON,
+        ) { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             PROJECTIONS.forEach { (projection, title) ->
                 Choice(title, workspace.viewing.projection == projection, projection.name) {

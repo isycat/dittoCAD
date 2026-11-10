@@ -13,8 +13,10 @@ import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
+import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.PartId
+import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
@@ -38,6 +40,9 @@ sealed interface Selection {
 
     data class Body(val id: BodyId) : Selection
 
+    /** Several volumes as one, as the pieces one side of a split came apart into. */
+    data class Bodies(val ids: List<BodyId>) : Selection
+
     data class Feature(val id: FeatureId) : Selection
 
     data class Element(val id: ElementId) : Selection
@@ -57,7 +62,14 @@ fun highlightedFaces(session: Session, selection: Selection): List<FaceKey> {
         is Selection.Faces -> selection.faces
         is Selection.Mixed -> selection.faces
         is Selection.Body -> faces.filter { it.body == selection.id.value }
-        is Selection.Feature -> faces.filter { makerOf(it.face.name) == selection.id }
+        is Selection.Bodies -> selection.ids.mapTo(HashSet()) { it.value }.let { bodies -> faces.filter { it.body in bodies } }
+        is Selection.Feature -> session.part.features.firstOrNull {
+            it.id == selection.id
+        }?.definition?.changesInPlace().orEmpty().let { changed ->
+            faces.filter { face ->
+                makerOf(face.face.name) == selection.id || face.face.name.value in changed || face.face.origins.any { it.value in changed }
+            }
+        }
         is Selection.Element -> session.part.within(selection.id).let { inside ->
             faces.filter { session.part.features.firstOrNull { feature -> feature.id == makerOf(it.face.name) }?.element in inside }
         }
@@ -81,6 +93,7 @@ fun featureOf(selection: Selection): FeatureId? = when (selection) {
     Selection.Empty, is Selection.Element, is Selection.Edges, is Selection.Vertices, is Selection.Mixed, is Selection.Part -> null
     is Selection.Faces -> selection.faces.map { makerOf(it.face.name) }.distinct().singleOrNull()
     is Selection.Body -> selection.id.creator
+    is Selection.Bodies -> selection.ids.map { it.creator }.distinct().singleOrNull()
     is Selection.Feature -> selection.id
 }
 
@@ -104,6 +117,7 @@ fun describe(session: Session, selection: Selection): String? = when (selection)
         selection.vertices.size to ("vertex" to "vertices"),
     ).filter { it.first > 0 }.joinToString(", ") { (count, words) -> "$count ${if (count == 1) words.first else words.second}" }
     is Selection.Body -> "Body ${bodyName(session, selection.id.value)}"
+    is Selection.Bodies -> "Bodies ${namesOf(session, selection)}"
     is Selection.Feature -> session.part.features.firstOrNull { it.id == selection.id }?.let { "Feature ${it.name}" }
     is Selection.Element -> session.part.elements.firstOrNull { it.id == selection.id }?.let { "Element ${it.name}" }
     is Selection.Part -> session.document.parts.firstOrNull { it.id == selection.id }?.name
@@ -128,10 +142,25 @@ fun surfaceKind(face: FaceKey): String = when (face.face.surface) {
     is SetbackPatch -> "corner"
 }
 
-/** A body's name as the user knows it: the name its program declared, or the name of the feature that made it, or whose tool volume it is. */
-fun bodyName(session: Session, body: String): String {
-    val id = BodyId(body)
-    val declared = body.substringAfter('/', "")
-    val maker = toolOf(body) ?: id.creator
-    return declared.ifEmpty { session.part.features.firstOrNull { it.id == maker }?.name ?: body }
+/** The names of the bodies [selection] holds, together. */
+fun namesOf(session: Session, selection: Selection.Bodies): String = selection.ids.joinToString(", ") { bodyName(session, it.value) }
+
+/**
+ * A body's name as the user knows it: the name of the feature whose tool volume it is, or as the model names volumes,
+ * by the name its program declared, the feature that made it, or for a piece of a split, what it came from and its side.
+ */
+fun bodyName(session: Session, body: String): String = toolOf(body)?.let { Names.of(session.part, it) }
+    ?: Names.ofBody(session.part, BodyId(body), session.evaluation.derived)
+
+/**
+ * The faces this definition changes in place, by name, which keep the names the features that made them gave them: a
+ * draft's tilted faces, the face a press-pull moves. What a feature makes is named after it, and found by that.
+ */
+internal fun FeatureDefinition.changesInPlace(): Set<String> = when (this) {
+    is FeatureDefinition.Draft -> faces.map { it.value }.toSet()
+    is FeatureDefinition.PressPull -> setOf(face.value)
+    is FeatureDefinition.Extrude, is FeatureDefinition.Code, is FeatureDefinition.Pattern, is FeatureDefinition.Mirror,
+    is FeatureDefinition.Revolve, is FeatureDefinition.Blend, is FeatureDefinition.Shell, is FeatureDefinition.PlaneCut,
+    is FeatureDefinition.Imported, is FeatureDefinition.Construction, is FeatureDefinition.Sketch, is FeatureDefinition.Sweep,
+    -> emptySet()
 }

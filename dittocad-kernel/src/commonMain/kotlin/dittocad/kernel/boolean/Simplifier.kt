@@ -3,7 +3,10 @@ package dittocad.kernel.boolean
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
@@ -11,6 +14,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.parameterPolyline
 
 /**
  * Removes boundary that separates nothing: an edge between two faces on one surface facing one way merges the faces,
@@ -38,12 +42,33 @@ internal class Simplifier(private val tolerance: Tolerance) {
         if (group.size == 1 && count.values.all { it == 1 }) return group
         val boundary = uses.filter { count.getValue(it.edge) == 1 }
         val first = group.minBy { it.name }
-        val regions = RegionTracer(first.surface, first.forward, tolerance).trace(boundary, emptyList())
+        val surface = surfaceFor(group, first.surface) ?: return group
+        val regions = RegionTracer(surface, first.forward, tolerance).trace(boundary, emptyList())
         val origins = group.flatMap(Face::origins).toSet()
         return regions.mapIndexed { i, loops ->
             val name = if (regions.size == 1) first.name else FaceName("${first.name}#$i")
-            Face(first.surface, first.forward, loops, name, origins + name)
+            Face(surface, first.forward, loops, name, origins + name)
         }
+    }
+
+    /**
+     * The surface a face merged from [group] lies on: [own], or for a torus the same torus wrapping its tube in the
+     * widest room the faces leave round it, since a face does not cross where its torus wraps. Null where the faces
+     * together go all the way round the tube: no one face does, so they stay as they are.
+     */
+    private fun surfaceFor(group: List<Face>, own: Surface): Surface? {
+        if (own !is Torus || group.size == 1) return own
+        val spans = group.map { face ->
+            val round = face.loops.flatMap { it.parameterPolyline(face.surface) }.map { it.y }
+            round.min() to round.max()
+        }
+        // The room past each face's far side, up to the nearest face's near side; none where another face covers it.
+        val rooms = spans.map { (_, far) ->
+            val covered = spans.any { (from, to) -> wrapped(far - from, 0.0, TWO_PI) < to - from }
+            far to if (covered) 0.0 else spans.minOf { (from, _) -> wrapped(from - far, 0.0, TWO_PI) }
+        }
+        val (far, room) = rooms.maxBy { it.second }
+        return if (room <= tolerance.angular) null else own.copy(seam = wrapped(far + room / 2, -TWO_PI, TWO_PI))
     }
 
     /** Joins edges until no vertex joins two of one curve. Each join takes one use of an edge away, so it stops within as many. */

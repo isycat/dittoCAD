@@ -82,6 +82,9 @@ class Session(document: Document, title: String, place: String? = null, private 
     // The document as it was when a drag began: everything the drag changes is one edit, undone at once.
     private var gestureStart: Document? = null
 
+    /** Whether a sketch's regions apart from each other, swept together, go on as a derived volume each. */
+    var splitsRegions: Boolean by mutableStateOf(false)
+
     /** Whether code volumes offer their top-level vals' values as controls, as well as their parameters'. */
     var offerValues: Boolean by mutableStateOf(true)
 

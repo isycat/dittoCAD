@@ -85,4 +85,18 @@ class SketchHierarchyTest {
         waitForIdle()
         assertTrue(part.part.linksOf(extrusion).isNotEmpty(), "and follows it again")
     }
+
+    @Test
+    fun aSketchSplitOffIsNamedApartFromTheOneItCameOutOf() {
+        part.newSketch()
+        val sketch = checkNotNull(part.view.sketch.feature)
+        part.editSketch(sketch) { it.withCircle(Placed.Free(Vec2(0.0, 0.0)), Vec2(5.0, 0.0)) }
+        part.editSketch(sketch) { it.withCircle(Placed.Free(Vec2(20.0, 0.0)), Vec2(25.0, 0.0)) }
+        val circle = checkNotNull(sketchOf(part, sketch)).curves.last().id
+        part.view.sketch.picked = listOf(SketchItem.Curve(circle))
+        assertTrue(Workspace(part).runCommand(SketchCommands.SPLIT))
+        val names = part.part.features.map { it.name }
+        assertEquals(names.distinct(), names, "no two sketches share a name")
+        assertEquals("sketch 2", part.part.features.single { sketchOf(part, it.id)?.parent == sketch }.name)
+    }
 }

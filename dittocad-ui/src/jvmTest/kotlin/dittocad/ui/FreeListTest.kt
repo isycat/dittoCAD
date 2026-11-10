@@ -1,0 +1,65 @@
+package dittocad.ui
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.v2.runComposeUiTest
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
+import dittocad.viewport.Camera
+import kotlin.math.PI
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * "N free" opens the list of what can still move (owner report 200): each named as the Elements panel names it, lit in
+ * the drawing while the pointer is on it, picked by a click, added with Shift; nothing is picked by opening it.
+ */
+@OptIn(ExperimentalTestApi::class)
+class FreeListTest {
+    private val part = Session(Part(), "bracket")
+    private val workspace = Workspace(part)
+    private val sketch = FeatureId("F1")
+    private val camera = Camera(Vec3.ZERO, 200.0, -PI / 2, PI / 2)
+    private val size = 800 to 600
+
+    private fun pointer() = SketchPointer(part, sketch, camera, size, reach = 8f)
+
+    private fun pixel(x: Double, y: Double): Offset = camera.project(Vec3(x, y, 0.0), size.first, size.second)!!.pixel.let {
+        Offset(it.x.toFloat(), it.y.toFloat())
+    }
+
+    @Test
+    fun theFreeCountOpensAListToLightAndPickFrom() = runComposeUiTest {
+        part.newSketch()
+        workspace.runKeys("L")
+        pointer().click(pixel(10.0, 10.0), adding = false)
+        pointer().click(pixel(40.0, 30.0), adding = false)
+        workspace.runKeys("Escape")
+        val free = freeItems(part, part.evaluation.sketches.getValue(sketch))
+        setContent { App(workspace) }
+        waitForIdle()
+        onNodeWithTag(SKETCH_FREEDOM).performClick()
+        waitForIdle()
+        assertEquals(emptyList(), part.view.sketch.picked, "opening the list picks nothing")
+        val rows = onAllNodes(hasTestTag(FREE_ROW)).assertCountEquals(free.size)
+        rows[0].performMouseInput { moveTo(center) }
+        waitForIdle()
+        assertEquals(free[0], part.view.sketch.hovered, "the row under the pointer lights its item")
+        rows[0].performMouseInput { click(center) }
+        waitForIdle()
+        assertEquals(listOf(free[0]), part.view.sketch.picked)
+        onNodeWithTag(SKETCH_FREEDOM).performKeyInput { keyDown(Key.ShiftLeft) }
+        rows[1].performMouseInput { click(center) }
+        waitForIdle()
+        assertEquals(listOf(free[0], free[1]), part.view.sketch.picked, "Shift adds")
+    }
+}

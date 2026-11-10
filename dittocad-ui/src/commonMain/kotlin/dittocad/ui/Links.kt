@@ -120,7 +120,7 @@ private fun LinkName(session: Session, link: Link, modifier: Modifier) {
             }
         }
         is Link.Face -> Text(
-            "A face made by ${named(FeatureId(link.face.made.substringBefore('.')))}",
+            session.describe(link.face).replaceFirstChar(Char::uppercase),
             style = MaterialTheme.typography.bodyMedium,
             modifier = modifier,
         )

@@ -90,6 +90,14 @@ class SketchChainTest {
     }
 
     @Test
+    fun aFaceOfEveryVolumeKindIsNamedByWhatMadeIt() {
+        topFaces().forEach { face ->
+            val said = session.describe(linkTo(BodyId(face.body), face.face.name))
+            assertTrue(said.startsWith("a face") && "gone" !in said, "${face.body}: $said")
+        }
+    }
+
+    @Test
     fun aClickWhilePlacingPutsTheSketchOnTheFlatFaceUnderThePointer() {
         topFaces().forEach { face ->
             session.view.select(Selection.Empty)
@@ -155,6 +163,27 @@ class SketchChainTest {
         val xs = pointsOf(sketch).map { it.x }
         assertEquals(listOf(0.0, 25.0), xs.distinct().sorted(), "the right side is 5 mm further out")
         assertEquals(25.0 * 10 * 10, volume(extrusion), 1e-6)
+    }
+
+    @Test
+    fun aWallDraggedKeepsWhatItDoesNotMoveExactlyWhereItWas() {
+        val (sketch, extrusion) = sketchedBox(dimensioned = false, height = "10.123456 mm")
+        val right = handles(extrusion).single { it.name.startsWith("Line side") && it.direction == Vec3.X }
+        session.dragTo(extrusion, checkNotNull(right.drag(right.length + 5.0)))
+        val ys = pointsOf(sketch).map { it.y }.distinct().sorted()
+        assertEquals(2, ys.size)
+        assertEquals(10.123456, ys[1], 1e-12, "the height is not rounded by moving a side")
+    }
+
+    @Test
+    fun aSketchOnAFaceOpensWithItsXAxisToTheRight() {
+        val face = topFaces().first { it.body == "F1" }
+        session.view.select(Selection.Faces(listOf(face)))
+        assertTrue(workspace.runCommand(SketchCommands.SKETCH_ON))
+        val frame = checkNotNull(session.evaluation.sketches[opened()]).frame
+        assertEquals(frame.x, session.view.turningRight)
+        val turned = session.view.camera.turnedTo(frame.z, frame.x)
+        assertEquals(0.0, turned.right.distanceTo(frame.x), 1e-9, "its x axis to the right of the screen")
     }
 
     @Test
@@ -296,8 +325,9 @@ class SketchChainTest {
         dittocad.kernel.check.MassProperties.of(checkNotNull(session.evaluation.bodies[BodyId(feature.value)])).volume
 
     /** A 20 by 10 mm rectangle from the origin, far from the model, its width a dimension where [dimensioned], extruded 10 mm. */
-    private fun sketchedBox(dimensioned: Boolean): Pair<FeatureId, FeatureId> {
-        val corners = listOf(0.0 to 0.0, 20.0 to 0.0, 20.0 to 10.0, 0.0 to 10.0)
+    private fun sketchedBox(dimensioned: Boolean, height: String = "10 mm"): Pair<FeatureId, FeatureId> {
+        val tall = height.removeSuffix(" mm").toDouble()
+        val corners = listOf(0.0 to 0.0, 20.0 to 0.0, 20.0 to tall, 0.0 to tall)
         val ids = listOf(SketchPointId.ORIGIN) + (2..4).map { SketchPointId("P$it") }
         val lines = (0..3).map { SketchCurve.Line(SketchCurveId("C${it + 5}"), ids[it], ids[(it + 1) % 4]) }
         val constraints = listOf(
@@ -305,7 +335,7 @@ class SketchChainTest {
             SketchConstraint.Vertical(lines[1].id),
             SketchConstraint.Horizontal(lines[2].id),
             SketchConstraint.Vertical(lines[3].id),
-            SketchConstraint.VerticalDistance(ids[0], ids[3], "10 mm"),
+            SketchConstraint.VerticalDistance(ids[0], ids[3], height),
         ) + if (dimensioned) listOf(SketchConstraint.HorizontalDistance(ids[0], ids[1], "20 mm")) else emptyList()
         val definition = SketchDefinition(
             SketchPlane.XY,

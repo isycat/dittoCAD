@@ -51,7 +51,11 @@ fun Session.openSketch(sketch: FeatureId) {
             ?: definition.faceLink?.let { link -> planeOf(FaceReference(link.made), listOfNotNull(evaluation.bodies[link.body])) }
             ?: runCatching { planeOf(definition, evaluation.parameters.inScope) }.getOrNull()
     }
-    frame?.let { view.turning = it.z }
+    // Facing it, with its x axis to the right, so what it holds level reads level.
+    frame?.let {
+        view.turningRight = it.x
+        view.turning = it.z
+    }
 }
 
 /** What sweeping a sketch makes: a new volume standing on it, a cut through the part from it, or a volume turned about an axis. */
@@ -90,8 +94,10 @@ fun Session.sweepSketch(sketch: FeatureId, sweep: Sweep) {
             extent = Extent.ThroughAll(if (onFace) Direction.AGAINST else Direction.BOTH),
         )
     }
+    // Regions apart from each other go on as a derived volume each, where that is chosen: made so, one change.
+    val apart = splitsRegions && evaluation.sketches[sketch]?.let { regionGroups(it, profile.regions).size > 1 } == true
     val (next, id) = part.adding(name, definition, element = feature.element)
-    change(next)
+    change(next.updating(id) { it.copy(apart = apart) })
     view.select(Selection.Feature(id))
     // Looked at square on, as a sketch is drawn, what it sweeps would show as its outline, its depth and the handle
     // that drags it pointing at the eye: the view turns three-quarters about the sketch, on the side it was seen from.
@@ -146,6 +152,7 @@ private fun SketchDefinition.withoutDrawn(items: List<SketchItem>): SketchDefini
     return copy(
         points = keptPoints,
         curves = keptCurves,
+        measuredAt = measuredAt.filter { at -> keptCurves.any { it.id == at.curve } },
         constraints = constraints.filter { constraint -> refersOnlyTo(constraint, known, keptCurves.map { it.id }.toSet()) },
     )
 }

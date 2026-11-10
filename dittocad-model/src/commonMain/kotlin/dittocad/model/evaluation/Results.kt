@@ -21,6 +21,9 @@ enum class TargetReason(val included: Boolean) {
     /** The operation's volume overlaps the body. */
     OVERLAPS(true),
 
+    /** A cutting plane crosses the body, leaving some of it on each side. */
+    CROSSES(true),
+
     /** The body is listed as a target. */
     LISTED(true),
 
@@ -164,7 +167,17 @@ class Evaluation(
     val datums: Map<FeatureId, DatumGeometry> = emptyMap(),
     /** For each code feature, where its parameters of a role act on the model, a drag handle's place each. */
     val scriptHandles: Map<FeatureId, List<ScriptHandle>> = emptyMap(),
+    /**
+     * How each body derived from another came to be, by the body it is: a piece a cutting plane left, which the edits of
+     * what it came from reach, and which edits of its own act on alone.
+     */
+    val derived: Map<BodyId, Derivation> = emptyMap(),
+    /** Where each scope stands in the document: the part under null, each element from where what holds it stands. */
+    val offsets: Map<ElementId?, Vec3> = emptyMap(),
 ) {
+    /** Where the scope [element] stands, which what it places by its own numbers is placed from; null for the part. */
+    fun offsetOf(element: ElementId?): Vec3 = offsets[element] ?: Vec3.ZERO
+
     fun targetsOf(feature: FeatureId): TargetResolution? = (outcomes[feature] as? FeatureOutcome.Done)?.targets
 
     fun targetChangesSince(previous: Evaluation): List<TargetChange> = outcomes.keys.sorted().mapNotNull { feature ->

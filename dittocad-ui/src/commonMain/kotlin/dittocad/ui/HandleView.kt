@@ -58,7 +58,8 @@ class HandleActions(val set: (List<Change>) -> Unit, val pick: (List<Handle>) ->
  * setting the numbers as the pointer goes: one edit of [session] that undoes at once. The numbers snap to round steps
  * for the zoom, to steps ten times larger while Ctrl is held, and not at all while Shift is. A press on an arrow let go
  * without moving past the dead zone is a click: it picks the handle, so the next click on the model brings its face
- * there. With [near], the face handles show only near the pointer, and while one is held the others stay as they were.
+ * there. With [near], the handles show only near the pointer, the move handle as one, fading in as it comes close, and
+ * while one is held the others stay as they were.
  */
 @Composable
 fun DragHandles(
@@ -80,12 +81,16 @@ fun DragHandles(
     val pressedAt = remember(heldKey) { view.pointer }
     val drawn = with(density) { drawnHandles(handles, Seen(camera, width, height)) }
     val nearness = with(density) { Nearness(NEAR_FULL.toPx(), NEAR_GONE.toPx()) }
+    val pointer = if (held != null) pressedAt else view.pointer
+    // The move handle fades in as one, as the pointer comes near any part of it.
+    val gizmo = drawn.filter { it.grab !is Grab.Along || it.grab.handle.gizmoAxis != null }
+    val gizmoNear = if (near) gizmo.maxOfOrNull { nearness.of(pointer, it) } ?: 0f else 1f
     val shown = drawn.mapNotNull { handle ->
         val fade = when {
             handle.key == heldKey || (held == null && handle.key == view.overHandle) -> 1f
-            handle.grab !is Grab.Along || handle.grab.handle.gizmoAxis != null -> handle.shown
+            handle in gizmo -> handle.shown * gizmoNear
             !near -> 1f
-            else -> nearness.of(if (held != null) pressedAt else view.pointer, handle)
+            else -> nearness.of(pointer, handle)
         }
         handle.takeIf { fade > 0f }?.let { it to fade }
     }

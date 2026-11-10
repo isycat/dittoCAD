@@ -88,6 +88,7 @@ private fun repointed(
                 false
         }
             ?.let { definition.copy(profile = it) }
+        is FeatureDefinition.Sweep -> moves(definition.profile)?.let { definition.copy(profile = it) }
         else -> null
     }
 }

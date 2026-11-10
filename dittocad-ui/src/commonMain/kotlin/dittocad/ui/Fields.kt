@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -204,7 +205,7 @@ private fun FieldFrame(look: FieldLook, interaction: MutableInteractionSource, e
         else -> Color.Transparent
     }
     Row(
-        Modifier.background(colors.surfaceContainerHigh, MaterialTheme.shapes.small)
+        Modifier.background(FieldFill, MaterialTheme.shapes.small)
             .border(1.dp, outline, MaterialTheme.shapes.small)
             .heightIn(min = FIELD_HEIGHT)
             .padding(horizontal = FIELD_INSET, vertical = 4.dp),
@@ -226,7 +227,7 @@ val LocalGoToParameter = staticCompositionLocalOf<(String) -> Boolean> { { false
 val LocalParameterNames = compositionLocalOf<Set<String>> { emptySet() }
 
 /** A value's text with each name of one of [names] drawn as a link, in [colour] and underlined: Ctrl+click goes to it. */
-private data class ParameterLinks(val names: Set<String>, val colour: Color, val lit: IntRange? = null) : VisualTransformation {
+internal data class ParameterLinks(val names: Set<String>, val colour: Color, val lit: IntRange? = null) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         val linked = AnnotatedString.Builder(text).apply {
             NAME.findAll(text.text).filter { it.value in names }.forEach {
@@ -248,11 +249,11 @@ private data class ParameterLinks(val names: Set<String>, val colour: Color, val
 /** The name the caret at [at] is in or touches in [text], or null where it is on none. */
 fun nameAt(text: String, at: Int): String? = NAME.findAll(text).firstOrNull { at in it.range.first..it.range.last + 1 }?.value
 
-private val NAME = Regex("""[A-Za-z_][A-Za-z0-9_]*""")
+internal val NAME = Regex("""[A-Za-z_][A-Za-z0-9_]*""")
 
 // Every field is this tall at least, with its text this far in from its sides.
 private val FIELD_HEIGHT = 30.dp
-private val FIELD_INSET = 8.dp
+internal val FIELD_INSET = 8.dp
 
 /** Whether what is typed in a field can be taken, and what it comes to. */
 sealed interface FieldCheck {
@@ -281,58 +282,9 @@ fun NumberField(
     action: (@Composable () -> Unit)? = null,
     takesUnchanged: Boolean = false,
 ) {
-    var value by remember(definition) { mutableStateOf(TextFieldValue(definition)) }
-    // When the field took the keyboard, while the click that gave it may still be putting its caret down.
-    var selectingSince by remember { mutableStateOf<TimeMark?>(null) }
-    val text = value.text
-    val home = LocalHome.current
+    val edit = rememberValueEdit(definition, definition, check, onCommit, takesUnchanged)
+    val result = edit.result
     val goTo = LocalGoToParameter.current
-    val result = check(text)
-
-    // Ctrl+click on a name goes to it once the click has put the caret there.
-    var ctrlClicked by remember { mutableStateOf(false) }
-    // With Ctrl held, the parameter's name under the pointer, found on the text as laid out.
-    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    var lit by remember { mutableStateOf<IntRange?>(null) }
-    val names = LocalParameterNames.current
-    val inset = with(LocalDensity.current) { FIELD_INSET.toPx() }
-    val ctrlClicks = Modifier.pointerInput(Unit) {
-        awaitPointerEventScope {
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                if (event.type == PointerEventType.Press && event.keyboardModifiers.isCtrlPressed) ctrlClicked = true
-                // The click that focused it puts its caret down as it is let go, however long it was held.
-                if (event.type == PointerEventType.Release && selectingSince != null) selectingSince = TimeSource.Monotonic.markNow()
-                val at = event.changes.first().position
-                lit = layout?.takeIf { event.keyboardModifiers.isCtrlPressed && event.type != PointerEventType.Exit }?.let { laid ->
-                    val offset = laid.getOffsetForPosition(Offset(at.x - inset, laid.size.height / 2f))
-                    NAME.findAll(value.text).firstOrNull { it.value in names && offset in it.range.first..it.range.last + 1 }?.range
-                }
-            }
-        }
-    }.pointerHoverIcon(if (lit != null) PointerIcon.Hand else PointerIcon.Text, overrideDescendants = true)
-
-    // What was last taken from it, until its definition changes.
-    var taken by remember(definition) { mutableStateOf<String?>(null) }
-
-    // Checked again at the moment it is taken: Escape may have put the definition back since the last composition.
-    // Only Enter takes the definition unchanged; leaving the field never does.
-    fun commit(entered: Boolean) {
-        val now = check(value.text) as? FieldCheck.Valid ?: return
-        // Taken once: leaving the field after Enter, before the new definition comes back, takes nothing again.
-        val changed = now.definition != definition && now.definition != taken
-        val again = entered && takesUnchanged && taken == null
-        if (changed || again) {
-            taken = now.definition
-            onCommit(now.definition)
-        }
-    }
-    val keys = Modifier.valueKeys(
-        home,
-        take = { ctrl -> if (!(ctrl && nameAt(value.text, value.selection.start)?.let(goTo) == true)) commit(entered = true) },
-        putBack = { value = TextFieldValue(definition) },
-    )
-    var focused by remember { mutableStateOf(false) }
     Column(modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -342,39 +294,11 @@ fun NumberField(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.width(LABEL_WIDTH).padding(end = 8.dp),
             )
-            Field(
-                value,
-                { next ->
-                    // Just focused, the caret the click put down gives way to the value selected, but for Ctrl+click.
-                    val placing = selectingSince?.let { it.elapsedNow() < SELECTING } == true && next.text == value.text && !ctrlClicked
-                    value = if (placing) next.copy(selection = valueRange(next.text)) else next
-                    if (next.text != value.text || !placing) selectingSince = null
-                    if (ctrlClicked) {
-                        ctrlClicked = false
-                        nameAt(next.text, next.selection.start)?.let(goTo)
-                    }
-                },
-                Modifier.weight(1f).testTag("$NUMBER_FIELD:$label").then(keys).then(ctrlClicks).onFocusChanged { state ->
-                    if (focused && !state.isFocused) {
-                        if (result is FieldCheck.Valid) commit(entered = false) else value = TextFieldValue(definition)
-                        // Let go, it keeps no selection.
-                        value = value.copy(selection = TextRange(value.text.length))
-                    }
-                    if (!focused && state.isFocused) {
-                        value = value.copy(selection = valueRange(value.text))
-                        selectingSince = TimeSource.Monotonic.markNow()
-                    }
-                    focused = state.isFocused
-                },
-                FieldLook(
-                    invalid = result is FieldCheck.Invalid,
-                    trailing = (result as? FieldCheck.Valid)?.shown?.let {
-                        "= $it"
-                    },
-                    end = action,
-                ),
-                ParameterLinks(names, MaterialTheme.colorScheme.primary, lit),
-                onTextLayout = { layout = it },
+            val evaluated = (result as? FieldCheck.Valid)?.shown?.let { "= $it" }
+            ValueBox(
+                edit,
+                Modifier.weight(1f).testTag("$NUMBER_FIELD:$label"),
+                FieldLook(invalid = result is FieldCheck.Invalid, trailing = evaluated, end = action),
             )
         }
         (result as? FieldCheck.Invalid)?.let {
@@ -386,7 +310,8 @@ fun NumberField(
             )
         }
         // A parameter's name selected in the value: a small Go beside the field takes the user to it.
-        val selected = value.selection.takeIf { focused && !it.collapsed }?.let { value.text.substring(it.min, it.max).trim() }
+        val value = edit.value
+        val selected = value.selection.takeIf { edit.focused && !it.collapsed }?.let { value.text.substring(it.min, it.max).trim() }
         if (selected != null && selected in LocalParameterNames.current) GoTo(selected) { goTo(selected) }
     }
 }
@@ -399,7 +324,7 @@ internal fun valueRange(text: String): TextRange =
 private val TRAILING_UNIT = Regex("""(.*\S)\s+[A-Za-z°µ]+""")
 
 // How long after a field takes the keyboard the click that focused it may still be putting its caret down.
-private val SELECTING = 500.milliseconds
+internal val SELECTING = 500.milliseconds
 
 /** A small button above the end of the field that goes to parameter [name]; it never takes the keyboard. */
 @Composable

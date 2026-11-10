@@ -3,9 +3,16 @@ package dittocad.ui
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.MouseButton
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec2
@@ -13,7 +20,10 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.document.ShownAt
 import dittocad.model.document.SketchConstraint
+import dittocad.model.document.SketchCurve
+import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 import kotlin.math.PI
 import kotlin.test.Test
@@ -77,5 +87,70 @@ class SketchSizesTest {
         assertEquals("50 mm", dimension.value)
         assertTrue(shown().none { it.measured }, "now a dimension, it is no longer measured")
         assertEquals(Vec2(40.0, 30.0).length, 50.0)
+    }
+
+    /** A line 50 mm long with its length a dimension, the sketch open. */
+    private fun dimensionedLine() {
+        part.newSketch()
+        workspace.runKeys("L")
+        pointer().click(pixel(0.0, 0.0), adding = false)
+        pointer().click(pixel(40.0, 30.0), adding = false)
+        workspace.runKeys("Escape")
+        val line = definition().curves.single() as SketchCurve.Line
+        part.editSketch(sketch) { it.constrained(SketchConstraint.Distance(line.start, line.end, "50 mm")) }
+    }
+
+    @Test
+    fun aDimensionsRightButtonPicksItAndItsMenuDeletesIt() = runComposeUiTest {
+        dimensionedLine()
+        setContent { App(workspace) }
+        waitForIdle()
+        onNodeWithTag("$DRIVEN_SIZE:Size 1").performMouseInput { click(center, MouseButton.Secondary) }
+        waitForIdle()
+        assertEquals(listOf<SketchItem>(SketchItem.Constraint(0)), part.view.sketch.picked, "the right button picks the dimension")
+        // The menu's Delete, opened over the panels, beside the sketch inspector's own.
+        onAllNodesWithText("Delete").assertCountEquals(2).onLast().performClick()
+        waitForIdle()
+        assertTrue(definition().constraints.none { it is SketchConstraint.Distance }, "the menu's Delete takes it out")
+    }
+
+    @Test
+    fun aDimensionClickedIsPickedAndDeleteTakesItOutWithItsValueOpen() = runComposeUiTest {
+        dimensionedLine()
+        setContent { App(workspace) }
+        waitForIdle()
+        onNodeWithTag("$DRIVEN_SIZE:Size 1").performClick()
+        waitForIdle()
+        assertEquals(listOf<SketchItem>(SketchItem.Constraint(0)), part.view.sketch.picked, "a click picks it as its value opens")
+        onNodeWithTag(SIZE_EDITOR).performKeyInput { pressKey(Key.Delete) }
+        waitForIdle()
+        assertTrue(definition().constraints.none { it is SketchConstraint.Distance }, "Delete takes it out")
+        onAllNodes(hasTestTag(SIZE_EDITOR)).assertCountEquals(0)
+    }
+
+    @Test
+    fun aMeasuredSizeIsDraggedByItsTextAndStaysThereAndAsADimension() {
+        part.newSketch()
+        workspace.runKeys("L")
+        pointer().click(pixel(0.0, 0.0), adding = false)
+        pointer().click(pixel(40.0, 30.0), adding = false)
+        workspace.runKeys("Escape")
+        val solved = part.evaluation.sketches.getValue(sketch)
+        val measured = sketchSizesShown(definition(), solved, emptyMap()).single()
+        val dragged = measured.dragged(part, sketch, camera, solved.frame, size)
+        val move = checkNotNull(dragged.move) { "a measured size drags by its text" }
+        move.start()
+        move.to(pixel(30.0, 5.0))
+        move.end()
+        val at = definition().measuredAt.single()
+        assertEquals(ShownAt(10.0, -10.0), at.to.let { ShownAt(kotlin.math.round(it.x), kotlin.math.round(it.y)) })
+        val shown = shown().single().annotation as Annotation.Span
+        assertEquals(Vec3(30.0, 5.0, 0.0), shown.label?.let { Vec3(kotlin.math.round(it.x), kotlin.math.round(it.y), it.z) })
+        // Set, it is a dimension shown where the measured size was.
+        sketchSizesShown(definition(), part.evaluation.sketches.getValue(sketch), emptyMap()).single().let { size ->
+            part.editSketch(sketch) { size.set(it, "50 mm") }
+        }
+        assertEquals(at.to, definition().constraints.filterIsInstance<SketchConstraint.Distance>().single().shownAt)
+        assertTrue(definition().measuredAt.isEmpty())
     }
 }

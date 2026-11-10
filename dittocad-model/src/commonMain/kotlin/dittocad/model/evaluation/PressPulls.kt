@@ -2,6 +2,7 @@ package dittocad.model.evaluation
 
 import dittocad.kernel.construct.ExtrusionRoles
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
@@ -10,10 +11,11 @@ import dittocad.model.document.Part
 
 /**
  * [face] pressed or pulled by [distance], as a feature added to [element], or to the part when that is null: the face
- * alone moves, a piece a later feature split as much as a whole face. Returns the part and the new feature's id.
+ * alone moves, a piece a later feature split as much as a whole face, and only on [body] where that is named, as for a
+ * face whose name a split left on several pieces. Returns the part and the new feature's id.
  */
-fun Part.pressingOrPulling(face: FaceName, distance: String, element: ElementId? = null): Pair<Part, FeatureId> =
-    adding(PRESS_PULL, FeatureDefinition.PressPull(FaceReference(face.value), distance), element = element)
+fun Part.pressingOrPulling(face: FaceName, distance: String, element: ElementId? = null, body: BodyId? = null): Pair<Part, FeatureId> =
+    adding(PRESS_PULL, FeatureDefinition.PressPull(FaceReference(face.value), distance, body), element = element)
 
 /**
  * The press-pull whose moved face [face] is, its end away from where it started, so dragging that face again changes

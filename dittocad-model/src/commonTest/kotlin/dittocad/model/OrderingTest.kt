@@ -77,7 +77,7 @@ class OrderingTest {
         assertEquals(listOf(FeatureId("F1")), evaluation.order)
         for (member in listOf("F2", "F3")) {
             val outcome = evaluation.outcomes.getValue(FeatureId(member))
-            assertTrue(outcome is FeatureOutcome.Failed && "F2 and F3" in outcome.problem.message, "$member: $outcome")
+            assertTrue(outcome is FeatureOutcome.Failed && "\"a\" and \"b\"" in outcome.problem.message, "$member: $outcome")
         }
         assertTrue(evaluation.outcomes.getValue(FeatureId("F1")) is FeatureOutcome.Done)
     }

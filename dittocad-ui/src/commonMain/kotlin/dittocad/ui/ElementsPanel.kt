@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AddCircleOutline
@@ -28,7 +26,6 @@ import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -66,7 +64,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import com.isycat.compose.components.HoverTooltip
 import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
 import dittocad.model.document.Element
@@ -92,6 +89,7 @@ const val ROW_PLACE = "row-place"
 const val PART_ROW = "part-row"
 const val ELEMENT_ROW = "element-row"
 const val VOLUME_ROW = "volume-row"
+const val PIECE_ROW = "piece-row"
 
 /** A volume shaping a body: the feature whose volume it is, and whether it adds to the body or takes from it. */
 data class Volume(val feature: FeatureId, val adds: Boolean)
@@ -128,16 +126,18 @@ fun kindOf(feature: Feature): String = when (val definition = feature.definition
     is FeatureDefinition.PressPull -> "press-pull"
     is FeatureDefinition.Blend -> definition.shape.word
     is FeatureDefinition.Revolve -> "revolve"
+    is FeatureDefinition.Sweep -> "sweep"
     is FeatureDefinition.Pattern -> "pattern"
     is FeatureDefinition.Mirror -> "mirror"
     is FeatureDefinition.Shell -> "shell"
     is FeatureDefinition.Draft -> "draft"
+    is FeatureDefinition.Imported -> "import"
     // A cut with a plane is a cut, as any is.
     is FeatureDefinition.PlaneCut -> "cut"
     is FeatureDefinition.Construction -> when (definition.datum) {
         is Datum.Plane -> "plane"
         is Datum.Line -> "line"
-        is Datum.ThroughPoints -> "plane"
+        is Datum.ThroughPoints, is Datum.OnFace, is Datum.Fixed -> "plane"
         is Datum.Point -> "point"
     }
     is FeatureDefinition.Extrude -> when (definition.operation) {
@@ -195,7 +195,7 @@ fun ElementsContent(session: Session) {
 
 @Composable
 private fun PartRow(session: Session, part: Part, editing: Boolean) {
-    val shown = Showing(session.view.drawing.bodiesOf(part.id), session.view.datumsOf(Selection.Part(part.id)))
+    val shown = session.view.shownBy(Selection.Part(part.id))
     val hidden = session.view.isHidden(shown)
     val colors = MaterialTheme.colorScheme
     val opens = { session.view.enterPart(part.id) }
@@ -225,16 +225,21 @@ private fun ScopeRows(session: Session, scope: ElementId?, depth: Int, opened: M
         // The sketch open lists what it is composed of under its own row.
         SketchElementRows(session, sketch.id, STEP * (depth + level))
     }
-    listed.filterNot { item -> sketches.any { item == Selection.Feature(it.id) } }.forEach { item ->
-        when (item) {
-            is Selection.Element -> part.elements.firstOrNull { it.id == item.id }?.let { ElementRows(session, it, depth, opened) }
-            is Selection.Feature -> part.features.firstOrNull { it.id == item.id }?.let { feature ->
-                VolumeRow(session, feature, depth)
-                SketchElementRows(session, feature.id, STEP * depth)
+    // An edit of one piece of a split stands under that piece, on its branch of the fork, not among the rest.
+    val pieceEdits = part.features.filter { it.element == scope && pieceOf(it) in session.evaluation.derived }
+    listed.filterNot { item -> sketches.any { item == Selection.Feature(it.id) } || pieceEdits.any { item == Selection.Feature(it.id) } }
+        .forEach { item ->
+            when (item) {
+                is Selection.Element -> part.elements.firstOrNull { it.id == item.id }?.let { ElementRows(session, it, depth, opened) }
+                is Selection.Feature -> part.features.firstOrNull { it.id == item.id }?.let { feature ->
+                    VolumeRow(session, feature, depth)
+                    SketchElementRows(session, feature.id, STEP * depth)
+                    // A cutting plane's pieces fork after it: they stand under it, and can never be listed before it.
+                    PieceRows(session, feature.id, depth + 1, pieceEdits)
+                }
+                else -> Unit
             }
-            else -> Unit
         }
-    }
 }
 
 /** [element]'s row, and what it holds below it where it is open. */
@@ -247,7 +252,7 @@ private fun ElementRows(session: Session, element: Element, depth: Int, opened: 
 
 @Composable
 private fun ElementRow(session: Session, element: Element, depth: Int, open: Boolean, toggle: () -> Unit) {
-    val shown = Showing(session.bodiesMadeIn(element.id), session.view.datumsOf(Selection.Element(element.id)))
+    val shown = session.view.shownBy(Selection.Element(element.id))
     val hidden = session.view.isHidden(shown)
     // An element with nothing in it has no effect, and says so as a suppressed volume does.
     val empty = session.part.within(element.id).let { inside -> session.part.features.none { it.element in inside } }
@@ -278,14 +283,13 @@ private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
         outcome == null -> "not applied"
         else -> null
     }
-    val made = session.scene.bodies.map { BodyId(it.id) }.filter { it.creator == feature.id }.toSet()
-    val shown = Showing(made, setOfNotNull(feature.id.takeIf { it in session.evaluation.datums }))
+    val shown = session.view.shownBy(Selection.Feature(feature.id))
     val hidden = session.view.isHidden(shown)
     val sketch = feature.definition is FeatureDefinition.Sketch
     val datum = (feature.definition as? FeatureDefinition.Construction)?.datum
     val opens = when {
         sketch -> ({ session.openSketch(feature.id) })
-        session.part.isOperation(feature.id) -> ({ session.view.enter(session.view.editing, feature.id) })
+        session.hasContext(feature.id) -> ({ session.view.enter(session.view.editing, feature.id) })
         else -> null
     }
     // A sketch's row takes another sketch carried to it, to stand inside it.
@@ -294,6 +298,7 @@ private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
         RowLead(depth)
         val failed = outcome is FeatureOutcome.Failed
         val adds = adds(feature)
+        val construction = feature.definition as? FeatureDefinition.Construction
         val icon = when {
             failed -> Icons.Outlined.ErrorOutline
             sketch -> Icons.Outlined.Draw
@@ -306,6 +311,7 @@ private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
             failed -> MaterialTheme.colorScheme.error
             why != null -> MaterialTheme.colorScheme.outline
             sketch -> MaterialTheme.colorScheme.primary
+            construction?.cutting != null -> MaterialTheme.colorScheme.error
             datum != null -> Constructing
             adds -> Included
             else -> MaterialTheme.colorScheme.error
@@ -319,8 +325,78 @@ private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
         }
         LinkMark(session.isLinked(feature.id))
         Caption(kindOf(feature), Modifier.padding(end = if (shown.isEmpty()) 8.dp else 0.dp))
+        // A sketch is no volume: it is drawn while it is edited, and has nothing to hide.
+        if (!sketch) Visibility(session, shown, hidden)
+    }
+}
+
+/** The one piece of a split [feature] acts on alone, if it acts on one alone. */
+private fun pieceOf(feature: Feature): BodyId? = (feature.definition as? FeatureDefinition.PressPull)?.body
+
+/**
+ * The pieces the cutting plane [plane] left, each a derived volume of its own, [depth] steps in; a side that came apart
+ * into several holds them in a composite row, folded open. [edits] are the features that act on one piece alone, each
+ * listed under it.
+ */
+@Composable
+private fun PieceRows(session: Session, plane: FeatureId, depth: Int, edits: List<Feature>) {
+    val pieces = session.evaluation.derived.filterValues { it.by == plane }
+    if (pieces.isEmpty()) return
+    val folded = remember(plane) { mutableStateMapOf<String, Boolean>() }
+    // The pieces of a plane's side may be gathered in a row of their own; all a volume came apart into stand alone.
+    pieces.entries.groupBy { (id, derivation) -> derivation.side?.let { derivation.from to it } ?: id }.forEach { (side, members) ->
+        val key = "$side"
+        PieceSide(
+            session,
+            members.first().let { (id, derivation) ->
+                derivation.side?.let { "${bodyName(session, derivation.from.value)} ${it.word}" }
+                    ?: bodyName(session, id.value)
+            },
+            members.map { it.key },
+            depth,
+            edits,
+            folded[key] != true,
+        ) {
+            folded[key] = folded[key] != true
+        }
+    }
+}
+
+/** The pieces one side of a split left: one alone as its row, several in a composite row named [name] that folds them. */
+@Composable
+private fun PieceSide(
+    session: Session,
+    name: String,
+    pieces: List<BodyId>,
+    depth: Int,
+    edits: List<Feature>,
+    open: Boolean,
+    toggle: () -> Unit,
+) {
+    if (pieces.size == 1) return PieceRow(session, pieces.single(), depth, edits)
+    val shown = session.view.shownBy(Selection.Bodies(pieces))
+    val hidden = session.view.isHidden(shown)
+    TreeRow(session, Selection.Bodies(pieces), PIECE_ROW) {
+        RowLead(depth + 1) { FoldButton(open, toggle) }
+        RowIcon(Icons.Outlined.Category, Included)
+        RowText(name, Modifier.weight(1f), dim = hidden)
         Visibility(session, shown, hidden)
     }
+    if (open) pieces.forEach { PieceRow(session, it, depth + 1, edits) }
+}
+
+/** A derived volume, one piece of a split, and the features that act on it alone under it. */
+@Composable
+private fun PieceRow(session: Session, piece: BodyId, depth: Int, edits: List<Feature>) {
+    val shown = session.view.shownBy(Selection.Body(piece))
+    val hidden = session.view.isHidden(shown)
+    TreeRow(session, Selection.Body(piece), PIECE_ROW) {
+        RowLead(depth)
+        RowIcon(Icons.Outlined.ViewInAr, Included)
+        RowText(bodyName(session, piece.value), Modifier.weight(1f), dim = hidden)
+        Visibility(session, shown, hidden)
+    }
+    edits.filter { pieceOf(it) == piece }.forEach { VolumeRow(session, it, depth + 1) }
 }
 
 /**
@@ -335,26 +411,21 @@ private fun RowLead(depth: Int, fold: (@Composable () -> Unit)? = null) {
 /** Folds or opens an element's row, in the room before its icon. */
 @Composable
 private fun FoldButton(open: Boolean, toggle: () -> Unit) {
-    val name = if (open) "Fold" else "Unfold"
-    HoverTooltip(tooltip = { Tip(name) }) {
-        IconButton(onClick = toggle, modifier = Modifier.size(STEP)) {
-            Icon(
-                if (open) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                name,
-                Modifier.size(FOLD_ICON),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+    val chevron = if (open) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight
+    PanelButton(chevron, if (open) "Fold" else "Unfold", size = STEP, iconSize = FOLD_ICON, onClick = toggle)
 }
 
-/** Shows or hides all [shown] holds together; nothing where it holds nothing. */
+/**
+ * Shows or hides all [shown] holds together, as the hide key does: there on every row that can hold something to hide
+ * from the moment the row is made, and only inert while it holds nothing yet, so no row's buttons move (report 261).
+ */
 @Composable
 private fun Visibility(session: Session, shown: Showing, hidden: Boolean) {
-    if (shown.isEmpty()) return
-    PanelButton(if (hidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (hidden) "Show" else "Hide") {
-        session.view.setHidden(shown, !hidden)
-    }
+    PanelButton(
+        if (hidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+        if (hidden) "Show" else "Hide",
+        enabled = !shown.isEmpty(),
+    ) { session.view.toggleHidden(shown) }
 }
 
 /**
@@ -446,6 +517,8 @@ private fun TreeRow(
                 }
             }
             .graphicsLayer { translationY = if (carried) carry.by.y else 0f }
+            // Lit under the pointer in the shape it is lit in when selected (owner report 236).
+            .clip(MaterialTheme.shapes.small)
             .background(
                 when {
                     target -> colors.primaryContainer

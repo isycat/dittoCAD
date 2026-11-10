@@ -2,7 +2,10 @@ package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Vec3
+import dittocad.viewport.Camera
 import dittocad.viewport.Picking
+import dittocad.viewport.Projection
+import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -33,5 +36,19 @@ class OrbitAboutTest {
     fun theCursorOverNothingTurnsAboutTheGroundUnderIt() {
         val pivot = orbitPivot(sample, aim, OrbitAbout.CURSOR, Offset(4f, size.second - 4f))
         assertEquals(0.0, pivot.z, 1e-9, "on the XY plane: $pivot")
+    }
+
+    @Test
+    fun theCentreOverNothingTurnsAboutTheNearestOfTheThreePlanes() {
+        // Level, above the part, looking along Y: the centre never meets the XY plane, nor the YZ plane it runs along.
+        val level = Camera(Vec3(100.0, 0.0, 200.0), 300.0, yaw = -PI / 2, pitch = 0.0, projection = Projection.PERSPECTIVE)
+        val across = Aim(sample.scene, Picking(sample.scene), level, size, snap = 10f)
+        val pivot = orbitPivot(sample, across, OrbitAbout.CENTRE)
+        assertEquals(0.0, pivot.y, 1e-9, "on the XZ plane: $pivot")
+        assertTrue(pivot.distanceTo(Vec3(100.0, 0.0, 200.0)) < 1e-6, "where the centre meets it: $pivot")
+        // Turned to look along X from beyond it, the YZ plane is the one met first.
+        val alongX = Camera(Vec3(0.0, 300.0, 150.0), 400.0, yaw = 0.0, pitch = 0.1, projection = Projection.PERSPECTIVE)
+        val first = orbitPivot(sample, Aim(sample.scene, Picking(sample.scene), alongX, size, snap = 10f), OrbitAbout.CENTRE)
+        assertEquals(0.0, first.x, 1e-9, "on the YZ plane, met before the XY plane: $first")
     }
 }

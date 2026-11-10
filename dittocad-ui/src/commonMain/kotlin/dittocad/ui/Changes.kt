@@ -35,6 +35,7 @@ private fun partsChange(before: Document, after: Document): String? {
 
 private fun partChange(before: Part, after: Part): String? = orderChange(before, after) ?: when {
     before.name != after.name -> "Rename ${before.name} to ${after.name}"
+    before.origin != after.origin -> "Move ${after.name}"
     before.parameters != after.parameters -> parametersChange(before.parameters, after.parameters, "parameter")
     before.elements != after.elements && before.features == after.features -> elementsChange(before.elements, after.elements)
     else -> featuresChange(before, after)
@@ -63,11 +64,13 @@ private fun elementsChange(before: List<Element>, after: List<Element>): String 
     val moved = after.mapNotNull { element ->
         before.firstOrNull { it.id == element.id && it.parent != element.parent }?.let { it to element }
     }
+    val placed = after.filter { element -> before.any { it.id == element.id && it.origin != element.origin } }
     return when {
         added.size == 1 && removed.isEmpty() -> "Add ${added.single().name}"
         removed.size == 1 && added.isEmpty() -> "Delete ${removed.single().name}"
         renamed.size == 1 -> renamed.single().let { (old, new) -> "Rename ${old.name} to ${new.name}" }
         moved.size == 1 -> moved.single().let { (old, new) -> move(new.name, old.parent, new.parent, after) }
+        placed.size == 1 -> "Move ${placed.single().name}"
         else -> "Change elements"
     }
 }
@@ -109,7 +112,11 @@ private fun definitionChange(before: FeatureDefinition, after: FeatureDefinition
     before is FeatureDefinition.PressPull && after is FeatureDefinition.PressPull && before.distance != after.distance ->
         "Set Distance of $name to ${after.distance}"
     before is FeatureDefinition.Code && after is FeatureDefinition.Code ->
-        if (before.operation != after.operation) operationChange(before.operation, after.operation, name) else "Edit the code of $name"
+        when {
+            before.operation != after.operation -> operationChange(before.operation, after.operation, name)
+            before.origin != after.origin -> "Move $name"
+            else -> "Edit the code of $name"
+        }
     before is FeatureDefinition.Sketch && after is FeatureDefinition.Sketch -> "Edit $name"
     else -> "Change $name"
 }
