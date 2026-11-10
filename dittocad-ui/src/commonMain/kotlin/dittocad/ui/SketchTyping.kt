@@ -135,9 +135,10 @@ private class Typed(
         )
         session.editSketch(feature) { sketch ->
             val drawn = drawnSo(sketch, mode) { it.withRectangle(from, Placed.Free(corner)) }
-            val (a, c) = cornersOf(sketch, drawn, from)
-            val wide = drawn.constrained(SketchConstraint.HorizontalDistance(a, c, first.first))
-            height?.let { wide.constrained(SketchConstraint.VerticalDistance(a, c, it.first)) } ?: wide
+            // Its width along the side from the corner started at, its height up the side across from it.
+            val (a, b, c) = cornersOf(sketch, drawn, from)
+            val wide = drawn.constrained(SketchConstraint.HorizontalDistance(a, b, first.first))
+            height?.let { wide.constrained(SketchConstraint.VerticalDistance(b, c, it.first)) } ?: wide
         }
         mode.placed = emptyList()
     }
@@ -159,13 +160,20 @@ private fun drawnSo(sketch: SketchDefinition, mode: SketchMode, draw: (SketchDef
     return after.copy(curves = after.curves.map { if (it.id in old) it else it.asConstruction(true) })
 }
 
-/** A rectangle's corner it was started from, [from], and the one across from it, as [after] drew it on [before]. */
-private fun cornersOf(before: SketchDefinition, after: SketchDefinition, from: Placed): Pair<SketchPointId, SketchPointId> {
+/**
+ * A rectangle's corner it was started from, [from], the next along its width, and the one across from the first, as
+ * [after] drew it on [before].
+ */
+private fun cornersOf(
+    before: SketchDefinition,
+    after: SketchDefinition,
+    from: Placed,
+): Triple<SketchPointId, SketchPointId, SketchPointId> {
     val made = after.points.map { it.id } - before.points.map { it.id }.toSet()
     // Its corners are made in order: the one started from, unless it was a point already, then the next three.
     val start = (from as? Placed.OnPoint)?.id ?: made.first()
     val rest = if (from is Placed.OnPoint) made else made.drop(1)
-    return start to rest[1]
+    return Triple(start, rest[0], rest[1])
 }
 
 private fun sign(value: Double) = if (value < 0) -1.0 else 1.0

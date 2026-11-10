@@ -19,13 +19,14 @@ sealed interface Tab {
  * The tabs open in the window and the one in front. Commands for a part act on the part in front ([front]); closing
  * the last tab leaves a start page, so the window always shows something. The user's keys, panel places, recent files
  * and how views project are kept in [preferences]; parts are opened and saved through the platform's [documentFiles],
- * where it has them. Parts it opens are evaluated by [evaluations].
+ * where it has them. Parts it opens are evaluated by [evaluations], and their scenes ordered for painting by [ordering].
  */
 class Workspace(
     first: Session,
     preferences: Preferences = RunPreferences(),
     documentFiles: DocumentFiles? = null,
     val evaluations: Evaluations = EvaluateNow,
+    val ordering: Evaluations = EvaluateNow,
 ) {
     var tabs: List<Tab> by mutableStateOf(listOf(Tab.Part(first)))
         private set
@@ -44,6 +45,9 @@ class Workspace(
 
     /** Whether the window was asked to close while parts have changes not saved, until the user says what becomes of them. */
     var quitting: Boolean by mutableStateOf(false)
+
+    /** What each tab has to tell the user, until it is dismissed or the tab closes. */
+    val notices = Notices()
 
     val keymap = Keymap(preferences)
     val panels = PanelPlaces(preferences)
@@ -111,6 +115,7 @@ class Workspace(
         if (index < 0) return
         val rest = tabs - tab
         if (closing == tab) closing = null
+        notices.dismiss(tab)
         if (rest.isEmpty()) {
             tabs = listOf(Tab.Start().also { shown = it })
             return
@@ -137,6 +142,7 @@ class Workspace(
         (tab as? Tab.Part)?.session?.let(viewing::applyTo)
         (tab as? Tab.Part)?.session?.let(modelling::applyTo)
         val start = shown as? Tab.Start
+        start?.let(notices::dismiss)
         tabs = if (start == null) tabs + tab else tabs.map { if (it == start) tab else it }
         shown = tab
     }

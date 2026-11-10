@@ -53,6 +53,21 @@ class StepDocumentsTest {
         assertEquals(opened.document, DocumentFormat.decode(DocumentFormat.encode(opened.document)), "the import is kept as read")
     }
 
+    /** A document of two parts is written as an assembly of them; read as plain STEP, each volume is named by its part. */
+    @Test
+    fun aDocumentOfTwoPartsIsAnAssembly() {
+        val (pair, lid) = document.addingPart("Lid")
+        val two = pair.updatingPart(lid) {
+            it.adding("Cap", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("20 mm", "20 mm"), "3 mm")).first
+        }
+        val text = StepDocuments.write(two, "Kit", evaluator, "2026-11-10T00:00:00Z", embed = false)
+        assertTrue("NEXT_ASSEMBLY_USAGE_OCCURRENCE" in text)
+        val opened = StepDocuments.read(text, "Kit.step")
+        val evaluation = evaluator.evaluate(opened.document, opened.document.parts.single().id)
+        assertEquals(listOf("F1/Bracket/Plate", "F1/Bracket/Peg", "F1/Lid/Cap"), evaluation.bodies.keys.map { it.value })
+        assertEquals(emptyList(), evaluation.problems)
+    }
+
     @Test
     fun aStepxOpensAsTheDocumentItself() {
         val opened = StepDocuments.read(

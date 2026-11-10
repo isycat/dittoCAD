@@ -36,7 +36,7 @@ private val Feature.effect: Effect
         when (definition.operation) {
             Operation.NewBody -> Effect.CREATES
             null -> when (definition) {
-                is FeatureDefinition.PressPull -> Effect.ADDS
+                is FeatureDefinition.FaceMove -> Effect.ADDS
                 is FeatureDefinition.Blend -> Effect.BLENDS
                 is FeatureDefinition.Construction -> if (cutting == null) Effect.CREATES else Effect.SPLITS
                 is FeatureDefinition.Draft -> Effect.DRAFTS
@@ -55,12 +55,6 @@ internal val Feature.scope: TargetScope? get() = definition.targets
 /** What makes the feature a cutting plane; null for any other feature. */
 internal val Feature.cutting: Cutting? get() = (definition as? FeatureDefinition.Construction)?.cutting
 
-/** Whether the feature acts on bodies other features made, so its result depends on them. */
-internal val Feature.readsBodies: Boolean
-    get() = scope != null || definition is FeatureDefinition.PressPull || definition is FeatureDefinition.Blend || faceRead != null ||
-        definition.repeated != null || definition is FeatureDefinition.Shell || definition is FeatureDefinition.Draft ||
-        (definition as? FeatureDefinition.Extrude)?.extent is Extent.UpToFace
-
 /** The face a construction plane lies on, where it is one on a face. */
 internal val Feature.planeOn: FaceLink? get() = ((definition as? FeatureDefinition.Construction)?.datum as? Datum.OnFace)?.link
 
@@ -77,12 +71,12 @@ internal val Feature.link: FaceLink? get() = ((definition as? FeatureDefinition.
  */
 internal fun Feature.dependencies(): Set<FeatureId> = scope?.include?.map {
     it.creator
-}?.toSet().orEmpty() + (definition as? FeatureDefinition.PressPull)?.face?.let(::featuresIn).orEmpty() +
+}?.toSet().orEmpty() + (definition as? FeatureDefinition.FaceMove)?.face?.let(::featuresIn).orEmpty() +
     (definition as? FeatureDefinition.Blend)?.edges?.flatMap { featuresIn(it.first) + featuresIn(it.second) }.orEmpty() +
     faceRead?.let { featuresIn(FaceReference(it.made)) + it.body.creator }.orEmpty() +
     listOfNotNull(definition.repeated, ((definition as? FeatureDefinition.Extrude)?.extent as? Extent.UpTo)?.plane) +
     // An edit of one piece of a split comes after the plane that made it.
-    listOfNotNull((definition as? FeatureDefinition.PressPull)?.body?.creator) +
+    listOfNotNull((definition as? FeatureDefinition.FaceMove)?.body?.creator) +
     (definition as? FeatureDefinition.Shell)?.let { shell ->
         shell.open.flatMap(::featuresIn) + shell.bodies.map { it.creator }
     }.orEmpty() +

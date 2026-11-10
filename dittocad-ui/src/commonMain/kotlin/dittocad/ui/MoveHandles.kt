@@ -126,7 +126,7 @@ fun originOf(definition: FeatureDefinition): List<String>? = when (definition) {
     is FeatureDefinition.Mirror -> (definition.plane as? PlaneReference.Principal)?.origin
     is FeatureDefinition.PlaneCut -> (definition.plane as? PlaneReference.Principal)?.origin
     // An import stands where its file puts it.
-    is FeatureDefinition.PressPull, is FeatureDefinition.Blend, is FeatureDefinition.Revolve, is FeatureDefinition.Shell,
+    is FeatureDefinition.FaceMove, is FeatureDefinition.Blend, is FeatureDefinition.Revolve, is FeatureDefinition.Shell,
     is FeatureDefinition.Imported, is FeatureDefinition.Sweep,
     -> null
 }

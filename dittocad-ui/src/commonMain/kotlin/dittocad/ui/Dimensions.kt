@@ -139,6 +139,7 @@ fun Dimensions(
                                 menuOn(size.key) { items.menu(size, centre) }
                             },
                         )
+                        .pointerTarget()
                         .clickable {
                             items.pick(size)
                             edit(size.key)

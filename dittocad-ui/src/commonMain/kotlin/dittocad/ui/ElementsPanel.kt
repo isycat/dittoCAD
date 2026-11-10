@@ -14,14 +14,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Category
-import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.JoinInner
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -75,6 +71,7 @@ import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.word
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -123,7 +120,7 @@ fun kindOf(feature: Feature): String = when (val definition = feature.definition
     // What it does to the bodies is its icon's to say, as an extrusion's is.
     is FeatureDefinition.Code -> "code"
     is FeatureDefinition.Sketch -> "sketch"
-    is FeatureDefinition.PressPull -> "press-pull"
+    is FeatureDefinition.FaceMove -> definition.word
     is FeatureDefinition.Blend -> definition.shape.word
     is FeatureDefinition.Revolve -> "revolve"
     is FeatureDefinition.Sweep -> "sweep"
@@ -140,21 +137,9 @@ fun kindOf(feature: Feature): String = when (val definition = feature.definition
         is Datum.ThroughPoints, is Datum.OnFace, is Datum.Fixed -> "plane"
         is Datum.Point -> "point"
     }
-    is FeatureDefinition.Extrude -> when (definition.operation) {
-        Operation.NewBody -> "extrude"
-        is Operation.Cut -> "cut"
-        is Operation.Add -> "add"
-        is Operation.Intersect -> "intersect"
-    }
+    // An extrusion that cuts, adds or intersects is an extrusion all the same (owner report 215); its icon says which.
+    is FeatureDefinition.Extrude -> "extrude"
 }
-
-/** Whether a feature adds material, as making or adding to a body does, rather than taking it away. */
-private fun adds(feature: Feature): Boolean = when (feature.definition.operation) {
-    is Operation.Cut, is Operation.Intersect -> false
-    else -> true
-}
-
-private fun intersects(feature: Feature): Boolean = feature.definition.operation is Operation.Intersect
 
 /** Opens the part's right-button menu at a place in the window, for what was just picked. */
 val LocalRowMenu = staticCompositionLocalOf<(Offset) -> Unit> { {} }
@@ -297,26 +282,12 @@ private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
     TreeRow(session, Selection.Feature(feature.id), VOLUME_ROW, opens = opens, carries = true, takes = takes) {
         RowLead(depth)
         val failed = outcome is FeatureOutcome.Failed
-        val adds = adds(feature)
-        val construction = feature.definition as? FeatureDefinition.Construction
-        val icon = when {
-            failed -> Icons.Outlined.ErrorOutline
-            sketch -> Icons.Outlined.Draw
-            datum != null -> iconOf(datum)
-            adds -> Icons.Outlined.AddCircleOutline
-            intersects(feature) -> Icons.Outlined.JoinInner
-            else -> Icons.Outlined.RemoveCircleOutline
-        }
         val tint = when {
             failed -> MaterialTheme.colorScheme.error
             why != null -> MaterialTheme.colorScheme.outline
-            sketch -> MaterialTheme.colorScheme.primary
-            construction?.cutting != null -> MaterialTheme.colorScheme.error
-            datum != null -> Constructing
-            adds -> Included
-            else -> MaterialTheme.colorScheme.error
+            else -> tintOf(feature)
         }
-        RowIcon(icon, tint)
+        RowIcon(if (failed) Icons.Outlined.ErrorOutline else iconOf(feature), tint, wordOf(feature))
         Column(Modifier.weight(1f)) {
             RowName(session, Selection.Feature(feature.id), feature.name, dim = why != null || hidden) { name ->
                 session.update(feature.id) { it.copy(name = name) }
@@ -331,7 +302,7 @@ private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
 }
 
 /** The one piece of a split [feature] acts on alone, if it acts on one alone. */
-private fun pieceOf(feature: Feature): BodyId? = (feature.definition as? FeatureDefinition.PressPull)?.body
+private fun pieceOf(feature: Feature): BodyId? = (feature.definition as? FeatureDefinition.FaceMove)?.body
 
 /**
  * The pieces the cutting plane [plane] left, each a derived volume of its own, [depth] steps in; a side that came apart
@@ -448,6 +419,8 @@ private fun TreeRow(
     val carry = LocalRowCarry.current
     val carried = carry?.carried == stands
     val target = takes != null && (carry?.over as? Drop.Inside)?.into == takes
+    // What is picked on the model lives here: lit faintly, so the row says where (owner report 257).
+    val holds = session.holdsPick(stands)
     DisposableEffect(carry, stands, takes) { onDispose { carry?.forget(stands, takes) } }
     // Where the pointer was pressed on the row, as the row stands, not as it is drawn while carried.
     var pressedAt by remember { mutableStateOf<Offset?>(null) }
@@ -524,10 +497,12 @@ private fun TreeRow(
                     target -> colors.primaryContainer
                     carried -> colors.surfaceContainerHighest
                     selected -> colors.secondaryContainer
+                    holds -> colors.secondaryContainer.copy(alpha = HOLDS_PICK)
                     else -> Color.Transparent
                 },
                 MaterialTheme.shapes.small,
             )
+            .pointerTarget()
             .clickable {
                 renameLater?.cancel()
                 when {
@@ -549,7 +524,8 @@ private fun TreeRow(
 }
 
 @Composable
-private fun RowIcon(icon: ImageVector, tint: Color) = Icon(icon, null, Modifier.padding(horizontal = 6.dp).size(ROW_ICON), tint = tint)
+private fun RowIcon(icon: ImageVector, tint: Color, description: String? = null) =
+    Icon(icon, description, Modifier.padding(horizontal = 6.dp).size(ROW_ICON), tint = tint)
 
 /**
  * A row's [name], or, while [stands] is being renamed, a field holding it, all selected to type over: Enter or leaving
@@ -611,3 +587,6 @@ private val ROW_ICON = 18.dp
 private val STEP = 22.dp
 private val FOLD_ICON = 16.dp
 private val PLACE_LINE = 2.dp
+
+// How strongly a row is lit whose volume or element holds what is picked on the model.
+private const val HOLDS_PICK = 0.4f

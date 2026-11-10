@@ -25,6 +25,7 @@ fun HeadsUp(session: Session, modifier: Modifier) {
     when {
         view.sketch.typed != null -> Readout(checkNotNull(view.sketch.typed), null, modifier)
         view.sketch.placing -> Readout(placingText(view.sketch.aimed, session::nameOf), null, modifier)
+        view.pickingCurves != null -> Readout(PICK_PATH, null, modifier)
         view.pickingFace != null -> {
             val text = when (session.part.features.firstOrNull { it.id == view.pickingFace }?.definition) {
                 is FeatureDefinition.Mirror -> MIRROR_IN_FACE
@@ -56,6 +57,7 @@ fun HeadsUp(session: Session, modifier: Modifier) {
 
 // What an extrusion waiting for a face to run up to shows, and a mirror waiting for one to reflect in.
 private const val UP_TO_FACE = "Up to a flat face"
+private const val PICK_PATH = "Along the curves picked"
 private const val MIRROR_IN_FACE = "Mirror in a flat face"
 private const val CUT_WITH_FACE = "Cut with a flat face"
 

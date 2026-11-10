@@ -6,7 +6,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Adjust
 import androidx.compose.material.icons.outlined.East
 import androidx.compose.material.icons.outlined.HorizontalRule
-import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -31,7 +30,7 @@ import dittocad.viewport.Scene
 
 /** The icon of construction geometry [datum], wherever it stands for it: a plane sheets, a line, a ray an arrow, a point. */
 fun iconOf(datum: Datum): ImageVector = when (datum) {
-    is Datum.Plane, is Datum.ThroughPoints, is Datum.OnFace, is Datum.Fixed -> Icons.Outlined.Layers
+    is Datum.Plane, is Datum.ThroughPoints, is Datum.OnFace, is Datum.Fixed -> PlaneIcon
     is Datum.Line -> if (datum.runs == Direction.BOTH) Icons.Outlined.HorizontalRule else Icons.Outlined.East
     is Datum.Point -> Icons.Outlined.Adjust
 }

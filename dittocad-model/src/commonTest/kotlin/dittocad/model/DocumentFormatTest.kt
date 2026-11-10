@@ -59,6 +59,27 @@ class DocumentFormatTest {
     }
 
     @Test
+    fun aScriptSavedBeforeVersion41ReadsWithTodaysTypeNames() {
+        val old = """
+            val tank: Volume = 2.mm * 3.mm * 4.mm // a Volume, the cubic measure
+            val made: DeclaredVolume = volume(box(1.mm, 1.mm, 1.mm))
+            volume("Volume", box(1.mm, 1.mm, 1.mm)) /* "Volume" stays a name */
+            val VolumeX = 1
+        """.trimIndent()
+        val now = """
+            val tank: VolumeMeasure = 2.mm * 3.mm * 4.mm // a Volume, the cubic measure
+            val made: Volume = volume(box(1.mm, 1.mm, 1.mm))
+            volume("Volume", box(1.mm, 1.mm, 1.mm)) /* "Volume" stays a name */
+            val VolumeX = 1
+        """.trimIndent()
+        val saved = DocumentFormat.encode(Document.of(Part().adding("block", FeatureDefinition.Code(old)).first))
+        fun read(version: Int) = DocumentFormat.decode(saved.replace("\"version\": ${Document.VERSION}", "\"version\": $version"))
+            .parts.single().features.single().definition as FeatureDefinition.Code
+        assertEquals(now, read(40).source, "names written as code are today's; strings, comments and other words stay")
+        assertEquals(old, read(Document.VERSION).source, "a script saved now is read as it is")
+    }
+
+    @Test
     fun aProgramFromBeforeVersionFiveIsRefusedWithTheFeatureNamed() {
         val saved = legacyFile(Part().adding("block", FeatureDefinition.Code("body block = box(1 mm, 1 mm, 1 mm)")).first, null)
         val failure = assertFailsWith<IllegalArgumentException> { DocumentFormat.decode(saved) }

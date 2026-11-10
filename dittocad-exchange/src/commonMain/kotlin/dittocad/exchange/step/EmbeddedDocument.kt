@@ -29,6 +29,9 @@ object EmbeddedDocument {
     /** The descriptive items holding the document's text, in order. */
     const val DOCUMENT = "dittoCAD document"
 
+    /** The record of the items it is held in. */
+    private const val ITEM = "DESCRIPTIVE_REPRESENTATION_ITEM"
+
     /** The prefix the hash is written with, naming how it was made. */
     private const val SHA256 = "sha256:"
 
@@ -45,15 +48,15 @@ object EmbeddedDocument {
     /** The document embedded in [file], current or changed, or null when it holds none. */
     fun read(file: StepFile): Embedded? {
         val items = file.ofType("REPRESENTATION").map { representation ->
-            representation.attributes()[1].items().map { file[it] }.filter { it.has("DESCRIPTIVE_REPRESENTATION_ITEM") }
-        }.firstOrNull { items -> items.any { it.attributes()[0].text() == GEOMETRY } } ?: return null
+            representation.attributes("REPRESENTATION")[1].items().map { file[it] }.filter { it.has("DESCRIPTIVE_REPRESENTATION_ITEM") }
+        }.firstOrNull { items -> items.any { it.attributes(ITEM)[0].text() == GEOMETRY } } ?: return null
         val (name, value) = 0 to 1
-        val recorded = items.first { it.attributes()[name].text() == GEOMETRY }.attributes()[value].text()
+        val recorded = items.first { it.attributes(ITEM)[name].text() == GEOMETRY }.attributes(ITEM)[value].text()
         if (recorded != geometryHash(file)) return Embedded.Changed
         return Embedded.Current(
             items.filter {
-                it.attributes()[name].text() == DOCUMENT
-            }.joinToString("") { it.attributes()[value].text() },
+                it.attributes(ITEM)[name].text() == DOCUMENT
+            }.joinToString("") { it.attributes(ITEM)[value].text() },
         )
     }
 

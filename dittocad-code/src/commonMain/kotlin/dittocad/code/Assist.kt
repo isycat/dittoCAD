@@ -96,4 +96,12 @@ interface Assist {
      * read.
      */
     fun renamed(source: String, caret: Int, name: String): String? = null
+
+    /**
+     * [source] with every place it reads the model's parameter [from] reading [to] instead, the rest as written: names
+     * the source declares itself, and words in strings or comments, stay. Null where [to] is not a name, or is declared
+     * where one of those reads is, so renaming would change what it reads; a language that cannot say where its names
+     * lead renames nothing.
+     */
+    fun withModelNameRenamed(source: String, from: String, to: String): String? = null
 }

@@ -1,0 +1,105 @@
+package dittocad.ui
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.ChangeHistory
+import androidx.compose.material.icons.outlined.Details
+import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.JoinInner
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.RoundedCorner
+import androidx.compose.material.icons.outlined.ViewInAr
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.unit.dp
+import dittocad.model.document.BlendShape
+import dittocad.model.document.Feature
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.Operation
+import dittocad.model.evaluation.cuts
+
+/**
+ * How a feature looks wherever it is listed, one look for each kind (owner reports 215, 226 and 228; the colours are in
+ * interface-design.md): what makes or changes a volume by an operation shows the operation, a new volume, an add, a cut
+ * or an intersection, whatever made it, so an extrusion that cuts is an extrusion with a cut's icon; construction
+ * geometry its shape; what reshapes a volume in place its own icon.
+ */
+fun iconOf(feature: Feature): ImageVector = when (val definition = feature.definition) {
+    is FeatureDefinition.Sketch -> Icons.Outlined.Draw
+    is FeatureDefinition.Construction -> iconOf(definition.datum)
+    is FeatureDefinition.FaceMove -> iconOf(if (definition.cuts) Operation.Cut() else Operation.Add())
+    is FeatureDefinition.Shell -> Icons.Outlined.Inventory2
+    is FeatureDefinition.Draft -> Icons.Outlined.Details
+    is FeatureDefinition.Blend -> if (definition.shape == BlendShape.CHAMFER) Icons.Outlined.ChangeHistory else Icons.Outlined.RoundedCorner
+    is FeatureDefinition.Imported -> Icons.Outlined.ViewInAr
+    else -> iconOf(definition.operation)
+}
+
+/** The icon of what [operation] does: a new volume, an add, a cut, an intersection. */
+fun iconOf(operation: Operation?): ImageVector = when (operation) {
+    is Operation.Add -> Icons.Outlined.AddCircleOutline
+    is Operation.Cut -> Icons.Outlined.RemoveCircleOutline
+    is Operation.Intersect -> Icons.Outlined.JoinInner
+    else -> Icons.Outlined.ViewInAr
+}
+
+/** What [feature] does to the volumes, in a word, for its icon: "New volume", "Add", "Cut", "Intersect"; null where it has no operation. */
+fun wordOf(feature: Feature): String? = when (feature.definition.operation) {
+    null -> (feature.definition as? FeatureDefinition.FaceMove)?.let { if (it.cuts) "Cut" else "Add" }
+    is Operation.Add -> "Add"
+    is Operation.Cut -> "Cut"
+    is Operation.Intersect -> "Intersect"
+    Operation.NewBody -> "New volume"
+}
+
+/**
+ * The colour of [feature]'s icon: green where it makes or adds volume, red where it takes volume away (a cut, an
+ * intersection, a cutting plane), the neutral yellow for construction geometry, the accent for a sketch, and the
+ * muted text colour for what reshapes a volume in place.
+ */
+@Composable
+fun tintOf(feature: Feature): Color {
+    val colors = MaterialTheme.colorScheme
+    return when (val definition = feature.definition) {
+        is FeatureDefinition.Sketch -> colors.primary
+        is FeatureDefinition.Construction -> if (definition.cutting != null) colors.error else Constructing
+        is FeatureDefinition.Imported -> Included
+        is FeatureDefinition.FaceMove -> if (definition.cuts) colors.error else Included
+        else -> when (definition.operation) {
+            null -> colors.onSurfaceVariant
+            is Operation.Cut, is Operation.Intersect -> colors.error
+            else -> Included
+        }
+    }
+}
+
+/** A plane: a flat sheet seen at a slant, a rectangle as the owner asked (226), drawn in outline as the icons are. */
+val PlaneIcon: ImageVector by lazy {
+    ImageVector.Builder("Plane", ICON.dp, ICON.dp, ICON, ICON).path(
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = STROKE,
+        strokeLineJoin = StrokeJoin.Round,
+    ) {
+        moveTo(LEFT_TOP, TOP)
+        lineTo(RIGHT_TOP, TOP)
+        lineTo(RIGHT_BOTTOM, BOTTOM)
+        lineTo(LEFT_BOTTOM, BOTTOM)
+        close()
+    }.build()
+}
+
+// The plane's corners on a 24 unit square, as Material's icons are drawn, and the width of its outline.
+private const val ICON = 24f
+private const val STROKE = 2f
+private const val TOP = 6f
+private const val BOTTOM = 18f
+private const val LEFT_TOP = 7f
+private const val RIGHT_TOP = 22f
+private const val RIGHT_BOTTOM = 17f
+private const val LEFT_BOTTOM = 2f

@@ -7,6 +7,7 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.NormalFoot
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.TouchingBranch
+import dittocad.kernel.geometry.closing
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -58,7 +59,11 @@ private fun Face.integrands(uv: Vec2): Integrals {
     )
 }
 
-/** `∮ H(u, v) du` around every loop, with `H(u, v) = ∫ g(u, s) ds` from `s = 0` to `v`, in the loops' stored direction. */
+/**
+ * `∮ H(u, v) du` around every loop, with `H(u, v) = ∫ g(u, s) ds` from a fixed `s` to `v`, in the loops' stored
+ * direction. The fixed `s` is where the surface closes to a point, if it does, and 0 otherwise: a face with a corner
+ * there has no edge along that side of its parameters, and H is nothing along it.
+ */
 private fun Face.boundaryIntegral(): Integrals = loops
     .flatMap { it.coedges }
     .fold(Integrals.ZERO) { sum, coedge -> sum + coedgeIntegral(coedge) }
@@ -69,14 +74,15 @@ private fun Face.coedgeIntegral(coedge: Coedge): Integrals {
     val to = coedge.endParameter
     val along = if (surface is Plane && curve is Line) TWO_POINT else SIXTEEN_POINT
     val across = if (surface.linearInV) TWO_POINT else EIGHT_POINT
+    val base = surface.closing()?.level ?: 0.0
     return breaks(curve, from, to).zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
         sum + gauss(a, b, along) { t ->
             val uv = surface.parameters(curve.point(t))
             val du = surface.uRate(uv, curve.derivative(t))
             when {
                 du == 0.0 -> Integrals.ZERO
-                surface.linearInV -> gauss(0.0, uv.y, across) { v -> integrands(Vec2(uv.x, v)) } * du
-                else -> acrossTo(uv.y, across) { v -> integrands(Vec2(uv.x, v)) } * du
+                surface.linearInV -> gauss(base, uv.y, across) { v -> integrands(Vec2(uv.x, v)) } * du
+                else -> acrossFrom(base, uv.y, across) { v -> integrands(Vec2(uv.x, v)) } * du
             }
         }
     }
@@ -123,12 +129,13 @@ private const val CONTACT_PIECES_PER_TURN = 64.0
 private const val MAX_PIECE_ANGLE = PI / 4.0
 
 /**
- * The integral of [f] from 0 to [to] by [rule], in pieces of at most [MAX_PIECE_ANGLE]: a torus's tube angle or a
+ * The integral of [f] from [from] to [to] by [rule], in pieces of at most [MAX_PIECE_ANGLE]: a torus's tube angle or a
  * sphere's latitude can run most of a turn, further than one rule integrates their sines and cosines exactly.
  */
-private fun acrossTo(to: Double, rule: List<Pair<Double, Double>>, f: (Double) -> Integrals): Integrals {
-    val pieces = max(1, ceil(abs(to) / MAX_PIECE_ANGLE).toInt())
-    return (0 until pieces).fold(Integrals.ZERO) { sum, k -> sum + gauss(to * k / pieces, to * (k + 1) / pieces, rule, f) }
+private fun acrossFrom(from: Double, to: Double, rule: List<Pair<Double, Double>>, f: (Double) -> Integrals): Integrals {
+    val pieces = max(1, ceil(abs(to - from) / MAX_PIECE_ANGLE).toInt())
+    val step = (to - from) / pieces
+    return (0 until pieces).fold(Integrals.ZERO) { sum, k -> sum + gauss(from + step * k, from + step * (k + 1), rule, f) }
 }
 
 /** The integral of [f] from [a] to [b] by the symmetric Gauss–Legendre [rule]. */

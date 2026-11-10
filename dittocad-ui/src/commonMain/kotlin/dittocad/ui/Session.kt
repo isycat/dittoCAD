@@ -6,7 +6,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.TextFieldValue
 import dittocad.code.kotlin.KotlinScripts
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.Tessellator
+import dittocad.kernel.topology.Body
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.ElementId
@@ -17,6 +20,8 @@ import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.Problem
+import dittocad.numbers.Message
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
@@ -116,6 +121,12 @@ class Session(document: Document, title: String, place: String? = null, private 
     private var past: List<Document> by mutableStateOf(emptyList())
     private var future: List<Document> by mutableStateOf(emptyList())
 
+    /**
+     * The document as a feature was just made, the value it is made around open for typing: that value typed is one
+     * edit with the making. Null once anything else changed.
+     */
+    internal var made: Document? = null
+
     val canUndo: Boolean get() = past.isNotEmpty()
     val canRedo: Boolean get() = future.isNotEmpty()
 
@@ -173,7 +184,7 @@ class Session(document: Document, title: String, place: String? = null, private 
         val own = evaluation.featureBodies[feature].orEmpty()
         val drawn = own.map { (id, body) ->
             scene.bodies.firstOrNull { it.id == id.value && it.body === body }
-                ?: SceneBody(id.value, body, tessellator.mesh(body).orThrow(), colourOf(id))
+                ?: SceneBody(id.value, body, meshOf(body).first, colourOf(id))
         }
         val around = scene.bodies.filter { BodyId(it.id) !in own }
         return Scene(drawn + around)
@@ -189,7 +200,7 @@ class Session(document: Document, title: String, place: String? = null, private 
         tools[feature]?.let { return it }
         val body = evaluation.tools[feature] ?: return null
         val adds = part.features.firstOrNull { it.id == feature }?.definition?.operation is Operation.Add
-        return SceneBody(TOOL + feature.value, body, tessellator.mesh(body).orThrow(), if (adds) ADD_COLOUR else TOOL_COLOUR)
+        return SceneBody(TOOL + feature.value, body, meshOf(body).first, if (adds) ADD_COLOUR else TOOL_COLOUR)
             .also { tools[feature] = it }
     }
 
@@ -201,7 +212,7 @@ class Session(document: Document, title: String, place: String? = null, private 
         }
         val drawn = own.map { (id, body) ->
             scene.bodies.firstOrNull { it.id == id.value && it.body === body }
-                ?: SceneBody(id.value, body, tessellator.mesh(body).orThrow(), colourOf(id))
+                ?: SceneBody(id.value, body, meshOf(body).first, colourOf(id))
         }
         return Scene(drawn + around)
     }
@@ -224,7 +235,10 @@ class Session(document: Document, title: String, place: String? = null, private 
     private fun edit(next: Document) {
         // What changes nothing is no edit, and nothing to undo.
         if (next == document) return
-        if (gestureStart == null) {
+        // The value typed into what was just made, before anything else changed, is part of making it.
+        val valuing = made === document && view.opening?.let { valuesOnly(it.feature, next) } == true
+        made = null
+        if (gestureStart == null && !valuing) {
             past = (past + document).takeLast(HISTORY)
             future = emptyList()
         }
@@ -252,24 +266,55 @@ class Session(document: Document, title: String, place: String? = null, private 
     // A part not evaluated yet, as one just added is until its result comes: nothing in it is known.
     private val unevaluated by lazy { PartResult(Part(), emptyList(), Evaluator().evaluate(Part()), Scene(emptyList())) }
 
+    /**
+     * [body]'s mesh for the view, and why any face of it, made by [feature], could not be meshed: such a face is left out of
+     * the view, the rest drawn, and the window goes on, where one face the mesher refuses once stopped it.
+     */
+    private fun meshOf(body: Body, feature: FeatureId? = null): Pair<BodyMesh, List<Problem>> = when (val whole = tessellator.mesh(body)) {
+        is Outcome.Done -> whole.value to emptyList()
+        is Outcome.Failed -> {
+            val faces = body.faces.map { face -> face to tessellator.mesh(Body(listOf(face))) }
+            val drawn = faces.mapNotNull { (_, mesh) -> (mesh as? Outcome.Done)?.value }
+            val refused = faces.mapNotNull { (face, mesh) ->
+                (mesh as? Outcome.Failed)?.failure?.let { failure ->
+                    Problem(
+                        Message.of("${face.name} cannot be drawn: ") + failure.said,
+                        feature,
+                        at = failure.at,
+                        faces = listOf(face.name),
+                    )
+                }
+            }
+            BodyMesh(drawn.flatMap { it.faces }, drawn.flatMap { it.edges }.distinctBy { it.edge }) to refused
+        }
+    }
+
     /** Evaluates every part of [next], taking from [previous] the result of each part neither it nor the document's parameters changed. */
     private fun evaluate(next: Document, previous: Evaluated?): Evaluated {
         val start = TimeSource.Monotonic.markNow()
         val parts = next.parts.mapIndexed { index, part ->
             val kept = previous?.parts?.get(part.id)?.takeIf { it.part == part && it.shared == next.parameters && it.colours == index }
-            part.id to (kept ?: evaluatePart(next, part, index))
+            part.id to (kept ?: evaluatePart(next, part, index, previous?.parts?.get(part.id)))
         }.toMap()
         return Evaluated(parts, start.elapsedNow())
     }
 
-    private fun evaluatePart(document: Document, part: Part, colours: Int): PartResult {
-        val evaluation = evaluator.evaluate(document, part.id)
+    /**
+     * Evaluates [part] of [document], its bodies coloured from [colours] along the palette; a body the evaluator hands
+     * back as it was in [previous], unchanged by the edit, keeps the mesh it had there and the faces it could not draw,
+     * so an edit meshes only what it changed.
+     */
+    private fun evaluatePart(document: Document, part: Part, colours: Int, previous: PartResult? = null): PartResult {
+        val evaluated = evaluator.evaluate(document, part.id)
+        val before = previous?.meshes.orEmpty()
+        val meshes = evaluated.bodies.entries.associate { (id, body) -> body to (before[body] ?: meshOf(body, id.creator)) }
         val scene = Scene(
-            evaluation.bodies.entries.mapIndexed { index, (id, body) ->
-                SceneBody(id.value, body, tessellator.mesh(body).orThrow(), PALETTE[(colours + index) % PALETTE.size])
+            evaluated.bodies.entries.mapIndexed { index, (id, body) ->
+                SceneBody(id.value, body, meshes.getValue(body).first, PALETTE[(colours + index) % PALETTE.size])
             },
         )
-        return PartResult(part, document.parameters, evaluation, scene, colours)
+        val refused = meshes.values.flatMap { it.second }
+        return PartResult(part, document.parameters, evaluated.withProblems(refused), scene, colours, meshes)
     }
 
     /**
@@ -282,6 +327,8 @@ class Session(document: Document, title: String, place: String? = null, private 
         val evaluation: Evaluation,
         val scene: Scene,
         internal val colours: Int = 0,
+        /** Each body's mesh, with the problems of the faces it could not draw, for the next evaluation to keep. */
+        internal val meshes: Map<Body, Pair<BodyMesh, List<Problem>>> = emptyMap(),
     ) {
         internal val inPlace = HashMap<ElementId, Scene>()
         internal val inOperation = HashMap<FeatureId, Scene>()

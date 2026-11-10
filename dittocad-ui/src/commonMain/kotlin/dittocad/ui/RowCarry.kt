@@ -6,10 +6,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.reparentingSketch
 
 /**
@@ -156,6 +158,27 @@ fun Part.movingInto(item: Selection, into: ElementId?): Part? = when (item) {
         ?.takeIf { it.parent != into && (into == null || into !in within(item.id)) }
         ?.let { copy(elements = elements.map { element -> if (element.id == item.id) element.copy(parent = into) else element }) }
     else -> null
+}
+
+/**
+ * Whether what is picked on the model, faces, edges or corners, lives in [item]'s row (owner report 257): made by that
+ * volume, or by a volume inside that element. Its row and those of the elements round it light faintly to say where.
+ */
+fun Session.holdsPick(item: Selection): Boolean {
+    val makers = when (val picked = view.selection) {
+        is Selection.Faces -> picked.faces.map { makerOf(it.face.name) }
+        is Selection.Edges -> picked.edges.map { BodyId(it.body).creator }
+        is Selection.Vertices -> picked.vertices.map { BodyId(it.body).creator }
+        is Selection.Mixed ->
+            picked.faces.map { makerOf(it.face.name) } + picked.edges.map { BodyId(it.body).creator } +
+                picked.vertices.map { BodyId(it.body).creator }
+        else -> return false
+    }.toSet()
+    return when (item) {
+        is Selection.Feature -> item.id in makers
+        is Selection.Element -> part.within(item.id).let { inside -> part.features.any { it.id in makers && it.element in inside } }
+        else -> false
+    }
 }
 
 /**

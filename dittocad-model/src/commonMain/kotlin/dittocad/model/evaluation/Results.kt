@@ -5,6 +5,8 @@ import dittocad.code.ExactQuantity
 import dittocad.code.ParameterRole
 import dittocad.code.Script
 import dittocad.code.Span
+import dittocad.code.parseMaths
+import dittocad.code.readNames
 import dittocad.code.units.Quantity
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -13,6 +15,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.numbers.Message
 
@@ -174,7 +177,27 @@ class Evaluation(
     val derived: Map<BodyId, Derivation> = emptyMap(),
     /** Where each scope stands in the document: the part under null, each element from where what holds it stands. */
     val offsets: Map<ElementId?, Vec3> = emptyMap(),
+    /** The parameter names each feature's expressions or script read. */
+    val reads: Map<FeatureId, Set<String>> = emptyMap(),
 ) {
+    /** This evaluation with [more] problems found after it, as faces the view could not draw. */
+    fun withProblems(more: List<Problem>): Evaluation = if (more.isEmpty()) {
+        this
+    } else {
+        Evaluation(
+            order, bodies, parameters, outcomes, tools, problems + more, elementBodies, sketches, scripts, featureBodies, datums,
+            scriptHandles, derived, offsets, reads,
+        )
+    }
+
+    /**
+     * Whether parameter [name] is [feature]'s own: a parameter of the part that feature alone reads, no other feature
+     * and no other parameter, so a drag of what it sizes may set it without changing anything else (report 281).
+     */
+    fun owns(feature: FeatureId, name: String, part: Part): Boolean = part.parameters.any { it.name == name } &&
+        reads.all { (other, names) -> other == feature || name !in names } &&
+        part.parameters.none { it.name != name && name in namesOf(it.expression) }
+
     /** Where the scope [element] stands, which what it places by its own numbers is placed from; null for the part. */
     fun offsetOf(element: ElementId?): Vec3 = offsets[element] ?: Vec3.ZERO
 
@@ -194,3 +217,6 @@ class Evaluation(
  * top. Dragging it rewrites [control], the literal the parameter is declared with, when it is declared with one.
  */
 data class ScriptHandle(val parameter: String, val role: ParameterRole, val control: ControlId?, val point: Vec3, val direction: Vec3)
+
+/** The parameter names [expression] reads. */
+private fun namesOf(expression: String): Set<String> = parseMaths(expression).valueOrNull()?.readNames().orEmpty()

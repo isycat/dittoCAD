@@ -383,6 +383,18 @@ class KotlinScriptsTest {
     }
 
     @Test
+    fun theCubicMeasureIsAVolumeMeasureAndVolumeGivesAVolume() {
+        val source = """
+            val tank: VolumeMeasure = 2.mm * 3.mm * 4.mm
+            val made: Volume = volume(box(cbrt(tank), 1.mm, 1.mm))
+            val plate by made
+        """.trimIndent()
+        assertEquals(listOf("plate"), accepted(scripts.run(source, emptyMap())).declarations.bodies.map { it.name })
+        val wrong = rejected(scripts.run("val v: Volume = 2.mm * 3.mm * 4.mm", emptyMap()))
+        assertTrue("VolumeMeasure" in wrong.message, wrong.message)
+    }
+
+    @Test
     fun mathsComputesFreelyButOnlyExactNumbersReachTheModel() {
         val computed = rejected(scripts.run("val k = sqrt(2.0) * 2.0\nvolume(\"b\", box(k.mm, 1.mm, 1.mm))", emptyMap()))
         assertTrue(computed.message.startsWith("this number is binary floating point"), computed.message)

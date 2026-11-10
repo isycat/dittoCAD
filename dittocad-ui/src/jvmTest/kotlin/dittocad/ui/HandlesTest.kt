@@ -312,7 +312,7 @@ class HandlesTest {
         waitForIdle()
         val shown = assertNotNull(handlesShown(sample), "the code volume's flat face presses and pulls (report 4b)").second
         assertTrue(shown.all { it.drags }, "a handle that cannot drag is never shown (report 65)")
-        onAllNodes(hasTestTag("$DRAG_HANDLE:${HandleName.DISTANCE}")).assertCountEquals(1)
+        onAllNodes(hasTestTag("$DRAG_HANDLE:${HandleName.FACE_MOVE}")).assertCountEquals(1)
     }
 
     @Test

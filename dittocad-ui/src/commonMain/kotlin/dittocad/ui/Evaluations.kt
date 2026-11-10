@@ -1,5 +1,7 @@
 package dittocad.ui
 
+import androidx.compose.runtime.staticCompositionLocalOf
+
 /**
  * Where a part's evaluations run (docs/threads.md): off the UI thread where the platform has a way, so the interface
  * never waits on the engine. A run started later supersedes every earlier one, whose result is then never handed over.
@@ -16,3 +18,9 @@ interface Evaluations {
 object EvaluateNow : Evaluations {
     override fun <T : Any> run(work: () -> T, done: (T) -> Unit) = done(work())
 }
+
+/**
+ * Where the scene is ordered for painting, its partition built (docs/threads.md): off the UI thread where the platform
+ * has a thread for it, at once elsewhere.
+ */
+val LocalOrdering = staticCompositionLocalOf<Evaluations> { EvaluateNow }

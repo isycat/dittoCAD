@@ -17,6 +17,7 @@ import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
@@ -25,7 +26,9 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.transformed
 import dittocad.numbers.Message
+import kotlin.math.abs
 import kotlin.math.tan
 
 /** A solid read from a file, under its name, with what the structural check found wrong with it, if anything. */
@@ -85,7 +88,8 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
             }
             throw StepException("the file holds no solid B-rep$instead")
         }
-        return solids.map { solid ->
+        val placed = HashSet<String>()
+        return solids.flatMap { solid ->
             useUnitsOf(solid)
             val attributes = solid.attributes()
             val name = attributes[0].text().ifBlank { "solid ${solid.id}" }.let { unique(it, names) }
@@ -100,9 +104,16 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
                 emptyList()
             }
             val body = Body(outer + voids)
-            ImportedSolid(name, body, BodyCheck.findings(body, tolerance))
+            val findings = BodyCheck.findings(body, tolerance)
+            // Each place an assembly puts it, named by the uses that put it there; a solid of no assembly stands as it is.
+            instances.of(solid).map { instance ->
+                val at = if (instance.placing == Transform.IDENTITY) body else body.transformed(instance.placing)
+                ImportedSolid(unique((instance.path + name).joinToString("/"), placed), at, findings)
+            }
         }
     }
+
+    private val instances by lazy { Instances(file) { frame(it) } }
 
     private fun shell(shell: StepEntity, solid: String, turned: Boolean): List<Face> {
         val names = HashSet<String>()
@@ -112,20 +123,40 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
     private fun face(face: StepEntity, solid: String, index: Int, names: MutableSet<String>, turned: Boolean): Face {
         val (nameValue, bounds, surfaceValue, sense) = face.attributes("ADVANCED_FACE")
         val shared = surfaces.getOrPut(file[surfaceValue].id) { surface(file[surfaceValue]) }
-        val loops = bounds.items().map { reference ->
+        val bounded = bounds.items().mapNotNull { reference ->
             val bound = file[reference]
             val (_, loopValue, orientation) = bound.attributes()
             val loopEntity = file[loopValue]
-            if (!loopEntity.has("EDGE_LOOP")) {
-                throw StepException("#${face.id}: a face bounded at a lone point, as a cone's apex or a sphere's pole, is not read yet")
+            if (loopEntity.has("VERTEX_LOOP")) {
+                pointBound(loopEntity, shared, face)
+                return@mapNotNull null
             }
             val loop = Loop(loopEntity.attributes("EDGE_LOOP")[1].items().map { coedge(file[it]) })
             if (orientation.flag() != turned) loop else loop.reversed()
         }
         val name = nameValue.text().ifBlank { "$solid.face$index" }.let { unique(it, names) }
         val forward = sense.flag() != turned
-        val surface = if (shared is Torus) seamed(shared, loops, forward, "$name of $solid") else shared
+        val loops = withoutSeams(bounded)
+        val surface = when (shared) {
+            is Torus -> seamed(shared, loops, forward, "$name of $solid")
+            is Sphere -> poled(shared, loops, forward)
+            else -> shared
+        }
         return Face(surface, forward, loops, FaceName(name))
+    }
+
+    /**
+     * A face bounded at a lone point, a VERTEX_LOOP, as a cone's apex or a sphere's pole: where the surface's parameters
+     * gather to that point, the face needs no bound there, as the kernel's own faces have none. A lone point anywhere else
+     * bounds nothing the kernel can hold, and is refused, named.
+     */
+    private fun pointBound(loop: StepEntity, surface: Surface, face: StepEntity) {
+        val at = vertex(file[loop.attributes("VERTEX_LOOP")[1]]).position
+        val (du, _) = surface.derivatives(surface.parameters(at))
+        val onSurface = abs(surface.signedDistance(at)) <= maxOf(tolerance.linear, accuracy)
+        if (!onSurface || du.length > maxOf(tolerance.linear, accuracy)) {
+            throw StepException("#${face.id}: a face bounded at a lone point where its surface does not gather to one is not read")
+        }
     }
 
     private fun coedge(use: StepEntity): Coedge {
@@ -143,15 +174,45 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
         val (first, last) = vertex(file[attributes[EDGE_FIRST]]) to vertex(file[attributes[EDGE_LAST]])
         val curve = curve(file[attributes[EDGE_GEOMETRY]], entity)
         val (start, end) = if (attributes[EDGE_SENSE].flag()) first to last else last to first
-        val from = curve.parameter(start.position)
         val period = curve.period
-        val to = when {
-            period != null && start === end -> from + period
-            period != null -> curve.parameter(end.position).let { t -> generateSequence(t) { it + period }.first { it > from } }
-            else -> curve.parameter(end.position)
+        val upFrom = { a: Vertex, b: Vertex ->
+            val from = curve.parameter(a.position)
+            from to
+                (
+                    period?.let { p -> curve.parameter(b.position).let { t -> generateSequence(t) { it + p }.first { it > from } } }
+                        ?: curve.parameter(b.position)
+                    )
         }
-        return if (to >= from) Edge(curve, from, to, start, end) else Edge(curve, to, from, end, start)
+        val middle = middles[entity.id]
+        return when {
+            period != null && start === end -> curve.parameter(start.position).let { Edge(curve, it, it + period, start, end) }
+            // A curve rebuilt from a B-spline runs its own way, which the edge's sense does not speak of: of the two arcs
+            // of a closed one between the vertices, the edge is the one through the B-spline's middle.
+            period != null && middle != null -> {
+                val (one, other) = upFrom(start, end) to upFrom(end, start)
+                val off = { (a, b): Pair<Double, Double> -> curve.point((a + b) / 2).distanceTo(middle) }
+                if (off(one) <=
+                    off(other)
+                ) {
+                    Edge(curve, one.first, one.second, start, end)
+                } else {
+                    Edge(curve, other.first, other.second, end, start)
+                }
+            }
+            else -> upFrom(start, end).let { (from, to) ->
+                if (to >=
+                    from
+                ) {
+                    Edge(curve, from, to, start, end)
+                } else {
+                    Edge(curve, to, from, end, start)
+                }
+            }
+        }
     }
+
+    /** The middle of each B-spline edge, by the edge's id: which arc of a closed curve rebuilt from it the edge is. */
+    private val middles = HashMap<Int, Vec3>()
 
     private fun vertex(entity: StepEntity): Vertex = vertices.getOrPut(entity.id) {
         Vertex(point(file[entity.attributes("VERTEX_POINT")[1]]))
@@ -180,6 +241,7 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
             surfaces.getOrPut(file[surface].id) { surface(file[surface]) }
         }
         val samples = BSpline.of(spline, file, scale).samples(SPLINE_SAMPLES)
+        middles[edge.id] = samples[samples.size / 2]
         val box = Aabb.of(samples)
         val margin = Vec3(1.0, 1.0, 1.0) * (box.size.length * REGION_MARGIN + 1.0)
         val meeting = intersect(a, b, tolerance, Aabb(box.min - margin, box.max + margin))

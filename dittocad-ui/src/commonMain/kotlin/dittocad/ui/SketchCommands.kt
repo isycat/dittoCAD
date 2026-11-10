@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.RoundedCorner
 import androidx.compose.material.icons.outlined.SquareFoot
 import androidx.compose.material.icons.outlined.Straighten
+import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.ui.graphics.vector.ImageVector
 import dittocad.kernel.geometry.Plane
@@ -53,6 +54,7 @@ object SketchCommands {
     const val EXTRUDE = "sketch.extrude"
     const val CUT = "sketch.cut"
     const val REVOLVE = "sketch.revolve"
+    const val SWEEP = "sketch.sweep"
     const val FINISH = "sketch.finish"
     const val MIRROR = "sketch.mirror"
     const val OFFSET = "sketch.offset"
@@ -67,7 +69,7 @@ object SketchCommands {
     fun constraintCommand(kind: ConstraintKind) = "sketch.constrain.${kind.name.lowercase()}"
 
     /** The commands that sweep a sketch into a volume or a cut. */
-    val SWEEPS = setOf(EXTRUDE, CUT, REVOLVE)
+    val SWEEPS = setOf(EXTRUDE, CUT, REVOLVE, SWEEP)
 
     private const val SKETCH = "Sketch"
     private const val CREATE = "Create"
@@ -145,6 +147,13 @@ object SketchCommands {
         },
         sweep(Sweep.CUT, Icons.Outlined.ContentCut, CUT),
         sweep(Sweep.REVOLVE, Icons.Outlined.Autorenew, REVOLVE),
+        // Along the path of another sketch's curves, offered where there is one.
+        Command(SWEEP, Sweep.SWEEP.title, CREATE, Icons.Outlined.Timeline, forSelection = true, available = { workspace ->
+            workspace.sketchToSweep()?.let { (part, sketch) -> part.pathFor(sketch) } != null
+        }) {
+            val (part, sketch) = checkNotNull(it.sketchToSweep())
+            part.sweepSketch(sketch, Sweep.SWEEP)
+        },
         // The curves picked moved into a sketch of their own, inside the one open, which opens.
         Command(SPLIT, "Split into a sketch", SKETCH, Icons.AutoMirrored.Outlined.CallSplit, forSelection = true, available = {
             it.splitPicked() != null

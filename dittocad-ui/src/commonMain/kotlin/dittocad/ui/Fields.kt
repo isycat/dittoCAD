@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -32,6 +33,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -285,6 +288,18 @@ fun NumberField(
     val edit = rememberValueEdit(definition, definition, check, onCommit, takesUnchanged)
     val result = edit.result
     val goTo = LocalGoToParameter.current
+    // Opened for what was just made: it takes the keyboard, its value selected; let go, nothing just made is open.
+    val opening = LocalOpening.current?.takeIf { it.label == label }
+    val focus = remember { FocusRequester() }
+    var opened by remember { mutableStateOf(false) }
+    if (opening != null) LaunchedEffect(opening) { focus.requestFocus() }
+    LaunchedEffect(edit.focused) {
+        if (edit.focused && opening != null) opened = true
+        if (!edit.focused && opened) {
+            opened = false
+            opening?.close()
+        }
+    }
     Column(modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -297,7 +312,7 @@ fun NumberField(
             val evaluated = (result as? FieldCheck.Valid)?.shown?.let { "= $it" }
             ValueBox(
                 edit,
-                Modifier.weight(1f).testTag("$NUMBER_FIELD:$label"),
+                Modifier.weight(1f).focusRequester(focus).testTag("$NUMBER_FIELD:$label"),
                 FieldLook(invalid = result is FieldCheck.Invalid, trailing = evaluated, end = action),
             )
         }
@@ -336,7 +351,7 @@ private fun GoTo(name: String, go: () -> Unit) {
                     "Go to $name",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand).clickable(onClick = go).testTag(GO_TO)
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand).pointerTarget().clickable(onClick = go).testTag(GO_TO)
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
@@ -416,24 +431,29 @@ fun <T> Choice(
             horizontalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             options.forEach { option ->
-                Surface(
-                    onClick = { if (option != chosen) onChoose(option) },
-                    color = if (option == chosen) colors.secondaryContainer else colors.surfaceContainer,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.weight(1f).height(CHOICE_HEIGHT),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        val tint = if (option == chosen) colors.onSecondaryContainer else colors.onSurfaceVariant
-                        val drawn = icon?.invoke(option)
-                        if (drawn == null) {
-                            Text(name(option), style = MaterialTheme.typography.labelMedium, color = tint)
-                        } else {
-                            // An option drawn as its icon says its name under the pointer, as a panel button does.
-                            HoverTooltip(tooltip = { Tip(name(option)) }) {
+                val drawn = icon?.invoke(option)
+                val pill = @Composable { modifier: Modifier ->
+                    Surface(
+                        onClick = { if (option != chosen) onChoose(option) },
+                        color = if (option == chosen) colors.secondaryContainer else colors.surfaceContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = modifier.height(CHOICE_HEIGHT).pointerTarget(),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            val tint = if (option == chosen) colors.onSecondaryContainer else colors.onSurfaceVariant
+                            if (drawn == null) {
+                                Text(name(option), style = MaterialTheme.typography.labelMedium, color = tint)
+                            } else {
                                 Icon(drawn, name(option), Modifier.size(CHOICE_ICON), tint = tint)
                             }
                         }
                     }
+                }
+                // An option drawn as its icon says its name anywhere on it under the pointer, as a panel button does.
+                if (drawn == null) {
+                    pill(Modifier.weight(1f))
+                } else {
+                    HoverTooltip(tooltip = { Tip(name(option)) }, modifier = Modifier.weight(1f)) { pill(Modifier.fillMaxWidth()) }
                 }
             }
         }

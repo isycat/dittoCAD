@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.CallMerge
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
@@ -113,6 +114,7 @@ object Commands {
     const val PATTERN = "feature.pattern"
     const val CUTTING_PLANE = "feature.cutting-plane"
     const val PLAIN_PLANE = "feature.plain-plane"
+    const val KEEP_TOGETHER = "pieces.keep-together"
     const val CUT_WITH_FACE = "feature.cut-with-face"
     const val MIRROR = "feature.mirror"
     const val ADD_BOX = "create.box"
@@ -229,6 +231,7 @@ object Commands {
         when {
             view.reaching != null -> view.reaching = null
             view.pickingFace != null -> view.pickingFace = null
+            view.pickingCurves != null -> view.pickingCurves = null
             sketch.placing -> sketch.place(false)
             sketch.feature != null && sketch.placed.isNotEmpty() -> sketch.placed = emptyList()
             sketch.feature != null && sketch.picked.isNotEmpty() -> sketch.pick(null, adding = false)
@@ -494,10 +497,19 @@ object Commands {
             PLAIN_PLANE,
             "Make plain plane",
             CREATE,
-            Icons.Outlined.CropSquare,
+            PlaneIcon,
             forSelection = true,
             available = { it.onPart { session -> session.selectedPlane()?.let(session::cuts) == true } },
         ) { it.session.setCutting(checkNotNull(it.session.selectedPlane()), cutting = false) },
+        // A piece, or a side's pieces, of a cutting plane or of a feature set apart, kept as one volume again.
+        Command(
+            KEEP_TOGETHER,
+            "Keep pieces together",
+            SELECTION,
+            Icons.AutoMirrored.Outlined.CallMerge,
+            forSelection = true,
+            available = { it.onPart { session -> session.piecesApart() != null } },
+        ) { it.session.keepPiecesTogether() },
         Command(
             CUT_WITH_FACE,
             "Cut with this face",

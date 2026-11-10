@@ -71,7 +71,10 @@ class DepthHandleTest {
         waitForIdle()
         val distance = (session.part.feature(made.id).definition as FeatureDefinition.Extrude).distance
         assertEquals("15 mm", distance, "dragged 5 mm deeper")
-        onNode(androidx.compose.ui.test.hasText("15", substring = true) and androidx.compose.ui.test.hasSetTextAction()).assertExists()
+        onNode(
+            androidx.compose.ui.test.hasText("15", substring = true) and androidx.compose.ui.test.hasSetTextAction() and
+                !androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag(SIZE_EDITOR)),
+        ).assertExists()
     }
 
     private companion object {

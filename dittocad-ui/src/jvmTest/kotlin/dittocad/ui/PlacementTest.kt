@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -87,6 +88,26 @@ class PlacementTest {
     }
 
     @Test
+    fun theViewCubeAndTheActionBarAtOnePlaceStackInTheOrderTheyAreLetGoInAndItIsKept() = runComposeUiTest {
+        val workspace = workspace()
+        workspace.panels.cube = Anchor.BOTTOM_CENTRE
+        setContent { App(workspace) }
+        waitForIdle()
+        fun bounds(tag: String) = onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        assertTrue(bounds(ACTION_BAR).bottom <= bounds(VIEW_CUBE).top, "at first the cube is at the edge, the bar inside it")
+        carry(onNodeWithTag(VIEW_CUBE), Offset(bounds(ACTION_BAR).center.x, bounds(ACTION_BAR).top - ABOVE))
+        assertEquals(Anchor.BOTTOM_CENTRE, workspace.panels.cube)
+        assertTrue(bounds(VIEW_CUBE).bottom <= bounds(ACTION_BAR).top, "let go above the bar, the cube stands on top of it")
+        assertFalse(workspace().panels.cubeAtEdge, "kept")
+        carry(onNodeWithTag(ACTION_BAR_GRIP), Offset(bounds(ACTION_BAR_GRIP).center.x, bounds(VIEW_CUBE).top - ABOVE))
+        assertEquals(Anchor.BOTTOM_CENTRE, workspace.panels.bar)
+        assertTrue(bounds(ACTION_BAR).bottom <= bounds(VIEW_CUBE).top, "the bar let go above the cube stands on top of it")
+        workspace.panels.cubeAtEdge = false
+        workspace.panels.reset()
+        assertTrue(workspace().panels.cubeAtEdge, "put back with the panels")
+    }
+
+    @Test
     fun aDockedPanelGoesWhereThePointerDropsItTheTopIncluded() = runComposeUiTest {
         preferences["panel.elements"] = "left,collapsed,272"
         preferences["panel.inspector"] = "left,open,320"
@@ -145,3 +166,6 @@ class PlacementTest {
         assertTrue(checkNotNull(workspace.front).view.selectionThrough, "and on again")
     }
 }
+
+// How far above what it is let go over a carried thing's middle is put, in pixels.
+private const val ABOVE = 40f

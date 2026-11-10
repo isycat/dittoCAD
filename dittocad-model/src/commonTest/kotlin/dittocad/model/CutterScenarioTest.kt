@@ -113,8 +113,9 @@ class CutterScenarioTest {
     fun aLongEditingSessionKeepsTheCacheBounded() {
         val evaluator = Evaluator()
         repeat(60) { step -> evaluator.evaluate(document().withParameter("hole", "${6.0 + step * 0.01} mm")) }
+        // What the last eight evaluations made is kept, so as many undos compute nothing anew; nothing older is.
         assertTrue(
-            evaluator.cachedResults <= 2 * document().features.size,
+            evaluator.cachedResults <= 8 * document().features.size,
             "the cache holds ${evaluator.cachedResults} results",
         )
     }

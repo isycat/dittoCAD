@@ -31,7 +31,9 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -46,6 +48,7 @@ import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.FaceMesh
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.locate
@@ -56,8 +59,8 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.baseOf
+import dittocad.model.evaluation.faceMoving
 import dittocad.model.evaluation.makerOf
-import dittocad.model.evaluation.pressPullMoving
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
@@ -101,7 +104,15 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
         val datumReach = DatumReach.of(session)
         val planes = shownDatums(session).filterValues { it is DatumGeometry.Plane }
         val sheets = remember(planes, datumReach) { planes.values.map { datumReach.sheetOf(it as DatumGeometry.Plane) } }
-        val painter = remember(shown, sheets) { Painter(DepthOrder.of(shown, sheets)) }
+        // Ordered for painting where the platform orders scenes, off the UI thread: until the scene shown now is ordered,
+        // the last one ordered is painted, the frame never waiting longer than the ordering's patience.
+        val ordering = LocalOrdering.current
+        var ordered by remember { mutableStateOf<Ordered?>(null) }
+        remember(shown, sheets) {
+            ordering.run({ Ordered(shown, planes.keys.toList(), Painter(DepthOrder.of(shown, sheets))) }) { ordered = it }
+        }
+        val painting = ordered
+        val painted = painting?.scene ?: shown
         val picking = remember(shown) { Picking(shown) }
         val pickables = remember(shown) { Pickables(shown) }
         var hovered by remember { mutableStateOf<Pick?>(null) }
@@ -125,9 +136,11 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
         val failed = failedFaces(session.evaluation.problems)
         val lineWidth = with(density) { EDGE_WIDTH.toPx().toDouble() }
         val pickedFeature = (session.view.selection as? Selection.Feature)?.id
-        val sheetColours = planes.keys.map { sheetColour(it == pickedFeature || it == (hovered as? Pick.OnDatum)?.feature, colors) }
-        val look = remember(shown, picked, whole, pointed, colors, editing, sketching, part, inPart, failed, lineWidth, sheetColours) {
-            val marks = marksOf(shown, Highlights(picked, pointed, failed, whole), reach, colors, session.view.drawing::seeThrough)
+        val sheetColours = painting?.planes.orEmpty().map {
+            sheetColour(it == pickedFeature || it == (hovered as? Pick.OnDatum)?.feature, colors)
+        }
+        val look = remember(painted, picked, whole, pointed, colors, editing, sketching, part, inPart, failed, lineWidth, sheetColours) {
+            val marks = marksOf(painted, Highlights(picked, pointed, failed, whole), reach, colors, session.view.drawing::seeThrough)
             Look(marks, EDGES, lineWidth, sheetColours)
         }
         val corner = with(density) { CORNER_SNAP.toPx() }
@@ -152,7 +165,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
             ViewportGestures(session, { current }, actions).run(this)
         }
         val vertices = remember { Paint() }
-        val hidden = hiddenDrawings(session)
+        val hidden = hiddenDrawings(session, painted)
         // Painted from the camera as it is when the frame is drawn.
         val gridColours =
             Triple(colors.onSurfaceVariant, Color(0xFFE5534B).copy(alpha = AXIS_ALPHA), Color(0xFF57AB5A).copy(alpha = AXIS_ALPHA))
@@ -160,22 +173,32 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
         Canvas(Modifier.fillMaxSize().pointerHoverIcon(pointer).then(input).semantics { contentDescription = "model view" }) {
             // The grid under the model, which covers it.
             if (session.view.grid) drawGrid(session.view.camera, gridColours.first, gridColours.second, gridColours.third)
-            val painted = painter.paint(session.view.camera, size.width.roundToInt(), size.height.roundToInt(), look)
-            drawIntoCanvas {
-                it.skiaCanvas.drawVertices(VertexMode.TRIANGLES, painted.positions, painted.colors, null, null, BlendMode.DST, vertices)
+            painting?.painter?.paint(session.view.camera, size.width.roundToInt(), size.height.roundToInt(), look)?.let { frame ->
+                drawIntoCanvas {
+                    it.skiaCanvas.drawVertices(VertexMode.TRIANGLES, frame.positions, frame.colors, null, null, BlendMode.DST, vertices)
+                }
+                // What is selected, where something hides it.
+                hidden.forEach { it.draw(this, session.view.camera, frame) }
             }
-            // What is selected, where something hides it.
-            hidden.forEach { it.draw(this, session.view.camera, painted) }
         }
         if (sketching == null) PickedEdges(session, pickables, aim, hovered)
         SketchOverlay(session, camera, width, height)
         DatumsOverlay(session, camera, width, height, (hovered as? Pick.OnDatum)?.feature, aim::visible)
+        CurvesOverlay(session, camera, width, height)
         ConstraintMarks(session, camera, width, height)
         if (session.view.sketch.placing) PlacingOverlay(session.view.sketch.aimed, camera, width, height, aim.planesHalf)
         val values = session.evaluation.parameters.inScope
         val over = overOf(session, aim)
         val labelPixels = with(density) { GIZMO_LENGTH.toPx() * GIZMO_LABEL_AT }
         val (driven, onSet) = sizesShown(session, values, aim, over, labelPixels)
+        // What was just made, evaluated, opens the value it is made around where its size shows on the model.
+        session.view.opening?.takeIf { it.onModel == null && !session.evaluating }?.let { opening ->
+            LaunchedEffect(opening, driven) {
+                val size = driven.firstOrNull { it.label == opening.field.label && !it.measured }
+                session.view.opening = opening.copy(onModel = size != null)
+                size?.let { session.view.editingSize = it.key }
+            }
+        }
         val held = remember(session) { HeldHandles() }
         val shownHandles = held.steady(handlesShown(session), session.view.dragging)
         // Sizes keep clear of the panels, the view cube and the action bar standing over the viewport, in its pixels.
@@ -239,7 +262,9 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
             val picked = session.view.selection is Selection.Faces
             val show = session.view.handleShow
             val near = !picked && show == HandleShow.NEAR
-            if (picked || show != HandleShow.OFF) DragHandles(session, handles, camera, width, height, actions, grips, near)
+            // Pointing at what is selected shows its move handle too, wherever its origin stands.
+            val onIt = (hovered as? Pick.OnFace)?.key in highlightedFaces(session, session.view.selection)
+            if (picked || show != HandleShow.OFF) DragHandles(session, handles, camera, width, height, actions, grips, near, onIt)
         }
         if (shown.bodies.isEmpty() && sketching == null) {
             Caption(if (session.scene.bodies.isEmpty()) "Empty part" else "Every volume is hidden", Modifier.align(Alignment.Center))
@@ -318,7 +343,7 @@ private fun sizesShown(
         val sizes = sketchSizesShown(sketch, solved, values)
         return sizes.map { it.dragged(session, sketching, aim.camera, solved.frame, aim.size) } to { size, expression ->
             sizes.firstOrNull {
-                it.shown.label == size.label
+                it.shown.key == size.key
             }?.let { chosen -> session.editSketch(sketching) { chosen.set(it, expression) } }
         }
     }
@@ -450,11 +475,11 @@ private class ViewportGestures(private val session: Session, private val picture
             when (event.type) {
                 PointerEventType.Press -> if (held == null && !change.isConsumed) {
                     pressedAt = change.uptimeMillis
-                    pressed(event.button ?: PointerButton.Primary, at)
+                    pressed(buttonOf(event), at)
                 }
                 // Coming onto the model from over a panel is a move onto it; one a handle took is over the handle.
                 PointerEventType.Move, PointerEventType.Enter -> moved(at, viewConfiguration.touchSlop, size.height, change.isConsumed)
-                PointerEventType.Release -> held?.takeIf { it == event.button }?.let { button ->
+                PointerEventType.Release -> held?.takeIf { event.button == null || it == event.button }?.let { button ->
                     released(button, at, event.keyboardModifiers.isShiftPressed, change.uptimeMillis, viewConfiguration)
                 }
                 // A notch zooms as far on every platform: the browser reports pixels, the desktop notches.
@@ -465,6 +490,14 @@ private class ViewportGestures(private val session: Session, private val picture
                 }
             }
         }
+    }
+
+    // Which button was pressed, from the buttons held where the event does not say, as the browser's may not.
+    @OptIn(ExperimentalComposeUiApi::class)
+    private fun buttonOf(event: PointerEvent): PointerButton = event.button ?: when {
+        event.buttons.isSecondaryPressed -> PointerButton.Secondary
+        event.buttons.isTertiaryPressed -> PointerButton.Tertiary
+        else -> PointerButton.Primary
     }
 
     /** Whether Ctrl is held, as the pointer's event over the model says, for a handle waiting for a target. */
@@ -499,13 +532,7 @@ private class ViewportGestures(private val session: Session, private val picture
                 it.pointer = at
                 it.toward = picture().reachAt(it.handle, at, it.planes)
             }
-            if (session.view.sketch.placing) {
-                val aimed = picture().placeAt(at)
-                session.view.sketch.aimed = aimed
-                actions.hover(aimed.lit())
-                return
-            }
-            actions.sketch()?.hover(at) ?: actions.hover(picture().pickAt(at))
+            if (!hoverWaiting(at)) actions.sketch()?.hover(at) ?: actions.hover(picture().pickAt(at))
             return
         }
         if (!dragging && (at - start).getDistance() > slop) dragging = true
@@ -562,27 +589,61 @@ private class ViewportGestures(private val session: Session, private val picture
         }
     }
 
+    // The menu is the item's own; on nothing, the void's, as a click on nothing clears the selection.
+    private fun menuOn(pick: Pick?, sketching: Boolean, at: Offset) {
+        if (pick != null && !picked(session, pick)) session.view.select(pick)
+        if (pick == null && !sketching) session.view.select(Selection.Empty)
+        actions.menu(at)
+    }
+
+    /** What the pointer at [at] lights while something waits for it: a curve to pick, or a place for a new sketch. */
+    private fun hoverWaiting(at: Offset): Boolean {
+        val view = session.view
+        view.pickingCurves?.let { waiting ->
+            waiting.hovered = curveUnder(at)
+            actions.hover(null)
+        } ?: view.sketch.takeIf { it.placing }?.let { mode ->
+            val aimed = picture().placeAt(at)
+            mode.aimed = aimed
+            actions.hover(aimed.lit())
+        } ?: return false
+        return true
+    }
+
+    /**
+     * A click at [at] while something waits for one: a handle's target, a face, curves, or a new sketch's place; true
+     * where it took the click. Waiting for curves, a click on one picks it, Shift adds it, a double click takes all
+     * joined to it; a click on nothing, or the other button, is done.
+     */
+    private fun clickWaiting(button: PointerButton, at: Offset, adding: Boolean, double: Boolean): Boolean {
+        val view = session.view
+        val primary = button == PointerButton.Primary
+        val reaching = view.reaching
+        val face = view.pickingFace
+        val curve = curveUnder(at).takeIf { primary && view.pickingCurves != null }
+        when {
+            reaching != null -> if (primary) reach(reaching, at) else view.reaching = null
+            face != null -> {
+                if (primary) picture().faceAt(at)?.let { session.facePicked(face, it) }
+                view.pickingFace = null
+            }
+            view.pickingCurves != null -> if (curve == null) view.pickingCurves = null else session.pickCurve(curve, adding, double)
+            view.sketch.placing -> if (primary) picture().placeAt(at)?.let(session::newSketchAt) else view.sketch.place(false)
+            else -> return false
+        }
+        return true
+    }
+
+    /** The curve of any sketch under [at], within the reach an edge is picked from. */
+    private fun curveUnder(at: Offset): SketchCurveKey? =
+        picture().let { curveAt(session, it.aim.camera, it.aim.size, at, it.reaches.second) }
+
     private fun click(button: PointerButton, at: Offset, adding: Boolean, double: Boolean) {
-        session.view.reaching?.let { waiting ->
-            if (button == PointerButton.Primary) reach(waiting, at) else session.view.reaching = null
-            return
-        }
-        session.view.pickingFace?.let { feature ->
-            if (button == PointerButton.Primary) picture().faceAt(at)?.let { session.facePicked(feature, it) }
-            session.view.pickingFace = null
-            return
-        }
-        if (session.view.sketch.placing) {
-            if (button == PointerButton.Primary) picture().placeAt(at)?.let(session::newSketchAt) else session.view.sketch.place(false)
-            return
-        }
+        if (clickWaiting(button, at, adding, double)) return
         val pick = picture().pickAt(at)
         val sketch = actions.sketch()
         when {
-            button == PointerButton.Secondary -> {
-                if (pick != null && !picked(session, pick)) session.view.select(pick)
-                actions.menu(at)
-            }
+            button == PointerButton.Secondary -> menuOn(pick, sketching = sketch != null, at)
             button != PointerButton.Primary -> Unit
             // Drawing, every click places a point, however quickly it follows the one before.
             sketch != null && double && session.view.sketch.tool == SketchTool.SELECT -> sketch.pickConnected(at)
@@ -702,14 +763,20 @@ internal fun handlesShown(session: Session): Pair<FeatureId?, List<Handle>>? {
         }
         else -> null
         // A handle that cannot drag is not shown: it would only be in the way.
-    }?.let { (maker, handles) -> maker to handles.filter { it.drags } }?.takeIf { it.second.isNotEmpty() }
+    }?.let { (maker, handles) ->
+        // A drag sets a parameter only where the element it sizes owns it; a shared one stays as it is (report 281).
+        val owned = handles.map { handle ->
+            handle.owning { named, name -> (named ?: maker)?.let { session.evaluation.owns(it, name, session.part) } ?: true }
+        }
+        maker to owned.filter { it.drags }
+    }?.takeIf { it.second.isNotEmpty() }
 }
 
 /**
- * The handle of [face], picked on its own: its maker's size, [of] gives its handles, where that size moves this face
- * alone, as it does but on a piece a cutting plane left or one piece of a face a cut split, or that a tool volume's
- * face sizes; else, on any flat face, the press-pull of it, which moves it alone, on its own body where that is a piece
- * a cutting plane left.
+ * The handle of [face], picked on its own: what already defines the face edits it first (report 281), its maker's size,
+ * [of] gives its handles, where that size moves this face, but not on a piece a cutting plane left or one piece of a
+ * face a cut split, or that a tool volume's face sizes; else the face move of it, an extension or a cut, which moves it
+ * alone, on its own body where that is a piece a cutting plane left, the one face move it has edited from then on.
  */
 private fun faceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List<Handle>): Pair<FeatureId?, List<Handle>>? {
     val maker = makerOf(face.face.name)
@@ -720,11 +787,14 @@ private fun faceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List
     // several bodies, and a face a cut only trimmed, are their makers' to size.
     val derived = BodyId(face.body) in session.evaluation.derived
     val split = baseOf(face.face.name).value != face.face.name.value
-    val sized = handlesMoving(face, of(maker), mesh).filter { it.drags }.takeIf { tool || !(derived || split) }.orEmpty()
+    // A face a later feature only trimmed, as the hole notches the plate's top, is still its maker's: dragging it
+    // edits that size, never adding an element where one already defines the face (report 281).
+    val alone = !(derived || split)
+    val sized = handlesMoving(face, of(maker), mesh).filter { it.drags }.takeIf { tool || alone }.orEmpty()
     if (sized.isNotEmpty() || tool) return maker to sized
-    val moving = session.part.pressPullMoving(face.face.name)?.let(session.part::feature)
-    val body = BodyId(face.body).takeIf { derived }
-    return pressPullHandleOf(face, mesh, moving, session.evaluation.parameters.inScope, body)?.let { (moving?.id) to listOf(it) }
+    val on = BodyId(face.body).takeIf { derived }
+    val moving = session.part.faceMoving(face.face.name, on)?.let(session.part::feature)
+    return faceMoveOf(session, face, mesh, moving, on)?.let { (moving?.id) to listOf(it) }
 }
 
 /**
@@ -732,12 +802,25 @@ private fun faceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List
  * the same handle a pick of that face shows.
  */
 private fun movedFaceHandles(session: Session, feature: FeatureId): List<Handle> {
-    val pressing = session.part.features.firstOrNull { it.id == feature }?.takeIf { it.definition is FeatureDefinition.PressPull }
+    val pressing = session.part.features.firstOrNull { it.id == feature }?.takeIf { it.definition is FeatureDefinition.FaceMove }
         ?: return emptyList()
-    return session.view.shown.faces.filter { session.part.pressPullMoving(it.face.name) == feature }.mapNotNull { face ->
-        val mesh = session.view.shown.bodies.firstOrNull { it.id == face.body }?.mesh?.faces?.firstOrNull { it.face === face.face }
-        pressPullHandleOf(face, mesh, pressing, session.evaluation.parameters.inScope)
-    }
+    val definition = pressing.definition as FeatureDefinition.FaceMove
+    val on = definition.body
+    return session.view.shown.faces.filter { it.face.name.value == definition.face.value && (on == null || it.body == on.value) }
+        .mapNotNull { face ->
+            val mesh = session.view.shown.bodies.firstOrNull { it.id == face.body }?.mesh?.faces?.firstOrNull { it.face === face.face }
+            faceMoveOf(session, face, mesh, pressing, on)
+        }
+}
+
+/** The press-pull handle of [face], [moving] the press-pull that moves it, its reach as far as the faces round it allow. */
+private fun faceMoveOf(session: Session, face: FaceKey, mesh: FaceMesh?, moving: Feature?, on: BodyId?): Handle? {
+    val values = session.evaluation.parameters.inScope
+    val body = session.view.shown.bodies.firstOrNull { it.id == face.body }?.body ?: return null
+    val distance = (moving?.definition as? FeatureDefinition.FaceMove)?.distance?.let { lengthOf(it, values) } ?: 0.0
+    val bodies = session.view.shown.bodies.map { it.body }
+    val reach = session.view.faceReach.of(bodies, session.view.dragging != null, body, face.face.name, distance)
+    return faceMoveHandleOf(face, mesh, moving, values, reach, on)
 }
 
 /** The move handle at [feature]'s origin, where it has one. */
@@ -975,3 +1058,6 @@ private const val FAILED = 0.55
 
 // How far past the viewport's edges what stands outside it reaches, as sizes see it.
 private const val OUTSIDE = 10_000f
+
+/** A [scene] ordered for painting, with the construction planes [planes] painted as sheets in it, by its [painter]. */
+private class Ordered(val scene: Scene, val planes: List<FeatureId>, val painter: Painter)

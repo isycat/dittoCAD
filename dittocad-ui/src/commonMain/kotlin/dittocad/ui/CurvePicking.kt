@@ -1,0 +1,131 @@
+package dittocad.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.dp
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
+import dittocad.model.document.PathReference
+import dittocad.model.document.Placement
+import dittocad.model.document.SketchCurveId
+import dittocad.viewport.Camera
+
+/** A curve of a sketch, by the sketch it is in and its id there. */
+data class SketchCurveKey(val sketch: FeatureId, val curve: SketchCurveId)
+
+/**
+ * A field of [feature]'s waiting for curves picked in the view, any sketch's, open or not: a sweep's path, a pattern's.
+ * What it holds now is the [feature]'s own path; a pick sets it.
+ */
+class CurvePicking(val feature: FeatureId) {
+    /** The curve under the pointer, lit. */
+    var hovered: SketchCurveKey? by mutableStateOf(null)
+}
+
+/** The path [feature] runs along, where it has one a pick in the view sets: a sweep's, or a pattern's along a path. */
+fun Session.pathOf(feature: FeatureId): PathReference? =
+    when (val definition = part.features.firstOrNull { it.id == feature }?.definition) {
+        is FeatureDefinition.Sweep -> definition.path
+        is FeatureDefinition.Pattern -> (definition.placement as? Placement.Path)?.let { PathReference(it.sketch, it.curves) }
+        else -> null
+    }
+
+/** [feature] running along [path] instead, its other choices kept. */
+private fun Session.settingPath(feature: FeatureId, path: PathReference) = update(feature) { current ->
+    current.copy(
+        definition = when (val definition = current.definition) {
+            is FeatureDefinition.Sweep -> definition.copy(path = path)
+            is FeatureDefinition.Pattern -> (definition.placement as? Placement.Path)
+                ?.let { definition.copy(placement = it.copy(sketch = path.sketch, curves = path.curves)) } ?: definition
+            else -> definition
+        },
+    )
+}
+
+/**
+ * Picks [curve] for the field waiting: alone, or with [adding] added to or taken from the curves of its sketch already
+ * picked; with [joined], every curve joined to it. A path runs in one sketch, so a curve of another starts it again.
+ */
+fun Session.pickCurve(curve: SketchCurveKey, adding: Boolean, joined: Boolean) {
+    val waiting = view.pickingCurves ?: return
+    val now = pathOf(waiting.feature)?.takeIf { it.sketch == curve.sketch }?.curves.orEmpty()
+    val chain = if (joined) {
+        sketchOf(this, curve.sketch)?.let { sketch ->
+            connected(sketch, SketchItem.Curve(curve.curve)).filterIsInstance<SketchItem.Curve>().map { it.id }
+                .filter { id -> sketch.curves.any { it.id == id && !it.construction } }
+        }.orEmpty()
+    } else {
+        listOf(curve.curve)
+    }
+    val next = when {
+        !adding -> chain
+        curve.curve in now && !joined -> now - curve.curve
+        else -> (now + chain).distinct()
+    }
+    if (next.isNotEmpty()) settingPath(waiting.feature, PathReference(curve.sketch, next))
+}
+
+/**
+ * The curve of any sketch drawn within [reach] pixels of [at], as [camera] shows the view [size] pixels: the nearest;
+ * construction curves are no path. Sketches suppressed or not solved show none.
+ */
+fun curveAt(session: Session, camera: Camera, size: Pair<Int, Int>, at: Offset, reach: Float): SketchCurveKey? =
+    drawnCurves(session, camera, size).mapNotNull { (key, screen) ->
+        screen.zipWithNext().minOfOrNull { (a, b) -> distanceToSegment(at, a, b) }?.takeIf { it <= reach }?.let { key to it }
+    }.minByOrNull { it.second }?.first
+
+/** Every sketch's curves that can be a path, each as the points it runs through on the screen. */
+private fun drawnCurves(session: Session, camera: Camera, size: Pair<Int, Int>): List<Pair<SketchCurveKey, List<Offset>>> =
+    session.part.features.filter { !it.suppressed && it.definition is FeatureDefinition.Sketch }.flatMap { feature ->
+        val sketch = (feature.definition as FeatureDefinition.Sketch).sketch
+        val solved = session.evaluation.sketches[feature.id] ?: return@flatMap emptyList()
+        sketch.curves.filterNot { it.construction }.map { curve ->
+            SketchCurveKey(feature.id, curve.id) to curvePoints(curve, solved).mapNotNull { point ->
+                camera.project(lifted(solved.frame, point), size.first, size.second)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+            }
+        }
+    }
+
+/**
+ * While a field waits for curves, every sketch's curves drawn over the model: faint, the one under the pointer bold, those
+ * the field holds in the picked colour, as a sketch's picked curves are.
+ */
+@Composable
+fun CurvesOverlay(session: Session, camera: Camera, width: Int, height: Int) {
+    val waiting = session.view.pickingCurves ?: return
+    val picked = session.pathOf(waiting.feature)?.let { path -> path.curves.map { SketchCurveKey(path.sketch, it) } }.orEmpty().toSet()
+    val colours = androidx.compose.material3.MaterialTheme.colorScheme
+    val curves = drawnCurves(session, camera, width to height)
+    Canvas(Modifier.fillMaxSize()) {
+        curves.forEach { (key, screen) ->
+            if (screen.size < 2) return@forEach
+            val line = Path().apply {
+                moveTo(screen.first().x, screen.first().y)
+                screen.drop(1).forEach { lineTo(it.x, it.y) }
+            }
+            val colour = if (key in picked) Picked else colours.primary.copy(alpha = if (key == waiting.hovered) 1f else FAINT)
+            drawPath(line, colour, style = Stroke((if (key == waiting.hovered || key in picked) BOLD else THIN).toPx()))
+        }
+    }
+}
+
+private fun distanceToSegment(point: Offset, a: Offset, b: Offset): Float {
+    val along = b - a
+    val length = along.getDistanceSquared()
+    if (length == 0f) return (point - a).getDistance()
+    val t = (((point - a).x * along.x + (point - a).y * along.y) / length).coerceIn(0f, 1f)
+    return (point - (a + along * t)).getDistance()
+}
+
+// How curves waiting to be picked are drawn: faint, and bold where lit or picked.
+private const val FAINT = 0.55f
+private val THIN = 1.5.dp
+private val BOLD = 3.dp

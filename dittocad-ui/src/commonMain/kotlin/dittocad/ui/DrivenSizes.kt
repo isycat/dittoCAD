@@ -108,7 +108,7 @@ fun drivenSizes(
     val bodies = scene?.bodies?.map { it.body }.orEmpty() + listOfNotNull(tool)
     return when (val definition = feature.definition) {
         is FeatureDefinition.Extrude -> extrusionSizes(feature, parameters, bodies, choosing, scope)
-        is FeatureDefinition.PressPull -> listOfNotNull(sweptDistance(feature, definition.distance, parameters, bodies, choosing))
+        is FeatureDefinition.FaceMove -> listOfNotNull(movedDistance(definition, parameters, bodies, choosing))
         is FeatureDefinition.Blend -> scene?.let { blendSizes(feature, parameters, it, view) }.orEmpty()
         is FeatureDefinition.Revolve -> listOfNotNull(scene?.let { turnSize(feature, parameters, it, sketches) })
         is FeatureDefinition.Pattern -> scene?.let { repeatSizes(feature, parameters, it, camera) }.orEmpty()
@@ -154,7 +154,31 @@ internal fun quantityOf(expression: String, parameters: Map<String, Quantity>, d
     evaluateExpression(expression, parameters).valueOrNull()?.takeIf { it.dimension == dimension }
 
 /**
- * The [distance] [feature] sweeps a profile, an extrusion's of a sketch or a face or a face pressed or pulled, with
+ * How far [definition] moved its face, with [parameters]' values: from where the face was to where it is, on a straight
+ * edge of it, over the face round it that stretched or shrank to meet it, in [bodies], chosen as [choosing] chooses;
+ * none where its distance does not evaluate or the face is not there.
+ */
+private fun movedDistance(
+    definition: FeatureDefinition.FaceMove,
+    parameters: Map<String, Quantity>,
+    bodies: List<Body>,
+    choosing: Choosing,
+): DrivenSize? {
+    val distance = lengthOf(definition.distance, parameters)?.takeIf { abs(it) > 0.0 } ?: return null
+    val candidates = bodies.flatMap { body ->
+        body.faces.filter { it.name.value == definition.face.value }.flatMap { moved ->
+            moved.edges.filter { it.curve is Line }.mapNotNull { edge ->
+                val round = body.faces.firstOrNull { it !== moved && edge in it.edges } ?: return@mapNotNull null
+                val normal = moved.normalAt(edge.midpoint)
+                Candidate(edge.midpoint - normal * distance, normal * distance, round.normalAt(edge.midpoint), normal)
+            }
+        }
+    }
+    return choosing.size(SizeField.DISTANCE, definition.distance, candidates)
+}
+
+/**
+ * The [distance] [feature] sweeps a profile, an extrusion's of a sketch or a face, with
  * [parameters]' values: on a straight edge two of its sides meet along, swept the whole way, in [bodies], those drawn
  * and the prism it adds or takes away, chosen as [choosing] chooses; none where its distance does not evaluate or no
  * such edge is left whole.

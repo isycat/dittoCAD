@@ -46,7 +46,10 @@ private fun selectionActions(workspace: Workspace) = workspace.commands.filter {
 fun DockedActionBar(workspace: Workspace, session: Session) {
     if (!actionBarShows(workspace, session)) return
     val place = workspace.panels.bar
-    val carrying = rememberAnchorCarrying(place) { workspace.panels.bar = it }
+    val carrying = rememberAnchorCarrying(Docked.BAR, place, workspace.panels.cube) { anchor, atEdge ->
+        workspace.panels.bar = anchor
+        atEdge?.let { workspace.panels.cubeAtEdge = !it }
+    }
     val sketch = session.view.sketch.feature
     val prompt = @Composable { if (sketch != null) ConflictPrompt(session, sketch) }
     Column(carrying.modifier.testTag(ACTION_BAR), horizontalAlignment = Alignment.CenterHorizontally) {

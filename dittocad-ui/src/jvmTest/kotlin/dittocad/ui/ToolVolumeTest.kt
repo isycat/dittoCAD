@@ -16,6 +16,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -46,6 +47,18 @@ class ToolVolumeTest {
         assertTrue(handles.isNotEmpty())
         sample.view.select(Selection.Feature(FeatureId("F1")))
         assertTrue(sample.view.drawing.tools.isEmpty(), "a volume of its own has no tool")
+    }
+
+    @Test
+    fun aPickThatLeavesTheToolShownAsItWasKeepsTheDrawing() {
+        val drawn = sample.view.drawing
+        sample.view.select(Selection.Feature(FeatureId("F1")))
+        assertSame(drawn, sample.view.drawing, "a volume picked: nothing drawn changes, nothing is made again")
+        sample.view.select(Selection.Feature(hole))
+        val withTool = sample.view.drawing
+        assertTrue(withTool !== drawn && withTool.tools.isNotEmpty(), "a cut picked: its tool is drawn")
+        sample.view.select(Pick.OnFace(sample.view.shown.faces.first { it.body == tool }))
+        assertSame(withTool, sample.view.drawing, "a face of that tool picked: the same tool, the same drawing")
     }
 
     @Test

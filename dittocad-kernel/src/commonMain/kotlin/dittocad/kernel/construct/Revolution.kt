@@ -45,6 +45,26 @@ object RevolutionRoles {
 internal class Turning(private val around: (Double) -> Frame, private val tolerance: Tolerance) {
     fun onAxis(p: Vec2) = abs(p.x) <= tolerance.linear
 
+    /**
+     * Where [piece] is split before it turns: an arc centred on the axis 45° above and below its centre, so the caps
+     * round the axis keep the sphere's own poles off them, square to the axis; any other arc where its circle touches
+     * the axis, where its torus closes to a point. A line is not split.
+     */
+    fun splits(piece: ProfilePiece): List<Vec2> {
+        val centre = piece.centre ?: return emptyList()
+        val radius = centre.distanceTo(piece.from)
+        return when {
+            onAxis(centre) -> listOf(CAP_REACH, -CAP_REACH).map { centre + Vec2(cos(it), sin(it)) * radius }
+            abs(centre.x - radius) <= tolerance.linear -> listOf(Vec2(0.0, centre.y))
+            else -> emptyList()
+        }
+    }
+
+    private companion object {
+        /** How far from the axis, as an angle from a sphere's middle, its caps round the axis reach: 45°. */
+        const val CAP_REACH = PI / 4
+    }
+
     /** The surface [piece] sweeps; null for a line along the axis, which sweeps nothing. */
     fun surfaceOf(piece: ProfilePiece): Surface? {
         val (from, to) = piece.from to piece.to
@@ -74,8 +94,7 @@ internal class Turning(private val around: (Double) -> Frame, private val tolera
 /**
  * A profile drawn in [frame]'s xy plane, where x is not negative, turned [angle] right-handed about the frame's y axis,
  * a whole turn at 2π. Each piece of the profile sweeps a surface of revolution in closed form ([Turning]). A turn short
- * of whole is closed by the profile at either end. An arc centred on the axis is split 45° either side of its centre,
- * so the caps round the axis keep the sphere's own poles off them, square to the axis.
+ * of whole is closed by the profile at either end.
  */
 internal class Revolution(
     private val frame: Frame,
@@ -108,28 +127,10 @@ internal class Revolution(
         val materialLeft = loop.isCounterclockwise == (index == 0)
         return loop.asPath().pieces.flatMapIndexed { at, (from, segment) ->
             val name = ExtrusionRoles.side(index, at)
-            when (segment) {
-                is Segment.LineTo -> listOf(ProfilePiece(from, segment.end, null, true, name, materialLeft))
-                is Segment.ArcTo -> split(from, segment).let { points ->
-                    points.zipWithNext().mapIndexed { k, (a, b) ->
-                        val part = if (points.size > 2) "$name~${k + 1}" else name
-                        ProfilePiece(a, b, segment.centre, segment.counterclockwise, part, materialLeft)
-                    }
-                }
-            }
+            val arc = segment as? Segment.ArcTo
+            val whole = ProfilePiece(from, segment.end, arc?.centre, arc?.counterclockwise ?: true, name, materialLeft)
+            whole.split(turning.splits(whole))
         }
-    }
-
-    /** An arc's points: its ends, and for an arc centred on the axis, where it passes 45° above or below its centre. */
-    private fun split(from: Vec2, arc: Segment.ArcTo): List<Vec2> {
-        if (!turning.onAxis(arc.centre)) return listOf(from, arc.end)
-        val radius = from.distanceTo(arc.centre)
-        val start = atan2(from.y - arc.centre.y, from.x - arc.centre.x)
-        val sweep = arcSweep(from, arc.end, arc.centre, arc.counterclockwise)
-        val marks = listOf(PI / 4, -PI / 4).map { start + wrapped(it - start, if (sweep > 0.0) 0.0 else -TWO_PI, TWO_PI) }
-            .filter { (it - start) / sweep in SPLIT_MARGIN..(1.0 - SPLIT_MARGIN) }
-            .sortedBy { (it - start) / sweep }
-        return listOf(from) + marks.map { arc.centre + Vec2(cos(it), sin(it)) * radius } + arc.end
     }
 
     /** The profile keeps to the side of the axis where x is not negative, and an arc off the axis does not reach it. */
@@ -219,9 +220,5 @@ internal class Revolution(
             closedLoop(pieces.map { profileEdge(it, atEnd) }, plane, if (index == 0) forward else !forward)
         }
         return Face(plane, forward, faceLoops, FaceName("$prefix.$role"))
-    }
-
-    private companion object {
-        const val SPLIT_MARGIN = 1e-9
     }
 }

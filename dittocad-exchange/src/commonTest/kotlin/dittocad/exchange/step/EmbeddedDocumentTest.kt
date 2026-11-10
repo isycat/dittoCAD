@@ -42,6 +42,15 @@ class EmbeddedDocumentTest {
         assertEquals(6, solid.body.faces.size)
     }
 
+    /** A file of another system's holds representations that are several things at once, as PMI's are: they are passed by. */
+    @Test
+    fun complexRepresentationsBesideTheDocumentAreReadPast() {
+        val complex = "#9999=(DRAUGHTING_MODEL() REPRESENTATION('',(),#1) SHAPE_REPRESENTATION());\n"
+        val text = stepx().replace("ENDSEC;\nEND-ISO", "${complex}ENDSEC;\nEND-ISO")
+        check(text != stepx())
+        assertEquals(true, EmbeddedDocument.read(StepFile.parse(text)) is Embedded.Current)
+    }
+
     @Test
     fun aPlainFileHoldsNoDocument() {
         assertNull(

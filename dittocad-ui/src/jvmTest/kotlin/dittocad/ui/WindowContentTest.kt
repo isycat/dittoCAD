@@ -1,5 +1,8 @@
 package dittocad.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -9,7 +12,9 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -37,6 +42,7 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.viewport.Projection
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** What the window shows of the sample model, driven as a user would, off-screen. */
@@ -52,13 +58,13 @@ class WindowContentTest {
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
         setContent { App(Workspace(bracket)) }
         assertEquals(listOf("boss"), texts(ELEMENT_ROW))
-        assertEquals(listOf("plate extrude", "slots cut"), texts(VOLUME_ROW), "the boss stands folded")
+        assertEquals(listOf("plate extrude", "slots extrude"), texts(VOLUME_ROW), "the boss stands folded")
         onNodeWithContentDescription("Unfold").performClick()
-        assertEquals(listOf("disc extrude", "bore cut", "plate extrude", "slots cut"), texts(VOLUME_ROW))
+        assertEquals(listOf("disc extrude", "bore extrude", "plate extrude", "slots extrude"), texts(VOLUME_ROW))
         onNodeWithContentDescription("Edit in place").performClick()
         assertEquals(ElementId("E1"), bracket.view.editing)
         onNodeWithTag(EDITING_PATH).assertExists()
-        assertEquals(listOf("disc extrude", "bore cut"), texts(VOLUME_ROW), "the panel shows what the element is composed of")
+        assertEquals(listOf("disc extrude", "bore extrude"), texts(VOLUME_ROW), "the panel shows what the element is composed of")
         onNode(hasText("Part 1") and hasAnyAncestor(hasTestTag(EDITING_PATH))).performClick()
         assertEquals(null, bracket.view.editing, "the path goes back to the part")
         onNodeWithTag(EDITING_PATH).assertDoesNotExist()
@@ -89,6 +95,19 @@ class WindowContentTest {
         setContent { App(workspace()) }
         onNodeWithTag(STATUS_LINE).assertExists()
         onNodeWithText("Evaluated in", substring = true).assertExists()
+    }
+
+    @Test
+    fun theStatusEndsBeforeTheActionBarHoweverWideTheBarGrowsInANarrowWindow() = runComposeUiTest {
+        val workspace = workspace()
+        val session = checkNotNull(workspace.front)
+        setContent { Box(Modifier.size(NARROW_WIDTH, NARROW_HEIGHT)) { App(workspace) } }
+        // A face picked: the bar holds what can be made and all the face's actions, and the status names the face.
+        session.view.select(session.scene.faces.first { it.body == "F1" })
+        waitForIdle()
+        val status = onNodeWithTag(STATUS_LINE).getBoundsInRoot()
+        val bar = onNodeWithTag(CREATE_BAR).getBoundsInRoot()
+        assertTrue(status.right <= bar.left, "the status ends at ${status.right}, the bar starts at ${bar.left}")
     }
 
     @Test
@@ -436,6 +455,35 @@ class WindowContentTest {
     }
 
     @Test
+    fun keysReachTheKeymapAfterThePaletteClosesAndARowIsClicked() = runComposeUiTest {
+        val workspace = workspace()
+        val session = checkNotNull(workspace.front)
+        setContent { App(workspace) }
+        workspace.paletteOpen = true
+        waitForIdle()
+        onNodeWithTag(COMMAND_PALETTE_FIELD).performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        assertFalse(workspace.paletteOpen)
+        onNodeWithTag(APP_ROOT).assertIsFocused()
+        onNode(hasTestTag(VOLUME_ROW) and hasText("block", substring = true)).performClick()
+        waitForIdle()
+        onNodeWithTag(APP_ROOT).assertIsFocused()
+        onNodeWithTag(APP_ROOT).performKeyInput { pressKey(Key.H) }
+        waitForIdle()
+        assertTrue(session.view.hidden.isNotEmpty(), "H hides the clicked row's volume, the palette gone")
+        // A button clicked keeps the keyboard no more than a row: Ctrl+Space opens the palette, not the button again.
+        val features = session.part.features.size
+        onNode(hasContentDescription("Add construction plane", substring = true) and hasAnyAncestor(hasTestTag(CREATE_BAR))).performClick()
+        waitForIdle()
+        assertEquals(features + 1, session.part.features.size)
+        onNodeWithTag(APP_ROOT).assertIsFocused()
+        onNodeWithTag(APP_ROOT).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Spacebar) } }
+        waitForIdle()
+        assertTrue(workspace.paletteOpen)
+        assertEquals(features + 1, session.part.features.size, "the button was not clicked again")
+    }
+
+    @Test
     fun theMenuListsTheCommandsWithTheirKeys() = runComposeUiTest {
         setContent { App(workspace()) }
         onNodeWithContentDescription("Menu").performClick()
@@ -444,3 +492,7 @@ class WindowContentTest {
         onNodeWithText("Close tab").assertExists()
     }
 }
+
+// A window narrower than the tests' own, where the bar is widest against the status.
+private val NARROW_WIDTH = 700.dp
+private val NARROW_HEIGHT = 600.dp

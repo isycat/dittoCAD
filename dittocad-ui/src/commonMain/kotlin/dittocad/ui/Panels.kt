@@ -46,6 +46,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -128,6 +130,7 @@ class PanelPlaces(private val preferences: Preferences) {
 
     private var cubeAt: Anchor by mutableStateOf(kept(CUBE) ?: Anchor.TOP_RIGHT)
     private var barAt: Anchor by mutableStateOf(kept(BAR) ?: Anchor.BOTTOM_CENTRE)
+    private var cubeEdge: Boolean by mutableStateOf(preferences[CUBE_EDGE] != INNER)
 
     /** Where the view cube stands; kept as it changes. */
     var cube: Anchor
@@ -143,6 +146,17 @@ class PanelPlaces(private val preferences: Preferences) {
         set(place) {
             barAt = place
             preferences[BAR] = place.name.lowercase()
+        }
+
+    /**
+     * Where the view cube and the action bar stand at one place, whether the cube is the one at the edge, the bar inside
+     * it, as at first; else the bar is at the edge (owner report 201). Kept as it changes.
+     */
+    var cubeAtEdge: Boolean
+        get() = cubeEdge
+        set(edge) {
+            cubeEdge = edge
+            preferences[CUBE_EDGE] = if (edge) null else INNER
         }
 
     private fun kept(key: String): Anchor? = preferences[key]?.let { kept -> Anchor.entries.firstOrNull { it.name.lowercase() == kept } }
@@ -174,6 +188,8 @@ class PanelPlaces(private val preferences: Preferences) {
         preferences[CUBE] = null
         barAt = Anchor.BOTTOM_CENTRE
         preferences[BAR] = null
+        cubeEdge = true
+        preferences[CUBE_EDGE] = null
     }
 
     private fun key(panel: Panel) = "panel.${panel.name.lowercase()}"
@@ -182,6 +198,8 @@ class PanelPlaces(private val preferences: Preferences) {
         const val ORDER = "panel.order"
         const val CUBE = "panel.view-cube"
         const val BAR = "panel.action-bar"
+        const val CUBE_EDGE = "panel.view-cube-edge"
+        const val INNER = "inner"
     }
 }
 
@@ -406,10 +424,20 @@ fun PanelButton(
     selected: Boolean = false,
     size: Dp = BUTTON,
     iconSize: Dp = ICON,
+    halo: Boolean = false,
     onClick: () -> Unit,
 ) {
     HoverTooltip(tooltip = { Tip(description) }) {
         SquareButton(description, modifier, enabled, selected, width = size, onClick = onClick) { tint ->
+            // Standing on the model with no surface behind it, a soft blur of the background round it keeps it readable.
+            if (halo) {
+                Icon(
+                    icon,
+                    null,
+                    Modifier.size(iconSize).blur(ICON_HALO, BlurredEdgeTreatment.Unbounded),
+                    tint = MaterialTheme.colorScheme.background,
+                )
+            }
             Icon(icon, null, Modifier.size(iconSize), tint = tint)
         }
     }
@@ -551,3 +579,6 @@ fun HintedColumn(
         ScrollHints(state, fadeColor = fade)
     }
 }
+
+// How far the halo round an icon standing on the model reaches.
+private val ICON_HALO = 3.dp

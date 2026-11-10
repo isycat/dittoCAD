@@ -1,13 +1,17 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
 import kotlin.math.sqrt
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** Blends on a body earlier blends have rounded, meeting their faces at corners. */
 class SequentialBlendTest {
@@ -45,6 +49,33 @@ class SequentialBlendTest {
             checkedProperties(chamfered).volume,
             relative = 1e-7,
             what = "the box less the fillets and the chamfers",
+        )
+    }
+
+    /**
+     * Owner report 280: a 70 × 40 × 20 plate with a hole of radius 8 through its end, on (70, 20), which splits the end
+     * face in two. Each piece answers to its own name as well as the face's, so the top edge beside the notch is found by
+     * the piece it borders. A chamfer of both runs from the plate's corner to the hole's wall, which at depth t from the
+     * end lies 20 - √(64 - t²) along the edge, and takes a triangle's width d - t there.
+     */
+    @Test
+    fun aPieceOfAFaceACutSplitAnswersToItsOwnNameSoTheEdgesBesideTheCutAreFound() {
+        val plate = Solids.box(Vec3(70.0, 40.0, 20.0), "F1").orThrow()
+        val hole = Solids.cylinder(8.0, 20.0, "F2", Frame(Vec3(70.0, 20.0, 0.0), Vec3.X, Vec3.Y)).orThrow()
+        val notched = Booleans.subtract(plate, hole).orThrow()
+        val pieces = notched.faces.filter { FaceName("F1.side1") in it.origins }
+        assertEquals(2, pieces.size, "the end face in two pieces: ${notched.faces.map { it.name }}")
+        pieces.forEach { assertTrue(it.name in it.origins, "${it.name} answers to its own name: ${it.origins}") }
+        val beside = pieces.flatMap { Blends.edgesBetween(notched, FaceName("F1.top"), it.name) }
+        assertEquals(2, beside.size, "one top edge beside the notch for each piece")
+        val d = 2.0
+        val chamfered = Blends.chamfer(notched, beside, d, "F3").orThrow()
+        val each = simpson(0.0, d) { t -> (d - t) * (20.0 - sqrt(64.0 - t * t)) }
+        assertNear(
+            70.0 * 40.0 * 20.0 - PI * 64.0 / 2 * 20.0 - 2 * each,
+            checkedProperties(chamfered).volume,
+            relative = 1e-7,
+            what = "the notched plate less the two chamfers",
         )
     }
 }

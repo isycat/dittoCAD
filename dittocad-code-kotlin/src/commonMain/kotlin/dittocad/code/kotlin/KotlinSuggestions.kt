@@ -529,6 +529,23 @@ internal object KotlinNavigation {
         }
     }
 
+    /** [source] with every read of the model's parameter [from] reading [to]; null where [to] would be read from the script there. */
+    fun withModelNameRenamed(source: String, from: String, to: String): String? {
+        if (!NAME.matches(to) || to in KEYWORDS) return null
+        val read = Read(source)
+        val uses = read.code.indices.filter {
+            read.code[it].text == from && read.isName(it) && read.code.getOrNull(it + 1)?.text != "(" && read.bindingOf(it) == null
+        }.map { Span(read.code[it].start, read.code[it].end) } + read.templateUses(from, null)
+        val clashes = uses.any { read.bindingAt(it.start, to, call = false) != null }
+        return if (clashes) {
+            null
+        } else {
+            uses.sortedByDescending {
+                it.start
+            }.fold(source) { text, span -> text.replaceRange(span.start, span.end, to) }
+        }
+    }
+
     private fun overlaps(a: Span, b: Span) = a.start <= b.end && b.start <= a.end
 
     /** A source read for its names: its pieces past comments, and what it declares. */
@@ -550,13 +567,16 @@ internal object KotlinNavigation {
             return bindingAt(word.start, word.text, call = code.getOrNull(index + 1)?.text == "(")
         }
 
-        private fun bindingAt(position: Int, name: String, call: Boolean): Declared? =
+        fun bindingAt(position: Int, name: String, call: Boolean): Declared? =
             declared.filter { it.name == name && (it.kind == SuggestionKind.FUNCTION) == call }
                 .filter { it.scope.start <= position && position <= it.scope.end && position >= it.from }
                 .maxByOrNull { it.scope.start }
 
         /** Where [target] is read in string templates: `$name`, and names inside `${...}`. */
-        fun templateUses(target: Declared): List<Span> = code.filter { it.lexeme == Lexeme.STRING }.flatMap { piece ->
+        fun templateUses(target: Declared): List<Span> = templateUses(target.name, target)
+
+        /** Where [name] is read in string templates bound to [target]: a declaration, or none for the model's parameter. */
+        fun templateUses(name: String, target: Declared?): List<Span> = code.filter { it.lexeme == Lexeme.STRING }.flatMap { piece ->
             val text = source.substring(piece.start, piece.end)
             val simple = SIMPLE_TEMPLATE.findAll(text).map { it.groups[1]!!.range }
             val braced = BRACED_TEMPLATE.findAll(text).flatMap { template ->
@@ -566,9 +586,9 @@ internal object KotlinNavigation {
                     .map { (inner.first + it.range.first)..(inner.first + it.range.last) }
             }
             (simple + braced).filter { range -> range.first == 0 || text.getOrNull(range.first - 2) != '\\' }
-                .filter { text.substring(it.first, it.last + 1) == target.name }
+                .filter { text.substring(it.first, it.last + 1) == name }
                 .map { Span(piece.start + it.first, piece.start + it.last + 1) }
-                .filter { bindingAt(it.start, target.name, call = false) === target }
+                .filter { bindingAt(it.start, name, call = false) === target }
                 .toList()
         }
     }

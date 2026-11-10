@@ -50,7 +50,7 @@ internal class PathSweep(
     fun build(profile: Profile): Body {
         val loops = profile.loops.mapIndexed { index, loop -> piecesOf(loop, index) }
         if (course.closed) requireReturned(loops.flatten())
-        val sides = legs.indices.flatMap { leg -> loops.flatten().map { side(it, leg) } }
+        val sides = legs.indices.flatMap { leg -> loops.flatten().mapNotNull { side(it, leg) } }
         val caps = if (course.closed) {
             emptyList()
         } else {
@@ -68,10 +68,24 @@ internal class PathSweep(
             fail(FailureKind.INVALID_INPUT, "loop $index of the profile has a piece of zero length or an arc off its circle")
         }
         // Loops are normalised, so the material lies left of travel round each.
-        return loop.asPath().pieces.mapIndexed { at, (from, segment) ->
+        return loop.asPath().pieces.flatMapIndexed { at, (from, segment) ->
             val arc = segment as? Segment.ArcTo
-            ProfilePiece(from, segment.end, arc?.centre, arc?.counterclockwise ?: true, ExtrusionRoles.side(index, at), materialLeft = true)
+            val whole = ProfilePiece(from, segment.end, arc?.centre, arc?.counterclockwise ?: true, ExtrusionRoles.side(index, at), true)
+            // Split where any leg needs it, so every leg carries the same pieces.
+            whole.split(legs.indices.flatMap { legs[it].splits(whole, sections[it], tolerance) })
         }
+    }
+
+    /** The leg that ends at station [at]; none where an open path starts. */
+    private fun arriving(at: Int): Int? = if (course.closed) (at + legs.size - 1) % legs.size else (at - 1).takeIf { it >= 0 }
+
+    /**
+     * The station [points] of the profile first lay at where they lie at station [at]: a bend whose axis they lie on
+     * leaves them where they were, so what they make there is what they made before it.
+     */
+    private fun home(points: List<Vec2>, at: Int, left: Int = legs.size): Int {
+        val leg = arriving(at)?.takeIf { left > 0 } ?: return at
+        return if (points.all { legs[leg].holds(sections[leg].place(it), tolerance) }) home(points, leg, left - 1) else at
     }
 
     /** A closed path brings every corner of the profile back to where it left, within what its legs may each be out by. */
@@ -89,29 +103,40 @@ internal class PathSweep(
     private fun station(index: Int) = index % sections.size
 
     /** A corner of the profile at a station: where it is drawn there, or run out along the leg onto the station's mitre. */
-    private fun vertex(p: Vec2, at: Int): Vertex = vertices.getOrPut(p to station(at)) {
-        val section = sections[station(at)]
-        Vertex(section.place(p).let { square -> course.mitres[station(at)]?.onto(square, section.z) ?: square })
+    private fun vertex(p: Vec2, at: Int): Vertex = home(listOf(p), station(at)).let { home ->
+        vertices.getOrPut(p to home) {
+            val section = sections[home]
+            Vertex(section.place(p).let { square -> course.mitres[home]?.onto(square, section.z) ?: square })
+        }
     }
 
-    /** A piece of the profile where a leg starts or ends, shared by the faces either side of it. */
-    private fun sectionEdge(piece: ProfilePiece, at: Int): Edge = sectionEdges.getOrPut(piece to station(at)) {
-        val (start, end) = vertex(piece.from, at) to vertex(piece.to, at)
-        course.mitres[station(at)]?.let { piece.edgeAcross(sections[station(at)], it, start, end) }
-            ?: piece.edgeIn(sections[station(at)], start, end)
+    /** A piece of the profile where a leg starts or ends, shared by the faces either side of it: a line a bend holds is one edge. */
+    private fun sectionEdge(piece: ProfilePiece, at: Int): Edge {
+        val home = if (piece.centre == null) home(listOf(piece.from, piece.to), station(at)) else station(at)
+        return sectionEdges.getOrPut(piece to home) {
+            val (start, end) = vertex(piece.from, home) to vertex(piece.to, home)
+            course.mitres[home]?.let { piece.edgeAcross(sections[home], it, start, end) } ?: piece.edgeIn(sections[home], start, end)
+        }
     }
 
-    /** What a corner of the profile runs along a leg, shared by the faces either side of it. */
-    private fun rail(p: Vec2, leg: Int): Edge = rails.getOrPut(p to leg) { legs[leg].rail(vertex(p, leg), vertex(p, leg + 1), tolerance) }
+    /** What a corner of the profile runs along a leg, shared by the faces either side of it; nothing where the leg holds it. */
+    private fun rail(p: Vec2, leg: Int): Edge? = if (legs[leg].holds(sections[leg].place(p), tolerance)) {
+        null
+    } else {
+        rails.getOrPut(p to leg) { legs[leg].rail(vertex(p, leg), vertex(p, leg + 1), tolerance) }
+    }
 
-    /** The face [piece] sweeps along leg [index], its outward normal pointing away from the profile's material. */
-    private fun side(piece: ProfilePiece, index: Int): Face {
-        val surface = legs[index].surfaceOf(piece, sections[index], tolerance)
+    /**
+     * The face [piece] sweeps along leg [index], its outward normal pointing away from the profile's material; none
+     * where it sweeps nothing.
+     */
+    private fun side(piece: ProfilePiece, index: Int): Face? {
+        val surface = legs[index].surfaceOf(piece, sections[index], tolerance) ?: return null
         val halfway = frame.transformed(legs[index].motion(HALF))
         val middle = piece.midpoint
         val outward = piece.outwardAt(middle).let { halfway.x * it.x + halfway.y * it.y }
         val forward = (surface.normal(surface.parameters(halfway.place(middle))) dot outward) > 0.0
-        val edges = listOf(sectionEdge(piece, index), rail(piece.to, index), sectionEdge(piece, index + 1), rail(piece.from, index))
+        val edges = listOfNotNull(sectionEdge(piece, index), rail(piece.to, index), sectionEdge(piece, index + 1), rail(piece.from, index))
         val name = FaceName("$prefix.${SweepRoles.along(piece.name, index)}")
         return Face(surface, forward, listOf(closedLoop(edges, surface, forward)), name)
     }

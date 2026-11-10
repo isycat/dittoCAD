@@ -64,6 +64,25 @@ internal class ProfilePiece(
             return if (toNear / turn <= 1.0) minOf(ends, centre.x - centre.distanceTo(from)) else ends
         }
 
+    /**
+     * The piece as the pieces between its ends and those of [points] that lie within it, in order along it, each named
+     * after it and its number; itself where none do. Only an arc is split.
+     */
+    fun split(points: List<Vec2>): List<ProfilePiece> {
+        val centre = centre ?: return listOf(this)
+        val turn = sweep
+        val begin = beginRound(centre)
+        val along = points
+            .map { it to wrapped(atan2(it.y - centre.y, it.x - centre.x) - begin, if (turn > 0.0) 0.0 else -TWO_PI, TWO_PI) / turn }
+            .filter { (_, share) -> share in SPLIT_MARGIN..(1.0 - SPLIT_MARGIN) }
+            .sortedBy { it.second }
+        val apart = along.filterIndexed { index, (_, share) -> index == 0 || share - along[index - 1].second > SPLIT_MARGIN }
+        if (apart.isEmpty()) return listOf(this)
+        return (listOf(from) + apart.map { it.first } + to).zipWithNext().mapIndexed { k, (a, b) ->
+            ProfilePiece(a, b, centre, counterclockwise, "$name~${k + 1}", materialLeft)
+        }
+    }
+
     /** The piece's edge between [start] and [end], drawn in [section]'s xy plane, run as its curve runs. */
     fun edgeIn(section: Frame, start: Vertex, end: Vertex): Edge {
         val centre = centre
@@ -98,6 +117,9 @@ internal class ProfilePiece(
 
     private companion object {
         const val HALF = 0.5
+
+        /** The share of an arc's turn within which a split is taken to be at its end, or at the split before it. */
+        const val SPLIT_MARGIN = 1e-9
     }
 }
 

@@ -49,8 +49,8 @@ class BlendCommandTest {
         assertEquals(emptyList(), session.evaluation.problems)
         assertEquals("fillet", kindOf(blend))
         setContent { App(workspace) }
-        onNodeWithTag("$NUMBER_FIELD:Radius").performTextReplacement("3")
-        onNodeWithTag("$NUMBER_FIELD:Radius").performKeyInput { pressKey(Key.Enter) }
+        onNode(inInspector("Radius")).performTextReplacement("3")
+        onNode(inInspector("Radius")).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals("3 mm", (session.part.features.last().definition as FeatureDefinition.Blend).size)
         assertEquals(emptyList(), session.evaluation.problems)
@@ -64,3 +64,7 @@ class BlendCommandTest {
         assertEquals(emptyList(), session.evaluation.problems)
     }
 }
+
+/** The inspector's field [label], not the one open for it on the model. */
+private fun inInspector(label: String) = androidx.compose.ui.test.hasTestTag("$NUMBER_FIELD:$label") and
+    !androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag(SIZE_EDITOR))

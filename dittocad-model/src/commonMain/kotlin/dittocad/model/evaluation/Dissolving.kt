@@ -69,7 +69,7 @@ internal fun FeatureDefinition.movedBy(by: List<String>): FeatureDefinition = wh
     // A sweep stands where its sketches do.
     is FeatureDefinition.Sweep -> this
     // A STEP file's solids stand where the file put them, whatever holds them.
-    is FeatureDefinition.PressPull, is FeatureDefinition.Blend, is FeatureDefinition.Revolve, is FeatureDefinition.Imported -> this
+    is FeatureDefinition.FaceMove, is FeatureDefinition.Blend, is FeatureDefinition.Revolve, is FeatureDefinition.Imported -> this
 }
 
 private fun Datum.movedBy(by: List<String>): Datum = when (this) {

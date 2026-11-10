@@ -60,3 +60,17 @@ val kernelBench by tasks.registering(JavaExec::class) {
     outputs.file(output)
     outputs.upToDateWhen { false }
 }
+
+/** Times opening, editing and undoing on the 25-plate part alone: `gradlew :dittocad-bench:platesBench`. Results go to build/bench. */
+val platesBench by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Times the 25-plate part of owner report 276 and writes build/bench/plates.md."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dittocad.bench.BenchmarksKt")
+    val output = layout.buildDirectory.file("bench/plates.md").get().asFile
+    args(output.path, "plates")
+    jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
+    maxHeapSize = "1g"
+    outputs.file(output)
+    outputs.upToDateWhen { false }
+}

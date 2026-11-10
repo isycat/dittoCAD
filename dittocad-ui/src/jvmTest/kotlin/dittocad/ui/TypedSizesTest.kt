@@ -43,6 +43,8 @@ class TypedSizesTest {
 
     private fun solved() = part.evaluation.sketches.getValue(sketch)
 
+    private fun shown() = sketchSizesShown(definition(), solved(), emptyMap()).map { it.shown }
+
     private fun type(text: String) = text.forEach { part.typeSize(it) }
 
     /** The sketch open, [key]'s tool, its first point at (10, 10), the pointer at [toward]. */
@@ -91,6 +93,9 @@ class TypedSizesTest {
         assertEquals(8.0, ys.last() - ys.first(), 1e-9)
         assertEquals("12 mm", definition().constraints.filterIsInstance<SketchConstraint.HorizontalDistance>().single().value)
         assertEquals("8 mm", definition().constraints.filterIsInstance<SketchConstraint.VerticalDistance>().single().value)
+        assertEquals(listOf("12 mm", "8 mm"), shown().filterNot { it.measured }.map { it.expression }.sorted())
+        assertEquals(listOf("Across", "Up"), shown().filterNot { it.measured }.map { it.label }.sorted(), "named by what they hold")
+        assertEquals(emptyList(), shown().filter { it.measured }.map { it.expression }, "no side measured besides what holds it")
     }
 
     @Test

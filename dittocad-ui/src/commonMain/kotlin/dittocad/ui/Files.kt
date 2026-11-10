@@ -3,16 +3,11 @@ package dittocad.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import dittocad.code.kotlin.KotlinScripts
 import dittocad.exchange.step.StepException
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
-import dittocad.model.evaluation.Evaluator
 import dittocad.model.exchange.OpenedStep
-import dittocad.model.exchange.StepDocuments
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 
 /** The extension a part's file has. */
@@ -108,8 +103,8 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     )
         private set
 
-    /** Why the last request could not be done, until the user dismisses it. */
-    var failure: String? by mutableStateOf(null)
+    /** Why a request could not be done, as the tab in front tells it, until the user dismisses it. */
+    val failure: String? get() = workspace.notices.of(workspace.shown)?.takeIf { it.failed }?.text
 
     fun request(request: FileRequest) {
         requests.trySend(request)
@@ -132,7 +127,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
                 }
             }
         } catch (failed: FileFailure) {
-            failure = failed.message
+            workspace.notices.notify(workspace.shown, Notice(failed.message.orEmpty(), failed = true))
         }
     }
 
@@ -164,15 +159,14 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     }
 
     /** [document] as a STEP file, evaluated afresh away from the window, so the file is the document as it now stands. */
-    private suspend fun stepOf(document: Document, title: String, embed: Boolean): String = withContext(Dispatchers.Default) {
-        try {
-            StepDocuments.write(document, title, Evaluator(scripts = KotlinScripts()), Clock.System.now().toString(), embed)
-        } catch (unwritable: StepException) {
-            throw FileFailure("$title could not be written as STEP: ${unwritable.message}", unwritable)
-        }
+    private suspend fun stepOf(document: Document, title: String, embed: Boolean): String = try {
+        writeStep(document, title, Clock.System.now().toString(), embed)
+    } catch (unwritable: StepException) {
+        throw FileFailure("$title could not be written as STEP: ${unwritable.message}", unwritable)
     }
 
     private suspend fun show(file: OpenedFile) {
+        var notice: String? = null
         val (document, place) = when (file.form) {
             FileForm.PART -> try {
                 DocumentFormat.decode(file.text) to file.place
@@ -180,8 +174,8 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
                 throw FileFailure("${file.name} is not a document dittoCAD can read: ${unreadable.message}", unreadable)
             }
             FileForm.STEP, FileForm.STEPX -> {
-                val opened = withContext(Dispatchers.Default) { readStep(file) }
-                failure = opened.notice
+                val opened = readStep(file)
+                notice = opened.notice
                 // Only a document read whole from its file is saved back there; geometry alone is saved where the user says.
                 opened.document to file.place?.takeIf { opened.embedded }
             }
@@ -190,11 +184,13 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         // A document of several parts opens as a whole; one of a single part opens in that part.
         if (session.document.parts.size > 1) session.view.enterPart(null)
         workspace.open(session)
+        // How the file was read is the new tab's to tell, and nothing went wrong.
+        notice?.let { workspace.notices.notify(Tab.Part(session), Notice(it, failed = false)) }
         file.place?.let(::remember)
     }
 
-    private fun readStep(file: OpenedFile): OpenedStep = try {
-        StepDocuments.read(file.text, "${file.name}.${file.form.extension}")
+    private suspend fun readStep(file: OpenedFile): OpenedStep = try {
+        readStep(file.text, "${file.name}.${file.form.extension}")
     } catch (unreadable: StepException) {
         throw FileFailure("${file.name} could not be read as STEP: ${unreadable.message}", unreadable)
     } catch (unreadable: IllegalArgumentException) {

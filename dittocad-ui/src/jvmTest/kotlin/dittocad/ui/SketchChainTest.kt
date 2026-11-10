@@ -244,7 +244,9 @@ class SketchChainTest {
         val sizes = checkNotNull(session.sweptSketchSizes(session.part.feature(extrusion), session.view.camera))
         val width = sizes.single { it.first.expression == "20 mm" && !it.first.measured }
         val distance = sizes.single { it.first.label == SizeField.DISTANCE.label }
-        assertTrue(sizes.any { it.first.measured }, "what the sketch measures shows too")
+        val (_, free) = sketchedBox(dimensioned = false)
+        val freeSizes = checkNotNull(session.sweptSketchSizes(session.part.feature(free), session.view.camera))
+        assertTrue(freeSizes.any { it.first.measured }, "what a sketch measures, where nothing holds it, shows too")
         width.second("25 mm")
         assertEquals("25 mm", definitionOf(sketch).constraints.filterIsInstance<SketchConstraint.HorizontalDistance>().single().value)
         distance.second("12 mm")

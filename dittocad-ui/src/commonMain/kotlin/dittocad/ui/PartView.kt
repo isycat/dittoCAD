@@ -5,13 +5,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
-import dittocad.kernel.construct.ExtrusionRoles
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
-import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
@@ -78,6 +75,26 @@ class PartView(internal val session: Session) {
      * the other parts' bodies around it, each under an id of its own, and the tool volume of an operation shown.
      */
     val drawing: Drawing by derivedStateOf {
+        val tool = toolShown
+        // What it is made of, each as itself: the scenes evaluation made, and what of them is drawn.
+        val made = listOf(
+            inPart,
+            editing,
+            operation,
+            tool,
+            hidden,
+            session.active,
+            session.scene,
+            session.document.parts.map { session.resultOf(it.id).scene },
+        )
+        lastDrawing?.takeIf { it.first == made }?.second ?: drawingOf(tool).also { lastDrawing = made to it }
+    }
+
+    // The drawing last made, with what it was made of: a pick that leaves all that as it was, the tool shown among it,
+    // gets the same drawing, and nothing made from it, its depth order or what the pointer picks on, is made again.
+    private var lastDrawing: Pair<List<Any?>, Drawing>? = null
+
+    private fun drawingOf(toolShown: FeatureId?): Drawing {
         val (tools, own) = session.sceneFor(editing.takeIf { inPart }, operation.takeIf { inPart }, toolShown).bodies.partition {
             toolOf(it.id) != null
         }
@@ -88,7 +105,7 @@ class PartView(internal val session: Session) {
             }
         }
         val all = own + theirs.map { it.first }
-        Drawing(
+        return Drawing(
             Scene((if (hidden.isEmpty()) all else all.filter { BodyId(it.id) !in hidden }) + tools),
             all,
             theirs.associate { (body, part) -> body.id to part },
@@ -141,6 +158,9 @@ class PartView(internal val session: Session) {
      */
     var pickingFace: FeatureId? by mutableStateOf(null)
 
+    /** A field waiting for curves picked in the view, any sketch's: a sweep's or a pattern's path. */
+    var pickingCurves: CurvePicking? by mutableStateOf(null)
+
     /** The handle being held, and the size it sets now, while it is: shown heads-up and drawn as a dimension. */
     var dragging: LiveDrag? by mutableStateOf(null)
 
@@ -158,11 +178,23 @@ class PartView(internal val session: Session) {
             return DatumReach.around(session.scene.bodies.map { it.body.bounds }.reduceOrNull(Aabb::union)).also { reachHeld = it }
         }
 
+    /** How far the faces picked can be pressed or pulled, worked out once for the bodies as they are. */
+    internal val faceReach = FaceReach()
+
     /** The handle the pointer is on, by its name, lit whole and taking a press before the model; null while none is. */
     var overHandle: String? by mutableStateOf(null)
 
-    /** The size open for typing on the model, by its label; null while none is. */
-    var editingSize: String? by mutableStateOf(null)
+    /** The size open for typing on the model, by its label; null while none is, and then nothing just made is open. */
+    var editingSize: String?
+        get() = editingSizeNow
+        set(value) {
+            if (value == null) opening = null
+            editingSizeNow = value
+        }
+    private var editingSizeNow: String? by mutableStateOf(null)
+
+    /** The value what was just made is made around, open for typing until it is taken or let go; null while none is. */
+    var opening: Opening? by mutableStateOf(null)
 
     // The parts whose list to start with was dismissed.
     private var dismissedIn: Set<PartId> by mutableStateOf(emptySet())
@@ -285,6 +317,7 @@ class PartView(internal val session: Session) {
     }
 
     fun select(picked: Selection) = steps.taking {
+        opening = null
         selection = picked
     }
 
@@ -351,7 +384,7 @@ class PartView(internal val session: Session) {
         hiddenDatums = hiddenDatums.filter { it in session.evaluation.datums }.toSet()
         selection = when (val picked = selection) {
             is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed ->
-                foundAgain(picked, scene, session.part::pulledEnd) { Pickables(scene) }
+                foundAgain(picked, scene) { Pickables(scene) }
             is Selection.Body -> if (picked.id in bodies) picked else Selection.Empty
             is Selection.Bodies -> picked.ids.filter { it in bodies }.let { kept ->
                 when (kept.size) {
@@ -437,8 +470,3 @@ fun Session.hasContext(feature: FeatureId): Boolean = evaluation.featureBodies[f
 
 // Between a part's id and its body's in the ids of the bodies of parts not being edited.
 private const val PART_MARK = ":"
-
-/** The end of the press-pull that pulls or presses [face], which the face has become: its moved face; null for any other face. */
-internal fun Part.pulledEnd(face: FaceName): FaceName? = features.firstOrNull { feature ->
-    (feature.definition as? FeatureDefinition.PressPull)?.face?.value == face.value
-}?.let { FaceName("${it.id.value}.${ExtrusionRoles.TOP}") }

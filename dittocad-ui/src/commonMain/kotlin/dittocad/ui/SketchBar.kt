@@ -120,7 +120,7 @@ private fun Freedom(session: Session, solved: SolvedSketch) {
         solved.freedom.count == 0 -> "Fully defined" to colors.onSurfaceVariant
         else -> "${solved.freedom.count} free" to colors.primary
     }
-    val pick = Modifier.clickable(enabled = free.isNotEmpty()) { listed = true }
+    val pick = Modifier.pointerTarget().clickable(enabled = free.isNotEmpty()) { listed = true }
     // As wide as its longest wording, so the buttons after it never move under the pointer as the sketch changes.
     Box(
         Modifier.testTag(SKETCH_FREEDOM).then(pick).widthIn(min = FREEDOM_WIDTH).padding(horizontal = 8.dp, vertical = 6.dp),

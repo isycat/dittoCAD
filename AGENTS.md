@@ -8,7 +8,7 @@ still an assumption. Review each change against both before committing.
 Before starting any work, read [docs/owner-reports.md](docs/owner-reports.md): what the owner reported, in their
 words, stays there until it is fixed and checked in the running app, and nothing on it is dropped. The interface never
 waits on the engine: [docs/threads.md](docs/threads.md) says which thread runs what, on the desktop and in the
-browser.
+browser. Every word a user reads follows [docs/terminology.md](docs/terminology.md): one word per idea, everywhere.
 
 ## Code
 

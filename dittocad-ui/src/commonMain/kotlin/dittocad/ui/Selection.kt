@@ -158,7 +158,7 @@ fun bodyName(session: Session, body: String): String = toolOf(body)?.let { Names
  */
 internal fun FeatureDefinition.changesInPlace(): Set<String> = when (this) {
     is FeatureDefinition.Draft -> faces.map { it.value }.toSet()
-    is FeatureDefinition.PressPull -> setOf(face.value)
+    is FeatureDefinition.FaceMove -> setOf(face.value)
     is FeatureDefinition.Extrude, is FeatureDefinition.Code, is FeatureDefinition.Pattern, is FeatureDefinition.Mirror,
     is FeatureDefinition.Revolve, is FeatureDefinition.Blend, is FeatureDefinition.Shell, is FeatureDefinition.PlaneCut,
     is FeatureDefinition.Imported, is FeatureDefinition.Construction, is FeatureDefinition.Sketch, is FeatureDefinition.Sweep,

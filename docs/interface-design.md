@@ -37,12 +37,23 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
   off square to its line, on the side the face looks out of the part, never on the part or its edge (owner report
   112). A size's text slides along its line off a handle in its way. A size too short on the screen to read, or seen
   nearly end on, is not drawn.
+- **The action bar follows the edit context; a right-click menu follows its item**. The bar offers
+  what the part, the element, a cut's own context or the sketch open allows; a menu offers only what acts on what it
+  was opened on, and on empty space the view's commands and what can be made there. Nothing appears where it does not
+  apply.
 - **The layout never shifts with what the content holds**. A row, a panel or
   a bar keeps its place whatever is beside it or in it: in the elements panel every row at a level stands in the same
   place, and an element's fold button sits in the room left of its icon, which every row has.
 - **Standard behaviour everywhere, for everything**. Selecting what a field holds when it is focused, renaming in place
   (a slow second click or F2), dragging to reorder, showing and hiding, and priority hold in every list and field and
   for every kind of element, a composed element included: nothing is special-cased, and no case waits to be asked for.
+- **Elements, not history**. A drag or command edits the element that already defines what it changes: an extrusion's
+  face its depth, a cylinder's side its radius, a face a later cut bit into still its maker's. A new element is added
+  only when no existing one can take the change, and then it is a thing (an extension, a cut), never an operation.
+- **Prevent errors rather than report them**. What
+  would fail is not offered: a handle stops where the model allows, a pick offers only what the command can use, a
+  reference follows its target through edits, and a value outside what works cannot be entered. A failure shown is a
+  last resort, and each one is a bug to design away.
 
 ## Layout
 
@@ -100,12 +111,21 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
   construction geometry; what follows a face follows it wherever it went.
 - **Handles** (on the model): every handle is found before anything else in the view, anywhere on it, its arrow's
   head and its foot included, whatever is in front of it; the one under the pointer, or held, lights whole in
-  moonshine's highlight. A volume's face handles show near the pointer, as the view menu says; one under the pointer
-  always shows, and while one is dragged the others stay as they were. A picked face's handle drags its maker's size
-  where that size moves this face alone, its name on one body; any other flat face, of a script, a cut, a piece a
-  cutting plane left, presses or pulls alone: the first drag adds a press-pull of it, on its own body where its name is
-  on several, and dragging its end again changes that press-pull, as does the press-pull's own handle when it is selected; the
-  face stays picked as it moves. Of a size's two sides the one turned most to
+  moonshine's highlight. A volume's face handles show near the pointer, as the view menu says, and its move handle
+  whole while the pointer is on what it moves, however far its origin stands from it; one under the pointer
+  always shows, and while one is dragged the others stay as they were. A drag edits what already defines the
+  thing before it adds anything: a picked face drags its
+  maker's size where that size moves it, its name on one body, though a later feature trimmed it (an extrusion's
+  depth or sides, a circle's radius, a code volume's own handles, a sketched wall); a face moved before drags the
+  face move that moved it. Only a face nothing defines that way, a piece one cut split or a piece a cutting plane
+  left, a face of a script without a handle there, adds one element, the face moved alone along its normal, its
+  neighbours stretching to meet it, as far as they allow (272), on its own body where its name is on several, and
+  that element is the face's from then on: dragging it again, or the element's own handle when it is selected, edits
+  it. The face move is a thing, not an operation: an extension where the face went out, a cut where it went in, the
+  kind following the sign, with the add and cut icons and colours; its inspector has Type (Extend, Cut) and a
+  Distance never negative; its undo steps read "Extend <face>" and "Cut <face>". What it leaves is one volume, no
+  seam. A drag sets a parameter only where the element it sizes is the only reader of it; a parameter other elements
+  or parameters read stays as it was and the element's own number is set instead. The face stays picked as it moves. Of a size's two sides the one turned most to
   the eye of those that drag shows, so an extrusion's depth has its handle from every side. A sketch swept while it
   is seen square on turns the view three-quarters about it, from the side it was seen from, so the new volume's depth
   and its handle read at once.
@@ -221,6 +241,15 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
 
 - cardSTUDIO's roles with dittoCAD's lavender (done); panels on the theme's raised surfaces with 12 dp corners and no
   heavy borders; Roboto; Material outlined icons; dense spacing suited to CAD, with targets no smaller than 24 dp.
+- One look for each kind, wherever it is listed (rows, the palette, menus): a feature's icon says what it does to the
+  volumes, its caption what it is. An extrusion is an "extrude" whatever its operation; its icon is the operation's: a
+  cube for a new volume, a plus for an add, a minus for a cut, the overlap for an intersection (owner reports 215, 228).
+  Construction geometry shows its shape: a plane a slanted sheet, a line, a ray an arrow, a point a ring (226). What
+  reshapes a volume in place (a shell, draft, fillet or chamfer) shows its command's icon; a face move shows the
+  add's or the cut's, as an extension or a cut.
+- Colours of those icons, one meaning each: green, what makes or adds volume; red, what takes it away (a cut, an
+  intersection, a cutting plane) and failures; yellow, neutral construction geometry, which adds nothing; the accent, a
+  sketch; the muted text colour, what reshapes a volume in place; grey, what does not apply.
 
 ## What exists and what is to build
 

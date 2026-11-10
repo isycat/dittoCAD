@@ -159,4 +159,37 @@ class SessionTest {
         workspace.tabs.toList().forEach(workspace::close)
         assertTrue(workspace.tabs.single() is Tab.Start, "closing the last tab leaves a start page")
     }
+
+    @Test
+    fun anEditMeshesOnlyTheBodiesItChanged() {
+        val (one, _) = dittocad.model.document.Part()
+            .adding("first", FeatureDefinition.Extrude(dittocad.model.document.ProfileDefinition.Rectangle("10 mm", "10 mm"), "5 mm"))
+        val (two, second) = one.adding(
+            "second",
+            FeatureDefinition.Extrude(
+                dittocad.model.document.ProfileDefinition.Circle("3 mm"),
+                "5 mm",
+                origin = listOf("40 mm", "0 mm", "0 mm"),
+            ),
+        )
+        val session = Session(two, "two")
+        val meshes = session.scene.bodies.associate { it.id to it.mesh }
+        session.update(second) { it.copy(definition = (it.definition as FeatureDefinition.Extrude).copy(distance = "8 mm")) }
+        val kept = session.scene.bodies.filter { meshes[it.id] === it.mesh }.map { it.id }
+        assertEquals(listOf("F1"), kept, "the first volume keeps the mesh it had; the second, made anew, is meshed anew")
+    }
+
+    @Test
+    fun aParameterIsRenamedWithEverythingThatReadsItAsOneUndoStep() {
+        val session = Session(SampleModel.document(), SampleModel.TITLE)
+        val scope = ParameterScope.OfPart(session.active)
+        val before = session.document
+        assertEquals("thickness is already a parameter", session.parameterRenameProblem(scope, "hole", "thickness"))
+        assertEquals(null, session.renameParameter(scope, "thickness", "depth"))
+        assertTrue(session.part.parameters.any { it.name == "depth" } && session.part.parameters.none { it.name == "thickness" })
+        assertTrue("thickness" !in dittocad.model.document.DocumentFormat.encode(session.document), "nothing reads the old name")
+        assertTrue(session.evaluation.problems.isEmpty(), "${session.evaluation.problems}")
+        session.undo()
+        assertEquals(before, session.document, "one undo puts the name back everywhere")
+    }
 }

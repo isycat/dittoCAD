@@ -25,6 +25,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,7 +74,11 @@ import dittocad.model.document.withOperation
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.Problem
+import dittocad.model.evaluation.cuts
 import dittocad.model.evaluation.evaluateExpression
+import dittocad.model.evaluation.length
+import dittocad.model.evaluation.made
+import dittocad.model.evaluation.moving
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.annotate
@@ -105,6 +110,15 @@ const val DOCUMENT = "Document"
  */
 @Composable
 fun InspectorContent(session: Session) {
+    // What was just made opens the value it is made around here, where the model does not show it.
+    val opening = session.view.opening?.takeIf {
+        it.onModel == false
+    }?.let { InspectorOpening(it.field.label) { session.view.opening = null } }
+    CompositionLocalProvider(LocalOpening provides opening) { Inspected(session) }
+}
+
+@Composable
+private fun Inspected(session: Session) {
     HintedColumn(MaterialTheme.colorScheme.surfaceContainer, Modifier.padding(horizontal = 14.dp)) {
         when (val selection = session.view.selection) {
             Selection.Empty -> if (session.view.inPart) PartInspector(session, session.active) else DocumentInspector(session)
@@ -165,7 +179,7 @@ fun ProblemCard(problem: Problem, onClick: (() -> Unit)? = null) {
         Modifier.fillMaxWidth()
             .padding(vertical = 4.dp)
             .background(colors.errorContainer.copy(alpha = PROBLEM_ALPHA), MaterialTheme.shapes.small)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.pointerTarget().clickable(onClick = onClick) else Modifier)
             .padding(10.dp),
     ) {
         Text(Units.written(problem.said), style = MaterialTheme.typography.bodyMedium, color = colors.error)
@@ -208,7 +222,10 @@ private fun ElementInspector(session: Session, element: Element) {
 
 @Composable
 private fun ContentRow(name: String, kind: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(30.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().height(30.dp).pointerTarget().clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         Caption(kind)
     }
@@ -224,7 +241,7 @@ private fun FeatureInspector(session: Session, feature: Feature, named: Boolean 
         is FeatureDefinition.Extrude -> ExtrudeEditor(session, feature.id, definition)
         is FeatureDefinition.Code -> CodeEditor(session, feature.id, definition)
         is FeatureDefinition.Sketch -> SketchEditor(session, feature.id, definition.sketch)
-        is FeatureDefinition.PressPull -> PressPullEditor(session, feature.id, definition)
+        is FeatureDefinition.FaceMove -> FaceMoveEditor(session, feature.id, definition)
         is FeatureDefinition.Blend -> BlendEditor(session, feature.id, definition)
         is FeatureDefinition.Revolve -> RevolveEditor(session, feature.id, definition)
         is FeatureDefinition.Sweep -> SweepEditor(session, feature.id, definition)
@@ -513,14 +530,27 @@ private fun DraftEditor(session: Session, feature: FeatureId, definition: Featur
     ReadOnlyRow("Faces", "${definition.faces.size}")
 }
 
-/** A press-pull: the face it moves, and how far out, or in for a negative distance. */
+/**
+ * A face move, an extension where it takes its face out and a cut where it takes it in: the face it moves, which of the
+ * two it is, and how far, a length never negative (owner report 283).
+ */
 @Composable
-private fun PressPullEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.PressPull) {
-    val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
-    Heading("Press-pull")
-    Caption("Moves the face ${Names.ofFace(session.part, definition.face.value)}")
-    NumberField("Distance", definition.distance, length, { written ->
-        session.update(feature) { it.copy(definition = definition.copy(distance = written)) }
+private fun FaceMoveEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.FaceMove) {
+    val values = session.evaluation.parameters.inScope
+    val length = expressionCheck(values, Dimension.LENGTH)
+    val positive = { text: String ->
+        val checked = length(text)
+        val value = lengthOf(definitionOf(text, Dimension.LENGTH, values), values)
+        if (checked is FieldCheck.Valid && value != null && value < 0.0) FieldCheck.Invalid("a distance is never negative") else checked
+    }
+    Caption(Names.ofFace(session.part, definition.face.value))
+    val kinds = listOf(Makes.ADD, Makes.CUT)
+    val kind = if (definition.cuts) Makes.CUT else Makes.ADD
+    Choice("Type", kinds, kind, { if (it == Makes.CUT) "Cut" else "Extend" }, Makes::icon) { chosen ->
+        session.update(feature) { it.made(definition.moving(chosen == Makes.CUT, definition.length)) }
+    }
+    NumberField("Distance", definition.length, positive, { written ->
+        session.update(feature) { it.made(definition.moving(definition.cuts, written)) }
     })
 }
 
@@ -539,10 +569,20 @@ private fun RevolveEditor(session: Session, feature: FeatureId, definition: Feat
     Targets(session, feature, definition.operation.targets)
 }
 
-/** A sweep: what it makes, and the volumes it acts on. */
+/** A sweep: what it makes, the sketch it carries and the one whose curves it runs along, and the volumes it acts on. */
 @Composable
 private fun SweepEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Sweep) {
     OperationChoice(session, feature, definition.operation)
+    val profile = (definition.profile as? ProfileDefinition.Sketched)?.sketch
+    profile?.let { SketchRow("Profile", session, it) }
+    // Any other sketch with curves to run along; its curves that bound, joined end to end, are the path.
+    val paths = session.part.features.filter { it.id != profile }.mapNotNull { session.pathIn(it.id) }
+    Choice("Path", paths.map { it.sketch }, definition.path.sketch, session::nameOf) { chosen ->
+        paths.firstOrNull {
+            it.sketch == chosen
+        }?.let { path -> session.update(feature) { it.copy(definition = definition.copy(path = path)) } }
+    }
+    PickPathButton(session, feature)
     Targets(session, feature, definition.operation.targets)
 }
 
@@ -589,6 +629,7 @@ private fun PatternEditor(session: Session, feature: FeatureId, definition: Feat
                     ).copy(distance = placement.distance, reversed = placement.reversed, follows = placement.follows),
                 )
             }
+            PickPathButton(session, feature)
             Choice("Over", listOf(false, true), placement.distance != null, { if (it) "Distance" else "Whole path" }) { chosen ->
                 set(placement.copy(distance = if (chosen) PATH_DISTANCE else null))
             }
@@ -598,6 +639,15 @@ private fun PatternEditor(session: Session, feature: FeatureId, definition: Feat
         }
     }
     Targets(session, feature, definition.operation.targets)
+}
+
+/** Picks [feature]'s path in the view, any sketch's curves, or stops picking it. */
+@Composable
+private fun PickPathButton(session: Session, feature: FeatureId) {
+    val picking = session.view.pickingCurves?.feature == feature
+    TextButton(onClick = { session.view.pickingCurves = if (picking) null else CurvePicking(feature) }) {
+        Text(if (picking) "Picking the path" else "Pick the path")
+    }
 }
 
 /** A mirror: what its image makes, and the plane it reflects in, a principal plane's origin edited here. */
@@ -845,7 +895,7 @@ private fun BodyInspector(session: Session, body: BodyId) {
     composition.volumes.forEach { volume ->
         val feature = session.part.features.firstOrNull { it.id == volume.feature } ?: return@forEach
         Row(
-            Modifier.fillMaxWidth().height(30.dp).clickable { session.view.select(Selection.Feature(feature.id)) },
+            Modifier.fillMaxWidth().height(30.dp).pointerTarget().clickable { session.view.select(Selection.Feature(feature.id)) },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(

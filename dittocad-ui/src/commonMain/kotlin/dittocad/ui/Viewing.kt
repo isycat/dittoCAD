@@ -223,6 +223,8 @@ fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
             selected = open,
             size = VIEW_BUTTON,
             iconSize = VIEW_ICON,
+            // On the model with no surface (owner report 274).
+            halo = true,
         ) { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             PROJECTIONS.forEach { (projection, title) ->

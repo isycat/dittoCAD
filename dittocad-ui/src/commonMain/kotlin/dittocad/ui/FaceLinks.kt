@@ -24,7 +24,7 @@ fun Session.extrudeFrom(face: FaceKey) {
     val (linked, id) = part.extrudingFace(linkTo(BodyId(face.body), face.face.name), DEPTH, element = view.editing)
     val name = freeName(EXTRUSION, part.features.map { it.name })
     change(linked.updating(id) { it.copy(name = name) })
-    view.select(Selection.Feature(id))
+    made(id)
 }
 
 /** The outline [feature] swept in the last evaluation, where it is an extrusion of a face that was there. */

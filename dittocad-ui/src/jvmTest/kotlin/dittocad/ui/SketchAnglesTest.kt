@@ -94,9 +94,11 @@ class SketchAnglesTest {
     fun theAngleIsEditedOnTheSketchAndTheLinesTurnToIt() = runComposeUiTest {
         twoLinesPicked()
         assertTrue(workspace.runCommand(SketchCommands.constraintCommand(ConstraintKind.DIMENSION)))
-        val label = shown().map { it.shown }.single { it.annotation is Annotation.Angle }.label
+        val angle = shown().map { it.shown }.single { it.annotation is Annotation.Angle }
+        val label = angle.label
         setContent { App(workspace) }
-        onNodeWithTag("$DRIVEN_SIZE:$label").performClick()
+        assertEquals("Angle", label, "named by what it holds")
+        onNodeWithTag("$DRIVEN_SIZE:${angle.key}").performClick()
         onModel(label).performTextReplacement("30 deg")
         onModel(label).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()

@@ -20,11 +20,18 @@ internal class StrokePainter(private val view: View, private val look: Look) {
     private val negative = Rows(doubleArrayOf(0.0, -solid, -outer), doubleArrayOf(1.0, 1.0, 0.0))
 
     /**
-     * Paints [stroke], squared off at its start and end as [capsFrom] and [capsTo] say: the whole line, or where [side]
+     * Paints [stroke] in [color], squared off at its start and end as [capsFrom] and [capsTo] say: the whole line, or where [side]
      * is not zero, the half on the side of the plane it lies along that [side] points out of. That half lies wholly on the plane's side of the line the plane shows as, along that line,
      * even for a piece of the stroke that runs towards the eye and shows as hardly more than a point.
      */
-    fun paint(stroke: Stroke, out: Out, side: Vec3 = Vec3.ZERO, capsFrom: Boolean = stroke.capsFrom, capsTo: Boolean = stroke.capsTo) {
+    fun paint(
+        stroke: Stroke,
+        color: Int,
+        out: Out,
+        side: Vec3 = Vec3.ZERO,
+        capsFrom: Boolean = stroke.capsFrom,
+        capsTo: Boolean = stroke.capsTo,
+    ) {
         val (from, to) = visiblePart(stroke) ?: return
         val (ax, ay) = view.pixel(from)
         val (bx, by) = view.pixel(to)
@@ -43,7 +50,7 @@ internal class StrokePainter(private val view: View, private val look: Look) {
         val start = if (capsFrom) ax - along.first * half.toFloat() to ay - along.second * half.toFloat() else ax to ay
         val end = if (capsTo) bx + along.first * half.toFloat() to by + along.second * half.toFloat() else bx to by
         val across = -along.second to along.first
-        val line = Line(start, end, across, colorOf(stroke))
+        val line = Line(start, end, across, color)
         val rows = when {
             toward == null -> whole
             across.first * toward.first + across.second * toward.second > 0f -> positive
@@ -90,12 +97,6 @@ internal class StrokePainter(private val view: View, private val look: Look) {
     }
 
     /** The edges' colour, tinted by the strongest mark on the faces the stroke bounds. */
-    private fun colorOf(stroke: Stroke): Int {
-        val mark = stroke.faces.asList().mapNotNull { look.marks.getOrNull(it) }.maxByOrNull { it.weight }
-        val base = look.edges.argb()
-        return mark?.let { blend(base, it) } ?: base
-    }
-
     private companion object {
         // Over how many pixels a line's sides fade out.
         const val FADE = 1.0
@@ -103,4 +104,15 @@ internal class StrokePainter(private val view: View, private val look: Look) {
         // A stroke shorter than this, in pixels, is too short to show.
         const val SHORTEST = 1e-3f
     }
+}
+
+/** The colour [stroke] is painted in with [look]: the edges' own, marked as the most marked of its faces is. */
+internal fun colorOf(stroke: Stroke, look: Look): Int {
+    val base = look.edges.argb()
+    var mark: Mark? = null
+    for (face in stroke.faces) {
+        val marked = look.marks.getOrNull(face) ?: continue
+        if (mark == null || marked.weight > mark.weight) mark = marked
+    }
+    return mark?.let { blend(base, it) } ?: base
 }

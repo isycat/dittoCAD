@@ -35,7 +35,9 @@ fun XyzField(label: String, values: List<String>, check: (String) -> FieldCheck,
     var open by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.width(LABEL_WIDTH).pointerHoverIcon(PointerIcon.Hand).clickable { open = !open }.testTag("$XYZ_FIELD:$label"),
+            Modifier.width(LABEL_WIDTH).pointerHoverIcon(PointerIcon.Hand).pointerTarget().clickable {
+                open = !open
+            }.testTag("$XYZ_FIELD:$label"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(label, style = MaterialTheme.typography.bodyMedium)

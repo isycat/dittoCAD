@@ -336,3 +336,18 @@ data class Cone(val frame: Frame, val radius: Double, val slope: Double) : Surfa
         abs(other.signedDistance(at)) <= tolerance.linear &&
         abs(signedDistance(at)) <= tolerance.linear
 }
+
+/** A point a surface closes to whatever its u, and the v it has there. */
+internal class Closing(val level: Double, val point: Vec3)
+
+/**
+ * Where the surface closes to one point whatever its u: a cone's apex, and the point a torus as wide as its tube closes
+ * to at its middle. A face with a corner there has no edge along that side of its parameters, so what measures or
+ * meshes it over them takes the side as given here. Null for a surface that closes nowhere; a sphere's poles are kept
+ * off its faces by how the sphere is turned.
+ */
+internal fun Surface.closing(): Closing? = when (this) {
+    is Cone -> if (slope == 0.0) null else (-radius / slope).let { Closing(it, frame.origin + frame.z * it) }
+    is Torus -> if (abs(major - minor) <= Tolerance.DEFAULT.linear) Closing(wrapped(PI, seam, TWO_PI), frame.origin) else null
+    else -> null
+}

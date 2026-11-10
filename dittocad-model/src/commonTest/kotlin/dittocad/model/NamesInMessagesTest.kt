@@ -47,12 +47,12 @@ class NamesInMessagesTest {
         add("reflected", FeatureDefinition.Mirror(plate, PlaneReference.Construction(deck)))
         add("repeated", FeatureDefinition.Pattern(plate, Placement.Path(outline, emptyList())))
         add("copied", FeatureDefinition.Mirror(plate, body = BodyId("F42")))
-        add("pressed", FeatureDefinition.PressPull(FaceReference("F1.side9"), "2 mm"))
+        add("pressed", FeatureDefinition.FaceMove(FaceReference("F1.side9"), "2 mm"))
         add("grown", FeatureDefinition.Extrude(ProfileDefinition.Face(FaceLink(BodyId("F1"), "F1.hole3.side0")), "2 mm"))
         add("lifted", block.copy(extent = Extent.UpToFace(FaceLink(BodyId("F1"), "F1.hole3.side0")), operation = Operation.Cut()))
         val can = add("can", FeatureDefinition.Extrude(ProfileDefinition.Circle("5 mm"), "10 mm", origin = listOf("50 mm", "0 mm", "0 mm")))
-        // The kernel's own message, which names the curved face it cannot pull.
-        add("rolled", FeatureDefinition.PressPull(FaceReference("${can.value}.side0"), "2 mm"))
+        // The kernel's own message, which names the curved face a press of 6 mm would close up.
+        add("rolled", FeatureDefinition.FaceMove(FaceReference("${can.value}.side0"), "-6 mm"))
         val first = FeatureId("F${part.nextFeature}")
         val second = FeatureId("F${part.nextFeature + 1}")
         val listing = { other: FeatureId -> Operation.Cut(TargetScope(TargetMode.LISTED, include = listOf(BodyId(other.value)))) }

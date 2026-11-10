@@ -1,0 +1,140 @@
+package dittocad.model.document
+
+import dittocad.code.Frontend
+import dittocad.code.MathFunction
+import dittocad.code.renamedInMaths
+
+/**
+ * [this] with the parameter [from] of [part], or of the document where [part] is null, named [to], and every expression
+ * and script that reads it reading [to]: parameters' own expressions, features' sizes, origins and placements, sketches'
+ * dimensions, elements' and parts' origins, and the model parameters [scripts] read. A part's own parameter of that
+ * name hides the document's from it, so a part that has one is left as it is. Fails with the reason, changing nothing,
+ * where [to] is not a name, is a parameter already, or would be hidden where [from] is read.
+ */
+fun Document.renamingParameter(part: PartId?, from: String, to: String, scripts: Frontend): ParameterRenaming {
+    val holder = part?.let { id -> parts.firstOrNull { it.id == id }?.parameters } ?: parameters
+    val reading = if (part == null) parts.filter { p -> p.parameters.none { it.name == from } } else parts.filter { it.id == part }
+    val problem = when {
+        holder.none { it.name == from } -> "there is no parameter $from"
+        !isName(to) -> "'$to' is not a name: a letter or _, then letters, digits or _"
+        holder.any { it.name == to } -> "$to is already a parameter"
+        MathFunction.named(to) != null -> "$to is a function or a constant of the maths"
+        reading.any { p -> p.parameters.any { it.name == to } } -> "$to is a parameter of a part that reads $from"
+        else -> null
+    }
+    if (problem != null) return ParameterRenaming.Refused(problem)
+    val rename = Rename(from, to, scripts)
+    val renamedParts = parts.map { p ->
+        when {
+            p !in reading -> p
+            part == null -> rename.part(p)
+            else -> rename.part(p).copy(parameters = p.parameters.map { rename.parameter(it, named = true) })
+        }
+    }
+    val unreadable = rename.unreadable
+    if (unreadable.isNotEmpty()) {
+        return ParameterRenaming.Refused("$to is declared where ${unreadable.joinToString()} reads $from")
+    }
+    val document = copy(
+        parts = renamedParts,
+        parameters = if (part == null) parameters.map { rename.parameter(it, named = true) } else parameters,
+    )
+    return ParameterRenaming.Renamed(document)
+}
+
+/** What renaming a parameter came to: the document renamed, or why it was not. */
+sealed interface ParameterRenaming {
+    data class Renamed(val document: Document) : ParameterRenaming
+
+    data class Refused(val reason: String) : ParameterRenaming
+}
+
+private fun isName(text: String) =
+    text.isNotEmpty() && (text[0].isLetter() || text[0] == '_') && text.all { it.isLetterOrDigit() || it == '_' }
+
+/** Every expression of a part, written anew with [from] read as [to]; the scripts that cannot be, by name, in [unreadable]. */
+private class Rename(private val from: String, private val to: String, private val scripts: Frontend) {
+    val unreadable = ArrayList<String>()
+
+    private fun maths(text: String): String = renamedInMaths(text, from, to)
+
+    private fun all(texts: List<String>) = texts.map(::maths)
+
+    /** [parameter] with its expression renamed, and itself where it is [from] and [named]. */
+    fun parameter(parameter: Parameter, named: Boolean) = Parameter(
+        if (named && parameter.name == from) to else parameter.name,
+        maths(parameter.expression),
+    )
+
+    fun part(part: Part) = part.copy(
+        parameters = part.parameters.map { parameter(it, named = false) },
+        origin = all(part.origin),
+        elements = part.elements.map { it.copy(origin = all(it.origin)) },
+        features = part.features.map { feature -> feature.copy(definition = definition(feature.name, feature.definition)) },
+    )
+
+    private fun definition(name: String, definition: FeatureDefinition): FeatureDefinition = when (definition) {
+        is FeatureDefinition.Extrude -> definition.copy(
+            profile = profile(definition.profile),
+            distance = maths(definition.distance),
+            origin = all(definition.origin),
+        )
+        is FeatureDefinition.Code -> definition.copy(source = script(name, definition.source), origin = all(definition.origin))
+        is FeatureDefinition.FaceMove -> definition.copy(distance = maths(definition.distance))
+        is FeatureDefinition.Pattern -> definition.copy(count = maths(definition.count), placement = placement(definition.placement))
+        is FeatureDefinition.Mirror -> definition.copy(plane = plane(definition.plane))
+        is FeatureDefinition.Revolve -> definition.copy(profile = profile(definition.profile), angle = maths(definition.angle))
+        is FeatureDefinition.Sweep -> definition.copy(profile = profile(definition.profile))
+        is FeatureDefinition.Shell -> definition.copy(thickness = maths(definition.thickness))
+        is FeatureDefinition.Draft -> definition.copy(angle = maths(definition.angle), origin = all(definition.origin))
+        is FeatureDefinition.Blend -> definition.copy(size = maths(definition.size))
+        is FeatureDefinition.PlaneCut -> definition.copy(plane = plane(definition.plane))
+        is FeatureDefinition.Construction -> definition.copy(datum = datum(definition.datum))
+        is FeatureDefinition.Sketch -> definition.copy(sketch = sketch(definition.sketch))
+        is FeatureDefinition.Imported -> definition
+    }
+
+    private fun script(name: String, source: String): String =
+        scripts.withModelNameRenamed(source, from, to) ?: source.also { unreadable += "'$name'" }
+
+    private fun profile(profile: ProfileDefinition): ProfileDefinition = when (profile) {
+        is ProfileDefinition.Rectangle -> profile.copy(width = maths(profile.width), height = maths(profile.height))
+        is ProfileDefinition.Circle -> profile.copy(radius = maths(profile.radius))
+        is ProfileDefinition.Sketched, is ProfileDefinition.Face, is ProfileDefinition.Frozen -> profile
+    }
+
+    private fun placement(placement: Placement): Placement = when (placement) {
+        is Placement.Along -> placement.copy(spacing = maths(placement.spacing))
+        is Placement.Around -> placement.copy(origin = all(placement.origin), angle = maths(placement.angle))
+        is Placement.Path -> placement.copy(distance = placement.distance?.let(::maths))
+    }
+
+    private fun plane(plane: PlaneReference): PlaneReference = when (plane) {
+        is PlaneReference.Principal -> plane.copy(origin = all(plane.origin))
+        is PlaneReference.Construction, is PlaneReference.Face, is PlaneReference.Fixed -> plane
+    }
+
+    private fun datum(datum: Datum): Datum = when (datum) {
+        is Datum.Plane -> datum.copy(origin = all(datum.origin))
+        is Datum.Line -> datum.copy(origin = all(datum.origin))
+        is Datum.Point -> datum.copy(origin = all(datum.origin))
+        is Datum.ThroughPoints -> datum.copy(points = datum.points.map(::all))
+        is Datum.OnFace -> datum.copy(origin = all(datum.origin))
+        is Datum.Fixed -> datum.copy(origin = all(datum.origin))
+    }
+
+    private fun sketch(sketch: SketchDefinition): SketchDefinition = sketch.copy(
+        origin = all(sketch.origin),
+        constraints = sketch.constraints.map(::constraint),
+    )
+
+    private fun constraint(constraint: SketchConstraint): SketchConstraint = when (constraint) {
+        is SketchConstraint.Distance -> constraint.copy(value = maths(constraint.value))
+        is SketchConstraint.HorizontalDistance -> constraint.copy(value = maths(constraint.value))
+        is SketchConstraint.VerticalDistance -> constraint.copy(value = maths(constraint.value))
+        is SketchConstraint.Radius -> constraint.copy(value = maths(constraint.value))
+        is SketchConstraint.Angle -> constraint.copy(value = maths(constraint.value))
+        is SketchConstraint.Offset -> constraint.copy(value = maths(constraint.value))
+        else -> constraint
+    }
+}

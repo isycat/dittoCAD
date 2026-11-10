@@ -32,6 +32,8 @@ import dittocad.model.evaluation.frameOn
 import dittocad.model.evaluation.planeOf
 import dittocad.viewport.FaceKey
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.sign
 
 /**
@@ -54,7 +56,12 @@ class Handle(
     val free: Boolean = false,
     /** For an arrow of the move handle at an origin, the model's axis it runs along, 0 to 2; null for any other. */
     val gizmoAxis: Int? = null,
+    /** The lengths it can be dragged to, where what it moves stops somewhere; null where it goes on either way. */
+    val reach: ClosedFloatingPointRange<Double>? = null,
 ) {
+    /** [length] as far as this handle goes: within its [reach]. */
+    fun within(length: Double): Double = reach?.let(length::coerceIn) ?: length
+
     /** Whether it drags; one that does not says why in [why]. */
     val drags: Boolean get() = moves is Moves.Numbers
 
@@ -65,7 +72,7 @@ class Handle(
      * by [write], to the hundredth unless it says otherwise; null where it does not drag.
      */
     fun drag(length: Double, write: (Double) -> String = ::startingSize): List<Change>? = (moves as? Moves.Numbers)?.terms?.map { term ->
-        val value = term.value + term.perMillimetre * (length - this.length)
+        val value = term.value + term.perMillimetre * (within(length) - this.length)
         // A sketch's point or free radius is kept as solved, not written as a size: rounding it would move what it holds.
         Change(term.number, if (term.number.isPlace) placeOf(value) else write(value))
     }
@@ -78,7 +85,7 @@ class Handle(
 
     /** The same handle standing at [point], pointing [towards]. */
     fun movedTo(point: Vec3, towards: Vec3 = direction, lying: Vec3? = this.lying) =
-        Handle(name, point, towards, length, moves, axis, start, lying, free, gizmoAxis)
+        Handle(name, point, towards, length, moves, axis, start, lying, free, gizmoAxis, reach)
 }
 
 /**
@@ -106,8 +113,26 @@ sealed interface Moves {
     data class Not(val why: String) : Moves
 }
 
-/** One [number] a drag changes: its [value] now, and how much it changes for each millimetre the handle moves out. */
-data class Term(val number: Target, val value: Double, val perMillimetre: Double)
+/**
+ * One [number] a drag changes: its [value] now, and how much it changes for each millimetre the handle moves out. Where
+ * [number] is a parameter, [own] is the number of the element that names it, which a drag sets instead where the
+ * parameter is not that element's own (report 281).
+ */
+data class Term(val number: Target, val value: Double, val perMillimetre: Double, val own: Target? = null)
+
+/**
+ * [this] handle setting, for each parameter it would set that is not its element's own by [owns], given the feature
+ * that names it where that is another's than the handle's, the element's own number.
+ */
+internal fun Handle.owning(owns: (FeatureId?, String) -> Boolean): Handle {
+    val terms = (moves as? Moves.Numbers)?.terms ?: return this
+    val kept = terms.map { term ->
+        val own = term.own
+        val parameter = term.number as? Target.Parameter
+        if (own != null && parameter != null && !owns((own as? Target.Of)?.feature, parameter.name)) term.copy(number = own) else term
+    }
+    return if (kept == terms) this else Handle(name, at, direction, length, Moves.Numbers(kept), axis, start, lying, free, gizmoAxis, reach)
+}
 
 /** A number of a feature's definition, or the parameter that gives it. */
 sealed interface Target {
@@ -146,7 +171,7 @@ sealed interface Target {
      * How far [face] is pressed or pulled, on [body] alone where its name is on several: the press-pull of it, added
      * by the first step of a drag and changed by every step after.
      */
-    data class PressPull(val face: FaceName, val body: BodyId? = null) : Target
+    data class FaceMove(val face: FaceName, val body: BodyId? = null) : Target
 }
 
 /** Whether [this] number is where a sketch's point is or how big its free circle is, kept as a number, not written. */
@@ -282,7 +307,7 @@ internal fun termOf(number: Target, expression: String, parameters: Map<String, 
     val typed = expression.trim()
     val value = lengthOf(typed, parameters) ?: return null
     return when {
-        typed in parameters -> Term(Target.Parameter(typed), value, perMillimetre)
+        typed in parameters -> Term(Target.Parameter(typed), value, perMillimetre, own = number)
         evaluateExpression(typed, emptyMap()).valueOrNull() != null -> Term(number, value, perMillimetre)
         else -> null
     }
@@ -411,18 +436,28 @@ fun handlesMoving(face: FaceKey, handles: List<Handle>, mesh: FaceMesh?): List<H
 }
 
 /**
- * The handle that presses or pulls flat [face] alone along its outward normal, standing on its middle as [mesh] shows
- * it: the distance of [moving], the press-pull whose moved face it is, with [parameters]; else a new press-pull of it,
- * on [body] alone where that is named. None for a face that is not flat.
+ * The handle that presses or pulls [face] alone along its outward normal, standing on its middle as [mesh] shows it:
+ * the distance of [moving], the press-pull that moves it, with [parameters]; else a new press-pull of it, on [body]
+ * alone where that is named. It goes only as far as [reach], the distances the face can be moved to.
  */
-fun pressPullHandleOf(face: FaceKey, mesh: FaceMesh?, moving: Feature?, parameters: Map<String, Quantity>, body: BodyId? = null): Handle? {
-    if (face.face.surface !is Plane) return null
+fun faceMoveHandleOf(
+    face: FaceKey,
+    mesh: FaceMesh?,
+    moving: Feature?,
+    parameters: Map<String, Quantity>,
+    reach: ClosedFloatingPointRange<Double>,
+    body: BodyId? = null,
+): Handle? {
     val middle = mesh?.let { middleOf(face, it) } ?: return null
-    val written = (moving?.definition as? FeatureDefinition.PressPull)?.distance ?: NOTHING
-    val target = moving?.let { Target.Of(it.id, Target.Size(SizeField.DISTANCE)) } ?: Target.PressPull(face.face.name, body)
+    val written = (moving?.definition as? FeatureDefinition.FaceMove)?.distance ?: NOTHING
+    val target = moving?.let { Target.Of(it.id, Target.Size(SizeField.DISTANCE)) } ?: Target.FaceMove(face.face.name, body)
     val value = lengthOf(written, parameters) ?: return null
     val moves = termOf(target, written, parameters, 1.0)?.let { Moves.Numbers(listOf(it)) } ?: Moves.Not(FORMULA)
-    return Handle(HandleName.DISTANCE, middle, face.face.normalAt(middle), value, moves, lying = longestEdgeOf(face), free = true)
+    // A new press-pull's handle is no size of the face's maker, so a click on it opens none of the maker's sizes.
+    val name = if (moving == null) HandleName.FACE_MOVE else HandleName.DISTANCE
+    // Written to the hundredth, a drag stops at the last hundredth inside what the faces round it allow.
+    val inside = ceil(reach.start * HUNDREDTHS) / HUNDREDTHS..floor(reach.endInclusive * HUNDREDTHS) / HUNDREDTHS
+    return Handle(name, middle, face.face.normalAt(middle), value, moves, lying = longestEdgeOf(face), free = true, reach = inside)
 }
 
 /**
@@ -497,6 +532,7 @@ class HeldHandles {
                 before.lying,
                 before.free,
                 before.gizmoAxis,
+                before.reach,
             )
         }
     }
@@ -539,6 +575,9 @@ internal fun Vec3.axis(axis: Int): Double = when (axis) {
 /** What each handle is called, by what it moves. */
 object HandleName {
     const val DISTANCE = "Distance"
+
+    /** The handle that presses or pulls a face no press-pull moves yet. */
+    const val FACE_MOVE = "Extend or cut"
     const val START = "Start"
     const val WIDTH = "Width"
     const val HEIGHT = "Height"
@@ -559,8 +598,9 @@ object HandleName {
     val MOVE_IN = listOf("Move in YZ", "Move in XZ", "Move in XY")
 }
 
-// A press-pull starts from where its face is.
+// A press-pull starts from where its face is; its distance is written to the hundredth.
 private const val NOTHING = "0 mm"
+private const val HUNDREDTHS = 100.0
 
 internal const val FORMULA = "A formula sets it: edit the formula to change it"
 private const val NO_SKETCH = "Its sketch is not there"

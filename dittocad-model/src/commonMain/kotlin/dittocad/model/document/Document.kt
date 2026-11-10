@@ -385,15 +385,16 @@ sealed interface FeatureDefinition {
         FeatureDefinition
 
     /**
-     * A flat face of a body pushed or pulled along its outward normal by [distance]: pulled out for a positive distance,
-     * adding the prism it sweeps to its body, pushed in for a negative one, taking it away. [face] names one piece of a
+     * A face of a body pushed or pulled along its outward normal by [distance], out for a positive distance and in for a
+     * negative one: the face itself moves, the faces round it stretching or shrinking to meet it, nothing added and nothing
+     * cut, as far as the faces round it allow. [face] names one piece of a
      * face a later feature split, by that piece's own name, or the whole face, by the name all its pieces keep. Where
      * [body] is named, only that body's faces move: an edit of its own on one piece of a split, whose faces share their
      * names with the other pieces'.
      */
     @Serializable
     @SerialName("press-pull")
-    data class PressPull(val face: FaceReference, val distance: String, val body: BodyId? = null) : FeatureDefinition
+    data class FaceMove(val face: FaceReference, val distance: String, val body: BodyId? = null) : FeatureDefinition
 
     /**
      * Copies of the volume feature [source] made or acted with, or of [body] as every other feature leaves it where one
@@ -549,7 +550,7 @@ fun FeatureDefinition.withOperation(operation: Operation): FeatureDefinition = w
     is FeatureDefinition.Mirror -> copy(operation = operation)
     // A cut by a plane only cuts: another operation leaves it as it is.
     is FeatureDefinition.PlaneCut -> (operation as? Operation.Cut)?.let { copy(operation = it) } ?: this
-    is FeatureDefinition.Sketch, is FeatureDefinition.PressPull, is FeatureDefinition.Blend, is FeatureDefinition.Construction,
+    is FeatureDefinition.Sketch, is FeatureDefinition.FaceMove, is FeatureDefinition.Blend, is FeatureDefinition.Construction,
     is FeatureDefinition.Shell, is FeatureDefinition.Draft, is FeatureDefinition.Imported,
     -> this
 }
@@ -826,8 +827,8 @@ data class Document(
         // pieces, and press-pulls on one piece alone, version 37 solids imported from STEP files, version 38 where a
         // sketch's measured sizes were dragged to, version 29, landed after them, placements: an origin on parts, elements
         // and code volumes, version 39 features whose volumes go on apart, one per piece, and version 40 sweeps along a
-        // path.
-        const val VERSION = 40
+        // path, and version 41 scripts' type names: the cubic measure `VolumeMeasure`, what `volume(...)` gives `Volume`.
+        const val VERSION = 41
 
         /** A document of [part] alone, without parameters of its own. */
         fun of(part: Part): Document = Document(

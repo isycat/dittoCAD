@@ -56,9 +56,34 @@ class CutFacesTest {
         val pull = handles.single()
         assertEquals(null, key, "not the plate's width, which would move both pieces")
         sample.dragTo(key, checkNotNull(pull.drag(pull.length + 5.0)))
-        val pressPull = sample.part.features.single { it.definition is FeatureDefinition.PressPull }
-        assertEquals(one.face.name.value, (pressPull.definition as FeatureDefinition.PressPull).face.value, "that piece alone")
+        val pressPull = sample.part.features.single { it.definition is FeatureDefinition.FaceMove }
+        assertEquals(one.face.name.value, (pressPull.definition as FeatureDefinition.FaceMove).face.value, "that piece alone")
         val stayed = sample.scene.faces.first { it.body == "F1" && it.face.name == other.face.name }
         assertEquals(other.face.bounds, stayed.face.bounds, "the other piece stays where it was")
+    }
+
+    @Test
+    fun aPiecePressedInStopsAtTangencyWithTheHole() {
+        // Owner report 272: the end face's piece beside the hole moves itself, nothing carved, as far as tangency.
+        val piece = sample.scene.faces.first {
+            it.body == "F1" && baseOf(it.face.name).value == "F1.side1" &&
+                it.face.name.value != "F1.side1"
+        }
+        sample.view.select(piece)
+        val (key, handles) = assertNotNull(handlesShown(sample))
+        val press = handles.single()
+        assertEquals(-7.99, assertNotNull(press.reach).start, 1e-9, "in to the last hundredth before tangency with the hole")
+        val before = sample.scene.bodies.first { it.id == "F1" }.body.faces.map { it.name }.toSet()
+        sample.dragTo(key, checkNotNull(press.drag(press.length - 20.0)))
+        assertEquals(emptyList(), sample.evaluation.problems, "pressed as far as it goes, and no further")
+        assertEquals(
+            "-7.99 mm",
+            (
+                sample.part.features.single {
+                    it.definition is FeatureDefinition.FaceMove
+                }.definition as FeatureDefinition.FaceMove
+                ).distance,
+        )
+        assertEquals(before, sample.scene.bodies.first { it.id == "F1" }.body.faces.map { it.name }.toSet(), "no face added, none cut")
     }
 }

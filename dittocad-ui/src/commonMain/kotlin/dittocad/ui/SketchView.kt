@@ -256,7 +256,15 @@ fun sketchSizes(sketch: SketchDefinition, solved: SolvedSketch, parameters: Map<
         val dimension = if (constraint is SketchConstraint.Angle) Dimension.ANGLE else Dimension.LENGTH
         annotationOf(constraint, sketch, solved, text)?.let {
             index to
-                DrivenSize("Size ${index + 1}", expression, it, dimension = dimension, stands = SketchItem.Constraint(index))
+                // Named by what it holds; told apart from the others by its place among the constraints.
+                DrivenSize(
+                    holdsOf(constraint),
+                    expression,
+                    it,
+                    dimension = dimension,
+                    key = "Size ${index + 1}",
+                    stands = SketchItem.Constraint(index),
+                )
         }
     }
 
@@ -308,6 +316,16 @@ internal fun radiusOf(curve: SketchCurve, solved: SolvedSketch, text: String, sh
     val rim = centre + toward * (radius / sqrt(toward.x * toward.x + toward.y * toward.y))
     val label = shownAt?.let { lifted(solved.frame, centre + Vec2(it.x, it.y)) }
     return Annotation.Radius(lifted(solved.frame, centre), lifted(solved.frame, rim), text, label)
+}
+
+/** What a sizing constraint holds, as its field is labelled: a length, a width across, a height up, a radius, an angle. */
+private fun holdsOf(constraint: SketchConstraint): String = when (constraint) {
+    is SketchConstraint.HorizontalDistance -> "Across"
+    is SketchConstraint.VerticalDistance -> "Up"
+    is SketchConstraint.Radius -> "Radius"
+    is SketchConstraint.Angle -> "Angle"
+    is SketchConstraint.Offset -> "Offset"
+    else -> "Length"
 }
 
 /** The expression a sizing constraint holds, or null for a constraint with no size. */

@@ -309,16 +309,18 @@ private fun solverTimings(): List<Timing> {
 
 /**
  * Times the slice's operations and prints a table; the first argument, if any, is a file to write it to as well, and a
- * second argument `scripts` times the scripts alone, `kernel` the kernel's operations and the scale cases.
+ * second argument `scripts` times the scripts alone, `kernel` the kernel's operations and the scale cases, `plates` the
+ * 25-plate part alone.
  */
 fun main(args: Array<String>) {
     val timings = when (args.getOrNull(1)) {
         "scripts" -> listOf(coldScriptTiming()) + scriptTimings() + styleTimings() + compileTimings()
         "kernel" -> kernelTimings() + scaleTimings()
+        "plates" -> platesTimings()
         else -> {
             val cold = coldScriptTiming()
-            kernelTimings() + modelTimings() + scaleTimings() + listOf(cold) + scriptTimings() + styleTimings() + compileTimings() +
-                viewportTimings() + solverTimings() + numberTimings()
+            kernelTimings() + modelTimings() + scaleTimings() + platesTimings() + listOf(cold) + scriptTimings() + styleTimings() +
+                compileTimings() + viewportTimings() + solverTimings() + numberTimings()
         }
     }
     val report = buildString {

@@ -63,14 +63,14 @@ internal enum class ScriptType(val written: String, val dimension: Dimension? = 
     /** A length times a length, `width * depth`; its square root is a length again. */
     AREA("Area", Dimension.AREA),
 
-    /** A cubic measure, an area times a length; its cube root is a length again. */
-    VOLUME("Volume", Dimension.VOLUME),
+    /** A cubic measure, an area times a length; its cube root is a length again. Not a volume of the model: that is a [VOLUME_DECLARATION]. */
+    VOLUME("VolumeMeasure", Dimension.VOLUME),
 
     /** An outline on the XY plane to revolve: `rectangle(10.mm, 30.mm).at(10.mm, 0.mm)`. */
     PROFILE("Profile"),
 
     /** What `volume(box(...))` gives: a volume of the model to declare by delegation, `val block by volume(...)`. */
-    VOLUME_DECLARATION("DeclaredVolume"),
+    VOLUME_DECLARATION("Volume"),
 
     /** One of the model's axes, `X`, `Y` or `Z`, to pattern along or round. */
     AXIS("Axis"),
@@ -276,7 +276,7 @@ internal enum class ModelKind(val written: String, val measure: ScriptType?) {
     LENGTH("Length", ScriptType.LENGTH),
     ANGLE("Angle", ScriptType.ANGLE),
     AREA("Area", ScriptType.AREA),
-    VOLUME("Volume", ScriptType.VOLUME),
+    VOLUME("VolumeMeasure", ScriptType.VOLUME),
     WHOLE("Int", null),
     DECIMAL("Double", null),
     ;

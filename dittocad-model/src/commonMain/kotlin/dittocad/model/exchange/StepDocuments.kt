@@ -6,6 +6,7 @@ import dittocad.exchange.step.StepException
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepFile
 import dittocad.exchange.step.StepImport
+import dittocad.exchange.step.StepPart
 import dittocad.exchange.step.StepSolid
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
@@ -25,18 +26,26 @@ class OpenedStep(val document: Document, val notice: String? = null, val embedde
 object StepDocuments {
     /**
      * [document] as a STEP file titled [title], stamped [timestamp], with the document embedded when [embed]: each part
-     * evaluated by [evaluator], every volume a solid named for what made it, under its part's name when there are several.
+     * evaluated by [evaluator], every volume a solid named for what made it; a document of several parts an assembly of
+     * them, each part a product of its own.
      */
     fun write(document: Document, title: String, evaluator: Evaluator, timestamp: String, embed: Boolean): String {
-        val several = document.parts.size > 1
-        val solids = document.parts.flatMap { part ->
-            evaluator.evaluate(document, part.id).bodies.entries.sortedBy { it.key }.map { (id, body) ->
-                val name = nameOf(part, id)
-                StepSolid(if (several) "${part.name} $name" else name, body)
-            }
+        val parts = document.parts.map { part ->
+            StepPart(
+                part.name,
+                evaluator.evaluate(document, part.id).bodies.entries.sortedBy {
+                    it.key
+                }.map { (id, body) -> StepSolid(nameOf(part, id), body) },
+            )
+        }.filter { it.solids.isNotEmpty() }
+        if (parts.isEmpty()) throw StepException("$title has no volume to write")
+        val embedded = if (embed) DocumentFormat.encode(document) else null
+        // A document of several parts is an assembly of them, each a product of its own, as other systems hold parts.
+        return if (document.parts.size > 1) {
+            StepExport.writeAssembly(title, parts, timestamp, document = embedded)
+        } else {
+            StepExport.write(title, parts.single().solids, timestamp, document = embedded)
         }
-        if (solids.isEmpty()) throw StepException("$title has no volume to write")
-        return StepExport.write(title, solids, timestamp, document = if (embed) DocumentFormat.encode(document) else null)
     }
 
     /**

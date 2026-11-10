@@ -1,5 +1,6 @@
 package dittocad.kernel.topology
 
+import dittocad.kernel.check.MassProperties
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.wrapped
@@ -100,13 +101,10 @@ data class Loop(val coedges: List<Coedge>) {
  * A bounded region of [surface]. The outward normal is the surface's natural normal when [forward], else its opposite.
  * [origins] holds every name this face answers to, [name] among them: merged faces keep all of theirs.
  */
-class Face(
-    val surface: Surface,
-    val forward: Boolean,
-    val loops: List<Loop>,
-    val name: FaceName,
-    val origins: Set<FaceName> = setOf(name),
-) {
+class Face(val surface: Surface, val forward: Boolean, val loops: List<Loop>, val name: FaceName, origins: Set<FaceName> = emptySet()) {
+    /** Every name this face answers to: those it is given, and its own, whoever made it. */
+    val origins: Set<FaceName> = if (name in origins) origins else origins + name
+
     val edges: List<Edge> by cached { loops.flatMap { loop -> loop.coedges.map(Coedge::edge) }.distinct() }
 
     /** Tight bounds: its edges' and, on a surface that swells beyond them, where it does ([boxFrom]). */
@@ -130,6 +128,9 @@ class Body(val faces: List<Face>) {
     }
 
     val isEmpty: Boolean get() = faces.isEmpty()
+
+    /** The solid's volume, surface area and centroid, integrated once however often they are asked for. */
+    val properties: MassProperties by cached { MassProperties.of(this) }
 
     val bounds: Aabb by cached { faces.map(Face::bounds).reduce(Aabb::union) }
 

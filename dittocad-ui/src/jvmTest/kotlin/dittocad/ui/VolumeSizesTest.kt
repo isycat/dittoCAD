@@ -105,9 +105,9 @@ class VolumeSizesTest {
     }
 
     @Test
-    fun aFacePressedOrPulledShowsItsDistanceOnAnEdgeOfWhatItSwept() {
+    fun aFacePressedOrPulledShowsItsDistanceFromWhereTheFaceWasOverAFaceThatStretched() {
         listOf("6 mm" to 1.0, "-4 mm" to -1.0).forEach { (distance, way) ->
-            val (part, pulled) = session.part.adding("pull", FeatureDefinition.PressPull(FaceReference("F2.top"), distance))
+            val (part, pulled) = session.part.adding("pull", FeatureDefinition.FaceMove(FaceReference("F2.top"), distance))
             val pressed = Session(part, "pulled")
             assertEquals(emptyList(), pressed.evaluation.problems)
             val size = sizesOf(pulled, pressed).single()
@@ -116,7 +116,7 @@ class VolumeSizesTest {
             assertTrue(abs((span.to - span.from).normalized() dot Vec3.Z) > 1 - 1e-9, "along the face's normal, $way")
             assertEquals(distance, size.expression)
             pressed.setDrivenSize(pulled, size, "2 mm")
-            assertEquals("2 mm", (pressed.part.feature(pulled).definition as FeatureDefinition.PressPull).distance, "set there")
+            assertEquals("2 mm", (pressed.part.feature(pulled).definition as FeatureDefinition.FaceMove).distance, "set there")
         }
     }
 

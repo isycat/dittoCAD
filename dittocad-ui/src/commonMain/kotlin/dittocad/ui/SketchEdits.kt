@@ -63,13 +63,17 @@ enum class Sweep(val title: String, val noun: String) {
     EXTRUDE("Extrude", "extrusion"),
     CUT("Cut", "cut"),
     REVOLVE("Revolve", "revolution"),
+    SWEEP("Sweep", "sweep"),
 }
 
 /**
  * Sweeps [sketch]'s regions as [sweep] says, in the element the sketch is in, and selects the feature: a volume [DEPTH]
- * deep along the sketch's normal, or a cut through everything, into the face a sketch on a face lies on, or both ways.
+ * deep along the sketch's normal, or a cut through everything, into the face a sketch on a face lies on, or both ways;
+ * or carried along the path of another sketch's curves ([pathFor]), where there is one.
  */
 fun Session.sweepSketch(sketch: FeatureId, sweep: Sweep) {
+    // A sweep runs along another sketch's curves: with none, there is nothing to sweep along.
+    val path = if (sweep == Sweep.SWEEP) pathFor(sketch) ?: return else null
     // The regions picked in the sketch open are what it sweeps; none picked, all of them.
     val open = view.sketch.picked.takeIf { view.sketch.feature == sketch }.orEmpty()
     val picked = open.filterIsInstance<SketchItem.Region>().map { it.name }
@@ -87,6 +91,7 @@ fun Session.sweepSketch(sketch: FeatureId, sweep: Sweep) {
             axisLine?.let { RevolveAxis.Line(it) } ?: RevolveAxis.OfSketch(SketchDirection.Y),
         )
         Sweep.EXTRUDE -> FeatureDefinition.Extrude(profile, DEPTH, operation = Operation.NewBody)
+        Sweep.SWEEP -> FeatureDefinition.Sweep(profile, checkNotNull(path))
         Sweep.CUT -> FeatureDefinition.Extrude(
             profile,
             DEPTH,
@@ -98,7 +103,7 @@ fun Session.sweepSketch(sketch: FeatureId, sweep: Sweep) {
     val apart = splitsRegions && evaluation.sketches[sketch]?.let { regionGroups(it, profile.regions).size > 1 } == true
     val (next, id) = part.adding(name, definition, element = feature.element)
     change(next.updating(id) { it.copy(apart = apart) })
-    view.select(Selection.Feature(id))
+    made(id)
     // Looked at square on, as a sketch is drawn, what it sweeps would show as its outline, its depth and the handle
     // that drags it pointing at the eye: the view turns three-quarters about the sketch, on the side it was seen from.
     evaluation.sketches[sketch]?.frame?.let { frame ->

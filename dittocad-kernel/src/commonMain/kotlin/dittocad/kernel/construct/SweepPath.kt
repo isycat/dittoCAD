@@ -51,8 +51,14 @@ internal sealed interface Leg {
     /** The edge a point of the profile runs along the leg, from [start] to [end], which a mitre may have moved along it. */
     fun rail(start: Vertex, end: Vertex, tolerance: Tolerance): Edge
 
-    /** The surface [piece] sweeps along the leg from [section], the profile's frame where the leg starts. */
-    fun surfaceOf(piece: ProfilePiece, section: Frame, tolerance: Tolerance): Surface
+    /** The surface [piece] sweeps along the leg from [section], the profile's frame where the leg starts; null where it sweeps nothing. */
+    fun surfaceOf(piece: ProfilePiece, section: Frame, tolerance: Tolerance): Surface?
+
+    /** Whether [p] stays where it is along the whole leg, as a point on a bend's axis does. */
+    fun holds(p: Vec3, tolerance: Tolerance): Boolean
+
+    /** Where [piece], drawn in [section], is split before it is carried along the leg, in the profile's own coordinates. */
+    fun splits(piece: ProfilePiece, section: Frame, tolerance: Tolerance): List<Vec2>
 }
 
 /** Where [p], drawn in the frame's xy plane, lies. */
@@ -84,12 +90,17 @@ internal class Straight(override val before: Transform, private val offset: Vec3
             Cylinder(section.copy(origin = section.place(centre)), centre.distanceTo(piece.from))
         }
     }
+
+    override fun holds(p: Vec3, tolerance: Tolerance): Boolean = false
+
+    override fun splits(piece: ProfilePiece, section: Frame, tolerance: Tolerance): List<Vec2> = emptyList()
 }
 
 /**
  * A leg turning [angle] right-handed about [axis] through [centre], the path starting along [radial] from the centre:
  * each piece sweeps a surface of revolution ([Turning]). [mirrored] is whether the profile, seen with its distance from
- * the axis to the right and the axis up, is the mirror image of how it is drawn.
+ * the axis to the right and the axis up, is the mirror image of how it is drawn. A bend as tight as its profile is wide
+ * has the profile reach its axis: what lies on the axis stays where it is, and the solid closes to it.
  */
 internal class Bend(
     override val before: Transform,
@@ -107,9 +118,25 @@ internal class Bend(
         return Edge(Circle(Frame.fromZ(hub, axis, out), out.length), 0.0, angle, start, end)
     }
 
-    override fun surfaceOf(piece: ProfilePiece, section: Frame, tolerance: Tolerance): Surface {
+    override fun surfaceOf(piece: ProfilePiece, section: Frame, tolerance: Tolerance): Surface? {
+        val turned = turned(piece, section)
+        requireClear(turned, section.place(piece.from), tolerance)
+        return turning(tolerance).surfaceOf(turned)
+    }
+
+    override fun holds(p: Vec3, tolerance: Tolerance): Boolean = ((p - centre) cross axis).length <= tolerance.linear
+
+    override fun splits(piece: ProfilePiece, section: Frame, tolerance: Tolerance): List<Vec2> =
+        turning(tolerance).splits(turned(piece, section)).map { at ->
+            section.toLocal(centre + radial * at.x + axis * at.y).let { Vec2(it.x, it.y) }
+        }
+
+    private fun turning(tolerance: Tolerance) = Turning({ height -> Frame.fromZ(centre + axis * height, axis, radial) }, tolerance)
+
+    /** [piece], drawn in [section], as the bend turns it: by its distance from the axis and its height along it. */
+    private fun turned(piece: ProfilePiece, section: Frame): ProfilePiece {
         val local = { p: Vec2 -> (section.place(p) - centre).let { Vec2(it dot radial, it dot axis) } }
-        val turned = ProfilePiece(
+        return ProfilePiece(
             local(piece.from),
             local(piece.to),
             piece.centre?.let(local),
@@ -117,15 +144,11 @@ internal class Bend(
             piece.name,
             piece.materialLeft,
         )
-        requireClear(turned, section.place(piece.from), tolerance)
-        val turning = Turning({ height -> Frame.fromZ(centre + axis * height, axis, radial) }, tolerance)
-        return turning.surfaceOf(turned) ?: fail(FailureKind.INVALID_RESULT, "a piece of a sweep's profile sweeps nothing round a bend")
     }
 
-    /** The profile keeps outside the bend's axis, and an arc's circle does not reach it. */
+    /** The profile does not reach across the bend's axis, and no arc of it lies on a circle that does. */
     private fun requireClear(turned: ProfilePiece, at: Vec3, tolerance: Tolerance) {
-        val nearest = turned.leastX
-        if (nearest < -tolerance.linear) {
+        if (turned.leastX < -tolerance.linear) {
             fail(
                 FailureKind.INVALID_INPUT,
                 "a sweep's path bends more tightly than its profile is wide, so the solid would pass through itself",
@@ -133,13 +156,12 @@ internal class Bend(
                 remedy = "use a wider bend, or a profile that keeps outside the bend's centre",
             )
         }
-        val arcCentre = turned.centre
-        val throughItself = arcCentre != null && abs(arcCentre.x) > tolerance.linear &&
-            arcCentre.x - arcCentre.distanceTo(turned.from) < tolerance.linear
-        if (nearest <= tolerance.linear || throughItself) {
+        val arcCentre = turned.centre ?: return
+        if (abs(arcCentre.x) > tolerance.linear && arcCentre.x - arcCentre.distanceTo(turned.from) < -tolerance.linear) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
-                "a sweep round a bend as tight as its profile is wide is not built yet: its inner side closes to a line",
+                "a sweep round a bend that lies within the circle of an arc of its profile is not built yet: " +
+                    "the arc sweeps a torus that passes through itself",
                 listOf(at),
             )
         }

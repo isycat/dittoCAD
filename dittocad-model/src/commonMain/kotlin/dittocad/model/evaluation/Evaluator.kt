@@ -135,11 +135,20 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
 
 /** One part's evaluations and their caches. */
 private class PartEvaluator(private val tolerance: Tolerance, private val scripts: Frontend?) {
-    private val cache = HashMap<String, Computed>()
+    /**
+     * What each feature made, by all that decides it but the bodies it was given: of those, each result keeps what its
+     * computation saw, and stands while that holds.
+     */
+    private val cache = HashMap<String, MutableList<Remembered<Computed>>>()
     private val elementResults = HashMap<String, Model>()
     private val sketchResults = HashMap<String, SketchComputed>()
     private val instructions = InstructionCache(tolerance)
-    private var usedLastRun = emptySet<String>()
+
+    /**
+     * The cache keys each of the last few evaluations used, the latest last: what they made is kept, so undoing as many
+     * edits computes nothing anew.
+     */
+    private val usedOfLate = ArrayDeque<Set<String>>()
 
     /**
      * The parameter names each feature's definition reads: a script as its front end found them, an extrusion's
@@ -150,7 +159,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
     private val namesRead = HashMap<FeatureDefinition, Set<String>>()
     private var definitionsReadLastRun = emptySet<FeatureDefinition>()
 
-    val cachedResults: Int get() = cache.size + elementResults.size
+    val cachedResults: Int get() = cache.values.sumOf { it.size } + elementResults.size
 
     var computations = 0
         private set
@@ -168,7 +177,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         return try {
             evaluated(run, scope, scope.problems + placements.problems + datumProblems)
         } catch (expected: Superseded) {
-            keepOnly(run.consulted + usedLastRun)
+            keepOnly(usedOfLate.flatMapTo(HashSet(run.consulted)) { it })
             namesRead.keys.retainAll(run.definitionsRead + definitionsReadLastRun)
             instructions.stopRun()
             null
@@ -210,8 +219,10 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         ledger.outcomes.putAll(faceless.mapValues { FeatureOutcome.Failed(it.value) })
         ledger.problems += faceless.values
         val end = ledger.made()
-        keepOnly(end.used + usedLastRun)
-        usedLastRun = end.used
+        val reads = run.part.features.associate { it.id to referencedNames(it, run) }
+        usedOfLate += end.used
+        if (usedOfLate.size > RUNS_KEPT) usedOfLate.removeFirst()
+        keepOnly(usedOfLate.flatMapTo(HashSet()) { it })
         namesRead.keys.retainAll(run.definitionsRead + definitionsReadLastRun)
         definitionsReadLastRun = run.definitionsRead
         instructions.endRun()
@@ -230,11 +241,13 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             end.handles,
             end.derived.filterKeys { it in end.bodies },
             run.placements.offsets,
+            reads,
         )
     }
 
     private fun keepOnly(keys: Set<String>) {
-        cache.keys.retainAll(keys)
+        cache.values.forEach { results -> results.retainAll { it.key in keys } }
+        cache.values.removeAll { it.isEmpty() }
         elementResults.keys.retainAll(keys)
         sketchResults.keys.retainAll(keys)
     }
@@ -648,9 +661,12 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         return result.copy(used = result.used + key)
     }
 
-    /** [feature] applied, its result taken from the cache when nothing that decides it changed. */
+    /**
+     * [feature] applied, its result taken from the cache when nothing that decides it changed: its definition, the values
+     * and sketches it reads, and what its computation saw of the bodies before it. A body it only looked past, as a cut
+     * does one it lies clear of, may change without the feature being computed anew.
+     */
     private fun Ledger.after(feature: Feature, run: Run, outside: Outside) {
-        val inputs = if (feature.readsBodies) bodies.keys.sorted() else emptyList()
         val read = referencedNames(feature, run).filter { it in run.parameters }.sorted().map { "$it=${run.parameters.getValue(it).key}" }
         // A pattern repeats what its source made, so it is recomputed when that is.
         val repeated = feature.definition.repeated?.let(::resultOf).orEmpty()
@@ -659,19 +675,22 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         val seen = if (outside.bodies.isEmpty()) bodies else outside.bodies + bodies
         val sketched = run.sketchKeyOf(feature, seen).orEmpty()
         val names = namesKeyOf(run.features, run.sketchesOf(feature), feature)
-        val key = "${feature.definition}|${if (feature.apart) "apart|" else ""}$read|${inputs.joinToString { "$it=${identityOf(it)}" }}|" +
+        val given = "${feature.definition}|${if (feature.apart) "apart|" else ""}$read|" +
             "$sketched|${run.datumKeyOf(feature).orEmpty()}|$repeated|$around|$names|${run.placements.of(feature.element)}"
         run.checkWanted()
-        run.consulted += key
-        val computed = cache.getOrPut(key) {
+        val results = cache.getOrPut(given, ::ArrayList)
+        val known = results.firstOrNull { result -> result.seen.all { holds(it, tolerance.linear) } }
+        val result = known ?: watching(tolerance.linear).let { watched ->
             computations++
-            Computation(feature, run, bodies.toMap(), ::volumesOf, outside.bodies).result().let {
+            val computed = Computation(feature, run, watched, ::volumesOf, outside.bodies).result().let {
                 if (feature.apart) it.apart(feature.id, tolerance) else it
             }
+            Remembered("$given|${watched.seen.joinToString()}", watched.seen.toList(), computed).also(results::add)
         }
-        computed.datum?.let { run.datums[feature.id] = it }
-        record(feature.id, computed, "${key.hashCode()}")
-        used += key
+        run.consulted += result.key
+        result.made.datum?.let { run.datums[feature.id] = it }
+        record(feature.id, result.made, "${result.key.hashCode()}")
+        used += result.key
     }
 
     /** Parameter names a feature's expressions or script read; a sketch a feature sweeps reads its own. */
@@ -683,7 +702,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
                 is FeatureDefinition.Extrude -> definition.expressions.flatMap(::namesIn).toSet()
                 is FeatureDefinition.Code -> scripts?.readNames(definition.source).orEmpty() + definition.origin.flatMap(::namesIn)
                 is FeatureDefinition.Sketch -> namesIn(definition.sketch)
-                is FeatureDefinition.PressPull -> namesIn(definition.distance)
+                is FeatureDefinition.FaceMove -> namesIn(definition.distance)
                 is FeatureDefinition.Blend -> namesIn(definition.size)
                 is FeatureDefinition.Shell -> namesIn(definition.thickness)
                 is FeatureDefinition.Draft -> namesIn(definition.angle) + definition.origin.flatMap(::namesIn)
@@ -707,7 +726,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
     private inner class Computation(
         private val feature: Feature,
         private val run: Run,
-        private val bodies: Map<BodyId, Body>,
+        private val bodies: Watched,
         private val volumesOf: (FeatureId) -> List<Body> = { emptyList() },
         private val outside: Map<BodyId, Body> = emptyMap(),
     ) {
@@ -724,7 +743,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
                 is FeatureDefinition.Code -> runScript(definition)
                 is FeatureDefinition.Extrude -> extrude(definition)
                 is FeatureDefinition.Sketch -> error("a sketch is solved before features apply, never as one")
-                is FeatureDefinition.PressPull -> pressPull(definition)
+                is FeatureDefinition.FaceMove -> faceMove(definition)
                 is FeatureDefinition.Blend -> blend(definition)
                 is FeatureDefinition.Shell -> shelled(definition, bodies, feature.id.value, parameters)
                 is FeatureDefinition.Draft -> drafted(definition, bodies, parameters, offset)
@@ -858,7 +877,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
          * The face [definition] names moved along its normal: the prism each matching face sweeps added to its body or taken
          * from it. A distance of nothing leaves the bodies as they are, as a drag starts.
          */
-        private fun pressPull(definition: FeatureDefinition.PressPull): Computed {
+        private fun faceMove(definition: FeatureDefinition.FaceMove): Computed {
             val distance = length(definition.distance, "distance")
             val name = FaceName(definition.face.value)
             val moving = bodies.filterKeys { definition.body == null || it == definition.body }.mapValues { (_, body) ->
@@ -868,7 +887,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
                 throw FeatureFailure(
                     Problem(
                         "the face it moves, ${Names.ofFace(run.part, definition.face.value)}, is not there",
-                        remedy = "press or pull a face the part has, or restore the feature that made this one",
+                        remedy = "extend or cut a face the part has, or restore the feature that made this one",
                     ),
                 )
             }
@@ -879,23 +898,28 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
                     FeatureOutcome.Done(modified = moving.keys.toList()),
                 )
             }
-            val prisms = moving.mapValues { (_, faces) ->
-                faces.map {
-                    kernel(Prisms.of(it, distance, feature.id.value, tolerance))
-                }.reduce { sum, next -> kernel(Booleans.union(sum, next, tolerance)) }
+            // The face itself moves along its normal, the faces round it stretching or shrinking to meet it: nothing is
+            // added and nothing cut, every face keeping its name.
+            val results = moving.mapValues { (id, faces) ->
+                faces.fold(bodies.getValue(id)) { body, face ->
+                    when (val moved = Shells.moveFace(body, face.name, distance, tolerance)) {
+                        is Outcome.Done -> moved.value
+                        // As far as the faces round it allow: past that, the face named, and why the kernel stopped.
+                        is Outcome.Failed -> throw FeatureFailure(
+                            Problem(
+                                "${Names.ofFace(
+                                    run.part,
+                                    face.name.value,
+                                )} cannot move ${definition.distance} that way: ${moved.failure.said}",
+                                at = moved.failure.at,
+                                faces = listOf(face.name),
+                                remedy = "extend or cut it less far",
+                            ),
+                        )
+                    }
+                }
             }
-            val results = moving.keys.associateWith { id ->
-                val (body, prism) = bodies.getValue(id) to prisms.getValue(id)
-                kernel(if (distance > 0.0) Booleans.union(body, prism, tolerance) else Booleans.subtract(body, prism, tolerance))
-            }
-            val changed = results.filterValues { !it.isEmpty }
-            val removed = results.keys.filterNot { it in changed }
-            return Computed(
-                changed,
-                removed,
-                FeatureOutcome.Done(modified = changed.keys.toList(), removed = removed),
-                prisms.values.reduce { sum, next -> kernel(Booleans.union(sum, next, tolerance)) },
-            )
+            return Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList()))
         }
 
         /** Rounds or bevels the edges the feature names, on every body they lie on. */
@@ -1051,15 +1075,15 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             val frame = frameIn(definition.plane, "cuts with")
             val away = if (definition.flipped) -frame.z else frame.z
             val tool = kernel(HalfSpace.beyond(frame.origin, away, bodies.values, feature.id.value, tolerance))
-            return cut(tool, resolve(tool, definition.operation.targets, adding = false))
+            return cut(tool, resolve(tool, definition.operation.targets, Acting.CUTTING))
         }
 
         /** [operation] applied with [tool] as the feature's volume to the targets its scope picks. */
         private fun operate(operation: Operation, tool: Body): Computed = when (operation) {
             Operation.NewBody -> error("a new body acts on no targets")
-            is Operation.Cut -> cut(tool, resolve(tool, operation.targets, adding = false))
-            is Operation.Add -> add(tool, resolve(tool, operation.targets, adding = true).resolution)
-            is Operation.Intersect -> intersect(tool, resolve(tool, operation.targets, adding = false))
+            is Operation.Cut -> cut(tool, resolve(tool, operation.targets, Acting.CUTTING))
+            is Operation.Add -> add(tool, resolve(tool, operation.targets, Acting.ADDING).resolution)
+            is Operation.Intersect -> intersect(tool, resolve(tool, operation.targets, Acting.INTERSECTING))
         }
 
         /** The solid the extrusion sweeps: its instruction, built as a script's would be, or the regions of its sketch. */
@@ -1306,10 +1330,13 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
 
         private fun angle(expression: String, what: String): Double = measured(expression, what, Dimension.ANGLE, parameters)
 
-        /** The targets [scope] picks for [tool], and the volume each body found overlapping it shares with it. */
-        private inner class Resolved(val resolution: TargetResolution, val shared: Map<BodyId, Body>)
+        /**
+         * The targets [scope] picks for [tool], and for each body found overlapping it what deciding so already made: what
+         * the body shares with the tool, or for a cut what the tool leaves of it, so no body is worked through twice.
+         */
+        private inner class Resolved(val resolution: TargetResolution, val made: Map<BodyId, Body>)
 
-        private fun resolve(tool: Body, scope: TargetScope, adding: Boolean): Resolved {
+        private fun resolve(tool: Body, scope: TargetScope, acting: Acting): Resolved {
             val missing = scope.include.filterNot { it in bodies }
             if (missing.isNotEmpty()) {
                 throw FeatureFailure(
@@ -1320,26 +1347,46 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
                 )
             }
             val candidates = bodies.keys.sorted().filter { it.creator != feature.id }
-            val decided = candidates.map { decide(it, bodies.getValue(it), tool, scope, adding) }
+            val toolFaces = tool.faces.flatMapTo(HashSet()) { it.origins }
+            val decided = candidates.map { decide(it, tool, scope, acting, toolFaces) }
             return Resolved(
                 TargetResolution(decided.map { it.first }),
-                decided.mapNotNull { (decision, shared) -> shared?.let { decision.body to it } }.toMap(),
+                decided.mapNotNull { (decision, made) -> made?.let { decision.body to it } }.toMap(),
             )
         }
 
-        /** Whether body [id] is a target of [tool] under [scope], and what it shares with [tool] where that was found. */
-        private fun decide(id: BodyId, body: Body, tool: Body, scope: TargetScope, adding: Boolean): Pair<TargetDecision, Body?> = when {
+        /**
+         * Whether body [id] is a target of [tool] under [scope], and what deciding so made of it: what it shares with the
+         * tool, or for a cut what the tool leaves of it. A cut has taken from a body when it leaves faces of the tool's
+         * on it, and what it took is the body's volume less what is left.
+         */
+        private fun decide(
+            id: BodyId,
+            tool: Body,
+            scope: TargetScope,
+            acting: Acting,
+            toolFaces: Set<FaceName>,
+        ): Pair<TargetDecision, Body?> = when {
             id in scope.exclude -> TargetDecision(id, TargetReason.EXCLUDED) to null
             scope.mode == TargetMode.LISTED ->
                 TargetDecision(id, if (id in scope.include) TargetReason.LISTED else TargetReason.NOT_LISTED) to null
             id in scope.include -> TargetDecision(id, TargetReason.FORCED_IN) to null
-            !body.bounds.overlaps(tool.bounds, tolerance.linear) -> TargetDecision(id, TargetReason.APART) to null
+            // A body clear of the tool is only looked past: it may change, as long as it keeps clear, and this still stands.
+            bodies.clearOf(id, tool.bounds) -> TargetDecision(id, TargetReason.APART) to null
+            acting == Acting.CUTTING -> {
+                val body = bodies.getValue(id)
+                val left = kernel(Booleans.subtract(body, tool, tolerance))
+                val took = left.isEmpty || left.faces.any { face -> face.origins.any(toolFaces::contains) }
+                val volume = if (took) body.properties.volume - (if (left.isEmpty) 0.0 else left.properties.volume) else 0.0
+                TargetDecision(id, if (volume > MIN_OVERLAP) TargetReason.OVERLAPS else TargetReason.TOUCHES_ONLY, volume) to left
+            }
             else -> {
+                val body = bodies.getValue(id)
                 val shared = kernel(Booleans.intersect(body, tool, tolerance))
                 val volume = if (shared.isEmpty) 0.0 else MassProperties.of(shared).volume
                 val reason = when {
                     volume > MIN_OVERLAP -> TargetReason.OVERLAPS
-                    adding && sharesFace(body, tool) -> TargetReason.SHARES_FACE
+                    acting == Acting.ADDING && sharesFace(body, tool) -> TargetReason.SHARES_FACE
                     else -> TargetReason.TOUCHES_ONLY
                 }
                 TargetDecision(id, reason, volume) to shared
@@ -1351,11 +1398,11 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             kernel(Booleans.union(body, tool, tolerance)).shells.size < body.shells.size + tool.shells.size
 
         private fun cut(tool: Body, targets: Resolved): Computed =
-            eachTarget(tool, targets.resolution) { kernel(Booleans.subtract(bodies.getValue(it), tool, tolerance)) }
+            eachTarget(tool, targets.resolution) { targets.made[it] ?: kernel(Booleans.subtract(bodies.getValue(it), tool, tolerance)) }
 
         /** Each target keeps what it shares with [tool], found already when the target was decided by its overlap. */
         private fun intersect(tool: Body, targets: Resolved): Computed = eachTarget(tool, targets.resolution) {
-            targets.shared[it] ?: kernel(Booleans.intersect(bodies.getValue(it), tool, tolerance))
+            targets.made[it] ?: kernel(Booleans.intersect(bodies.getValue(it), tool, tolerance))
         }
 
         /** Every target replaced by what [result] makes of it; a target left empty is used up. */
@@ -1649,6 +1696,9 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
 
         const val MIN_OVERLAP = 1e-9
 
+        /** How many evaluations back a result is kept for: as many undos compute nothing anew. */
+        const val RUNS_KEPT = 8
+
         // How far past a slanted plane's farthest point over the profile an extrusion up to it runs, before the plane cuts it.
         const val PAST_SHARE = 0.01
 
@@ -1720,6 +1770,9 @@ private fun cuttingPlane(
         )
     }
 }
+
+/** What a feature does with its volume to the bodies it acts on, which decides how each is found to be one. */
+private enum class Acting { CUTTING, ADDING, INTERSECTING }
 
 /** The bodies around a scope, with their cache identities: what the links of the features within it may read. */
 private class Outside(val bodies: Map<BodyId, Body>, val identities: Map<BodyId, String>) {
@@ -1850,8 +1903,11 @@ private class Ledger {
     /** The cache identity of what feature [id] did, which a pattern of it keys its own result with. */
     fun resultOf(id: FeatureId): String? = results[id]
 
-    /** The cache identity of body [id], which a feature reading it keys its own result with. */
-    fun identityOf(id: BodyId): String? = identities[id]
+    /** The bodies so far for a feature's computation to read, noting what it reads of them. */
+    fun watching(linear: Double) = Watched(bodies, identities, linear)
+
+    /** Whether what a computation saw of the bodies before it still holds of the bodies so far. */
+    fun holds(seen: Seen, linear: Double): Boolean = seen.holds(bodies, identities, linear)
 
     /** What feature [feature] did, its bodies identified by the cache key [key] they came from. */
     fun record(feature: FeatureId, computed: Computed, key: String) {

@@ -94,6 +94,14 @@ class RevolveTest {
     }
 
     @Test
+    fun aTrianglesPartTurnIsAConeToItsApexThatMeshes() {
+        // A quarter of the cone of radius 5 and height 10: its side, its base and the triangle at either end.
+        val quarter = turned(polygon(0.0 to 0.0, 5.0 to 0.0, 0.0 to 10.0), PI / 2)
+        assertSolid(quarter, PI * 25.0 * 10.0 / 3 / 4, (PI * 5.0 * sqrt(125.0) + PI * 25.0) / 4 + 2 * 25.0, faces = 4)
+        assertMeshAgrees(quarter)
+    }
+
+    @Test
     fun aRingCutAcrossItsTubeKeepsOneFaceRoundTheRestOfIt() {
         // The ring's tube is two faces, above and below its middle. A slab takes all above y = 1: a segment of the
         // tube's disc, r² acos(d/r) - d √(r² - d²), turned about the axis at the disc's own distance.

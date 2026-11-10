@@ -40,6 +40,44 @@ object Shells {
         }
 
     /**
+     * [body] with its face [face] moved [distance] along its outward normal, out for a positive distance and in for a
+     * negative one, and only it: the faces round it stretch or shrink to meet it where it now lies, no face is added and
+     * none is cut, and every face keeps its name. A move that would close a face up or change how the faces meet is not
+     * built yet; [moveRange] says how far the face goes before that.
+     */
+    fun moveFace(body: Body, face: FaceName, distance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
+        if (body.faces.none { it.name == face }) fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
+        Resurfacing(body, OffsetMove({ if (it.name == face) distance else 0.0 }, tolerance), tolerance).result()
+    }
+
+    /**
+     * How far [face] of [body] moves along its outward normal, in and out, as [moveFace] moves it: the stretch round
+     * nothing over which every move succeeds, a move counting only where the moved body passes its checks, which
+     * [moveFace] already asks. Each way it steps out by a [STEPS]th of the body's size, up to the body's size, stops at
+     * the first move refused, and halves between that and the last that went to [RESOLUTION] millimetres, a micrometre,
+     * finer than any size is written to: at most [STEPS] runs and a few dozen more each way.
+     */
+    fun moveRange(body: Body, face: FaceName, tolerance: Tolerance = Tolerance.DEFAULT): ClosedFloatingPointRange<Double> {
+        val size = body.bounds.size.length
+        fun moves(distance: Double) = moveFace(body, face, distance, tolerance) is Outcome.Done
+        fun reach(sign: Double): Double {
+            val step = size / STEPS
+            val refused = (1..STEPS).firstOrNull { !moves(sign * step * it) } ?: return sign * size
+            var (good, bad) = step * (refused - 1) to step * refused
+            while (bad - good > RESOLUTION) {
+                val middle = (good + bad) / 2
+                if (moves(sign * middle)) good = middle else bad = middle
+            }
+            return sign * good
+        }
+        return reach(-1.0)..reach(1.0)
+    }
+
+    // How finely a face's range is stepped out, as a share of its body's size, and found, in millimetres.
+    private const val STEPS = 32
+    private const val RESOLUTION = 1e-3
+
+    /**
      * [body] hollowed to walls [thickness] thick: what lies within [thickness] of its outside kept, the rest cut away,
      * and the faces named [open] taken off so the hollow opens there. The hollow's faces are named after [name] and the
      * faces they lie behind.

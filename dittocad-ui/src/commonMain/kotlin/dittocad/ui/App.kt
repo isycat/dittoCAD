@@ -23,7 +23,6 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -47,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.key.Key
@@ -63,7 +63,9 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -99,25 +101,35 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
     val typing = remember(workspace) { { focused: Boolean -> workspace.typing = focused } }
     // Where the keyboard rests when no field has it, so keys reach the keymap from the start and after any field.
     val home = remember { FocusRequester() }
-    LaunchedEffect(home) { home.requestFocus() }
+    // Whatever held the keyboard and went, as a closed palette or menu does, leaves it home, never with nothing.
+    var held by remember { mutableStateOf(false) }
+    LaunchedEffect(held) { if (!held) home.requestFocus() }
     workspace.files?.let { files -> LaunchedEffect(files) { files.serve() } }
     // The code theme is made once, as the window opens, and again only when another is chosen.
     LaunchedEffect(workspace.codeThemes) { workspace.codeThemes.load() }
     DittoTheme {
-        CompositionLocalProvider(LocalTyping provides typing, LocalHome provides home, LocalCodeTheme provides workspace.codeThemes.theme) {
-            val keys = Modifier.focusRequester(home).focusable().onKeyEvent { handleKey(workspace, it) }
+        CompositionLocalProvider(
+            LocalTyping provides typing,
+            LocalHome provides home,
+            LocalCodeTheme provides workspace.codeThemes.theme,
+            LocalOrdering provides workspace.ordering,
+        ) {
+            val keys = Modifier.onFocusChanged { held = it.hasFocus }.focusRequester(home).focusable()
+                .onKeyEvent { handleKey(workspace, it) }
             val sideButtons = Modifier.pointerInput(workspace) { stepOnSideButtons(workspace) }
             Surface(Modifier.fillMaxSize().testTag(APP_ROOT).then(keys).then(sideButtons), color = MaterialTheme.colorScheme.background) {
                 Box {
                     Column(Modifier.fillMaxSize()) {
                         DittoTitleBar(workspace, window, icon)
-                        workspace.files?.let { files -> files.failure?.let { reason -> FailureBar(reason) { files.failure = null } } }
                         when (val tab = workspace.shown) {
                             is Tab.Part -> key(tab.session) { PartScreen(workspace, tab.session) }
                             is Tab.Start -> StartPage(workspace, Modifier.weight(1f))
                             Tab.Settings -> SettingsPage(workspace, Modifier.weight(1f))
                         }
                     }
+                    // A part's tab shows its notice over its model, clear of what stands at its foot; the others here.
+                    val shown = workspace.shown
+                    if (shown !is Tab.Part) NoticeBanner(workspace, shown, Modifier.align(Alignment.BottomCenter).padding(NOTICE_MARGIN))
                     if (workspace.paletteOpen) Palette(workspace)
                     workspace.closing?.let { tab -> ClosingDialog(workspace, tab) }
                     if (workspace.quitting) QuittingDialog(workspace, quit)
@@ -223,12 +235,18 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         }, modifier = Modifier.fillMaxSize())
         StartList(workspace, session, Modifier.align(Alignment.Center))
         val (cube, bar) = workspace.panels.cube to workspace.panels.bar
-        // What stands at an edge's end: the view cube right at the edge, the action bar inside it.
+        // How wide what stands at the bottom's middle is, so the status at the left's foot ends before it.
+        var footMiddle by remember { mutableStateOf(0.dp) }
+        val density = LocalDensity.current
+        val wide = maxWidth
+        // What stands at an edge's end: the view cube and the action bar, the one the user put there at the edge.
+        val cubeFirst = workspace.panels.cubeAtEdge
         val anchored = @Composable { side: Side?, top: Boolean ->
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(PANEL_GAP)) {
-                if (top && cube.at(side, top = true)) PlacedViewCube(session, workspace.panels)
+                val cubeHere = cube.at(side, top)
+                if (cubeHere && cubeFirst == top) PlacedViewCube(session, workspace.panels)
                 if (bar.at(side, top)) DockedActionBar(workspace, session)
-                if (!top && cube.at(side, top = false)) PlacedViewCube(session, workspace.panels)
+                if (cubeHere && cubeFirst != top) PlacedViewCube(session, workspace.panels)
             }
         }
         Row(Modifier.fillMaxSize().padding(PANEL_GAP)) {
@@ -247,14 +265,21 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
                             anchored(side, false)
                             // Standing over the model, so what is written on it keeps clear of them as of the panels.
                             val standing = standingOver(area, "foot:$side") { true }
-                            if (side == Side.LEFT) FloatingStatus(session, standing) else FloatingSurface(standing) { ViewMenu(workspace) }
+                            if (side == Side.LEFT) {
+                                FloatingStatus(session, standing.widthIn(max = ((wide - footMiddle) / 2 - PANEL_GAP).coerceAtLeast(0.dp)))
+                            } else {
+                                ViewMenu(workspace, standing)
+                            }
                         }
                     },
                 ) { panel -> PanelFor(panel, workspace, session) }
             }
         }
         listOf(true, false).forEach { top ->
-            Box(Modifier.align(if (top) Alignment.TopCenter else Alignment.BottomCenter).padding(PANEL_GAP)) { anchored(null, top) }
+            val measured = if (top) Modifier else Modifier.onSizeChanged { footMiddle = with(density) { it.width.toDp() } }
+            Box(Modifier.align(if (top) Alignment.TopCenter else Alignment.BottomCenter).then(measured).padding(PANEL_GAP)) {
+                anchored(null, top)
+            }
         }
         AnchorSlotShown()
         // How tall what stands at an edge's end is there: the view cube and the action bar where they stand there.
@@ -268,6 +293,13 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         val top = Modifier.align(Alignment.TopCenter).padding(top = PANEL_GAP + anchoredAt(null, true))
         EditingPath(session, workspace.keymap.keysFor(Commands.BACK), top)
         HeadsUp(session, Modifier.align(Alignment.TopCenter).padding(top = HEADS_UP_TOP + anchoredAt(null, true)))
+        // Over the model at the bottom's middle, above what stands there and the status, so nothing moves for it.
+        val foot = maxOf(anchoredAt(null, false), FLOATING_STATUS + PANEL_GAP)
+        NoticeBanner(
+            workspace,
+            Tab.Part(session),
+            Modifier.align(Alignment.BottomCenter).padding(bottom = PANEL_GAP + foot).padding(horizontal = NOTICE_MARGIN),
+        )
         menuAt?.let { at -> ContextMenu(workspace, at) { menu(null) } }
     }
 }
@@ -352,7 +384,7 @@ private fun Crumb(text: String, current: Boolean, onClick: () -> Unit) {
         color = if (current) colors.onSurface else colors.primary,
         modifier = Modifier.clip(
             MaterialTheme.shapes.small,
-        ).clickable(enabled = !current, onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp),
+        ).pointerTarget().clickable(enabled = !current, onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp),
     )
 }
 
@@ -388,10 +420,9 @@ private fun ColumnScope.PanelFor(panel: Panel, workspace: Workspace, session: Se
  */
 @Composable
 private fun FloatingStatus(session: Session, modifier: Modifier) {
-    // Drawn on the floating surface's colour without taking the pointer, so the model under it is still picked there.
+    // No surface behind it (owner report 274): a subtle indicator, read over any model by its halo.
     Box(
-        modifier.height(FLOATING_STATUS).widthIn(max = STATUS_WIDTH).background(floatingColour(), MaterialTheme.shapes.medium)
-            .padding(horizontal = 12.dp).testTag(STATUS_LINE),
+        modifier.height(FLOATING_STATUS).widthIn(max = STATUS_WIDTH).padding(horizontal = 4.dp).testTag(STATUS_LINE),
         contentAlignment = Alignment.CenterStart,
     ) { Status(session, Modifier) }
 }
@@ -415,15 +446,25 @@ private fun Status(session: Session, modifier: Modifier) {
         }
         Text(
             state,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.copy(shadow = halo(colors.background)),
             color = if (first == null) colors.onSurfaceVariant else colors.error,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = 8.dp).then(
-                first?.feature?.let { feature -> Modifier.clickable { session.view.select(Selection.Feature(feature)) } } ?: Modifier,
+                first?.feature?.let { feature -> Modifier.pointerTarget().clickable { session.view.select(Selection.Feature(feature)) } }
+                    ?: Modifier,
             ),
         )
-        describe(session, session.view.selection)?.let { Caption(" · $it", Modifier.padding(start = 4.dp)) }
+        describe(session, session.view.selection)?.let {
+            Text(
+                " · $it",
+                style = MaterialTheme.typography.bodySmall.copy(shadow = halo(colors.background)),
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false).padding(start = 4.dp),
+            )
+        }
     }
 }
 
@@ -433,19 +474,8 @@ private fun duration(time: Duration): String = time.inWholeMilliseconds.let { if
 /** The right button's menu at [at]: the selection's actions first, then the view's, then what can be added. */
 @Composable
 private fun ContextMenu(workspace: Workspace, at: Offset, close: () -> Unit) {
-    val groups = listOf(
-        workspace.selectionActions(),
-        listOf(Commands.FRAME_ALL, Commands.SHOW_ALL, Commands.CLEAR_SELECTION).map { id -> workspace.commands.first { it.id == id } },
-        listOf(
-            SketchCommands.NEW_SKETCH,
-            Commands.ADD_BOX,
-            Commands.ADD_CYLINDER,
-            Commands.ADD_PLANE,
-            Commands.ADD_LINE,
-            Commands.ADD_RAY,
-            Commands.ADD_POINT,
-        ).map { id -> workspace.commands.first { it.id == id } },
-    ).filter { it.isNotEmpty() }
+    val groups = menuGroups(workspace)
+    if (groups.isEmpty()) return close()
     Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
         DropdownMenu(expanded = true, onDismissRequest = close) {
             groups.forEachIndexed { index, group ->
@@ -456,18 +486,30 @@ private fun ContextMenu(workspace: Workspace, at: Offset, close: () -> Unit) {
     }
 }
 
-/** Why an open or save did not happen, across the top of the window until dismissed. */
-@Composable
-private fun FailureBar(reason: String, dismiss: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth().background(colors.errorContainer).padding(start = 16.dp, end = 4.dp).testTag(FAILURE_BAR),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(reason, style = MaterialTheme.typography.bodyMedium, color = colors.onErrorContainer, modifier = Modifier.weight(1f))
-        PanelButton(Icons.Outlined.Close, "Dismiss", onClick = dismiss)
-    }
+/**
+ * What the right button's menu holds, by what it was opened on: on an item, only what acts on that item; on the void, the view's commands and
+ * what can be made in the context. Nothing appears where it does not apply.
+ */
+internal fun menuGroups(workspace: Workspace): List<List<Command>> {
+    val view = workspace.front?.view
+    val onItem = view != null && (view.selection != Selection.Empty || view.sketch.feature != null)
+    val void = listOf(VOID_VIEW, VOID_CREATE).map { group -> group.mapNotNull { id -> workspace.commands.firstOrNull { it.id == id } } }
+    val groups = if (onItem) listOf(workspace.selectionActions()) else void
+    return groups.map { group -> group.filter { it.available(workspace) } }.filter { it.isNotEmpty() }
 }
+
+// The void's menu: the view's commands, then what can be made.
+private val VOID_VIEW = listOf(Commands.FRAME_ALL, Commands.SHOW_ALL)
+private val VOID_CREATE = listOf(
+    SketchCommands.NEW_SKETCH,
+    Commands.ADD_BOX,
+    Commands.ADD_CYLINDER,
+    Commands.ADD_PLANE,
+    Commands.ADD_LINE,
+    Commands.ADD_RAY,
+    Commands.ADD_POINT,
+    Commands.NEW_ELEMENT,
+)
 
 /** Asks what becomes of a part's changes before its tab closes: saved first, lost, or the tab kept open. */
 @Composable
@@ -507,8 +549,7 @@ private fun QuittingDialog(workspace: Workspace, quit: () -> Unit) {
 private fun Confirmation(title: String, question: String, detail: String, answers: List<DialogAnswer>, close: () -> Unit) =
     SlimDialog(title, question, detail, answers, close, Modifier.testTag(CONFIRMATION), surface = floatingColour())
 
-/** Marks the bar that says why a file could not be opened or saved, and the questions asked over the window. */
-const val FAILURE_BAR = "failure-bar"
+/** Marks the questions asked over the window. */
 const val CONFIRMATION = "confirmation"
 
 /** Every command, those not available now greyed out, the selection's actions first, each with its menu, icon and keys. */
@@ -549,7 +590,7 @@ private fun partItems(session: Session): List<PaletteItem> {
     }
     val features = part.features.map { feature ->
         val inside = feature.element?.let { " in ${part.element(it).name}" }.orEmpty()
-        PaletteItem(feature.name, detail = kindOf(feature) + inside, kind = "Feature", icon = Icons.Outlined.Layers, verb = "selects") {
+        PaletteItem(feature.name, detail = kindOf(feature) + inside, kind = "Feature", icon = iconOf(feature), verb = "selects") {
             reach(feature.element)
             view.select(Selection.Feature(feature.id))
         }
@@ -566,6 +607,7 @@ private fun partItems(session: Session): List<PaletteItem> {
 
 /** How tall the floating status stands. */
 internal val FLOATING_STATUS = 36.dp
+private val NOTICE_MARGIN = 16.dp
 private val STATUS_WIDTH = 420.dp
 
 // Where the heads-up readout sits: at the top of the viewport, under the bar there.

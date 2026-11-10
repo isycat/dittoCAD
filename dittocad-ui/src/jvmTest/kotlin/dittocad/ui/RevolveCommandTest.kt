@@ -54,8 +54,8 @@ class RevolveCommandTest {
         assertEquals("revolve", kindOf(session.part.features.last()))
         assertEquals(emptyList(), session.evaluation.problems, "a cylinder, turned about its own side")
         setContent { App(workspace) }
-        onNodeWithTag("$NUMBER_FIELD:Angle").performTextReplacement("90")
-        onNodeWithTag("$NUMBER_FIELD:Angle").performKeyInput { pressKey(Key.Enter) }
+        onNode(inInspector("Angle")).performTextReplacement("90")
+        onNode(inInspector("Angle")).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals("90 deg", revolve().angle, "a bare number is an angle in degrees")
         assertEquals(emptyList(), session.evaluation.problems)
@@ -68,3 +68,7 @@ class RevolveCommandTest {
         assertEquals(RevolveAxis.OfSketch(SketchDirection.Y), revolve().axis)
     }
 }
+
+/** The inspector's field [label], not the one open for it on the model. */
+private fun inInspector(label: String) = androidx.compose.ui.test.hasTestTag("$NUMBER_FIELD:$label") and
+    !androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag(SIZE_EDITOR))

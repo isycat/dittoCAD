@@ -97,6 +97,26 @@ class HandlePickingTest {
     }
 
     @Test
+    fun pointingAtWhatIsSelectedShowsItsMoveHandleHoweverFarItsOriginStands() = runComposeUiTest {
+        // The block's script's zero, its origin, stands at the plate's corner, away from the block (owner report 273).
+        val block = FeatureId("F2")
+        sample.view.handleShow = HandleShow.NEAR
+        sample.view.select(Selection.Feature(block))
+        setContent { App(Workspace(sample)) }
+        val arrow = originHandlesOf(sample.part.feature(block), sample.evaluation.parameters.inScope)[0]
+        val size = size()
+        val reach = assertNotNull(gizmoReach(arrow, sample.view.camera, size.width, size.height, with(density) { GIZMO_LENGTH.toPx() }))
+        val onX = pixel(arrow.at + arrow.direction * (reach * 0.6))
+        view().performMouseInput { moveTo(Offset(5f, 5f)) }
+        waitForIdle()
+        val away = colourAt(onX)
+        // On the block's top, far from the origin.
+        view().performMouseInput { moveTo(pixel(Vec3(90.0, 20.0, 20.0))) }
+        waitForIdle()
+        assertTrue(!alike(away, colourAt(onX)), "pointing at the block shows its move handle: ${colourAt(onX)} against $away")
+    }
+
+    @Test
     fun aPressAnywhereOnAnArrowTakesItBeforeWhateverIsThereItsHeadIncluded() = runComposeUiTest {
         sample.view.select(Selection.Feature(hole))
         setContent { App(Workspace(sample)) }

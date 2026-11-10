@@ -8,6 +8,16 @@ import dittocad.code.units.Unit
  */
 fun parseMaths(text: String): Checked<Expression> = checked { MathsReader(text).whole() }
 
+/**
+ * [text] with every parameter name [from] it reads written [to], the rest as written; [text] itself where it does not
+ * read as maths, and so reads no name.
+ */
+fun renamedInMaths(text: String, from: String, to: String): String {
+    val names = checked { MathsReader(text).also { it.whole() }.names }.valueOrNull() ?: return text
+    return names.filter { text.substring(it.start, it.end) == from }.sortedByDescending { it.start }
+        .fold(text) { written, at -> written.replaceRange(at.start, at.end, to) }
+}
+
 /** The expression written as maths, parenthesised where reading it back needs it, so it reads back unchanged. */
 fun Expression.toMaths(): String = when (this) {
     is Expression.Literal -> listOfNotNull(number.text, unit?.symbol).joinToString(" ")
@@ -31,6 +41,9 @@ private class MathsReader(private val text: String) {
     private var at = 0
     private var kind = MathsToken.END
     private var start = 0
+
+    /** Where each parameter name read so far is written. */
+    val names = ArrayList<Span>()
 
     init {
         advance()
@@ -121,7 +134,8 @@ private class MathsReader(private val text: String) {
         val (name, at) = token to span
         advance()
         if (!isSymbol('(')) {
-            return MathFunction.named(name)?.takeIf { it.isConstant }?.let { Expression.Call(it, emptyList()) } ?: Expression.Name(name)
+            return MathFunction.named(name)?.takeIf { it.isConstant }?.let { Expression.Call(it, emptyList()) }
+                ?: Expression.Name(name).also { names += at }
         }
         val function = MathFunction.named(name) ?: sourceError("there is no function '$name'", at)
         advance()

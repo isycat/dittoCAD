@@ -298,19 +298,73 @@ class PathSweepTest {
         listOf(away, back, short).forEach { assertEquals(FailureKind.INVALID_INPUT, refusal(bar, it)) }
     }
 
+    /** Up [rise], a quarter bend of [radius] towards +x about +y, then [run] along +x. */
+    private fun bent(radius: Double, rise: Double = 20.0, run: Double = 20.0) = SweepPath(
+        Vec3.ZERO,
+        listOf(
+            PathPiece.LineTo(Vec3(0.0, 0.0, rise)),
+            PathPiece.ArcTo(Vec3(radius, 0.0, rise + radius), Vec3(radius, 0.0, rise), Vec3.Y),
+            PathPiece.LineTo(Vec3(radius + run, 0.0, rise + radius)),
+        ),
+    )
+
     @Test
-    fun aBendTighterThanItsProfileIsRefusedAndOneAsTightIsNotBuiltYet() {
-        fun bend(radius: Double) = SweepPath(
+    fun aBendAsTightAsItsDiscClosesItsInnerSideToAPoint() {
+        // A disc of radius 5 round a bend of radius 5. Pappus holds while the bend is no
+        // tighter than the disc: π r² L, and 2 π r L with the two ends.
+        val length = 20.0 + 5.0 * quarter + 20.0
+        val pipe = swept(Profile.circle(5.0), bent(5.0))
+        assertSolid(pipe, PI * 25.0 * length, 2 * PI * 5.0 * length + 2 * PI * 25.0, faces = 8)
+        assertNear(3758.4429286578784, checkedProperties(pipe).volume, what = "oracle volume")
+        assertNear(1660.4568041426407, checkedProperties(pipe).area, what = "oracle area")
+        assertNear(Vec3(6.436662063480004, 0.0, 18.563337936519996), checkedProperties(pipe).centroid, what = "oracle centroid")
+        assertMeshAgrees(pipe)
+        // Bent towards +y instead, the disc touches the bend's axis part way round each of its two arcs, which are split there.
+        val sideways = SweepPath(
             Vec3.ZERO,
             listOf(
                 PathPiece.LineTo(Vec3(0.0, 0.0, 20.0)),
-                PathPiece.ArcTo(Vec3(radius, 0.0, 20.0 + radius), Vec3(radius, 0.0, 20.0), Vec3.Y),
-                PathPiece.LineTo(Vec3(radius + 20.0, 0.0, 20.0 + radius)),
+                PathPiece.ArcTo(Vec3(0.0, 5.0, 25.0), Vec3(0.0, 5.0, 20.0), -Vec3.X),
+                PathPiece.LineTo(Vec3(0.0, 25.0, 25.0)),
             ),
         )
-        val disc = Profile.circle(5.0)
-        assertEquals(FailureKind.INVALID_INPUT, refusal(disc, bend(4.0)))
-        // another app's oracle case 50: the bend's inner side closes to a line. Its volume is π r² L; this fails once it is built.
-        assertEquals(FailureKind.UNSUPPORTED_GEOMETRY, refusal(disc, bend(5.0)))
+        val turned = swept(Profile.circle(5.0), sideways)
+        assertSolid(turned, PI * 25.0 * length, 2 * PI * 5.0 * length + 2 * PI * 25.0, faces = 11)
+        assertMeshAgrees(turned)
+    }
+
+    @Test
+    fun aSideOfTheProfileOnTheBendsAxisSweepsNothingAndACornerOnItAConesApex() {
+        // A 4 × 3 bar from (-1, -2) to (3, 1) round a bend of radius 3, whose axis its side at x = 3 lies along: that side
+        // sweeps nothing round the bend, and the bar its area by its centroid's turn, 2 from the axis.
+        val bar = swept(Profile.rectangle(4.0, 3.0, Vec2(-1.0, -2.0)), bent(3.0, rise = 10.0, run = 7.0))
+        val sides = 3.0 * (17.0 + 4.0 * quarter) + 3.0 * 17.0 + 2 * 4.0 * (17.0 + 2.0 * quarter)
+        assertSolid(bar, 12.0 * (17.0 + 2.0 * quarter), sides + 2 * 12.0, faces = 13)
+        assertMeshAgrees(bar)
+        // A triangle with a corner on the axis at (3, 0) and its far side at x = -1: its slanted sides sweep cones to their apex.
+        val triangle = Profile.polygon(listOf(Vec2(3.0, 0.0), Vec2(-1.0, 2.0), Vec2(-1.0, -2.0)))
+        val wedge = swept(triangle, bent(3.0, rise = 10.0, run = 7.0))
+        val slanted = 2 * sqrt(20.0) * (17.0 + 2.0 * quarter)
+        assertSolid(wedge, 8.0 * (17.0 + 8.0 / 3 * quarter), slanted + 4.0 * (17.0 + 4.0 * quarter) + 2 * 8.0, faces = 11)
+        assertEquals(2, wedge.faces.count { it.surface is Cone })
+        assertMeshAgrees(wedge)
+    }
+
+    @Test
+    fun aBendTighterThanItsProfileIsRefused() {
+        assertEquals(FailureKind.INVALID_INPUT, refusal(Profile.circle(5.0), bent(4.0)))
+        // The cap of a circle of radius 10 beyond x = 8, round a bend the other way whose axis stands at x = -3: the cap
+        // clears the axis, but its circle crosses it, and would sweep a torus through itself.
+        val cap = Profile(
+            ProfileLoop.Path(
+                Vec2(8.0, -6.0),
+                listOf(Segment.ArcTo(Vec2(8.0, 6.0), Vec2(0.0, 0.0), counterclockwise = true), Segment.LineTo(Vec2(8.0, -6.0))),
+            ),
+        )
+        val away = SweepPath(
+            Vec3.ZERO,
+            listOf(PathPiece.LineTo(Vec3(0.0, 0.0, 10.0)), PathPiece.ArcTo(Vec3(-3.0, 0.0, 13.0), Vec3(-3.0, 0.0, 10.0), -Vec3.Y)),
+        )
+        assertEquals(FailureKind.UNSUPPORTED_GEOMETRY, refusal(cap, away))
     }
 }

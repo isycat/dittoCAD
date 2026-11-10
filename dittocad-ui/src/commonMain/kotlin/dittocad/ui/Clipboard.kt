@@ -10,8 +10,8 @@ import dittocad.model.document.SketchPointId
 
 /**
  * What was copied, of whatever kind, and where it can go: each kind is pasted only in the edit context it was copied
- * in, as a sketch's elements into a sketch open. One for the whole app; the elements panel's elements and volumes are
- * kinds to come.
+ * in, as a sketch's elements into a sketch open. One for the whole app: a sketch's elements, parts, and elements and
+ * volumes (CopiedParts.kt).
  */
 sealed interface Copied {
     /** Whether it can be pasted where [workspace] is now. */
@@ -61,6 +61,8 @@ class CopiedSketchElements(
 fun Workspace.copyPicked(): Copied? {
     val session = front ?: return null
     val mode = session.view.sketch
+    // Outside a sketch, what the elements panel picks: a part, an element, a volume (owner report 239).
+    if (mode.feature == null) return session.copyPiece()
     val definition = sketchOf(session, mode.feature)
     val solved = mode.feature?.let { session.evaluation.sketches[it] }
     val curves = mode.picked.filterIsInstance<SketchItem.Curve>().mapNotNull { item ->

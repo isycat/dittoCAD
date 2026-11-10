@@ -27,3 +27,5 @@ that lands out of order is fine: a reader accepts every version up to the newest
 | 38 | Where each measured size of a sketch, one no dimension holds, was dragged to (report 252) | Sketch | landed |
 | 39 | Pieces apart: any feature whose volume comes apart into disconnected pieces leaves each as a derived volume of its own (report 255) | Cutting plane and derived volumes | landed |
 | 40 | Sweeps: a sketch's regions carried along a path of another sketch's curves, square to it (K5) | Kernel | landed |
+| 41 | Script types renamed: the cubic measure `Volume` is `VolumeMeasure`, and `volume(...)` gives a `Volume` (was `DeclaredVolume`); older scripts are read with the old names rewritten (report 277) | Sizes and see-through | landed |
+| 42 | Links made by snapping: the handle snapped and the place on the model it keeps reaching (report 289) | Snapping links | reserved |

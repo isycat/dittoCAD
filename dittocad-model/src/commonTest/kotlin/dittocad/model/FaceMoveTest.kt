@@ -16,7 +16,7 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
-import dittocad.model.evaluation.pressPullMoving
+import dittocad.model.evaluation.faceMoving
 import dittocad.model.evaluation.pressingOrPulling
 import kotlin.math.abs
 import kotlin.test.Test
@@ -25,7 +25,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /** A face pressed into its body or pulled out of it, a piece a later feature split as much as a whole face. */
-class PressPullTest {
+class FaceMoveTest {
     private val plate = BodyId("F1")
 
     /** A 70 x 40 x 10 plate, and a slot 10 mm wide through it across its width at x = 30, splitting its top in two. */
@@ -77,14 +77,14 @@ class PressPullTest {
         val evaluation = evaluate(document)
         assertNear(slottedVolume + 30.0 * 40.0 * 5.0, volume(evaluation), "the left piece alone raised 5 mm")
         val raised = topPieces(evaluate(slotted.pressingOrPulling(FaceName("F1.top"), "5 mm").first))
-        assertTrue(raised.isEmpty(), "pulling the whole face replaces both pieces with the prisms' tops")
+        assertEquals(2, raised.size, "pulling the whole face moves both pieces, still two: ${raised.map { it.name }}")
         assertNear(
             slottedVolume + 60.0 * 40.0 * 5.0,
             volume(evaluate(slotted.pressingOrPulling(FaceName("F1.top"), "5 mm").first)),
             "both pieces raised",
         )
-        assertEquals(pull, document.pressPullMoving(FaceName("$pull.top")), "dragging its top again changes it")
-        assertEquals(null, document.pressPullMoving(FaceName("$pull.side0")), "a side of it is another face to move")
+        assertEquals(pull, document.faceMoving(left), "dragging the moved face again changes it")
+        assertEquals(null, document.faceMoving(pieces.last().name), "the other piece is another face to move")
     }
 
     @Test
@@ -95,7 +95,7 @@ class PressPullTest {
         val document = withPull.adding("slot", slotted.feature(FeatureId("F2")).definition).first
         // The slot is F3 here, so the piece's name, which names the slot's face as F2, is renamed to match.
         val renamed = document.updating(pull) {
-            it.copy(definition = FeatureDefinition.PressPull(FaceReference(left.value.replace("F2.", "F3.")), "-4 mm"))
+            it.copy(definition = FeatureDefinition.FaceMove(FaceReference(left.value.replace("F2.", "F3.")), "-4 mm"))
         }
         val evaluation = evaluate(renamed)
         assertTrue(evaluation.order.indexOf(FeatureId("F3")) < evaluation.order.indexOf(pull), "${evaluation.order}")

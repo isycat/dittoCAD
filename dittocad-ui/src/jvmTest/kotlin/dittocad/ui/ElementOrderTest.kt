@@ -5,8 +5,10 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -19,6 +21,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
+import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
@@ -165,6 +168,28 @@ class ElementOrderTest {
         name.performTextReplacement("cube")
         onNode(hasSetTextAction() and hasText("cube")).performKeyInput { pressKey(Key.Enter) }
         assertEquals("cube", sample.part.feature(FeatureId("F2")).name)
+    }
+
+    @Test
+    fun everyRowHasItsHideButtonFromTheMomentItIsMadeAndTheHideKeyLeavesTheSelectionAlike() = runComposeUiTest {
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
+        val sample = checkNotNull(workspace.front)
+        setContent { App(workspace) }
+        assertTrue(workspace.runCommand(Commands.NEW_ELEMENT))
+        waitForIdle()
+        onNodeWithTag(ROW_RENAME).performKeyInput { pressKey(Key.Escape) }
+        val eye = hasContentDescription("Hide") or hasContentDescription("Show")
+        onAllNodes(eye and hasAnyAncestor(hasTestTag(ELEMENT_ROW))).assertCountEquals(1)
+        onAllNodes(eye and hasAnyAncestor(hasTestTag(VOLUME_ROW))).assertCountEquals(sample.part.features.size)
+        // One of the part's volumes hidden: the key hides the rest, then shows them all.
+        sample.view.setHidden(Showing(setOf(BodyId("F1"))), true)
+        sample.view.select(Selection.Part(sample.active))
+        val part = sample.view.shownBy(sample.view.selection)
+        assertTrue(workspace.runCommand(Commands.HIDE))
+        assertTrue(sample.view.isHidden(part), "any shown, all hide")
+        assertEquals(Selection.Part(sample.active), sample.view.selection, "and the part stays picked")
+        assertTrue(workspace.runCommand(Commands.HIDE))
+        assertTrue(sample.view.hidden.isEmpty(), "all hidden, all show")
     }
 
     private companion object {

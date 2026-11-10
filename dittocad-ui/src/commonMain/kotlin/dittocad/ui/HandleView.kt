@@ -58,7 +58,8 @@ class HandleActions(val set: (List<Change>) -> Unit, val pick: (List<Handle>) ->
  * setting the numbers as the pointer goes: one edit of [session] that undoes at once. The numbers snap to round steps
  * for the zoom, to steps ten times larger while Ctrl is held, and not at all while Shift is. A press on an arrow let go
  * without moving past the dead zone is a click: it picks the handle, so the next click on the model brings its face
- * there. With [near], the handles show only near the pointer, the move handle as one, fading in as it comes close, and
+ * there. With [near], the handles show only near the pointer, the move handle as one, fading in as it comes close, or
+ * whole while the pointer is on what it moves, [onIt], however far its origin stands from that; and
  * while one is held the others stay as they were.
  */
 @Composable
@@ -71,6 +72,7 @@ fun DragHandles(
     actions: HandleActions,
     grips: HandleGrips,
     near: Boolean = false,
+    onIt: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -84,7 +86,7 @@ fun DragHandles(
     val pointer = if (held != null) pressedAt else view.pointer
     // The move handle fades in as one, as the pointer comes near any part of it.
     val gizmo = drawn.filter { it.grab !is Grab.Along || it.grab.handle.gizmoAxis != null }
-    val gizmoNear = if (near) gizmo.maxOfOrNull { nearness.of(pointer, it) } ?: 0f else 1f
+    val gizmoNear = if (near && !onIt) gizmo.maxOfOrNull { nearness.of(pointer, it) } ?: 0f else 1f
     val shown = drawn.mapNotNull { handle ->
         val fade = when {
             handle.key == heldKey || (held == null && handle.key == view.overHandle) -> 1f
@@ -243,8 +245,8 @@ private suspend fun AwaitPointerEventScope.holdAlong(
         val travel = at - down.position
         // The change snaps, not the size: back where it was pressed, the size is exactly what it was.
         val delta = stepped(((travel.x * along.along.x + travel.y * along.along.y) / along.pixelsPerMillimetre).toDouble(), step)
-        // A size never goes below one step; a position goes where it is dragged.
-        val length = (start + delta).let { if (pressed.free) it else it.coerceAtLeast(step) }
+        // A size never goes below one step; a position goes where it is dragged; neither past where what it moves stops.
+        val length = pressed.within((start + delta).let { if (pressed.free) it else it.coerceAtLeast(step) })
         session.view.dragging = LiveDrag(pressed, length, snap)
         setting.to(if (length == start) null else pressed.drag(length))
     }

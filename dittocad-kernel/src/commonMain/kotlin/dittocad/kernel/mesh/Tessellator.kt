@@ -23,10 +23,12 @@ import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.SectionAcross
 import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TorusSection
 import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.chords
+import dittocad.kernel.geometry.closing
 import dittocad.kernel.geometry.contactLength
 import dittocad.kernel.geometry.curvatureBound
 import dittocad.kernel.geometry.wrapped
@@ -268,10 +270,19 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
 
     private fun straying(triangle: IntArray, triangulation: Triangulation, chart: Chart): Double {
         val corners = triangle.map(triangulation.points::get)
-        val centre = Vec2(corners.sumOf { it.x } / TRIANGLE, corners.sumOf { it.y } / TRIANGLE)
         val flat = corners.map(chart::point).reduce(Vec3::plus) / TRIANGLE.toDouble()
-        // Square to the surface: the triangle's centre may lie along the surface from the chart's, which is no straying.
-        return abs((chart.point(centre) - flat) dot chart.normal(centre))
+        return when (val surface = chart.face.surface) {
+            // How far the triangle's centre lies from the surface itself, where that is a formula: the centre may lie
+            // along the surface from the chart's centre, which is no straying, and at an apex, where every angle round
+            // the axis is one point, the chart's centre is no guide.
+            is Plane, is Cylinder, is Sphere, is Torus, is Cone -> abs(surface.signedDistance(flat))
+            // Elsewhere that distance is a search, far dearer than the mesh it guides: the triangle's centre is measured
+            // from the chart's centre on the surface, square to the surface there.
+            is Pipe, is Ruled, is SetbackPatch -> {
+                val centre = Vec2(corners.sumOf { it.x } / TRIANGLE, corners.sumOf { it.y } / TRIANGLE)
+                abs((chart.point(centre) - flat) dot chart.normal(centre))
+            }
+        }
     }
 
     private companion object {
@@ -339,11 +350,32 @@ private class Chart(
 
     fun normal(chart: Vec2): Vec3 = face.surface.normal(Vec2(chart.x / scaleU, chart.y / scaleV))
 
-    /** A loop's points in chart coordinates, u continuous across the periodic seam. */
+    /**
+     * A loop's points in chart coordinates, u continuous across the periodic seam. A point where the surface closes to
+     * one point has no u of its own: it becomes the side of the chart there, from the u of the point before it to that of
+     * the point after.
+     */
     fun unwrap(points: List<Vec3>): List<Vec2> {
-        val raw = points.map(::uv)
-        if (period == null || raw.isEmpty()) return raw
-        return raw.drop(1).runningFold(raw.first()) { previous, next -> Vec2(wrapped(next.x, previous.x - period / 2, period), next.y) }
+        val closing = face.surface.closing()
+        val closed = points.map { closing != null && it.distanceTo(closing.point) <= Tolerance.DEFAULT.linear }
+        val open = points.indices.filterNot(closed::get)
+        val raw = open.map { uv(points[it]) }
+        val flat = if (period == null || raw.isEmpty()) {
+            raw
+        } else {
+            raw.drop(1).runningFold(raw.first()) { previous, next -> Vec2(wrapped(next.x, previous.x - period / 2, period), next.y) }
+        }
+        if (closing == null || open.size == points.size || open.isEmpty()) return flat
+        val placed = open.zip(flat).toMap()
+        val level = closing.level * scaleV
+        return points.indices.flatMap { index ->
+            placed[index]?.let(::listOf) ?: run {
+                // The nearest points either way round the loop that have a u.
+                val before = (1..points.size).firstNotNullOf { placed[(index - it + points.size) % points.size] }
+                val after = (1..points.size).firstNotNullOf { placed[(index + it) % points.size] }
+                listOf(Vec2(before.x, level), Vec2(after.x, level)).distinct()
+            }
+        }
     }
 
     private fun turns(loop: List<Vec2>): Int {

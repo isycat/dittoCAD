@@ -216,7 +216,7 @@ private fun nameFrom(typed: String): String =
 private fun InFieldButton(icon: ImageVector, description: String, onClick: () -> Unit) {
     HoverTooltip(tooltip = { Tip(description) }) {
         Box(
-            Modifier.padding(start = 4.dp).size(IN_FIELD).clip(CircleShape).clickable(onClick = onClick)
+            Modifier.padding(start = 4.dp).size(IN_FIELD).clip(CircleShape).pointerTarget().clickable(onClick = onClick)
                 .pointerHoverIcon(PointerIcon.Hand).semantics { contentDescription = description },
             contentAlignment = Alignment.Center,
         ) {

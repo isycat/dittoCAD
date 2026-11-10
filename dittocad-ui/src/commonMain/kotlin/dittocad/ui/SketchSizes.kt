@@ -89,7 +89,11 @@ fun SketchSize.dragged(session: Session, feature: FeatureId, camera: Camera, fra
 private fun measuredSizes(sketch: SketchDefinition, solved: SolvedSketch): List<SketchSize> {
     val sized = sketch.constraints.flatMap { sizedCurves(it, sketch) }.toSet()
     val unsized = sketch.curves.filter { it.id !in sized }
-    val lines = unsized.filterIsInstance<SketchCurve.Line>().filterNot { repeats(it, unsized, sketch, solved) }
+    // A side is shown once: not again where a side the same way, sized or shown before it, has its length.
+    val sizedLines = sketch.curves.filter { it.id in sized }
+    val lines = unsized.filterIsInstance<SketchCurve.Line>().filterNot { line ->
+        repeats(line, sizedLines + unsized.takeWhile { it != line }, sketch, solved)
+    }
     return lines.mapNotNull { measuredLength(it, sketch, solved) } + unsized.mapNotNull { measuredRadius(it, sketch, solved) }
 }
 
@@ -106,13 +110,13 @@ private fun sizedCurves(constraint: SketchConstraint, sketch: SketchDefinition):
 }
 
 /**
- * Whether [line] is held level, or upright, and as long as another such line before it among [unsized]: a
- * rectangle's opposite side, whose size its first side already shows.
+ * Whether [line] is held level, or upright, and as long as another such line among [others]: a rectangle's opposite
+ * side, whose size its first side already shows, measured or held by a dimension.
  */
-private fun repeats(line: SketchCurve.Line, unsized: List<SketchCurve>, sketch: SketchDefinition, solved: SolvedSketch): Boolean {
+private fun repeats(line: SketchCurve.Line, others: List<SketchCurve>, sketch: SketchDefinition, solved: SolvedSketch): Boolean {
     val held = heldAs(line.id, sketch) ?: return false
     val length = lengthOf(line, solved) ?: return false
-    return unsized.takeWhile { it != line }.filterIsInstance<SketchCurve.Line>().any { other ->
+    return others.filterIsInstance<SketchCurve.Line>().any { other ->
         heldAs(other.id, sketch) == held && lengthOf(other, solved)?.let { abs(it - length) <= SAME * maxOf(1.0, length) } == true
     }
 }

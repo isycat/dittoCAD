@@ -19,6 +19,8 @@ import dittocad.model.document.SketchDefinition
 import dittocad.model.document.targets
 import dittocad.model.document.withTargets
 import dittocad.model.evaluation.evaluateExpression
+import dittocad.model.evaluation.faceMoving
+import dittocad.model.evaluation.made
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.pressingOrPulling
 import dittocad.viewport.EdgeKey
@@ -61,11 +63,9 @@ private fun Session.withChange(part: Part, feature: FeatureId?, target: Target, 
         elements = part.elements.map { if (it.id == target.element) it.copy(origin = it.origin.setting(target.axis, expression)) else it },
     )
     is Target.PartOrigin -> part.copy(origin = part.origin.setting(target.axis, expression))
-    // The first step of a drag adds the press-pull, the next ones change it; it goes where the face's maker is.
-    is Target.PressPull -> part.features.firstOrNull { feature ->
-        (feature.definition as? FeatureDefinition.PressPull)?.let { it.face.value == target.face.value && it.body == target.body } == true
-    }?.let { pressing ->
-        part.updating(pressing.id) { it.copy(definition = (it.definition as FeatureDefinition.PressPull).copy(distance = expression)) }
+    // The first step of a drag adds the face move, the next ones change it; it goes where the face's maker is.
+    is Target.FaceMove -> part.faceMoving(target.face, target.body)?.let { moving ->
+        part.updating(moving) { it.made((it.definition as FeatureDefinition.FaceMove).copy(distance = expression)) }
     }
         ?: part.pressingOrPulling(
             target.face,
@@ -80,10 +80,8 @@ private fun Session.withChange(part: Part, feature: FeatureId?, target: Target, 
         val written = ControlValue.parse(expression)?.let { scripts.withControl(code.source, target.id, it).valueOrNull() }
         current.copy(definition = code.copy(source = written ?: code.source))
     }
-    is Target.Of -> part.updating(target.feature) { current ->
-        current.copy(definition = current.definition.withNumber(target.inner, expression))
-    }
-    else -> part.updating(checkNotNull(feature)) { current -> current.copy(definition = current.definition.withNumber(target, expression)) }
+    is Target.Of -> part.updating(target.feature) { current -> current.made(current.definition.withNumber(target.inner, expression)) }
+    else -> part.updating(checkNotNull(feature)) { current -> current.made(current.definition.withNumber(target, expression)) }
 }
 
 /** [this] definition with its size [field] written as [expression]; one without that size stays as it is. */
@@ -92,7 +90,7 @@ private fun FeatureDefinition.withVolumeSize(field: SizeField, expression: Strin
     // A blend has one size, a fillet's radius or a chamfer's distance, whichever its size is drawn as.
     is FeatureDefinition.Blend -> copy(size = expression)
     is FeatureDefinition.Revolve -> if (field == SizeField.ANGLE) copy(angle = expression) else this
-    is FeatureDefinition.PressPull -> if (field == SizeField.DISTANCE) copy(distance = expression) else this
+    is FeatureDefinition.FaceMove -> if (field == SizeField.DISTANCE) copy(distance = expression) else this
     is FeatureDefinition.Pattern -> withSize(field, expression)
     is FeatureDefinition.Shell -> if (field == SizeField.THICKNESS) copy(thickness = expression) else this
     is FeatureDefinition.Draft -> if (field == SizeField.ANGLE) copy(angle = expression) else this
@@ -130,7 +128,7 @@ internal fun FeatureDefinition.withNumber(target: Target, expression: String): F
         is Target.SketchSize, is Target.SketchPoint, is Target.SketchRadius -> (this as? FeatureDefinition.Sketch)?.let { sketch ->
             copy(sketch = sketch.sketch.withNumber(target, expression))
         } ?: this
-        is Target.Parameter, is Target.Control, is Target.Of, is Target.ElementOrigin, is Target.PartOrigin, is Target.PressPull -> this
+        is Target.Parameter, is Target.Control, is Target.Of, is Target.ElementOrigin, is Target.PartOrigin, is Target.FaceMove -> this
     }
 }
 
@@ -231,7 +229,7 @@ fun Session.delete(feature: FeatureId) = change(part.copy(features = part.featur
 fun Session.add(base: String, definition: FeatureDefinition) {
     val (next, id) = part.adding(freeName(base, part.features.map { it.name }), definition, element = view.editing)
     change(next)
-    view.select(Selection.Feature(id))
+    made(id)
 }
 
 /** Goes to parameter [name], the part's or the document's, showing them with its row ready to edit; false where there is none. */
@@ -272,7 +270,7 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
         )
         is FeatureDefinition.Mirror -> copy(plane = plane.withOrigin(axis))
         is FeatureDefinition.PlaneCut -> copy(plane = plane.withOrigin(axis))
-        is FeatureDefinition.PressPull, is FeatureDefinition.Blend, is FeatureDefinition.Revolve, is FeatureDefinition.Shell,
+        is FeatureDefinition.FaceMove, is FeatureDefinition.Blend, is FeatureDefinition.Revolve, is FeatureDefinition.Shell,
         is FeatureDefinition.Imported, is FeatureDefinition.Sweep,
         -> this
     }

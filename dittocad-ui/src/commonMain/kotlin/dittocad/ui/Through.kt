@@ -83,8 +83,7 @@ fun ThroughList(session: Session, through: Through) {
  * press. A tool volume is see-through already, and is left out.
  */
 @Composable
-internal fun hiddenDrawings(session: Session): List<HiddenDrawing> {
-    val shown = session.view.shown
+internal fun hiddenDrawings(session: Session, shown: Scene): List<HiddenDrawing> {
     val colour = MaterialTheme.colorScheme.primary
     val selected = highlightedFaces(session, session.view.selection).filterNot { session.view.drawing.seeThrough(it.body) }
         .takeIf { session.view.selectionThrough }.orEmpty()

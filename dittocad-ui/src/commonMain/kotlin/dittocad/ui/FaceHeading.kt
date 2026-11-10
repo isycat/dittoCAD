@@ -31,7 +31,9 @@ fun faceHeading(session: Session): (@Composable RowScope.() -> Unit)? {
             color = MaterialTheme.colorScheme.primary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand).clickable { session.view.select(Selection.Feature(maker.id)) }
+            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand).pointerTarget().clickable {
+                session.view.select(Selection.Feature(maker.id))
+            }
                 .testTag(MADE_BY),
         )
     }

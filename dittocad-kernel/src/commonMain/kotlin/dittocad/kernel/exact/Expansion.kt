@@ -11,15 +11,27 @@ internal class Expansion private constructor(private val terms: DoubleArray) {
             return if (top > 0.0) 1 else -1
         }
 
-    operator fun plus(other: Expansion): Expansion {
-        var sum = terms
-        for (term in other.terms) sum = grow(sum, term)
+    operator fun plus(other: Expansion): Expansion = sum(other, 1.0)
+
+    /** This with [other] times [sign], each of its terms grown into this one's in turn in one array: a term's carry ends as the sum's next component. */
+    private fun sum(other: Expansion, sign: Double): Expansion {
+        val sum = terms.copyOf(terms.size + other.terms.size)
+        var size = terms.size
+        for (term in other.terms) {
+            var carry = term * sign
+            for (index in 0 until size) {
+                val next = carry + sum[index]
+                sum[index] = sumError(carry, sum[index], next)
+                carry = next
+            }
+            sum[size++] = carry
+        }
         return Expansion(sum.withoutZeros())
     }
 
     operator fun unaryMinus() = Expansion(DoubleArray(terms.size) { -terms[it] })
 
-    operator fun minus(other: Expansion): Expansion = this + (-other)
+    operator fun minus(other: Expansion): Expansion = sum(other, -1.0)
 
     operator fun times(factor: Double) = Expansion(scale(terms, factor).withoutZeros())
 
@@ -39,17 +51,12 @@ internal class Expansion private constructor(private val terms: DoubleArray) {
             return Expansion(doubleArrayOf(productError(a, b, high), high).withoutZeros())
         }
 
-        private fun DoubleArray.withoutZeros(): DoubleArray = filter { it != 0.0 }.toDoubleArray()
-
-        private fun grow(expansion: DoubleArray, value: Double): DoubleArray {
-            val result = DoubleArray(expansion.size + 1)
-            var carry = value
-            for (index in expansion.indices) {
-                val sum = carry + expansion[index]
-                result[index] = sumError(carry, expansion[index], sum)
-                carry = sum
-            }
-            result[expansion.size] = carry
+        private fun DoubleArray.withoutZeros(): DoubleArray {
+            val kept = count { it != 0.0 }
+            if (kept == size) return this
+            val result = DoubleArray(kept)
+            var next = 0
+            for (term in this) if (term != 0.0) result[next++] = term
             return result
         }
 

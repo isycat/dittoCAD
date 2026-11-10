@@ -55,12 +55,21 @@ internal class Triangulation(initial: List<Vec2>) {
         points += p
         indexOf[p] = index
         val cavity = cavity(container, p)
-        val boundary = cavity.flatMap { t -> edgesOf(triangles[t]!!) }
-            .groupBy { key(it.first, it.second) }
-            .filterValues { it.size == 1 }
-            .values.map { it.single() }
+        // The cavity's rim: each edge of its triangles that no other of them shares.
+        val rim = IntArray(cavity.size * VERTICES * 2)
+        var rimmed = 0
+        for (t in cavity) {
+            val triangle = triangles[t]!!
+            for (side in 0 until VERTICES) {
+                val (a, b) = triangle[side] to triangle[(side + 1) % VERTICES]
+                if (byEdge[key(a, b)]!!.none { it != t && it in cavity }) {
+                    rim[rimmed++] = a
+                    rim[rimmed++] = b
+                }
+            }
+        }
         cavity.forEach(::removeTriangle)
-        for ((a, b) in boundary) addTriangle(a, b, index)
+        for (edge in 0 until rimmed step 2) addTriangle(rim[edge], rim[edge + 1], index)
         return index
     }
 
@@ -206,17 +215,22 @@ internal class Triangulation(initial: List<Vec2>) {
         .flatMap { edge -> byEdge[edge].orEmpty().filter { it != index }.map { it to edge } }
 
     /** Live triangles sharing an unconstrained edge with triangle [index]. */
-    private fun neighbours(index: Int): List<Int> = edgesOf(triangles[index]!!)
-        .map { (a, b) -> key(a, b) }
-        .filter { it !in constrained }
-        .flatMap { byEdge[it].orEmpty() }
-        .filter { it != index }
+    private fun neighbours(index: Int): List<Int> {
+        val triangle = triangles[index]!!
+        val found = ArrayList<Int>(VERTICES)
+        for (side in 0 until VERTICES) {
+            val edge = key(triangle[side], triangle[(side + 1) % VERTICES])
+            val across = if (edge in constrained) null else byEdge[edge]
+            across?.filterTo(found) { it != index }
+        }
+        return found
+    }
 
     private fun inCircumcircle(t: IntArray, p: Vec2) = Predicates.inCircle(points[t[0]], points[t[1]], points[t[2]], p) > 0
 
     private fun crosses(edge: Long, a: Int, b: Int): Boolean {
-        val u = (edge shr EDGE_SHIFT).toInt()
-        val v = (edge and EDGE_MASK).toInt()
+        val u = lower(edge)
+        val v = upper(edge)
         if (intArrayOf(u, v).any { it == a || it == b }) return false
         val pa = points[a]
         val pb = points[b]
@@ -230,8 +244,8 @@ internal class Triangulation(initial: List<Vec2>) {
     private fun flipIfConvex(edge: Long): Long? {
         val pair = byEdge[edge].orEmpty()
         if (pair.size != 2 || edge in constrained) return null
-        val u = (edge shr EDGE_SHIFT).toInt()
-        val v = (edge and EDGE_MASK).toInt()
+        val u = lower(edge)
+        val v = upper(edge)
         val first = triangles[pair[0]]!!
         val second = triangles[pair[1]]!!
         val w1 = first.first { it != u && it != v }
@@ -256,20 +270,31 @@ internal class Triangulation(initial: List<Vec2>) {
         }
         val index = triangles.size
         triangles += triangle
-        for ((u, v) in edgesOf(triangle)) byEdge.getOrPut(key(u, v)) { ArrayList(2) } += index
+        for (side in 0 until VERTICES) byEdge.getOrPut(key(triangle[side], triangle[(side + 1) % VERTICES])) { ArrayList(2) } += index
         for (corner in triangle) around.getOrPut(corner) { HashSet() } += index
     }
 
     private fun removeTriangle(index: Int) {
         val triangle = triangles[index] ?: return
-        for ((u, v) in edgesOf(triangle)) byEdge[key(u, v)]?.remove(index)
+        for (side in 0 until VERTICES) byEdge[key(triangle[side], triangle[(side + 1) % VERTICES])]?.remove(index)
         for (corner in triangle) around[corner]?.remove(index)
         triangles[index] = null
     }
 
     private fun edgesOf(t: IntArray) = listOf(t[0] to t[1], t[1] to t[2], t[2] to t[0])
 
-    private fun key(a: Int, b: Int): Long = (minOf(a, b).toLong() shl EDGE_SHIFT) or maxOf(a, b).toLong()
+    /**
+     * The edge between points [a] and [b] as one number: the lower index above, the higher below, stirred with the lower
+     * so that the number's hash, its two halves together, does not fall alike for the many pairs that differ alike.
+     */
+    private fun key(a: Int, b: Int): Long {
+        val low = minOf(a, b)
+        return (low.toLong() shl EDGE_SHIFT) or ((maxOf(a, b) xor (low * STIR)).toLong() and EDGE_MASK)
+    }
+
+    private fun lower(edge: Long): Int = (edge shr EDGE_SHIFT).toInt()
+
+    private fun upper(edge: Long): Int = (edge and EDGE_MASK).toInt() xor (lower(edge) * STIR)
 
     private companion object {
         const val SUPER_POINTS = 3
@@ -278,6 +303,9 @@ internal class Triangulation(initial: List<Vec2>) {
         const val EDGE_SHIFT = 32
         const val EDGE_MASK = 0xFFFFFFFFL
         const val SEED = 0x5EED
+
+        /** An odd number near 2³² over the golden ratio, whose multiples spread evenly. */
+        const val STIR = -0x61C88647
 
         // Morton codes interleave this many bits of each coordinate.
         const val MORTON_BITS = 16

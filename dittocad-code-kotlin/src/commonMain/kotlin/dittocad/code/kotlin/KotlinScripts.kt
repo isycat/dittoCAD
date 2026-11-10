@@ -215,6 +215,9 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
 
     override fun renamed(source: String, caret: Int, name: String): String? = KotlinNavigation.renamed(source, caret, name)
 
+    override fun withModelNameRenamed(source: String, from: String, to: String): String? =
+        KotlinNavigation.withModelNameRenamed(source, from, to)
+
     /**
      * What a compilation is reused for: every text of a [shaped] text's shape, or only the exact [text], with the
      * kinds of the model parameters it reads, which the type-check depends on. Their values it does not.

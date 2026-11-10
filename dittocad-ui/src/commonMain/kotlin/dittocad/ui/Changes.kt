@@ -10,6 +10,9 @@ import dittocad.model.document.Operation
 import dittocad.model.document.Parameter
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.evaluation.Names
+import dittocad.model.evaluation.cuts
+import dittocad.model.evaluation.dissolving
 
 /**
  * What an edit from [before] to [after] did, in a few words, as Undo and Redo name it: "Set Distance of plate to 25 mm",
@@ -33,7 +36,7 @@ private fun partsChange(before: Document, after: Document): String? {
     }
 }
 
-private fun partChange(before: Part, after: Part): String? = orderChange(before, after) ?: when {
+private fun partChange(before: Part, after: Part): String? = dissolved(before, after) ?: orderChange(before, after) ?: when {
     before.name != after.name -> "Rename ${before.name} to ${after.name}"
     before.origin != after.origin -> "Move ${after.name}"
     before.parameters != after.parameters -> parametersChange(before.parameters, after.parameters, "parameter")
@@ -86,15 +89,24 @@ private fun featuresChange(before: Part, after: Part): String? {
     }
     val madeElement = after.elements.filter { element -> before.elements.none { it.id == element.id } }
     return when {
-        added.size == 1 && removed.isEmpty() -> "Add ${added.single().name}"
+        added.size == 1 && removed.isEmpty() -> faceMoveChange(after, added.single()) ?: "Add ${added.single().name}"
         removed.isNotEmpty() && added.isEmpty() -> removed.singleOrNull()?.let { "Delete ${it.name}" } ?: "Delete ${removed.size} volumes"
         madeElement.size == 1 && changed.size == 1 -> "Make an element of ${changed.single().second.name}"
         changed.size == 1 -> changed.single().let { (old, new) ->
-            if (old.element != new.element) move(new.name, old.element, new.element, after.elements) else featureChange(old, new)
+            when {
+                old.element != new.element -> move(new.name, old.element, new.element, after.elements)
+                old.definition != new.definition -> faceMoveChange(after, new) ?: featureChange(old, new)
+                else -> featureChange(old, new)
+            }
         }
         changed.size > 1 -> "Change ${changed.size} volumes"
         else -> null
     }
+}
+
+/** A face move's edit, named for what it makes of its face: "Extend top of plate", "Cut top of plate"; null for any other. */
+private fun faceMoveChange(part: Part, feature: Feature): String? = (feature.definition as? FeatureDefinition.FaceMove)?.let {
+    "${if (it.cuts) "Cut" else "Extend"} ${Names.ofFace(part, it.face.value)}"
 }
 
 private fun featureChange(before: Feature, after: Feature): String {
@@ -109,8 +121,6 @@ private fun featureChange(before: Feature, after: Feature): String {
 
 private fun definitionChange(before: FeatureDefinition, after: FeatureDefinition, name: String): String = when {
     before is FeatureDefinition.Extrude && after is FeatureDefinition.Extrude -> extrudeChange(before, after, name)
-    before is FeatureDefinition.PressPull && after is FeatureDefinition.PressPull && before.distance != after.distance ->
-        "Set Distance of $name to ${after.distance}"
     before is FeatureDefinition.Code && after is FeatureDefinition.Code ->
         when {
             before.operation != after.operation -> operationChange(before.operation, after.operation, name)
@@ -153,6 +163,12 @@ private fun operationChange(before: Operation, after: Operation, name: String): 
     after is Operation.Cut -> "Make $name a cut"
     after is Operation.Add -> "Make $name an add"
     else -> "Make $name an intersection"
+}
+
+/** An element dissolved, what it held left where it stood. */
+private fun dissolved(before: Part, after: Part): String? {
+    val gone = before.elements.filter { element -> after.elements.none { it.id == element.id } }.singleOrNull() ?: return null
+    return gone.takeIf { after == before.dissolving(it.id) }?.let { "Dissolve ${it.name}" }
 }
 
 /**

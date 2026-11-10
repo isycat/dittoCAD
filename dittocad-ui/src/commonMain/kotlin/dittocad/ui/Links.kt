@@ -95,7 +95,9 @@ fun SketchRow(label: String, session: Session, sketch: FeatureId) {
                 color = if (found != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag(SKETCH_LINK).clickable(enabled = found != null) { found?.let { session.openSketch(it.id) } },
+                modifier = Modifier.testTag(SKETCH_LINK).pointerTarget().clickable(enabled = found != null) {
+                    found?.let { session.openSketch(it.id) }
+                },
             )
         }
     }

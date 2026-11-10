@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 
@@ -49,8 +50,14 @@ enum class Anchor(val top: Boolean, val side: Side?, val alignment: Alignment) {
     }
 }
 
-/** While the view cube or the action bar is carried from the edge [from], where it would stand if let go now, and how big it is. */
-class AnchorSlot(val anchor: Anchor, val size: DpSize, val from: Side?)
+/**
+ * While the view cube or the action bar is carried from the edge [from], where it would stand if let go now, and how big
+ * it is; [inset] from the edge where it would stand inside the other one there.
+ */
+class AnchorSlot(val anchor: Anchor, val size: DpSize, val from: Side?, val inset: Dp = 0.dp)
+
+/** What is docked at an anchor, the view cube or the action bar, by the key it stands over the viewport by. */
+enum class Docked { CUBE, BAR }
 
 /** What carrying the view cube or the action bar does: [carry] it this far from where the drag began, and [letGo] of it. */
 class Carry(val carry: (Offset) -> Unit, val letGo: () -> Unit)
@@ -59,11 +66,13 @@ class Carry(val carry: (Offset) -> Unit, val letGo: () -> Unit)
 class AnchorCarrying(val modifier: Modifier, val carry: Carry)
 
 /**
- * Carrying something that stands at [current]: a drag takes it with the pointer, showing where it would stand, and let go
- * it is put at the anchor nearest its middle by [place].
+ * Carrying [docked], which stands at [current]: a drag takes it with the pointer, showing where it would stand, and let
+ * go it is put at the anchor nearest its middle by [place]. Where [other] stands at that anchor too, the two stack, and
+ * [place] is told whether the carried one goes at the edge: it does where its middle is let go nearer the edge than the
+ * other's (owner report 201); else null.
  */
 @Composable
-fun rememberAnchorCarrying(current: Anchor, place: (Anchor) -> Unit): AnchorCarrying {
+fun rememberAnchorCarrying(docked: Docked, current: Anchor, other: Anchor, place: (Anchor, atEdge: Boolean?) -> Unit): AnchorCarrying {
     val area = LocalPanelArea.current
     val density = LocalDensity.current
     var bounds by remember { mutableStateOf(Rect.Zero) }
@@ -71,9 +80,16 @@ fun rememberAnchorCarrying(current: Anchor, place: (Anchor) -> Unit): AnchorCarr
     fun nearest(shifted: Offset): Anchor = (bounds.center + shifted - area.origin).let {
         Anchor.nearest(it.x, it.y, area.size.width.toFloat(), area.size.height.toFloat())
     }
+
+    // Whether, let go at [anchor], it goes at the edge of the other one standing there; null where that stands elsewhere.
+    fun atEdge(anchor: Anchor, shifted: Offset): Boolean? {
+        val there = area.over[docked.other]?.takeIf { other == anchor } ?: return null
+        val middle = (bounds.center + shifted).y
+        return if (anchor.top) middle < there.center.y else middle > there.center.y
+    }
+
     val size = with(density) { DpSize(bounds.width.toDp(), bounds.height.toDp()) }
-    val key = remember { Any() }
-    val standing = standingOver(area, key) { shift == Offset.Zero }
+    val standing = standingOver(area, docked) { shift == Offset.Zero }
     val modifier = Modifier.onGloballyPositioned { if (shift == Offset.Zero) bounds = it.boundsInWindow() }.then(standing).graphicsLayer {
         translationX = shift.x
         translationY = shift.y
@@ -81,12 +97,16 @@ fun rememberAnchorCarrying(current: Anchor, place: (Anchor) -> Unit): AnchorCarr
     return AnchorCarrying(
         modifier,
         Carry(
-            carry = {
-                shift = it
-                area.anchorSlot = AnchorSlot(nearest(it), size, current.side)
+            carry = { by ->
+                shift = by
+                val anchor = nearest(by)
+                val inside = area.over[docked.other]?.takeIf { atEdge(anchor, by) == false }
+                val inset = inside?.let { there -> with(density) { there.height.toDp() } + PANEL_GAP } ?: 0.dp
+                area.anchorSlot = AnchorSlot(anchor, size, current.side, inset)
             },
             letGo = {
-                place(nearest(shift))
+                val anchor = nearest(shift)
+                place(anchor, atEdge(anchor, shift))
                 shift = Offset.Zero
                 area.anchorSlot = null
             },
@@ -101,7 +121,8 @@ fun AnchorSlotShown() {
     val colors = MaterialTheme.colorScheme
     Box(Modifier.fillMaxSize().padding(PANEL_GAP)) {
         Box(
-            Modifier.align(slot.anchor.alignment).size(slot.size)
+            Modifier.align(slot.anchor.alignment).padding(top = if (slot.anchor.top) slot.inset else 0.dp)
+                .padding(bottom = if (slot.anchor.top) 0.dp else slot.inset).size(slot.size)
                 .background(colors.primary.copy(alpha = DOCK_FILL), MaterialTheme.shapes.medium)
                 .border(1.dp, colors.primary.copy(alpha = DOCK_EDGE), MaterialTheme.shapes.medium),
         )
@@ -114,11 +135,17 @@ fun AnchorSlotShown() {
  */
 @Composable
 fun PlacedViewCube(session: Session, places: PanelPlaces) {
-    val carrying = rememberAnchorCarrying(places.cube) { places.cube = it }
+    val carrying = rememberAnchorCarrying(Docked.CUBE, places.cube, places.bar) { anchor, atEdge ->
+        places.cube = anchor
+        atEdge?.let { places.cubeAtEdge = it }
+    }
     ViewCube(session.view.camera, {
         session.view.turning = it.direction
     }, { session.view.spinning += it }, carrying.modifier, carrying.carry)
 }
+
+/** The other one docked: the action bar for the view cube, the view cube for the bar. */
+private val Docked.other: Docked get() = if (this == Docked.CUBE) Docked.BAR else Docked.CUBE
 
 // Something stands at the left or right edge in the outer thirds of the viewport, in the middle in the middle third.
 private const val THIRDS = 3f

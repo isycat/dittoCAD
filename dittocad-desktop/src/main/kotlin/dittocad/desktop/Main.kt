@@ -29,6 +29,7 @@ import dittocad.ui.selectHoleWall
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
 import java.nio.file.Path
+import java.util.concurrent.Executors
 import javax.imageio.ImageIO
 
 /**
@@ -57,8 +58,10 @@ fun main(args: Array<String>) {
     var frame: java.awt.Window? = null
     val preferences = FilePreferences(kept.resolve("preferences.properties"))
     val engine = EngineThread()
+    // Scenes are ordered for painting on a thread of their own, so a pick that adds a tool to the scene never waits.
+    val ordering = EngineThread(engine = Executors.newSingleThreadExecutor { Thread(it, ORDERING).apply { isDaemon = true } })
     val first = Session(SampleModel.document(), SampleModel.TITLE, evaluations = engine)
-    val workspace = Workspace(first, preferences, DesktopFiles { frame }, engine)
+    val workspace = Workspace(first, preferences, DesktopFiles { frame }, engine, ordering)
     card.step(OPENING_WINDOW)
     application {
         // Where the window was left last time, or centred the first time.
@@ -107,3 +110,6 @@ private object PictureWindow : TitleBarWindow {
 
     override fun close() = Unit
 }
+
+/** The name of the thread scenes are ordered for painting on. */
+private const val ORDERING = "dittoCAD ordering"

@@ -29,6 +29,12 @@ import kotlin.math.atan
 class StepSolid(val name: String, val body: Body)
 
 /**
+ * A part to exchange in an assembly: its [solids] under its [name], in its own placement, used once at each of
+ * [placements]; once, where it stands, by default.
+ */
+class StepPart(val name: String, val solids: List<StepSolid>, val placements: List<Frame> = listOf(Frame.WORLD))
+
+/**
  * Writes solids as a STEP file of AP242 (ISO 10303-242), the managed model-based 3D engineering protocol: each solid an
  * exact B-rep in millimetres, its faces on planes, cylinders, cones, spheres and tori, its edges on lines, circles and
  * ellipses, and every other curve as a cubic B-spline within the model's tolerance. Faces keep their names.
@@ -61,6 +67,43 @@ object StepExport {
         val context = writing.context()
         val representation = writer.add("ADVANCED_BREP_SHAPE_REPRESENTATION", text(name), list(items), context)
         val definition = writing.product(name, representation)
+        return finished(writer, name, timestamp, definition, document)
+    }
+
+    /**
+     * The file for the assembly [name] of [parts], each a product of its own with its solids, used once by the assembly
+     * where it stands: as other systems open a document of several parts, an assembly of them.
+     */
+    fun writeAssembly(
+        name: String,
+        parts: List<StepPart>,
+        timestamp: String,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+        document: String? = null,
+    ): String {
+        val writer = StepWriter()
+        val writing = Writing(writer, tolerance)
+        val shapes = parts.map { part ->
+            val origin = writing.placement(Frame.WORLD)
+            Triple(part, part.solids.flatMap { writing.solids(it) } + origin, origin)
+        }
+        val context = writing.context()
+        val assemblyOrigin = writing.placement(Frame.WORLD)
+        val assemblyShape = writer.add("SHAPE_REPRESENTATION", text(name), list(listOf(assemblyOrigin)), context)
+        val assembly = writing.product(name, assemblyShape, category = "assembly") to assemblyShape
+        shapes.forEach { (part, items, origin) ->
+            val shape = writer.add("ADVANCED_BREP_SHAPE_REPRESENTATION", text(part.name), list(items), context)
+            val definition = writing.product(part.name, shape) to shape
+            part.placements.forEachIndexed { index, at ->
+                val onto = if (at == Frame.WORLD) assemblyOrigin else writing.placement(at)
+                writing.use(assembly, definition, if (index == 0) part.name else "${part.name} ${index + 1}", origin, onto)
+            }
+        }
+        return finished(writer, name, timestamp, assembly.first, document)
+    }
+
+    /** The file [writer] holds, with [document] embedded on the product [definition] when there is one. */
+    private fun finished(writer: StepWriter, name: String, timestamp: String, definition: String, document: String?): String {
         val plain = writer.file(name, SCHEMA, timestamp)
         if (document == null) return plain
         EmbeddedDocument.write(writer, definition, EmbeddedDocument.geometryHash(StepFile.parse(plain)), document)
@@ -101,8 +144,8 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
         )
     }
 
-    /** The product the shape belongs to, as every AP242 reader looks for it; its definition, which properties attach to. */
-    fun product(name: String, representation: String): String {
+    /** The application every product of the file belongs to: the protocol, and the contexts its products are made in. */
+    private val application by lazy {
         val application = w.add("APPLICATION_CONTEXT", "'managed model based 3d engineering'")
         w.add(
             "APPLICATION_PROTOCOL_DEFINITION",
@@ -111,15 +154,45 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
             "2014",
             application,
         )
-        val productContext = w.add("PRODUCT_CONTEXT", "''", application, "'mechanical'")
+        Triple(
+            application,
+            w.add("PRODUCT_CONTEXT", "''", application, "'mechanical'"),
+            w.add("PRODUCT_DEFINITION_CONTEXT", "'part definition'", application, "'design'"),
+        )
+    }
+
+    /**
+     * The product [representation] is the shape of, as every AP242 reader looks for it, of [category] (a part, or an
+     * assembly); its definition, which properties attach to and assemblies use.
+     */
+    fun product(name: String, representation: String, category: String = "part"): String {
+        val (_, productContext, definitionContext) = application
         val product = w.add("PRODUCT", text(name), text(name), "''", list(listOf(productContext)))
-        w.add("PRODUCT_RELATED_PRODUCT_CATEGORY", "'part'", "$", list(listOf(product)))
+        w.add("PRODUCT_RELATED_PRODUCT_CATEGORY", text(category), "$", list(listOf(product)))
         val formation = w.add("PRODUCT_DEFINITION_FORMATION", "''", "''", product)
-        val definitionContext = w.add("PRODUCT_DEFINITION_CONTEXT", "'part definition'", application, "'design'")
         val definition = w.add("PRODUCT_DEFINITION", "'design'", "''", formation, definitionContext)
         val shape = w.add("PRODUCT_DEFINITION_SHAPE", "''", "''", definition)
         w.add("SHAPE_DEFINITION_REPRESENTATION", shape, representation)
         return definition
+    }
+
+    /**
+     * [part] used once in [assembly]: a usage of the part's definition by the assembly's, and the shape of that usage
+     * relating the part's representation to the assembly's by a transformation taking the part's placement [from] onto
+     * the assembly's [onto].
+     */
+    fun use(assembly: Pair<String, String>, part: Pair<String, String>, name: String, from: String, onto: String) {
+        val (assemblyDefinition, assemblyShape) = assembly
+        val (partDefinition, partShape) = part
+        val usage = w.add("NEXT_ASSEMBLY_USAGE_OCCURRENCE", text(name), text(name), "''", assemblyDefinition, partDefinition, "$")
+        val usageShape = w.add("PRODUCT_DEFINITION_SHAPE", "''", "''", usage)
+        val placing = w.add("ITEM_DEFINED_TRANSFORMATION", "''", "''", from, onto)
+        val relation = w.complex(
+            "REPRESENTATION_RELATIONSHIP('','',$partShape,$assemblyShape)",
+            "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION($placing)",
+            "SHAPE_REPRESENTATION_RELATIONSHIP()",
+        )
+        w.add("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", relation, usageShape)
     }
 
     /**

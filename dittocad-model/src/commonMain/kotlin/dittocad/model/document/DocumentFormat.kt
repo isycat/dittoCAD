@@ -52,8 +52,21 @@ object DocumentFormat {
             "the code features ${programs.joinToString { "'${it.name}' (${it.id})" }} are programs in the first slice's language, " +
                 "which format version $SCRIPTS replaced with Kotlin scripts; they have to be written again as scripts"
         }
-        return document.copy(version = Document.VERSION)
+        val typed = if (written < VOLUME_TYPES) document.withScripts(ScriptTypeNames::renamed) else document
+        return typed.copy(version = Document.VERSION)
     }
+
+    /** [this] with the source of every code feature of every part made by [rewrite]. */
+    private fun Document.withScripts(rewrite: (String) -> String): Document = copy(
+        parts = parts.map { part ->
+            part.copy(
+                features = part.features.map { feature ->
+                    val code = feature.definition as? FeatureDefinition.Code
+                    code?.let { feature.copy(definition = it.copy(source = rewrite(it.source))) } ?: feature
+                },
+            )
+        },
+    )
 
     /** [element] with every cut by a plane that names its construction plane alone naming it as a plane reference. */
     private fun planesReferenced(element: JsonElement): JsonElement = when (element) {
@@ -89,6 +102,9 @@ object DocumentFormat {
 
     /** The version whose adds were no longer called joins. */
     private const val ADDS = 26
+
+    /** The version whose scripts call the cubic measure `VolumeMeasure`, and what `volume(...)` gives a `Volume`. */
+    private const val VOLUME_TYPES = 41
 
     private const val KIND_KEY = "kind"
     private const val PLANE_CUT = "plane-cut"

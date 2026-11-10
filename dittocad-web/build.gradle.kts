@@ -36,7 +36,7 @@ dependencies {
 
 val site = layout.buildDirectory.dir("site")
 
-// `gradlew :dittocad-web:site`: the page, the app's optimised module, Skia, js-joda, and compose-lib's fonts at the
+// `gradlew :dittocad-web:site`: the page, the app's optimised module, the STEP worker's, Skia, js-joda, and compose-lib's fonts at the
 // paths the app fetches them from, in build/site.
 val siteTask = tasks.register<Sync>("site") {
     description = "Builds the browser app into build/site"
@@ -44,9 +44,16 @@ val siteTask = tasks.register<Sync>("site") {
     val archives = serviceOf<ArchiveOperations>()
     val compiled = tasks.named("wasmJsProductionExecutableCompileSync")
     dependsOn(compiled)
-    from(layout.buildDirectory.dir("compileSync/wasmJs/main/productionExecutable/optimized")) {
-        include("*.mjs", "*.wasm")
-    }
+    // The optimised .wasm, and the compiler's own .mjs beside it: the optimising step watches only the .wasm, so its copy
+    // of the .mjs stays as it was when a change touches a @JsFun body alone.
+    val executable = "compileSync/wasmJs/main/productionExecutable"
+    from(layout.buildDirectory.dir("$executable/optimized")) { include("*.wasm") }
+    from(layout.buildDirectory.dir("$executable/kotlin")) { include("*.mjs") }
+    // The STEP worker's own module, beside the page's: the page starts it as a Web Worker at the first STEP file.
+    val worker = project(":dittocad-exchange-worker")
+    dependsOn(worker.tasks.named("wasmJsProductionExecutableCompileSync"))
+    from(worker.layout.buildDirectory.dir("$executable/optimized")) { include("*.wasm") }
+    from(worker.layout.buildDirectory.dir("$executable/kotlin")) { include("*.mjs") }
     from(pageLibraries.elements.map { jars -> jars.map { archives.zipTree(it.asFile) } }) {
         include("skiko.mjs", "skiko.wasm", "js-reexport-symbols.mjs")
         include("META-INF/resources/webjars/js-joda__core/*/dist/js-joda.esm.js")

@@ -126,6 +126,21 @@ class CuttingPlaneCommandTest {
         assertEquals("base in front 1, base in front 2", inspectorTitle(session, session.view.selection))
         assertTrue(Workspace(session).runCommand(Commands.HIDE))
         assertTrue(session.view.hidden.containsAll(tops), "hidden together")
+        val workspace = Workspace(session)
+        fun separate() = (session.part.feature(FeatureId("F4")).definition as FeatureDefinition.Construction).cutting?.separate
+        fun inFront() = session.evaluation.derived.values.count { it.by == FeatureId("F4") && it.side == Side.IN_FRONT }
+        assertEquals(2, inFront(), "two tops in front")
+        val behind = Selection.Body(pieceId(FeatureId("F4"), BodyId("F1"), Side.BEHIND, 1))
+        session.view.select(behind)
+        assertTrue(Commands.KEEP_TOGETHER !in menuGroups(workspace).flatten().map { it.id }, "one piece behind: nothing to keep together")
+        session.view.select(Selection.Bodies(tops))
+        val offered = menuGroups(workspace).flatten().map { it.id }
+        assertTrue(Commands.KEEP_TOGETHER in offered, "the side's row offers to keep its pieces together")
+        assertTrue(workspace.runCommand(Commands.KEEP_TOGETHER))
+        assertEquals(false, separate(), "the plane keeps each side together")
+        assertEquals(1, inFront(), "the tops are one volume now")
+        assertTrue(workspace.runCommand(Commands.UNDO))
+        assertEquals(true, separate(), "one undo")
     }
 
     @Test
@@ -165,7 +180,7 @@ class CuttingPlaneCommandTest {
         val handle = assertNotNull(handlesShown(session)).second.single()
         val term = (handle.moves as Moves.Numbers).terms.single()
         assertEquals(
-            Target.PressPull(top.face.name, upper),
+            Target.FaceMove(top.face.name, upper),
             term.number,
             "the piece's own face, pressed or pulled on it alone, never the block's height",
         )

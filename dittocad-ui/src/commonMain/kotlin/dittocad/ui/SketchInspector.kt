@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -112,9 +113,16 @@ private fun RegionsSection(session: Session, feature: FeatureId, solved: SolvedS
         ReadOnlyRow("Area", Units.shown.area(measures.area))
         ReadOnlyRow("Perimeter", Units.shown.length(measures.perimeter))
         ReadOnlyRow("Holes", "${measures.holes}")
-        Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(Sweep.EXTRUDE, Sweep.CUT, Sweep.REVOLVE).forEach { sweep ->
-                OutlinedButton(onClick = { session.sweepSketch(feature, sweep) }) { Text(sweep.title) }
+        // As many to a line as the panel holds, the rest on the next: none is ever cut off.
+        FlowRow(
+            Modifier.padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Sweep.entries.forEach { sweep ->
+                // A sweep runs along another sketch's curves: without one, it can do nothing yet.
+                val can = sweep != Sweep.SWEEP || session.pathFor(feature) != null
+                OutlinedButton(onClick = { session.sweepSketch(feature, sweep) }, enabled = can) { Text(sweep.title) }
             }
         }
     }

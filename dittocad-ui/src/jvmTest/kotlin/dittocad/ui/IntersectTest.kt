@@ -1,9 +1,10 @@
 package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.check.MassProperties
@@ -26,7 +27,7 @@ class IntersectTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         setContent { App(Workspace(session)) }
         onAllNodesWithTag(VOLUME_ROW)[2].performClick()
-        onNodeWithContentDescription("Intersect").performClick()
+        onNode(hasContentDescription("Intersect") and !hasTestTag(VOLUME_ROW)).performClick()
         waitForIdle()
         val hole = session.part.feature(FeatureId("F3")).definition as FeatureDefinition.Extrude
         assertIs<Operation.Intersect>(hole.operation)
@@ -37,7 +38,7 @@ class IntersectTest {
             val volume = MassProperties.of(session.evaluation.bodies.getValue(body)).volume
             assertTrue(abs(volume - half) < 1e-9 * half, "$body keeps $volume, not $half")
         }
-        onAllNodesWithText("intersect").fetchSemanticsNodes().let { assertTrue(it.isNotEmpty(), "the elements panel names it") }
+        onAllNodesWithContentDescription("Intersect").fetchSemanticsNodes().let { assertTrue(it.isNotEmpty(), "its row's icon names it") }
     }
 
     @Test
@@ -45,7 +46,7 @@ class IntersectTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         setContent { App(Workspace(session)) }
         onAllNodesWithTag(VOLUME_ROW)[1].performClick()
-        onNodeWithContentDescription("Cut").performClick()
+        onNode(hasContentDescription("Cut") and !hasTestTag(VOLUME_ROW)).performClick()
         waitForIdle()
         val block = session.part.features.single { it.definition is FeatureDefinition.Code }
         assertIs<Operation.Cut>(block.definition.operation)
