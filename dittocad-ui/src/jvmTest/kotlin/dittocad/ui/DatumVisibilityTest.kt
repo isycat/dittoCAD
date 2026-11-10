@@ -1,0 +1,85 @@
+package dittocad.ui
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.v2.runComposeUiTest
+import dittocad.model.document.Datum
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
+import dittocad.model.document.SketchPlane
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * Construction geometry hides and shows as any element does (owner report 268), and shows only inside the edit context
+ * of the part and the element that hold it (269).
+ */
+@OptIn(ExperimentalTestApi::class)
+class DatumVisibilityTest {
+    private val bracket = Session(BracketModel.document(), BracketModel.TITLE)
+
+    private fun place(name: String): FeatureId {
+        bracket.add(name, FeatureDefinition.Construction(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "5 mm"))))
+        return bracket.part.features.last().id
+    }
+
+    private fun shown(datum: FeatureId) = datum in shownDatums(bracket)
+
+    @Test
+    fun aPlaneHidesAndShowsFromItsRowAndFromTheHideCommand() = runComposeUiTest {
+        val deck = place("deck")
+        setContent { App(Workspace(bracket)) }
+        assertTrue(shown(deck))
+        // Its row's eye, as any element's.
+        onNode(hasContentDescription("Hide") and inRowOf("deck"), useUnmergedTree = true).performClick()
+        assertFalse(shown(deck), "hidden from its row")
+        assertEquals(Selection.Empty, bracket.view.selection, "a hidden plane is let go of")
+        onNode(hasContentDescription("Show") and inRowOf("deck"), useUnmergedTree = true).performClick()
+        assertTrue(shown(deck), "shown again from its row")
+        // Selected and hidden as a volume is, then every hidden thing shown again.
+        bracket.view.select(Selection.Feature(deck))
+        bracket.view.setHidden(bracket.view.shownBy(bracket.view.selection), true)
+        assertFalse(shown(deck), "hidden as selected")
+        assertTrue(bracket.view.hidesAny)
+        bracket.view.showAll()
+        assertTrue(shown(deck), "shown with everything else")
+    }
+
+    @Test
+    fun hidingAnElementHidesTheConstructionGeometryInIt() {
+        val boss = bracket.part.elements.single().id
+        bracket.view.enter(boss)
+        val inside = place("inside")
+        bracket.view.enter(null)
+        val all = bracket.view.datumsOf(Selection.Element(boss))
+        assertEquals(setOf(inside), all, "the element holds its plane")
+        bracket.view.enter(boss)
+        bracket.view.setHidden(Showing(bracket.bodiesMadeIn(boss), all), true)
+        assertFalse(shown(inside), "hidden with the element")
+    }
+
+    @Test
+    fun aPlaneShowsOnlyInTheEditContextOfThePartAndTheElementHoldingIt() {
+        val atPart = place("at the part")
+        val boss = bracket.part.elements.single().id
+        bracket.view.enter(boss)
+        val inBoss = place("in the boss")
+        assertTrue(shown(inBoss), "in its element's context")
+        assertTrue(shown(atPart), "the part's own, while one of its elements is edited")
+        bracket.view.enter(null)
+        assertFalse(shown(inBoss), "outside its element's context")
+        assertTrue(shown(atPart), "in its part's context")
+        bracket.view.enterPart(null)
+        assertFalse(shown(atPart), "the document looked at whole, outside every part's context")
+    }
+
+    /** In the elements panel's row of the volume or construction geometry named [name]. */
+    private fun inRowOf(name: String) = hasAnyAncestor(hasTestTag(VOLUME_ROW) and hasAnyDescendant(hasText(name)))
+}

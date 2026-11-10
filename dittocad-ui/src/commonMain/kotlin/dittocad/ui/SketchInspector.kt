@@ -46,20 +46,28 @@ fun SketchEditor(session: Session, feature: FeatureId, sketch: SketchDefinition)
     )
     solved?.let { Caption(regionsText(it.regions)) }
     if (!open) Button(onClick = { session.openSketch(feature) }, Modifier.padding(vertical = 8.dp)) { Text("Edit sketch") }
-    val face = sketch.face
-    if (face != null) {
-        Caption("Drawn on the face $face, which it follows as the part changes", Modifier.padding(vertical = 4.dp))
-        TextButton(onClick = { session.editSketch(feature) { it.copy(face = null) } }) { Text("Draw it on a plane instead") }
-    } else {
-        Choice("Plane", SketchPlane.entries, sketch.plane, SketchPlane::name) { plane ->
+    // Where it is drawn: in a sketch it is part of, on a face it follows, on a plane through the origin; moved from
+    // there by its origin, in the axes of what it is on.
+    val parent = sketch.parent?.let { id -> session.part.features.firstOrNull { it.id == id } }
+    val face = sketch.faceLink?.made ?: sketch.face?.value
+    when {
+        parent != null -> Caption("Drawn in the sketch ${parent.name}, which it moves with", Modifier.padding(vertical = 4.dp))
+        face != null -> {
+            Caption("Drawn on the face $face, which it follows as the part changes", Modifier.padding(vertical = 4.dp))
+            TextButton(onClick = {
+                session.editSketch(feature) { it.copy(face = null, faceLink = null) }
+            }) { Text("Draw it on a plane instead") }
+        }
+        else -> Choice("Plane", SketchPlane.entries, sketch.plane, SketchPlane::name) { plane ->
             session.editSketch(feature) { it.copy(plane = plane) }
         }
-        val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
-        AXES.forEachIndexed { index, axis ->
-            NumberField("Origin $axis", sketch.origin[index], length, { written ->
-                session.editSketch(feature) { it.copy(origin = it.origin.mapIndexed { at, old -> if (at == index) written else old }) }
-            })
-        }
+    }
+    val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
+    val placed = parent != null || face != null || sketch.on != null
+    AXES.forEachIndexed { index, axis ->
+        NumberField(if (placed) "Offset $axis" else "Origin $axis", sketch.origin[index], length, { written ->
+            session.editSketch(feature) { it.copy(origin = it.origin.mapIndexed { at, old -> if (at == index) written else old }) }
+        })
     }
     Heading("Constraints")
     if (sketch.constraints.isEmpty()) Caption("None")

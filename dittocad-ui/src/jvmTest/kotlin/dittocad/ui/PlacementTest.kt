@@ -76,7 +76,7 @@ class PlacementTest {
         val at = onNodeWithTag(ACTION_BAR).fetchSemanticsNode().boundsInRoot
         assertEquals(area.center.x, at.center.x, 1f, "in the middle")
         assertTrue(at.bottom > area.bottom - area.height / 4, "at the bottom: $at")
-        carry(onNodeWithTag(ACTION_BAR_GRIP), Offset(area.left + area.width * 0.1f, area.top + area.height * 0.1f))
+        carry(onNodeWithTag(ACTION_BAR_GRIP), Offset(area.left + area.width * 0.02f, area.top + area.height * 0.1f))
         assertEquals(Anchor.TOP_LEFT, workspace.panels.bar)
         assertEquals(Anchor.TOP_LEFT, workspace().panels.bar, "kept")
         session.view.select(Selection.Empty)

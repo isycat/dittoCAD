@@ -50,7 +50,7 @@ internal class Simplifier(private val tolerance: Tolerance) {
     private fun joinEdges(faces: List<Face>): List<Face> {
         val uses = faces.sumOf { face -> face.loops.sumOf { it.coedges.size } }
         val (joins, joined) = generateSequence(faces, ::joinOnce).withIndex().take(uses + 1).last()
-        if (joins == uses) fail(FailureKind.LIMIT_EXCEEDED, "joining edges did not finish within the faces' $uses edge uses")
+        if (joins == uses) fail(FailureKind.LIMIT_EXCEEDED, "merging edges did not finish within the faces' $uses edge uses")
         return joined
     }
 

@@ -35,11 +35,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
@@ -161,20 +156,20 @@ private fun NewParameterRow(
         session.parametersOf(scope).any { it.name == name } -> "$name is already a parameter"
         else -> (check as? FieldCheck.Invalid)?.reason
     }
-    fun add() {
-        val valid = check as? FieldCheck.Valid ?: return
-        if (name.isEmpty() || problem != null) return
-        session.setParameter(scope, name, valid.definition)
-        closes()
-    }
-    fun keys(enter: () -> Unit) = Modifier.onPreviewKeyEvent { event ->
-        val down = event.type == KeyEventType.KeyDown
-        when {
-            down && event.key == Key.Enter -> true.also { enter() }
-            down && event.key == Key.Escape -> true.also { closes() }
-            else -> false
+
+    // Whether it was added, the row then gone.
+    fun add(): Boolean {
+        val valid = check as? FieldCheck.Valid
+        val adds = valid != null && name.isNotEmpty() && problem == null
+        if (valid != null && adds) {
+            session.setParameter(scope, name, valid.definition)
+            closes()
         }
+        return adds
     }
+
+    val home = LocalHome.current
+    fun keys(enter: () -> Unit) = Modifier.valueKeys(home, take = { enter() }, putBack = closes)
     var held by remember { mutableStateOf(false) }
     val leaving = Modifier.onFocusChanged { state ->
         if (held && !state.hasFocus) if (name.isEmpty() && value.isBlank()) closes() else add()
@@ -193,7 +188,7 @@ private fun NewParameterRow(
             Field(
                 value,
                 { value = it },
-                Modifier.weight(1f).focusRequester(valuing).testTag(NEW_PARAMETER_VALUE).then(keys(::add)),
+                Modifier.weight(1f).focusRequester(valuing).testTag(NEW_PARAMETER_VALUE).then(keys { if (add()) home?.requestFocus() }),
                 invalid = check is FieldCheck.Invalid,
                 placeholder = "Value",
                 trailing = (check as? FieldCheck.Valid)?.shown?.let { "= $it" },

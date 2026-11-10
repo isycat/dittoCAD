@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import dittocad.code.ControlValue
+import dittocad.code.units.Dimension
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
@@ -10,7 +11,10 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
+import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchDefinition
 import dittocad.model.document.withOperation
+import dittocad.model.evaluation.evaluateExpression
 import dittocad.viewport.EdgeKey
 
 /** Keeps [body] out of [feature]'s targets whatever the geometry, or lets the geometry decide again. */
@@ -30,6 +34,9 @@ fun Session.dragTo(feature: FeatureId, changes: List<Change>) = change(
                 val code = current.definition as FeatureDefinition.Code
                 val written = ControlValue.parse(step.expression)?.let { scripts.withControl(code.source, target.id, it).valueOrNull() }
                 current.copy(definition = code.copy(source = written ?: code.source))
+            }
+            is Target.Of -> next.updating(target.feature) { current ->
+                current.copy(definition = current.definition.withNumber(target.inner, step.expression))
             }
             else -> next.updating(feature) { current -> current.copy(definition = current.definition.withNumber(target, step.expression)) }
         }
@@ -56,14 +63,81 @@ internal fun FeatureDefinition.withNumber(target: Target, expression: String): F
                 datum = when (val datum = datum) {
                     is Datum.Plane -> datum.copy(origin = datum.origin.with(target.axis))
                     is Datum.Line -> datum.copy(origin = datum.origin.with(target.axis))
+                    is Datum.Point -> datum.copy(origin = datum.origin.with(target.axis))
                     is Datum.ThroughPoints -> datum.copy(points = listOf(datum.origin.with(target.axis)) + datum.points.drop(1))
                 },
             )
             is FeatureDefinition.Code, is FeatureDefinition.PressPull, is FeatureDefinition.Blend, is FeatureDefinition.Revolve,
-            is FeatureDefinition.Pattern, is FeatureDefinition.Mirror, is FeatureDefinition.PlaneCut,
+            is FeatureDefinition.Pattern, is FeatureDefinition.Mirror, is FeatureDefinition.PlaneCut, is FeatureDefinition.Shell,
+            is FeatureDefinition.Draft,
             -> this
         }
-        is Target.Parameter, is Target.Control -> this
+        is Target.Point -> when (this) {
+            is FeatureDefinition.Construction -> (datum as? Datum.ThroughPoints)?.let { through ->
+                copy(
+                    datum = through.copy(
+                        points = through.points.mapIndexed { index, point ->
+                            if (index ==
+                                target.point
+                            ) {
+                                point.with(target.axis)
+                            } else {
+                                point
+                            }
+                        },
+                    ),
+                )
+            } ?: this
+            else -> this
+        }
+        is Target.SketchSize, is Target.SketchPoint, is Target.SketchRadius -> (this as? FeatureDefinition.Sketch)?.let { sketch ->
+            copy(sketch = sketch.sketch.withNumber(target, expression))
+        } ?: this
+        is Target.Parameter, is Target.Control, is Target.Of -> this
+    }
+}
+
+/** [this] sketch with its size, point coordinate or free radius [target] written as [expression], a coordinate or radius in millimetres. */
+private fun SketchDefinition.withNumber(target: Target, expression: String): SketchDefinition {
+    val millimetres by lazy { evaluateExpression(expression, emptyMap()).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH }?.value }
+    return when (target) {
+        is Target.SketchSize -> copy(
+            constraints = constraints.mapIndexed { index, c ->
+                if (index ==
+                    target.index
+                ) {
+                    resized(c, expression)
+                } else {
+                    c
+                }
+            },
+        )
+        is Target.SketchPoint -> millimetres?.let { at ->
+            copy(
+                points = points.map {
+                    if (it.id != target.point) {
+                        it
+                    } else if (target.axis == 0) {
+                        it.copy(x = at)
+                    } else {
+                        it.copy(y = at)
+                    }
+                },
+            )
+        } ?: this
+        is Target.SketchRadius -> millimetres?.let { radius ->
+            copy(
+                curves = curves.map { curve ->
+                    when {
+                        curve.id != target.curve -> curve
+                        curve is SketchCurve.Circle -> curve.copy(radius = radius)
+                        curve is SketchCurve.Arc -> curve.copy(radius = radius)
+                        else -> curve
+                    }
+                },
+            )
+        } ?: this
+        else -> this
     }
 }
 

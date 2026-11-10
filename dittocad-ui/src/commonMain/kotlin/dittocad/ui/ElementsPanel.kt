@@ -1,11 +1,12 @@
 package dittocad.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -27,22 +28,31 @@ import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -51,10 +61,12 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.isycat.compose.components.HoverTooltip
 import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
 import dittocad.model.document.Element
@@ -66,6 +78,15 @@ import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.FeatureOutcome
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** Marks the field a row's name is renamed in, in place. */
+const val ROW_RENAME = "row-rename"
+
+/** Marks where a carried row would go between others in the elements panel. */
+const val ROW_PLACE = "row-place"
 
 /** Marks each part's row in the elements panel, each element's, and each volume's. */
 const val PART_ROW = "part-row"
@@ -109,12 +130,15 @@ fun kindOf(feature: Feature): String = when (val definition = feature.definition
     is FeatureDefinition.Revolve -> "revolve"
     is FeatureDefinition.Pattern -> "pattern"
     is FeatureDefinition.Mirror -> "mirror"
+    is FeatureDefinition.Shell -> "shell"
+    is FeatureDefinition.Draft -> "draft"
     // A cut with a plane is a cut, as any is.
     is FeatureDefinition.PlaneCut -> "cut"
     is FeatureDefinition.Construction -> when (definition.datum) {
         is Datum.Plane -> "plane"
         is Datum.Line -> "line"
         is Datum.ThroughPoints -> "plane"
+        is Datum.Point -> "point"
     }
     is FeatureDefinition.Extrude -> when (definition.operation) {
         Operation.NewBody -> "extrude"
@@ -139,19 +163,31 @@ val LocalRowMenu = staticCompositionLocalOf<(Offset) -> Unit> { {} }
  * The elements panel: the document's parts, and under the one being edited what it, or the element being edited in
  * place, is composed of, not its history. Each part is opened for editing with its edit button or a double click. Its
  * elements come first, each opened in place the same way, then its own volumes in the order they apply, those that add
- * and those that take away, each with its state. Bodies can be hidden by the part, the element or the volume that made
- * them. Pointing at a row lights what it stands for in the viewport, and a click selects it.
+ * and those that take away, each with its state. What each part, element and volume shows, its bodies and its
+ * construction geometry, is hidden and shown from its row. Pointing at a row lights what it stands for in the viewport, and a click selects it.
  */
 @Composable
 fun ElementsContent(session: Session) {
-    val folded = remember { mutableStateMapOf<ElementId, Boolean>() }
-    val carry = remember(session) { RowCarry(session) }
+    // Elements stand folded until opened; one something is carried into opens to show it.
+    val opened = remember { mutableStateMapOf<ElementId, Boolean>() }
+    val carry = remember(session) { RowCarry(session) { opened[it] = true } }
+    var origin by remember { mutableStateOf(Offset.Zero) }
     CompositionLocalProvider(LocalRowCarry provides carry) {
-        HintedColumn(MaterialTheme.colorScheme.surfaceContainer, Modifier.padding(horizontal = 6.dp)) {
-            session.document.parts.forEach { part ->
-                val editing = session.view.inPart && part.id == session.active
-                PartRow(session, part, editing)
-                if (editing) ScopeRows(session, session.view.editing, depth = 1, folded)
+        Box(Modifier.onGloballyPositioned { origin = it.positionInWindow() }) {
+            HintedColumn(MaterialTheme.colorScheme.surfaceContainer, Modifier.padding(horizontal = 6.dp)) {
+                session.document.parts.forEach { part ->
+                    val editing = session.view.inPart && part.id == session.active
+                    PartRow(session, part, editing)
+                    if (editing) ScopeRows(session, session.view.editing, depth = 1, opened)
+                }
+            }
+            // Where a carried row would go between others.
+            val accent = MaterialTheme.colorScheme.primary
+            carry.line?.let { (start, length) ->
+                Canvas(Modifier.matchParentSize().testTag(ROW_PLACE)) {
+                    val at = start - origin
+                    drawLine(accent, at, at + Offset(length, 0f), PLACE_LINE.toPx(), StrokeCap.Round)
+                }
             }
         }
     }
@@ -159,45 +195,62 @@ fun ElementsContent(session: Session) {
 
 @Composable
 private fun PartRow(session: Session, part: Part, editing: Boolean) {
-    val bodies = session.view.drawing.bodiesOf(part.id)
-    val hidden = bodies.isNotEmpty() && bodies.all { it in session.view.hidden }
+    val shown = Showing(session.view.drawing.bodiesOf(part.id), session.view.datumsOf(Selection.Part(part.id)))
+    val hidden = session.view.isHidden(shown)
     val colors = MaterialTheme.colorScheme
     val opens = { session.view.enterPart(part.id) }
     TreeRow(session, Selection.Part(part.id), PART_ROW, opens = opens, takes = Into(null).takeIf { editing }) {
         RowIcon(Icons.Outlined.ViewInAr, if (editing) colors.primary else colors.onSurfaceVariant)
-        RowText(part.name, Modifier.weight(1f), dim = hidden)
+        RowName(session, Selection.Part(part.id), part.name, Modifier.weight(1f), dim = hidden) { session.renamePart(part.id, it) }
         if (!editing) PanelButton(Icons.Outlined.Edit, "Edit") { session.view.enterPart(part.id) }
-        if (bodies.isNotEmpty()) Visibility(session, bodies, hidden)
+        Visibility(session, shown, hidden)
     }
 }
 
 @Composable
-private fun ScopeRows(session: Session, scope: ElementId?, depth: Int, folded: MutableMap<ElementId, Boolean>) {
+private fun ScopeRows(session: Session, scope: ElementId?, depth: Int, opened: MutableMap<ElementId, Boolean>) {
     val part = session.part
-    val elements = part.elements.filter { it.parent == scope }
-    elements.sortedBy { it.id }.forEach { element ->
-        val open = folded[element.id] != true
-        ElementRow(session, element, depth, open) { folded[element.id] = open }
-        if (open) ScopeRows(session, element.id, depth + 1, folded)
-    }
-    val own = part.features.filter { it.element == scope }
-    // Sketches first: they are solved before any feature applies, and the features after them sweep them.
-    val sketches = own.filter { it.definition is FeatureDefinition.Sketch }
-    val applied = session.evaluation.order.mapNotNull { id -> own.firstOrNull { it.id == id } }
-    // Volumes line up with the icons of the elements beside them, so what is inside an element stands one step right of
-    // its icon; at the top, where no element folds beside them, one step in from the part.
-    val under = if (elements.isEmpty() && depth == 1) INDENT else INDENT * (depth - 1) + FOLD_SPACE
-    (sketches + applied + own.filterNot { it in applied || it in sketches }).forEach {
-        VolumeRow(session, it, under)
+    // Sketches first: they are solved before any feature applies, and the features after them sweep them; a sketch inside
+    // another stands under it, a step further in. Then the elements and volumes in the order they apply, which dragging
+    // their rows sets.
+    val listed = session.listed(scope)
+    val sketches = listed.mapNotNull { item -> part.features.firstOrNull { item is Selection.Feature && it.id == item.id } }
+        .filter { it.definition is FeatureDefinition.Sketch }
+    val parentOf = { feature: Feature -> (feature.definition as? FeatureDefinition.Sketch)?.sketch?.parent }
+    fun nested(parent: FeatureId?, level: Int): List<Pair<Feature, Int>> =
+        sketches.filter { sketch -> parentOf(sketch).let { it == parent || (parent == null && sketches.none { s -> s.id == it }) } }
+            .flatMap { listOf(it to level) + nested(it.id, level + 1) }
+    nested(null, 0).forEach { (sketch, level) ->
+        VolumeRow(session, sketch, depth + level)
         // The sketch open lists what it is composed of under its own row.
-        SketchElementRows(session, it.id, under)
+        SketchElementRows(session, sketch.id, STEP * (depth + level))
     }
+    listed.filterNot { item -> sketches.any { item == Selection.Feature(it.id) } }.forEach { item ->
+        when (item) {
+            is Selection.Element -> part.elements.firstOrNull { it.id == item.id }?.let { ElementRows(session, it, depth, opened) }
+            is Selection.Feature -> part.features.firstOrNull { it.id == item.id }?.let { feature ->
+                VolumeRow(session, feature, depth)
+                SketchElementRows(session, feature.id, STEP * depth)
+            }
+            else -> Unit
+        }
+    }
+}
+
+/** [element]'s row, and what it holds below it where it is open. */
+@Composable
+private fun ElementRows(session: Session, element: Element, depth: Int, opened: MutableMap<ElementId, Boolean>) {
+    val open = opened[element.id] == true
+    ElementRow(session, element, depth, open) { opened[element.id] = !open }
+    if (open) ScopeRows(session, element.id, depth + 1, opened)
 }
 
 @Composable
 private fun ElementRow(session: Session, element: Element, depth: Int, open: Boolean, toggle: () -> Unit) {
-    val made = session.bodiesMadeIn(element.id)
-    val hidden = made.isNotEmpty() && made.all { it in session.view.hidden }
+    val shown = Showing(session.bodiesMadeIn(element.id), session.view.datumsOf(Selection.Element(element.id)))
+    val hidden = session.view.isHidden(shown)
+    // An element with nothing in it has no effect, and says so as a suppressed volume does.
+    val empty = session.part.within(element.id).let { inside -> session.part.features.none { it.element in inside } }
     TreeRow(
         session,
         Selection.Element(element.id),
@@ -206,22 +259,18 @@ private fun ElementRow(session: Session, element: Element, depth: Int, open: Boo
         carries = true,
         takes = Into(element.id),
     ) {
-        // An element's fold button stands under the icon of what it is in, as in any tree.
-        Spacer(Modifier.width(INDENT * (depth - 1)))
-        PanelButton(
-            if (open) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-            if (open) "Fold" else "Unfold",
-            onClick = toggle,
-        )
+        RowLead(depth) { FoldButton(open, toggle) }
         RowIcon(Icons.Outlined.Category, MaterialTheme.colorScheme.primary)
-        RowText(element.name, Modifier.weight(1f), dim = hidden)
+        RowName(session, Selection.Element(element.id), element.name, Modifier.weight(1f), dim = hidden || empty) {
+            session.renameElement(element.id, it)
+        }
         PanelButton(Icons.Outlined.Edit, "Edit in place") { session.view.enter(element.id) }
-        if (made.isNotEmpty()) Visibility(session, made, hidden)
+        Visibility(session, shown, hidden)
     }
 }
 
 @Composable
-private fun VolumeRow(session: Session, feature: Feature, indent: Dp) {
+private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
     val outcome = session.evaluation.outcomes[feature.id]
     val why = when {
         outcome is FeatureOutcome.Failed -> Units.written(outcome.problem.said)
@@ -230,20 +279,25 @@ private fun VolumeRow(session: Session, feature: Feature, indent: Dp) {
         else -> null
     }
     val made = session.scene.bodies.map { BodyId(it.id) }.filter { it.creator == feature.id }.toSet()
-    val hidden = made.isNotEmpty() && made.all { it in session.view.hidden }
+    val shown = Showing(made, setOfNotNull(feature.id.takeIf { it in session.evaluation.datums }))
+    val hidden = session.view.isHidden(shown)
     val sketch = feature.definition is FeatureDefinition.Sketch
+    val datum = (feature.definition as? FeatureDefinition.Construction)?.datum
     val opens = when {
         sketch -> ({ session.openSketch(feature.id) })
         session.part.isOperation(feature.id) -> ({ session.view.enter(session.view.editing, feature.id) })
         else -> null
     }
-    TreeRow(session, Selection.Feature(feature.id), VOLUME_ROW, opens = opens, carries = true) {
-        Spacer(Modifier.width(indent))
+    // A sketch's row takes another sketch carried to it, to stand inside it.
+    val takes = Into(feature.element, feature.id).takeIf { sketch }
+    TreeRow(session, Selection.Feature(feature.id), VOLUME_ROW, opens = opens, carries = true, takes = takes) {
+        RowLead(depth)
         val failed = outcome is FeatureOutcome.Failed
         val adds = adds(feature)
         val icon = when {
             failed -> Icons.Outlined.ErrorOutline
             sketch -> Icons.Outlined.Draw
+            datum != null -> iconOf(datum)
             adds -> Icons.Outlined.AddCircleOutline
             intersects(feature) -> Icons.Outlined.JoinInner
             else -> Icons.Outlined.RemoveCircleOutline
@@ -252,24 +306,54 @@ private fun VolumeRow(session: Session, feature: Feature, indent: Dp) {
             failed -> MaterialTheme.colorScheme.error
             why != null -> MaterialTheme.colorScheme.outline
             sketch -> MaterialTheme.colorScheme.primary
+            datum != null -> Constructing
             adds -> Included
             else -> MaterialTheme.colorScheme.error
         }
         RowIcon(icon, tint)
         Column(Modifier.weight(1f)) {
-            RowText(feature.name, dim = why != null || hidden)
+            RowName(session, Selection.Feature(feature.id), feature.name, dim = why != null || hidden) { name ->
+                session.update(feature.id) { it.copy(name = name) }
+            }
             why?.let { Caption(it, Modifier.padding(bottom = 4.dp)) }
         }
-        Caption(kindOf(feature), Modifier.padding(end = if (made.isEmpty()) 8.dp else 0.dp))
-        if (made.isNotEmpty()) Visibility(session, made, hidden)
+        LinkMark(session.isLinked(feature.id))
+        Caption(kindOf(feature), Modifier.padding(end = if (shown.isEmpty()) 8.dp else 0.dp))
+        Visibility(session, shown, hidden)
     }
 }
 
-/** Shows or hides [bodies] together. */
+/**
+ * The room before a row's icon, a step for each level it is in, the same whatever the row is or what is beside it, so no
+ * row moves as the list changes; [fold], an element's fold button, stands in its last step.
+ */
 @Composable
-private fun Visibility(session: Session, bodies: Set<BodyId>, hidden: Boolean) {
+private fun RowLead(depth: Int, fold: (@Composable () -> Unit)? = null) {
+    Box(Modifier.width(STEP * depth), contentAlignment = Alignment.CenterEnd) { fold?.invoke() }
+}
+
+/** Folds or opens an element's row, in the room before its icon. */
+@Composable
+private fun FoldButton(open: Boolean, toggle: () -> Unit) {
+    val name = if (open) "Fold" else "Unfold"
+    HoverTooltip(tooltip = { Tip(name) }) {
+        IconButton(onClick = toggle, modifier = Modifier.size(STEP)) {
+            Icon(
+                if (open) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                name,
+                Modifier.size(FOLD_ICON),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Shows or hides all [shown] holds together; nothing where it holds nothing. */
+@Composable
+private fun Visibility(session: Session, shown: Showing, hidden: Boolean) {
+    if (shown.isEmpty()) return
     PanelButton(if (hidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (hidden) "Show" else "Hide") {
-        bodies.forEach { session.view.setHidden(it, !hidden) }
+        session.view.setHidden(shown, !hidden)
     }
 }
 
@@ -292,7 +376,8 @@ private fun TreeRow(
     val selected = session.view.selection == stands
     val carry = LocalRowCarry.current
     val carried = carry?.carried == stands
-    val target = takes != null && carry?.over == takes
+    val target = takes != null && (carry?.over as? Drop.Inside)?.into == takes
+    DisposableEffect(carry, stands, takes) { onDispose { carry?.forget(stands, takes) } }
     // Where the pointer was pressed on the row, as the row stands, not as it is drawn while carried.
     var pressedAt by remember { mutableStateOf<Offset?>(null) }
     val doubleClick = LocalViewConfiguration.current.doubleTapTimeoutMillis
@@ -300,6 +385,10 @@ private fun TreeRow(
     // events themselves, so a first click that keeps the app busy for a while still pairs with the second.
     var lastPress by remember { mutableStateOf<Long?>(null) }
     var again by remember { mutableStateOf(false) }
+    // A slow second click on the row already selected renames it in place, once no second click makes it a double.
+    var wasSelected by remember { mutableStateOf(false) }
+    var renameLater by remember { mutableStateOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
     var origin by remember { mutableStateOf(Offset.Zero) }
     val menu = LocalRowMenu.current
     Row(
@@ -312,6 +401,7 @@ private fun TreeRow(
             .onGloballyPositioned {
                 origin = it.positionInWindow()
                 if (takes != null && !carried) carry?.stands(takes, it.boundsInWindow())
+                if (carries && !carried) carry?.row(stands, it.boundsInWindow())
             }
             .pointerInput(stands) {
                 val deadZone = CARRY_DEAD_ZONE.toPx()
@@ -330,6 +420,7 @@ private fun TreeRow(
                                 val at = event.changes.first().uptimeMillis
                                 again = lastPress?.let { at - it <= doubleClick } == true
                                 lastPress = at
+                                wasSelected = session.view.selection == stands
                                 pressedAt = event.changes.first().position
                             }
                             // Pulled past the dead zone, the row is carried with the pointer; what it stands for goes
@@ -365,11 +456,17 @@ private fun TreeRow(
                 MaterialTheme.shapes.small,
             )
             .clickable {
-                if (again && opens != null) {
-                    lastPress = null
-                    opens()
-                } else {
-                    session.view.select(stands)
+                renameLater?.cancel()
+                when {
+                    again && opens != null -> {
+                        lastPress = null
+                        opens()
+                    }
+                    wasSelected && !again && session.view.renaming == null -> renameLater = scope.launch {
+                        delay(doubleClick)
+                        session.view.renaming = stands
+                    }
+                    else -> session.view.select(stands)
                 }
             }
             .padding(horizontal = 2.dp),
@@ -380,6 +477,49 @@ private fun TreeRow(
 
 @Composable
 private fun RowIcon(icon: ImageVector, tint: Color) = Icon(icon, null, Modifier.padding(horizontal = 6.dp).size(ROW_ICON), tint = tint)
+
+/**
+ * A row's [name], or, while [stands] is being renamed, a field holding it, all selected to type over: Enter or leaving
+ * takes what is typed through [rename], Escape keeps the name.
+ */
+@Composable
+private fun RowName(
+    session: Session,
+    stands: Selection,
+    name: String,
+    modifier: Modifier = Modifier,
+    dim: Boolean = false,
+    rename: (String) -> Unit,
+) {
+    if (session.view.renaming != stands) return RowText(name, modifier, dim)
+    var value by remember { mutableStateOf(TextFieldValue(name, TextRange(0, name.length))) }
+    var focused by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    fun done(take: Boolean) {
+        if (session.view.renaming != stands) return
+        session.view.renaming = null
+        value.text.trim().takeIf { take && it.isNotEmpty() && it != name }?.let(rename)
+    }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    // Gone with the name taken, the field gives the keyboard back to the window, so its keys keep working.
+    val home = LocalHome.current
+    val keys = Modifier.valueKeys(
+        home,
+        take = {
+            done(take = true)
+            home?.requestFocus()
+        },
+        putBack = { done(take = false) },
+    )
+    Field(
+        value,
+        { value = it },
+        modifier.padding(end = 4.dp).focusRequester(focus).then(keys).testTag(ROW_RENAME).onFocusChanged { state ->
+            if (focused && !state.isFocused) done(take = true)
+            focused = state.isFocused
+        },
+    )
+}
 
 @Composable
 private fun RowText(text: String, modifier: Modifier = Modifier, dim: Boolean = false) = Text(
@@ -393,7 +533,8 @@ private fun RowText(text: String, modifier: Modifier = Modifier, dim: Boolean = 
 
 private val ROW_HEIGHT = 32.dp
 private val ROW_ICON = 18.dp
-private val INDENT = 18.dp
 
-// Where a volume's icon starts, under its element's fold button.
-private val FOLD_SPACE = 28.dp
+// A level in the tree: what is inside an element stands this far right of it, its fold button in that room.
+private val STEP = 22.dp
+private val FOLD_ICON = 16.dp
+private val PLACE_LINE = 2.dp

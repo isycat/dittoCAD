@@ -134,6 +134,9 @@ sealed interface DatumGeometry {
 
     /** A line without bounds through [origin] along the unit [direction]; a [ray] starts at [origin] and runs along [direction] only. */
     data class Line(val origin: Vec3, val direction: Vec3, val ray: Boolean = false) : DatumGeometry
+
+    /** A point, [at]. */
+    data class Point(val at: Vec3) : DatumGeometry
 }
 
 /** The evaluated model. */

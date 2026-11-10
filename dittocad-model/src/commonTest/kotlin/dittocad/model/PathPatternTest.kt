@@ -112,7 +112,7 @@ class PathPatternTest {
         val second = apart.addingCurve { SketchCurve.Line(it, c, d) }.also { apart = it.first }.second
         val (gap, pattern) = patterned(apart, { Placement.Path(it, listOf(first, second)) })
         val failed = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(gap).outcomes[pattern]).problem
-        assertTrue("do not join end to end" in failed.message, failed.message)
+        assertTrue("do not meet end to end" in failed.message, failed.message)
         val (sketch, curves) = bend()
         val (far, beyond) = patterned(sketch, { Placement.Path(it, curves, distance = "100 mm") })
         val tooFar = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(far).outcomes[beyond]).problem

@@ -46,9 +46,26 @@ fun SketchOverlay(session: Session, camera: Camera, width: Int, height: Int) {
     val colors = MaterialTheme.colorScheme
     val palette =
         SketchColours(defined = colors.onSurface, free = colors.primary, picked = Picked, conflict = colors.error, axis = colors.outline)
+    val related = relatedSketches(session, feature).mapNotNull { id ->
+        sketchOf(session, id)?.let { other -> session.evaluation.sketches[id]?.let { other to it } }
+    }
     Canvas(Modifier.fillMaxSize()) {
         val screen = { point: Vec2 ->
             camera.project(lifted(solved.frame, point), width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+        }
+        // The sketches it is part of, beside it and in it, faded: there to see, not to edit.
+        related.forEach { (other, otherSolved) ->
+            val there = { point: Vec2 ->
+                camera.project(lifted(otherSolved.frame, point), width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+            }
+            other.curves.forEach { curve ->
+                polyline(
+                    curvePoints(curve, otherSolved).mapNotNull(there),
+                    palette.defined.copy(alpha = FADED),
+                    STROKE.toPx(),
+                    dashed = curve.construction,
+                )
+            }
         }
         // The box being drawn to pick in: solid taking what it holds, dashed taking what it crosses too.
         mode.box?.let { box ->
@@ -575,6 +592,9 @@ private const val HALF = 0.5
 
 // How strongly a picked region, and the one under the pointer, is filled.
 private const val REGION_PICKED = 0.35f
+
+// How strongly the sketches related to the one open are drawn.
+private const val FADED = 0.3f
 
 // How strongly a box drawn to pick in is filled.
 private const val BOX_FILL = 0.08f

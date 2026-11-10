@@ -33,6 +33,12 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
   off square to its line, on the side the face looks out of the part, never on the part or its edge (owner report
   112). A size's text slides along its line off a handle in its way. A size too short on the screen to read, or seen
   nearly end on, is not drawn.
+- **The layout never shifts with what the content holds**. A row, a panel or
+  a bar keeps its place whatever is beside it or in it: in the elements panel every row at a level stands in the same
+  place, and an element's fold button sits in the room left of its icon, which every row has.
+- **Standard behaviour everywhere, for everything**. Selecting what a field holds when it is focused, renaming in place
+  (a slow second click or F2), dragging to reorder, showing and hiding, and priority hold in every list and field and
+  for every kind of element, a composed element included: nothing is special-cased, and no case waits to be asked for.
 
 ## Layout
 
@@ -74,29 +80,44 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
 - **Move handle** (on the model): a selected volume with an origin of its own (an extrusion of a rectangle or a
   circle, a sketch placed by its own origin, a construction plane or line) shows moonshine's move gizmo at that origin:
   an arrow along each of X, Y and Z in the axis's colour, the same length on the screen at any zoom, and a square in
-  each plane of two of them, put away as it turns edge on, and a point at the origin. Dragging an arrow moves the
+  each plane of two of them, put away as it turns edge on, and at the origin a small cube lying in the model as the
+  arrows do. Construction geometry has only the arrows that move what it places: a plane one along its own normal,
+  whichever way it faces; a line those square to it; a ray and a point all three. Dragging an arrow moves the
   origin along its axis, a square across its plane, the point across the view and exactly onto any corner or edge of
   something else it comes near, snapping as every handle does, each coordinate drawn live from the axis's zero, as one
   edit that undoes at once. A click on an arrow waits for a target to bring the origin to, any corner, edge or face on
   either side of the origin or in line with it, and opens the coordinate for typing past the arrow's head; a click on
-  the point waits for the place to bring the origin to in all three axes at once. What has no origin of its own (a script, a sketched extrusion, which starts on its
-  sketch, a sketch on a face or plane, an element, the part) shows none: never one at a centre.
+  the cube waits for the place to bring the origin to in all three axes at once. What has no origin of its own (a
+  script, a sketched extrusion, which starts on its sketch, a sketch on a face or plane, an element, the part) shows
+  none: never one at a centre.
 - **Handles** (on the model): every handle is found before anything else in the view, anywhere on it, its arrow's
   head and its foot included, whatever is in front of it; the one under the pointer, or held, lights whole in
   moonshine's highlight. A volume's face handles show near the pointer, as the view menu says; one under the pointer
-  always shows, and while one is dragged the others stay as they were.
+  always shows, and while one is dragged the others stay as they were. Of a size's two sides the one turned most to
+  the eye of those that drag shows, so an extrusion's depth has its handle from every side. A sketch swept while it
+  is seen square on turns the view three-quarters about it, from the side it was seen from, so the new volume's depth
+  and its handle read at once.
 - **Extrude from a face** (Extrude, E, in a picked flat face's actions and right-click menu, the same command that
   sweeps a sketch): a new volume swept out from the face, 10 mm to start, linked
   to the face by how it was made, so it follows the face through edits and waits while an edit makes it vanish; its
   distance drags from its end. Its inspector says what it follows in the part's words. **Unlink**, on such a volume or
   on an element holding one, keeps the outline it sweeps now and lets the face go; offered only where the face is
   there to keep.
-- **Construction geometry** (over the model): construction planes, lines and rays drawn where they pass the model, a
-  plane as a faint square as wide as the model, a line dashed across it, a ray from its point with an arrow its way;
-  the selected one in the accent. A picked flat face, three points, a straight edge along an axis or a point offer a
-  plane or a line placed there, by the numbers read off the geometry now. A line runs both ways or, as a ray, along or
-  against its axis; a plane through three points edits its points. An extrusion runs up to a construction plane, or up
-  to a flat face picked in the view, which it follows.
+- **Construction geometry** (over the model): construction planes, lines, rays and points drawn where they pass the
+  model, a plane as a see-through sheet painted in depth with the model, hidden where the model is in front of it and
+  over what is behind it, with a line where it meets the model, a line dashed across the model, a ray from its point
+  with an arrow its way, a point as a dot in a ring; none has an edge where it is drawn to, a plane, a line and a ray
+  fading out towards their reach so they read as without end; the selected one and the one under the pointer in the
+  accent. Their reach is about the model, as wide each way as most of it, in steps that double, so it moves only when
+  the model outgrows it, never while a handle is held. Each is picked with a click, as the model is: a point or a line
+  within a few pixels, before a face; a plane wherever its sheet shows, by the one fade that draws it, where it is in
+  front of the model, never through it. Construction geometry shows only while its part is edited, in the context of
+  the element that holds it or one inside it, and hides and shows from its row, its element's and its part's, and
+  with Hide, Isolate and Show all, as any volume does; its rows carry its kind's icon in yellow. The action bar and the right button's menu add a plane, a line, a ray or a point,
+  placed from what is picked where it places one (a flat face or three points for a plane, a straight edge along an
+  axis or a point for a line or ray, a point for a point), else at the origin, by the numbers read off the geometry
+  now. A line runs both ways or, as a ray, along or against its axis; a plane through three points edits its points.
+  An extrusion runs up to a construction plane, or up to a flat face picked in the view, which it follows.
 - **Status line** (bottom): evaluation state and time, the selection in words, the units, problems with a click to
   the first, and at its right end the eye: the view menu (orthographic, perspective, or perspective with ortho faces,
   the default; overall sizes or every edge's; what the view turns about; reset the view).
@@ -135,6 +156,10 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
   - an element: edit, isolate, hide, duplicate.
 - The right mouse button opens the same actions as a menu. No selection order is required for symmetric actions;
   where roles matter, they are shown and can be swapped.
+- The mouse's back and forward buttons, anywhere in the window, and Alt+Left and Alt+Right ("Previous selection",
+  "Next selection", rebindable) step through the last 50 selections and edit contexts of the part being edited:
+  enough to step back over a run of mistaken picks. Picking what is already selected adds no step; stepping back and
+  then picking something new drops the steps ahead. The history is apart from undo: it changes nothing in the part.
 
 ## Sizes on the model
 

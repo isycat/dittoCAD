@@ -61,7 +61,7 @@ class MoveHandleTest {
         val onPlane = Feature(FeatureId("F9"), "on a plane", FeatureDefinition.Sketch(SketchDefinition(on = FeatureId("F1"))))
         assertEquals(emptyList(), originHandlesOf(onPlane, emptyMap()), "a sketch on a plane is placed by the plane")
         val plane = Feature(FeatureId("F8"), "plane", FeatureDefinition.Construction(Datum.Plane(origin = listOf("1 mm", "2 mm", "-3 mm"))))
-        assertEquals(listOf(1.0, 2.0, -3.0), originHandlesOf(plane, emptyMap()).map { it.length }, "a construction plane has one")
+        assertEquals(listOf(-3.0), originHandlesOf(plane, emptyMap()).map { it.length }, "a construction plane has one, along its normal")
     }
 
     @Test

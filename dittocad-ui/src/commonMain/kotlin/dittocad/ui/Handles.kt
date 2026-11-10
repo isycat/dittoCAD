@@ -11,15 +11,18 @@ import dittocad.kernel.mesh.FaceMesh
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.locate
 import dittocad.model.document.Datum
+import dittocad.model.document.Direction
 import dittocad.model.document.Extent
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.FrozenLoop
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SketchDefinition
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.frameOn
+import dittocad.model.evaluation.planeOf
 import dittocad.viewport.FaceKey
 import kotlin.math.abs
 import kotlin.math.sign
@@ -104,10 +107,25 @@ sealed interface Target {
     /** Coordinate [axis], 0 to 2, of an extrusion's origin. */
     data class Origin(val axis: Int) : Target
 
+    /** Coordinate [axis], 0 to 2, of point [point] of a construction plane through three points. */
+    data class Point(val point: Int, val axis: Int) : Target
+
     data class Parameter(val name: String) : Target
 
     /** A literal of a code volume's script, rewritten in place. */
     data class Control(val id: dittocad.code.ControlId) : Target
+
+    /** The length sketch constraint [index] holds. */
+    data class SketchSize(val index: Int) : Target
+
+    /** Coordinate [axis], 0 or 1, of sketch point [point], in the sketch's plane. */
+    data class SketchPoint(val point: dittocad.model.document.SketchPointId, val axis: Int) : Target
+
+    /** The radius of the circle or arc [curve], where no constraint holds it. */
+    data class SketchRadius(val curve: dittocad.model.document.SketchCurveId) : Target
+
+    /** Number [inner] of another feature, [feature]: what a handle changes in the sketch it was made from. */
+    data class Of(val feature: FeatureId, val inner: Target) : Target
 }
 
 /** One number set by a drag, to [expression]. */
@@ -118,9 +136,10 @@ data class Change(val number: Target, val expression: String)
  * its distance moves, and the start, which its origin and distance move together; a rectangle's sides, its far sides by
  * its width and height, its near ones by its origin with them; a circle's side by its radius, at half the sweep's
  * height on the edge of the circle as seen, pointing out towards the screen's [right]. A sketched extrusion's end moves
- * by its distance; its start is its sketch's. An extrusion of a face, linked or unlinked, stands on the outline it
- * swept, [swept] for a linked one as the last evaluation found it; its end moves by its distance, its start is the
- * face's.
+ * by its distance; its start moves its sketch, [drawn] gives it, along its normal, its distance with it; each of its
+ * walls moves what places it in the sketch ([wallHandles]). An extrusion of a face, linked or unlinked, stands on the
+ * outline it swept, [swept] for a linked one as the last evaluation found it; its end moves by its distance, its start
+ * is the face's.
  */
 fun handlesOf(
     feature: Feature,
@@ -128,6 +147,7 @@ fun handlesOf(
     sketches: Map<FeatureId, SolvedSketch>,
     right: Vec3,
     swept: ProfileDefinition.Frozen? = null,
+    drawn: (FeatureId) -> SketchDefinition? = { null },
 ): List<Handle> {
     val extrude = feature.definition as? FeatureDefinition.Extrude ?: return emptyList()
     val numbers = Numbers(extrude, parameters)
@@ -142,27 +162,50 @@ fun handlesOf(
     } else {
         Handle(HandleName.DISTANCE, middle + sweep, out, abs(distance), Moves.Not(NO_DISTANCE))
     }
+    val sketched = (extrude.profile as? ProfileDefinition.Sketched)?.let { profile ->
+        drawn(profile.sketch)?.let { SketchedProfile(profile.sketch, it, parameters) }?.let { it to profile }
+    }
+    val start = startOf(numbers, sketched?.first, frame, middle, distance)
+    // A radius drags from any side: from the edge the screen's right points to, across the view, never at the eye.
+    val seen = (right - frame.z * (right dot frame.z)).takeIf { it.length > SIDE_ON }?.normalized() ?: frame.x
+    val walls = sketched?.let { (sketch, profile) ->
+        sketches[profile.sketch]?.let { wallHandles(sketch, it, profile.regions, sweep * HALF, seen) }
+    }.orEmpty()
+    return Profile(frame, sweep * HALF, seen, numbers).handles(extrude.profile) + walls + end + start
+}
+
+/**
+ * The handle on the start of the extrusion [numbers] are of, drawn at [middle], [distance] from its end: it moves with its distance, so its
+ * end stays, by moving its own origin or its sketch, [sketched], in [frame]; one that starts on a face does not drag.
+ */
+private fun startOf(numbers: Numbers, sketched: SketchedProfile?, frame: Frame, middle: Vec3, distance: Double): Handle {
+    val extrude = numbers.extrude
+    val runsItsDistance = extrude.extent == Extent.Distance
+    val out = frame.z * sign(distance)
     val startsOn = when (extrude.profile) {
-        is ProfileDefinition.Sketched -> "It starts on its sketch: move the sketch to move it"
+        is ProfileDefinition.Sketched -> if (sketched == null) NO_SKETCH else null
         is ProfileDefinition.Face -> "It starts on the face it follows: move the face to move it"
         is ProfileDefinition.Frozen -> "It starts where its face was when it was unlinked"
         is ProfileDefinition.Rectangle, is ProfileDefinition.Circle -> if (runsItsDistance) null else NO_DISTANCE
     }
-    val start = if (startsOn != null) {
-        Handle(HandleName.START, middle, -out, abs(distance), Moves.Not(startsOn), start = true)
-    } else {
-        numbers.handle(
-            HandleName.START,
-            middle,
-            -out,
-            abs(distance),
-            listOf(numbers.size(SizeField.DISTANCE, sign(distance))) + numbers.origin(-out),
-            true,
-        )
+    if (startsOn != null) return Handle(HandleName.START, middle, -out, abs(distance), Moves.Not(startsOn), start = true)
+    val moves = sketched?.let { sketchMoving(it, frame, -out) } ?: numbers.origin(-out)
+    val distanceTerms = if (runsItsDistance) listOf(numbers.size(SizeField.DISTANCE, sign(distance))) else emptyList()
+    return numbers.handle(HandleName.START, middle, -out, abs(distance), distanceTerms + moves, true)
+}
+
+/**
+ * The terms that move [sketch], lying in [frame], along [out], square to its plane: the coordinate of its origin that
+ * runs that way, in the model on a principal plane, else along the normal of the plane it is placed in.
+ */
+private fun sketchMoving(sketch: SketchedProfile, frame: Frame, out: Vec3): List<Term?> {
+    val origin = sketch.definition.origin
+    val principal = planeOf(sketch.definition, sketch.parameters) != null
+    val axes = if (principal) (0 until AXES).filter { abs(out.axis(it)) > SIDE_ON } else listOf(AXES - 1)
+    return axes.map { axis ->
+        val along = if (principal) out.axis(axis) else out dot frame.z
+        termOf(Target.Of(sketch.feature, Target.Origin(axis)), origin[axis], sketch.parameters, along)
     }
-    // A radius drags from any side: from the edge the screen's right points to, across the view, never at the eye.
-    val seen = (right - frame.z * (right dot frame.z)).takeIf { it.length > SIDE_ON }?.normalized() ?: frame.x
-    return Profile(frame, sweep * HALF, seen, numbers).handles(extrude.profile) + end + start
 }
 
 /** An extrusion's numbers with [parameters]: what each comes to, and what dragging it changes. */
@@ -229,11 +272,46 @@ fun originHandlesOf(feature: Feature, parameters: Map<String, Quantity>): List<H
     val written = originOf(feature.definition) ?: return emptyList()
     val values = written.map { lengthOf(it, parameters) ?: return emptyList() }
     val at = Vec3(values[0], values[1], values[2])
-    return listOf(Vec3.X, Vec3.Y, Vec3.Z).mapIndexed { axis, direction ->
+    val directions = listOf(Vec3.X, Vec3.Y, Vec3.Z)
+    return movingAxesOf(feature.definition).map { axis ->
         val term = termOf(Target.Origin(axis), written[axis], parameters, 1.0)
         val moves = term?.let { Moves.Numbers(listOf(it)) } ?: Moves.Not(FORMULA)
-        Handle(HandleName.ORIGIN[axis], at, direction, values[axis], moves, free = true, gizmoAxis = axis)
+        Handle(HandleName.ORIGIN[axis], at, directions[axis], values[axis], moves, free = true, gizmoAxis = axis)
     }
+}
+
+/**
+ * The axes along which moving [definition]'s origin moves what it places: a construction plane only along its own
+ * normal, a line only square to its axis, as moving it along itself moves nothing; a ray, whose start moves, a point,
+ * and anything else, along all three.
+ */
+private fun movingAxesOf(definition: FeatureDefinition): List<Int> =
+    when (val datum = (definition as? FeatureDefinition.Construction)?.datum) {
+        is Datum.Plane -> listOf(normalAxisOf(datum.plane))
+        is Datum.Line -> (0 until AXES).filter { it != datum.axis.ordinal || datum.runs != Direction.BOTH }
+        else -> (0 until AXES).toList()
+    }
+
+/** The model's axis square to [plane]. */
+private fun normalAxisOf(plane: dittocad.model.document.SketchPlane): Int = when (plane) {
+    dittocad.model.document.SketchPlane.XY -> 2
+    dittocad.model.document.SketchPlane.XZ -> 1
+    dittocad.model.document.SketchPlane.YZ -> 0
+}
+
+/**
+ * The move handle of a construction plane through three points, [feature], lying as [placed] says: one arrow along the
+ * plane's own normal, whichever way it faces, standing at [at], moving all three points along it together; none where
+ * a formula gives one of their coordinates.
+ */
+fun normalHandleOf(feature: Feature, parameters: Map<String, Quantity>, placed: Frame, at: Vec3): List<Handle> {
+    val points = ((feature.definition as? FeatureDefinition.Construction)?.datum as? Datum.ThroughPoints)?.points ?: return emptyList()
+    val normal = placed.z
+    val terms = points.flatMapIndexed { index, point ->
+        point.mapIndexed { axis, written -> termOf(Target.Point(index, axis), written, parameters, normal.axis(axis)) }
+    }
+    val moves = if (terms.any { it == null }) Moves.Not(FORMULA) else Moves.Numbers(terms.filterNotNull())
+    return listOf(Handle(HandleName.ALONG_NORMAL, at, normal, at dot normal, moves, free = true, gizmoAxis = ALONG_ITS_NORMAL))
 }
 
 /**
@@ -250,7 +328,8 @@ fun originOf(definition: FeatureDefinition): List<String>? = when (definition) {
     // A plane through three points moves by all three: it has no one origin to move.
     is FeatureDefinition.Construction -> definition.datum.origin.takeIf { definition.datum !is Datum.ThroughPoints }
     is FeatureDefinition.Code, is FeatureDefinition.PressPull, is FeatureDefinition.Blend, is FeatureDefinition.Revolve,
-    is FeatureDefinition.Pattern, is FeatureDefinition.Mirror, is FeatureDefinition.PlaneCut,
+    is FeatureDefinition.Pattern, is FeatureDefinition.Mirror, is FeatureDefinition.PlaneCut, is FeatureDefinition.Shell,
+    is FeatureDefinition.Draft,
     -> null
 }
 
@@ -497,6 +576,9 @@ object HandleName {
     /** The move handle's arrows, by the coordinate of the origin each sets, named as the inspector names them. */
     val ORIGIN = listOf("Origin x", "Origin y", "Origin z")
 
+    /** The move handle's one arrow of a plane through three points, along the plane's own normal. */
+    const val ALONG_NORMAL = "Along its normal"
+
     /** The move handle's origin point, which moves the origin in all three axes at once. */
     const val ORIGIN_POINT = "Origin"
 
@@ -505,6 +587,10 @@ object HandleName {
 }
 
 private const val FORMULA = "A formula sets it: edit the formula to change it"
+private const val NO_SKETCH = "Its sketch is not there"
+
+/** What [Handle.gizmoAxis] is for an arrow along a plane's own normal, which is none of the model's axes. */
+const val ALONG_ITS_NORMAL = 3
 private const val NO_DISTANCE = "It runs without end or up to a plane or a face: its distance does not apply"
 private const val HALF = 0.5
 private const val AXES = 3

@@ -387,7 +387,7 @@ private class Chart(
     /** The band between rings [a] and [b], cut open into one polygon, followed by [patches] moved into its period. */
     private fun joined(rings: Rings, patches: List<List<Vec2>>, face: Face, chordTolerance: Double): List<List<Vec2>> =
         rings.a.indices.firstNotNullOfOrNull { start -> joinedFrom(start, rings, patches, chordTolerance) }
-            ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "no cut joins the two rings without crossing a hole", faces = listOf(face.name))
+            ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "no cut connects the two rings without crossing a hole", faces = listOf(face.name))
 
     /** The band cut open from point [start] of [a] to the nearest point of [b], or null when the cut crosses a hole. */
     private class Rings(val a: List<Vec2>, val b: List<Vec2>, val period: Double)

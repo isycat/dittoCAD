@@ -1,0 +1,112 @@
+package dittocad.ui
+
+import androidx.compose.ui.geometry.Offset
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.FeatureId
+import dittocad.model.evaluation.DatumGeometry
+import dittocad.viewport.Sheet
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.log2
+import kotlin.math.pow
+import kotlin.math.round
+
+/**
+ * Where construction geometry shows: about the model's [middle], a plane [half] its width each way of its point nearest
+ * the middle, fading out towards it, a line [REACH] times that each way.
+ */
+data class DatumReach(val middle: Vec3, val half: Double) {
+    /** The point of [plane] the view draws it about: the one nearest the model's middle. */
+    fun centreOf(plane: DatumGeometry.Plane): Vec3 {
+        val normal = plane.frame.z
+        return middle - normal * ((middle - plane.frame.origin) dot normal)
+    }
+
+    /** [plane] as the model view paints it in depth with the model: a sheet about [centreOf], with no edges, fading out. */
+    fun sheetOf(plane: DatumGeometry.Plane): Sheet = Sheet.fading(centreOf(plane), plane.frame.x, plane.frame.y, half)
+
+    /** Whether [point], on [plane], is where its sheet shows: where at least [SHOWN] of its opacity is drawn. */
+    fun shows(plane: DatumGeometry.Plane, point: Vec3): Boolean = Sheet.fadeAt((point - centreOf(plane)).length / half) >= SHOWN
+
+    /** How far along [line] from its point the view draws it, from and to: a ray from its point on. */
+    fun spanOf(line: DatumGeometry.Line): Pair<Double, Double> {
+        val reach = half * REACH
+        val nearest = (middle - line.origin) dot line.direction
+        return (if (line.ray) 0.0 else nearest - reach) to maxOf(nearest, 0.0) + reach
+    }
+
+    companion object {
+        /** How far a line reaches, as many times a plane's half. */
+        const val REACH = 1.5
+
+        /** Where [session]'s construction geometry shows, held while a handle is ([PartView.datumReach]). */
+        fun of(session: Session): DatumReach = session.view.datumReach
+
+        /**
+         * Where construction geometry shows about a model within [bounds]: a plane at least [ACROSS] as wide each way as
+         * the model is across, in steps that double, about the model's middle to a quarter of that, so an edit moves or grows it only
+         * when the model outgrows it, never as a size changes by a little; never under a least size.
+         */
+        fun around(bounds: Aabb?): DatumReach {
+            if (bounds == null) return DatumReach(Vec3.ZERO, LEAST)
+            val half = LEAST * 2.0.pow(ceil(log2(maxOf(bounds.size.length * ACROSS, LEAST) / LEAST)))
+            val step = half * SNAP
+            fun snapped(value: Double) = round(value / step) * step + 0.0
+            return DatumReach(bounds.center.let { Vec3(snapped(it.x), snapped(it.y), snapped(it.z)) }, half)
+        }
+
+        // A plane shows at least this share of the model's size each way, and at least so many millimetres, about a
+        // middle snapped to this share of that; it picks where at least this share of its opacity is drawn, where it
+        // can be seen.
+        private const val ACROSS = 0.75
+        private const val LEAST = 20.0
+        private const val SNAP = 0.25
+        private const val SHOWN = 0.2
+    }
+}
+
+/** A construction plane, line, ray or point the pointer is on: the [feature] that places it, how far along the pointer's ray. */
+class DatumHit(val feature: FeatureId, val depth: Double, val sheet: Boolean)
+
+/**
+ * The construction geometry of [datums] the pointer at [pixel] is on, as [aim] shows it and [reach] draws it: a point,
+ * else a line or ray, within [near] pixels of where it is drawn, where it is seen, before a plane; else the nearest
+ * plane the pointer's ray meets where its sheet shows ([DatumReach.shows]).
+ */
+fun datumAt(datums: Map<FeatureId, DatumGeometry>, reach: DatumReach, aim: Aim, pixel: Offset, near: Float): DatumHit? {
+    val (width, height) = aim.size
+    val ray = aim.camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), width, height)
+    fun onScreen(point: Vec3) = aim.camera.project(point, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+    // A point, else a line or ray, nearest the pointer where it is drawn and seen.
+    val lines = datums.mapNotNull { (id, geometry) ->
+        val point = when (geometry) {
+            is DatumGeometry.Point -> geometry.at
+            is DatumGeometry.Line -> reach.spanOf(geometry).let { (from, to) ->
+                closestToRay(
+                    geometry.origin + geometry.direction * from,
+                    geometry.origin + geometry.direction * to,
+                    ray.origin,
+                    ray.direction,
+                )
+            }
+            is DatumGeometry.Plane -> null
+        } ?: return@mapNotNull null
+        val off = onScreen(point)?.let { (it - pixel).getDistance() }?.takeIf { it <= near } ?: return@mapNotNull null
+        val first = if (geometry is DatumGeometry.Point) 0 else 1
+        Triple(id, point, off + first * near).takeIf { aim.visible(point) }
+    }.minByOrNull { it.third }
+    if (lines != null) return DatumHit(lines.first, (lines.second - ray.origin) dot ray.direction, sheet = false)
+    return datums.mapNotNull { (id, geometry) ->
+        val plane = geometry as? DatumGeometry.Plane ?: return@mapNotNull null
+        val normal = plane.frame.z
+        val towards = ray.direction dot normal
+        if (abs(towards) < GRAZING) return@mapNotNull null
+        val depth = ((plane.frame.origin - ray.origin) dot normal) / towards
+        val point = ray.origin + ray.direction * depth
+        DatumHit(id, depth, sheet = true).takeIf { depth >= ray.from && reach.shows(plane, point) }
+    }.minByOrNull { it.depth }
+}
+
+// A ray this nearly along a plane meets it nowhere.
+private const val GRAZING = 1e-6

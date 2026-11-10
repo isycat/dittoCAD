@@ -131,7 +131,7 @@ internal class InstructionCache(private val tolerance: Tolerance) {
     }
 
     /**
-     * [source] and its copies by [solid]'s steps, joined into one volume in pairs: each copy's faces named after the
+     * [source] and its copies by [solid]'s steps, added into one volume in pairs: each copy's faces named after the
      * pattern, its place from 2 on, then the source's own names.
      */
     private fun pattern(scope: String, solid: Solid.Pattern, source: Body, values: (String) -> Quantity?): Body {
@@ -151,7 +151,7 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         val copies = steps.mapIndexed { index, motion ->
             source.transformed(motion).renamed { named(scope, "${solid.name}.${index + 2}", it) }
         }
-        return Repeats.joined(listOf(source) + copies) { a, b -> kernel("add", Booleans.union(a, b, tolerance)) }
+        return Repeats.added(listOf(source) + copies) { a, b -> kernel("add", Booleans.union(a, b, tolerance)) }
     }
 
     /** [body] less what lies beyond [solid]'s plane, [offset] along its axis: a box past it there, cut away. */

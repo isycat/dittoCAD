@@ -7,9 +7,11 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
+import dittocad.model.document.FaceLink
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchPlane
 import dittocad.viewport.FaceKey
@@ -38,7 +40,7 @@ class PlaneCutCommandTest {
         session.view.select(Selection.Feature(FeatureId("F2")))
         assertTrue(workspace.runCommand(Commands.CUT_WITH_PLANE))
         val cut = session.part.features.last()
-        assertEquals(FeatureDefinition.PlaneCut(FeatureId("F2")), cut.definition)
+        assertEquals(FeatureDefinition.PlaneCut(PlaneReference.Construction(FeatureId("F2"))), cut.definition)
         assertEquals(Selection.Feature(cut.id), session.view.selection)
         assertEquals(emptyList(), session.evaluation.problems)
         assertNear(10.0 * 20.0 * 10.0, volume(session, "F1"), "the block behind the plane at x = 10")
@@ -52,20 +54,19 @@ class PlaneCutCommandTest {
     }
 
     @Test
-    fun aPickedFaceCutsAwayWhatStandsBeyondItWithAPlaneMadeOnItInOneEdit() {
-        val plate = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "10 mm")
+    fun aPickedFaceCutsAwayWhatStandsBeyondItAndTheCutFollowsTheFace() {
+        val plate = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "thickness")
         val post = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("10 mm", "10 mm"), "30 mm")
-        val session = Session(Part().adding("plate", plate).first.adding("post", post).first, "plate")
+        val session = Session(Part().withParameter("thickness", "10 mm").adding("plate", plate).first.adding("post", post).first, "plate")
         val top = session.evaluation.bodies.getValue(BodyId("F1")).faces.single { it.name.value == "F1.top" }
         session.view.select(Selection.Faces(listOf(FaceKey("F1", top))))
         assertTrue(Workspace(session).runCommand(Commands.CUT_WITH_FACE))
-        val (made, cut) = session.part.features.takeLast(2)
-        assertIs<FeatureDefinition.Construction>(made.definition, "a plane on the face")
-        assertEquals(made.id, (cut.definition as FeatureDefinition.PlaneCut).plane)
+        val cut = session.part.features.last()
+        assertEquals(PlaneReference.Face(FaceLink(BodyId("F1"), "F1.top")), (cut.definition as FeatureDefinition.PlaneCut).plane)
         assertEquals(emptyList(), session.evaluation.problems)
         assertNear(10.0 * 10.0 * 10.0, volume(session, "F2"), "the post cut level with the plate's top")
         assertNear(40.0 * 40.0 * 10.0, volume(session, "F1"), "the plate below it untouched")
-        session.undo()
-        assertEquals(2, session.part.features.size, "the plane and the cut undone together")
+        session.change(session.part.withParameter("thickness", "12 mm"))
+        assertNear(10.0 * 10.0 * 12.0, volume(session, "F2"), "the cut follows the face")
     }
 }

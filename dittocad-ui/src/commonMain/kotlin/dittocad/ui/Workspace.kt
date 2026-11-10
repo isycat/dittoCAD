@@ -33,6 +33,9 @@ class Workspace(
         private set
     var paletteOpen: Boolean by mutableStateOf(false)
 
+    /** What was copied last, of whatever kind, to paste where it can go. */
+    var copied: Copied? by mutableStateOf(null)
+
     /** Whether a text field has the keyboard, so keys bound without Ctrl or Alt are left to it. */
     var typing: Boolean by mutableStateOf(false)
 

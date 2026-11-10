@@ -12,11 +12,17 @@ import dittocad.viewport.FaceKey
 fun freeName(base: String, taken: Collection<String>): String =
     generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base $it" }.first { it !in taken }
 
-/** Makes an empty element in the element being edited, and opens it for editing in place. */
+/**
+ * Makes an empty element, "element 1" or the next number free, in the element being edited, beside what is there, and
+ * selects it with its name to type over, folded as every element starts.
+ */
 fun Session.newElement() {
-    val (next, id) = part.addingElement(freeName(ELEMENT, part.elements.map { it.name }), view.editing)
+    val taken = part.elements.map { it.name }.toSet()
+    val name = generateSequence(1) { it + 1 }.map { "$ELEMENT $it" }.first { it !in taken }
+    val (next, id) = part.addingElement(name, view.editing)
     change(next)
-    view.enter(id)
+    view.select(Selection.Element(id))
+    view.renaming = Selection.Element(id)
 }
 
 /**

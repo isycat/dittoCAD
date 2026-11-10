@@ -47,6 +47,17 @@ class ConstructionTest {
         assertTrue(abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
 
     @Test
+    fun aPointIsPlacedWhereItsExpressionsPutItAndIsSavedAndReadBack() {
+        val part = planes.adding("mark", FeatureDefinition.Construction(Datum.Point(listOf("1 mm", "h", "2 mm")))).first
+        val evaluation = evaluate(part)
+        assertEquals(DatumGeometry.Point(Vec3(1.0, 15.0, 2.0)), evaluation.datums[FeatureId("F3")])
+        assertTrue(evaluation.bodies.isEmpty(), "a point makes no body")
+        val read = DocumentFormat.decode(DocumentFormat.encode(Document.of(part)))
+        assertEquals(part, read.parts.single(), "saved and read back as it was")
+        assertTrue(Document.VERSION >= 31, "points came in version 31, and the files that hold them say so")
+    }
+
+    @Test
     fun aPlaneAndALineArePlacedWithoutBoundsWhereTheirExpressionsPutThem() {
         val evaluation = evaluate(planes)
         val deck = assertIs<DatumGeometry.Plane>(evaluation.datums[plane])

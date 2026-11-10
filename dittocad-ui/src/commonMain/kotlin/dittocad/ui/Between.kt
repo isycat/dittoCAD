@@ -43,12 +43,15 @@ fun between(a: Pick, b: Pick, notation: Notation): List<Annotation> {
     }
 }
 
-/** Faces first, then edges, then vertices. */
+/** Faces first, then edges, then vertices; construction geometry, which nothing is measured to yet, last. */
 private fun rank(pick: Pick): Int = when (pick) {
     is Pick.OnFace -> 0
     is Pick.OnEdge -> 1
     is Pick.OnVertex -> 2
+    is Pick.OnDatum -> LAST
 }
+
+private const val LAST = 3
 
 /**
  * The distance from [point] across to the point [foot] gives, the nearest of what it is measured to, set off the way

@@ -12,9 +12,9 @@ import dittocad.model.document.FaceLink
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Link
-import dittocad.model.document.MirrorPlane
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
 import dittocad.model.document.SketchConstraint
@@ -198,7 +198,7 @@ class SketchLinksTest {
             "ring",
             FeatureDefinition.Revolve(ProfileDefinition.Sketched(sketch), RevolveAxis.Line(axisSides[3]), "90 deg"),
         )
-        val (mirrored, image) = revolved.adding("image", FeatureDefinition.Mirror(prism, MirrorPlane.Construction(top)))
+        val (mirrored, image) = revolved.adding("image", FeatureDefinition.Mirror(prism, PlaneReference.Construction(top)))
         val evaluation = evaluate(mirrored)
         val cases = listOf(
             sketch to Link.Plane(plane),

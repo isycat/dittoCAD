@@ -12,7 +12,7 @@ import kotlin.math.floor
 
 /**
  * How a pattern repeats a volume, whether a pattern feature or a script's `pattern` asks: the same steps, the same count
- * and the same joining, so the window and scripts make the same copies.
+ * and the same adding together, so the window and scripts make the same copies.
  */
 internal object Repeats {
     const val MAX_COPIES = Solid.Pattern.MAX_COUNT
@@ -61,9 +61,9 @@ internal object Repeats {
     private fun turnFrom(from: Vec2, to: Vec2): Double = atan2(from.x * to.y - from.y * to.x, from.x * to.x + from.y * to.y)
 
     /**
-     * [bodies] joined by [join] in pairs, then pairs of those: each joining meets a body no bigger than its share, where
-     * joining each into all before it would make a ring of overlapping copies cost the square of their count.
+     * [bodies] added together by [add] in pairs, then pairs of those: each adding meets a body no bigger than its share,
+     * where adding each to all before it would make a ring of overlapping copies cost the square of their count.
      */
-    fun joined(bodies: List<Body>, join: (Body, Body) -> Body): Body =
-        bodies.singleOrNull() ?: joined(bodies.chunked(2).map { pair -> pair.reduce(join) }, join)
+    fun added(bodies: List<Body>, add: (Body, Body) -> Body): Body =
+        bodies.singleOrNull() ?: added(bodies.chunked(2).map { pair -> pair.reduce(add) }, add)
 }

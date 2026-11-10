@@ -38,7 +38,9 @@ object DocumentFormat {
         val format = tree[FORMAT_KEY]?.jsonPrimitive?.content ?: Document.FORMAT
         require(format == Document.FORMAT) { "not a dittoCAD document (format '$format')" }
         // An add was called a join before version ADDS; no other kind was ever named "join".
-        val read = if (written < ADDS) renamed(tree, "join", "add") as JsonObject else tree
+        val named = if (written < ADDS) renamed(tree, "join", "add") as JsonObject else tree
+        // A cut by a plane first named its construction plane alone; it names any plane now.
+        val read = planesReferenced(named) as JsonObject
         val document = if (written < PARTS) {
             Document.of(json.decodeFromJsonElement(Part.serializer(), JsonObject(read - VERSION_KEY - FORMAT_KEY)))
         } else {
@@ -51,6 +53,18 @@ object DocumentFormat {
                 "which format version $SCRIPTS replaced with Kotlin scripts; they have to be written again as scripts"
         }
         return document.copy(version = Document.VERSION)
+    }
+
+    /** [element] with every cut by a plane that names its construction plane alone naming it as a plane reference. */
+    private fun planesReferenced(element: JsonElement): JsonElement = when (element) {
+        is JsonObject -> JsonObject(
+            element.mapValues { (key, value) ->
+                val bare = element[KIND_KEY] == JsonPrimitive(PLANE_CUT) && key == PLANE && value is JsonPrimitive
+                if (bare) JsonObject(mapOf(KIND_KEY to JsonPrimitive(CONSTRUCTION), FEATURE to value)) else planesReferenced(value)
+            },
+        )
+        is JsonArray -> JsonArray(element.map(::planesReferenced))
+        else -> element
     }
 
     /** [element] with every object of kind [from] made of kind [to]. */
@@ -77,4 +91,8 @@ object DocumentFormat {
     private const val ADDS = 26
 
     private const val KIND_KEY = "kind"
+    private const val PLANE_CUT = "plane-cut"
+    private const val PLANE = "plane"
+    private const val CONSTRUCTION = "construction"
+    private const val FEATURE = "feature"
 }

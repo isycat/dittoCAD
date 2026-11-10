@@ -437,6 +437,58 @@ class SketchWorkTest {
     }
 
     @Test
+    fun copiedSketchElementsPasteIntoTheSketchWithTheirConstraints() {
+        rectangle()
+        val sides = definition().curves
+        part.view.sketch.picked = sides.map { SketchItem.Curve(it.id) }
+        workspace.runKeys("Ctrl+C")
+        assertTrue(workspace.copied != null, "the rectangle is copied")
+        part.view.sketch.pointer = Vec2(60.0, 40.0)
+        workspace.runKeys("Ctrl+V")
+        assertEquals(8, definition().curves.size, "a second rectangle")
+        val pasted = part.view.sketch.picked.filterIsInstance<SketchItem.Curve>().map { it.id }.toSet()
+        assertEquals(4, pasted.size, "what was pasted is picked")
+        assertTrue(
+            definition().constraints.count { it is SketchConstraint.Horizontal && it.line in pasted } == 2,
+            "the copy keeps its sides level",
+        )
+        val copy = definition().curves.filter { it.id in pasted }.flatMap(::pointsOf).map { solved().geometry.points.getValue(it) }
+        val middle = copy.fold(Vec2(0.0, 0.0)) { sum, point -> sum + point } * (1.0 / copy.size)
+        assertTrue(middle.distanceTo(Vec2(60.0, 40.0)) < 1e-6, "its middle where the pointer is: $middle")
+        assertEquals("Encloses 2 regions", regionsText(solved().regions))
+        // Out of the sketch, there is nowhere for sketch elements to go.
+        part.view.sketch.open(null)
+        assertTrue(!workspace.runKeys("Ctrl+V"))
+    }
+
+    @Test
+    fun curvesSplitIntoASketchOfTheirOwnInsideTheOneTheyWereIn() {
+        rectangle()
+        part.editSketch(sketch) { it.withCircle(Placed.Free(Vec2(10.0, 10.0)), Vec2(13.0, 10.0)) }
+        val circle = definition().curves.last()
+        part.view.sketch.pick(SketchItem.Curve(circle.id), adding = false)
+        assertTrue(workspace.runCommand(SketchCommands.SPLIT), "some curves picked can be split off")
+        val child = assertNotNull(part.view.sketch.feature)
+        assertTrue(child != sketch, "the new sketch opens")
+        val inner = assertNotNull(sketchOf(part, child))
+        assertEquals(sketch, inner.parent, "inside the one it came from")
+        assertEquals(listOf(circle.id), inner.curves.map { it.id })
+        assertTrue(definition().curves.none { it.id == circle.id }, "and gone from it")
+        assertEquals(listOf(sketch), relatedSketches(part, child), "the sketch it came from is drawn faded beside it")
+    }
+
+    @Test
+    fun aSketchOnAPickedFaceKeepsALastingLinkToIt() {
+        val sample = Session(SampleModel.document(), SampleModel.TITLE)
+        val top = sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.top") }
+        sample.view.select(top)
+        assertTrue(Workspace(sample).runCommand(SketchCommands.SKETCH_ON))
+        val drawn = assertNotNull(sketchOf(sample, sample.view.sketch.feature))
+        assertEquals(BodyId("F1"), drawn.faceLink?.body, "linked to the face by how it was made: $drawn")
+        assertEquals(null, drawn.face)
+    }
+
+    @Test
     fun anOffsetCircleSharesItsCentre() {
         part.newSketch()
         part.editSketch(sketch) { it.withCircle(Placed.Free(Vec2(0.0, 0.0)), Vec2(10.0, 0.0)) }

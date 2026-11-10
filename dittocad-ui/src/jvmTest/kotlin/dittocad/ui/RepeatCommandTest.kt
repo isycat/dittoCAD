@@ -9,10 +9,10 @@ import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
-import dittocad.model.document.MirrorPlane
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.Placement
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
@@ -47,13 +47,19 @@ class RepeatCommandTest {
         session.view.select(Selection.Body(BodyId("F1")))
         assertTrue(workspace.runCommand(Commands.PATTERN))
         val pattern = session.part.features.last()
-        assertEquals(FeatureDefinition.Pattern(FeatureId("F1"), Placement.Along(Axis.X, "15 mm"), "3"), pattern.definition)
+        val along = Placement.Along(Axis.X, "15 mm")
+        assertEquals(
+            FeatureDefinition.Pattern(FeatureId("F1"), along, "3", body = BodyId("F1")),
+            pattern.definition,
+            "the body picked, whole",
+        )
         assertEquals(Selection.Feature(pattern.id), session.view.selection, "selected, for its placement to be set")
         assertEquals(emptyList(), session.evaluation.problems)
         assertEquals(setOf("F1", "F2/2", "F2/3"), session.evaluation.bodies.keys.map { it.value }.toSet())
         assertNear(1000.0, volume("F2/3"), "each copy the block's volume")
         assertNear(30.0, bounds("F2/3").min.x, "the third 30 mm along X, apart from the second")
         assertEquals("pattern", kindOf(pattern))
+        assertEquals("pattern", pattern.name, "named in lowercase, as every feature is")
 
         setContent { App(workspace) }
         onNodeWithText("Around").performClick()
@@ -83,6 +89,28 @@ class RepeatCommandTest {
     }
 
     @Test
+    fun aPickedBodyIsMirroredWholeWithWhatLaterFeaturesCutFromIt() {
+        val plate = FeatureDefinition.Extrude(
+            ProfileDefinition.Rectangle("30 mm", "20 mm"),
+            "5 mm",
+            origin = listOf("10 mm", "0 mm", "0 mm"),
+        )
+        val hole = FeatureDefinition.Extrude(
+            ProfileDefinition.Circle("3 mm"),
+            "5 mm",
+            origin = listOf("25 mm", "10 mm", "0 mm"),
+            operation = Operation.Cut(),
+        )
+        val drilled = Session(Part().adding("plate", plate).first.adding("hole", hole).first, "plate")
+        drilled.view.select(Selection.Body(BodyId("F1")))
+        assertTrue(Workspace(drilled).runCommand(Commands.MIRROR))
+        assertEquals(emptyList(), drilled.evaluation.problems)
+        val image = MassProperties.of(drilled.evaluation.bodies.getValue(BodyId("F3"))).volume
+        assertNear(30.0 * 20.0 * 5.0 - PI * 9.0 * 5.0, image, "the plate's image has its hole")
+        assertNear(-40.0, drilled.evaluation.bodies.getValue(BodyId("F3")).bounds.min.x, "reflected in the YZ plane")
+    }
+
+    @Test
     fun aPickedHoleIsPatternedAsItCuts() {
         val plate = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("60 mm", "20 mm"), "5 mm")
         val hole = FeatureDefinition.Extrude(
@@ -106,7 +134,7 @@ class RepeatCommandTest {
         session.view.select(Selection.Feature(FeatureId("F1")))
         assertTrue(workspace.runCommand(Commands.MIRROR))
         val mirror = session.part.features.last()
-        assertEquals(FeatureDefinition.Mirror(FeatureId("F1"), MirrorPlane.Principal()), mirror.definition)
+        assertEquals(FeatureDefinition.Mirror(FeatureId("F1"), PlaneReference.Principal()), mirror.definition)
         assertEquals(emptyList(), session.evaluation.problems)
         assertNear(1000.0, volume("F2"), "the image keeps the block's volume")
         assertNear(-10.0, bounds("F2").min.x, "reflected in the YZ plane")
@@ -121,7 +149,7 @@ class RepeatCommandTest {
         session.facePicked(mirror.id, FaceKey("F1", side))
         session.view.pickingFace = null
         waitForIdle()
-        assertIs<MirrorPlane.Face>((session.part.features.last().definition as FeatureDefinition.Mirror).plane)
+        assertIs<PlaneReference.Face>((session.part.features.last().definition as FeatureDefinition.Mirror).plane)
         assertEquals(emptyList(), session.evaluation.problems)
         assertNear(10.0, bounds("F2").min.x, "reflected in the block's face at x = 10 mm")
         assertNull(session.view.pickingFace)

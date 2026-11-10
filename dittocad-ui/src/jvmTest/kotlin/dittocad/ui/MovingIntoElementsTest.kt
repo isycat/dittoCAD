@@ -4,10 +4,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.ElementId
@@ -85,11 +88,36 @@ class MovingIntoElementsTest {
     @Test
     fun whatIsInAnElementStandsRightOfItAndWhatComesAfterItLinesUpWithIt() = runComposeUiTest {
         setContent { App(workspace) }
+        onNodeWithContentDescription("Unfold").performClick()
         fun left(text: String) = onAllNodesWithText(text, useUnmergedTree = true).onFirst().fetchSemanticsNode().boundsInRoot.left
         assertTrue(left("disc") > left("boss"), "the boss's disc stands right of the boss")
         assertEquals(left("boss"), left("plate"), 0.5f, "the part's plate, after the boss, lines up with it")
         assertEquals(left("plate"), left("slots"), 0.5f)
         assertTrue(left("boss") - left("Part 1") < left("disc") - left("Part 1"), "the first element is not set further in than its own")
+    }
+
+    @Test
+    fun noRowMovesWhenTheListGainsAnElementOrAnElementComesToHoldSomething() = runComposeUiTest {
+        val sample = Session(SampleModel.document(), SampleModel.TITLE)
+        setContent { App(Workspace(sample)) }
+        fun left(tag: String, text: String) =
+            onNode(hasText(text) and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
+        val rows = listOf(PART_ROW to "Part 1", VOLUME_ROW to "plate", VOLUME_ROW to "block", VOLUME_ROW to "through hole")
+        val before = rows.associateWith { (tag, text) -> left(tag, text) }
+        val (withElement, group) = sample.part.addingElement("group")
+        sample.change(withElement)
+        waitForIdle()
+        before.forEach { (row, at) -> assertEquals(at, left(row.first, row.second), 0.5f, "${row.second} stays put beside an element") }
+        assertEquals(left(VOLUME_ROW, "plate"), left(ELEMENT_ROW, "group"), 0.5f, "the element stands as any row at its level")
+        val block = sample.part.features.single { it.name == "block" }.id
+        sample.change(checkNotNull(sample.part.movingInto(Selection.Feature(block), group)))
+        onNodeWithContentDescription("Unfold").performClick()
+        waitForIdle()
+        (before - (VOLUME_ROW to "block")).forEach { (row, at) ->
+            assertEquals(at, left(row.first, row.second), 0.5f, "${row.second} stays put as the element comes to hold the block")
+        }
+        assertEquals(left(VOLUME_ROW, "plate"), left(ELEMENT_ROW, "group"), 0.5f)
+        assertTrue(left(VOLUME_ROW, "block") > left(ELEMENT_ROW, "group"), "what it holds stands right of it")
     }
 
     /** Presses [from], carries it onto the middle of [onto] in a few steps, and lets go. */

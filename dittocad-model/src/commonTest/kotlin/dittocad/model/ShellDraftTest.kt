@@ -1,0 +1,100 @@
+package dittocad.model
+
+import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.MassProperties
+import dittocad.model.document.BodyId
+import dittocad.model.document.Document
+import dittocad.model.document.DocumentFormat
+import dittocad.model.document.EdgeReference
+import dittocad.model.document.FaceReference
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SketchPlane
+import dittocad.model.evaluation.Evaluation
+import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.FeatureOutcome
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.tan
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+/** Shells and drafts as features: a body hollowed or its walls tilted, after what made them, blends rounding first. */
+class ShellDraftTest {
+    private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
+        assertEquals(emptyList(), evaluation.problems)
+        evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
+    }
+
+    private fun volumeOf(evaluation: Evaluation, feature: FeatureId) =
+        MassProperties.of(evaluation.bodies.getValue(BodyId(feature.value))).volume
+
+    private fun assertNear(expected: Double, actual: Double, what: String) =
+        assertTrue(abs(expected - actual) <= 1e-6 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
+
+    /** A 40 × 30 × 20 block. */
+    private fun block(): Pair<Part, FeatureId> =
+        Part().adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm"))
+
+    @Test
+    fun aBlockShelledOpenAtItsTopKeepsWallsOfTheThickness() {
+        val (part, block) = block()
+        val (shelled, _) = part.adding("shell", FeatureDefinition.Shell("2 mm", open = listOf(FaceReference("${block.value}.top"))))
+        assertNear(40.0 * 30.0 * 20.0 - 36.0 * 26.0 * 18.0, volumeOf(evaluate(shelled), block), "walls of 2 mm, open at the top")
+        val (closed, _) = part.adding("shell", FeatureDefinition.Shell("2 mm", bodies = listOf(BodyId(block.value))))
+        assertNear(40.0 * 30.0 * 20.0 - 36.0 * 26.0 * 16.0, volumeOf(evaluate(closed), block), "closed all round")
+    }
+
+    @Test
+    fun aShellHollowsWhatABlendRoundedEvenWhenMadeBeforeTheBlend() {
+        val (part, block) = block()
+        val (shelled, _) = part.adding("shell", FeatureDefinition.Shell("2 mm", open = listOf(FaceReference("${block.value}.top"))))
+        val upright = (0..3).map {
+            EdgeReference(FaceReference("${block.value}.side$it"), FaceReference("${block.value}.side${(it + 1) % 4}"))
+        }
+        val (rounded, _) = shelled.adding("round", FeatureDefinition.Blend(upright, "5 mm"))
+        val area = { w: Double, l: Double, r: Double -> w * l - (4 - PI) * r * r }
+        assertNear(
+            area(40.0, 30.0, 5.0) * 20.0 - area(36.0, 26.0, 3.0) * 18.0,
+            volumeOf(evaluate(rounded), block),
+            "the walls round the rounded corners",
+        )
+    }
+
+    @Test
+    fun aBlocksSidesDraftedNarrowItUpwards() {
+        val (part, block) = block()
+        val sides = (0..3).map { FaceReference("${block.value}.side$it") }
+        val (drafted, _) = part.adding("draft", FeatureDefinition.Draft(sides, "5 deg", SketchPlane.XY))
+        val t = tan(5 * PI / 180)
+        val slice = { z: Double -> (40 - 2 * z * t) * (30 - 2 * z * t) }
+        // Simpson's rule, exact for a quadratic.
+        assertNear(20.0 / 6 * (slice(0.0) + 4 * slice(10.0) + slice(20.0)), volumeOf(evaluate(drafted), block), "narrowing upwards")
+        val (flipped, _) = part.adding(
+            "draft",
+            FeatureDefinition.Draft(sides, "5 deg", SketchPlane.XY, listOf("0 mm", "0 mm", "20 mm"), flipped = true),
+        )
+        assertNear(20.0 / 6 * (slice(0.0) + 4 * slice(10.0) + slice(20.0)), volumeOf(evaluate(flipped), block), "pulled down from the top")
+    }
+
+    @Test
+    fun aShellOrDraftOfNothingThereIsAProblemAndBothReadBackAsWritten() {
+        val (part, block) = block()
+        val (nothing, shell) = part.adding("shell", FeatureDefinition.Shell("2 mm", open = listOf(FaceReference("F9.top"))))
+        val problem = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(nothing).outcomes[shell]).problem
+        assertTrue("none of the faces it opens is there" in problem.message, problem.message)
+        val (missing, draft) = part.adding("draft", FeatureDefinition.Draft(listOf(FaceReference("F9.side0"))))
+        val drafting = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(missing).outcomes[draft]).problem
+        assertTrue("none of the faces it drafts is there" in drafting.message, drafting.message)
+        val (written, _) = part.adding("shell", FeatureDefinition.Shell("2 mm", open = listOf(FaceReference("${block.value}.top"))))
+            .first.adding(
+                "draft",
+                FeatureDefinition.Draft(listOf(FaceReference("${block.value}.side0")), "2 deg", SketchPlane.XZ, flipped = true),
+            )
+        assertEquals(written, DocumentFormat.decode(DocumentFormat.encode(Document.of(written))).parts.single(), "reads back as written")
+    }
+}

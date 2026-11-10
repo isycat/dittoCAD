@@ -34,10 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -61,10 +57,10 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Link
-import dittocad.model.document.MirrorPlane
 import dittocad.model.document.Operation
 import dittocad.model.document.PartId
 import dittocad.model.document.Placement
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
 import dittocad.model.document.SketchCurve
@@ -178,11 +174,15 @@ private fun ElementInspector(session: Session, element: Element) {
     features.forEach { feature ->
         ContentRow(feature.name, kindOf(feature)) { session.view.select(Selection.Feature(feature.id)) }
     }
+    PriorityRow(element.priority) { priority ->
+        session.change(part.copy(elements = part.elements.map { if (it.id == element.id) it.copy(priority = priority) else it }))
+    }
     Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { session.view.enter(element.id) }) { Text("Edit in place") }
         if (session.hasLinks(element.id)) {
             OutlinedButton(onClick = { session.unlink(element.id) }, enabled = session.canUnlink(element.id)) { Text("Unlink") }
         }
+        if (session.canRelink(element.id)) OutlinedButton(onClick = { session.relink(element.id) }) { Text("Link again") }
         OutlinedButton(onClick = { session.deleteElement(element.id) }) { Text("Delete") }
     }
 }
@@ -211,20 +211,29 @@ private fun FeatureInspector(session: Session, feature: Feature, named: Boolean 
         is FeatureDefinition.Pattern -> PatternEditor(session, feature.id, definition)
         is FeatureDefinition.Mirror -> MirrorEditor(session, feature.id, definition)
         is FeatureDefinition.PlaneCut -> PlaneCutEditor(session, feature.id, definition)
+        is FeatureDefinition.Shell -> ShellEditor(session, feature.id, definition)
+        is FeatureDefinition.Draft -> DraftEditor(session, feature.id, definition)
         is FeatureDefinition.Construction -> ConstructionEditor(session, feature.id, definition.datum)
     }
-    Heading("Order")
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Priority", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
-        PanelButton(Icons.Outlined.Remove, "Lower priority") { session.update(feature.id) { it.copy(priority = feature.priority - 1) } }
-        Text("${feature.priority}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 8.dp))
-        PanelButton(Icons.Outlined.Add, "Raise priority") { session.update(feature.id) { it.copy(priority = feature.priority + 1) } }
-    }
+    LinksSection(session, feature.id)
+    PriorityRow(feature.priority) { priority -> session.update(feature.id) { it.copy(priority = priority) } }
     Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { session.update(feature.id) { it.copy(suppressed = !feature.suppressed) } }) {
             Text(if (feature.suppressed) "Apply" else "Suppress")
         }
         OutlinedButton(onClick = { session.delete(feature.id) }) { Text("Delete") }
+    }
+}
+
+/** Where an element or a volume stands among those beside it, lower first, as dragging its row in the list sets too. */
+@Composable
+private fun PriorityRow(priority: Int, set: (Int) -> Unit) {
+    Heading("Order")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Priority", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
+        PanelButton(Icons.Outlined.Remove, "Lower priority") { set(priority - 1) }
+        Text("$priority", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 8.dp))
+        PanelButton(Icons.Outlined.Add, "Raise priority") { set(priority + 1) }
     }
 }
 
@@ -235,11 +244,7 @@ private fun NameField(name: String, onRename: (String) -> Unit) {
     fun commit() {
         if (text.isNotBlank() && text.trim() != name) onRename(text.trim()) else text = name
     }
-    val enter = Modifier.onPreviewKeyEvent { event ->
-        val pressed = event.type == KeyEventType.KeyDown && event.key == Key.Enter
-        if (pressed) commit()
-        pressed
-    }
+    val enter = Modifier.valueKeys(LocalHome.current, take = { commit() }, putBack = { text = name })
     var focused by remember { mutableStateOf(false) }
     Row(Modifier.padding(top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Name", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
@@ -301,11 +306,7 @@ private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: Feat
             }
             NumberField("Radius", profile.radius, length, { set(definition.copy(profile = profile.copy(radius = it))) })
         }
-        is ProfileDefinition.Sketched -> {
-            val sketch = session.part.features.firstOrNull { it.id == profile.sketch }
-            Caption("Sweeps the regions of ${sketch?.name ?: profile.sketch}, on its plane", Modifier.padding(vertical = 4.dp))
-            if (sketch != null) TextButton(onClick = { session.openSketch(sketch.id) }) { Text("Edit the sketch") }
-        }
+        is ProfileDefinition.Sketched -> SketchRow("Profile", session, profile.sketch)
         is ProfileDefinition.Face -> {
             Caption("Sweeps ${session.describe(profile.link)}, following it", Modifier.padding(vertical = 4.dp))
             // Unlinked, it keeps the outline it sweeps now: none while its face is gone.
@@ -377,7 +378,7 @@ private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: Feat
 
 private val AXES = listOf("x", "y", "z")
 
-/** A construction plane or line: which way it lies, and a point it passes through. */
+/** A construction plane, line or point: which way it lies, and a point it passes through, or where it is. */
 @Composable
 private fun ConstructionEditor(session: Session, feature: FeatureId, datum: Datum) {
     val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
@@ -393,6 +394,7 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, datum: Datu
             Choice("Along", Axis.entries, datum.axis, Axis::name) { set(datum.copy(axis = it)) }
             Choice("Runs", Direction.entries, datum.runs, ::runsLabel) { set(datum.copy(runs = it)) }
         }
+        is Datum.Point -> Heading("Construction point")
         is Datum.ThroughPoints -> {
             Heading("Construction plane")
             Caption("A plane without bounds through three points")
@@ -413,12 +415,40 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, datum: Datu
                     when (datum) {
                         is Datum.Plane -> datum.copy(origin = origin)
                         is Datum.Line -> datum.copy(origin = origin)
+                        is Datum.Point -> datum.copy(origin = origin)
                         is Datum.ThroughPoints -> datum
                     },
                 )
             })
         }
     }
+}
+
+/** A shell: how thick its walls are, and how many faces it opens. */
+@Composable
+private fun ShellEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Shell) {
+    NumberField("Thickness", definition.thickness, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH), { written ->
+        session.update(feature) { it.copy(definition = definition.copy(thickness = written)) }
+    })
+    ReadOnlyRow("Open faces", "${definition.open.size}")
+}
+
+/** A draft: its angle, the neutral plane it turns faces about, which way the pull runs, and how many faces it tilts. */
+@Composable
+private fun DraftEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Draft) {
+    val scope = session.evaluation.parameters.inScope
+    val set = { changed: FeatureDefinition.Draft -> session.update(feature) { it.copy(definition = changed) } }
+    NumberField("Angle", definition.angle, expressionCheck(scope, Dimension.ANGLE), { set(definition.copy(angle = it)) })
+    Choice("Neutral plane", SketchPlane.entries, definition.plane, SketchPlane::name) { set(definition.copy(plane = it)) }
+    AXES.forEachIndexed { index, axis ->
+        NumberField("Through $axis", definition.origin[index], expressionCheck(scope, Dimension.LENGTH), { written ->
+            set(definition.copy(origin = definition.origin.mapIndexed { at, old -> if (at == index) written else old }))
+        })
+    }
+    Choice("Pull", listOf(false, true), definition.flipped, { if (it) "Against the normal" else "Along the normal" }) {
+        set(definition.copy(flipped = it))
+    }
+    ReadOnlyRow("Faces", "${definition.faces.size}")
 }
 
 /** A press-pull: the face it moves, and how far out, or in for a negative distance. */
@@ -454,7 +484,7 @@ private fun PatternEditor(session: Session, feature: FeatureId, definition: Feat
     val length = expressionCheck(inScope, Dimension.LENGTH)
     val set = { placement: Placement -> session.update(feature) { it.copy(definition = definition.copy(placement = placement)) } }
     OperationChoice(session, feature, definition.operation)
-    ReadOnlyRow("Repeats", definition.source.value)
+    ReadOnlyRow("Repeats", session.repeatedName(definition.source, definition.body))
     NumberField("Count", definition.count, expressionCheck(inScope, Dimension.NONE), { written ->
         session.update(feature) { it.copy(definition = definition.copy(count = written)) }
     })
@@ -506,64 +536,16 @@ private fun PatternEditor(session: Session, feature: FeatureId, definition: Feat
 /** A mirror: what its image makes, and the plane it reflects in, a principal plane's origin edited here. */
 @Composable
 private fun MirrorEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Mirror) {
-    val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
-    val set = { plane: MirrorPlane -> session.update(feature) { it.copy(definition = definition.copy(plane = plane)) } }
+    val set = { plane: PlaneReference -> session.update(feature) { it.copy(definition = definition.copy(plane = plane)) } }
     OperationChoice(session, feature, definition.operation)
-    ReadOnlyRow("Reflects", definition.source.value)
-    val planes = session.constructionPlanes()
-    val picking = session.view.pickingFace == feature
-    val reflectsIn = if (picking) {
-        ReflectsIn.Face
-    } else {
-        when (val plane = definition.plane) {
-            is MirrorPlane.Principal -> ReflectsIn.Principal
-            is MirrorPlane.Construction -> ReflectsIn.Construction(plane.feature)
-            is MirrorPlane.Face -> ReflectsIn.Face
-            // A plane fixed when its link was cut shows what it was read from.
-            is MirrorPlane.Fixed -> when (val from = plane.plane.from) {
-                is Link.Plane -> ReflectsIn.Construction(from.plane)
-                is Link.Face -> ReflectsIn.Face
-                is Link.Sketch, null -> ReflectsIn.Principal
-            }
-        }
-    }
-    val options = listOf(ReflectsIn.Principal) + planes.map { ReflectsIn.Construction(it.id) } + ReflectsIn.Face
-    val named = { option: ReflectsIn ->
-        when (option) {
-            ReflectsIn.Principal -> "Plane"
-            ReflectsIn.Face -> "Face"
-            is ReflectsIn.Construction -> planes.firstOrNull { it.id == option.plane }?.name ?: "${option.plane}"
-        }
-    }
-    Choice("In", options, reflectsIn, named) { chosen ->
-        session.view.pickingFace = null
-        when (chosen) {
-            ReflectsIn.Principal -> if (definition.plane !is MirrorPlane.Principal) set(MirrorPlane.Principal())
-            is ReflectsIn.Construction -> set(MirrorPlane.Construction(chosen.plane))
-            // The face picked next in the view.
-            ReflectsIn.Face -> if (definition.plane !is MirrorPlane.Face) session.view.pickingFace = feature
-        }
-    }
-    when (val plane = definition.plane) {
-        is MirrorPlane.Principal -> {
-            Choice("Parallel to", SketchPlane.entries, plane.plane, SketchPlane::name) { set(plane.copy(plane = it)) }
-            AXES.forEachIndexed { index, axis ->
-                NumberField("Through $axis", plane.origin[index], length, { written ->
-                    set(plane.copy(origin = plane.origin.mapIndexed { at, old -> if (at == index) written else old }))
-                })
-            }
-        }
-        is MirrorPlane.Construction -> Unit
-        is MirrorPlane.Face -> Caption("In the plane of ${session.describe(plane.link)}", Modifier.padding(vertical = 4.dp))
-        is MirrorPlane.Fixed -> Caption("In a plane fixed where it was", Modifier.padding(vertical = 4.dp))
-    }
-    if (reflectsIn == ReflectsIn.Face) {
-        TextButton(onClick = { session.view.pickingFace = if (picking) null else feature }) {
-            Text(if (picking) "Picking a face" else "Pick a face")
-        }
-    }
+    ReadOnlyRow("Reflects", session.repeatedName(definition.source, definition.body))
+    PlaneChoice(session, feature, definition.plane, set)
     Targets(session, feature, definition.operation)
 }
+
+/** What a pattern or a mirror repeats, as the elements panel names it: the body picked, or the feature. */
+private fun Session.repeatedName(source: FeatureId, body: BodyId?): String =
+    body?.let { bodyName(this, it.value) } ?: part.features.firstOrNull { it.id == source }?.name ?: source.value
 
 /** How a pattern places its copies, as its inspector offers it. */
 private enum class Spread(val label: String) { ALONG("Along"), AROUND("Around"), PATH("Path") }
@@ -574,7 +556,7 @@ private fun spreadOf(placement: Placement): Spread = when (placement) {
     is Placement.Path -> Spread.PATH
 }
 
-/** Along the path sketch [sketch] draws: its lines and arcs joined end to end, or its circle where it draws only circles. */
+/** Along the path sketch [sketch] draws: its lines and arcs meeting end to end, or its circle where it draws only circles. */
 private fun Session.pathAlong(sketch: FeatureId): Placement.Path {
     val curves = (part.feature(sketch).definition as FeatureDefinition.Sketch).sketch.curves
     return Placement.Path(sketch, curves.filterNot { it is SketchCurve.Circle }.ifEmpty { curves.take(1) }.map { it.id })
@@ -586,21 +568,80 @@ private const val PATH_DISTANCE = "10 mm"
 /** A cut with a plane: the construction plane it cuts with, the side it keeps, and its targets. */
 @Composable
 private fun PlaneCutEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.PlaneCut) {
-    val planes = session.constructionPlanes()
-    val named = { id: FeatureId -> planes.firstOrNull { it.id == id }?.name ?: "$id" }
     val set = { next: FeatureDefinition.PlaneCut -> session.update(feature) { it.copy(definition = next) } }
-    Choice("Plane", (planes.map { it.id } + definition.plane).distinct(), definition.plane, named) { set(definition.copy(plane = it)) }
+    PlaneChoice(session, feature, definition.plane) { set(definition.copy(plane = it)) }
     Choice("Keeps", listOf(false, true), definition.flipped, { if (it) "In front" else "Behind" }) { set(definition.copy(flipped = it)) }
     Targets(session, feature, definition.operation)
 }
 
-/** What a mirror reflects in, as its inspector offers it: a plane parallel to the model's, a construction plane, or a face. */
-private sealed interface ReflectsIn {
-    data object Principal : ReflectsIn
+/**
+ * The plane [feature] reads, [current], chosen and set by [set]: a plane parallel to the model's through a point, a
+ * construction plane, or a flat face picked next in the view.
+ */
+@Composable
+private fun PlaneChoice(session: Session, feature: FeatureId, current: PlaneReference, set: (PlaneReference) -> Unit) {
+    val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
+    val planes = session.constructionPlanes()
+    val picking = session.view.pickingFace == feature
+    val chosen = if (picking) {
+        PlaneOption.Face
+    } else {
+        when (val plane = current) {
+            is PlaneReference.Principal -> PlaneOption.Principal
+            is PlaneReference.Construction -> PlaneOption.Construction(plane.feature)
+            is PlaneReference.Face -> PlaneOption.Face
+            // A plane fixed when its link was cut shows what it was read from.
+            is PlaneReference.Fixed -> when (val from = plane.plane.from) {
+                is Link.Plane -> PlaneOption.Construction(from.plane)
+                is Link.Face -> PlaneOption.Face
+                is Link.Sketch, null -> PlaneOption.Principal
+            }
+        }
+    }
+    val options = listOf(PlaneOption.Principal) + planes.map { PlaneOption.Construction(it.id) } + PlaneOption.Face
+    val named = { option: PlaneOption ->
+        when (option) {
+            PlaneOption.Principal -> "Plane"
+            PlaneOption.Face -> "Face"
+            is PlaneOption.Construction -> planes.firstOrNull { it.id == option.plane }?.name ?: "${option.plane}"
+        }
+    }
+    Choice("In", options, chosen, named) { option ->
+        session.view.pickingFace = null
+        when (option) {
+            PlaneOption.Principal -> if (current !is PlaneReference.Principal) set(PlaneReference.Principal())
+            is PlaneOption.Construction -> set(PlaneReference.Construction(option.plane))
+            // The face picked next in the view.
+            PlaneOption.Face -> if (current !is PlaneReference.Face) session.view.pickingFace = feature
+        }
+    }
+    when (val plane = current) {
+        is PlaneReference.Principal -> {
+            Choice("Parallel to", SketchPlane.entries, plane.plane, SketchPlane::name) { set(plane.copy(plane = it)) }
+            AXES.forEachIndexed { index, axis ->
+                NumberField("Through $axis", plane.origin[index], length, { written ->
+                    set(plane.copy(origin = plane.origin.mapIndexed { at, old -> if (at == index) written else old }))
+                })
+            }
+        }
+        is PlaneReference.Construction -> Unit
+        is PlaneReference.Face -> Caption("In the plane of ${session.describe(plane.link)}", Modifier.padding(vertical = 4.dp))
+        is PlaneReference.Fixed -> Caption("In a plane fixed where it was", Modifier.padding(vertical = 4.dp))
+    }
+    if (chosen == PlaneOption.Face) {
+        TextButton(onClick = { session.view.pickingFace = if (picking) null else feature }) {
+            Text(if (picking) "Picking a face" else "Pick a face")
+        }
+    }
+}
 
-    data class Construction(val plane: FeatureId) : ReflectsIn
+/** A plane as the inspector offers it: one parallel to the model's, a construction plane, or a face. */
+private sealed interface PlaneOption {
+    data object Principal : PlaneOption
 
-    data object Face : ReflectsIn
+    data class Construction(val plane: FeatureId) : PlaneOption
+
+    data object Face : PlaneOption
 }
 
 /** The part's construction planes of either kind: parallel to one of the model's planes, or through three points. */
@@ -748,8 +789,8 @@ private fun BodyInspector(session: Session, body: BodyId) {
         }
     }
     Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { session.view.setHidden(body, !hidden) }) { Text(if (hidden) "Show" else "Hide") }
-        OutlinedButton(onClick = { session.view.isolate(setOf(body)) }) { Text("Isolate") }
+        OutlinedButton(onClick = { session.view.setHidden(Showing(setOf(body)), !hidden) }) { Text(if (hidden) "Show" else "Hide") }
+        OutlinedButton(onClick = { session.view.isolate(Showing(setOf(body))) }) { Text("Isolate") }
     }
 }
 

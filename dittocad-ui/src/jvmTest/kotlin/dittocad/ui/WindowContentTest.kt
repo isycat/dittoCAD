@@ -51,6 +51,8 @@ class WindowContentTest {
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
         setContent { App(Workspace(bracket)) }
         assertEquals(listOf("boss"), texts(ELEMENT_ROW))
+        assertEquals(listOf("plate extrude", "slots cut"), texts(VOLUME_ROW), "the boss stands folded")
+        onNodeWithContentDescription("Unfold").performClick()
         assertEquals(listOf("disc extrude", "bore cut", "plate extrude", "slots cut"), texts(VOLUME_ROW))
         onNodeWithContentDescription("Edit in place").performClick()
         assertEquals(ElementId("E1"), bracket.view.editing)
@@ -324,8 +326,10 @@ class WindowContentTest {
         onNodeWithText("Commands").performClick()
         assertTrue(workspace.paletteOpen)
         onNodeWithTag(COMMAND_PALETTE_FIELD).assertIsFocused()
-        onNodeWithText("Frame all").assertExists()
         onNodeWithText("Ctrl+Z").assertExists()
+        // The palette lists more commands than it shows at once: one further down found by typing it.
+        onNodeWithTag(COMMAND_PALETTE_FIELD).performTextInput("Frame")
+        onNodeWithText("Frame all").assertExists()
         onNodeWithTag(COMMAND_PALETTE_FIELD).performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
         assertTrue(!workspace.paletteOpen, "Escape closes the palette")

@@ -21,11 +21,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
@@ -68,24 +63,20 @@ private fun InlineValue(definition: String, check: (String) -> FieldCheck, onCom
     var text by remember(definition) { mutableStateOf(bare(definition)) }
     val result = check(text)
     var focused by remember { mutableStateOf(false) }
+
+    // Checked as it is taken: Escape may have put the value back since the last composition.
     fun commit() {
-        val valid = result as? FieldCheck.Valid ?: return
+        val valid = check(text) as? FieldCheck.Valid ?: return
         if (valid.definition != definition) onCommit(valid.definition)
     }
+    val home = LocalHome.current
     Field(
         text,
         { text = it },
         modifier.onFocusChanged { state ->
-            if (focused && !state.isFocused) if (result is FieldCheck.Valid) commit() else text = bare(definition)
+            if (focused && !state.isFocused) if (check(text) is FieldCheck.Valid) commit() else text = bare(definition)
             focused = state.isFocused
-        }.onPreviewKeyEvent { event ->
-            val down = event.type == KeyEventType.KeyDown
-            when {
-                down && event.key == Key.Enter -> true.also { commit() }
-                down && event.key == Key.Escape -> true.also { text = bare(definition) }
-                else -> false
-            }
-        },
+        }.valueKeys(home, take = { commit() }, putBack = { text = bare(definition) }),
         invalid = result is FieldCheck.Invalid,
     )
 }

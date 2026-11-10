@@ -10,13 +10,18 @@ internal class PlaneOf(val normal: Vec3, val offset: Double) {
 }
 
 /**
- * Triangles as the viewport paints them. Each corner has a place, a normal and the id of its face, and each triangle
- * has three corners, wound counterclockwise about the outward normal, and its plane. Corners belong to one face, so a
- * face's colour never bleeds into its neighbour's.
+ * Triangles as the viewport paints them. Each corner has a place, a normal, the id of its face and how much of its
+ * face's opacity it has, all of it but on a sheet that fades; each triangle has three corners, wound counterclockwise
+ * about the outward normal, and its plane. Corners belong to one face, so a face's colour never bleeds into its
+ * neighbour's.
  */
 internal class PaintMesh {
     private val places = Doubles()
     private val normals = Doubles()
+
+    /** How much of its face's opacity each corner has, by the corner's index: all of it but on a sheet that fades. */
+    val fades = Doubles()
+
     private val faces = Ints()
     private val corners = Ints()
     private val planes = mutableListOf<PlaneOf>()
@@ -41,14 +46,15 @@ internal class PaintMesh {
 
     fun plane(triangle: Int): PlaneOf = planes[triangle]
 
-    /** A new corner; returns its index. */
-    fun addCorner(place: Vec3, normal: Vec3, face: Int): Int {
+    /** A new corner, with [fade] of its face's opacity; returns its index. */
+    fun addCorner(place: Vec3, normal: Vec3, face: Int, fade: Double = 1.0): Int {
         places.add(place.x)
         places.add(place.y)
         places.add(place.z)
         normals.add(normal.x)
         normals.add(normal.y)
         normals.add(normal.z)
+        fades.add(fade)
         faces.add(face)
         return cornerCount - 1
     }
@@ -66,7 +72,7 @@ internal class PaintMesh {
     fun addBetween(from: Int, to: Int, fraction: Double): Int {
         val place = place(from) + (place(to) - place(from)) * fraction
         val normal = (normal(from) + (normal(to) - normal(from)) * fraction).normalized()
-        return addCorner(place, normal, faceOf(from))
+        return addCorner(place, normal, faceOf(from), fades[from] + (fades[to] - fades[from]) * fraction)
     }
 
     companion object {

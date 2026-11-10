@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.FilterNone
@@ -64,7 +65,11 @@ fun RowScope.SketchActions(workspace: Workspace, session: Session) {
     ToolButton(Icons.Outlined.LineStyle, "Construction" + keysOf(workspace, SketchCommands.CONSTRUCTION), lit = mode.construction) {
         workspace.runCommand(SketchCommands.CONSTRUCTION)
     }
-    listOf(SketchCommands.OFFSET to Icons.Outlined.FilterNone, SketchCommands.MIRROR to Icons.Outlined.Flip).forEach { (id, icon) ->
+    listOf(
+        SketchCommands.OFFSET to Icons.Outlined.FilterNone,
+        SketchCommands.MIRROR to Icons.Outlined.Flip,
+        SketchCommands.SPLIT to Icons.AutoMirrored.Outlined.CallSplit,
+    ).forEach { (id, icon) ->
         val command = workspace.commands.firstOrNull { it.id == id }
         ToolButton(
             icon,

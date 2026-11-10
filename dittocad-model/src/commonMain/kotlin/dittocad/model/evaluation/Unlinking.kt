@@ -12,8 +12,8 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.FixedPlane
 import dittocad.model.document.Link
-import dittocad.model.document.MirrorPlane
 import dittocad.model.document.Part
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
 import dittocad.model.document.SketchCurve
@@ -43,7 +43,8 @@ private fun Part.frozenDefinition(feature: FeatureId, link: Link, evaluation: Ev
                 fixedAxis(definition.axis, it.sketch, evaluation)
             }?.let { definition.copy(profile = outline, axis = it) }
         }
-        is FeatureDefinition.Mirror -> fixed?.let { definition.copy(plane = MirrorPlane.Fixed(it)) }
+        is FeatureDefinition.Mirror -> fixed?.let { definition.copy(plane = PlaneReference.Fixed(it)) }
+        is FeatureDefinition.PlaneCut -> fixed?.let { definition.copy(plane = PlaneReference.Fixed(it)) }
         is FeatureDefinition.Sketch -> fixed?.let {
             definition.copy(sketch = definition.sketch.copy(face = null, faceLink = null, on = null, fixed = it))
         }
@@ -58,7 +59,8 @@ fun Part.frozenOf(feature: FeatureId): List<Link> = when (val definition = featu
         (definition.extent as? Extent.UpToFixed)?.plane?.from,
     )
     is FeatureDefinition.Revolve -> listOfNotNull((definition.profile as? ProfileDefinition.Frozen)?.from)
-    is FeatureDefinition.Mirror -> listOfNotNull((definition.plane as? MirrorPlane.Fixed)?.plane?.from)
+    is FeatureDefinition.Mirror -> listOfNotNull((definition.plane as? PlaneReference.Fixed)?.plane?.from)
+    is FeatureDefinition.PlaneCut -> listOfNotNull((definition.plane as? PlaneReference.Fixed)?.plane?.from)
     is FeatureDefinition.Sketch -> listOfNotNull(definition.sketch.fixed?.from)
     else -> emptyList()
 }
@@ -86,11 +88,8 @@ private fun linkedDefinition(definition: FeatureDefinition, link: Link): Feature
     is FeatureDefinition.Revolve -> profileOf(link)?.let {
         definition.copy(profile = it, axis = (link as? Link.Sketch)?.axis ?: definition.axis)
     }
-    is FeatureDefinition.Mirror -> when (link) {
-        is Link.Plane -> MirrorPlane.Construction(link.plane)
-        is Link.Face -> MirrorPlane.Face(link.face)
-        is Link.Sketch -> null
-    }?.let { definition.copy(plane = it) }
+    is FeatureDefinition.Mirror -> planeOf(link)?.let { definition.copy(plane = it) }
+    is FeatureDefinition.PlaneCut -> planeOf(link)?.let { definition.copy(plane = it) }
     is FeatureDefinition.Sketch -> when (link) {
         is Link.Plane -> definition.sketch.copy(fixed = null, on = link.plane)
         is Link.Face -> definition.sketch.copy(fixed = null, faceLink = link.face)
@@ -126,4 +125,11 @@ private fun Part.fixedAxis(axis: RevolveAxis, sketch: FeatureId, evaluation: Eva
         val end = line?.let { points?.get(it.end) }
         if (start == null || end == null) null else RevolveAxis.Fixed(listOf(start.x, start.y), listOf(end.x - start.x, end.y - start.y))
     }
+}
+
+/** The plane [link] names, for a mirror or a cut by a plane to read again; null for a sketch. */
+private fun planeOf(link: Link): PlaneReference? = when (link) {
+    is Link.Plane -> PlaneReference.Construction(link.plane)
+    is Link.Face -> PlaneReference.Face(link.face)
+    is Link.Sketch -> null
 }

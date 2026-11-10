@@ -78,7 +78,7 @@ internal fun segment(from: Vertex, to: Vertex): Edge {
 internal fun walk(start: Vertex, edges: List<Edge>): List<Coedge> = edges.fold(emptyList<Coedge>()) { walked, _ ->
     val at = walked.lastOrNull()?.endVertex ?: start
     val next = edges.firstOrNull { edge -> walked.none { it.edge === edge } && (edge.startVertex === at || edge.endVertex === at) }
-        ?: fail(FailureKind.INVALID_RESULT, "a blend's boundary does not join up", listOf(at.position))
+        ?: fail(FailureKind.INVALID_RESULT, "a blend's boundary does not close", listOf(at.position))
     walked + Coedge(next, next.startVertex === at)
 }
 

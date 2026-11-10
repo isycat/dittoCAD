@@ -47,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -63,6 +64,10 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -110,7 +115,8 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
     DittoTheme {
         CompositionLocalProvider(LocalTyping provides typing, LocalHome provides home, LocalCodeTheme provides workspace.codeThemes.theme) {
             val keys = Modifier.focusRequester(home).focusable().onKeyEvent { handleKey(workspace, it) }
-            Surface(Modifier.fillMaxSize().testTag(APP_ROOT).then(keys), color = MaterialTheme.colorScheme.background) {
+            val sideButtons = Modifier.pointerInput(workspace) { stepOnSideButtons(workspace) }
+            Surface(Modifier.fillMaxSize().testTag(APP_ROOT).then(keys).then(sideButtons), color = MaterialTheme.colorScheme.background) {
                 Box {
                     Column(Modifier.fillMaxSize()) {
                         DittoTitleBar(workspace, window, icon)
@@ -127,6 +133,24 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
                 }
             }
         }
+    }
+}
+
+/**
+ * The mouse's back and forward buttons, pressed anywhere in the window, step back and forward through where the user has
+ * been, as the keys bound to the same commands do; nothing under the pointer sees the press.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+private suspend fun PointerInputScope.stepOnSideButtons(workspace: Workspace) = awaitPointerEventScope {
+    while (true) {
+        val event = awaitPointerEvent(PointerEventPass.Initial)
+        val command = when (event.button.takeIf { event.type == PointerEventType.Press }) {
+            PointerButton.Back -> Commands.PREVIOUS
+            PointerButton.Forward -> Commands.NEXT
+            else -> continue
+        }
+        workspace.runCommand(command)
+        event.changes.forEach { it.consume() }
     }
 }
 
@@ -422,7 +446,15 @@ private fun ContextMenu(workspace: Workspace, at: Offset, close: () -> Unit) {
     val groups = listOf(
         workspace.selectionActions(),
         listOf(Commands.FRAME_ALL, Commands.SHOW_ALL, Commands.CLEAR_SELECTION).map { id -> workspace.commands.first { it.id == id } },
-        listOf(SketchCommands.NEW_SKETCH, Commands.ADD_BOX, Commands.ADD_CYLINDER).map { id -> workspace.commands.first { it.id == id } },
+        listOf(
+            SketchCommands.NEW_SKETCH,
+            Commands.ADD_BOX,
+            Commands.ADD_CYLINDER,
+            Commands.ADD_PLANE,
+            Commands.ADD_LINE,
+            Commands.ADD_RAY,
+            Commands.ADD_POINT,
+        ).map { id -> workspace.commands.first { it.id == id } },
     ).filter { it.isNotEmpty() }
     Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
         DropdownMenu(expanded = true, onDismissRequest = close) {

@@ -18,9 +18,10 @@ class Painted(val positions: FloatArray, val colors: IntArray, val faces: IntArr
  * How a view is painted, besides its faces' own colours:
  * - [marks]: a mark per face id, index 0 unused;
  * - [edges]: the colour edges are painted in;
- * - [lineWidth]: the edges' width in pixels.
+ * - [lineWidth]: the edges' width in pixels;
+ * - [sheets]: each sheet's colour, as ARGB, its alpha the most of it that shows, in the order the sheets were given.
  */
-class Look(val marks: List<Mark?>, val edges: Rgb, val lineWidth: Double)
+class Look(val marks: List<Mark?>, val edges: Rgb, val lineWidth: Double, val sheets: List<Int> = emptyList())
 
 /**
  * Paints views of [order], one per camera. Faces are lit by a key light from above and left of the view, by a light
@@ -74,6 +75,13 @@ class Painter(private val order: DepthOrder) {
     private fun shade(view: View, look: Look) {
         for (corner in 0 until mesh.cornerCount) {
             val face = mesh.faceOf(corner)
+            // A sheet is unlit, as see-through as its colour and its fade there say.
+            val sheet = order.sheetOf(face)
+            if (sheet >= 0) {
+                val colour = look.sheets.getOrElse(sheet) { 0 }
+                shades[corner] = withAlpha(colour, (colour ushr ALPHA_SHIFT) / MAX_CHANNEL.toDouble() * mesh.fades[corner])
+                continue
+            }
             val normal = Vec3(mesh.normalAxis(corner, 0), mesh.normalAxis(corner, 1), mesh.normalAxis(corner, 2))
             val lit = order.colors[face].lit(view.light(normal))
             shades[corner] = look.marks.getOrNull(face)?.let { blend(lit, it) } ?: lit

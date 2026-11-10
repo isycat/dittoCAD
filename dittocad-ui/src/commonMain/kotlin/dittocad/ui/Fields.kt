@@ -36,11 +36,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -117,14 +113,39 @@ fun Field(
     val interaction = remember { MutableInteractionSource() }
     val style = look.style()
     val typing = LocalTyping.current
+    // Focused, it selects what it holds, as every field does, the caret the click puts down giving way to that.
+    var field by remember { mutableStateOf(TextFieldValue(value)) }
+    var selectingSince by remember { mutableStateOf<TimeMark?>(null) }
+    val slowClicks = Modifier.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.type == PointerEventType.Release && selectingSince != null) selectingSince = TimeSource.Monotonic.markNow()
+            }
+        }
+    }
+    val shown = if (field.text == value) field else TextFieldValue(value, TextRange(value.length))
     BasicTextField(
-        value,
-        onValueChange = onValueChange,
+        shown,
+        onValueChange = { next ->
+            val placing = selectingSince?.let { it.elapsedNow() < SELECTING } == true && next.text == shown.text
+            field = if (placing) next.copy(selection = TextRange(0, next.text.length)) else next
+            if (!placing) selectingSince = null
+            if (next.text != shown.text) onValueChange(next.text)
+        },
         textStyle = style,
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         singleLine = singleLine,
         interactionSource = interaction,
-        modifier = modifier.hoverable(interaction).onFocusChanged { typing(it.isFocused) },
+        modifier = modifier.hoverable(interaction).then(slowClicks).onFocusChanged { state ->
+            typing(state.isFocused)
+            val whole = shown.selection.let { it.min == 0 && it.max == shown.text.length }
+            if (state.isFocused && selectingSince == null && !whole) {
+                field = shown.copy(selection = TextRange(0, shown.text.length))
+                selectingSince = TimeSource.Monotonic.markNow()
+            }
+            if (!state.isFocused) field = shown.copy(selection = TextRange(shown.text.length))
+        },
         decorationBox = { inner -> FieldFrame(look, interaction, value.isEmpty(), inner) },
     )
 }
@@ -280,6 +301,8 @@ fun NumberField(
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 if (event.type == PointerEventType.Press && event.keyboardModifiers.isCtrlPressed) ctrlClicked = true
+                // The click that focused it puts its caret down as it is let go, however long it was held.
+                if (event.type == PointerEventType.Release && selectingSince != null) selectingSince = TimeSource.Monotonic.markNow()
                 val at = event.changes.first().position
                 lit = layout?.takeIf { event.keyboardModifiers.isCtrlPressed && event.type != PointerEventType.Exit }?.let { laid ->
                     val offset = laid.getOffsetForPosition(Offset(at.x - inset, laid.size.height / 2f))
@@ -304,21 +327,11 @@ fun NumberField(
             onCommit(now.definition)
         }
     }
-    val keys = Modifier.onPreviewKeyEvent { event ->
-        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-        when (event.key) {
-            Key.Enter -> {
-                if (!(event.isCtrlPressed && nameAt(value.text, value.selection.start)?.let(goTo) == true)) commit(entered = true)
-                true
-            }
-            Key.Escape -> {
-                value = TextFieldValue(definition)
-                home?.requestFocus()
-                true
-            }
-            else -> false
-        }
-    }
+    val keys = Modifier.valueKeys(
+        home,
+        take = { ctrl -> if (!(ctrl && nameAt(value.text, value.selection.start)?.let(goTo) == true)) commit(entered = true) },
+        putBack = { value = TextFieldValue(definition) },
+    )
     var focused by remember { mutableStateOf(false) }
     Column(modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -504,5 +517,5 @@ fun <T> Choice(
 
 /** The width of the labels before fields and choices, so they line up down a panel. */
 val LABEL_WIDTH = 84.dp
-private val CHOICE_HEIGHT = 28.dp
+internal val CHOICE_HEIGHT = 28.dp
 private val CHOICE_ICON = 18.dp

@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.model.document.Direction
 import dittocad.model.document.Extent
+import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -17,6 +18,8 @@ import dittocad.model.document.SketchPlane
 import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.planeOf
 import dittocad.numbers.Precision
+import kotlin.math.abs
+import kotlin.math.sign
 
 /**
  * Makes a sketch on the flat [face], or on the construction plane [on], or with neither on [plane] through [origin], in
@@ -27,9 +30,11 @@ fun Session.newSketch(
     plane: SketchPlane = SketchPlane.XY,
     origin: List<String> = SketchDefinition().origin,
     on: FeatureId? = null,
+    faceLink: FaceLink? = null,
 ) {
     val name = freeName("sketch", part.features.map { it.name })
-    val (next, id) = part.adding(name, FeatureDefinition.Sketch(SketchDefinition(plane, origin, face, on = on)), element = view.editing)
+    val definition = SketchDefinition(plane, origin, face, on = on, faceLink = faceLink)
+    val (next, id) = part.adding(name, FeatureDefinition.Sketch(definition), element = view.editing)
     change(next)
     openSketch(id)
 }
@@ -43,6 +48,7 @@ fun Session.openSketch(sketch: FeatureId) {
     view.sketch.open(sketch)
     val frame = evaluation.sketches[sketch]?.frame ?: sketchOf(this, sketch)?.let { definition ->
         definition.face?.let { planeOf(it, evaluation.bodies.values) }
+            ?: definition.faceLink?.let { link -> planeOf(FaceReference(link.made), listOfNotNull(evaluation.bodies[link.body])) }
             ?: runCatching { planeOf(definition, evaluation.parameters.inScope) }.getOrNull()
     }
     frame?.let { view.turning = it.z }
@@ -87,6 +93,12 @@ fun Session.sweepSketch(sketch: FeatureId, sweep: Sweep) {
     val (next, id) = part.adding(name, definition, element = feature.element)
     change(next)
     view.select(Selection.Feature(id))
+    // Looked at square on, as a sketch is drawn, what it sweeps would show as its outline, its depth and the handle
+    // that drags it pointing at the eye: the view turns three-quarters about the sketch, on the side it was seen from.
+    evaluation.sketches[sketch]?.frame?.let { frame ->
+        val towards = view.camera.facing dot frame.z
+        if (abs(towards) > SQUARE_ON) view.turning = frame.x - frame.y + frame.z * sign(towards)
+    }
 }
 
 /**
@@ -163,6 +175,9 @@ fun startingAngle(radians: Double): String = HUNDREDTHS.angle(radians)
 // How deep a new extrusion starts, of a sketch or of a face, and the finest step a new dimension starts at, through the
 // one formatter.
 internal const val DEPTH = "10 mm"
+
+// A view this nearly along a sketch's normal looks at it square on.
+private const val SQUARE_ON = 0.97
 private val HUNDREDTHS get() = Units.shown.copy(precision = Precision(decimals = 2, significant = 1, finest = 2))
 
 /**

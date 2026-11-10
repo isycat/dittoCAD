@@ -9,15 +9,20 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import dittocad.kernel.geometry.Plane
+import dittocad.model.document.BodyId
+import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchPlane
-import dittocad.model.evaluation.baseOf
+import dittocad.model.evaluation.DatumGeometry
+import dittocad.model.evaluation.linkTo
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import kotlin.math.abs
 
-/** Where a new sketch can be drawn: on a plane through the origin, or on a flat face of the part. */
+/** Where a new sketch can be drawn: on a plane through the origin, on a construction plane, or on a flat face of the part. */
 sealed interface SketchPlace {
     data class OnPlane(val plane: OriginPlane) : SketchPlace
+
+    data class OnDatum(val plane: FeatureId) : SketchPlace
 
     data class OnFace(val face: FaceKey) : SketchPlace
 }
@@ -32,14 +37,17 @@ val OriginPlane.sketchPlane: SketchPlane
 
 /**
  * Where a click at [pixel] would put a new sketch: the face of the part the pointer is over, among those [reaches]
- * allows, where it is flat; away from the part, the nearest plane through the origin the pointer is over, within [half]
- * of the origin. The planes are drawn see-through over the part, so the face one sees wins over a plane in front of it.
- * Null over a curved face, and over nothing.
+ * allows, where it is flat, or a construction plane of [datums] in front of it, as picking chooses between them; away
+ * from both, the nearest plane through the origin the pointer is over, within [half] of the origin. The origin planes
+ * are drawn see-through over the part, so the face one sees wins over one in front of it. Null over a curved face, and
+ * over nothing.
  */
-fun placeAt(aim: Aim, pixel: Offset, half: Double, reaches: (FaceKey) -> Boolean): SketchPlace? {
+fun placeAt(aim: Aim, pixel: Offset, half: Double, datums: Datums, reaches: (FaceKey) -> Boolean): SketchPlace? {
     val (width, height) = aim.size
     val ray = aim.camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), width, height)
     val face = aim.picking.hitAt(ray)?.takeIf { (key, _) -> reaches(key) }
+    val planes = datums.shown.filterValues { it is DatumGeometry.Plane }
+    val datum = datumAt(planes, datums.reach, aim, pixel, 0f)?.takeIf { hit -> face == null || hit.depth < face.second }
     val plane = OriginPlane.entries.mapNotNull { plane ->
         val along = ray.direction dot plane.normal
         if (abs(along) < PARALLEL) return@mapNotNull null
@@ -48,6 +56,7 @@ fun placeAt(aim: Aim, pixel: Offset, half: Double, reaches: (FaceKey) -> Boolean
         (plane to distance).takeIf { distance >= ray.from && plane.holds(point, half) }
     }.minByOrNull { it.second }
     return when {
+        datum != null -> SketchPlace.OnDatum(datum.feature)
         face != null -> face.first.takeIf { it.face.surface is Plane && toolOf(it.body) == null }?.let { SketchPlace.OnFace(it) }
         else -> plane?.let { SketchPlace.OnPlane(it.first) }
     }
@@ -57,19 +66,29 @@ fun placeAt(aim: Aim, pixel: Offset, half: Double, reaches: (FaceKey) -> Boolean
 fun Session.newSketchAt(place: SketchPlace) {
     when (place) {
         is SketchPlace.OnPlane -> newSketch(plane = place.plane.sketchPlane)
-        is SketchPlace.OnFace -> newSketch(face = baseOf(place.face.face.name))
+        is SketchPlace.OnDatum -> newSketch(on = place.plane)
+        // On a face, the sketch keeps a lasting link to it, which finds the face again however the part changes.
+        is SketchPlace.OnFace -> newSketch(faceLink = linkTo(BodyId(place.face.body), place.face.face.name))
     }
 }
 
-/** The face a place lights in the model while a sketch is being placed. */
-fun SketchPlace?.face(): FaceKey? = (this as? SketchPlace.OnFace)?.face
+/** What a place lights in the model while a sketch is being placed: the face, or the construction plane. */
+fun SketchPlace?.lit(): Pick? = when (this) {
+    is SketchPlace.OnFace -> Pick.OnFace(face)
+    is SketchPlace.OnDatum -> Pick.OnDatum(plane)
+    is SketchPlace.OnPlane, null -> null
+}
 
-/** What a click would do now, for the heads-up while a sketch is being placed. */
-fun placingText(aimed: SketchPlace?): String = when (aimed) {
+/** What a click would do now, for the heads-up while a sketch is being placed, construction planes by [name]. */
+fun placingText(aimed: SketchPlace?, name: (FeatureId) -> String): String = when (aimed) {
     null -> "Pick a plane or a flat face"
     is SketchPlace.OnPlane -> "Sketch on the ${aimed.plane.name} plane"
+    is SketchPlace.OnDatum -> "Sketch on ${name(aimed.plane)}"
     is SketchPlace.OnFace -> "Sketch on the face"
 }
+
+/** The construction geometry the view [shown], where [reach] draws it. */
+class Datums(val shown: Map<FeatureId, DatumGeometry>, val reach: DatumReach)
 
 /** The planes through the origin, while a sketch is being placed: each faint, the one aimed at strong. */
 @Composable

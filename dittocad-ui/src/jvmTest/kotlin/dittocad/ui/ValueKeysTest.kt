@@ -1,0 +1,139 @@
+package dittocad.ui
+
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.v2.runComposeUiTest
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** Every kind of value field keeps one rule (owner report 240): Enter takes what is typed, Escape puts the value back. */
+@OptIn(ExperimentalTestApi::class)
+class ValueKeysTest {
+    private val sample = Session(SampleModel.document(), SampleModel.TITLE)
+    private val plate = FeatureId("F1")
+
+    private fun SemanticsNodeInteraction.press(key: Key) = performKeyInput { pressKey(key) }
+
+    private fun ComposeUiTest.onModel(label: String) =
+        onNode(hasTestTag("$NUMBER_FIELD:$label") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))
+
+    private fun distance() = (sample.part.feature(plate).definition as FeatureDefinition.Extrude).distance
+
+    @Test
+    fun aNumberFieldInTheInspectorTakesOnEnterAndPutsBackOnEscape() = runComposeUiTest {
+        setContent { App(Workspace(sample)) }
+        val field = onNodeWithTag("$NUMBER_FIELD:thickness")
+        field.performTextReplacement("25")
+        field.press(Key.Escape)
+        waitForIdle()
+        assertEquals("20 mm", sample.part.parameters.single { it.name == "thickness" }.expression, "Escape takes nothing")
+        field.assert(hasText("20 mm"))
+        field.performTextReplacement("25")
+        field.press(Key.Enter)
+        waitForIdle()
+        assertEquals("25 mm", sample.part.parameters.single { it.name == "thickness" }.expression, "Enter takes it")
+    }
+
+    @Test
+    fun theSizeEditorOnTheModelTakesOnEnterAndClosesWithNothingTakenOnEscape() = runComposeUiTest {
+        setContent { App(Workspace(sample)) }
+        sample.view.select(Selection.Feature(plate))
+        val before = sample.part
+        onNodeWithTag("$DRIVEN_SIZE:Distance").performClick()
+        onModel("Distance").performTextReplacement("25")
+        onModel("Distance").press(Key.Escape)
+        waitForIdle()
+        onNodeWithTag(SIZE_EDITOR).assertDoesNotExist()
+        assertEquals(before, sample.part, "Escape puts it back: nothing is taken as the editor closes")
+        onNodeWithTag("$DRIVEN_SIZE:Distance").performClick()
+        onModel("Distance").performTextReplacement("25")
+        onModel("Distance").press(Key.Enter)
+        waitForIdle()
+        onNodeWithTag(SIZE_EDITOR).assertDoesNotExist()
+        assertEquals("25 mm", distance(), "Enter takes it and closes the editor")
+        onNodeWithTag(APP_ROOT).assertIsFocused()
+    }
+
+    @Test
+    fun aNameFieldTakesOnEnterAndPutsBackOnEscape() = runComposeUiTest {
+        setContent { App(Workspace(sample)) }
+        sample.view.select(Selection.Feature(plate))
+        waitForIdle()
+        val inspector = hasAnyAncestor(hasTestTag("$PANEL:${Panel.INSPECTOR.title}"))
+        onNode(hasSetTextAction() and hasText("plate") and inspector).performTextReplacement("base")
+        onNode(hasSetTextAction() and hasText("base") and inspector).press(Key.Escape)
+        waitForIdle()
+        assertEquals("plate", sample.part.feature(plate).name)
+        onNode(hasSetTextAction() and hasText("plate") and inspector).performTextReplacement("base")
+        onNode(hasSetTextAction() and hasText("base") and inspector).press(Key.Enter)
+        assertEquals("base", sample.part.feature(plate).name)
+    }
+
+    @Test
+    fun aNewParametersRowAddsOnEnterAndIsGivenUpOnEscape() = runComposeUiTest {
+        setContent { App(Workspace(sample)) }
+        val before = sample.part.parameters
+        onNodeWithContentDescription("Add parameter").performClick()
+        onNodeWithTag(NEW_PARAMETER_NAME).performTextInput("width")
+        onNodeWithTag(NEW_PARAMETER_NAME).press(Key.Escape)
+        waitForIdle()
+        onNodeWithTag(NEW_PARAMETER_NAME).assertDoesNotExist()
+        assertEquals(before, sample.part.parameters, "nothing added")
+    }
+
+    @Test
+    fun aFoldedPointsValueTakesOnEnterAndPutsBackOnEscape() = runComposeUiTest {
+        val hole = FeatureId("F3")
+        sample.view.select(Selection.Feature(hole))
+        setContent { App(Workspace(sample)) }
+        val origin = { (sample.part.feature(hole).definition as FeatureDefinition.Extrude).origin.first() }
+        val before = origin()
+        val x = onNodeWithTag("$XYZ_FIELD:Origin:x")
+        x.performTextReplacement("72")
+        x.press(Key.Escape)
+        waitForIdle()
+        assertEquals(before, origin(), "Escape takes nothing")
+        x.performTextReplacement("72")
+        x.press(Key.Enter)
+        waitForIdle()
+        assertEquals("72 mm", origin())
+    }
+
+    @Test
+    fun aRowRenamedInPlaceTakesOnEnterAndKeepsItsNameOnEscape() = runComposeUiTest {
+        val workspace = Workspace(sample)
+        setContent { App(workspace) }
+        sample.view.select(Selection.Feature(plate))
+        waitForIdle()
+        workspace.runKeys("F2")
+        waitForIdle()
+        onNodeWithTag(ROW_RENAME).performTextInput("base")
+        onNodeWithTag(ROW_RENAME).press(Key.Escape)
+        waitForIdle()
+        assertEquals("plate", sample.part.feature(plate).name)
+        workspace.runKeys("F2")
+        waitForIdle()
+        onNodeWithTag(ROW_RENAME).performTextInput("base")
+        onNodeWithTag(ROW_RENAME).press(Key.Enter)
+        assertEquals("base", sample.part.feature(plate).name)
+        waitForIdle()
+        onNodeWithTag(APP_ROOT).assertIsFocused()
+    }
+}

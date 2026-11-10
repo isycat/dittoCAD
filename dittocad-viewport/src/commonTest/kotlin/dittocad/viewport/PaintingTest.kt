@@ -7,8 +7,10 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -102,6 +104,39 @@ class PaintingTest {
     /** Whether pixel ([x], [y]) is within a pixel of a place where [frame] changes face. */
     private fun onBoundary(frame: RenderedFrame, x: Int, y: Int): Boolean =
         (-1..1).flatMap { dy -> (-1..1).map { dx -> frame.idAt(x + dx, y + dy) } }.toSet().size > 1
+
+    @Test
+    fun aSheetThroughABlockShowsWhereItIsInFrontAndIsHiddenWhereTheBlockIs() {
+        val scene = scene("block" to block)
+        // Across the block's middle, wider than it, as a construction plane is drawn.
+        val sheet = Sheet.fading(Vec3(15.0, 15.0, 15.0), Vec3.X, Vec3.Y, 60.0)
+        val see = 0x80FF0000.toInt()
+        val camera = Camera.framing(block.bounds, pitch = 1.2)
+        val painted = Painter(
+            DepthOrder.of(scene, listOf(sheet)),
+        ).paint(camera, width, height, Look(emptyList(), Rgb(0, 0, 0), 1.0, listOf(see)))
+        val ids = paintIds(painted)
+        val sheetId = scene.faces.size + 1
+        fun idAt(point: Vec3) = camera.project(point, width, height)?.pixel
+            ?.takeIf { it.x in 0.0..width - 1.0 && it.y in 0.0..height - 1.0 }?.let { ids[it.y.toInt() * width + it.x.toInt()] }
+        val top = idAt(Vec3(15.0, 15.0, 30.0))
+        assertTrue(top != sheetId && top != 0, "over the block's top, the top, in front of the sheet, shows: $top")
+        // Points of the sheet a little way out from the block, in the image.
+        val beside = (0 until 16).map { it * PI / 8 }.mapNotNull { idAt(Vec3(15.0 + 25 * cos(it), 15.0 + 25 * sin(it), 15.0)) }
+        assertTrue(beside.isNotEmpty() && sheetId in beside, "beside the block, the sheet shows: $beside")
+        val sheetColours = painted.faces.indices.filter { painted.faces[it] == sheetId }.map { painted.colors[it * 3] ushr 24 }
+        assertTrue(sheetColours.isNotEmpty() && sheetColours.all { it <= 0x80 }, "the sheet is see-through: $sheetColours")
+    }
+
+    @Test
+    fun aSheetIsWhollyThereAtItsMiddleAndFadesToNothingAtItsReach() {
+        val sheet = Sheet.fading(Vec3.ZERO, Vec3.X, Vec3.Y, 10.0, cells = 4)
+        val fadeAt = { u: Double, v: Double -> sheet.fades[sheet.corners.indexOf(Vec3(u, v, 0.0))] }
+        assertEquals(1.0, fadeAt(0.0, 0.0), "its middle")
+        assertEquals(0.0, fadeAt(10.0, 0.0), "the middle of its side, at its reach")
+        assertEquals(0.0, fadeAt(10.0, 10.0), "its corner")
+        assertTrue(fadeAt(5.0, 0.0) in 0.0..1.0 && fadeAt(5.0, 0.0) < 1.0 && fadeAt(5.0, 0.0) > 0.0, "fading between: ${fadeAt(5.0, 0.0)}")
+    }
 
     @Test
     fun aParallelViewDrawsEqualEdgesEquallyLongWhateverTheirDepth() {

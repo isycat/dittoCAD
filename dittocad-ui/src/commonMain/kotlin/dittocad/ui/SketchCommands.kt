@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Backspace
+import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.outlined.Adjust
 import androidx.compose.material.icons.outlined.Autorenew
@@ -30,7 +31,7 @@ import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.ui.graphics.vector.ImageVector
 import dittocad.kernel.geometry.Plane
-import dittocad.model.document.Datum
+import dittocad.model.document.BodyId
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -38,8 +39,11 @@ import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
+import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.baseOf
+import dittocad.model.evaluation.linkTo
+import dittocad.model.evaluation.splittingSketch
 import dittocad.viewport.FaceKey
 
 /** The commands that make, draw and constrain sketches. */
@@ -53,6 +57,7 @@ object SketchCommands {
     const val MIRROR = "sketch.mirror"
     const val OFFSET = "sketch.offset"
     const val CONSTRUCTION = "sketch.construction"
+    const val SPLIT = "sketch.split"
 
     /** The command that draws with [tool]. */
     fun toolCommand(tool: SketchTool) = "sketch.tool.${tool.name.lowercase()}"
@@ -84,6 +89,12 @@ object SketchCommands {
         }
     }
 
+    /** The curves picked in the open sketch to split into a sketch of their own: some of its curves, not all. */
+    private fun Workspace.splitPicked(): Set<dittocad.model.document.SketchCurveId>? = openSketch()?.let { (part, sketch) ->
+        val curves = sketchOf(part, sketch)?.curves.orEmpty().map { it.id }.toSet()
+        part.view.sketch.picked.filterIsInstance<SketchItem.Curve>().map { it.id }.toSet().takeIf { it.isNotEmpty() && it != curves }
+    }
+
     /** The mirror what is picked in the open sketch asks for, if any. */
     private fun Workspace.mirrorPicked(): Mirror? = openSketch()?.let { (part, sketch) ->
         sketchOf(part, sketch)?.let { mirrorOf(it, part.view.sketch.picked) }
@@ -96,10 +107,10 @@ object SketchCommands {
 
     /** Where the selection would put a new sketch: on the flat face picked, or on the construction plane selected. */
     private fun Session.sketchPlaceOfSelection(): (() -> Unit)? {
-        flatFaceOf(view.selection)?.let { face -> return { newSketch(face = face) } }
+        flatFaceOf(view.selection)?.let { face -> return { newSketch(faceLink = linkTo(BodyId(face.body), face.face.name)) } }
+        // Any construction plane, however it is placed: by a principal plane, three points or a face.
         val feature = (view.selection as? Selection.Feature)?.id ?: return null
-        val datum = (part.features.firstOrNull { it.id == feature }?.definition as? FeatureDefinition.Construction)?.datum
-        return if (datum is Datum.Plane) ({ newSketch(on = feature) }) else null
+        return if (evaluation.datums[feature] is DatumGeometry.Plane) ({ newSketch(on = feature) }) else null
     }
 
     /** The flat face picked in the part in front, outside a sketch, to extrude. */
@@ -133,6 +144,17 @@ object SketchCommands {
         },
         sweep(Sweep.CUT, Icons.Outlined.ContentCut, CUT),
         sweep(Sweep.REVOLVE, Icons.Outlined.Autorenew, REVOLVE),
+        // The curves picked moved into a sketch of their own, inside the one open, which opens.
+        Command(SPLIT, "Split into a sketch", SKETCH, Icons.AutoMirrored.Outlined.CallSplit, forSelection = true, available = {
+            it.splitPicked() != null
+        }) { workspace ->
+            val (part, sketch) = checkNotNull(workspace.openSketch())
+            val curves = checkNotNull(workspace.splitPicked())
+            // A sweep whose regions the split would tear between the two sketches keeps its outline, frozen.
+            val (next, child) = part.part.keepingTorn(sketch, curves, part.evaluation).splittingSketch(sketch, curves)
+            part.change(next)
+            part.openSketch(child)
+        },
         // The curves picked made construction curves, or back; with none picked, construction drawing on or off.
         Command(CONSTRUCTION, "Construction", SKETCH, Icons.Outlined.LineStyle, available = { it.openSketch() != null }) { workspace ->
             val (part, sketch) = checkNotNull(workspace.openSketch())
@@ -149,7 +171,9 @@ object SketchCommands {
             }
         },
         // The curves picked drawn again alongside, outward, held that far off them.
-        Command(OFFSET, "Offset", SKETCH, Icons.Outlined.FilterNone, available = { it.offsetPicked() != null }) { workspace ->
+        Command(OFFSET, "Offset", SKETCH, Icons.Outlined.FilterNone, forSelection = true, available = {
+            it.offsetPicked() != null
+        }) { workspace ->
             val (part, sketch) = checkNotNull(workspace.openSketch())
             val curves = checkNotNull(workspace.offsetPicked())
             val solved = part.evaluation.sketches[sketch] ?: return@Command
@@ -157,7 +181,9 @@ object SketchCommands {
             part.view.sketch.pick(null, adding = false)
         },
         // The curves picked first drawn again across the line picked last.
-        Command(MIRROR, "Mirror", SKETCH, Icons.Outlined.Flip, available = { it.mirrorPicked() != null }) { workspace ->
+        Command(MIRROR, "Mirror", SKETCH, Icons.Outlined.Flip, forSelection = true, available = {
+            it.mirrorPicked() != null
+        }) { workspace ->
             val (part, sketch) = checkNotNull(workspace.openSketch())
             val mirror = checkNotNull(workspace.mirrorPicked())
             val solved = part.evaluation.sketches[sketch] ?: return@Command
@@ -195,9 +221,8 @@ object SketchCommands {
     }
 
     /** The flat face picked on its own, by the name its feature gave it, for a new sketch to be drawn on. */
-    private fun flatFaceOf(selection: Selection): FaceReference? =
+    private fun flatFaceOf(selection: Selection): FaceKey? =
         (selection as? Selection.Faces)?.faces?.singleOrNull()?.takeIf { it.face.surface is Plane && toolOf(it.body) == null }
-            ?.let { baseOf(it.face.name) }
 
     /** The constraint of [kind] on what is picked in sketch [feature] of [part], or null where the picks do not take it. */
     fun constraintFor(kind: ConstraintKind, part: Session, feature: FeatureId): SketchConstraint? {

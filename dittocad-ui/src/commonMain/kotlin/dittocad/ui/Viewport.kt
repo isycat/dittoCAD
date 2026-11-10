@@ -38,6 +38,8 @@ import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ui.listenForWheelNotches
+import com.isycat.compose.ui.wheelNotches
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Plane
@@ -51,6 +53,7 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
+import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.makerOf
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
@@ -91,7 +94,11 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
         val height = with(density) { maxHeight.roundToPx() }.coerceAtLeast(1)
         val shown = session.view.shown
         val camera = session.view.camera
-        val painter = remember(shown) { Painter(DepthOrder.of(shown)) }
+        // Construction planes are painted in depth with the model, as sheets to see through.
+        val datumReach = DatumReach.of(session)
+        val planes = shownDatums(session).filterValues { it is DatumGeometry.Plane }
+        val sheets = remember(planes, datumReach) { planes.values.map { datumReach.sheetOf(it as DatumGeometry.Plane) } }
+        val painter = remember(shown, sheets) { Painter(DepthOrder.of(shown, sheets)) }
         val picking = remember(shown) { Picking(shown) }
         val pickables = remember(shown) { Pickables(shown) }
         var hovered by remember { mutableStateOf<Pick?>(null) }
@@ -110,13 +117,18 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
         val reach = { face: FaceKey -> sketching == null && session.view.reaches(face) }
         val failed = failedFaces(session.evaluation.problems)
         val lineWidth = with(density) { EDGE_WIDTH.toPx().toDouble() }
-        val look = remember(shown, picked, pointed, colors, editing, sketching, part, inPart, failed, lineWidth) {
-            Look(marksOf(shown, Highlights(picked, pointed, failed), reach, colors, session.view.drawing::seeThrough), EDGES, lineWidth)
+        val pickedFeature = (session.view.selection as? Selection.Feature)?.id
+        val sheetColours = planes.keys.map { sheetColour(it == pickedFeature || it == (hovered as? Pick.OnDatum)?.feature, colors) }
+        val look = remember(shown, picked, pointed, colors, editing, sketching, part, inPart, failed, lineWidth, sheetColours) {
+            val marks = marksOf(shown, Highlights(picked, pointed, failed), reach, colors, session.view.drawing::seeThrough)
+            Look(marks, EDGES, lineWidth, sheetColours)
         }
         val corner = with(density) { CORNER_SNAP.toPx() }
         val aim = remember(shown, picking, camera, width, height, corner) { Aim(shown, picking, camera, width to height, corner) }
         val reaches = with(density) { VERTEX_REACH.toPx() to EDGE_REACH.toPx() }
-        val current by rememberUpdatedState(Picture(aim, reach, pickables, reaches))
+        // Construction geometry is picked as the model is, but not while a sketch is open.
+        val datums = if (sketching == null) shownDatums(session) else emptyMap()
+        val current by rememberUpdatedState(Picture(aim, reach, pickables, reaches, datums to datumReach))
         val reachPx = with(density) { SKETCH_REACH.toPx() }
         val sketchPointer by rememberUpdatedState(
             sketching?.let {
@@ -128,7 +140,10 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
             ViewportActions(hover = {
                 hovered = it
             }, menu = menu, opens = opens, press = { home?.requestFocus() }, sketch = { sketchPointer })
-        val input = Modifier.pointerInput(session) { ViewportGestures(session, { current }, actions).run(this) }
+        val input = Modifier.pointerInput(session) {
+            listenForWheelNotches()
+            ViewportGestures(session, { current }, actions).run(this)
+        }
         val vertices = remember { Paint() }
         // Painted from the camera as it is when the frame is drawn.
         val gridColours =
@@ -144,7 +159,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
         }
         if (sketching == null) PickedEdges(session, pickables, aim, hovered)
         SketchOverlay(session, camera, width, height)
-        DatumsOverlay(session, camera, width, height)
+        DatumsOverlay(session, camera, width, height, (hovered as? Pick.OnDatum)?.feature, aim::visible)
         ConstraintMarks(session, camera, width, height)
         if (session.view.sketch.placing) PlacingOverlay(session.view.sketch.aimed, camera, width, height, aim.planesHalf)
         val values = session.evaluation.parameters.inScope
@@ -209,14 +224,42 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
 
 /**
  * What the viewport shows now: the camera and image size, the meshes a pointer picks on, which faces it may pick, how
- * near a corner a pointer must be, in pixels, to bring a size to it, the edges and vertices it may pick, and how near
- * a vertex and an edge it must be, in pixels, to pick one.
+ * near a corner a pointer must be, in pixels, to bring a size to it, the edges and vertices it may pick, how near a
+ * vertex and an edge it must be, in pixels, to pick one, and the construction geometry it may pick, where it shows.
  */
-private class Picture(val aim: Aim, val reach: (FaceKey) -> Boolean, val pickables: Pickables, val reaches: Pair<Float, Float>) {
-    /** The vertex, else the edge, else the face the pointer at [at] is on. */
-    fun pickAt(at: Offset): Pick? = pickables.pickAt(at, aim, reach, reaches.first, reaches.second)
+private class Picture(
+    val aim: Aim,
+    val reach: (FaceKey) -> Boolean,
+    val pickables: Pickables,
+    val reaches: Pair<Float, Float>,
+    val datums: Pair<Map<FeatureId, DatumGeometry>, DatumReach>,
+) {
+    /**
+     * What the pointer at [at] is on: a vertex, else an edge, else a construction line, ray or point, else the face
+     * under it or the construction plane in front of that face, whichever is nearer.
+     */
+    fun pickAt(at: Offset): Pick? {
+        val model = pickables.pickAt(at, aim, reach, reaches.first, reaches.second)
+        val datum = if (model is Pick.OnVertex ||
+            model is Pick.OnEdge
+        ) {
+            null
+        } else {
+            datumAt(datums.first, datums.second, aim, at, reaches.second)
+        }
+        return when {
+            datum == null -> model
+            !datum.sheet || model == null || datum.depth < faceDepthAt(at) -> Pick.OnDatum(datum.feature)
+            else -> model
+        }
+    }
 
-    fun placeAt(at: Offset): SketchPlace? = placeAt(aim, at, aim.planesHalf, reach)
+    /** How far along the pointer's ray at [at] the face it meets first is; without end where it meets none. */
+    private fun faceDepthAt(at: Offset): Double =
+        aim.picking.hitAt(aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second))?.second
+            ?: Double.POSITIVE_INFINITY
+
+    fun placeAt(at: Offset): SketchPlace? = placeAt(aim, at, aim.planesHalf, Datums(datums.first, datums.second), reach)
 
     fun faceAt(at: Offset): FaceKey? {
         val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
@@ -257,6 +300,10 @@ private fun sizesShown(
     val feature = sizedFeature(session)
     // A selected face shows its own sizes; a selected feature all of them.
     val face = (session.view.selection as? Selection.Faces)?.faces?.singleOrNull()
+    // An extrusion of a sketch selected shows its sketch's sizes and its distance, each set where it is defined.
+    feature?.takeIf { face == null }?.let { session.sweptSketchSizes(it, aim.camera) }?.let { sizes ->
+        return sizes.map { it.first } to { size, expression -> sizes.firstOrNull { it.first.key == size.key }?.second?.invoke(expression) }
+    }
     val onFace = face?.let(::onFaceOf)
     val drivenHere = feature?.let { made ->
         drivenSizes(made, values, aim.camera, onFace, aim::visible, over, aim.scene).ifEmpty {
@@ -377,7 +424,8 @@ private class ViewportGestures(private val session: Session, private val picture
                 PointerEventType.Release -> held?.takeIf { it == event.button }?.let { button ->
                     released(button, at, event.keyboardModifiers.isShiftPressed, change.uptimeMillis, viewConfiguration)
                 }
-                PointerEventType.Scroll -> zoom(change.scrollDelta.y, at, size.width, size.height)
+                // A notch zooms as far on every platform: the browser reports pixels, the desktop notches.
+                PointerEventType.Scroll -> zoom(event.wheelNotches(), at, size.width, size.height)
                 PointerEventType.Exit -> {
                     actions.hover(null)
                     session.view.pointer = null
@@ -421,7 +469,7 @@ private class ViewportGestures(private val session: Session, private val picture
             if (session.view.sketch.placing) {
                 val aimed = picture().placeAt(at)
                 session.view.sketch.aimed = aimed
-                actions.hover(aimed.face()?.let(Pick::OnFace))
+                actions.hover(aimed.lit())
                 return
             }
             actions.sketch()?.hover(at) ?: actions.hover(picture().pickAt(at))
@@ -534,6 +582,7 @@ private fun picked(session: Session, pick: Pick): Boolean = when (pick) {
     is Pick.OnFace -> pick.key in highlightedFaces(session, session.view.selection)
     is Pick.OnEdge -> pick.key in session.view.selection.picks.edges
     is Pick.OnVertex -> pick.key in session.view.selection.picks.vertices
+    is Pick.OnDatum -> session.view.selection == Selection.Feature(pick.feature)
 }
 
 /** Turns [session]'s view to look from [direction], easing from where it looks now by the shorter way round. */
@@ -598,13 +647,16 @@ internal fun handlesShown(session: Session): Pair<FeatureId, List<Handle>>? {
     val sketches = session.evaluation.sketches
     val right = session.view.camera.right
     fun of(id: FeatureId) = session.part.features.firstOrNull { it.id == id }
-        ?.let { handlesOf(it, values, sketches, right, session.sweptBy(id)) }.orEmpty() + session.scriptHandlesOf(id)
+        ?.let { handlesOf(it, values, sketches, right, session.sweptBy(id)) { sketch -> sketchOf(session, sketch) } }.orEmpty() +
+        session.scriptHandlesOf(id)
     return when (val selection = session.view.selection) {
-        // A feature shows the handles of its sizes; the starts of its sides show when they are picked.
         // A feature shows the handles of its sizes; the starts of its sides show when they are picked, but for a cut or
         // an intersection, whose faces are not there to pick, which shows them all.
         is Selection.Feature ->
-            selection.id to towardsViewer(of(selection.id), session.view.camera.facing) + originHandles(session, selection.id)
+            // Of a size's two sides, the one turned most to the eye of those that drag: a sketched extrusion's start,
+            // which its sketch moves, never hides its depth's end, from wherever it is seen.
+            selection.id to towardsViewer(of(selection.id).filter { it.drags }, session.view.camera.facing) +
+                originHandles(session, selection.id)
         is Selection.Faces -> selection.faces.singleOrNull()?.let { face ->
             val maker = makerOf(face.face.name)
             val mesh = session.view.shown.bodies.firstOrNull { it.id == face.body }?.mesh?.faces?.firstOrNull { it.face === face.face }
@@ -616,8 +668,14 @@ internal fun handlesShown(session: Session): Pair<FeatureId, List<Handle>>? {
 }
 
 /** The move handle at [feature]'s origin, where it has one. */
-private fun originHandles(session: Session, feature: FeatureId): List<Handle> =
-    session.part.features.firstOrNull { it.id == feature }?.let { originHandlesOf(it, session.evaluation.parameters.inScope) }.orEmpty()
+private fun originHandles(session: Session, feature: FeatureId): List<Handle> {
+    val found = session.part.features.firstOrNull { it.id == feature } ?: return emptyList()
+    val values = session.evaluation.parameters.inScope
+    // A plane's arrow stands where the plane is drawn, about the model's middle, wherever its origin is.
+    val plane = session.evaluation.datums[feature] as? DatumGeometry.Plane ?: return originHandlesOf(found, values)
+    val centre = DatumReach.of(session).centreOf(plane)
+    return originHandlesOf(found, values).map { it.movedTo(centre) }.ifEmpty { normalHandleOf(found, values, plane.frame, centre) }
+}
 
 /** Of the handles that set one size from either side, the one whose arrow points most towards the viewer. */
 private fun towardsViewer(handles: List<Handle>, facing: Vec3): List<Handle> =

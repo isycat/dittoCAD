@@ -491,14 +491,15 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
                 val facing = facingOf(subject)
                 DelegatedValue(facing.copy(flipped = !facing.flipped), ScriptType.PLANE.clazz, symbolTable = i.symbolTable())
             },
-            member(s, "cut", s, listOf("plane" to ScriptType.PLANE.written)) { i, subject, args ->
-                val facing = facingOf(args[0])
-                solid(Solid.CutByPlane("", solidOf(subject), facing.plane, flipped = facing.flipped), i)
-            },
+            member(s, "cut", s, listOf("plane" to ScriptType.PLANE.written)) { i, subject, args -> cutByPlane(subject, args, i) },
             member(s, "cut", s, listOf("plane" to ScriptType.PLANE.written, "offset" to l)) { i, subject, args ->
-                val facing = facingOf(args[0])
-                val offset = measure(args[1]).also { run.role(it, "cut.offset") }
-                solid(Solid.CutByPlane("", solidOf(subject), facing.plane, offset.expression, facing.flipped), i)
+                cutByPlane(subject, args, i)
+            },
+            global("cut", s, listOf("target" to s, "plane" to ScriptType.PLANE.written)) { i, args ->
+                cutByPlane(args[0], args.drop(1), i)
+            },
+            global("cut", s, listOf("target" to s, "plane" to ScriptType.PLANE.written, "offset" to l)) { i, args ->
+                cutByPlane(args[0], args.drop(1), i)
             },
             member(s, "mirror", s, listOf("plane" to ScriptType.PLANE.written)) { i, subject, args ->
                 solid(Solid.Mirrored("", solidOf(subject), planeOf(args[0])), i)
@@ -562,6 +563,14 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
             },
             operator(d, "getValue", s, "Any?", "KProperty<*>") { i, subject, _ -> solid(solidOf(subject), i) },
         )
+    }
+
+    /** [target] cut by the plane [args] name, and the offset they give it, if any: `cut(XY, 4.mm)`, `cut(-XY)`. */
+    private fun cutByPlane(target: RuntimeValue, args: List<RuntimeValue>, interpreter: Interpreter): RuntimeValue {
+        val facing = facingOf(args[0])
+        val offset = args.getOrNull(1)?.let { measure(it).also { offset -> run.role(offset, "cut.offset") }.expression }
+        val cut = Solid.CutByPlane("", solidOf(target), facing.plane, offset ?: Expression.ZERO_LENGTH, facing.flipped)
+        return solid(cut, interpreter)
     }
 
     private fun combine(operator: Operator, a: Measure, b: Measure, interpreter: Interpreter) =

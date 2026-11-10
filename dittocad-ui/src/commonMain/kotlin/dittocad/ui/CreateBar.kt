@@ -21,7 +21,8 @@ import com.isycat.compose.components.HoverTooltip
 const val CREATE_BAR = "create-bar"
 
 /**
- * What can be made in the part: a sketch, a box, a cylinder, a construction plane and an element, each its command's
+ * What can be made in the part: a sketch, a box, a cylinder, a construction plane, line, ray and point, and an element,
+ * each its command's
  * icon, lit while it waits for its place. The contents alone, for whichever bar holds them.
  */
 @Composable
@@ -76,4 +77,13 @@ fun keysOf(workspace: Workspace, command: String): String = workspace.keymap.key
 
 // What the bar offers, in its order.
 private val CREATES =
-    listOf(SketchCommands.NEW_SKETCH, Commands.ADD_BOX, Commands.ADD_CYLINDER, Commands.ADD_PLANE, Commands.NEW_ELEMENT)
+    listOf(
+        SketchCommands.NEW_SKETCH,
+        Commands.ADD_BOX,
+        Commands.ADD_CYLINDER,
+        Commands.ADD_PLANE,
+        Commands.ADD_LINE,
+        Commands.ADD_RAY,
+        Commands.ADD_POINT,
+        Commands.NEW_ELEMENT,
+    )

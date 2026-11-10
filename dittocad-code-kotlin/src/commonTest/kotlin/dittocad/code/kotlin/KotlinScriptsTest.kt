@@ -469,6 +469,8 @@ class KotlinScriptsTest {
         assertEquals(listOf(Plane.YZ, true), listOf(high.plane, high.flipped))
         assertEquals(source, scripts.write(script.declarations), "it reads back as written")
         assertTrue(script.controls.any { it.label.endsWith("cut.offset") }, script.controls.map { it.label }.toString())
+        val called = accepted(scripts.run("volume(\"low\", cut(box(10.mm, 10.mm, 10.mm), XY, 4.mm))", emptyMap()))
+        assertEquals(kotlinOf(low), kotlinOf(called.declarations.bodies.single().solid), "cut(target, plane) is target.cut(plane)")
     }
 
     @Test

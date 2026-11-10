@@ -2,18 +2,22 @@ package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.FeatureId
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Scene
 import dittocad.viewport.VertexKey
 
-/** What the pointer is on in the viewport: a vertex, an edge or a face. */
+/** What the pointer is on in the viewport: a vertex, an edge, a face, or construction geometry. */
 sealed interface Pick {
     data class OnFace(val key: FaceKey) : Pick
 
     data class OnEdge(val key: EdgeKey) : Pick
 
     data class OnVertex(val key: VertexKey) : Pick
+
+    /** A construction plane, line, ray or point, by the [feature] that places it. */
+    data class OnDatum(val feature: FeatureId) : Pick
 }
 
 /**
@@ -90,6 +94,8 @@ fun PartView.select(pick: Pick?, adding: Boolean = false) {
             whole(pick.key.body)
                 ?: if (adding) picked(now.faces, now.edges, now.vertices.toggled(pick.key)) else Selection.Vertices(listOf(pick.key)),
         )
+        // Construction geometry is picked as the feature it is.
+        is Pick.OnDatum -> select(Selection.Feature(pick.feature))
     }
 }
 

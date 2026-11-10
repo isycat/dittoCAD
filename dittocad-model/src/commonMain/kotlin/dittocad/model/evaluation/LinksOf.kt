@@ -12,8 +12,8 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.FixedPlane
 import dittocad.model.document.Link
-import dittocad.model.document.MirrorPlane
 import dittocad.model.document.Part
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
 import dittocad.model.document.SketchCurve
@@ -21,21 +21,23 @@ import dittocad.model.document.SketchDefinition
 
 /**
  * What [feature] reads from other geometry and follows: the sketch an extrusion or a revolve sweeps, the face an
- * extrusion sweeps or runs up to, the plane it runs up to, the face or plane a mirror reflects in, the face or plane a
- * sketch is drawn on. A child sketch's place in its parent is not a link: it moves with it until taken out.
+ * extrusion sweeps or runs up to, the plane it runs up to, the face or plane a mirror reflects in or a cut by a plane
+ * cuts with, the face or plane a sketch is drawn on. A child sketch's place in its parent is not a link: it moves with it until taken out.
  */
 fun Part.linksOf(feature: FeatureId): List<Link> = when (val definition = feature(feature).definition) {
     is FeatureDefinition.Extrude -> listOfNotNull(linkOf(definition.profile, null), linkOf(definition.extent))
     is FeatureDefinition.Revolve -> listOfNotNull(linkOf(definition.profile, definition.axis))
-    is FeatureDefinition.Mirror -> listOfNotNull(
-        when (val plane = definition.plane) {
-            is MirrorPlane.Construction -> Link.Plane(plane.feature)
-            is MirrorPlane.Face -> Link.Face(plane.link)
-            is MirrorPlane.Principal, is MirrorPlane.Fixed -> null
-        },
-    )
+    is FeatureDefinition.Mirror -> listOfNotNull(linkOf(definition.plane))
+    is FeatureDefinition.PlaneCut -> listOfNotNull(linkOf(definition.plane))
     is FeatureDefinition.Sketch -> listOfNotNull(linkOf(definition.sketch))
     else -> emptyList()
+}
+
+/** The link a mirror or a cut by a plane reads through [plane]; null for a plane of its own. */
+internal fun linkOf(plane: PlaneReference): Link? = when (plane) {
+    is PlaneReference.Construction -> Link.Plane(plane.feature)
+    is PlaneReference.Face -> Link.Face(plane.link)
+    is PlaneReference.Principal, is PlaneReference.Fixed -> null
 }
 
 /** The link a sweep of [profile] reads, with a revolve's [axis]; null for a profile of its own. */

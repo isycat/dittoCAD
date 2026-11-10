@@ -7,30 +7,40 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
-import dittocad.model.document.MirrorPlane
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.TargetScope
 import dittocad.model.document.repeated
+import dittocad.model.document.repeatedBody
 
 /** How a feature changes the model, which decides its place where dependencies leave a choice. */
-private enum class Effect { CREATES, ADDS, INTERSECTS, REMOVES, BLENDS }
+private enum class Effect { CREATES, ADDS, INTERSECTS, REMOVES, DRAFTS, BLENDS, SHELLS, COPIES }
 
+// A draft tilts walls before blends round their edges, and a shell hollows what blends and the rest made; a copy of a
+// whole body comes after even that.
 // A sketch makes nothing and is solved before any feature applies; it never takes a place among them. A press-pull
 // moves a face where the features it depends on left it, with what adds material, before cuts take any away. A blend
-// rounds the edges the rest left: after everything else.
+// rounds the edges the rest left, after all of those. A pattern or a mirror of a whole body copies it as every other
+// feature leaves it: last.
 private val Feature.effect: Effect
-    get() = when (definition.operation) {
-        Operation.NewBody -> Effect.CREATES
-        null -> when (definition) {
-            is FeatureDefinition.PressPull -> Effect.ADDS
-            is FeatureDefinition.Blend -> Effect.BLENDS
-            else -> Effect.CREATES
+    get() = if (definition.repeatedBody != null) {
+        Effect.COPIES
+    } else {
+        when (definition.operation) {
+            Operation.NewBody -> Effect.CREATES
+            null -> when (definition) {
+                is FeatureDefinition.PressPull -> Effect.ADDS
+                is FeatureDefinition.Blend -> Effect.BLENDS
+                is FeatureDefinition.Draft -> Effect.DRAFTS
+                is FeatureDefinition.Shell -> Effect.SHELLS
+                else -> Effect.CREATES
+            }
+            is Operation.Add -> Effect.ADDS
+            is Operation.Intersect -> Effect.INTERSECTS
+            is Operation.Cut -> Effect.REMOVES
         }
-        is Operation.Add -> Effect.ADDS
-        is Operation.Intersect -> Effect.INTERSECTS
-        is Operation.Cut -> Effect.REMOVES
     }
 
 /** The bodies a cut, add or intersection chooses among; null for features that only make bodies. */
@@ -39,7 +49,7 @@ internal val Feature.scope: TargetScope? get() = definition.operation?.targets
 /** Whether the feature acts on bodies other features made, so its result depends on them. */
 internal val Feature.readsBodies: Boolean
     get() = scope != null || definition is FeatureDefinition.PressPull || definition is FeatureDefinition.Blend || link != null ||
-        definition.repeated != null ||
+        definition.repeated != null || definition is FeatureDefinition.Shell || definition is FeatureDefinition.Draft ||
         (definition as? FeatureDefinition.Extrude)?.extent is Extent.UpToFace
 
 /** The face an extrusion's profile is linked to, if it is. */
@@ -56,11 +66,25 @@ internal fun Feature.dependencies(): Set<FeatureId> = scope?.include?.map {
     (definition as? FeatureDefinition.Blend)?.edges?.flatMap { featuresIn(it.first) + featuresIn(it.second) }.orEmpty() +
     link?.let { featuresIn(FaceReference(it.made)) + it.body.creator }.orEmpty() +
     listOfNotNull(definition.repeated) +
-    ((definition as? FeatureDefinition.Mirror)?.plane as? MirrorPlane.Face)?.link?.let {
-        featuresIn(FaceReference(it.made)) +
-            it.body.creator
-    }.orEmpty() -
+    (definition as? FeatureDefinition.Shell)?.let { shell ->
+        shell.open.flatMap(::featuresIn) + shell.bodies.map { it.creator }
+    }.orEmpty() +
+    (definition as? FeatureDefinition.Draft)?.faces?.flatMap(::featuresIn).orEmpty() +
+    // What a plane is made from comes first: a face's makers, or a construction plane where it takes a place.
+    when (val plane = planeRead) {
+        is PlaneReference.Face -> featuresIn(FaceReference(plane.link.made)) + plane.link.body.creator
+        is PlaneReference.Construction -> setOf(plane.feature)
+        is PlaneReference.Principal, is PlaneReference.Fixed, null -> emptySet()
+    } -
     id
+
+/** The plane a mirror reflects in or a cut by a plane cuts with; null for any other feature. */
+internal val Feature.planeRead: PlaneReference?
+    get() = when (val definition = definition) {
+        is FeatureDefinition.Mirror -> definition.plane
+        is FeatureDefinition.PlaneCut -> definition.plane
+        else -> null
+    }
 
 /** A step of one scope's evaluation: one of its own features applied, or one of its elements taken in, as made on its own. */
 internal sealed interface Step {
@@ -74,13 +98,13 @@ internal val Feature.faceLinks: List<FaceLink>
     get() = listOfNotNull(
         link,
         ((definition as? FeatureDefinition.Extrude)?.extent as? Extent.UpToFace)?.link,
-        ((definition as? FeatureDefinition.Mirror)?.plane as? MirrorPlane.Face)?.link,
+        (planeRead as? PlaneReference.Face)?.link,
     )
 
 /**
  * The order the steps of scope [element] of [part] go in, and its features caught in a dependency cycle. Dependencies
- * come first; where they leave a choice, its elements are taken in first, then its features by lower priority, then
- * bodies are made before they are added to, added to before they are intersected and intersected before they are cut,
+ * come first; where they leave a choice, lower priority first, an element's as a feature's; at the same priority its
+ * elements are taken in first, then its features, and bodies are made before they are added to, added to before they are intersected and intersected before they are cut,
  * so one cut removes material from everything it overlaps and one intersection keeps what everything shares with it,
  * whatever a cut takes away later; the feature id settles only ties between features whose effects commute.
  *
@@ -116,8 +140,16 @@ internal fun scopeOrder(part: Part, element: ElementId?, alsoNeeds: (Feature) ->
         node to within.flatMap { needs.getValue(it.id) }.mapNotNull(nodeOf).toSet() - node
     }
     val features = compareBy<Feature>({ it.priority }, { it.effect }, { it.id })
+    val elementPriority = part.elements.associate { it.id to it.priority }
+    val priorityOf = { step: Step ->
+        when (step) {
+            is Step.Include -> elementPriority[step.element] ?: 0
+            is Step.Apply -> byId.getValue(step.feature).priority
+        }
+    }
     val precedence = Comparator<Step> { a, b ->
         when {
+            priorityOf(a) != priorityOf(b) -> priorityOf(a).compareTo(priorityOf(b))
             a is Step.Include && b is Step.Include -> a.element.compareTo(b.element)
             a is Step.Include -> -1
             b is Step.Include -> 1

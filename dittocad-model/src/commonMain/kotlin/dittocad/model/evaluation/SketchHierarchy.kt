@@ -54,28 +54,31 @@ fun Part.splittingSketch(sketch: FeatureId, curves: Set<SketchCurveId>): Pair<Pa
     val (added, split) = updating(sketch) { it.copy(definition = FeatureDefinition.Sketch(left)) }
         .adding(from.name, FeatureDefinition.Sketch(child), element = from.element)
     val moved = movingPoints.map { it.value }.toSet() + curves.map { it.value }
-    // A region is named by its corners' ids, or its circle's: it moved when all of them did.
+    // A region is named by the ids of its corners and circle, crossings by the curves that cross there and arcs round it
+    // by theirs: it moved when every id in its name did.
     val regionMoved = { name: String ->
-        name.split(NOT_ID).filter { it.isNotEmpty() }.all { it in moved || it == SketchPointId.ORIGIN.value }
+        ID.findAll(name).map { it.value }.all { it in moved || it == SketchPointId.ORIGIN.value }
     }
+    // With no curve left that bounds a region, a sweep of all the sketch's regions sweeps the new sketch's.
+    val emptied = staying.none { !it.construction }
     return added.features.fold(added) { part, feature ->
-        val repointed = repointed(feature.definition, sketch, split, regionMoved, curves)
+        // The regions a sweep picks moved, or, picking all, nothing that bounds one is left.
+        val goes = { regions: List<String>? -> regions?.all(regionMoved) ?: emptied }
+        val repointed = repointed(feature.definition, sketch, split, goes, curves)
         if (repointed == null) part else part.updating(feature.id) { it.copy(definition = repointed) }
     } to split
 }
 
-/** [definition] sweeping sketch [split] in place of [sketch] where every region it picks moved there, or null. */
+/** [definition] sweeping sketch [split] in place of [sketch] where the regions it sweeps [goes] there, or null. */
 private fun repointed(
     definition: FeatureDefinition,
     sketch: FeatureId,
     split: FeatureId,
-    regionMoved: (String) -> Boolean,
+    goes: (List<String>?) -> Boolean,
     curves: Set<SketchCurveId>,
 ): FeatureDefinition? {
     val moves = { profile: ProfileDefinition ->
-        (profile as? ProfileDefinition.Sketched)?.takeIf {
-            it.sketch == sketch && it.regions?.all(regionMoved) == true
-        }?.copy(sketch = split)
+        (profile as? ProfileDefinition.Sketched)?.takeIf { it.sketch == sketch && goes(it.regions) }?.copy(sketch = split)
     }
     return when (definition) {
         is FeatureDefinition.Extrude -> moves(definition.profile)?.let { definition.copy(profile = it) }
@@ -176,7 +179,8 @@ private fun millimetres(value: Double): String {
     return "$sign$whole${if (fraction.isEmpty()) "" else ".$fraction"} mm"
 }
 
-private val NOT_ID = Regex("[^A-Za-z0-9]+")
+// A point's or a curve's id in a region's name: a letter and its number, or the origin's.
+private val ID = Regex("[A-Z][0-9]+|O")
 private val ZERO_ORIGIN = listOf("0 mm", "0 mm", "0 mm")
 private const val SAME_AXES = 1e-9
 private const val MILLIONTHS = 1e6

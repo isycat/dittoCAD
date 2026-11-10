@@ -99,7 +99,8 @@ fun DragHandles(
                 is Grab.Centre -> colors.onSurface
                 is Grab.Along -> when {
                     grab.handle.name == waiting -> colors.tertiary
-                    grab.handle.gizmoAxis != null -> GIZMO_COLOURS[grab.handle.gizmoAxis]
+                    // An arrow along a plane's own normal, whichever way it faces, in the accent the plane is drawn in.
+                    grab.handle.gizmoAxis != null -> GIZMO_COLOURS.getOrElse(grab.handle.gizmoAxis) { colors.primary }
                     else -> colors.primary
                 }
             }
@@ -394,7 +395,7 @@ private class Nearness(val full: Float, val gone: Float) {
 }
 
 /** [handles] as [seen], with the move handle's squares where its arrows are. */
-private fun Density.drawnHandles(handles: List<Handle>, seen: Seen): List<DrawnHandle> {
+internal fun Density.drawnHandles(handles: List<Handle>, seen: Seen): List<DrawnHandle> {
     val (arrow, gizmo) = FACE_ARROW.toPx() to GIZMO_LENGTH.toPx()
     val along = handles.mapNotNull { handle ->
         val screen = onScreen(handle, seen.camera, seen.width, seen.height) ?: return@mapNotNull null
@@ -413,13 +414,25 @@ private fun Density.drawnHandles(handles: List<Handle>, seen: Seen): List<DrawnH
     return along + squares + listOfNotNull(centre)
 }
 
-/** The move handle's origin point, a square about where its [arrows] stand, as moonshine's centre is. */
-private fun Density.centre(arrows: List<Handle>, seen: Seen): DrawnHandle? {
-    val at = seen.camera.project(arrows.first().at, seen.width, seen.height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
-        ?: return null
-    val half = CENTRE_HALF.toPx()
-    val corners = listOf(Offset(-half, -half), Offset(half, -half), Offset(half, half), Offset(-half, half)).map { at + it }
-    return DrawnHandle(Grab.Centre(arrows), HandleName.ORIGIN_POINT, at, null, listOf(corners), at)
+/**
+ * The move handle's origin point: a small cube about where its [arrows] stand, lying in the model as they do, its faces
+ * square to the axes, the same size on the screen at any zoom; the faces of it turned to the eye, as the screen shows them.
+ */
+internal fun Density.centre(arrows: List<Handle>, seen: Seen): DrawnHandle? {
+    val origin = arrows.first().at
+    val camera = seen.camera
+    fun pixel(point: Vec3) = camera.project(point, seen.width, seen.height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+    val at = pixel(origin) ?: return null
+    val half = gizmoReach(arrows.first(), camera, seen.width, seen.height, CENTRE_HALF.toPx()) ?: return null
+    // Each face square to an axis, on the side of it the eye is: its corners, around it.
+    val towards = if (camera.orthographic) camera.facing else (camera.eye - origin).normalized()
+    val faces = AXIS_DIRECTIONS.map { axis ->
+        val side = if ((axis dot towards) >= 0.0) 1.0 else -1.0
+        val (u, v) = AXIS_DIRECTIONS.filter { it != axis }
+        listOf(u + v, u - v, -u - v, -u + v).map { corner -> pixel(origin + (axis * side + corner) * half) }
+    }
+    val drawn = faces.filter { corners -> corners.all { it != null } }.map { corners -> corners.map { it!! } }
+    return drawn.takeIf { it.size == faces.size }?.let { DrawnHandle(Grab.Centre(arrows), HandleName.ORIGIN_POINT, at, null, it, at) }
 }
 
 /** A face's handle: an arrow from [screen]'s foot, [length] pixels long, with a square at its foot lying on the face. */
@@ -490,9 +503,13 @@ private fun square(across: Grab.Across, seen: Seen, length: Float): DrawnHandle?
 private fun DrawScope.draw(handle: DrawnHandle, colour: Color, lit: Boolean) {
     val grab = handle.grab
     if (grab is Grab.Across || grab is Grab.Centre) {
-        val square = pathOf(handle.outlines.single())
-        drawPath(square, colour.copy(alpha = colour.alpha * if (lit) SQUARE_LIT_FILL else SQUARE_FILL))
-        drawPath(square, colour, style = Stroke(SQUARE_EDGE.toPx()))
+        // A square, or the faces of the origin's cube, each filled a little more than the last so the cube reads as one.
+        handle.outlines.forEachIndexed { index, outline ->
+            val path = pathOf(outline)
+            val fill = (if (lit) SQUARE_LIT_FILL else SQUARE_FILL) * (1 + index * CUBE_SHADING)
+            drawPath(path, colour.copy(alpha = colour.alpha * fill.coerceAtMost(1f)))
+            drawPath(path, colour, style = Stroke(SQUARE_EDGE.toPx()))
+        }
         return
     }
     val gizmo = (grab as Grab.Along).handle.gizmoAxis != null
@@ -623,8 +640,10 @@ private const val GIZMO_SHORTEST = 0.3f
 private val GIZMO_SHORTEST_PIXELS = 6.dp
 private val PIVOT = 3.dp
 
-// The move handle's origin point: a square this far each way from the origin on the screen.
-private val CENTRE_HALF = 7.dp
+// The move handle's origin point: a cube this far each way from the origin on the screen, each face it shows filled this
+// much more than the one before.
+private val CENTRE_HALF = 6.dp
+private const val CUBE_SHADING = 0.5f
 
 // The move handle's squares, as moonshine's: from this share of an arrow's length out to this one along each of its
 // two arrows; put away within about 10° of edge on and faded in over the next few; filled this strongly, more lit.

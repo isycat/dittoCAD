@@ -47,6 +47,9 @@ val DittoColorScheme = darkColorScheme(
 /** What the geometry decides in a body's favour, as a cut target found from overlap. */
 val Included = Color(0xFF9FD9A8)
 
+/** The colour of construction geometry's icons: planes, lines, rays and points. */
+val Constructing = Color(0xFFDAAA3F)
+
 /** How round the corners of panels, fields and menus are. */
 val PanelCornerRadius = 12.dp
 

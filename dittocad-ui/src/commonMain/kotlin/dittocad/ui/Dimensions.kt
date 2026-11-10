@@ -30,11 +30,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -191,6 +187,7 @@ private fun labelOf(annotation: Annotation): Vec3? = when (annotation) {
 /** The one number field, open on the model at a size: focused at once; Enter takes what checks, Escape or leaving closes it. */
 @Composable
 private fun SizeEditor(size: DrivenSize, check: (String) -> FieldCheck, onSet: (String) -> Unit, close: () -> Unit) {
+    val home = LocalHome.current
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { focus.requestFocus() }
@@ -202,19 +199,17 @@ private fun SizeEditor(size: DrivenSize, check: (String) -> FieldCheck, onSet: (
             onCommit = {
                 onSet(it)
                 close()
+                // Gone with the editor, the keyboard goes back to the window, so its keys keep working.
+                home?.requestFocus()
             },
             // A measured size is not a dimension yet: Enter makes it one, at the value it opened with.
             takesUnchanged = size.measured,
             modifier = Modifier.width(EDITOR_WIDTH).padding(horizontal = 10.dp, vertical = 4.dp).testTag(SIZE_EDITOR)
                 .focusRequester(focus)
                 .onFocusChanged { state ->
+                    // Escape in the field has put the value back and left it by then, so leaving never takes it.
                     if (focused && !state.hasFocus) close()
                     focused = state.hasFocus
-                }
-                .onPreviewKeyEvent { event ->
-                    val escape = event.type == KeyEventType.KeyDown && event.key == Key.Escape
-                    if (escape) close()
-                    escape
                 },
         )
     }

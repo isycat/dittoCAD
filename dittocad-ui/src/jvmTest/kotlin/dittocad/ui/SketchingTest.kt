@@ -44,7 +44,7 @@ class SketchingTest {
         assertTrue(workspace.runCommand(SketchCommands.NEW_SKETCH))
         assertTrue(part.view.sketch.placing, "with nothing picked, the new sketch waits for its place")
         val aim = Aim(part.scene, Picking(part.scene), camera, size, 8f)
-        val place = placeAt(aim, pixel(5.0, 5.0), aim.planesHalf) { true }
+        val place = placeAt(aim, pixel(5.0, 5.0), aim.planesHalf, Datums(emptyMap(), DatumReach.of(part))) { true }
         assertEquals(SketchPlace.OnPlane(OriginPlane.XY), place, "looking down, the pointer is over the XY plane")
         part.newSketchAt(checkNotNull(place))
         assertEquals(sketch, part.view.sketch.feature, "the new sketch opens")
@@ -115,7 +115,7 @@ class SketchingTest {
         assertTrue(workspace.selectionActions().any { it.id == SketchCommands.SKETCH_ON }, "the picked face offers a sketch on it")
         assertTrue(workspace.runCommand(SketchCommands.SKETCH_ON))
         val sketch = sample.part.features.last()
-        assertEquals("F1.top", (sketch.definition as FeatureDefinition.Sketch).sketch.face?.value)
+        assertEquals("F1.top", (sketch.definition as FeatureDefinition.Sketch).sketch.faceLink?.made, "linked to the face it is on")
         val frame = sample.evaluation.sketches.getValue(sketch.id).frame
         assertTrue(abs(frame.origin.z - 20.0) < 1e-9, "on the plate's top, 20 mm up")
         assertEquals(Vec3.Z, sample.view.turning, "and the view turns to face it")

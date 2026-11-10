@@ -17,6 +17,8 @@ class DepthOrder internal constructor(
     private val tree: Tree,
     /** How far the scene reaches across, at least 1. */
     internal val size: Double,
+    /** The face id of the first sheet; each sheet's is one more than the last's, after every body's. */
+    private val firstSheet: Int = colors.size,
 ) {
     val triangleCount: Int get() = mesh.triangleCount
 
@@ -29,9 +31,12 @@ class DepthOrder internal constructor(
     /** Every triangle and stroke back to front from [viewer]: a triangle by its index, a stroke by -1 minus its index. */
     fun order(viewer: Viewer): IntArray = tree.order(viewer)
 
+    /** Which sheet face id [face] is, from 0, or -1 for a body's face. */
+    internal fun sheetOf(face: Int): Int = if (face >= firstSheet) face - firstSheet else -1
+
     companion object {
-        /** [scene]'s faces and edges, ready to paint in order from any eye. */
-        fun of(scene: Scene): DepthOrder = Partition(scene).build()
+        /** [scene]'s faces and edges, with [sheets] to see through, ready to paint in order from any eye. */
+        fun of(scene: Scene, sheets: List<Sheet> = emptyList()): DepthOrder = Partition(scene, sheets).build()
     }
 }
 

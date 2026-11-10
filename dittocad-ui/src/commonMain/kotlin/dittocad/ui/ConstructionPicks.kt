@@ -10,7 +10,7 @@ import dittocad.model.document.Direction
 import dittocad.model.document.Extent
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
-import dittocad.model.document.MirrorPlane
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.SketchPlane
 import dittocad.model.evaluation.linkTo
 import dittocad.numbers.Precision
@@ -55,6 +55,22 @@ internal object ConstructionPicks {
     /** The line through [point] along Z, running both ways; its axis is chosen in the inspector. */
     fun lineThrough(point: Vec3): Datum = Datum.Line(Axis.Z, written(point), Direction.BOTH)
 
+    /** A point at [point]. */
+    fun pointAt(point: Vec3): Datum = Datum.Point(written(point))
+
+    /** The line the selection of [session] places, as a [ray] from its point or both ways: along an edge, through a point, else the Z axis. */
+    fun lineFrom(session: Session, ray: Boolean): Datum.Line {
+        val line = (session.pickedEdge()?.let(::lineAlong) ?: session.pickedPoints().singleOrNull()?.let(::lineThrough)) as? Datum.Line
+            ?: Datum.Line()
+        return if (ray) line.copy(runs = Direction.ALONG) else line
+    }
+
+    /** The plane the selection of [session] places: on a flat face, through three points, else the XY plane. */
+    fun planeFrom(session: Session): Datum = session.pickedFace()?.let(::planeOn) ?: planeThrough(session.pickedPoints()) ?: Datum.Plane()
+
+    /** The point the selection of [session] places: at a corner picked, else the origin. */
+    fun pointFrom(session: Session): Datum = session.pickedPoints().singleOrNull()?.let(::pointAt) ?: Datum.Point()
+
     /** The model's plane square to [normal], where [normal] runs along an axis. */
     private fun parallelTo(normal: Vec3): SketchPlane? = when (axisAlong(normal)) {
         Axis.Z -> SketchPlane.XY
@@ -94,7 +110,8 @@ fun Session.facePicked(feature: FeatureId, face: FaceKey) {
     update(feature) { current ->
         when (val definition = current.definition) {
             is FeatureDefinition.Extrude -> current.copy(definition = definition.copy(extent = Extent.UpToFace(link)))
-            is FeatureDefinition.Mirror -> current.copy(definition = definition.copy(plane = MirrorPlane.Face(link)))
+            is FeatureDefinition.Mirror -> current.copy(definition = definition.copy(plane = PlaneReference.Face(link)))
+            is FeatureDefinition.PlaneCut -> current.copy(definition = definition.copy(plane = PlaneReference.Face(link)))
             else -> current
         }
     }

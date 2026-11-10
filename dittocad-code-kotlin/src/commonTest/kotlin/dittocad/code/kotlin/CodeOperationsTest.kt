@@ -147,6 +147,19 @@ class CodeOperationsTest {
     }
 
     @Test
+    fun aScriptThatAddsAndMeetsNothingIsAVolumeOfItsOwn() {
+        val away = "volume(\"a\", cylinder(5.mm, 10.mm).move(10.mm, 10.mm, 100.mm))\n" +
+            "volume(\"b\", cylinder(5.mm, 10.mm).move(30.mm, 30.mm, 100.mm))\n"
+        val document = Part()
+            .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first
+            .adding("pins", FeatureDefinition.Code(away, Operation.Add())).first
+        val evaluation = evaluate(document)
+        assertEquals(setOf(plate, BodyId("F2")), evaluation.bodies.keys, "the plate as it was, and the script's volume")
+        assertNear(2 * PI * 25.0 * 10.0, volume(evaluation, BodyId("F2")), "both pins, as one volume of its own")
+        assertNear(plateVolume, volume(evaluation, plate), "the plate untouched")
+    }
+
+    @Test
     fun aScriptThatCutsAndDeclaresNoBodySaysSo() {
         val document = document(Operation.Cut()).updating(FeatureId("F2")) {
             it.copy(definition = FeatureDefinition.Code("val r by param(5.mm)\n", Operation.Cut()))

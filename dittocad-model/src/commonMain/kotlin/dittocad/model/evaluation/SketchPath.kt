@@ -9,7 +9,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * A chain of a sketch's lines and arcs joined end to end, or one circle, measured along its length: where the point a
+ * A chain of a sketch's lines and arcs meeting end to end, or one circle, measured along its length: where the point a
  * distance along it lies, and which way the path runs there. [closed] where its end meets its start.
  */
 internal class SketchPath private constructor(private val pieces: List<Piece>, val closed: Boolean) {
@@ -56,7 +56,7 @@ internal class SketchPath private constructor(private val pieces: List<Piece>, v
 
     companion object {
         /**
-         * The path [curves] of a sketch make, read from its [points] and [radii] as solved: its curves joined end to end
+         * The path [curves] of a sketch make, read from its [points] and [radii] as solved: its curves meeting end to end
          * in one chain, started at the free end the first of them listed has, the other way where [reversed]; null where
          * a curve is not the sketch's, or they do not join in one chain within [linear].
          */
@@ -82,7 +82,7 @@ internal class SketchPath private constructor(private val pieces: List<Piece>, v
             return SketchPath(ordered.map { it.piece }, closed)
         }
 
-        /** The curves, each run one way, joined so each starts where the one before ends; null where they do not make one chain. */
+        /** The curves, each run one way, run so each starts where the one before ends; null where they do not make one chain. */
         private fun chained(ends: List<Run>, linear: Double): List<Run>? {
             fun meets(a: Vec2, b: Vec2) = (a - b).length <= linear
             val all = ends.flatMap { listOf(it.startPoint, it.endPoint) }
@@ -123,7 +123,7 @@ internal class SketchPath private constructor(private val pieces: List<Piece>, v
                 if (sweep <= 0.0) sweep += FULL
                 Run(start, end, Round(centre, radius, from, sweep)) { Round(centre, radius, from + sweep, -sweep) }
             }
-            // A circle joins nothing: it is a path only on its own.
+            // A circle meets nothing: it is a path only on its own.
             is SketchCurve.Circle -> null
         }
 

@@ -33,7 +33,7 @@ private fun partsChange(before: Document, after: Document): String? {
     }
 }
 
-private fun partChange(before: Part, after: Part): String? = when {
+private fun partChange(before: Part, after: Part): String? = orderChange(before, after) ?: when {
     before.name != after.name -> "Rename ${before.name} to ${after.name}"
     before.parameters != after.parameters -> parametersChange(before.parameters, after.parameters, "parameter")
     before.elements != after.elements && before.features == after.features -> elementsChange(before.elements, after.elements)
@@ -146,6 +146,42 @@ private fun operationChange(before: Operation, after: Operation, name: String): 
     after is Operation.Cut -> "Make $name a cut"
     after is Operation.Add -> "Make $name an add"
     else -> "Make $name an intersection"
+}
+
+/**
+ * A change only to where elements and volumes stand, a drag in the list's: one moved to another level is named for that
+ * move, else the one whose place among the rest changed is reordered.
+ */
+private fun orderChange(before: Part, after: Part): String? {
+    fun placeless(part: Part) = part.copy(
+        features = part.features.map { it.copy(priority = 0, element = null) },
+        elements = part.elements.map { it.copy(priority = 0, parent = null) },
+    )
+    if (before == after || placeless(before) != placeless(after)) return null
+    val features = after.features.mapNotNull { new -> before.features.firstOrNull { it.id == new.id }?.let { it to new } }
+    val elements = after.elements.mapNotNull { new -> before.elements.firstOrNull { it.id == new.id }?.let { it to new } }
+    val moves = features.filter { (old, new) -> old.element != new.element }.map { (old, new) ->
+        move(new.name, old.element, new.element, after.elements)
+    } + elements.filter { (old, new) -> old.parent != new.parent }.map { (old, new) ->
+        move(new.name, old.parent, new.parent, after.elements)
+    }
+    if (moves.isNotEmpty()) return moves.singleOrNull() ?: "Move ${moves.size} elements and volumes"
+    val old = ranked(before)
+    val new = ranked(after)
+    // What moved is what, taken out, leaves the rest in the same order; two neighbours that swapped both do.
+    val moved = old.filter { name -> old - name == new - name }
+    return when (moved.size) {
+        1 -> "Reorder ${moved.single()}"
+        2 -> "Reorder ${moved.first()} and ${moved.last()}"
+        else -> "Reorder"
+    }
+}
+
+/** [part]'s elements and volumes by name, ranked as the evaluator breaks ties: lower priority, elements first, then id. */
+private fun ranked(part: Part): List<String> {
+    val elements = part.elements.map { Triple(it.priority, "0${it.id.value}", it.name) }
+    val features = part.features.map { Triple(it.priority, "1${it.id.value}", it.name) }
+    return (elements + features).sortedWith(compareBy({ it.first }, { it.second })).map { it.third }
 }
 
 /** A move of [name] from the element [from] to [to], either the part's own level where null, named by [elements]. */

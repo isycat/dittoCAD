@@ -23,10 +23,14 @@ fun HeadsUp(session: Session, modifier: Modifier) {
     val dragging = view.dragging
     val reaching = view.reaching
     when {
-        view.sketch.placing -> Readout(placingText(view.sketch.aimed), null, modifier)
+        view.sketch.placing -> Readout(placingText(view.sketch.aimed, session::nameOf), null, modifier)
         view.pickingFace != null -> {
-            val mirror = session.part.features.firstOrNull { it.id == view.pickingFace }?.definition is FeatureDefinition.Mirror
-            Readout(if (mirror) MIRROR_IN_FACE else UP_TO_FACE, null, modifier)
+            val text = when (session.part.features.firstOrNull { it.id == view.pickingFace }?.definition) {
+                is FeatureDefinition.Mirror -> MIRROR_IN_FACE
+                is FeatureDefinition.PlaneCut -> CUT_WITH_FACE
+                else -> UP_TO_FACE
+            }
+            Readout(text, null, modifier)
         }
         dragging != null -> Readout(
             dragging.all.joinToString("  ") { signed(it.change) },
@@ -52,6 +56,7 @@ fun HeadsUp(session: Session, modifier: Modifier) {
 // What an extrusion waiting for a face to run up to shows, and a mirror waiting for one to reflect in.
 private const val UP_TO_FACE = "Up to a flat face"
 private const val MIRROR_IN_FACE = "Mirror in a flat face"
+private const val CUT_WITH_FACE = "Cut with a flat face"
 
 /** A change written with its sign and unit, as +12 mm or −3 mm; no change as 0 mm. */
 fun signed(change: Double): String {

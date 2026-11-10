@@ -20,9 +20,9 @@ import dittocad.model.document.FixedPlane
 import dittocad.model.document.FrozenLoop
 import dittocad.model.document.FrozenSegment
 import dittocad.model.document.Link
-import dittocad.model.document.MirrorPlane
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
 import dittocad.model.document.SketchCurve

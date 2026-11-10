@@ -11,6 +11,8 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
 import dittocad.model.document.PartId
+import dittocad.model.document.SketchDefinition
+import dittocad.model.evaluation.SolvedSketch
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Scene
@@ -41,6 +43,10 @@ class PartView(internal val session: Session) {
 
     /** Bodies the user has hidden; kept through edits, dropped when their body is gone. */
     var hidden: Set<BodyId> by mutableStateOf(emptySet())
+        private set
+
+    /** Construction geometry the user has hidden, by the feature that places it; dropped when the feature is gone. */
+    var hiddenDatums: Set<FeatureId> by mutableStateOf(emptySet())
         private set
 
     /**
@@ -106,6 +112,9 @@ class PartView(internal val session: Session) {
     /** What the pointer is on in a panel, lit in the viewport as a face under the pointer is. */
     var pointing: Selection? by mutableStateOf(null)
 
+    /** What is being renamed in place, in its row in the elements panel; null where nothing is. */
+    var renaming: Selection? by mutableStateOf(null)
+
     /** A view to turn to, which the viewport eases towards and then lets go of. */
     var turning: Vec3? by mutableStateOf(null)
 
@@ -126,6 +135,20 @@ class PartView(internal val session: Session) {
 
     /** The handle being held, and the size it sets now, while it is: shown heads-up and drawn as a dimension. */
     var dragging: LiveDrag? by mutableStateOf(null)
+
+    // Where construction geometry showed when the handle held now was pressed.
+    private var reachHeld: DatumReach? = null
+
+    /**
+     * Where construction geometry shows ([DatumReach.around] the part's model), held as it was while a handle is held,
+     * so nothing a drag changes moves or grows a plane.
+     */
+    val datumReach: DatumReach
+        get() {
+            val held = reachHeld.takeIf { dragging != null }
+            if (held != null) return held
+            return DatumReach.around(session.scene.bodies.map { it.body.bounds }.reduceOrNull(Aabb::union)).also { reachHeld = it }
+        }
 
     /** The handle the pointer is on, by its name, lit whole and taking a press before the model; null while none is. */
     var overHandle: String? by mutableStateOf(null)
@@ -167,14 +190,83 @@ class PartView(internal val session: Session) {
     /** The parameter asked for, by a name in a value: its row in the inspector takes the keyboard, then lets go of this. */
     var goingTo: String? by mutableStateOf(null)
 
-    /** The sketch being edited in place, and what is happening in it. */
-    val sketch = SketchMode()
+    /** The sketch being edited in place, and what is happening in it; opening one, or picking in it, is a step. */
+    val sketch = SketchMode { steps.taking { } }
+
+    /** Where the user has been, to step back and forward through. */
+    val steps = Steps()
+
+    /**
+     * The last places the user has been, oldest first: the part, the element and the operation being edited, the sketch
+     * open, and what was picked there and in it. Each action of theirs that moves them is a step; it is no undo, since
+     * nothing in the document changes.
+     */
+    inner class Steps internal constructor() {
+        private var visits: List<Visit> by mutableStateOf(listOf(here()))
+
+        // The visit the user is at.
+        private var at: Int by mutableStateOf(0)
+
+        // How deep the actions now under way run: only the outermost records where it leaves the user.
+        private var acting = 0
+
+        val canGoBack: Boolean get() = at > 0
+        val canGoForward: Boolean get() = at < visits.lastIndex
+
+        /** Goes back to where the user was before, leaving out what an edit has taken away since. */
+        fun back() = goTo(at - 1)
+
+        /** Goes forward to where the user went next, leaving out what an edit has taken away since. */
+        fun forward() = goTo(at + 1)
+
+        /** Runs [action], and records where it leaves the user as one step, however many steps it takes inside. */
+        internal fun taking(action: () -> Unit) {
+            acting++
+            try {
+                action()
+            } finally {
+                acting--
+            }
+            if (acting > 0) return
+            val now = here()
+            if (now == visits[at]) return
+            visits = (visits.take(at + 1) + now).takeLast(HISTORY_STEPS)
+            at = visits.lastIndex
+        }
+
+        private fun goTo(index: Int) {
+            val visit = visits.getOrNull(index) ?: return
+            at = index
+            acting++
+            try {
+                go(visit)
+            } finally {
+                acting--
+            }
+        }
+
+        private fun go(visit: Visit) {
+            if (session.document.parts.any { it.id == visit.part }) session.active = visit.part
+            inPart = visit.inPart
+            editing = visit.editing
+            operation = visit.operation
+            reaching = null
+            sketch.open(visit.sketch)
+            selection = visit.selection
+            follow()
+            val drawn = sketchOf(session, sketch.feature)
+            val solved = sketch.feature?.let { session.evaluation.sketches[it] }
+            if (drawn != null) sketch.picked = visit.sketchPicks.filter { it.isIn(drawn, solved) }
+        }
+
+        private fun here() = Visit(inPart, session.active, editing, operation, sketch.feature, sketch.picked, selection)
+    }
 
     /**
      * Picks [key], or with [adding] adds it to what is picked, faces, edges and vertices together, or takes it out; null
      * picks nothing. While the document is looked at as a whole, it picks the part [key] is of.
      */
-    fun select(key: FaceKey?, adding: Boolean = false) {
+    fun select(key: FaceKey?, adding: Boolean = false) = steps.taking {
         val now = selection.picks
         selection = when {
             key == null -> if (adding) selection else Selection.Empty
@@ -184,7 +276,7 @@ class PartView(internal val session: Session) {
         }
     }
 
-    fun select(picked: Selection) {
+    fun select(picked: Selection) = steps.taking {
         selection = picked
     }
 
@@ -192,7 +284,7 @@ class PartView(internal val session: Session) {
      * Opens [element] for editing in place, or with null goes back to the part; nothing stays picked. A sketch open is
      * the innermost edit context, so going to any other closes it.
      */
-    fun enter(element: ElementId?, operation: FeatureId? = null) {
+    fun enter(element: ElementId?, operation: FeatureId? = null) = steps.taking {
         sketch.open(null)
         editing = element
         this.operation = operation
@@ -201,7 +293,7 @@ class PartView(internal val session: Session) {
     }
 
     /** Opens [part] for editing, or with null goes to the document as a whole; nothing stays picked, and no sketch open. */
-    fun enterPart(part: PartId?) {
+    fun enterPart(part: PartId?) = steps.taking {
         part?.takeIf { id -> session.document.parts.any { it.id == id } }?.let { session.active = it }
         inPart = part != null
         sketch.open(null)
@@ -209,19 +301,26 @@ class PartView(internal val session: Session) {
         enter(null)
     }
 
-    fun setHidden(body: BodyId, hide: Boolean) {
-        hidden = if (hide) hidden + body else hidden - body
-        if (hide) selection = selection.without(body)
+    /** Hides or shows all [shown] holds. */
+    fun setHidden(shown: Showing, hide: Boolean) {
+        hidden = if (hide) hidden + shown.bodies else hidden - shown.bodies
+        hiddenDatums = if (hide) hiddenDatums + shown.datums else hiddenDatums - shown.datums
+        if (hide) selection = selection.without(shown)
     }
 
-    /** Shows only [bodies], hiding every other. */
-    fun isolate(bodies: Set<BodyId>) {
-        hidden = drawing.every.map { BodyId(it.id) }.filterNot { it in bodies }.toSet()
-        selection = hidden.fold(selection) { picked, body -> picked.without(body) }
+    /** Shows only what [shown] holds, hiding every other body and construction geometry. */
+    fun isolate(shown: Showing) {
+        hidden = drawing.every.map { BodyId(it.id) }.filterNot { it in shown.bodies }.toSet()
+        hiddenDatums = session.evaluation.datums.keys.filterNot { it in shown.datums }.toSet()
+        selection = selection.without(Showing(hidden, hiddenDatums))
     }
+
+    /** Whether anything is hidden. */
+    val hidesAny: Boolean get() = hidden.isNotEmpty() || hiddenDatums.isNotEmpty()
 
     fun showAll() {
         hidden = emptySet()
+        hiddenDatums = emptySet()
     }
 
     /** The bodies [picked] touches: those of the picked faces, the picked body, or those a picked feature made or changed. */
@@ -235,6 +334,7 @@ class PartView(internal val session: Session) {
         val scene = shown
         val bodies = drawing.every.map { BodyId(it.id) }.toSet()
         hidden = hidden.filter { it in bodies }.toSet()
+        hiddenDatums = hiddenDatums.filter { it in session.evaluation.datums }.toSet()
         selection = when (val picked = selection) {
             is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed ->
                 foundAgain(picked, scene) { Pickables(scene) }
@@ -247,15 +347,38 @@ class PartView(internal val session: Session) {
         pointing = null
     }
 
-    private fun Selection.without(body: BodyId): Selection = when (this) {
+    private fun Selection.without(gone: Showing): Selection = when (this) {
         is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed -> picks.let { now ->
-            fun kept(key: String) = key != body.value
+            fun kept(key: String) = BodyId(key) !in gone.bodies
             picked(now.faces.filter { kept(it.body) }, now.edges.filter { kept(it.body) }, now.vertices.filter { kept(it.body) })
         }
-        is Selection.Body -> if (id == body) Selection.Empty else this
+        is Selection.Body -> if (id in gone.bodies) Selection.Empty else this
+        is Selection.Feature -> if (id in gone.datums) Selection.Empty else this
         else -> this
     }
 }
+
+/** Where the user is: the part and what in it is being edited, what is picked, and the sketch open and what is picked in it. */
+private data class Visit(
+    val inPart: Boolean,
+    val part: PartId,
+    val editing: ElementId?,
+    val operation: FeatureId?,
+    val sketch: FeatureId?,
+    val sketchPicks: List<SketchItem>,
+    val selection: Selection,
+)
+
+/** Whether this item is still in [sketch], as [solved] finds its regions. */
+private fun SketchItem.isIn(sketch: SketchDefinition, solved: SolvedSketch?): Boolean = when (this) {
+    is SketchItem.Point -> sketch.points.any { it.id == id }
+    is SketchItem.Curve -> sketch.curves.any { it.id == id }
+    is SketchItem.Constraint -> index < sketch.constraints.size
+    is SketchItem.Region -> solved?.let { regionsOf(it).any { region -> region.name == name } } == true
+}
+
+/** How many places back the user can step: enough to undo a run of mistaken picks, few enough to hold no stale model. */
+private const val HISTORY_STEPS = 50
 
 /**
  * What the viewport draws: the [scene] painted, [every] body before the hidden are left out, and the part each body of a

@@ -45,10 +45,11 @@ value class ElementId(val value: String) : Comparable<ElementId> {
 /**
  * A part of the part: the features and elements whose element or [parent] it is. Its features act on its own bodies
  * only, those it and its elements make; the features around it act on those bodies as on any other. The part itself
- * is the element with no id, so [parent] null means the part.
+ * is the element with no id, so [parent] null means the part. [priority] orders it among the features and elements
+ * beside it, as a feature's does: lower first, where dependencies leave a choice.
  */
 @Serializable
-data class Element(val id: ElementId, val name: String, val parent: ElementId? = null)
+data class Element(val id: ElementId, val name: String, val parent: ElementId? = null, val priority: Int = 0)
 
 /** A body's identity: the feature that made it, and for a program, the name it declared the body under. */
 @Serializable
@@ -272,6 +273,11 @@ sealed interface Datum {
         val runs: Direction = Direction.BOTH,
     ) : Datum
 
+    /** The point at [origin]: for planes, lines and sizes to be placed through and brought to. */
+    @Serializable
+    @SerialName("point")
+    data class Point(override val origin: List<String> = listOf("0 mm", "0 mm", "0 mm")) : Datum
+
     /**
      * The plane through three points, each as expressions for x, y and z, without bounds: the first is its [origin], the
      * second sets its x axis, and its normal is the one the three turn counterclockwise about.
@@ -359,9 +365,9 @@ sealed interface FeatureDefinition {
     data class PressPull(val face: FaceReference, val distance: String) : FeatureDefinition
 
     /**
-     * Copies of the volume feature [source] made or acted with, [count] in all with the source's own, each moved one more
-     * step of [placement] than the last, acting as [operation] says: new bodies, or added to, cut from or intersected
-     * with the bodies they meet.
+     * Copies of the volume feature [source] made or acted with, or of [body] as every other feature leaves it where one
+     * is named ([source] made it), [count] in all with the source's own, each moved one more step of [placement] than
+     * the last, acting as [operation] says: new bodies, or added to, cut from or intersected with the bodies they meet.
      */
     @Serializable
     @SerialName("pattern")
@@ -370,18 +376,21 @@ sealed interface FeatureDefinition {
         val placement: Placement,
         val count: String = "2",
         override val operation: Operation = Operation.NewBody,
+        val body: BodyId? = null,
     ) : FeatureDefinition
 
     /**
-     * The volume feature [source] made or acted with, reflected in [plane], acting as [operation] says: a new body, or
-     * added to, cut from or intersected with the bodies it meets.
+     * The volume feature [source] made or acted with, or [body] as every other feature leaves it where one is named
+     * ([source] made it), reflected in [plane], acting as [operation] says: a new body, or added to, cut from or
+     * intersected with the bodies it meets.
      */
     @Serializable
     @SerialName("mirror")
     data class Mirror(
         val source: FeatureId,
-        val plane: MirrorPlane = MirrorPlane.Principal(),
+        val plane: PlaneReference = PlaneReference.Principal(),
         override val operation: Operation = Operation.NewBody,
+        val body: BodyId? = null,
     ) : FeatureDefinition
 
     /**
@@ -399,6 +408,30 @@ sealed interface FeatureDefinition {
     ) : FeatureDefinition
 
     /**
+     * The bodies the faces [open] lie on, and the [bodies] named, hollowed to walls [thickness] thick: what lies within
+     * that of their outside kept, the rest cut away, and the faces [open] taken off so the hollow opens through them.
+     */
+    @Serializable
+    @SerialName("shell")
+    data class Shell(val thickness: String, val open: List<FaceReference> = emptyList(), val bodies: List<BodyId> = emptyList()) :
+        FeatureDefinition
+
+    /**
+     * The faces [faces] tilted by [angle] for pulling from a mould: each turned about where it crosses the neutral plane,
+     * the principal [plane] through [origin], so its body narrows along the plane's normal, or against it where
+     * [flipped]. Flat faces and round ones about the pull draft; a hole widens.
+     */
+    @Serializable
+    @SerialName("draft")
+    data class Draft(
+        val faces: List<FaceReference>,
+        val angle: String = "3 deg",
+        val plane: SketchPlane = SketchPlane.XY,
+        val origin: List<String> = listOf("0 mm", "0 mm", "0 mm"),
+        val flipped: Boolean = false,
+    ) : FeatureDefinition
+
+    /**
      * Rounds or bevels [edges] of the volumes they lie on: a fillet of radius [size], or a chamfer [size] back along each
      * face. Each edge is named by the two faces it lies between, so every piece of it those faces share is blended,
      * however the features after them split it.
@@ -408,13 +441,14 @@ sealed interface FeatureDefinition {
     data class Blend(val edges: List<EdgeReference>, val size: String, val shape: BlendShape = BlendShape.FILLET) : FeatureDefinition
 
     /**
-     * Cuts its targets with the construction plane [plane]: what lies in front of it, along its normal, is cut away, and
-     * what lies behind it kept, or the other way where [flipped]. Its targets are the bodies the side cut away meets, as
-     * a cut's are those its volume meets, unless its [operation]'s scope says otherwise.
+     * Cuts its targets with [plane], a plane parallel to the model's, a construction plane or a flat face, which it
+     * follows: what lies in front of it, along its normal, is cut away, and what lies behind it kept, or the other way
+     * where [flipped]. Its targets are the bodies the side cut away meets, as a cut's are those its volume meets, unless
+     * its [operation]'s scope says otherwise.
      */
     @Serializable
     @SerialName("plane-cut")
-    data class PlaneCut(val plane: FeatureId, val flipped: Boolean = false, override val operation: Operation.Cut = Operation.Cut()) :
+    data class PlaneCut(val plane: PlaneReference, val flipped: Boolean = false, override val operation: Operation.Cut = Operation.Cut()) :
         FeatureDefinition
 
     /** Construction geometry without bounds: it makes no body, and is there for sketches and extents to use. */
@@ -437,32 +471,43 @@ fun FeatureDefinition.withOperation(operation: Operation): FeatureDefinition = w
     is FeatureDefinition.Mirror -> copy(operation = operation)
     // A cut by a plane only cuts: another operation leaves it as it is.
     is FeatureDefinition.PlaneCut -> (operation as? Operation.Cut)?.let { copy(operation = it) } ?: this
-    is FeatureDefinition.Sketch, is FeatureDefinition.PressPull, is FeatureDefinition.Blend, is FeatureDefinition.Construction -> this
+    is FeatureDefinition.Sketch, is FeatureDefinition.PressPull, is FeatureDefinition.Blend, is FeatureDefinition.Construction,
+    is FeatureDefinition.Shell, is FeatureDefinition.Draft,
+    -> this
 }
 
-/** The plane a mirror reflects in. */
+/** A plane a feature reads: the plane a mirror reflects in, or a cut by a plane cuts with. */
 @Serializable
-sealed interface MirrorPlane {
+sealed interface PlaneReference {
     /** The plane through [origin] parallel to [plane]. */
     @Serializable
     @SerialName("principal")
-    data class Principal(val plane: SketchPlane = SketchPlane.YZ, val origin: List<String> = listOf("0 mm", "0 mm", "0 mm")) : MirrorPlane
+    data class Principal(val plane: SketchPlane = SketchPlane.YZ, val origin: List<String> = listOf("0 mm", "0 mm", "0 mm")) :
+        PlaneReference
 
     /** A construction plane, by the feature that makes it. */
     @Serializable
     @SerialName("construction")
-    data class Construction(val feature: FeatureId) : MirrorPlane
+    data class Construction(val feature: FeatureId) : PlaneReference
 
     /** A flat face of a body, by how it was made. */
     @Serializable
     @SerialName("face")
-    data class Face(val link: FaceLink) : MirrorPlane
+    data class Face(val link: FaceLink) : PlaneReference
 
     /** A plane fixed where a plane or face it was linked to lay. */
     @Serializable
     @SerialName("fixed")
-    data class Fixed(val plane: FixedPlane) : MirrorPlane
+    data class Fixed(val plane: FixedPlane) : PlaneReference
 }
+
+/** The body a pattern or a mirror repeats whole, as the other features leave it; null where it repeats a feature's volume. */
+val FeatureDefinition.repeatedBody: BodyId?
+    get() = when (this) {
+        is FeatureDefinition.Pattern -> body
+        is FeatureDefinition.Mirror -> body
+        else -> null
+    }
 
 /** The feature whose volume a pattern or a mirror repeats; null for any other. */
 val FeatureDefinition.repeated: FeatureId?
@@ -490,7 +535,7 @@ sealed interface Placement {
         Placement
 
     /**
-     * Along the path [curves] of sketch [sketch] make, joined end to end, from the free end the first listed has, or
+     * Along the path [curves] of sketch [sketch] make, meeting end to end, from the free end the first listed has, or
      * from the other end where [reversed]: spread evenly over the whole path, round a closed one sharing it, or over
      * less from the source to the last copy, [distance] along it. Each copy moves as the path's start would to its
      * place; where [follows], it also turns there about the sketch's normal as the path has turned from its start.
@@ -667,9 +712,10 @@ data class Document(
         // patterns, version 21 points held mirrored about a sketch's line, version 22 a sketch's curves held offset
         // from others, version 23 mirrors, version 24 patterns along a path, version 25 a sketch's construction curves,
         // which bound no region, version 26 adds, which earlier versions called joins, version 27 sketches within
-        // sketches, sketches linked to faces that last, and links that unlink to frozen copies naming them, and version 30
-        // cuts by a plane (28 and 29 are reserved in docs/format-versions.md).
-        const val VERSION = 30
+        // sketches, sketches linked to faces that last, and links that unlink to frozen copies naming them, version 30
+        // cuts by a plane, version 31 construction points, version 32 an element's priority, version 33 shells and drafts,
+        // and version 34 patterns and mirrors of whole bodies (28 and 29 are reserved in docs/format-versions.md).
+        const val VERSION = 34
 
         /** A document of [part] alone, without parameters of its own. */
         fun of(part: Part): Document = Document(

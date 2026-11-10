@@ -56,6 +56,15 @@ class OrderingTest {
     }
 
     @Test
+    fun anElementsPriorityPlacesItAmongTheFeaturesBesideItAsAFeaturesDoes() {
+        val (withElement, element) = Part().adding("plate", plate).first.addingElement("bosses")
+        val document = withElement.adding("boss", boss, element = element).first.adding("hole", hole).first
+        assertEquals(listOf("F2", "F1", "F3"), Evaluator().evaluate(document).order.map { it.value }, "taken in first, as ever")
+        val later = document.copy(elements = document.elements.map { it.copy(priority = 1) })
+        assertEquals(listOf("F1", "F3", "F2"), Evaluator().evaluate(later).order.map { it.value }, "after the hole, which then misses it")
+    }
+
+    @Test
     fun aDependencyCycleIsNamedAndBlocksOnlyItsMembers() {
         val listing = { id: String ->
             Operation.Add(TargetScope(TargetMode.LISTED, include = listOf(BodyId(id))))

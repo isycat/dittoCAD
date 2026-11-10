@@ -89,9 +89,10 @@ sealed interface Placed {
 
 /**
  * The sketch being edited in place, if any, and what is happening in it: the tool drawing, the points the tool was
- * clicked at so far, the pointer's place on the sketch's plane, and what is picked and under the pointer.
+ * clicked at so far, the pointer's place on the sketch's plane, and what is picked and under the pointer. [changed] hears of
+ * each sketch opened or closed and each change of what is picked.
  */
-class SketchMode {
+class SketchMode(private val changed: () -> Unit = {}) {
     var feature: FeatureId? by mutableStateOf(null)
         private set
     var tool: SketchTool by mutableStateOf(SketchTool.SELECT)
@@ -101,7 +102,17 @@ class SketchMode {
     var placed: List<Placed> by mutableStateOf(emptyList())
     var pointer: Vec2? by mutableStateOf(null)
     var hovered: SketchItem? by mutableStateOf(null)
-    var picked: List<SketchItem> by mutableStateOf(emptyList())
+
+    // What is picked, as [picked] sets it.
+    private var pickedNow: List<SketchItem> by mutableStateOf(emptyList())
+
+    /** What is picked in the sketch; each change of it, as opening a sketch, is a step to come back to. */
+    var picked: List<SketchItem>
+        get() = pickedNow
+        set(items) {
+            pickedNow = items
+            changed()
+        }
 
     /** Points being dragged, a point or a curve's, with where the drag and each point started. */
     var dragged: SketchDrag? by mutableStateOf(null)

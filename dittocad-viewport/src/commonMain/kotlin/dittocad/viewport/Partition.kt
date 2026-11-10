@@ -7,10 +7,11 @@ import kotlin.math.abs
 import kotlin.math.max
 
 /**
- * Builds a [DepthOrder] from a scene: every face's triangles and every edge's strokes, then the tree, one node at a
- * time from a queue, so that no scene, however deep its tree, can overflow the stack.
+ * Builds a [DepthOrder] from a scene and [sheets] to see through: every face's triangles, every edge's strokes and every
+ * sheet's triangles, then the tree, one node at a time from a queue, so that no scene, however deep its tree, can
+ * overflow the stack.
  */
-internal class Partition(private val scene: Scene) {
+internal class Partition(private val scene: Scene, private val sheets: List<Sheet> = emptyList()) {
     private val mesh = PaintMesh()
     private val strokes = mutableListOf<Stroke>()
     private val colors = mutableListOf(Rgb(0, 0, 0))
@@ -27,6 +28,9 @@ internal class Partition(private val scene: Scene) {
 
     fun build(): DepthOrder {
         scene.bodies.forEach(::add)
+        // The sheets' faces come after every body's, one each.
+        val firstSheet = colors.size
+        sheets.forEach(::add)
         val tree = TreeBuilder()
         val queue = ArrayDeque<Work>()
         val root = tree.node()
@@ -34,7 +38,7 @@ internal class Partition(private val scene: Scene) {
         val edges = Ints(strokes.size).also { all -> repeat(strokes.size, all::add) }
         queue.addLast(Work(root, triangles, edges))
         while (queue.isNotEmpty()) split(queue.removeLast(), tree, queue)
-        return DepthOrder(mesh, strokes.toList(), colors.toList(), tree.build(), size)
+        return DepthOrder(mesh, strokes.toList(), colors.toList(), tree.build(), size, firstSheet)
     }
 
     /** A node to fill, with the triangles and strokes in its part of space. */
@@ -202,6 +206,35 @@ internal class Partition(private val scene: Scene) {
         val facesOfEdge = body.mesh.faces.flatMap { face -> face.face.edges.map { it to ids.getValue(face.face) } }
             .groupBy({ it.first }, { it.second })
         body.mesh.edges.forEach { polyline -> addEdge(polyline, facesOfEdge[polyline.edge].orEmpty().toIntArray(), outward) }
+    }
+
+    /**
+     * A sheet as a face of its own, its colour from the look: each triangle twice, wound both ways, so it is seen from
+     * either side; no strokes, so it has no edges.
+     */
+    private fun add(sheet: Sheet) {
+        val id = colors.size.also { colors.add(Rgb(0, 0, 0)) }
+        for (t in sheet.triangles.indices step PaintMesh.CORNERS) {
+            val (a, b, c) = Triple(
+                sheet.corners[sheet.triangles[t]],
+                sheet.corners[sheet.triangles[t + 1]],
+                sheet.corners[
+                    sheet.triangles[
+                        t +
+                            2,
+                    ],
+                ],
+            )
+            val normal = (b - a) cross (c - a)
+            if (normal.length <= flat * flat) continue
+            val unit = normal.normalized()
+            val corners = (0 until PaintMesh.CORNERS).map { which ->
+                val at = sheet.triangles[t + which]
+                mesh.addCorner(sheet.corners[at], unit, id, sheet.fades[at])
+            }
+            mesh.addTriangle(corners[0], corners[1], corners[2], PlaneOf(unit, unit dot a))
+            mesh.addTriangle(corners[0], corners[2], corners[1], PlaneOf(-unit, -unit dot a))
+        }
     }
 
     private fun addFace(face: FaceMesh, id: Int) {

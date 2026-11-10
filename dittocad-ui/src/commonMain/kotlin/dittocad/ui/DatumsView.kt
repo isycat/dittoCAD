@@ -2,8 +2,15 @@ package dittocad.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Adjust
+import androidx.compose.material.icons.outlined.East
+import androidx.compose.material.icons.outlined.HorizontalRule
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -11,69 +18,123 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.Datum
+import dittocad.model.document.Direction
+import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.viewport.Camera
+import dittocad.viewport.Scene
+
+/** The icon of construction geometry [datum], wherever it stands for it: a plane sheets, a line, a ray an arrow, a point. */
+fun iconOf(datum: Datum): ImageVector = when (datum) {
+    is Datum.Plane, is Datum.ThroughPoints -> Icons.Outlined.Layers
+    is Datum.Line -> if (datum.runs == Direction.BOTH) Icons.Outlined.HorizontalRule else Icons.Outlined.East
+    is Datum.Point -> Icons.Outlined.Adjust
+}
 
 /**
- * The part's construction planes and lines as the view shows them, over the model, each where it passes the model:
- * a plane as a square about the point of it nearest the model's middle, as wide as the model, faintly filled and
- * outlined; a line through its point across the model, dashed; a ray from its point its one way, with an arrow there.
- * The selected one in the accent, the rest muted.
+ * The construction geometry of [session]'s part the view shows: only while the part is edited, that of every feature
+ * not suppressed nor hidden in what is being edited, the part or the element edited in place, or in an element it is in.
+ */
+fun shownDatums(session: Session): Map<FeatureId, DatumGeometry> {
+    val view = session.view
+    if (!view.inPart) return emptyMap()
+    val part = session.part
+    val around = listOf(null) + view.editing?.let { listOf(it) + part.ancestors(it) }.orEmpty()
+    return session.evaluation.datums.filterKeys { id ->
+        id !in view.hiddenDatums && part.features.any { it.id == id && !it.suppressed && it.element in around }
+    }
+}
+
+/**
+ * The part's construction lines, rays and points as the view shows them, over the model, and where its construction
+ * planes, which the model view paints in depth with the model ([DatumReach.sheetOf]), meet the model: a line through its point
+ * across the model, dashed, a ray from its point its one way, with an arrow there, each fading out towards its open
+ * ends, so it reads as without end; a point as a dot in a ring; a plane's meeting with the model as a line on the
+ * faces, where [seen]. The selected one and the one under the pointer, [hovered], in the accent, the rest muted.
  */
 @Composable
-fun DatumsOverlay(session: Session, camera: Camera, width: Int, height: Int) {
-    val datums = session.evaluation.datums.filterKeys { id -> session.part.features.any { it.id == id && !it.suppressed } }
+fun DatumsOverlay(session: Session, camera: Camera, width: Int, height: Int, hovered: FeatureId?, seen: (Vec3) -> Boolean) {
+    val datums = shownDatums(session)
     if (datums.isEmpty()) return
     val colors = MaterialTheme.colorScheme
     val picked = (session.view.selection as? Selection.Feature)?.id
-    val bounds = session.scene.bodies.map { it.body.bounds }.reduceOrNull(Aabb::union)
-    val middle = bounds?.center ?: Vec3.ZERO
-    val half = bounds?.let { it.size.length * HALF }?.coerceAtLeast(LEAST) ?: LEAST
-    val drawn = Drawn(middle, half) { point -> camera.project(point, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) } }
+    val reach = DatumReach.of(session)
+    val drawn = Drawn(reach) { point -> camera.project(point, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) } }
+    val scene = session.view.shown
+    val sections = remember(scene, datums) {
+        datums.mapNotNull { (id, geometry) -> (geometry as? DatumGeometry.Plane)?.let { id to sectionOf(it, scene) } }
+    }
     Canvas(Modifier.fillMaxSize()) {
+        // Picked or under the pointer, in the accent; the rest muted.
+        fun colourOf(id: FeatureId) = if (id == picked || id == hovered) colors.primary else colors.secondary.copy(alpha = MUTED)
+        sections.forEach { (id, pieces) ->
+            pieces.filter { (a, b) -> seen((a + b) * HALF) }.forEach { (a, b) ->
+                val (from, to) = (drawn.pixel(a) ?: return@forEach) to (drawn.pixel(b) ?: return@forEach)
+                drawLine(colourOf(id), from, to, SECTION.toPx())
+            }
+        }
         datums.forEach { (id, geometry) ->
-            val colour = if (id == picked) colors.primary else colors.secondary.copy(alpha = MUTED)
             when (geometry) {
-                is DatumGeometry.Plane -> plane(geometry, drawn, colour, id == picked)
-                is DatumGeometry.Line -> line(geometry, drawn, colour)
+                is DatumGeometry.Plane -> Unit
+                is DatumGeometry.Line -> line(geometry, drawn, colourOf(id))
+                is DatumGeometry.Point -> drawn.pixel(geometry.at)?.let { at ->
+                    drawCircle(colourOf(id), POINT.toPx(), at)
+                    drawCircle(colourOf(id), POINT_RING.toPx(), at, style = Stroke(LINE.toPx()))
+                }
             }
         }
     }
 }
 
-/** Where construction geometry is drawn: about the model's [middle], [half] its width each way, at [pixel] on the screen. */
-private class Drawn(val middle: Vec3, val half: Double, val pixel: (Vec3) -> Offset?)
+/** The colour, as ARGB, of a construction plane's sheet: the accent where it is [lit], picked or pointed at, else muted. */
+fun sheetColour(lit: Boolean, colors: ColorScheme): Int =
+    (if (lit) colors.primary.copy(alpha = SHEET_LIT) else colors.secondary.copy(alpha = SHEET)).toArgb()
 
-private fun DrawScope.plane(plane: DatumGeometry.Plane, drawn: Drawn, colour: Color, picked: Boolean) {
-    val normal = plane.frame.z
-    val o = drawn.middle - normal * ((drawn.middle - plane.frame.origin) dot normal)
-    val (x, y) = plane.frame.x * drawn.half to plane.frame.y * drawn.half
-    val corners = listOf(o + x + y, o - x + y, o - x - y, o + x - y).map { drawn.pixel(it) ?: return }
-    val outline = Path().apply {
-        moveTo(corners.first().x, corners.first().y)
-        corners.drop(1).forEach { lineTo(it.x, it.y) }
-        close()
+/** Where [plane] meets the faces of [scene]: a piece of line across each triangle it passes through. */
+internal fun sectionOf(plane: DatumGeometry.Plane, scene: Scene): List<Pair<Vec3, Vec3>> {
+    val (origin, normal) = plane.frame.origin to plane.frame.z
+    return scene.bodies.flatMap { body ->
+        body.mesh.faces.flatMap { face ->
+            (face.triangles.indices step CORNERS).mapNotNull { t ->
+                val corners = (0 until CORNERS).map { face.positions[face.triangles[t + it]] }
+                val off = corners.map { (it - origin) dot normal }
+                val crossings = (0 until CORNERS).mapNotNull { a ->
+                    val b = (a + 1) % CORNERS
+                    if ((off[a] > 0.0) == (off[b] > 0.0)) null else corners[a] + (corners[b] - corners[a]) * (off[a] / (off[a] - off[b]))
+                }
+                crossings.takeIf { it.size == 2 }?.let { it[0] to it[1] }
+            }
+        }
     }
-    drawPath(outline, colour.copy(alpha = if (picked) PICKED_FILL else FILL))
-    drawPath(outline, colour, style = Stroke(LINE.toPx()))
 }
 
+/** Where construction geometry is drawn, as [reach] says, at [pixel] on the screen. */
+private class Drawn(val reach: DatumReach, val pixel: (Vec3) -> Offset?)
+
 /**
- * A line or ray of [line], [Drawn.half] times [REACH] each way of its point nearest the model's middle, the ray from
- * its own point on, drawn piece by piece so a part behind the eye is left out; its point marked, a ray's way arrowed.
+ * A line or ray of [line], as far each way of its point nearest the model's middle as [DatumReach] says, the ray from its
+ * own point on, drawn piece by piece so a part behind the eye is left out, fading out over the last stretch of each open
+ * end; its point marked, a ray's way arrowed.
  */
 private fun DrawScope.line(line: DatumGeometry.Line, drawn: Drawn, colour: Color) {
-    val reach = drawn.half * REACH
-    val nearest = (drawn.middle - line.origin) dot line.direction
-    val from = if (line.ray) 0.0 else nearest - reach
-    val to = maxOf(nearest, 0.0) + reach
+    val (from, to) = drawn.reach.spanOf(line)
     val points = (0..STEPS).map { step -> drawn.pixel(line.origin + line.direction * (from + (to - from) * step / STEPS)) }
     val dash = PathEffect.dashPathEffect(floatArrayOf(DASH.toPx(), DASH.toPx()))
-    points.zipWithNext().forEach { (a, b) ->
-        if (a != null && b != null) drawLine(colour, a, b, LINE.toPx(), pathEffect = if (line.ray) null else dash)
+    points.zipWithNext().forEachIndexed { step, (a, b) ->
+        // How far in from its nearer open end, as a share of the whole: a ray's start is no open end.
+        val along = (step + HALF) / STEPS
+        val end = if (line.ray) 1 - along else minOf(along, 1 - along)
+        val fade = (end / FADING).coerceIn(0.0, 1.0).toFloat()
+        if (a != null &&
+            b != null
+        ) {
+            drawLine(colour.copy(alpha = colour.alpha * fade), a, b, LINE.toPx(), pathEffect = if (line.ray) null else dash)
+        }
     }
     val start = drawn.pixel(line.origin) ?: return
     drawCircle(colour, DOT.toPx(), start)
@@ -98,18 +159,21 @@ private fun DrawScope.rayArrow(start: Offset, ahead: Offset, colour: Color) {
     )
 }
 
-// How the planes and lines show: as wide as this share of the model's size, and never under so many millimetres;
-// muted, filled faintly and a little more when picked; lines this wide, dashed so; a line reaches this many times the
-// planes' half each way; drawn in this many pieces.
-private const val HALF = 0.6
-private const val LEAST = 20.0
+// How the lines show: muted; this wide, dashed so; drawn in this many pieces, fading out over this share of their
+// length at each open end. A plane's sheet is as see-through as this, more so muted, and its meeting with the model a
+// line this wide.
 private const val MUTED = 0.7f
-private const val FILL = 0.05f
-private const val PICKED_FILL = 0.12f
-private const val REACH = 1.5
 private const val STEPS = 48
+private const val HALF = 0.5
+private const val FADING = 0.25
+private const val SHEET = 0.16f
+private const val SHEET_LIT = 0.3f
+private const val CORNERS = 3
+private val SECTION = 1.5.dp
 private val LINE = 1.5.dp
 private val DASH = 6.dp
 private val DOT = 3.dp
+private val POINT = 3.dp
+private val POINT_RING = 7.dp
 private val ARROW = 28.dp
 private val HEAD = 9.dp

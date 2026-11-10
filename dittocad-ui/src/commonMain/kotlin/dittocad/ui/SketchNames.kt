@@ -36,7 +36,7 @@ class SketchNames(private val sketch: SketchDefinition, private val solved: Solv
 
     /** A constraint, by what it holds: "Line 37.821 mm level", "Length 30 mm of line 30 mm", "Radius 5 mm of circle R 5 mm". */
     fun constraint(constraint: SketchConstraint): String = when (constraint) {
-        is SketchConstraint.Coincident -> "${point(constraint.a)} joined to ${lower(point(constraint.b))}"
+        is SketchConstraint.Coincident -> "${point(constraint.a)} on ${lower(point(constraint.b))}"
         is SketchConstraint.Horizontal -> "${curve(constraint.line)} level"
         is SketchConstraint.Vertical -> "${curve(constraint.line)} upright"
         is SketchConstraint.Parallel -> "${curve(constraint.a)} parallel to ${lower(curve(constraint.b))}"
