@@ -45,7 +45,8 @@ class NotationTest {
         val inches = Notation(lengthUnit = LengthUnit.INCH)
         assertEquals("1 in", inches.length(25.4))
         assertEquals("3 in", inches.length(76.2))
-        assertEquals("0.0394 in", inches.length(1.0))
+        // To five places in inches, as finely as three in millimetres: never coarser than the micrometre.
+        assertEquals("0.03937 in", inches.length(1.0))
         assertEquals("1 in²", inches.area(645.16))
         assertEquals("1 ft", Notation(lengthUnit = LengthUnit.FOOT).length(304.8))
         assertEquals("0.25 m", Notation(lengthUnit = LengthUnit.METRE).length(250.0))

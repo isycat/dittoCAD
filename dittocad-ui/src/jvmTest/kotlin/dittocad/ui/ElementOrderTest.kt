@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
@@ -87,14 +88,19 @@ class ElementOrderTest {
     }
 
     @Test
-    fun anElementHasAPriorityAsAVolumeDoesSetInItsInspectorOrByDraggingItsRow() = runComposeUiTest {
+    fun anElementHasAPriorityAsAVolumeDoesSetByDraggingItsRowAndNoInspectorFieldShowsIt() = runComposeUiTest {
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
         setContent { App(Workspace(bracket)) }
         assertEquals(Selection.Element(boss), bracket.listed(null).first(), "taken in first, as ever")
         bracket.view.select(Selection.Element(boss))
         waitForIdle()
-        onNodeWithContentDescription("Raise priority").performClick()
-        assertEquals(1, bracket.part.element(boss).priority)
+        onNodeWithText("Priority").assertDoesNotExist()
+        bracket.view.select(Selection.Feature(bracket.part.features.first().id))
+        waitForIdle()
+        onNodeWithText("Priority").assertDoesNotExist()
+        bracket.view.select(Selection.Element(boss))
+        waitForIdle()
+        carry(row(ELEMENT_ROW, "boss"), row(VOLUME_ROW, "slots"), top = false)
         assertEquals(Selection.Element(boss), bracket.listed(null).last(), "after the plate and the slots")
         carry(row(ELEMENT_ROW, "boss"), row(VOLUME_ROW, "plate"), top = true)
         assertEquals(Selection.Element(boss), bracket.listed(null).first(), "dragged back above the plate")

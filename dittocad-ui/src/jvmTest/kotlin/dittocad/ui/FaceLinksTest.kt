@@ -65,7 +65,7 @@ class FaceLinksTest {
         assertTrue(end.at.distanceTo(Vec3(35.0, 20.0, 30.0)) < 1e-6, "its end stands 10 mm over the top's middle: ${end.at}")
         assertEquals(Vec3.Z, end.direction)
         assertTrue(end.drags, "its distance drags")
-        assertEquals("a face of plate", sample.describe(profile.link), "the inspector names it in the part's words")
+        assertEquals("the top face of plate", sample.describe(profile.link), "the inspector names it in the part's words, by its side")
     }
 
     @Test

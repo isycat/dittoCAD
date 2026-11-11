@@ -77,24 +77,6 @@ class SessionTest {
     }
 
     @Test
-    fun rebindingTakesTheKeysFromTheCommandThatHadThemAndIsKeptForTheNextRun() {
-        val preferences = RunPreferences()
-        val keymap = Keymap(preferences)
-        keymap.bind(Commands.FRAME_ALL, "Ctrl+Space")
-        assertEquals(Commands.FRAME_ALL, keymap.commandFor("Ctrl+Space"))
-        assertEquals(null, keymap.keysFor(Commands.PALETTE), "rebinding a key takes it from the command that had it")
-        val next = Keymap(preferences)
-        assertEquals("Ctrl+Space", next.keysFor(Commands.FRAME_ALL), "bindings are kept")
-        assertEquals(null, next.keysFor(Commands.PALETTE), "so is a command left without keys")
-        next.reset(Commands.PALETTE)
-        assertEquals("Ctrl+Space", next.keysFor(Commands.PALETTE))
-        assertEquals(null, next.keysFor(Commands.FRAME_ALL), "putting a binding back takes it from the command that had it since")
-        next.reset(Commands.FRAME_ALL)
-        assertTrue(Commands.STANDARD.all { Keymap(preferences).isDefault(it.id) }, "every binding is back to what it was")
-        assertEquals(null, preferences["keys.${Commands.FRAME_ALL}"], "and nothing is kept for them")
-    }
-
-    @Test
     fun keysRunWhateverTheKeymapBindsThemTo() {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val session = checkNotNull(workspace.front)
@@ -106,6 +88,7 @@ class SessionTest {
         assertTrue(workspace.runKeys("Escape"), "with nothing selected, Escape leaves the part")
         assertTrue(!session.view.inPart, "for the document as a whole")
         assertTrue(!workspace.runKeys("Escape"), "nothing is left to go back from")
+        workspace.keymap.copy("Mine")
         workspace.keymap.bind("view.frame-all", "Ctrl+Space")
         session.view.camera = session.view.camera.orbited(1.0, 0.2)
         workspace.runKeys("Ctrl+Space")

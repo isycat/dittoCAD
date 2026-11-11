@@ -20,9 +20,10 @@ class FailuresTest {
     @Test
     fun aFailureIsMarkedWhereItHappenedAndAClickSelectsTheFeature() = runComposeUiTest {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
-        // A fillet larger than the plate is thick runs past the edges beside its own.
-        val edge = EdgeReference(FaceReference("F1.side0"), FaceReference("F1.top"))
-        sample.add("round over", FeatureDefinition.Blend(listOf(edge), "30 mm"))
+        // Fillets larger than the plate is thick, meeting at a corner, run past the edges beside their own.
+        val edges = listOf("F1.side0", "F1.side3").map { EdgeReference(FaceReference(it), FaceReference("F1.top")) }
+        // Written so, not made by a command, which would not keep it (report 308).
+        sample.change(sample.part.adding("round over", FeatureDefinition.Blend(edges, "30 mm")).first)
         sample.view.select(Selection.Empty)
         val problem = sample.evaluation.problems.single()
         assertTrue("too large for these edges" in problem.message, problem.message)

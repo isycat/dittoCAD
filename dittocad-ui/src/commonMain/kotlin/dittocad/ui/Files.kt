@@ -6,7 +6,14 @@ import androidx.compose.runtime.setValue
 import dittocad.exchange.step.StepException
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
+import dittocad.model.document.SketchDefinition
+import dittocad.model.exchange.MeshForm
 import dittocad.model.exchange.OpenedStep
+import dittocad.model.exchange.ReadSketch
+import dittocad.model.exchange.SketchDxf
 import kotlinx.coroutines.channels.Channel
 import kotlin.time.Clock
 
@@ -15,25 +22,28 @@ const val PART_EXTENSION = "dittocad"
 
 /**
  * The forms a part's file takes: dittoCAD's own document; a plain STEP file, geometry and names, which any CAD system
- * opens; or a STEP file with the document embedded, which dittoCAD opens as the document and any other system as STEP.
+ * opens; a STEP file with the document embedded, which dittoCAD opens as the document and any other system as STEP;
+ * for printing, the volumes meshed as STL or 3MF, which dittoCAD writes and does not open; or a sketch as a DXF drawing,
+ * which opens as a part of that one sketch. Each has its [media] type.
  */
-enum class FileForm(val extension: String, val kind: String) {
-    PART(PART_EXTENSION, "dittoCAD parts"),
-    STEP("step", "STEP files"),
-    STEPX("stepx", "STEP files with the dittoCAD document"),
+enum class FileForm(val extension: String, val kind: String, val media: String, val opens: Boolean = true) {
+    PART(PART_EXTENSION, "dittoCAD parts", "application/json"),
+    STEP("step", "STEP files", "model/step"),
+    STEPX("stepx", "STEP files with the dittoCAD document", "model/step"),
+    STL("stl", "STL meshes", "model/stl", opens = false),
+    THREE_MF("3mf", "3MF packages", "model/3mf", opens = false),
+    DXF("dxf", "DXF drawings", "image/vnd.dxf"),
     ;
 
     companion object {
         private const val STP = "stp"
 
-        /** The extensions a file to open may have: every form's, and STEP's shorter spelling. */
-        val OPENED: List<String> = entries.map { it.extension } + STP
+        /** The extensions a file to open may have: every form's that dittoCAD opens, and STEP's shorter spelling. */
+        val OPENED: List<String> = entries.filter { it.opens }.map { it.extension } + STP
 
         /** The form a file named [name] is in, by its extension; a part's when it has none dittoCAD knows. */
-        fun of(name: String): FileForm = when (name.substringAfterLast('.', "").lowercase()) {
-            STEP.extension, STP -> STEP
-            STEPX.extension -> STEPX
-            else -> PART
+        fun of(name: String): FileForm = name.substringAfterLast('.', "").lowercase().let { extension ->
+            if (extension == STP) STEP else entries.firstOrNull { it.extension == extension } ?: PART
         }
     }
 }
@@ -59,10 +69,10 @@ interface DocumentFiles {
     suspend fun pick(): OpenedFile?
 
     /**
-     * Writes [text], a file in [form], to [place], or where the user chooses when [place] is null, suggesting [name]; null
+     * Writes [bytes], a file in [form], to [place], or where the user chooses when [place] is null, suggesting [name]; null
      * when the user cancels.
      */
-    suspend fun write(text: String, name: String, place: String?, form: FileForm = FileForm.PART): SavedFile?
+    suspend fun write(bytes: ByteArray, name: String, place: String?, form: FileForm = FileForm.PART): SavedFile?
 
     /**
      * Asks, under [title], for a file of one of [extensions], described as [kind], to read as text: a theme to import;
@@ -82,12 +92,28 @@ sealed interface FileRequest {
 
     data class OpenRecent(val place: String) : FileRequest
 
+    /** The file at [place], as the system names it to open when the user double-clicks it. */
+    data class OpenAt(val place: String) : FileRequest
+
     /**
      * Saves [session] where it came from, or where the user chooses when [ask] or it has no place; then closes its tab if
      * [thenClose]. It is saved in [form], or where that is null in the form of the file it came from. A plain STEP file
-     * cannot hold the document, so saving one leaves the part as it was: still to be saved where it can be.
+     * or a mesh cannot hold the document, so saving one leaves the part as it was: still to be saved where it can be. A
+     * STEP file [withDocument] carries the document as a .stepx does, an export the user chose to share it in.
      */
-    data class Save(val session: Session, val ask: Boolean, val thenClose: Boolean = false, val form: FileForm? = null) : FileRequest
+    data class Save(
+        val session: Session,
+        val ask: Boolean,
+        val thenClose: Boolean = false,
+        val form: FileForm? = null,
+        val withDocument: Boolean = false,
+    ) : FileRequest
+
+    /** A DXF drawing the user picks, its curves added to [session]'s sketch [sketch]. */
+    data class ImportSketch(val session: Session, val sketch: FeatureId) : FileRequest
+
+    /** [session]'s sketch [sketch], as solved, saved as a DXF drawing where the user chooses. */
+    data class ExportSketch(val session: Session, val sketch: FeatureId) : FileRequest
 }
 
 /**
@@ -120,11 +146,14 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
             when (request) {
                 FileRequest.Open -> files.pick()?.let { show(it) }
                 is FileRequest.OpenRecent -> openRecent(request.place)
-                is FileRequest.Save -> if (save(request.session, request.ask, request.form) &&
+                is FileRequest.OpenAt -> openAt(request.place)
+                is FileRequest.Save -> if (save(request.session, request.ask, request.form, request.withDocument) &&
                     request.thenClose
                 ) {
                     workspace.close(Tab.Part(request.session))
                 }
+                is FileRequest.ImportSketch -> importSketch(request.session, request.sketch)
+                is FileRequest.ExportSketch -> exportSketch(request.session, request.sketch)
             }
         } catch (failed: FileFailure) {
             workspace.notices.notify(workspace.shown, Notice(failed.message.orEmpty(), failed = true))
@@ -132,30 +161,44 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     }
 
     private suspend fun openRecent(place: String) {
-        val placed = files as? PlacedFiles ?: return
-        workspace.documents.firstOrNull { it.place == place }?.let { open -> return workspace.show(Tab.Part(open)) }
         try {
-            show(placed.read(place))
+            openAt(place)
         } catch (failed: FileFailure) {
             remember(place, keep = false)
             throw failed
         }
     }
 
-    private suspend fun save(session: Session, ask: Boolean, form: FileForm?): Boolean {
+    /** The file at [place], shown in its tab where it is open already. */
+    private suspend fun openAt(place: String) {
+        val placed = files as? PlacedFiles ?: return
+        workspace.documents.firstOrNull { it.place == place }?.let { open -> return workspace.show(Tab.Part(open)) }
+        show(placed.read(place))
+    }
+
+    private suspend fun save(session: Session, ask: Boolean, form: FileForm?, withDocument: Boolean = false): Boolean {
         val from = session.place?.let(FileForm::of) ?: FileForm.PART
         val writing = form ?: from
         val place = session.place.takeUnless { ask || files !is PlacedFiles || writing != from }
-        val text = when (writing) {
-            FileForm.PART -> DocumentFormat.encode(session.document)
-            FileForm.STEP, FileForm.STEPX -> stepOf(session.document, session.title, embed = writing == FileForm.STEPX)
-        }
-        val saved = files.write(text, session.title, place, writing) ?: return false
-        // A plain STEP file holds the geometry alone: the part is no more saved than it was, and keeps its own file.
-        if (writing == FileForm.STEP) return true
+        // A .step a document was opened from carries it, and is saved back as it came, the document inside (report 299).
+        val keeps = writing == FileForm.PART || writing == FileForm.STEPX || (writing == FileForm.STEP && place != null)
+        val saved = files.write(bytesOf(session, writing, withDocument || keeps), session.title, place, writing) ?: return false
+        // A plain STEP file or a mesh holds the geometry alone: the part is no more saved than it was, and keeps its file.
+        if (!keeps) return true
         session.markSaved(saved.name, saved.place)
         saved.place?.let(::remember)
         return true
+    }
+
+    /** [session]'s document as a file in [form], a STEP file carrying the document where [withDocument]. */
+    private suspend fun bytesOf(session: Session, form: FileForm, withDocument: Boolean): ByteArray = when (form) {
+        FileForm.PART -> DocumentFormat.encode(session.document).encodeToByteArray()
+        FileForm.STEP, FileForm.STEPX ->
+            stepOf(session.document, session.title, embed = form == FileForm.STEPX || withDocument).encodeToByteArray()
+        FileForm.STL -> meshOf(session.document, session.title, MeshForm.STL)
+        FileForm.THREE_MF -> meshOf(session.document, session.title, MeshForm.THREE_MF)
+        // A part is never saved as a drawing: a DXF file opens as a part with no place, and holds one sketch.
+        FileForm.DXF -> error("a sketch, not a part, is saved as DXF")
     }
 
     /** [document] as a STEP file, evaluated afresh away from the window, so the file is the document as it now stands. */
@@ -163,6 +206,34 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         writeStep(document, title, Clock.System.now().toString(), embed)
     } catch (unwritable: StepException) {
         throw FileFailure("$title could not be written as STEP: ${unwritable.message}", unwritable)
+    }
+
+    /** [document]'s volumes meshed for printing in [form], evaluated afresh away from the window. */
+    private suspend fun meshOf(document: Document, title: String, form: MeshForm): ByteArray = try {
+        writeMesh(document, title, form, Clock.System.now().toString())
+    } catch (unwritable: StepException) {
+        throw FileFailure("$title could not be meshed: ${unwritable.message}", unwritable)
+    }
+
+    private suspend fun importSketch(session: Session, sketch: FeatureId) {
+        val current = sketchOf(session, sketch) ?: return
+        val picked = files.pickText("Import DXF", FileForm.DXF.kind, listOf(FileForm.DXF.extension)) ?: return
+        val read = readDxf(picked.text, picked.name, current)
+        session.editSketch(sketch) { read.sketch }
+        read.notice?.let { workspace.notices.notify(workspace.shown, Notice("${picked.name}: $it", failed = false)) }
+    }
+
+    private suspend fun exportSketch(session: Session, sketch: FeatureId) {
+        val definition = sketchOf(session, sketch) ?: return
+        val name = session.part.feature(sketch).name
+        val text = SketchDxf.write(definition, session.evaluation.sketches[sketch]?.geometry, name)
+        files.write(text.encodeToByteArray(), name, place = null, FileForm.DXF)
+    }
+
+    private fun readDxf(text: String, name: String, into: SketchDefinition): ReadSketch = try {
+        SketchDxf.read(text, into)
+    } catch (unreadable: IllegalArgumentException) {
+        throw FileFailure("$name could not be read as DXF: ${unreadable.message}", unreadable)
     }
 
     private suspend fun show(file: OpenedFile) {
@@ -173,8 +244,20 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
             } catch (unreadable: IllegalArgumentException) {
                 throw FileFailure("${file.name} is not a document dittoCAD can read: ${unreadable.message}", unreadable)
             }
+            FileForm.DXF -> {
+                val read = readDxf(file.text, "${file.name}.${file.form.extension}", SketchDefinition())
+                notice = read.notice?.let { "${file.name}: $it" }
+                // A drawing is a sketch of a new part, saved where the user says.
+                Document.of(Part(name = file.name).adding(file.name, FeatureDefinition.Sketch(read.sketch)).first) to null
+            }
+            FileForm.STL, FileForm.THREE_MF -> throw FileFailure("${file.name} is a mesh, which dittoCAD writes for printing")
             FileForm.STEP, FileForm.STEPX -> {
-                val opened = readStep(file)
+                var opened = readStep(file)
+                // A .step that carries a document, as one renamed from .stepx to publish it, opens as either (report 299).
+                if (file.form == FileForm.STEP && opened.embedded) {
+                    val asDocument = workspace.stepOpenings.ask(file.name) ?: return
+                    if (!asDocument) opened = readStep(file, asDocument = false)
+                }
                 notice = opened.notice
                 // Only a document read whole from its file is saved back there; geometry alone is saved where the user says.
                 opened.document to file.place?.takeIf { opened.embedded }
@@ -189,8 +272,8 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         file.place?.let(::remember)
     }
 
-    private suspend fun readStep(file: OpenedFile): OpenedStep = try {
-        readStep(file.text, "${file.name}.${file.form.extension}")
+    private suspend fun readStep(file: OpenedFile, asDocument: Boolean = true): OpenedStep = try {
+        readStep(file.text, "${file.name}.${file.form.extension}", asDocument)
     } catch (unreadable: StepException) {
         throw FileFailure("${file.name} could not be read as STEP: ${unreadable.message}", unreadable)
     } catch (unreadable: IllegalArgumentException) {

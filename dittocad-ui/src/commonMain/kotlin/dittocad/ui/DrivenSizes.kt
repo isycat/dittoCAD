@@ -28,6 +28,7 @@ enum class SizeField(val label: String) {
     SPACING("Spacing"),
     COUNT("Count"),
     THICKNESS("Thickness"),
+    PORTION("Portion"),
 }
 
 /**
@@ -369,5 +370,5 @@ fun FeatureDefinition.Extrude.withSize(field: SizeField, expression: String): Fe
     SizeField.WIDTH -> copy(profile = (profile as ProfileDefinition.Rectangle).copy(width = expression))
     SizeField.HEIGHT -> copy(profile = (profile as ProfileDefinition.Rectangle).copy(height = expression))
     SizeField.RADIUS -> copy(profile = (profile as ProfileDefinition.Circle).copy(radius = expression))
-    SizeField.ANGLE, SizeField.SPACING, SizeField.COUNT, SizeField.THICKNESS -> this
+    SizeField.ANGLE, SizeField.SPACING, SizeField.COUNT, SizeField.THICKNESS, SizeField.PORTION -> this
 }

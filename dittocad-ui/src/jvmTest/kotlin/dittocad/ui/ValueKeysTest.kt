@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.text.TextRange
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
@@ -38,6 +40,7 @@ class ValueKeysTest {
 
     @Test
     fun aNumberFieldInTheInspectorTakesOnEnterAndPutsBackOnEscape() = runComposeUiTest {
+        sample.view.select(Selection.Part(sample.active))
         setContent { App(Workspace(sample)) }
         val field = onNodeWithTag("$NUMBER_FIELD:thickness")
         field.performTextReplacement("25")
@@ -49,6 +52,23 @@ class ValueKeysTest {
         field.press(Key.Enter)
         waitForIdle()
         assertEquals("25 mm", sample.part.parameters.single { it.name == "thickness" }.expression, "Enter takes it")
+    }
+
+    @Test
+    fun enterKeepsTheFieldsKeyboardAndItsCaretWhereItWas() = runComposeUiTest {
+        sample.view.select(Selection.Part(sample.active))
+        setContent { App(Workspace(sample)) }
+        val field = onNodeWithTag("$NUMBER_FIELD:thickness")
+        field.performTextReplacement("25 mm")
+        field.press(Key.Enter)
+        waitForIdle()
+        assertEquals("25 mm", sample.part.parameters.single { it.name == "thickness" }.expression)
+        field.assertIsFocused()
+        assertEquals(
+            TextRange(5),
+            field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange],
+            "the caret stays at the end (report 330)",
+        )
     }
 
     @Test
@@ -88,6 +108,7 @@ class ValueKeysTest {
 
     @Test
     fun aNewParametersRowAddsOnEnterAndIsGivenUpOnEscape() = runComposeUiTest {
+        sample.view.select(Selection.Part(sample.active))
         setContent { App(Workspace(sample)) }
         val before = sample.part.parameters
         onNodeWithContentDescription("Add parameter").performClick()

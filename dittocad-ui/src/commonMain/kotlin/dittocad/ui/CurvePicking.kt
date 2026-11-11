@@ -31,12 +31,11 @@ class CurvePicking(val feature: FeatureId) {
 }
 
 /** The path [feature] runs along, where it has one a pick in the view sets: a sweep's, or a pattern's along a path. */
-fun Session.pathOf(feature: FeatureId): PathReference? =
-    when (val definition = part.features.firstOrNull { it.id == feature }?.definition) {
-        is FeatureDefinition.Sweep -> definition.path
-        is FeatureDefinition.Pattern -> (definition.placement as? Placement.Path)?.let { PathReference(it.sketch, it.curves) }
-        else -> null
-    }
+fun Session.pathOf(feature: FeatureId): PathReference? = when (val definition = part.featureOrNull(feature)?.definition) {
+    is FeatureDefinition.Sweep -> definition.path
+    is FeatureDefinition.Pattern -> (definition.placement as? Placement.Path)?.let { PathReference(it.sketch, it.curves) }
+    else -> null
+}
 
 /** [feature] running along [path] instead, its other choices kept. */
 private fun Session.settingPath(feature: FeatureId, path: PathReference) = update(feature) { current ->

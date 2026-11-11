@@ -26,3 +26,6 @@ replay_pid*.log
 !lib/
 !dist/
 !out/
+
+# Where this checkout deploys the browser app (gradlew deployApp): kept out of git, as the site is unlisted.
+hosting.local.properties

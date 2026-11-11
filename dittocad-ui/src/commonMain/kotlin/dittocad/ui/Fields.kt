@@ -36,19 +36,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -116,7 +112,6 @@ fun Field(
     val look = FieldLook(code, invalid, trailing, placeholder, end)
     val interaction = remember { MutableInteractionSource() }
     val style = look.style()
-    val typing = LocalTyping.current
     // Focused, it selects what it holds, as every field does, the caret the click puts down giving way to that.
     var field by remember { mutableStateOf(TextFieldValue(value)) }
     var selectingSince by remember { mutableStateOf<TimeMark?>(null) }
@@ -141,8 +136,7 @@ fun Field(
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         singleLine = singleLine,
         interactionSource = interaction,
-        modifier = modifier.hoverable(interaction).then(slowClicks).onFocusChanged { state ->
-            typing(state.isFocused)
+        modifier = modifier.hoverable(interaction).then(slowClicks).typingField().onFocusChanged { state ->
             val whole = shown.selection.let { it.min == 0 && it.max == shown.text.length }
             if (state.isFocused && selectingSince == null && !whole) {
                 field = shown.copy(selection = TextRange(0, shown.text.length))
@@ -165,7 +159,6 @@ fun Field(
     onTextLayout: (TextLayoutResult) -> Unit = {},
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val typing = LocalTyping.current
     BasicTextField(
         value,
         onValueChange = onValueChange,
@@ -175,7 +168,7 @@ fun Field(
         interactionSource = interaction,
         visualTransformation = transformation,
         onTextLayout = onTextLayout,
-        modifier = modifier.hoverable(interaction).onFocusChanged { typing(it.isFocused) },
+        modifier = modifier.hoverable(interaction).typingField(),
         decorationBox = { inner -> FieldFrame(look, interaction, value.text.isEmpty(), inner) },
     )
 }
@@ -284,6 +277,7 @@ fun NumberField(
     modifier: Modifier = Modifier,
     action: (@Composable () -> Unit)? = null,
     takesUnchanged: Boolean = false,
+    name: (@Composable (Modifier) -> Unit)? = null,
 ) {
     val edit = rememberValueEdit(definition, definition, check, onCommit, takesUnchanged)
     val result = edit.result
@@ -302,12 +296,14 @@ fun NumberField(
     }
     Column(modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
+            val place = Modifier.width(LABEL_WIDTH).padding(end = 8.dp)
+            // What stands for the label where it is more than words, as a parameter's name is, with its menu.
+            name?.invoke(place) ?: Text(
                 label,
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.width(LABEL_WIDTH).padding(end = 8.dp),
+                modifier = place,
             )
             val evaluated = (result as? FieldCheck.Valid)?.shown?.let { "= $it" }
             ValueBox(

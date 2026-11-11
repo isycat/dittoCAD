@@ -45,7 +45,7 @@ class FailureTextTest {
         val body = box(40.0, 30.0, 20.0)
         val top = (0..3).flatMap { Blends.edgesBetween(body, FaceName("box.top"), FaceName("box.side$it")) }
         val remedies = listOf(15.0, 15.0000001, 20.0, 100.0).map { radius -> failureOf(Blends.fillet(body, top, radius, "f")).remedy }
-        assertEquals("use a radius of at most 14.999 mm", remedies.first())
+        assertEquals("use a radius under 15 mm", remedies.first())
         failureOf(Blends.chamfer(body, top, 15.5, "c"))
     }
 
@@ -77,9 +77,9 @@ class FailureTextTest {
         val backwards = failureOf(Solids.extrude(Profile.rectangle(1.0, 1.0), Frame.WORLD, -25.4, "backwards"))
         assertEquals("an extrusion of -25.4 mm has no thickness", backwards.message, "in millimetres where no reader says")
         assertEquals("an extrusion of -1 in has no thickness", backwards.said.written(inches))
-        assertEquals("use a distance larger than 0.000000004 in", backwards.fix?.written(inches))
+        assertEquals("use a distance larger than 0.00000000394 in", backwards.fix?.written(inches))
         val body = box(40.0, 30.0, 20.0)
         val top = (0..3).flatMap { Blends.edgesBetween(body, FaceName("box.top"), FaceName("box.side$it")) }
-        assertEquals("use a radius of at most 0.591 in", failureOf(Blends.fillet(body, top, 20.0, "f")).fix?.written(inches))
+        assertEquals("use a radius under 0.59055 in", failureOf(Blends.fillet(body, top, 20.0, "f")).fix?.written(inches))
     }
 }

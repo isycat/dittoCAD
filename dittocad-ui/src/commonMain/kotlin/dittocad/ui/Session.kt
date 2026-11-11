@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.TextFieldValue
 import dittocad.code.kotlin.KotlinScripts
+import dittocad.exchange.step.Colour
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.Tessellator
@@ -18,8 +19,10 @@ import dittocad.model.document.Operation
 import dittocad.model.document.Parameter
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
+import dittocad.model.document.SnapLink
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Problem
 import dittocad.numbers.Message
 import dittocad.viewport.Rgb
@@ -27,6 +30,9 @@ import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 import kotlin.time.Duration
 import kotlin.time.TimeSource
+
+/** Makes [next], a new state of the part being edited, part of the document, as one edit that can be undone. */
+fun Session.change(next: Part) = changeDocument(document.updatingPart(active) { next })
 
 /**
  * One open document and what the user is doing with it: its parts, each evaluated on its own with the document's
@@ -93,6 +99,16 @@ class Session(document: Document, title: String, place: String? = null, private 
     /** Whether code volumes offer their top-level vals' values as controls, as well as their parameters'. */
     var offerValues: Boolean by mutableStateOf(true)
 
+    /** Whether a snap links what it moved to what it was snapped to, as the settings say. */
+    var snapLinkChoice: SnapLinkChoice = OwnSnapLinkChoice()
+
+    /** A link the last snap could make, asked about until it is answered or the document is edited again. */
+    var linkOffer: SnapLink? by mutableStateOf(null)
+
+    // How many times running links made by snapping have moved what they hold since the last edit: bounded, so links
+    // that chase each other stop.
+    private var follows = 0
+
     /** Code typed into a code volume's editor and not run yet: kept while the selection moves, until it is run. */
     val drafts = mutableStateMapOf<FeatureId, CodeDraft>()
 
@@ -127,6 +143,12 @@ class Session(document: Document, title: String, place: String? = null, private 
      */
     internal var made: Document? = null
 
+    /**
+     * What was just made, by the document it was made into, and what was picked before it: until anything else changes,
+     * a making that fails is not kept (report 308).
+     */
+    internal var making: JustMade? = null
+
     val canUndo: Boolean get() = past.isNotEmpty()
     val canRedo: Boolean get() = future.isNotEmpty()
 
@@ -140,6 +162,7 @@ class Session(document: Document, title: String, place: String? = null, private 
 
     /** Undoes the last [steps] edits, as many as there are at most. */
     fun undo(steps: Int = 1) {
+        linkOffer = null
         val count = steps.coerceAtMost(past.size).takeIf { it > 0 } ?: return
         val back = past.takeLast(count)
         future = (future + document + back.drop(1).reversed()).takeLast(HISTORY)
@@ -149,15 +172,13 @@ class Session(document: Document, title: String, place: String? = null, private 
 
     /** Redoes the next [steps] edits undone, as many as there are at most. */
     fun redo(steps: Int = 1) {
+        linkOffer = null
         val count = steps.coerceAtMost(future.size).takeIf { it > 0 } ?: return
         val ahead = future.takeLast(count).reversed()
         past = (past + document + ahead.dropLast(1)).takeLast(HISTORY)
         future = future.dropLast(count)
         show(ahead.last())
     }
-
-    /** Makes [next], a new state of [part], part of the document, as one edit that can be undone. */
-    fun change(next: Part) = edit(document.updatingPart(active) { next })
 
     /** Makes [next] the document, as one edit that can be undone. */
     fun changeDocument(next: Document) = edit(next)
@@ -183,8 +204,8 @@ class Session(document: Document, title: String, place: String? = null, private 
     private fun inOperation(feature: FeatureId): Scene {
         val own = evaluation.featureBodies[feature].orEmpty()
         val drawn = own.map { (id, body) ->
-            scene.bodies.firstOrNull { it.id == id.value && it.body === body }
-                ?: SceneBody(id.value, body, meshOf(body).first, colourOf(id))
+            scene.body(id.value)?.takeIf { it.body === body }
+                ?: sceneBody(id, body, meshOf(body).first, colourOf(id), evaluation)
         }
         val around = scene.bodies.filter { BodyId(it.id) !in own }
         return Scene(drawn + around)
@@ -199,7 +220,7 @@ class Session(document: Document, title: String, place: String? = null, private 
         val tools = resultOf(active).tools
         tools[feature]?.let { return it }
         val body = evaluation.tools[feature] ?: return null
-        val adds = part.features.firstOrNull { it.id == feature }?.definition?.operation is Operation.Add
+        val adds = part.featureOrNull(feature)?.definition?.operation is Operation.Add
         return SceneBody(TOOL + feature.value, body, meshOf(body).first, if (adds) ADD_COLOUR else TOOL_COLOUR)
             .also { tools[feature] = it }
     }
@@ -211,19 +232,56 @@ class Session(document: Document, title: String, place: String? = null, private 
             part.features.firstOrNull { feature -> feature.id == BodyId(it.id).creator }?.element !in inside
         }
         val drawn = own.map { (id, body) ->
-            scene.bodies.firstOrNull { it.id == id.value && it.body === body }
-                ?: SceneBody(id.value, body, meshOf(body).first, colourOf(id))
+            scene.body(id.value)?.takeIf { it.body === body }
+                ?: sceneBody(id, body, meshOf(body).first, colourOf(id), evaluation)
         }
         return Scene(drawn + around)
     }
 
+    /**
+     * [body] as the view draws it: in the colours [evaluation] gives it, as a file gives its solids theirs, and where it
+     * gives none in [palette], the view's own.
+     */
+    private fun sceneBody(id: BodyId, body: Body, mesh: BodyMesh, palette: Rgb, evaluation: Evaluation): SceneBody {
+        val colours = evaluation.colours[id]
+        return SceneBody(
+            id.value,
+            body,
+            mesh,
+            colours?.body?.let(::rgbOf) ?: palette,
+            colours?.faces.orEmpty().mapValues {
+                rgbOf(it.value)
+            },
+        )
+    }
+
+    private fun rgbOf(colour: Colour) = Rgb(colour.red, colour.green, colour.blue)
+
     private fun colourOf(body: BodyId) = PALETTE[
-        (colourStart(active) + evaluation.bodies.keys.indexOf(body).coerceAtLeast(0)) %
+        (colourStart + evaluation.bodies.keys.indexOf(body).coerceAtLeast(0)) %
             PALETTE.size,
     ]
 
     // Each part's colours start further along the palette, so parts side by side tell apart.
-    private fun colourStart(part: PartId) = document.parts.indexOfFirst { it.id == part }.coerceAtLeast(0)
+    private val colourStart: Int get() = document.parts.indexOfFirst { it.id == active }.coerceAtLeast(0)
+
+    /**
+     * Whether what was just made failed as it was made, before anything else changed: then it is not kept, as if never
+     * made, nothing to redo, what was picked picked again, and why it failed said in the heads-up (report 308). A
+     * value typed into it that fails is kept, the user's to fix.
+     */
+    internal fun refusedMaking(): Boolean {
+        val just = making?.takeIf { it.into === document } ?: return false
+        val problem = (evaluation.outcomes[just.feature] as? FeatureOutcome.Failed)?.problem ?: return false
+        making = null
+        made = null
+        val before = past.lastOrNull() ?: return false
+        past = past.dropLast(1)
+        view.select(just.from)
+        view.refused = problem
+        show(before)
+        return true
+    }
 
     /** Marks the document as it is now as saved, in the file [title] at [place]. */
     fun markSaved(title: String, place: String?) {
@@ -232,12 +290,15 @@ class Session(document: Document, title: String, place: String? = null, private 
         this.place = place
     }
 
-    private fun edit(next: Document) {
+    private fun edit(proposed: Document) {
         // What changes nothing is no edit, and nothing to undo.
-        if (next == document) return
+        if (proposed == document) return
+        val next = releasing(proposed)
+        linkOffer = null
         // The value typed into what was just made, before anything else changed, is part of making it.
         val valuing = made === document && view.opening?.let { valuesOnly(it.feature, next) } == true
         made = null
+        making = null
         if (gestureStart == null && !valuing) {
             past = (past + document).takeLast(HISTORY)
             future = emptyList()
@@ -252,13 +313,28 @@ class Session(document: Document, title: String, place: String? = null, private 
         val before = evaluated
         evaluating = true
         evaluations.run({ evaluate(next, before) }) { result ->
-            if (asked == revision) {
-                evaluated = result
-                evaluating = false
-                view.follow()
-            }
+            if (asked != revision) return@run
+            evaluated = result
+            evaluating = false
+            if (refusedMaking()) return@run
+            view.follow()
+            // What links made by snapping hold moves to where their places are now, as one with the edit that moved
+            // them; bounded, so links that chase each other stop.
+            val followed = linksFollowed()
+            follows = if (followed != null && follows < document.snapLinks.size) follows + 1 else 0
+            if (followed != null && follows > 0) show(followed)
         }
     }
+
+    /**
+     * Makes [next] the document as part of the last edit, undone with it: what a link made by snapping moves, and the
+     * link itself.
+     */
+    internal var amended: Document
+        get() = document
+        set(next) {
+            if (next != document) show(next)
+        }
 
     /** What evaluating part [part] found, and its bodies as the viewport draws them. */
     fun resultOf(part: PartId): PartResult = evaluated.parts[part] ?: unevaluated
@@ -310,7 +386,7 @@ class Session(document: Document, title: String, place: String? = null, private 
         val meshes = evaluated.bodies.entries.associate { (id, body) -> body to (before[body] ?: meshOf(body, id.creator)) }
         val scene = Scene(
             evaluated.bodies.entries.mapIndexed { index, (id, body) ->
-                SceneBody(id.value, body, meshes.getValue(body).first, PALETTE[(colours + index) % PALETTE.size])
+                sceneBody(id, body, meshes.getValue(body).first, PALETTE[(colours + index) % PALETTE.size], evaluated)
             },
         )
         val refused = meshes.values.flatMap { it.second }

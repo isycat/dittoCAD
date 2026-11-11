@@ -1,18 +1,23 @@
 package dittocad.kernel.check
 
+import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.NormalFoot
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.TouchingBranch
-import dittocad.kernel.geometry.closing
+import dittocad.kernel.geometry.closedSideSweep
+import dittocad.kernel.geometry.closings
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.Loop
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -61,12 +66,56 @@ private fun Face.integrands(uv: Vec2): Integrals {
 
 /**
  * `∮ H(u, v) du` around every loop, with `H(u, v) = ∫ g(u, s) ds` from a fixed `s` to `v`, in the loops' stored
- * direction. The fixed `s` is where the surface closes to a point, if it does, and 0 otherwise: a face with a corner
- * there has no edge along that side of its parameters, and H is nothing along it.
+ * direction. The fixed `s` is where the surface closes to its one such point, if it has one, and 0 otherwise: a face
+ * with a corner there has no edge along that side of its parameters, and H is nothing along it. A sphere closes to two
+ * points: the side at a pole a loop passes through is integrated with the loop's edges ([closedSides]).
  */
-private fun Face.boundaryIntegral(): Integrals = loops
-    .flatMap { it.coedges }
-    .fold(Integrals.ZERO) { sum, coedge -> sum + coedgeIntegral(coedge) }
+private fun Face.boundaryIntegral(): Integrals = loops.fold(Integrals.ZERO) { sum, loop ->
+    loop.coedges.fold(sum) { inLoop, coedge -> inLoop + coedgeIntegral(coedge) } + closedSides(loop)
+}
+
+/** The v from which `H` is integrated. */
+private fun Face.baseLevel(): Double = surface.closings().singleOrNull()?.level ?: (surface as? BSplineSurface)?.spanV?.start ?: 0.0
+
+/**
+ * `∫ H du` along each side of the parameters where the surface closes to a point that [loop] passes through, other than
+ * the side `H` is integrated from: from the u at which the loop comes to the point to the u at which it leaves. The
+ * loop passes through at a vertex, between two of its edges, or along one edge. A point a step back the way it comes,
+ * and one a step on the way it leaves, give those: at the point itself u is anything.
+ */
+private fun Face.closedSides(loop: Loop): Integrals {
+    val period = surface.periodU ?: return Integrals.ZERO
+    val base = baseLevel()
+    val sides = surface.closings().filter { it.level != base }
+    val atVertices = loop.coedges.indices.map { index ->
+        val (arriving, leaving) = loop.coedges[index] to loop.coedges[(index + 1) % loop.coedges.size]
+        Triple(arriving.endVertex.position, travel(arriving, arriving.endParameter), travel(leaving, leaving.startParameter))
+    }
+    val alongEdges = loop.coedges.flatMap { coedge ->
+        sides.mapNotNull { side -> coedge.edge.passing(side.point, Tolerance.DEFAULT.linear) }
+            .map { t -> travel(coedge, t).let { Triple(coedge.edge.curve.point(t), it, it) } }
+    }
+    return (atVertices + alongEdges).fold(Integrals.ZERO) { sum, (at, coming, leaving) ->
+        val side = sides.firstOrNull { it.point.distanceTo(at) <= Tolerance.DEFAULT.linear } ?: return@fold sum
+        val (before, after) = surface.parameters(at - coming) to surface.parameters(at + leaving)
+        val sweep = closedSideSweep(before.x, after.x, (before.y > side.level) == forward, period)
+        sum + acrossFrom(before.x, before.x + sweep, SIXTEEN_POINT) { u ->
+            acrossFrom(base, side.level, EIGHT_POINT) { v -> integrands(Vec2(u, v)) }
+        }
+    }
+}
+
+/** [breaks] of the coedge's curve, and where its edge passes through a point the surface closes to: u starts anew there. */
+private fun Face.pieces(coedge: Coedge): List<Double> {
+    val (from, to) = coedge.startParameter to coedge.endParameter
+    val own = breaks(coedge.edge.curve, from, to)
+    val passed = surface.closings().mapNotNull { coedge.edge.passing(it.point, Tolerance.DEFAULT.linear) }
+    if (passed.isEmpty()) return own
+    return (own + passed).distinct().let { all -> if (from <= to) all.sorted() else all.sortedDescending() }
+}
+
+/** The way [coedge] travels at parameter [t] of its curve. */
+private fun travel(coedge: Coedge, t: Double): Vec3 = coedge.edge.curve.derivative(t).let { if (coedge.forward) it else -it }
 
 private fun Face.coedgeIntegral(coedge: Coedge): Integrals {
     val curve = coedge.edge.curve
@@ -74,15 +123,53 @@ private fun Face.coedgeIntegral(coedge: Coedge): Integrals {
     val to = coedge.endParameter
     val along = if (surface is Plane && curve is Line) TWO_POINT else SIXTEEN_POINT
     val across = if (surface.linearInV) TWO_POINT else EIGHT_POINT
-    val base = surface.closing()?.level ?: 0.0
-    return breaks(curve, from, to).zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
+    val patch = surface as? BSplineSurface
+    if (patch != null && acrossU(patch)) return patchAcrossU(patch, curve, from, to, along)
+    val base = baseLevel()
+    return pieces(coedge).zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
         sum + gauss(a, b, along) { t ->
             val uv = surface.parameters(curve.point(t))
             val du = surface.uRate(uv, curve.derivative(t))
             when {
                 du == 0.0 -> Integrals.ZERO
                 surface.linearInV -> gauss(base, uv.y, across) { v -> integrands(Vec2(uv.x, v)) } * du
+                // Each of its pieces along v is a polynomial, or a quotient of two: the rule runs over each in turn.
+                patch != null -> (listOf(base) + patch.breaksV.filter { it > base && it < uv.y } + uv.y).zipWithNext()
+                    .fold(Integrals.ZERO) { sum, (low, high) -> sum + gauss(low, high, across) { v -> integrands(Vec2(uv.x, v)) } } * du
                 else -> acrossFrom(base, uv.y, across) { v -> integrands(Vec2(uv.x, v)) } * du
+            }
+        }
+    }
+}
+
+/**
+ * Whether [patch] is integrated across u rather than v: where it has fewer pieces along u, and does not close on itself
+ * in u. The inner rule runs over each piece across, at every point of the rule along the edge, so across the direction
+ * of fewer pieces it costs that many times less: a file's extruded B-spline can have one piece across u and hundreds
+ * along v.
+ */
+private fun acrossU(patch: BSplineSurface): Boolean = patch.periodU == null && patch.breaksU.size < patch.breaksV.size
+
+/**
+ * `-∮ K dv` along the coedge, with `K(u, v) = ∫ g(s, v) ds` from the start of [patch]'s span in u to u: by Green's
+ * theorem the same integral over the face's parameters as `∮ H du`, which [coedgeIntegral] takes otherwise.
+ */
+private fun Face.patchAcrossU(patch: BSplineSurface, curve: Curve, from: Double, to: Double, along: List<Pair<Double, Double>>): Integrals {
+    val base = patch.spanU.start
+    return breaks(curve, from, to).zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
+        sum + gauss(a, b, along) { t ->
+            val uv = patch.parameters(curve.point(t))
+            val (du, dv) = patch.derivatives(uv)
+            val normal = du cross dv
+            val vRate = ((du cross curve.derivative(t)) dot normal) / (normal dot normal)
+            if (vRate == 0.0) {
+                Integrals.ZERO
+            } else {
+                val pieces = (listOf(base) + patch.breaksU.filter { it > base && it < uv.x } + uv.x).zipWithNext()
+                val across = pieces.fold(Integrals.ZERO) { inner, (low, high) ->
+                    inner + gauss(low, high, EIGHT_POINT) { u -> integrands(Vec2(u, uv.y)) }
+                }
+                across * -vRate
             }
         }
     }
@@ -112,6 +199,7 @@ private fun breaks(curve: Curve, from: Double, to: Double): List<Double> = when 
         val ordered = listOf(low) + inner + high
         if (from <= to) ordered else ordered.asReversed()
     }
+    is BSplineCurve -> curve.cuts(from, to)
     is ContactCurve -> if (curve.period == null) {
         breaks(curve.spine, from, to)
     } else {

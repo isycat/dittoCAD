@@ -167,7 +167,7 @@ internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, express
  * feature that drives it, where one does; measured, where none does. Its area is not one of them.
  */
 fun Session.faceSizeFields(face: FaceKey): List<Pair<Annotation, DrivenSize?>> {
-    val feature = part.features.firstOrNull { it.id == makerOf(face.face.name) }
+    val feature = part.featureOrNull(makerOf(face.face.name))
     val driven = feature?.let {
         drivenSizes(
             it,

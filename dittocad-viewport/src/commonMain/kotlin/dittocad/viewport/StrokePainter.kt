@@ -32,69 +32,113 @@ internal class StrokePainter(private val view: View, private val look: Look) {
         capsFrom: Boolean = stroke.capsFrom,
         capsTo: Boolean = stroke.capsTo,
     ) {
-        val (from, to) = visiblePart(stroke) ?: return
-        val (ax, ay) = view.pixel(from)
-        val (bx, by) = view.pixel(to)
-        val length = lengthOf(bx - ax, by - ay)
-        val toward = ((side dot view.right).toFloat() to -(side dot view.up).toFloat()).let { (x, y) ->
-            lengthOf(x, y).takeIf { it > 0f }?.let { x / it to y / it }
-        }
-        val along = when {
+        if (!ends(stroke)) return
+        val dx = bx - ax
+        val dy = by - ay
+        val length = lengthOf(dx, dy)
+        // Where the stroke is painted by halves, the way out of the plane on the screen.
+        var towardX = (side.x * view.right.x + side.y * view.right.y + side.z * view.right.z).toFloat()
+        var towardY = -(side.x * view.up.x + side.y * view.up.y + side.z * view.up.z).toFloat()
+        val towardLength = lengthOf(towardX, towardY)
+        val halves = towardLength > 0f
+        var alongX: Float
+        var alongY: Float
+        if (halves) {
+            towardX /= towardLength
+            towardY /= towardLength
             // Along the plane's line, the way the stroke runs.
-            toward != null -> (-toward.second to toward.first).let { (x, y) ->
-                if (x * (bx - ax) + y * (by - ay) < 0f) -x to -y else x to y
+            alongX = -towardY
+            alongY = towardX
+            if (alongX * dx + alongY * dy < 0f) {
+                alongX = -alongX
+                alongY = -alongY
             }
-            length < SHORTEST -> return
-            else -> (bx - ax) / length to (by - ay) / length
+        } else {
+            if (length < SHORTEST) return
+            alongX = dx / length
+            alongY = dy / length
         }
-        val start = if (capsFrom) ax - along.first * half.toFloat() to ay - along.second * half.toFloat() else ax to ay
-        val end = if (capsTo) bx + along.first * half.toFloat() to by + along.second * half.toFloat() else bx to by
-        val across = -along.second to along.first
-        val line = Line(start, end, across, color)
+        val h = half.toFloat()
+        val startX = if (capsFrom) ax - alongX * h else ax
+        val startY = if (capsFrom) ay - alongY * h else ay
+        val endX = if (capsTo) bx + alongX * h else bx
+        val endY = if (capsTo) by + alongY * h else by
+        val acrossX = -alongY
+        val acrossY = alongX
         val rows = when {
-            toward == null -> whole
-            across.first * toward.first + across.second * toward.second > 0f -> positive
+            !halves -> whole
+            acrossX * towardX + acrossY * towardY > 0f -> positive
             else -> negative
         }
         for (row in 0 until rows.offsets.size - 1) {
-            if (rows.offsets[row] != rows.offsets[row + 1]) band(line, rows, row, out)
+            if (rows.offsets[row] == rows.offsets[row + 1]) continue
+            val near = rows.offsets[row].toFloat()
+            val far = rows.offsets[row + 1].toFloat()
+            val nearColor = withAlpha(color, rows.opacity[row])
+            val farColor = withAlpha(color, rows.opacity[row + 1])
+            // One band of the line, between two rows of corners, as two triangles.
+            out.corner(startX + acrossX * near, startY + acrossY * near, nearColor)
+            out.corner(startX + acrossX * far, startY + acrossY * far, farColor)
+            out.corner(endX + acrossX * far, endY + acrossY * far, farColor)
+            out.triangle(0)
+            out.corner(startX + acrossX * near, startY + acrossY * near, nearColor)
+            out.corner(endX + acrossX * far, endY + acrossY * far, farColor)
+            out.corner(endX + acrossX * near, endY + acrossY * near, nearColor)
+            out.triangle(0)
         }
     }
 
     /** A line's rows of corners from one side to the other: how far across each is, and how opaque. */
     private class Rows(val offsets: DoubleArray, val opacity: DoubleArray)
 
-    /** A line in pixels: where it starts and ends, the unit vector across it, and its colour. */
-    private class Line(val start: Pair<Float, Float>, val end: Pair<Float, Float>, val across: Pair<Float, Float>, val color: Int)
+    // The ends of the stroke last given to [ends] on the screen, in pixels.
+    private var ax = 0f
+    private var ay = 0f
+    private var bx = 0f
+    private var by = 0f
 
-    /** One band of [line], between [rows]' [row] and [row] + 1, as two triangles. */
-    private fun band(line: Line, rows: Rows, row: Int, out: Out) {
-        fun corner(at: Pair<Float, Float>, which: Int) = out.corner(
-            at.first + line.across.first * rows.offsets[which].toFloat(),
-            at.second + line.across.second * rows.offsets[which].toFloat(),
-            withAlpha(line.color, rows.opacity[which]),
-        )
-        corner(line.start, row)
-        corner(line.start, row + 1)
-        corner(line.end, row + 1)
-        out.triangle(0)
-        corner(line.start, row)
-        corner(line.end, row + 1)
-        corner(line.end, row)
-        out.triangle(0)
+    /**
+     * Puts the part of [stroke] in front of the eye's near plane on the screen, in [ax], [ay], [bx] and [by]; false
+     * where none of it is in front, or all of it is off one side of the image, where none of the line can show.
+     */
+    private fun ends(stroke: Stroke): Boolean {
+        val from = stroke.from
+        val to = stroke.to
+        val depthFrom = view.depthOf(from.x, from.y, from.z)
+        val depthTo = view.depthOf(to.x, to.y, to.z)
+        val seesFrom = depthFrom > view.near
+        val seesTo = depthTo > view.near
+        if (!seesFrom && !seesTo) return false
+        if (seesFrom && seesTo) {
+            ax = view.pixelX(from.x, from.y, from.z, depthFrom)
+            ay = view.pixelY(from.x, from.y, from.z, depthFrom)
+            bx = view.pixelX(to.x, to.y, to.z, depthTo)
+            by = view.pixelY(to.x, to.y, to.z, depthTo)
+        } else {
+            val fraction = (view.near - depthFrom) / (depthTo - depthFrom)
+            val cutX = from.x + (to.x - from.x) * fraction
+            val cutY = from.y + (to.y - from.y) * fraction
+            val cutZ = from.z + (to.z - from.z) * fraction
+            val cutDepth = view.depthOf(cutX, cutY, cutZ)
+            if (seesFrom) {
+                ax = view.pixelX(from.x, from.y, from.z, depthFrom)
+                ay = view.pixelY(from.x, from.y, from.z, depthFrom)
+                bx = view.pixelX(cutX, cutY, cutZ, cutDepth)
+                by = view.pixelY(cutX, cutY, cutZ, cutDepth)
+            } else {
+                ax = view.pixelX(cutX, cutY, cutZ, cutDepth)
+                ay = view.pixelY(cutX, cutY, cutZ, cutDepth)
+                bx = view.pixelX(to.x, to.y, to.z, depthTo)
+                by = view.pixelY(to.x, to.y, to.z, depthTo)
+            }
+        }
+        // As far as a line's side and its square end can reach past its ends.
+        val reach = (outer + half).toFloat()
+        return !beyond(ax, bx, view.width, reach) && !beyond(ay, by, view.height, reach)
     }
 
-    /** The part of [stroke] in front of the eye's near plane, or null where none of it is. */
-    private fun visiblePart(stroke: Stroke): Pair<Vec3, Vec3>? {
-        val (from, to) = stroke.from to stroke.to
-        val (seesFrom, seesTo) = view.sees(from) to view.sees(to)
-        if (!seesFrom && !seesTo) return null
-        if (seesFrom && seesTo) return from to to
-        val depthFrom = (from - view.eye) dot view.forward
-        val depthTo = (to - view.eye) dot view.forward
-        val cut = from + (to - from) * ((view.near - depthFrom) / (depthTo - depthFrom))
-        return if (seesFrom) from to cut else cut to to
-    }
+    /** Whether two coordinates across the image, [size] wide that way, are both more than [reach] off the same side. */
+    private fun beyond(p: Float, q: Float, size: Float, reach: Float): Boolean = maxOf(p, q) < -reach || minOf(p, q) > size + reach
 
     /** The edges' colour, tinted by the strongest mark on the faces the stroke bounds. */
     private companion object {

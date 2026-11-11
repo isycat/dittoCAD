@@ -10,8 +10,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * The owner's plate (report 280): a block with a half-round notch cut through one side, the two short top edges
- * between the notch and the corners picked and blended, found on the pieces of the side the notch split.
+ * The owner's plate (report 280): a block with a half-round notch cut through one side, every top edge picked and
+ * blended, the two short ones between the notch and the corners among them; then those two alone, blended again.
  */
 class NotchedBlendTest {
     private fun notched(): Session {
@@ -32,6 +32,19 @@ class NotchedBlendTest {
         Pickables(view.shown).edges.map { it.key }.filter { key -> key.faces.any { it.value == "F1.top" } }
 
     private fun Session.faces() = evaluation.bodies.values.single().faces.size
+
+    @Test
+    fun everyTopEdgeIsBlendedTheShortOnesBesideTheNotchAmongThem() {
+        BlendShape.entries.forEach { shape ->
+            val session = notched()
+            val edges = session.topEdges()
+            assertEquals(6, edges.size, "four sides, two of them pieces the notch left, and the notch's arc")
+            val before = session.faces()
+            session.blend(Blended(edges), shape)
+            assertEquals(emptyList(), session.evaluation.problems, "$shape: every edge found and blended")
+            assertEquals(before + edges.size, session.faces(), "$shape: one new face for each edge")
+        }
+    }
 
     @Test
     fun theTwoShortEdgesBesideTheNotchAreBlendedOnTheirOwn() {

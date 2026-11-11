@@ -12,11 +12,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.JoinInner
-import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.Button
@@ -44,6 +42,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import dittocad.code.ControlValue
 import dittocad.code.units.Dimension
+import dittocad.exchange.step.Colour
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.topology.Body
@@ -58,6 +57,7 @@ import dittocad.model.document.Extent
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.HandleOwner
 import dittocad.model.document.Keep
 import dittocad.model.document.Link
 import dittocad.model.document.Operation
@@ -81,6 +81,7 @@ import dittocad.model.evaluation.made
 import dittocad.model.evaluation.moving
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
+import dittocad.viewport.FaceKey
 import dittocad.viewport.annotate
 
 /**
@@ -90,9 +91,10 @@ import dittocad.viewport.annotate
 fun inspectorTitle(session: Session, selection: Selection): String = when (selection) {
     Selection.Empty -> if (session.view.inPart) session.part.name else DOCUMENT
     is Selection.Part -> session.document.parts.firstOrNull { it.id == selection.id }?.name ?: PART
-    is Selection.Feature -> session.part.features.firstOrNull { it.id == selection.id }?.name ?: PART
+    is Selection.Feature -> session.part.featureOrNull(selection.id)?.name ?: PART
     is Selection.Body -> bodyName(session, selection.id.value)
     is Selection.Bodies -> namesOf(session, selection)
+    is Selection.Rows -> rowsInWords(selection)
     is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed -> describe(session, selection) ?: PART
     is Selection.Element -> session.part.elements.firstOrNull { it.id == selection.id }?.name ?: PART
 }
@@ -123,7 +125,7 @@ private fun Inspected(session: Session) {
         when (val selection = session.view.selection) {
             Selection.Empty -> if (session.view.inPart) PartInspector(session, session.active) else DocumentInspector(session)
             is Selection.Part -> PartInspector(session, selection.id)
-            is Selection.Feature -> session.part.features.firstOrNull { it.id == selection.id }?.let { FeatureInspector(session, it) }
+            is Selection.Feature -> session.part.featureOrNull(selection.id)?.let { FeatureInspector(session, it) }
             is Selection.Body -> BodyInspector(session, selection.id)
             is Selection.Bodies -> selection.ids.forEach { body ->
                 Heading(bodyName(session, body.value))
@@ -134,6 +136,8 @@ private fun Inspected(session: Session) {
             is Selection.Vertices -> VerticesInspector(selection)
             is Selection.Mixed -> MixedInspector(selection)
             is Selection.Element -> session.part.elements.firstOrNull { it.id == selection.id }?.let { ElementInspector(session, it) }
+            // Each row picked, by name, as the elements panel shows it.
+            is Selection.Rows -> selection.rows.forEach { row -> Heading(inspectorTitle(session, row)) }
         }
     }
 }
@@ -150,8 +154,10 @@ private fun PartInspector(session: Session, part: PartId) {
         ->
         session.dragTo(null, listOf(Change(Target.PartOrigin(part, index), written)))
     }
+    SnapLinksSection(session, part, HandleOwner.Part)
     ParametersSection(session, ParameterScope.OfPart(part))
     ParametersSection(session, ParameterScope.OfDocument)
+    DecimalsRow(session)
     // A problem names a feature of its own part, which is selected only where that part is being edited.
     Problems(session, session.resultOf(part).evaluation.problems, selectable = session.view.inPart && part == session.active)
 }
@@ -160,6 +166,7 @@ private fun PartInspector(session: Session, part: PartId) {
 @Composable
 private fun DocumentInspector(session: Session) {
     ParametersSection(session, ParameterScope.OfDocument)
+    DecimalsRow(session)
 }
 
 @Composable
@@ -198,6 +205,7 @@ private fun ElementInspector(session: Session, element: Element) {
     XyzField("Origin", element.origin, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)) { index, written ->
         session.dragTo(null, listOf(Change(Target.ElementOrigin(element.id, index), written)))
     }
+    SnapLinksSection(session, session.active, HandleOwner.Element(element.id))
     Heading("Made of")
     val elements = part.elements.filter { it.parent == element.id }
     val features = part.features.filter { it.element == element.id }
@@ -207,11 +215,8 @@ private fun ElementInspector(session: Session, element: Element) {
     features.forEach { feature ->
         ContentRow(feature.name, kindOf(feature)) { session.view.select(Selection.Feature(feature.id)) }
     }
-    PriorityRow(element.priority) { priority ->
-        session.change(part.copy(elements = part.elements.map { if (it.id == element.id) it.copy(priority = priority) else it }))
-    }
-    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { session.view.enter(element.id) }) { Text("Edit in place") }
+    InspectorButtons {
+        Button(onClick = { session.view.enter(element.id) }) { Text("Edit") }
         if (session.hasLinks(element.id)) {
             OutlinedButton(onClick = { session.unlink(element.id) }, enabled = session.canUnlink(element.id)) { Text("Unlink") }
         }
@@ -255,11 +260,20 @@ private fun FeatureInspector(session: Session, feature: Feature, named: Boolean 
     }
     // What a feature leaves in pieces that do not touch goes on as one volume, or as one per piece.
     if (feature.definition !is FeatureDefinition.Sketch && feature.definition !is FeatureDefinition.Construction) {
-        Choice("Pieces", listOf(false, true), feature.apart, { if (it) "Separate" else "Together" }) { session.setApart(feature.id, it) }
+        // A sweep of separate regions comes apart as a sweep each in a composed element, never as pieces within it (316).
+        Choice("Pieces", listOf(false, true), feature.apart, { if (it) "Separate" else "Together" }) { apart ->
+            if (apart &&
+                session.regionGroupsOf(feature.id) != null
+            ) {
+                session.splitByRegions(feature.id)
+            } else {
+                session.setApart(feature.id, apart)
+            }
+        }
     }
+    VolumeColourRow(session, feature)
     LinksSection(session, feature.id)
-    PriorityRow(feature.priority) { priority -> session.update(feature.id) { it.copy(priority = priority) } }
-    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    InspectorButtons {
         OutlinedButton(onClick = { session.update(feature.id) { it.copy(suppressed = !feature.suppressed) } }) {
             Text(if (feature.suppressed) "Apply" else "Suppress")
         }
@@ -267,15 +281,55 @@ private fun FeatureInspector(session: Session, feature: Feature, named: Boolean 
     }
 }
 
-/** Where an element or a volume stands among those beside it, lower first, as dragging its row in the list sets too. */
+/**
+ * The colour of the volumes [feature] makes: the user's choice, or else what a file gave them or the view's own. A
+ * feature that makes no volume has none.
+ */
 @Composable
-private fun PriorityRow(priority: Int, set: (Int) -> Unit) {
-    Heading("Order")
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Priority", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
-        PanelButton(Icons.Outlined.Remove, "Lower priority") { set(priority - 1) }
-        Text("$priority", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 8.dp))
-        PanelButton(Icons.Outlined.Add, "Raise priority") { set(priority + 1) }
+private fun VolumeColourRow(session: Session, feature: Feature) {
+    val body = session.evaluation.bodies.keys.firstOrNull { it.creator == feature.id } ?: return
+    val given = session.evaluation.givenColours[body]?.body
+    // Where the user chose one, what shows without it matters only to say where it would come from.
+    val shown = given ?: session.scene.body(body.value)?.color?.let { Colour(it.red, it.green, it.blue) } ?: return
+    ColourRow(
+        "Colour",
+        feature.colour?.let(Colour::of),
+        shown,
+        if (given != null) "from the file" else "automatic",
+        session::beginGesture,
+        session::endGesture,
+    ) { picked -> session.update(feature.id) { it.copy(colour = picked?.hex) } }
+}
+
+/** The colour of [face]: the user's choice, kept by the feature that made its volume, or else its volume's. */
+@Composable
+private fun FaceColourRow(session: Session, face: FaceKey) {
+    val body = BodyId(face.body)
+    val maker = session.part.featureOrNull(body.creator) ?: return
+    val name = face.face.name
+    val chosen = maker.faceColours[name.value]?.let(Colour::of)
+    val fromFile = session.evaluation.givenColours[body]?.faces?.get(name)
+    val volume =
+        session.evaluation.colours[body]?.body ?: session.scene.body(face.body)?.color?.let { Colour(it.red, it.green, it.blue) } ?: return
+    ColourRow(
+        "Colour",
+        chosen,
+        fromFile ?: volume,
+        if (fromFile != null) "from the file" else "the volume's",
+        session::beginGesture,
+        session::endGesture,
+    ) { picked ->
+        session.update(maker.id) { current ->
+            current.copy(
+                faceColours = if (picked ==
+                    null
+                ) {
+                    current.faceColours - name.value
+                } else {
+                    current.faceColours + (name.value to picked.hex)
+                },
+            )
+        }
     }
 }
 
@@ -510,7 +564,15 @@ private fun ShellEditor(session: Session, feature: FeatureId, definition: Featur
 private fun ImportedEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Imported) {
     val outcome = session.evaluation.outcomes[feature]
     ReadOnlyRow("File", definition.file)
-    (outcome as? FeatureOutcome.Done)?.let { ReadOnlyRow("Volumes", "${it.created.size}") }
+    // A placed solid of a file moves by its origin from where the file puts it; a whole file's solids stand as it puts them.
+    if (definition.placing != null) {
+        val check = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
+        XyzField("Moved by", definition.origin, check) { index, written ->
+            session.dragTo(feature, listOf(Change(Target.Origin(index), written)))
+        }
+    } else {
+        (outcome as? FeatureOutcome.Done)?.let { ReadOnlyRow("Volumes", "${it.created.size}") }
+    }
     if (outcome !is FeatureOutcome.Failed) session.evaluation.problems.filter { it.feature == feature }.forEach { ProblemCard(it) }
 }
 
@@ -662,7 +724,7 @@ private fun MirrorEditor(session: Session, feature: FeatureId, definition: Featu
 
 /** What a pattern or a mirror repeats, as the elements panel names it: the body picked, or the feature. */
 private fun Session.repeatedName(source: FeatureId, body: BodyId?): String =
-    body?.let { bodyName(this, it.value) } ?: part.features.firstOrNull { it.id == source }?.name ?: source.value
+    body?.let { bodyName(this, it.value) } ?: part.featureOrNull(source)?.name ?: source.value
 
 /** How a pattern places its copies, as its inspector offers it. */
 private enum class Spread(val label: String) { ALONG("Along"), AROUND("Around"), PATH("Path") }
@@ -896,7 +958,7 @@ private fun BodyInspector(session: Session, body: BodyId) {
     Caption(if (hidden) "Hidden" else "Shown", Modifier.padding(top = 6.dp))
     Heading("Made of")
     composition.volumes.forEach { volume ->
-        val feature = session.part.features.firstOrNull { it.id == volume.feature } ?: return@forEach
+        val feature = session.part.featureOrNull(volume.feature) ?: return@forEach
         Row(
             Modifier.fillMaxWidth().height(30.dp).pointerTarget().clickable { session.view.select(Selection.Feature(feature.id)) },
             verticalAlignment = Alignment.CenterVertically,
@@ -910,10 +972,11 @@ private fun BodyInspector(session: Session, body: BodyId) {
             Caption(kindOf(feature))
         }
     }
-    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    InspectorButtons {
         OutlinedButton(onClick = { session.view.setHidden(Showing(setOf(body)), !hidden) }) { Text(if (hidden) "Show" else "Hide") }
         OutlinedButton(onClick = { session.view.isolate(Showing(setOf(body))) }) { Text("Isolate") }
     }
+    session.part.featureOrNull(body.creator)?.let { VolumeColourRow(session, it) }
 }
 
 @Composable
@@ -933,7 +996,7 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
         ReadOnlyRow("Outline", Units.shown.length(outlineOf(selection.faces)))
         return
     }
-    val maker = featureOf(selection)?.let { id -> session.part.features.firstOrNull { it.id == id } } ?: return
+    val maker = featureOf(selection)?.let { id -> session.part.featureOrNull(id) } ?: return
     val face = selection.faces.singleOrNull() ?: return
     // A code volume is the exception: its face shows all of it, its type, targets, controls and code.
     if (maker.definition is FeatureDefinition.Code) {
@@ -961,6 +1024,7 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
             }
         }
     }
+    FaceColourRow(session, face)
     // Any face's area and perimeter, to read: too rarely wanted to stand on the model.
     ReadOnlyRow("Area", Units.shown.area(areaOf(listOf(face))))
     ReadOnlyRow("Perimeter", Units.shown.length(outlineOf(listOf(face))))

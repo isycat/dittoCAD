@@ -1,0 +1,242 @@
+package dittocad.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
+/** A scheme of the user's as it was when removed: what [Keymap.restore] puts back. */
+class RemovedScheme internal constructor(
+    internal val number: Int,
+    val name: String,
+    internal val bindings: Map<String, String>,
+    internal val chosen: Boolean,
+)
+
+/** A set of key bindings by name: the shipped one, which is read only, or one of the user's own. */
+data class KeyScheme(val name: String, val shipped: Boolean)
+
+/**
+ * Key bindings by command id, every one changeable and none hard-wired into a view, kept as schemes: the shipped
+ * [Standard][STANDARD] scheme, read only, and any number of the user's own under their names. The user's schemes keep
+ * only where they differ from Standard, so a key Standard gains later reaches every one that left that command as it
+ * was. A shipped scheme is never changed: a change to it goes to a copy ([copy]). Kept in [preferences]: the user's
+ * schemes one a line under `keys.schemes`, each as its number and name; each binding of scheme N under `keys.N.<id>`,
+ * empty for a command left without keys; the chosen scheme's number under `keys.scheme`.
+ */
+class Keymap(private val preferences: Preferences = RunPreferences()) {
+    private class Saved(val number: Int, val name: String)
+
+    private val saved = mutableStateListOf<Saved>()
+    private var chosen by mutableStateOf<Saved?>(null)
+    private val bindings = mutableStateMapOf<String, String>()
+    private val nextNumber get() = (saved.maxOfOrNull { it.number } ?: 0) + 1
+
+    init {
+        preferences[SCHEMES]?.lines()?.forEach { line ->
+            val number = line.substringBefore('\t').toIntOrNull()
+            if (number != null) saved += Saved(number, line.substringAfter('\t'))
+        }
+        carryOver()
+        val number = preferences[CHOSEN]?.toIntOrNull()
+        chosen = saved.firstOrNull { it.number == number }
+        load()
+    }
+
+    /** Every scheme to choose from: the shipped one first, then the user's in the order they were made. */
+    val schemes: List<KeyScheme> get() = listOf(KeyScheme(STANDARD, shipped = true)) + saved.map { KeyScheme(it.name, shipped = false) }
+
+    /** The scheme the keys are bound by now. */
+    val scheme: KeyScheme get() = chosen?.let { KeyScheme(it.name, shipped = false) } ?: KeyScheme(STANDARD, shipped = true)
+
+    fun keysFor(command: String): String? = bindings[command]
+
+    fun commandFor(keys: String): String? = bindings.entries.firstOrNull { it.value == keys }?.key
+
+    /** Binds keys by the scheme named [name]. */
+    fun choose(name: String) {
+        chosen = saved.firstOrNull { it.name == name }
+        preferences[CHOSEN] = chosen?.number?.toString()
+        load()
+    }
+
+    /** A new scheme named [name], with the keys of the scheme chosen now; it is chosen. */
+    fun copy(name: String) {
+        check(nameProblem(name) == null) { "$name cannot name a scheme" }
+        val copy = Saved(nextNumber, name.trim())
+        Commands.STANDARD.forEach { command -> preferences[key(copy, command.id)] = differenceOf(command.id) }
+        saved += copy
+        keepNames()
+        choose(copy.name)
+    }
+
+    /** Renames the user's scheme [from] to [to]; a shipped scheme keeps its name. */
+    fun rename(from: String, to: String) {
+        val scheme = saved.firstOrNull { it.name == from } ?: return
+        check(nameProblem(to, renaming = from) == null) { "$to cannot name a scheme" }
+        val renamed = Saved(scheme.number, to.trim())
+        saved[saved.indexOf(scheme)] = renamed
+        if (chosen == scheme) chosen = renamed
+        keepNames()
+    }
+
+    /**
+     * Removes the user's scheme [name]; where it was chosen, Standard is. Returns what [restore] puts back as it was; null
+     * where there is no such scheme of the user's, as for a shipped one, which is never removed.
+     */
+    fun remove(name: String): RemovedScheme? {
+        val scheme = saved.firstOrNull { it.name == name } ?: return null
+        val kept = Commands.STANDARD.mapNotNull { command -> preferences[key(scheme, command.id)]?.let { command.id to it } }.toMap()
+        val wasChosen = chosen == scheme
+        kept.keys.forEach { command -> preferences[key(scheme, command)] = null }
+        saved -= scheme
+        keepNames()
+        if (wasChosen) choose(STANDARD)
+        return RemovedScheme(scheme.number, scheme.name, kept, wasChosen)
+    }
+
+    /** Puts a scheme [removed] back as it was, chosen if it was; under its name with a mark where that has been taken since. */
+    fun restore(removed: RemovedScheme) {
+        val name = generateSequence(removed.name) { "$it'" }.first { nameProblem(it) == null }
+        val number = removed.number.takeIf { taken -> saved.none { it.number == taken } } ?: nextNumber
+        val scheme = Saved(number, name)
+        removed.bindings.forEach { (command, keys) -> preferences[key(scheme, command)] = keys }
+        saved += scheme
+        keepNames()
+        if (removed.chosen) choose(name)
+    }
+
+    /** Binds [keys] to [command], taking them from any command that had them; only in a scheme of the user's. */
+    fun bind(command: String, keys: String) {
+        editable()
+        commandFor(keys)?.takeIf { it != command }?.let { unbind(it) }
+        bindings[command] = keys
+        keep(command)
+    }
+
+    fun unbind(command: String) {
+        editable()
+        bindings -= command
+        keep(command)
+    }
+
+    fun isDefault(command: String): Boolean = bindings[command] == DEFAULTS[command]
+
+    private fun editable() = check(chosen != null) { "$STANDARD is shipped and kept as it is: changes go to a copy" }
+
+    private fun load() {
+        bindings.clear()
+        bindings.putAll(DEFAULTS)
+        val scheme = chosen ?: return
+        Commands.STANDARD.forEach { command ->
+            when (val keys = preferences[key(scheme, command.id)]) {
+                null -> Unit
+                "" -> bindings.remove(command.id)
+                else -> bindings[command.id] = keys
+            }
+        }
+    }
+
+    /** What the chosen scheme keeps for [command]: nothing where it is Standard's, empty for no keys. */
+    private fun differenceOf(command: String): String? = if (isDefault(command)) null else bindings[command].orEmpty()
+
+    private fun keep(command: String) {
+        preferences[key(chosen ?: return, command)] = differenceOf(command)
+    }
+
+    private fun keepNames() {
+        preferences[SCHEMES] = saved.joinToString("\n") { "${it.number}\t${it.name}" }.ifEmpty { null }
+    }
+
+    private fun key(scheme: Saved, command: String) = "keys.${scheme.number}.$command"
+
+    /** Keys changed before there were schemes, kept under `keys.<id>`, become the user's scheme [CARRIED], chosen. */
+    private fun carryOver() {
+        val changed = Commands.STANDARD.mapNotNull { command -> preferences["keys.${command.id}"]?.let { command.id to it } }
+        if (changed.isEmpty()) return
+        val name = generateSequence(CARRIED) { "$it'" }.first { name -> saved.none { it.name == name } }
+        val scheme = Saved(nextNumber, name)
+        changed.forEach { (command, keys) ->
+            preferences[key(scheme, command)] = keys
+            preferences["keys.$command"] = null
+        }
+        saved += scheme
+        keepNames()
+        preferences[CHOSEN] = scheme.number.toString()
+    }
+
+    companion object {
+        const val STANDARD = "Standard"
+
+        /** The name the keys changed before there were schemes are kept under. */
+        const val CARRIED = "My keys"
+        private const val SCHEMES = "keys.schemes"
+        private const val CHOSEN = "keys.scheme"
+
+        val DEFAULTS = mapOf(
+            Commands.NEW_TAB to "Ctrl+T",
+            Commands.NEW_DOCUMENT to "Ctrl+N",
+            Commands.CLOSE_TAB to "Ctrl+W",
+            Commands.OPEN to "Ctrl+O",
+            Commands.SAVE to "Ctrl+S",
+            Commands.SAVE_AS to "Ctrl+Shift+S",
+            Commands.SETTINGS to "Ctrl+,",
+            Commands.UNDO to "Ctrl+Z",
+            Commands.REDO to "Ctrl+Y",
+            Commands.DELETE to "Delete",
+            Commands.SELECT_ALL to "Ctrl+A",
+            Commands.DUPLICATE to "Ctrl+D",
+            Commands.ROW_UP to "Up",
+            Commands.ROW_DOWN to "Down",
+            Commands.COPY to "Ctrl+C",
+            Commands.PASTE to "Ctrl+V",
+            Commands.PALETTE to "Ctrl+Space",
+            Commands.FRAME_ALL to "F",
+            Commands.FRAME_SELECTION to "Shift+F",
+            Commands.SHOW_ALL to "Shift+H",
+            Commands.BACK to "Escape",
+            Commands.PREVIOUS to "Alt+Left",
+            Commands.NEXT to "Alt+Right",
+            SketchCommands.EXTRUDE to "E",
+            SketchCommands.toolCommand(SketchTool.SELECT) to "S",
+            SketchCommands.toolCommand(SketchTool.LINE) to "L",
+            SketchCommands.toolCommand(SketchTool.RECTANGLE) to "R",
+            SketchCommands.toolCommand(SketchTool.CIRCLE) to "C",
+            SketchCommands.toolCommand(SketchTool.ARC) to "A",
+            SketchCommands.toolCommand(SketchTool.TRIM) to "T",
+            SketchCommands.CONSTRUCTION to "X",
+            SketchCommands.constraintCommand(ConstraintKind.DIMENSION) to "D",
+            Commands.EDIT_ELEMENT to "Enter",
+            Commands.GROUP to "Ctrl+G",
+            Commands.UNGROUP to "Ctrl+Shift+G",
+            Commands.RENAME to "F2",
+            Commands.HIDE to "H",
+            Commands.ISOLATE to "I",
+            Commands.viewCommand(StandardView.FRONT) to "1",
+            Commands.viewCommand(StandardView.BACK) to "Ctrl+1",
+            Commands.viewCommand(StandardView.RIGHT) to "3",
+            Commands.viewCommand(StandardView.LEFT) to "Ctrl+3",
+            Commands.viewCommand(StandardView.TOP) to "7",
+            Commands.viewCommand(StandardView.BOTTOM) to "Ctrl+7",
+            Commands.viewCommand(StandardView.ISOMETRIC) to "0",
+        )
+    }
+}
+
+/** Why [name] cannot name a new or renamed scheme, or null where it can: the user's schemes each have their own name. */
+fun Keymap.nameProblem(name: String, renaming: String? = null): String? {
+    val wanted = name.trim()
+    val taken = schemes.firstOrNull { it.name.equals(wanted, ignoreCase = true) && it.name != renaming }
+    return when {
+        wanted.isEmpty() -> "A name is needed"
+        taken != null -> "${taken.name} is taken"
+        else -> null
+    }
+}
+
+/** Puts [command]'s keys back to Standard's, taking them from any command that had them since. */
+fun Keymap.reset(command: String) {
+    val keys = Keymap.DEFAULTS[command]
+    if (keys == null) unbind(command) else bind(command, keys)
+}

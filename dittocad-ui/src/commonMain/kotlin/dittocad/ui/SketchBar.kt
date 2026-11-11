@@ -143,6 +143,10 @@ private fun FreeList(session: Session, solved: SolvedSketch, free: List<SketchIt
         mode.hovered = null
         close()
     }) {
+        ClosesOnEscape {
+            mode.hovered = null
+            close()
+        }
         free.forEach { item ->
             val name = when (item) {
                 is SketchItem.Point -> names.point(item.id)

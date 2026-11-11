@@ -2,18 +2,23 @@ package dittocad.kernel.boolean
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.parameterPolyline
 
 /**
@@ -54,10 +59,21 @@ internal class Simplifier(private val tolerance: Tolerance) {
     /**
      * The surface a face merged from [group] lies on: [own], or for a torus the same torus wrapping its tube in the
      * widest room the faces leave round it, since a face does not cross where its torus wraps. Null where the faces
-     * together go all the way round the tube: no one face does, so they stay as they are.
+     * together go all the way round the tube: no one face does, so they stay as they are. For a sphere, the sphere as
+     * one of the faces turns it, with both its poles off every face, since a face does not hold a pole of its sphere;
+     * where each face's sphere has a pole on another of them, as a whole ball's faces do, they stay as they are.
      */
-    private fun surfaceFor(group: List<Face>, own: Surface): Surface? {
-        if (own !is Torus || group.size == 1) return own
+    private fun surfaceFor(group: List<Face>, own: Surface): Surface? = when {
+        group.size == 1 -> own
+        own is Torus -> tubeFor(group, own)
+        own is Sphere -> group.sortedBy { it.name }.map { it.surface }.filterIsInstance<Sphere>().firstOrNull { sphere ->
+            listOf(sphere.frame.z, -sphere.frame.z).map { sphere.frame.origin + it * sphere.radius }
+                .all { pole -> group.all { it.locate(pole, tolerance) == Containment.OUTSIDE } }
+        }
+        else -> own
+    }
+
+    private fun tubeFor(group: List<Face>, own: Torus): Surface? {
         val spans = group.map { face ->
             val round = face.loops.flatMap { it.parameterPolyline(face.surface) }.map { it.y }
             round.min() to round.max()
@@ -86,18 +102,26 @@ internal class Simplifier(private val tolerance: Tolerance) {
             .flatMap { edge -> listOf(edge.startVertex to edge, edge.endVertex to edge) }
             .groupBy({ it.first }, { it.second })
             .mapValues { (_, edges) -> edges.toSet() }
-        val vertex = edgesAt.entries.firstOrNull { (_, edges) -> joinable(edges, uses) }?.key ?: return null
+        val vertex = edgesAt.entries.firstOrNull { (vertex, edges) -> joinable(edges, uses, vertex) }?.key ?: return null
         return replaceThrough(faces, vertex)
     }
 
-    private fun joinable(edges: Set<Edge>, uses: Map<Edge, List<Pair<Face, Coedge>>>): Boolean {
+    private fun joinable(edges: Set<Edge>, uses: Map<Edge, List<Pair<Face, Coedge>>>, vertex: Vertex): Boolean {
         if (edges.size != 2) return false
         val (a, b) = edges.toList()
+        if (endsAt(a.curve, vertex)) return false
         return !a.isClosed &&
             !b.isClosed &&
             a.curve.coincidesWith(b.curve, tolerance) &&
             uses.getValue(a).map { it.first }.toSet() == uses.getValue(b).map { it.first }.toSet()
     }
+
+    /**
+     * Whether [curve] ends at [vertex]. A B-spline curve has no period: where its two ends meet, as an outline's do, its
+     * parameters start over, and no one edge runs through.
+     */
+    private fun endsAt(curve: Curve, vertex: Vertex): Boolean =
+        curve is BSplineCurve && listOf(curve.from, curve.to).any { curve.point(it).distanceTo(vertex.position) <= tolerance.linear }
 
     private fun replaceThrough(faces: List<Face>, vertex: Vertex): List<Face> {
         val (loop, at) = faces.asSequence().flatMap { it.loops }.firstNotNullOf { loop -> loop.junctionAt(vertex)?.let { loop to it } }

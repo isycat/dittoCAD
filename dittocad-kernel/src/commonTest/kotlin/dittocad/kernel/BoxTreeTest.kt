@@ -7,7 +7,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** A tree of boxes finds exactly the boxes testing each one would, in the same order. */
+/** A tree of boxes finds exactly the boxes testing each one would, in the same order, and the nearest a scan would. */
 class BoxTreeTest {
     private val random = Random(7)
 
@@ -42,6 +42,21 @@ class BoxTreeTest {
                     tree.meeting(at, direction, length, margin),
                     "boxes the segment from $at along $direction meets",
                 )
+            }
+        }
+    }
+
+    /** Points as boxes, many of them repeated, as a B-spline's seeds can be: the first nearest is the one a scan finds (335). */
+    @Test
+    fun theNearestPointIsTheFirstAScanFinds() {
+        listOf(0, 1, 8, 9, 2000).forEach { count ->
+            val distinct = List(maxOf(1, count / 3)) { point(100.0) }
+            val points = List(count) { distinct[random.nextInt(distinct.size)] }
+            val tree = BoxTree(points.map { Aabb(it, it) })
+            repeat(300) {
+                val at = if (it % 4 == 0 && count > 0) points[random.nextInt(count)] else point(130.0)
+                val scan = points.indices.minByOrNull { i -> points[i].distanceTo(at) }
+                assertEquals(scan, tree.nearest(at) { i -> points[i].distanceTo(at) }, "the point nearest $at")
             }
         }
     }

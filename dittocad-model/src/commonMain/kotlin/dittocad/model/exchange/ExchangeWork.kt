@@ -7,39 +7,46 @@ import dittocad.model.evaluation.Evaluator
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlin.io.encoding.Base64
 
-/** STEP work asked of whatever does it away from the window: a browser's worker. Each request carries the [id] its answer will. */
+/** Exchange work, STEP and meshes, asked of whatever does it away from the window: a browser's worker. Each request carries the [id] its answer will. */
 @Serializable
-sealed interface StepRequest {
+sealed interface ExchangeRequest {
     val id: Int
 
     /** [document], as DocumentFormat writes it, as a STEP file titled [title], stamped [timestamp], embedded when [embed]. */
     @Serializable
     @SerialName("write")
     data class Write(override val id: Int, val document: String, val title: String, val timestamp: String, val embed: Boolean) :
-        StepRequest
+        ExchangeRequest
 
     /** The STEP file [text], read as [file]. */
     @Serializable
     @SerialName("read")
-    data class Read(override val id: Int, val text: String, val file: String) : StepRequest
+    data class Read(override val id: Int, val text: String, val file: String, val asDocument: Boolean = true) : ExchangeRequest
+
+    /** [document]'s volumes meshed for printing in [form], titled [title], stamped [timestamp]: answered as base64 [ExchangeAnswer.text]. */
+    @Serializable
+    @SerialName("mesh")
+    data class Mesh(override val id: Int, val document: String, val title: String, val timestamp: String, val form: MeshForm) :
+        ExchangeRequest
 }
 
 /** Why STEP work failed: the STEP itself, or a dittoCAD document in it that cannot be read. */
-enum class StepFailure { STEP, DOCUMENT }
+enum class ExchangeFailure { STEP, DOCUMENT }
 
 /**
- * The answer to request [id]: a written file's [text]; or a read file's [document] (as DocumentFormat writes it), what
+ * The answer to request [id]: a written file's [text] (a mesh's bytes in base64); or a read file's [document] (as DocumentFormat writes it), what
  * the user should know of how it was read, [notice], and whether it was the embedded document; or why it [failed].
  */
 @Serializable
-data class StepAnswer(
+data class ExchangeAnswer(
     val id: Int,
     val text: String? = null,
     val document: String? = null,
     val notice: String? = null,
     val embedded: Boolean = false,
-    val failed: StepFailure? = null,
+    val failed: ExchangeFailure? = null,
     val reason: String? = null,
 )
 
@@ -47,19 +54,19 @@ data class StepAnswer(
  * STEP work as text in and text out, so it crosses to a browser's worker and back as strings: what the worker runs on
  * each message, with [scripts] to evaluate the documents' code features.
  */
-object StepWork {
+object ExchangeWork {
     private val json = Json { encodeDefaults = false }
 
-    fun request(request: StepRequest): String = json.encodeToString(StepRequest.serializer(), request)
+    fun request(request: ExchangeRequest): String = json.encodeToString(ExchangeRequest.serializer(), request)
 
-    fun answer(text: String): StepAnswer = json.decodeFromString(StepAnswer.serializer(), text)
+    fun answer(text: String): ExchangeAnswer = json.decodeFromString(ExchangeAnswer.serializer(), text)
 
     /** The answer to the request [text], as text. */
     fun handle(text: String, scripts: Frontend?): String {
-        val request = json.decodeFromString(StepRequest.serializer(), text)
+        val request = json.decodeFromString(ExchangeRequest.serializer(), text)
         val answer = try {
             when (request) {
-                is StepRequest.Write -> StepAnswer(
+                is ExchangeRequest.Write -> ExchangeAnswer(
                     request.id,
                     text = StepDocuments.write(
                         DocumentFormat.decode(request.document),
@@ -69,8 +76,20 @@ object StepWork {
                         request.embed,
                     ),
                 )
-                is StepRequest.Read -> StepDocuments.read(request.text, request.file).let { opened ->
-                    StepAnswer(
+                is ExchangeRequest.Mesh -> ExchangeAnswer(
+                    request.id,
+                    text = Base64.encode(
+                        MeshDocuments.write(
+                            DocumentFormat.decode(request.document),
+                            request.title,
+                            Evaluator(scripts = scripts),
+                            request.form,
+                            request.timestamp,
+                        ),
+                    ),
+                )
+                is ExchangeRequest.Read -> StepDocuments.read(request.text, request.file, request.asDocument).let { opened ->
+                    ExchangeAnswer(
                         request.id,
                         document = DocumentFormat.encode(opened.document),
                         notice = opened.notice,
@@ -79,10 +98,10 @@ object StepWork {
                 }
             }
         } catch (failure: StepException) {
-            StepAnswer(request.id, failed = StepFailure.STEP, reason = failure.message)
+            ExchangeAnswer(request.id, failed = ExchangeFailure.STEP, reason = failure.message)
         } catch (failure: IllegalArgumentException) {
-            StepAnswer(request.id, failed = StepFailure.DOCUMENT, reason = failure.message)
+            ExchangeAnswer(request.id, failed = ExchangeFailure.DOCUMENT, reason = failure.message)
         }
-        return json.encodeToString(StepAnswer.serializer(), answer)
+        return json.encodeToString(ExchangeAnswer.serializer(), answer)
     }
 }

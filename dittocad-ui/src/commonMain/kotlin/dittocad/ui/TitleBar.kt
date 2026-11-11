@@ -103,6 +103,7 @@ const val SETTINGS_TITLE = "Settings"
 @Composable
 private fun AppMenu(expanded: Boolean, workspace: Workspace, close: () -> Unit) {
     DropdownMenu(expanded = expanded, onDismissRequest = close) {
+        ClosesOnEscape(close)
         Commands.MENU.forEachIndexed { index, group ->
             if (index > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
             group.forEach { id ->

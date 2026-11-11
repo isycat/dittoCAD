@@ -1,0 +1,75 @@
+package dittocad.model.document
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+/**
+ * A link made by snapping (owner report 289): [handle] keeps reaching [to], moved the way it was snapped there, as what
+ * it reaches moves or changes.
+ */
+@Serializable
+data class SnapLink(val handle: SnappedHandle, val to: Anchor)
+
+/**
+ * The handle a snap moved, found again by what owns it in part [part] and its [names]: one name for an arrow or a face's
+ * handle, the move handle's three for its origin taken across the view.
+ */
+@Serializable
+data class SnappedHandle(val part: PartId, val of: HandleOwner, val names: List<String>)
+
+/** What a handle belongs to: a feature, an element's placement, or the part's own place among the document's parts. */
+@Serializable
+sealed interface HandleOwner {
+    @Serializable
+    @SerialName("feature")
+    data class Feature(val feature: FeatureId) : HandleOwner
+
+    @Serializable
+    @SerialName("element")
+    data class Element(val element: ElementId) : HandleOwner
+
+    @Serializable
+    @SerialName("part")
+    data object Part : HandleOwner
+}
+
+/** A place on the model of part [part] that lasts through edits, named by the faces it lies on. */
+@Serializable
+sealed interface Anchor {
+    val part: PartId
+
+    /** The corner where [faces] meet; of several, the one nearest [near], where it was snapped to. */
+    @Serializable
+    @SerialName("corner")
+    data class Corner(override val part: PartId, val faces: List<FaceLink>, val near: List<Double>) : Anchor
+
+    /**
+     * The point [along] the edge two faces [faces] share, as a share of its length from its start; of the pieces a cut
+     * left of it, on the one nearest [near], where it was snapped to.
+     */
+    @Serializable
+    @SerialName("edge")
+    data class OnEdge(override val part: PartId, val faces: List<FaceLink>, val along: Double, val near: List<Double>) : Anchor
+
+    /** The point of [face] at [at], its surface's two parameters there. */
+    @Serializable
+    @SerialName("face")
+    data class OnFace(override val part: PartId, val face: FaceLink, val at: List<Double>) : Anchor
+
+    /** The point [at], in millimetres, on the principal plane [plane], which never moves. */
+    @Serializable
+    @SerialName("plane")
+    data class OnPlane(override val part: PartId, val plane: SketchPlane, val at: List<Double>) : Anchor
+}
+
+/** The document with [link] made: one already made for any of the same numbers, an arrow of its handle, is replaced. */
+fun Document.linkingSnap(link: SnapLink): Document = copy(snapLinks = snapLinks.filterNot { it.handle overlaps link.handle } + link)
+
+private infix fun SnappedHandle.overlaps(other: SnappedHandle) = part == other.part && of == other.of && names.any { it in other.names }
+
+/** The document without [link]: what it moved stays where it is now. */
+fun Document.unlinkingSnap(link: SnapLink): Document = copy(snapLinks = snapLinks - link)
+
+/** The links made by snapping a handle of [owner] of part [part]. */
+fun Document.snapLinksOf(part: PartId, owner: HandleOwner): List<SnapLink> =
+    snapLinks.filter { it.handle.part == part && it.handle.of == owner }

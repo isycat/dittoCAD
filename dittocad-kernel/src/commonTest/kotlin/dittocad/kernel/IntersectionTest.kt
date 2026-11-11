@@ -11,6 +11,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.intersect
+import dittocad.kernel.geometry.rootsOfRate
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
@@ -290,5 +291,26 @@ class IntersectionTest {
             segment(radius - r + r * cos(phi), height - r + r * sin(phi), Vec3.X, level) * r * cos(phi)
         }
         assertNear(straight + round, checkedProperties(cut).volume, relative = 1e-8, what = "a cut touching the fillet's torus")
+    }
+
+    /**
+     * A straight section curve across a surface that bends, as a ruling of an extruded B-spline: its tangent's share along
+     * an axis square to it is rounding all along, while the bound on its turn is large. Its extent is found in a few
+     * evaluations, where halving down to the bound's last millionth took a million.
+     */
+    @Test
+    fun aSpanSquareToTheAxisAllAlongIsNotHalvedWithoutEnd() {
+        var asked = 0
+        val rounding = { t: Double ->
+            asked++
+            sin(t * 1e6) * 1e-14
+        }
+        val roots = rootsOfRate(0.0 to rounding(0.0), 1.0 to rounding(1.0), 1.0, rounding)
+        assertTrue(asked < 10, "the rate was asked $asked times")
+        assertTrue(roots.all { it in 0.0..1.0 }, "its candidates $roots lie on the span")
+        // A rate that crosses nothing within the span is found as ever.
+        val crossing = rootsOfRate(0.0 to -0.3, 1.0 to 0.7, 1.0) { t -> t - 0.3 }
+        assertEquals(1, crossing.size)
+        assertNear(0.3, crossing.single(), 1e-6, "the root")
     }
 }

@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
@@ -49,6 +50,12 @@ sealed interface Selection {
 
     /** A part as a whole: on the model while the document is looked at whole, or in the elements panel. */
     data class Part(val id: PartId) : Selection
+
+    /**
+     * Several rows of the elements panel picked together (owner report 323): elements and volumes, each as its own row
+     * stands for it, in the order they were picked; never fewer than two.
+     */
+    data class Rows(val rows: List<Selection>) : Selection
 }
 
 /**
@@ -74,6 +81,7 @@ fun highlightedFaces(session: Session, selection: Selection): List<FaceKey> {
             faces.filter { session.part.features.firstOrNull { feature -> feature.id == makerOf(it.face.name) }?.element in inside }
         }
         is Selection.Part -> faces.filter { session.view.drawing.partOf(it.body) == selection.id }
+        is Selection.Rows -> selection.rows.flatMap { highlightedFaces(session, it) }.distinct()
     }
 }
 
@@ -90,37 +98,52 @@ fun pickedPoints(session: Session, selection: Selection): List<Vec3> {
 
 /** The feature the inspector shows for [selection]: the one picked, the one that made a picked face, or a body's maker. */
 fun featureOf(selection: Selection): FeatureId? = when (selection) {
-    Selection.Empty, is Selection.Element, is Selection.Edges, is Selection.Vertices, is Selection.Mixed, is Selection.Part -> null
+    Selection.Empty, is Selection.Element, is Selection.Edges, is Selection.Vertices, is Selection.Mixed, is Selection.Part,
+    is Selection.Rows,
+    -> null
     is Selection.Faces -> selection.faces.map { makerOf(it.face.name) }.distinct().singleOrNull()
     is Selection.Body -> selection.id.creator
     is Selection.Bodies -> selection.ids.map { it.creator }.distinct().singleOrNull()
     is Selection.Feature -> selection.id
 }
 
-/** [selection] in words, for the status line: "Planar face of plate", "3 faces", "Body block", "Feature through hole". */
+/** [selection] in words, for the status line: "Top face of plate", "3 faces", "Volume block", "Element through hole". */
 fun describe(session: Session, selection: Selection): String? = when (selection) {
     Selection.Empty -> null
-    is Selection.Faces -> selection.faces.singleOrNull()?.let {
-        (if (it.face.surface is Plane) "Face" else "${surfaceKind(it).replaceFirstChar(Char::uppercase)} face") +
-            " of ${bodyName(session, it.body)}"
-    }
-        ?: "${selection.faces.size} faces"
-    is Selection.Edges -> selection.edges.singleOrNull()?.let {
-        "${edgeKind(it).replaceFirstChar(Char::uppercase)} of ${bodyName(session, it.body)}"
-    }
-        ?: "${selection.edges.size} edges"
-    is Selection.Vertices -> selection.vertices.singleOrNull()?.let { "Vertex of ${bodyName(session, it.body)}" }
-        ?: "${selection.vertices.size} vertices"
+    // Named as a person says them (the owner's audit): "Top face of block", "Edge between the top and front faces of block".
+    is Selection.Faces -> selection.faces.singleOrNull()?.let { faceInWords(session, it) } ?: "${selection.faces.size} faces"
+    is Selection.Edges -> selection.edges.singleOrNull()?.let { edgeInWords(session, it) } ?: "${selection.edges.size} edges"
+    is Selection.Vertices -> selection.vertices.singleOrNull()?.let { vertexInWords(session, it) } ?: "${selection.vertices.size} vertices"
     is Selection.Mixed -> listOf(
         selection.faces.size to ("face" to "faces"),
         selection.edges.size to ("edge" to "edges"),
         selection.vertices.size to ("vertex" to "vertices"),
     ).filter { it.first > 0 }.joinToString(", ") { (count, words) -> "$count ${if (count == 1) words.first else words.second}" }
-    is Selection.Body -> "Body ${bodyName(session, selection.id.value)}"
-    is Selection.Bodies -> "Bodies ${namesOf(session, selection)}"
-    is Selection.Feature -> session.part.features.firstOrNull { it.id == selection.id }?.let { "Feature ${it.name}" }
+    is Selection.Body -> "Volume ${bodyName(session, selection.id.value)}"
+    is Selection.Bodies -> "Volumes ${namesOf(session, selection)}"
+    is Selection.Feature -> session.part.featureOrNull(selection.id)?.let { "Element ${it.name}" }
     is Selection.Element -> session.part.elements.firstOrNull { it.id == selection.id }?.let { "Element ${it.name}" }
     is Selection.Part -> session.document.parts.firstOrNull { it.id == selection.id }?.name
+    is Selection.Rows -> rowsInWords(selection)
+}
+
+/** [face] in words: "Top face of plate", "Cylindrical face of boss", "Face of plate". */
+private fun faceInWords(session: Session, face: FaceKey): String {
+    val kind = sideOf(face) ?: surfaceKind(face).takeIf { face.face.surface !is Plane }
+    return (kind?.let { "${it.replaceFirstChar(Char::uppercase)} face" } ?: "Face") + " of ${bodyName(session, face.body)}"
+}
+
+/** [edge] in words: "Edge between the top and front faces of plate". */
+private fun edgeInWords(session: Session, edge: EdgeKey): String {
+    val sides = sidesOf(session, edge.body, edge.faces).takeIf { it.size == 2 }
+    return edgeKind(edge).replaceFirstChar(Char::uppercase) + sides?.let { " between the ${spoken(it)} faces" }.orEmpty() +
+        " of ${bodyName(session, edge.body)}"
+}
+
+/** [vertex] in words: "Vertex at the top, front and left of plate". */
+private fun vertexInWords(session: Session, vertex: VertexKey): String {
+    val sides = sidesOf(session, vertex.body, vertex.faces).takeIf { it.size > 1 }
+    return "Vertex" + sides?.let { " at the ${spoken(it)}" }.orEmpty() + " of ${bodyName(session, vertex.body)}"
 }
 
 /** What an edge is, in words: a straight edge, a circle, an arc, or an edge along some other curve. */
@@ -140,6 +163,7 @@ fun surfaceKind(face: FaceKey): String = when (face.face.surface) {
     is Pipe -> "tubular"
     is Ruled -> "ruled"
     is SetbackPatch -> "corner"
+    is BSplineSurface -> "freeform"
 }
 
 /** The names of the bodies [selection] holds, together. */

@@ -5,6 +5,9 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -71,13 +74,17 @@ class PlacementTest {
         session.view.select(Selection.Feature(dittocad.model.document.FeatureId("F1")))
         waitForIdle()
         onNodeWithTag(SELECTION_ACTIONS).assertExists()
+        onNode(hasContentDescription("Add box", substring = true) and hasAnyAncestor(hasTestTag(ACTION_BAR))).assertDoesNotExist()
         assertEquals(1, onAllNodesWithTag(ACTION_BAR).fetchSemanticsNodes().size, "one bar")
         assertEquals(Anchor.BOTTOM_CENTRE, workspace.panels.bar, "it stands at the bottom's middle at first")
         val area = onNodeWithContentDescription("model view").fetchSemanticsNode().boundsInRoot
         val at = onNodeWithTag(ACTION_BAR).fetchSemanticsNode().boundsInRoot
         assertEquals(area.center.x, at.center.x, 1f, "in the middle")
         assertTrue(at.bottom > area.bottom - area.height / 4, "at the bottom: $at")
-        carry(onNodeWithTag(ACTION_BAR_GRIP), Offset(area.left + area.width * 0.02f, area.top + area.height * 0.1f))
+        // The bar's middle carried to the top left, wherever its grip is along it.
+        val grip = onNodeWithTag(ACTION_BAR_GRIP).fetchSemanticsNode().boundsInRoot.center
+        val middle = onNodeWithTag(ACTION_BAR).fetchSemanticsNode().boundsInRoot.center
+        carry(onNodeWithTag(ACTION_BAR_GRIP), Offset(area.left + area.width * 0.1f, area.top + area.height * 0.1f) + (grip - middle))
         assertEquals(Anchor.TOP_LEFT, workspace.panels.bar)
         assertEquals(Anchor.TOP_LEFT, workspace().panels.bar, "kept")
         session.view.select(Selection.Empty)
@@ -112,6 +119,7 @@ class PlacementTest {
         preferences["panel.elements"] = "left,collapsed,272"
         preferences["panel.inspector"] = "left,open,320"
         val workspace = workspace()
+        workspace.front!!.let { it.view.select(Selection.Part(it.active)) }
         setContent { App(workspace) }
         assertEquals(listOf(Panel.ELEMENTS, Panel.INSPECTOR), workspace.panels.order)
         val elements = onNodeWithTag("$PANEL_TITLE:${Panel.ELEMENTS.title}").fetchSemanticsNode().boundsInRoot

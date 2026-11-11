@@ -14,9 +14,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Other systems write an ellipse where a plane cuts a cylinder as a B-spline edge, which the reader rebuilds as the exact
- * ellipse where the two surfaces meet. That ellipse runs its own way round, so of its two arcs between the edge's vertices
- * the edge is the one the B-spline follows: read the other, and each half of the cylinder winds round the axis.
+ * Other systems write an ellipse where a plane cuts a cylinder as a B-spline edge, which the reader keeps as the kernel's
+ * own B-spline, run the way the edge's sense says: run the other way, and each half of the cylinder winds round the axis.
  */
 class SplineEdgeTest {
     /**
@@ -32,8 +31,11 @@ class SplineEdgeTest {
         Solids.box(Vec3(20.0, 40.0, 60.0), "half", Frame(Vec3(-20.0, -20.0, -20.0), Vec3.X, Vec3.Y)).orThrow(),
     ).orThrow()
 
-    /** [text] with each ELLIPSE an edge runs on written instead as the cubic B-spline of that edge's own arc. */
-    private fun withSplineEdges(text: String): String {
+    /**
+     * [text] with each ELLIPSE an edge runs on written instead as the cubic B-spline of that edge's own arc, its inner
+     * control points raised by [stray] mm: along the cylinder, off the slanted cut, as a writer's loose fit strays.
+     */
+    private fun withSplineEdges(text: String, stray: Double = 0.0): String {
         val file = StepFile.parse(text)
         val position = { vertex: StepValue ->
             file[file[vertex].attributes("VERTEX_POINT")[1]].attributes("CARTESIAN_POINT")[1].items().map { it.number() }
@@ -53,7 +55,8 @@ class SplineEdgeTest {
             val fit = cubicFit(edge.curve, edge.start, edge.end, 1e-8)
             val backwards =
                 CubicFit(fit.points.reversed(), fit.knots.map { edge.start + edge.end - it }.reversed(), fit.multiplicities.reversed())
-            val points = backwards.points.map { p ->
+            val points = backwards.points.mapIndexed { index, at ->
+                val p = if (index == 0 || index == backwards.points.lastIndex) at else at + Vec3(0.0, 0.0, stray)
                 next++.also {
                     added.appendLine("#$it=CARTESIAN_POINT('',(${StepWriter.real(p.x)},${StepWriter.real(p.y)},${StepWriter.real(p.z)}));")
                 }
@@ -85,5 +88,23 @@ class SplineEdgeTest {
         assertEquals(emptyList(), read.findings)
         val (before, after) = MassProperties.of(slanted).volume to MassProperties.of(read.body).volume
         assertTrue(abs(before - after) <= 1e-9 * before, "$before mm³ read back as $after mm³")
+    }
+
+    /** The solid with its rim written as B-splines [stray]ing off the cut. */
+    private fun read(stray: Double): ImportedSolid = StepImport.read(
+        withSplineEdges(StepExport.write("slanted", listOf(StepSolid("slanted", slanted)), "2026-11-10T00:00:00"), stray),
+    ).single()
+
+    /**
+     * Writers fit an edge as a B-spline less closely than the accuracy they state, by up to a micron: such an
+     * edge is read as lying on its faces, the solid checked to the fit (339); one further off is named.
+     */
+    @Test
+    fun anEdgeFitWithinAMicronIsReadAsOnItsFaces() {
+        val close = read(4e-4)
+        assertEquals(emptyList(), close.findings.map { it.message })
+        assertTrue(close.accuracy > 1e-6 && close.accuracy <= StepImport.EDGE_FIT, "checked to ${close.accuracy} mm")
+        val loose = read(2e-2)
+        assertTrue(loose.findings.any { "an edge lies" in it.message }, loose.findings.map { it.message }.toString())
     }
 }

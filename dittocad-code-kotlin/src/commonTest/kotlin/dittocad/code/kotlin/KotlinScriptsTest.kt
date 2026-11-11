@@ -395,6 +395,21 @@ class KotlinScriptsTest {
     }
 
     @Test
+    fun everyVolumeAScriptHoldsIsAVolume() {
+        // What box(...) gives, what a cut gives, and a volume declared by delegation are all one type (report 277).
+        val source = """
+            fun peg(r: Length): Volume = cylinder(r, 2.mm)
+            val block by volume(box(4.mm, 4.mm, 4.mm))
+            val again: Volume = block
+            val holed: Volume = again - peg(1.mm)
+            val part by holed
+        """.trimIndent()
+        assertEquals(listOf("block", "part"), accepted(scripts.run(source, emptyMap())).declarations.bodies.map { it.name })
+        val wrong = rejected(scripts.run("val v: Volume = 2.mm", emptyMap()))
+        assertTrue("Volume" in wrong.message && "Solid" !in wrong.message, wrong.message)
+    }
+
+    @Test
     fun mathsComputesFreelyButOnlyExactNumbersReachTheModel() {
         val computed = rejected(scripts.run("val k = sqrt(2.0) * 2.0\nvolume(\"b\", box(k.mm, 1.mm, 1.mm))", emptyMap()))
         assertTrue(computed.message.startsWith("this number is binary floating point"), computed.message)

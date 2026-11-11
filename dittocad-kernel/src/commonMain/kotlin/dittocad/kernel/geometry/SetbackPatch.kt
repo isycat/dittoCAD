@@ -135,15 +135,15 @@ data class SetbackPatch(val sides: List<PatchSide>, val scale: Double) : Surface
 
     private fun evaluate(uv: Vec2): Value {
         val d = DoubleArray(count) { distance(it, uv) }
-        val weights = DoubleArray(count) { i -> (0 until count).filter { it != i }.fold(1.0) { product, j -> product * d[j] * d[j] } }
+        // Each side's weight is the product of the others' distances squared: plain loops, this runs for every point meshed.
+        val weights = DoubleArray(count) { i -> product(d, i, i) }
         val total = weights.sum()
         val near = corners.withIndex().minBy { it.value.distanceTo(uv) }
         if (total <= CORNER_WEIGHT || uv.distanceTo(near.value) <= CORNER_REACH) return cornerValue(near.index, uv)
         val gradients = List(count) { i ->
-            (0 until count).filter { it != i }.fold(Vec2(0.0, 0.0)) { sum, j ->
-                val others = (0 until count).filter { it != i && it != j }.fold(1.0) { product, k -> product * d[k] * d[k] }
-                sum + inward[j] * (2.0 * d[j] * others)
-            }
+            var sum = Vec2(0.0, 0.0)
+            for (j in 0 until count) if (j != i) sum += inward[j] * (2.0 * d[j] * product(d, i, j))
+            sum
         }
         val totalGradient = gradients.fold(Vec2(0.0, 0.0)) { sum, gradient -> sum + gradient }
         return (0 until count).fold(Value(Vec3.ZERO, Vec3.ZERO, Vec3.ZERO)) { sum, i ->
@@ -156,6 +156,13 @@ data class SetbackPatch(val sides: List<PatchSide>, val scale: Double) : Surface
                 sum.dv + r.point * blendRate.y + r.dv * blend,
             )
         }
+    }
+
+    /** The product of the squares of [d] but for those at [skip] and [other]. */
+    private fun product(d: DoubleArray, skip: Int, other: Int): Double {
+        var product = 1.0
+        for (k in d.indices) if (k != skip && k != other) product *= d[k] * d[k]
+        return product
     }
 
     /**
@@ -188,7 +195,7 @@ data class SetbackPatch(val sides: List<PatchSide>, val scale: Double) : Surface
             val within = (t - side.from) * (t - side.to) <= 0.0
             if (within && side.curve.point(t).distanceTo(p) <= ON_SIDE * scale) return onSide(i, t)
         }
-        val start = seeds.minBy { point(it).distanceTo(p) }
+        val start = seeds.minBy { it.second.distanceTo(p) }.first
         return (0 until NEAREST_STEPS).fold(start) { uv, _ ->
             val value = evaluate(uv)
             val miss = p - value.point
@@ -200,7 +207,11 @@ data class SetbackPatch(val sides: List<PatchSide>, val scale: Double) : Surface
     }
 
     /** Points spread over the polygon, rings of its own shape, from which the nearest point is refined. */
-    private val seeds: List<Vec2> by lazy {
+    private val seeds: List<Pair<Vec2, Vec3>> by lazy {
+        spread.map { it to point(it) }
+    }
+
+    private val spread: List<Vec2> by lazy {
         RINGS.flatMap { ring ->
             (0 until count).flatMap { i ->
                 SPREAD.map { share ->

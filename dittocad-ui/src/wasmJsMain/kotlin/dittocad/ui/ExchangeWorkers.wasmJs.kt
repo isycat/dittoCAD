@@ -5,39 +5,41 @@ package dittocad.ui
 import dittocad.exchange.step.StepException
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.exchange.ExchangeAnswer
+import dittocad.model.exchange.ExchangeFailure
+import dittocad.model.exchange.ExchangeRequest
+import dittocad.model.exchange.ExchangeWork
+import dittocad.model.exchange.MeshForm
 import dittocad.model.exchange.OpenedStep
-import dittocad.model.exchange.StepAnswer
-import dittocad.model.exchange.StepFailure
-import dittocad.model.exchange.StepRequest
-import dittocad.model.exchange.StepWork
 import kotlinx.coroutines.CompletableDeferred
+import kotlin.io.encoding.Base64
 
 /**
- * The page's STEP worker, started at the first STEP file and kept: it runs the exchange's own module, served beside the
+ * The page's exchange worker, started at the first STEP file or mesh and kept: it runs the exchange's own module, served beside the
  * page's, and answers each request as text. Its requests wait for their answers by number.
  */
-private object StepWorker {
-    private val waiting = HashMap<Int, CompletableDeferred<StepAnswer>>()
+private object ExchangeWorker {
+    private val waiting = HashMap<Int, CompletableDeferred<ExchangeAnswer>>()
     private var next = 1
 
     private val worker: JsAny by lazy {
         startWorker(MODULE) { text ->
-            val answer = StepWork.answer(text)
+            val answer = ExchangeWork.answer(text)
             // The worker itself failing to start or run fails every request waiting on it.
             if (answer.id == FAILED) waiting.values.forEach { it.complete(answer) } else waiting.remove(answer.id)?.complete(answer)
             if (answer.id == FAILED) waiting.clear()
         }
     }
 
-    suspend fun ask(request: (Int) -> StepRequest): StepAnswer {
+    suspend fun ask(request: (Int) -> ExchangeRequest): ExchangeAnswer {
         val id = next++
-        val answer = CompletableDeferred<StepAnswer>()
+        val answer = CompletableDeferred<ExchangeAnswer>()
         waiting[id] = answer
-        post(worker, StepWork.request(request(id)))
+        post(worker, ExchangeWork.request(request(id)))
         return answer.await().also { failed ->
             when (failed.failed) {
-                StepFailure.STEP -> throw StepException(failed.reason.orEmpty())
-                StepFailure.DOCUMENT -> throw IllegalArgumentException(failed.reason)
+                ExchangeFailure.STEP -> throw StepException(failed.reason.orEmpty())
+                ExchangeFailure.DOCUMENT -> throw IllegalArgumentException(failed.reason)
                 null -> Unit
             }
         }
@@ -51,10 +53,15 @@ private object StepWorker {
 }
 
 internal actual suspend fun writeStep(document: Document, title: String, timestamp: String, embed: Boolean): String =
-    checkNotNull(StepWorker.ask { StepRequest.Write(it, DocumentFormat.encode(document), title, timestamp, embed) }.text)
+    checkNotNull(ExchangeWorker.ask { ExchangeRequest.Write(it, DocumentFormat.encode(document), title, timestamp, embed) }.text)
 
-internal actual suspend fun readStep(text: String, file: String): OpenedStep =
-    StepWorker.ask { StepRequest.Read(it, text, file) }.let { answer ->
+internal actual suspend fun writeMesh(document: Document, title: String, form: MeshForm, timestamp: String): ByteArray =
+    ExchangeWorker.ask { ExchangeRequest.Mesh(it, DocumentFormat.encode(document), title, timestamp, form) }.let {
+        Base64.decode(checkNotNull(it.text))
+    }
+
+internal actual suspend fun readStep(text: String, file: String, asDocument: Boolean): OpenedStep =
+    ExchangeWorker.ask { ExchangeRequest.Read(it, text, file, asDocument) }.let { answer ->
         OpenedStep(DocumentFormat.decode(checkNotNull(answer.document)), answer.notice, answer.embedded)
     }
 

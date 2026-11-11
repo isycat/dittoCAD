@@ -84,7 +84,7 @@ class SelectionStepsTest {
         assertEquals(boss to null, bracket.view.editing to bracket.view.operation)
         assertEquals(Selection.Feature(bore), bracket.view.selection)
         bracket.view.steps.back()
-        assertEquals(Selection.Empty, bracket.view.selection)
+        assertEquals(Selection.Element(boss), bracket.view.selection, "the boss as it opened, selected (report 327)")
         bracket.view.steps.back()
         assertEquals(null, bracket.view.editing, "back in the part")
         bracket.view.steps.forward()

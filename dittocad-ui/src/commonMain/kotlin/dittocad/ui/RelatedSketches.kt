@@ -26,7 +26,7 @@ internal fun relatedSketches(session: Session, sketch: FeatureId): List<FeatureI
  * is in neither sketch after. A sweep of regions all going or all staying follows its curves.
  */
 fun Part.keepingTorn(sketch: FeatureId, curves: Set<SketchCurveId>, evaluation: Evaluation): Part {
-    val drawn = (features.firstOrNull { it.id == sketch }?.definition as? FeatureDefinition.Sketch)?.sketch ?: return this
+    val drawn = (featureOrNull(sketch)?.definition as? FeatureDefinition.Sketch)?.sketch ?: return this
     val going = curves.map { it.value }.toSet() + drawn.curves.filter { it.id in curves }.flatMap(::pointsOf).map { it.value }
     val staying = drawn.curves.filterNot {
         it.id in curves

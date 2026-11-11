@@ -2,6 +2,8 @@ package dittocad.kernel.topology
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.ConicalSpiral
@@ -75,6 +77,8 @@ private fun Edge.rootOn(scan: Scan, from: Double, to: Double): Double = monotone
  */
 internal fun Face.boxFrom(rim: Aabb): Aabb = when (val shape = surface) {
     is Plane, is Cylinder, is Cone, is Ruled, is Pipe, is SetbackPatch -> rim
+    // It may swell beyond its edges anywhere, and lies within its control points' hull.
+    is BSplineSurface -> shape.box
     is Sphere -> swollen(rim, AXES.flatMap { listOf(shape.frame.origin + it * shape.radius, shape.frame.origin - it * shape.radius) })
     is Torus -> swollen(rim, AXES.flatMap(shape::turningPoints))
 }
@@ -92,7 +96,11 @@ internal val Face.extent: Aabb
             Vec3(widest, widest, widest).let { swell -> Aabb(bounds.min - swell * 2.0, bounds.max + swell * 2.0) }
         }
         is SetbackPatch -> shape.box
+        is BSplineSurface -> shape.box
     }
+
+/** How many times the tolerance a point lies from a B-spline surface before it is no point of a face on it. */
+private const val OFF_SURFACE = 1000.0
 
 private val AXES = listOf(Vec3.X, Vec3.Y, Vec3.Z)
 
@@ -115,6 +123,11 @@ fun Face.locate(p: Vec3, tolerance: Tolerance): Containment {
     val uv = surface.parameters(p)
     // A set-back corner's face is its whole patch.
     (surface as? SetbackPatch)?.let { return if (it.inside(uv)) Containment.INSIDE else Containment.OUTSIDE }
+    if (surface is BSplineSurface) {
+        // A curve traced along one smooth piece of it runs on past a crease, off the surface: no point of that is in the face.
+        val onSurface = surface.point(uv).distanceTo(p) <= tolerance.linear * OFF_SURFACE
+        return if (onSurface && rim.crossings(uv.x).count { it > uv.y } % 2 == 1) Containment.INSIDE else Containment.OUTSIDE
+    }
     val scan = surface.scan(surface.scanLevel(uv))
     val height = scan.height(p)
     val above = edges.filterNot { scan.clears(it.bounds, tolerance.linear) }.sumOf { edge -> edge.crossings(scan).count { it > height } }
@@ -127,17 +140,79 @@ fun Face.locate(p: Vec3, tolerance: Tolerance): Containment {
  */
 internal fun Face.interiorPoints(): List<Vec3> {
     (surface as? SetbackPatch)?.let { return it.interior() }
+    if (surface is BSplineSurface) return rim.interior()
     val (low, high) = scanRange()
     return LEVEL_ORDER.flatMap { fraction ->
         val scan = surface.scan(low + (high - low) * fraction)
-        edges.flatMap { it.crossings(scan) }
-            .sorted()
-            .chunked(2)
-            .filter { it.size == 2 && it[1] > it[0] }
-            .flatMap { (from, to) ->
-                CHORD_SHARES.map { share -> (to - from) * minOf(share, 1.0 - share) to scan.pointAt(from + (to - from) * share) }
-            }
+        chordPoints(edges.flatMap { it.crossings(scan) }, scan::pointAt)
     }.sortedByDescending { it.first }.map { it.second }
+}
+
+/**
+ * Points along the chords a line cuts across a face, entering and leaving it at [crossings]: each chord's middle and
+ * thirds, with how far each lies from the chord's nearer end.
+ */
+private fun chordPoints(crossings: List<Double>, pointAt: (Double) -> Vec3): List<Pair<Double, Vec3>> = crossings
+    .sorted()
+    .chunked(2)
+    .filter { it.size == 2 && it[1] > it[0] }
+    .flatMap { (from, to) -> CHORD_SHARES.map { share -> (to - from) * minOf(share, 1.0 - share) to pointAt(from + (to - from) * share) } }
+
+/**
+ * A face's boundary in its surface's parameters, for a surface no plane scans: each edge cut into [pieces], their ends
+ * in parameters, u running on continuously round each loop where the surface repeats. A line of constant u stands for
+ * the scan; where the boundary crosses it is found on the edge's own curve, not on the pieces' chords.
+ */
+internal class ParameterRim(private val surface: Surface, private val pieces: List<Piece>) {
+    class Piece(val curve: Curve, val from: Double, val to: Double, val start: Vec2, val end: Vec2)
+
+    private val low = pieces.minOf { minOf(it.start.x, it.end.x) }
+    private val high = pieces.maxOf { maxOf(it.start.x, it.end.x) }
+
+    /** The v of each point where the boundary crosses the line of constant [u], a piece's lower end counted with it. */
+    fun crossings(u: Double): List<Double> {
+        val period = surface.periodU ?: return crossingsAt(u)
+        val first = wrapped(u, low, period)
+        return generateSequence(first) { it + period }.takeWhile { it <= high }.flatMap(::crossingsAt).toList()
+    }
+
+    private fun crossingsAt(u: Double): List<Double> = pieces.filter { (it.start.x <= u) != (it.end.x <= u) }.map { piece ->
+        val near = { t: Double -> surface.parameters(piece.curve.point(t)).let { Vec2(unwrapped(it.x, piece.start.x), it.y) } }
+        near(monotoneRoot({ t -> near(t).x - u }, piece.from, piece.to)).y
+    }
+
+    private fun unwrapped(u: Double, near: Double): Double = surface.periodU?.let { wrapped(u, near - it / 2.0, it) } ?: u
+
+    /** Points of the face's interior, the best separated from its boundary along their line of constant u first. */
+    fun interior(): List<Vec3> {
+        val span = surface.periodU?.let { minOf(it, high - low) } ?: (high - low)
+        return LEVEL_ORDER.flatMap { fraction ->
+            val u = low + span * fraction
+            chordPoints(crossings(u)) { v -> surface.point(Vec2(u, v)) }
+        }.sortedByDescending { it.first }.map { it.second }
+    }
+
+    companion object {
+        fun of(face: Face): ParameterRim = ParameterRim(
+            face.surface,
+            face.loops.flatMap { loop ->
+                val samples = loop.coedges.flatMap { coedge ->
+                    val steps = coedge.edge.curve.polylineSteps(coedge.startParameter, coedge.endParameter)
+                    (0..steps).map { coedge to coedge.startParameter + (coedge.endParameter - coedge.startParameter) * it / steps }
+                }
+                val period = face.surface.periodU
+                val raw = samples.map { (coedge, t) -> face.surface.parameters(coedge.edge.curve.point(t)) }
+                val placed = if (period == null) {
+                    raw
+                } else {
+                    raw.drop(1).runningFold(raw.first()) { previous, uv -> Vec2(wrapped(uv.x, previous.x - period / 2.0, period), uv.y) }
+                }
+                samples.indices.zipWithNext().filter { (a, b) -> samples[a].first === samples[b].first }.map { (a, b) ->
+                    Piece(samples[a].first.edge.curve, samples[a].second, samples[b].second, placed[a], placed[b])
+                }
+            },
+        )
+    }
 }
 
 /** Where along each chord interior points are taken: its middle, then its thirds. */
@@ -188,6 +263,7 @@ private fun Curve.polylineSteps(span: Double, from: Double, to: Double): Int = w
     is TouchingBranch -> max(MIN_ARC_STEPS, ceil(chords(from, to, ::arcSteps)).toInt())
     is ContactCurve -> max(MIN_ARC_STEPS, ceil(abs(span) / (period ?: abs(span)) * CONTACT_STEPS_PER_TURN).toInt())
     is Parabola -> max(MIN_ARC_STEPS, ceil(abs(span) * PARABOLA_STEPS).toInt())
+    is BSplineCurve -> max(MIN_ARC_STEPS, ceil(chords(from, to, ::arcSteps)).toInt())
 }
 
 /** As many steps along [length] as an arc of its [curvature] takes at [ARC_STEPS_PER_HALF_TURN] a half turn. */

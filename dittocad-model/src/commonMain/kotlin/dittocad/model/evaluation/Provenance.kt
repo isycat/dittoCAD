@@ -28,15 +28,42 @@ fun featuresIn(reference: FaceReference): Set<FeatureId> = reference.value
     .map { makerOf(FaceName(it)) }
     .toSet()
 
-/** The name [face] was given by the feature that made it, before the features after it split or trimmed it. */
-fun baseOf(face: FaceName): FaceReference = FaceReference(face.value.substringBefore(SPLIT).substringBefore(PIECE))
+/**
+ * The name [face] was given by the feature that made it, before the features after it split or trimmed it: up to its
+ * first split or piece mark outside brackets, as a blend's face between two split faces names them whole.
+ */
+fun baseOf(face: FaceName): FaceReference {
+    val end = firstOutside(face.value) { it == SPLIT || it == PIECE }
+    return FaceReference(if (end < 0) face.value else face.value.substring(0, end))
+}
+
+/** Whether [face] is one of the pieces a face was split into: it carries a piece mark outside brackets. */
+fun isPiece(face: FaceName): Boolean = firstOutside(face.value) { it == PIECE } >= 0
+
+/** Where the first character of [name] outside brackets that is [wanted] stands, or -1, in one pass: names are read often. */
+private inline fun firstOutside(name: String, wanted: (Char) -> Boolean): Int {
+    var depth = 0
+    for (index in name.indices) {
+        when (val char = name[index]) {
+            CUTTERS_OPEN -> depth++
+            CUTTERS_CLOSE -> depth--
+            else -> if (depth == 0 && wanted(char)) return index
+        }
+    }
+    return -1
+}
 
 /**
  * The plane of the planar face [reference] names among [bodies], as a sketch drawn on it sees it: the face's own axes,
  * its normal pointing out of the body. Null where no such face is there, or the face is not flat.
  */
 fun planeOf(reference: FaceReference, bodies: Collection<Body>): Frame? {
-    val face = bodies.flatMap { it.faces }.firstOrNull { baseOf(it.name) == reference } ?: return null
+    val faces = bodies.flatMap { it.faces }
+    // The piece of a split face it names, else the face, whole or any piece of it.
+    val whole = baseOf(FaceName(reference.value))
+    val face = faces.firstOrNull { it.name.value == reference.value }
+        ?: faces.firstOrNull { baseOf(it.name) == whole }
+        ?: return null
     val frame = (face.surface as? Plane)?.frame ?: return null
     return if (face.forward) frame else Frame(frame.origin, frame.x, -frame.y)
 }

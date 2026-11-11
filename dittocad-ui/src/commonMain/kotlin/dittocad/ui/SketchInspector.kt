@@ -59,7 +59,7 @@ fun SketchEditor(session: Session, feature: FeatureId, sketch: SketchDefinition)
     if (!open) Button(onClick = { session.openSketch(feature) }, Modifier.padding(vertical = 8.dp)) { Text("Edit sketch") }
     // Where it is drawn: in a sketch it is part of, on a face it follows, on a plane through the origin; moved from
     // there by its origin, in the axes of what it is on.
-    val parent = sketch.parent?.let { id -> session.part.features.firstOrNull { it.id == id } }
+    val parent = sketch.parent?.let { id -> session.part.featureOrNull(id) }
     // A face by the feature that made it and the volume it is on, never by its name in the model.
     val face = sketch.faceLink?.let(session::describe)
         ?: sketch.face?.let { session.describe(FaceLink(BodyId(makerOf(FaceName(it.value)).value), it.value)) }

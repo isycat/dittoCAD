@@ -2,16 +2,20 @@ package dittocad.exchange.step
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.transformed
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -34,8 +38,8 @@ class BlendExportTest {
     private fun rim(body: Body) = Blends.edgesBetween(body, FaceName("cylinder.side0"), FaceName("cut.bottom"))
 
     private fun at(spline: BSplineSurface, a: Double, b: Double): Vec3 {
-        val (us, vs) = spline.uRange to spline.vRange
-        return spline.point(us.start + (us.endInclusive - us.start) * a, vs.start + (vs.endInclusive - vs.start) * b)
+        val (us, vs) = spline.spanU to spline.spanV
+        return spline.point(Vec2(us.start + (us.endInclusive - us.start) * a, vs.start + (vs.endInclusive - vs.start) * b))
     }
 
     private fun assertWrittenOnTheirSurfaces(body: Body, expected: Int) {
@@ -47,7 +51,7 @@ class BlendExportTest {
         assertTrue(expected > 0)
         for (entry in written) {
             val face = body.faces.single { it.name.value == entry.attributes()[0].text() }
-            val spline = BSplineSurface.of(file[entry.attributes()[2]], file, 1.0)
+            val spline = StepSplines.surface(file[entry.attributes()[2]], file, 1.0)
             val farthest = (0..GRID).maxOf { i ->
                 (0..GRID).maxOf { j ->
                     val p = at(spline, i.toDouble() / GRID, j.toDouble() / GRID)
@@ -60,6 +64,12 @@ class BlendExportTest {
                 assertTrue(gap <= tolerance, "${face.name}'s B-spline misses its vertex ${vertex.position} by $gap mm")
             }
         }
+        // Read back as the kernel's own B-splines, the faces close into the same solid.
+        val read = StepImport.read(text).single()
+        assertEquals(emptyList(), read.findings.map { it.message })
+        assertEquals(body.faces.size, read.body.faces.size)
+        val (before, after) = MassProperties.of(body).volume to MassProperties.of(read.body).volume
+        assertTrue(abs(before - after) <= VOLUME * before, "$before mm³ read back as $after mm³")
     }
 
     /** The distance from [p] to [spline]: the nearest point of a grid, then refined by halving steps about it. */
@@ -101,5 +111,8 @@ class BlendExportTest {
     private companion object {
         const val GRID = 20
         const val REFINE = 40
+
+        /** The share of its volume a solid read back may differ by: the B-splines' fit is within [tolerance]. */
+        const val VOLUME = 1e-4
     }
 }

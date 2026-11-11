@@ -9,6 +9,16 @@ enum class LengthUnit(val symbol: String, val millimetres: Rational) {
     /** 25.4 mm, by the international inch of 1959. */
     INCH("in", Rational.of(MM_PER_INCH_TIMES_FIVE, FIVE)),
     FOOT("ft", Rational.of(MM_PER_INCH_TIMES_FIVE * INCHES_PER_FOOT, FIVE)),
+    ;
+
+    /**
+     * How many more places after the point a length in this unit needs to say as much as one in millimetres: the
+     * power of ten its size in millimetres reaches, 0 for millimetres, 1 for centimetres, 2 for inches, 3 for feet.
+     */
+    val extraPlaces: Int by lazy {
+        val exponent = decimalExponent(millimetres)
+        if (millimetres == Rational.of(BigInt.TEN.pow(exponent), BigInt.ONE)) exponent else exponent + 1
+    }
 }
 
 /** A unit angles are written in, and its size in radians, the model's unit of angle, exactly. */

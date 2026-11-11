@@ -85,6 +85,9 @@ class NamesInMessagesTest {
         assertEquals("top of \"block\"", Names.ofFace(part, "F1.top"))
         assertEquals("side 1 of \"block\"", Names.ofFace(part, "F1.side0~[F3.side1]#0"))
         assertEquals("cut of \"plane\"", Names.ofFace(part, "F2.cut"))
+        // A script's face by the volume it declared, never by its own names for its primitives.
+        assertEquals("top of \"lid\"", Names.ofFace(part, "F1/lid.box0.top"))
+        assertEquals("side 3 of \"lid\"", Names.ofFace(part, "F1/lid.pattern1.2.lid.box0.side2~[F3.side1]#0"))
         val kernel = Message.of("the ball does not fit between F1.top and F1.side0~[F3.side1]#0 all along the edge")
         assertEquals(
             "the ball does not fit between top of \"block\" and side 1 of \"block\" all along the edge",

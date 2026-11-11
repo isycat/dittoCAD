@@ -76,44 +76,43 @@ class HandlePickingTest {
     private fun faceHandles() = assertNotNull(handlesShown(sample)).second.filter { it.gizmoAxis == null }
 
     @Test
-    fun nearThePointerTheMoveHandleFadesInAsOneAndIsUnseenFarFromIt() = runComposeUiTest {
-        sample.view.handleShow = HandleShow.NEAR
+    fun theMoveHandleShowsWhateverTheHandleSettingFarFromThePointerToo() = runComposeUiTest {
+        // The view menu's handle setting is for sizes; the move handle is not one of them (owner report 305).
         sample.view.select(Selection.Feature(hole))
         setContent { App(Workspace(sample)) }
         val onX = onArrow(0, 0.6)
-        // Far from the pointer it is not drawn: what is there is what the model view shows without it.
         view().performMouseInput { moveTo(Offset(5f, 5f)) }
-        waitForIdle()
-        val unseen = colourAt(onX)
         sample.view.handleShow = HandleShow.ALWAYS
         waitForIdle()
         val drawn = colourAt(onX)
-        assertTrue(!alike(unseen, drawn), "the arrow is drawn always ($drawn) and not far from the pointer ($unseen)")
-        // The pointer near its origin, the whole move handle shows, its X arrow too.
-        sample.view.handleShow = HandleShow.NEAR
-        view().performMouseInput { moveTo(onArrow(1, 0.1)) }
+        sample.view.select(Selection.Empty)
         waitForIdle()
-        assertTrue(alike(drawn, colourAt(onX)), "near any part of it, all of it shows")
+        val bare = colourAt(onX)
+        assertTrue(!alike(bare, drawn), "the arrow is drawn ($drawn) over what is there without it ($bare)")
+        sample.view.select(Selection.Feature(hole))
+        listOf(HandleShow.NEAR, HandleShow.OFF).forEach { show ->
+            sample.view.handleShow = show
+            waitForIdle()
+            assertTrue(alike(drawn, colourAt(onX)), "$show: drawn, far from the pointer: ${colourAt(onX)}")
+        }
     }
 
     @Test
-    fun pointingAtWhatIsSelectedShowsItsMoveHandleHoweverFarItsOriginStands() = runComposeUiTest {
-        // The block's script's zero, its origin, stands at the plate's corner, away from the block (owner report 273).
-        val block = FeatureId("F2")
-        sample.view.handleShow = HandleShow.NEAR
-        sample.view.select(Selection.Feature(block))
+    fun theSizeHandlesStillFollowTheHandleSetting() = runComposeUiTest {
+        // Only the move handle always shows (report 305): a volume's sizes far from the pointer show only when always.
+        sample.view.select(Selection.Feature(plate))
         setContent { App(Workspace(sample)) }
-        val arrow = originHandlesOf(sample.part.feature(block), sample.evaluation.parameters.inScope)[0]
-        val size = size()
-        val reach = assertNotNull(gizmoReach(arrow, sample.view.camera, size.width, size.height, with(density) { GIZMO_LENGTH.toPx() }))
-        val onX = pixel(arrow.at + arrow.direction * (reach * 0.6))
+        val size = faceHandles().first()
+        val tip = onFaceArrow(size, FACE_HEAD)
         view().performMouseInput { moveTo(Offset(5f, 5f)) }
+        sample.view.handleShow = HandleShow.ALWAYS
         waitForIdle()
-        val away = colourAt(onX)
-        // On the block's top, far from the origin.
-        view().performMouseInput { moveTo(pixel(Vec3(90.0, 20.0, 20.0))) }
-        waitForIdle()
-        assertTrue(!alike(away, colourAt(onX)), "pointing at the block shows its move handle: ${colourAt(onX)} against $away")
+        val drawn = colourAt(tip)
+        listOf(HandleShow.NEAR, HandleShow.OFF).forEach { show ->
+            sample.view.handleShow = show
+            waitForIdle()
+            assertTrue(!alike(drawn, colourAt(tip)), "$show: not drawn far from the pointer: ${colourAt(tip)}")
+        }
     }
 
     @Test

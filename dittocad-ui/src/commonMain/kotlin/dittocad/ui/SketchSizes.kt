@@ -24,14 +24,16 @@ import kotlin.math.abs
 class SketchSize(
     val shown: DrivenSize,
     val place: ((SketchDefinition, Vec2) -> SketchDefinition)? = null,
+    /** Points of the sketch's plane on what it measures: it is seen only where all of them are drawn (report 319). */
+    val on: List<Vec2> = emptyList(),
     val set: (SketchDefinition, String) -> SketchDefinition,
 )
 
 /**
  * Every size an open sketch shows: its dimensions, and what each element without one measures, so no element's size
- * is ever hidden. A measured size is shown muted and, clicked, opens at its value to the hundredth, to become a
- * dimension with Enter. Of the level sides of a rectangle, and of its upright sides, one each is measured: the other
- * is the same.
+ * is ever hidden. A measured size is shown muted and, clicked, opens at its value to the micrometre, to become a
+ * dimension with Enter; each is keyed by its curve, as two of a kind share a label. Of the level sides of a rectangle,
+ * and of its upright sides, one each is measured: the other is the same.
  */
 fun sketchSizesShown(sketch: SketchDefinition, solved: SolvedSketch, parameters: Map<String, Quantity>): List<SketchSize> {
     val dimensions = sketchSizes(sketch, solved, parameters).map { (index, size) ->
@@ -40,6 +42,7 @@ fun sketchSizesShown(sketch: SketchDefinition, solved: SolvedSketch, parameters:
         val middle = sizeMiddle(sketch.constraints[index], sketch, solved)
         SketchSize(
             size,
+            on = measuredOn(sketch.constraints[index], sketch, solved),
             set = { definition, expression -> changed(definition) { resized(it, expression) } },
             place = middle?.let { from ->
                 { definition, at -> changed(definition) { shownAt(it, ShownAt(at.x - from.x, at.y - from.y)) } }
@@ -158,8 +161,9 @@ private fun measuredLength(line: SketchCurve.Line, sketch: SketchDefinition, sol
         label = at?.let { lifted(frame, middle + Vec2(it.x, it.y)) },
     )
     return SketchSize(
-        DrivenSize("Length of the line", startingSize(length), annotation, measured = true),
+        DrivenSize(LINE_LENGTH, startingSize(length), annotation, measured = true, key = "$LINE_LENGTH ${line.id.value}"),
         place = { definition, to -> definition.measuredAt(line.id, ShownAt(to.x - middle.x, to.y - middle.y)) },
+        on = listOf(a, middle, b),
     ) { definition, expression ->
         definition.unmeasured(line.id).constrained(SketchConstraint.Distance(line.start, line.end, expression, at))
     }
@@ -172,14 +176,11 @@ private fun measuredRadius(curve: SketchCurve, sketch: SketchDefinition, solved:
     val centre = centreOf(curve)?.let(solved.geometry.points::get) ?: return null
     val at = sketch.measuredAt.firstOrNull { it.curve == curve.id }?.to
     val annotation = radiusOf(curve, solved, "R ${Units.onModel.length(radius)}", at) ?: return null
+    val label = "Radius of the ${if (curve is SketchCurve.Circle) "circle" else "arc"}"
     return SketchSize(
-        DrivenSize(
-            "Radius of the ${if (curve is SketchCurve.Circle) "circle" else "arc"}",
-            startingSize(radius),
-            annotation,
-            measured = true,
-        ),
+        DrivenSize(label, startingSize(radius), annotation, measured = true, key = "$label ${curve.id.value}"),
         place = { definition, to -> definition.measuredAt(curve.id, ShownAt(to.x - centre.x, to.y - centre.y)) },
+        on = pointsOn(curve, solved),
     ) { definition, expression ->
         definition.unmeasured(curve.id).constrained(SketchConstraint.Radius(curve.id, expression, at))
     }
@@ -305,6 +306,8 @@ fun liveSizes(mode: SketchMode): List<LiveSize> {
         SketchTool.ARC -> listOfNotNull(placed.firstOrNull()?.let { centre -> radius(centre, placed.getOrNull(1) ?: pointer) })
     }.filter { it.from != it.to }
 }
+
+private const val LINE_LENGTH = "Length of the line"
 
 // Up and to the right, a unit long: where an offset between circles is measured.
 private const val DIAGONAL = 0.7071067811865476

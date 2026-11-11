@@ -35,11 +35,18 @@ internal fun leadingSize(definition: FeatureDefinition): SizeField? = when (defi
  * takes it; made and valued, it is one edit to undo.
  */
 internal fun Session.made(id: FeatureId) {
+    val from = view.selection
     view.select(Selection.Feature(id))
+    making = JustMade(id, from, document)
+    // Evaluated already, it may have failed as made.
+    if (!evaluating && refusedMaking()) return
     val field = leadingSize(part.feature(id).definition) ?: return
     view.opening = Opening(id, field)
     made = document
 }
+
+/** [feature], just made into [into], with what was picked before, [from]. */
+internal class JustMade(val feature: FeatureId, val from: Selection, val into: Document)
 
 /** Whether [next] is the document with only the value [feature] is made around changed: that value typed, nothing else. */
 internal fun Session.valuesOnly(feature: FeatureId, next: Document): Boolean {

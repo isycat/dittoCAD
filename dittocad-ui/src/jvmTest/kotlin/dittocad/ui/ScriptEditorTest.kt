@@ -6,8 +6,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
@@ -15,11 +17,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -36,19 +38,18 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class ScriptEditorTest {
     private val scripts = KotlinScripts()
-    private val nightFlat = runBlocking { CodeThemes.builtIn.first().load() }
+    private val oneDarkPro = runBlocking { CodeThemes.builtIn.single { it.label == "One Dark Pro" }.load() }
 
     @Test
     fun codeIsColouredAsTheThemeColoursKotlin() {
         val text = "val size by param(40.mm)\nif (size > 1.mm) volume(\"b\", box(size, size, size))"
-        val coloured = Highlighting(scripts.tokens(text), nightFlat).filter(AnnotatedString(text)).text
-        fun colourAt(written: String) = coloured.spanStyles.first { it.start == text.indexOf(written) }.item.color
+        val coloured = coloursOf(text, scripts.tokens(text), oneDarkPro)
+        fun colourAt(written: String) = coloured.first { it.second.first == text.indexOf(written) }.first.color
         assertEquals(colorOf("#c678dd"), colourAt("if"), "a control keyword")
         assertEquals(colorOf("#d19a66"), colourAt("40"), "a number")
         assertEquals(colorOf("#e5c07b"), colourAt("size"), "the script's parameter")
         assertEquals(colorOf("#61afef"), colourAt("box"), "a function called")
         assertEquals(colorOf("#98c379"), colourAt("\"b\""), "a string")
-        assertEquals(text, coloured.text, "the same text, so the caret maps one to one")
     }
 
     private val start = "val size by param(40.mm)\nvolume(\"b\", box("
@@ -58,14 +59,19 @@ class ScriptEditorTest {
         var value by mutableStateOf(TextFieldValue(start, TextRange(start.length)))
         setContent {
             DittoTheme {
-                ScriptEditor(value, { value = it }, scripts, emptyMap(), nightFlat, run = {}, Modifier.fillMaxWidth().height(220.dp))
+                ScriptEditor(value, { value = it }, scripts, emptyMap(), oneDarkPro, run = {}, Modifier.fillMaxWidth().height(220.dp))
             }
         }
         val field = onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(SCRIPT_EDITOR)))
         val box = onNodeWithTag(SCRIPT_EDITOR).fetchSemanticsNode().boundsInRoot
         val text = field.fetchSemanticsNode().boundsInRoot
-        val gap = (text.top - box.top) / density.density
-        assertTrue(abs(gap - 6f) < 1f, "the first line is at the top of the box, 6 dp in: $gap dp")
+        assertTrue(abs(text.top - box.top) < 1f, "the first line is at the top of the box: ${text.top - box.top} px")
+        assertTrue(abs(text.bottom - box.bottom) < 1f, "and the code fills it to its foot, so a click there goes to the last line")
+        value = value.copy(selection = TextRange(0))
+        waitForIdle()
+        field.performTouchInput { click(Offset(right - 2f, bottom - 2f)) }
+        waitForIdle()
+        assertEquals(TextRange(start.length), value.selection, "a click below the last line is a click on it")
 
         field.performTextInput("si")
         waitForIdle()
@@ -108,7 +114,7 @@ class ScriptEditorTest {
                     { value = it },
                     scripts,
                     mapOf("w" to dittocad.code.units.Quantity.length(5.0)),
-                    nightFlat,
+                    oneDarkPro,
                     run = {},
                     Modifier.fillMaxWidth().height(220.dp),
                     toParameter = { wentTo = it },
@@ -136,6 +142,56 @@ class ScriptEditorTest {
         assertEquals(code.replace("size", "side"), value.text)
     }
 
+    @Test
+    fun theKeysEditAsAnIdesDoAndEachEditUndoes() = runComposeUiTest {
+        var value by mutableStateOf(TextFieldValue("if (a) ", TextRange(7)))
+        setContent {
+            DittoTheme {
+                ScriptEditor(value, { value = it }, scripts, emptyMap(), oneDarkPro, run = {}, Modifier.fillMaxWidth().height(220.dp))
+            }
+        }
+        val field = onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(SCRIPT_EDITOR)))
+        field.requestFocus()
+        waitForIdle()
+        field.performTextInput("{")
+        waitForIdle()
+        assertEquals("if (a) {}", value.text, "the brace pairs")
+        field.performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        assertEquals("if (a) {\n    \n}", value.text, "Enter steps in, the closing brace on its own line")
+        field.performTextInput("b")
+        waitForIdle()
+        field.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Slash) } }
+        waitForIdle()
+        assertEquals("if (a) {\n    // b\n}", value.text)
+        field.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Tab) } }
+        waitForIdle()
+        assertEquals("if (a) {\n// b\n}", value.text)
+        field.performKeyInput { pressKey(Key.Tab) }
+        waitForIdle()
+        assertEquals("if (a) {\n// b    \n}", value.text, "Tab within a line steps to the next stop")
+        field.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionUp) } }
+        waitForIdle()
+        assertEquals("// b    \nif (a) {\n}", value.text)
+        val undone = listOf(
+            "if (a) {\n// b    \n}",
+            "if (a) {\n// b\n}",
+            "if (a) {\n    // b\n}",
+            "if (a) {\n    b\n}",
+            "if (a) {\n    \n}",
+            "if (a) {}",
+            "if (a) ",
+        )
+        undone.forEach { expected ->
+            field.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Z) } }
+            waitForIdle()
+            assertEquals(expected, value.text, "Ctrl+Z undoes one edit")
+        }
+        field.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Y) } }
+        waitForIdle()
+        assertEquals("if (a) {}", value.text, "Ctrl+Y redoes it")
+    }
+
     private fun androidx.compose.ui.test.SemanticsNodeInteraction.assertExistsUnmerged() = assertTrue(
         runCatching { fetchSemanticsNode() }.isSuccess,
         "the suggestion is listed",
@@ -145,9 +201,9 @@ class ScriptEditorTest {
     fun theThemeIsChosenAndAnImportedOneIsKept() = runBlocking {
         val preferences = RunPreferences()
         val themes = CodeThemeChoice(preferences)
-        assertEquals(CodeThemes.DEFAULT_ID, themes.chosen)
+        assertEquals(CodeThemes.ISYCAT_ID, themes.chosen)
         themes.load()
-        assertEquals("One Dark Pro Night Flat", themes.theme?.name)
+        assertEquals("isycat", themes.theme?.name)
         val mine = """{ "name": "Mine", "type": "dark", "colors": { "editor.background": "#101010" }, "tokenColors": [] }"""
         themes.import("mine-color-theme.json", mine)
         assertEquals("imported:mine-color-theme.json", themes.chosen)

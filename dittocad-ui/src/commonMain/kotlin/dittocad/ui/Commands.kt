@@ -25,10 +25,14 @@ import androidx.compose.material.icons.outlined.Deselect
 import androidx.compose.material.icons.outlined.Details
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FileCopy
 import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.IosShare
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -36,6 +40,7 @@ import androidx.compose.material.icons.outlined.RoundedCorner
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.SaveAs
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tab
 import androidx.compose.material.icons.outlined.ViewInAr
@@ -43,7 +48,6 @@ import androidx.compose.material.icons.outlined.ViewWeek
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined._3dRotation
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.graphics.vector.ImageVector
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BlendShape
@@ -82,13 +86,17 @@ object Commands {
     const val OPEN = "document.open"
     const val SAVE = "document.save"
     const val SAVE_AS = "document.save-as"
-    const val SAVE_AS_STEP = "document.save-as-step"
     const val SAVE_AS_STEPX = "document.save-as-stepx"
+    const val EXPORT = "document.export"
     const val SETTINGS = "app.settings"
     const val UNDO = "edit.undo"
     const val REDO = "edit.redo"
     const val DELETE = "edit.delete"
     const val COPY = "edit.copy"
+    const val SELECT_ALL = "edit.select-all"
+    const val DUPLICATE = "edit.duplicate"
+    const val ROW_UP = "selection.row-up"
+    const val ROW_DOWN = "selection.row-down"
     const val PASTE = "edit.paste"
     const val SUPPRESS_FEATURE = "feature.suppress"
     const val PALETTE = "view.command-palette"
@@ -101,9 +109,9 @@ object Commands {
     const val NEXT = "selection.next"
     const val EDIT_ELEMENT = "element.edit"
     const val NEW_ELEMENT = "element.new"
-    const val DISSOLVE = "element.dissolve"
+    const val GROUP = "element.group"
+    const val UNGROUP = "element.ungroup"
     const val RENAME = "selection.rename"
-    const val MAKE_ELEMENT = "element.make"
     const val HIDE = "selection.hide"
     const val ISOLATE = "selection.isolate"
     const val SELECT_FEATURE = "selection.feature"
@@ -147,6 +155,9 @@ object Commands {
     /** Whether a document is in front and [test] holds for it. */
     private fun Workspace.hasPart(test: (Session) -> Boolean = { true }) = front?.let(test) == true
 
+    /** Whether the arrow keys have a row [by] rows from the last picked to step to, while nothing is typed. */
+    private fun Workspace.steps(by: Int) = !typing && hasPart { it.rowStep(by) != null }
+
     /** Whether a document is in front with no sketch open in it, and [test] holds for it: its own selection actions. */
     private fun Workspace.onPart(test: (Session) -> Boolean) = hasPart { session -> session.view.sketch.feature == null && test(session) }
 
@@ -187,9 +198,6 @@ object Commands {
 
     // What has a name to rename in place: a part, an element or a volume.
     private fun Selection.renamable() = this is Selection.Element || this is Selection.Feature || this is Selection.Part
-
-    /** The part selected, where it can be opened: any but the one being edited. */
-    private fun Session.selectedPart() = (view.selection as? Selection.Part)?.id?.takeIf { !view.inPart || it != active }
 
     /** The part selected, where the document has another: a document keeps at least one. */
     private fun Session.removablePart() = (view.selection as? Selection.Part)?.id?.takeIf { document.parts.size > 1 }
@@ -243,7 +251,8 @@ object Commands {
             sketch.feature != null && sketch.picked.isNotEmpty() -> sketch.pick(null, adding = false)
             sketch.feature != null && sketch.tool != SketchTool.SELECT -> sketch.use(SketchTool.SELECT)
             sketch.feature != null -> sketch.open(null)
-            view.selection != Selection.Empty -> view.select(Selection.Empty)
+            // What is open is selected as it opens: that selection alone, Escape goes out of it.
+            view.selection != Selection.Empty && view.selection != view.opened() -> view.select(Selection.Empty)
             view.operation != null -> view.enter(editing)
             editing != null -> view.enter(session.part.element(editing).parent)
             view.inPart -> view.enterPart(null)
@@ -266,17 +275,38 @@ object Commands {
         Command(SAVE_AS, "Save as…", FILE, Icons.Outlined.SaveAs, available = { it.files != null && it.hasPart() }) {
             checkNotNull(it.files).request(FileRequest.Save(it.session, ask = true))
         },
-        Command(SAVE_AS_STEP, "Save as STEP…", FILE, Icons.Outlined.SaveAs, available = { it.files != null && it.hasPart() }) {
-            checkNotNull(it.files).request(FileRequest.Save(it.session, ask = true, form = FileForm.STEP))
-        },
         Command(SAVE_AS_STEPX, "Save as STEPX…", FILE, Icons.Outlined.SaveAs, available = { it.files != null && it.hasPart() }) {
             checkNotNull(it.files).request(FileRequest.Save(it.session, ask = true, form = FileForm.STEPX))
+        },
+        // Every other program's form is written through one dialog (report 296).
+        Command(EXPORT, "Export…", FILE, Icons.Outlined.IosShare, available = { it.files != null && it.hasPart() }) {
+            it.exporting = it.session
         },
         Command(SETTINGS, "Settings", FILE, Icons.Outlined.Settings) { it.openSettings() },
         Command(UNDO, "Undo", EDIT, Icons.AutoMirrored.Outlined.Undo, available = { it.hasPart(Session::canUndo) }) { it.session.undo() },
         Command(REDO, "Redo", EDIT, Icons.AutoMirrored.Outlined.Redo, available = { it.hasPart(Session::canRedo) }) { it.session.redo() },
         // One copy and paste for the whole app, each kind pasted in the edit context it was copied in; text being
         // typed copies and pastes as text.
+        // Everything in the edit context open, as Ctrl+A picks everything in any program (report 341).
+        Command(SELECT_ALL, "Select all", EDIT, Icons.Outlined.SelectAll, available = { !it.typing && it.hasPart() }) {
+            it.session.selectAll()
+        },
+        // The arrow keys step through the elements panel's rows as they are drawn (report 343).
+        Command(ROW_UP, "Select the row above", EDIT, Icons.Outlined.KeyboardArrowUp, available = { it.steps(-1) }) {
+            it.session.view.select(checkNotNull(it.session.rowStep(-1)))
+        },
+        Command(ROW_DOWN, "Select the row below", EDIT, Icons.Outlined.KeyboardArrowDown, available = { it.steps(1) }) {
+            it.session.view.select(checkNotNull(it.session.rowStep(1)))
+        },
+        // What is picked, copied and pasted at once, the clipboard left as it was (report 342).
+        Command(
+            DUPLICATE,
+            "Duplicate",
+            EDIT,
+            Icons.Outlined.FileCopy,
+            forSelection = true,
+            available = { !it.typing && it.copyPicked()?.pastesIn(it) == true },
+        ) { it.copyPicked()?.pasteIn(it) },
         Command(COPY, "Copy", EDIT, Icons.Outlined.ContentCopy, available = { !it.typing && it.copyPicked() != null }) {
             it.copied = it.copyPicked()
         },
@@ -292,7 +322,13 @@ object Commands {
             available = {
                 it.hasPart { session ->
                     session.sketchPicks().isNotEmpty() ||
-                        (session.view.sketch.feature == null && (session.selectedFeature() != null || session.selectedElement() != null)) ||
+                        (
+                            session.view.sketch.feature == null &&
+                                (
+                                    session.selectedFeature() != null || session.selectedElement() != null ||
+                                        session.view.selection is Selection.Rows || session.view.selection.picks.faces.isNotEmpty()
+                                    )
+                            ) ||
                         session.removablePart() != null
                 }
             },
@@ -307,12 +343,15 @@ object Commands {
                     sketch.pick(null, adding = false)
                 }
                 session.removablePart() != null -> session.removePart(checkNotNull(session.removablePart()))
-                else -> session.selectedElement()?.let(session::deleteElement) ?: session.delete(checkNotNull(session.selectedFeature()))
+                session.view.selection is Selection.Rows -> session.deleteMembers(membersOf(session.view.selection))
+                session.selectedElement() != null -> session.deleteElement(checkNotNull(session.selectedElement()))
+                session.selectedFeature() != null -> session.delete(checkNotNull(session.selectedFeature()))
+                else -> session.deleteMakersOf(session.view.selection.picks.faces)
             }
         },
         Command(
             SUPPRESS_FEATURE,
-            "Suppress or apply feature",
+            "Suppress or apply element",
             EDIT,
             Icons.Outlined.Block,
             forSelection = true,
@@ -371,32 +410,44 @@ object Commands {
         ) { workspace -> back(workspace.session) },
         Command(
             EDIT_ELEMENT,
-            "Edit in place",
+            "Edit",
             ELEMENT,
             Icons.Outlined.Edit,
+            // On the menu of anything with an edit context, opening it as a double click does (owner report 293).
             forSelection = true,
-            available = { it.onPart { session -> session.selectedElement() != null || session.selectedPart() != null } },
-        ) { workspace ->
-            val session = workspace.session
-            session.selectedPart()?.let(session.view::enterPart) ?: session.view.enter(session.selectedElement())
-        },
+            available = { it.onPart { session -> opening(session, session.view.selection) != null } },
+        ) { workspace -> workspace.session.let { session -> opening(session, session.view.selection)?.invoke() } },
         Command(
             RENAME,
             "Rename",
             ELEMENT,
             Icons.Outlined.DriveFileRenameOutline,
+            // On every named thing's own menu, in the list and on the model (owner report 278), its row shown to rename in.
+            forSelection = true,
             available = { it.onPart { session -> session.view.selection.renamable() } },
-        ) { it.session.view.renaming = it.session.view.selection },
+        ) { workspace ->
+            workspace.panels.unfold(Panel.ELEMENTS)
+            workspace.session.view.renaming = workspace.session.view.selection
+        },
         Command(NEW_ELEMENT, "New element", ELEMENT, Icons.Outlined.Category, available = { it.hasPart() }) { it.session.newElement() },
-        // Any element, composed of volumes or of other elements: what it holds goes in its place.
+        // Elements and volumes, under one element or several: they go into a new element where they all are.
         Command(
-            DISSOLVE,
-            "Dissolve element",
+            GROUP,
+            "Group into a new element",
+            ELEMENT,
+            Icons.Outlined.Category,
+            forSelection = true,
+            available = { it.onPart { session -> session.canGroup() } },
+        ) { it.session.group() },
+        // An element picked dissolves, what it holds going in its place; a volume picked comes out of its element.
+        Command(
+            UNGROUP,
+            "Ungroup",
             ELEMENT,
             Icons.AutoMirrored.Outlined.CallSplit,
             forSelection = true,
-            available = { it.onPart { session -> session.selectedElement() != null } },
-        ) { it.session.dissolve(checkNotNull(it.session.selectedElement())) },
+            available = { it.onPart { session -> session.canUngroup() } },
+        ) { it.session.ungroup() },
         Command(
             UNLINK,
             "Unlink",
@@ -426,14 +477,6 @@ object Commands {
             }
         },
         Command(
-            MAKE_ELEMENT,
-            "Make an element of it",
-            ELEMENT,
-            Icons.Outlined.Category,
-            forSelection = true,
-            available = { it.onPart { session -> session.selectedFeature() != null && session.view.selection is Selection.Feature } },
-        ) { it.session.makeElementOf(checkNotNull(it.session.selectedFeature())) },
-        Command(
             HIDE,
             "Hide or show",
             SELECTION,
@@ -451,7 +494,7 @@ object Commands {
         ) { it.session.view.isolate(it.session.selectedShown()) },
         Command(
             SELECT_FEATURE,
-            "Select the feature that made it",
+            "Select the element that made it",
             SELECTION,
             Icons.Outlined.AccountTree,
             forSelection = true,
@@ -573,7 +616,8 @@ object Commands {
 
     /** The menu's groups, in order, a divider between each. */
     val MENU: List<List<String>> = listOf(
-        listOf(NEW_TAB, NEW_DOCUMENT, OPEN, SAVE, SAVE_AS, SAVE_AS_STEP, SAVE_AS_STEPX, CLOSE_TAB),
+        listOf(NEW_TAB, NEW_DOCUMENT, OPEN, SAVE, SAVE_AS, SAVE_AS_STEPX, EXPORT, CLOSE_TAB),
+        listOf(SketchCommands.IMPORT_DXF),
         listOf(UNDO, REDO, DELETE),
         listOf(ADD_PART, NEW_ELEMENT, EDIT_ELEMENT, SketchCommands.NEW_SKETCH, SketchCommands.EXTRUDE, BACK),
         listOf(ADD_BOX, ADD_CYLINDER, ADD_PLANE, ADD_LINE, ADD_RAY, ADD_POINT),
@@ -624,91 +668,4 @@ enum class StandardView(val title: String, val direction: Vec3) {
     TOP("Top", CubeView(0, 0, 1).direction),
     BOTTOM("Bottom", CubeView(0, 0, -1).direction),
     ISOMETRIC("Isometric", CubeView(1, -1, 1).direction),
-}
-
-/**
- * Key bindings by command id, every one changeable and none hard-wired into a view. The user's changes are kept in
- * [preferences], each command's keys under `keys.<id>`, empty for a command left without keys.
- */
-class Keymap(private val preferences: Preferences = RunPreferences()) {
-    private val bindings = mutableStateMapOf<String, String>().apply {
-        putAll(DEFAULTS)
-        Commands.STANDARD.forEach { command ->
-            preferences[key(command.id)]?.let { keys -> if (keys.isEmpty()) remove(command.id) else put(command.id, keys) }
-        }
-    }
-
-    fun keysFor(command: String): String? = bindings[command]
-
-    fun commandFor(keys: String): String? = bindings.entries.firstOrNull { it.value == keys }?.key
-
-    /** Binds [keys] to [command], taking them from any command that had them. */
-    fun bind(command: String, keys: String) {
-        commandFor(keys)?.takeIf { it != command }?.let { unbind(it) }
-        bindings[command] = keys
-        keep(command)
-    }
-
-    fun unbind(command: String) {
-        bindings -= command
-        keep(command)
-    }
-
-    /** Puts [command]'s keys back to what they are out of the box, taking them from any command that had them since. */
-    fun reset(command: String) {
-        val keys = DEFAULTS[command]
-        if (keys == null) unbind(command) else bind(command, keys)
-    }
-
-    fun isDefault(command: String): Boolean = bindings[command] == DEFAULTS[command]
-
-    private fun keep(command: String) {
-        preferences[key(command)] = if (isDefault(command)) null else bindings[command].orEmpty()
-    }
-
-    private fun key(command: String) = "keys.$command"
-
-    companion object {
-        val DEFAULTS = mapOf(
-            Commands.NEW_TAB to "Ctrl+T",
-            Commands.NEW_DOCUMENT to "Ctrl+N",
-            Commands.CLOSE_TAB to "Ctrl+W",
-            Commands.OPEN to "Ctrl+O",
-            Commands.SAVE to "Ctrl+S",
-            Commands.SAVE_AS to "Ctrl+Shift+S",
-            Commands.SETTINGS to "Ctrl+,",
-            Commands.UNDO to "Ctrl+Z",
-            Commands.REDO to "Ctrl+Y",
-            Commands.DELETE to "Delete",
-            Commands.COPY to "Ctrl+C",
-            Commands.PASTE to "Ctrl+V",
-            Commands.PALETTE to "Ctrl+Space",
-            Commands.FRAME_ALL to "F",
-            Commands.FRAME_SELECTION to "Shift+F",
-            Commands.SHOW_ALL to "Shift+H",
-            Commands.BACK to "Escape",
-            Commands.PREVIOUS to "Alt+Left",
-            Commands.NEXT to "Alt+Right",
-            SketchCommands.EXTRUDE to "E",
-            SketchCommands.toolCommand(SketchTool.SELECT) to "S",
-            SketchCommands.toolCommand(SketchTool.LINE) to "L",
-            SketchCommands.toolCommand(SketchTool.RECTANGLE) to "R",
-            SketchCommands.toolCommand(SketchTool.CIRCLE) to "C",
-            SketchCommands.toolCommand(SketchTool.ARC) to "A",
-            SketchCommands.toolCommand(SketchTool.TRIM) to "T",
-            SketchCommands.CONSTRUCTION to "X",
-            SketchCommands.constraintCommand(ConstraintKind.DIMENSION) to "D",
-            Commands.EDIT_ELEMENT to "Enter",
-            Commands.RENAME to "F2",
-            Commands.HIDE to "H",
-            Commands.ISOLATE to "I",
-            Commands.viewCommand(StandardView.FRONT) to "1",
-            Commands.viewCommand(StandardView.BACK) to "Ctrl+1",
-            Commands.viewCommand(StandardView.RIGHT) to "3",
-            Commands.viewCommand(StandardView.LEFT) to "Ctrl+3",
-            Commands.viewCommand(StandardView.TOP) to "7",
-            Commands.viewCommand(StandardView.BOTTOM) to "Ctrl+7",
-            Commands.viewCommand(StandardView.ISOMETRIC) to "0",
-        )
-    }
 }

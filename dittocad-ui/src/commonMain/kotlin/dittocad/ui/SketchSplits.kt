@@ -3,9 +3,12 @@ package dittocad.ui
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.splittingByRegions
 import dittocad.model.evaluation.SolvedSketch
 
 /**
@@ -45,12 +48,29 @@ private fun sweptOf(definition: FeatureDefinition): ProfileDefinition.Sketched? 
 }
 
 /**
- * The groups of regions sweep [feature] sweeps, where it sweeps a sketch's regions of more than one group and its
- * pieces are not apart yet.
+ * The groups of regions sweep [feature] sweeps, where it sweeps a sketch's regions of more than one group.
  */
 fun Session.regionGroupsOf(feature: FeatureId): List<List<String>>? {
-    val made = part.features.firstOrNull { it.id == feature }?.takeIf { !it.apart } ?: return null
+    val made = part.featureOrNull(feature) ?: return null
     val swept = sweptOf(made.definition) ?: return null
     val solved = evaluation.sketches[swept.sketch] ?: return null
     return regionGroups(solved, swept.regions).takeIf { it.size > 1 }
+}
+
+/**
+ * Splits sweep [feature] of a sketch's regions apart from each other into one sweep per group of regions that share
+ * edges, side by side in a composed element named as it was (owner report 316), as one change, and selects the element.
+ */
+fun Session.splitByRegions(feature: FeatureId) {
+    val (next, element) = splitByRegions(part, feature) ?: return
+    change(next)
+    view.select(Selection.Element(element))
+}
+
+/** [part] with sweep [feature] split into one per group of its regions, as [Session.splitByRegions] does; null where it sweeps one group. */
+internal fun Session.splitByRegions(part: Part, feature: FeatureId): Pair<Part, ElementId>? {
+    val swept = part.featureOrNull(feature)?.definition?.let(::sweptOf) ?: return null
+    val solved = evaluation.sketches[swept.sketch] ?: return null
+    val order = (solved.regions as? Outcome.Done)?.value.orEmpty().map { it.name }.filter { swept.regions?.contains(it) ?: true }
+    return part.splittingByRegions(feature, order, regionGroups(solved, swept.regions))
 }

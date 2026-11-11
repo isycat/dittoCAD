@@ -16,7 +16,6 @@ import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -82,9 +81,9 @@ class VisibilityTest {
         val session = Session(withElement.adding("plate", plate, element = element).first, "plate")
         session.view.select(Selection.Element(element))
         val workspace = Workspace(session)
-        assertTrue(workspace.available(Commands.DISSOLVE))
+        assertTrue(workspace.available(Commands.UNGROUP))
         val before = session.evaluation.bodies.mapValues { it.value.bounds }
-        assertTrue(workspace.runCommand(Commands.DISSOLVE))
+        assertTrue(workspace.runCommand(Commands.UNGROUP))
         assertTrue(session.part.elements.isEmpty(), "the element gone")
         assertNull(session.part.feature(FeatureId("F1")).element, "its volume the part's")
         assertEquals(before, session.evaluation.bodies.mapValues { it.value.bounds }, "where it stood")
@@ -92,6 +91,6 @@ class VisibilityTest {
         assertEquals(listOf(ElementId("E1")), session.part.elements.map { it.id }, "undone in one step")
         assertEquals(ElementId("E1"), session.part.feature(FeatureId("F1")).element)
         session.view.select(Selection.Feature(FeatureId("F1")))
-        assertFalse(workspace.available(Commands.DISSOLVE), "only an element dissolves")
+        assertTrue(workspace.available(Commands.UNGROUP), "a volume in an element comes out of it")
     }
 }

@@ -38,6 +38,9 @@ class Painter(private val order: DepthOrder) {
     // A frame's triangles as they are added, kept from frame to frame so a frame grows into what the last one needed.
     private val out = Out()
 
+    // The order a frame paints in, kept from frame to frame.
+    private val ordered = IntArray(order.items)
+
     // Each stroke's colour with the look last painted with: it changes with the look, never with the view.
     private var colored: Pair<Look, IntArray>? = null
 
@@ -51,7 +54,7 @@ class Painter(private val order: DepthOrder) {
         val strokes = StrokePainter(view, look)
         val halves = Halves(order, camera, view, look.lineWidth)
         val viewer = camera.viewer
-        for (code in order.order(viewer)) {
+        for (code in order.order(viewer, ordered)) {
             if (code >= 0) {
                 if (viewer.over(mesh.plane(code)) > 0.0) triangle(code, view, out)
             } else {
@@ -100,6 +103,8 @@ class Painter(private val order: DepthOrder) {
         val c = mesh.corner(triangle, 2)
         val face = mesh.faceOf(a)
         if (depths[a] > view.near && depths[b] > view.near && depths[c] > view.near) {
+            // Wholly off one side of the image, it covers nothing there is to see.
+            if (beyond(xs[a], xs[b], xs[c], view.width) || beyond(ys[a], ys[b], ys[c], view.height)) return
             out.corner(xs[a], ys[a], shades[a])
             out.corner(xs[b], ys[b], shades[b])
             out.corner(xs[c], ys[c], shades[c])
@@ -108,6 +113,9 @@ class Painter(private val order: DepthOrder) {
             clipped(intArrayOf(a, b, c), view, out, face)
         }
     }
+
+    /** Whether three coordinates across the image, [size] wide that way, are all off the same side of it. */
+    private fun beyond(p: Float, q: Float, r: Float, size: Float): Boolean = maxOf(p, q, r) < 0f || minOf(p, q, r) > size
 
     /** The part of a triangle that reaches past the eye's near plane: what is in front of the plane, as a fan. */
     private fun clipped(corners: IntArray, view: View, out: Out, face: Int) {
@@ -167,7 +175,8 @@ internal class Halves(private val order: DepthOrder, camera: Camera, view: View,
         side = Vec3.ZERO
         capsFrom = stroke.capsFrom
         capsTo = stroke.capsTo
-        return stroke.along.all(::take)
+        for (code in stroke.along) if (!take(code)) return false
+        return true
     }
 
     /** Takes in what [code] says of the stroke being looked at; false where it leaves none of it to paint. */
@@ -253,6 +262,20 @@ internal class View(camera: Camera, width: Int, height: Int) {
         val over = over(depth)
         return (middleX + (offset dot right) * scale / over).toFloat() to (middleY - (offset dot up) * scale / over).toFloat()
     }
+
+    val width = width.toFloat()
+    val height = height.toFloat()
+
+    /** How far the point ([x], [y], [z]) is in front of the eye, along the way it looks. */
+    fun depthOf(x: Double, y: Double, z: Double): Double = (x - eye.x) * forward.x + (y - eye.y) * forward.y + (z - eye.z) * forward.z
+
+    /** Where across the image the point ([x], [y], [z]), [depth] in front of the eye, is. */
+    fun pixelX(x: Double, y: Double, z: Double, depth: Double): Float =
+        (middleX + ((x - eye.x) * right.x + (y - eye.y) * right.y + (z - eye.z) * right.z) * scale / over(depth)).toFloat()
+
+    /** Where down the image the point ([x], [y], [z]), [depth] in front of the eye, is. */
+    fun pixelY(x: Double, y: Double, z: Double, depth: Double): Float =
+        (middleY - ((x - eye.x) * up.x + (y - eye.y) * up.y + (z - eye.z) * up.z) * scale / over(depth)).toFloat()
 
     /** Whether [place] is in front of the near plane. */
     fun sees(place: Vec3): Boolean = ((place - eye) dot forward) > near

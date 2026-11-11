@@ -17,6 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -74,8 +75,11 @@ class SweepCommandTest {
     @Test
     fun aPathThatMissesTheProfilesPlaneIsToldByName() {
         val (session, profile) = session(50.0)
+        val features = session.part.features.size
         session.sweepSketch(profile, Sweep.SWEEP)
-        val failed = assertIs<FeatureOutcome.Failed>(session.evaluation.outcomes[session.part.features.last().id])
-        assertTrue("does not meet the plane" in failed.problem.message, failed.problem.message)
+        // Failing as it is made, it is not kept, and the heads-up says why (report 308).
+        assertEquals(features, session.part.features.size, "no sweep left behind")
+        val refused = assertNotNull(session.view.refused)
+        assertTrue("does not meet the plane" in refused.message, refused.message)
     }
 }

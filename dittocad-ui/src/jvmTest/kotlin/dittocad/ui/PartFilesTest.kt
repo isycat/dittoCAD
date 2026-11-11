@@ -3,7 +3,12 @@ package dittocad.ui
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchDefinition
+import dittocad.model.exchange.SketchDxf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -19,13 +24,19 @@ class PartFilesTest {
 
         override suspend fun pick(): OpenedFile? = picked?.let { read(it) }
 
+        override suspend fun pickText(title: String, kind: String, extensions: List<String>): PickedText? =
+            picked?.let { PickedText(it, stored.getValue(it)) }
+
         override suspend fun read(place: String): OpenedFile =
             stored[place]?.let { OpenedFile(place.substringBeforeLast('.'), it, place, FileForm.of(place)) }
                 ?: throw FileFailure("$place is not there any more")
 
-        override suspend fun write(text: String, name: String, place: String?, form: FileForm): SavedFile? {
+        val bytes = mutableMapOf<String, ByteArray>()
+
+        override suspend fun write(bytes: ByteArray, name: String, place: String?, form: FileForm): SavedFile? {
             val at = place ?: chosen ?: return null
-            stored[at] = text
+            this.bytes[at] = bytes
+            stored[at] = bytes.decodeToString()
             return SavedFile(at.substringBeforeLast('.'), at)
         }
     }
@@ -82,6 +93,63 @@ class PartFilesTest {
         assertEquals(listOf("lid.dittocad"), Workspace(sample, preferences, files).files?.recent, "recent files are kept")
     }
 
+    /** [request], answering the question whether a .step carrying a document opens as it with [asDocument]. */
+    private fun answering(asDocument: Boolean?, request: FileRequest) = runBlocking {
+        val job = launch { partFiles.perform(request) }
+        while (workspace.stepOpenings.asking == null && job.isActive) yield()
+        workspace.stepOpenings.asking?.answer?.complete(asDocument)
+        job.join()
+    }
+
+    /**
+     * A .step that carries the dittoCAD document, as a .stepx renamed to publish it, asks whether it opens as the
+     * document or as STEP; as the document, Save writes it back as .step with the document inside (report 299).
+     */
+    @Test
+    fun aStepCarryingTheDocumentOpensAsEitherAndSavesBackWithIt() {
+        files.stored["kept.step"] = dittocad.model.exchange.StepDocuments.write(
+            Document.of(SampleModel.document()),
+            "kept",
+            dittocad.model.evaluation.Evaluator(),
+            "2026-11-11T00:00:00",
+            embed = true,
+        )
+        val opened = workspace.documents.size
+        answering(null, FileRequest.OpenAt("kept.step"))
+        assertEquals(opened, workspace.documents.size, "cancelled, nothing opened")
+        answering(false, FileRequest.OpenAt("kept.step"))
+        val asStep = checkNotNull(workspace.front)
+        assertEquals(null, asStep.place, "its solids alone, saved where the user says")
+        assertTrue(asStep.part.features.all { it.definition is dittocad.model.document.FeatureDefinition.Imported })
+        workspace.close(Tab.Part(asStep))
+        answering(true, FileRequest.OpenAt("kept.step"))
+        val document = checkNotNull(workspace.front)
+        assertEquals("kept.step", document.place)
+        assertEquals(SampleModel.document(), document.part, "the document itself")
+        document.update(document.part.features.first().id) { it.copy(name = "renamed") }
+        runBlocking { partFiles.perform(FileRequest.Save(document, ask = false)) }
+        val written = files.stored.getValue("kept.step")
+        assertTrue("renamed" in written, "saved back in place")
+        assertTrue(
+            dittocad.exchange.step.EmbeddedDocument.read(dittocad.exchange.step.StepFile.parse(written)) != null,
+            "with the document",
+        )
+        assertTrue(!document.dirty, "saved")
+    }
+
+    /** A file the system names to open, as a double click on it does, opens as the Open command would open it (298). */
+    @Test
+    fun aFileNamedToOpenOpensOnceAndIsRemembered() = runBlocking {
+        files.stored["lid.dittocad"] = DocumentFormat.encode(Document.of(SampleModel.document()))
+        partFiles.perform(FileRequest.OpenAt("lid.dittocad"))
+        partFiles.perform(FileRequest.OpenAt("lid.dittocad"))
+        assertEquals(listOf(SampleModel.TITLE, "lid"), workspace.documents.map { it.title }, "opened once")
+        assertEquals("lid", workspace.front?.title)
+        assertEquals(listOf("lid.dittocad"), partFiles.recent)
+        partFiles.perform(FileRequest.OpenAt("gone.dittocad"))
+        assertEquals("gone.dittocad is not there any more", partFiles.failure)
+    }
+
     @Test
     fun aFileThatIsGoneOrUnreadableIsReportedAndAGoneOneForgotten() = runBlocking {
         files.stored["gone.dittocad"] = DocumentFormat.encode(Document.of(SampleModel.document()))
@@ -136,6 +204,49 @@ class PartFilesTest {
     }
 
     @Test
+    fun aDxfOpensAsAPartOfOneSketchWhichExportsAndImportsAsDxf() = runBlocking {
+        val (drawn, centre) = SketchDefinition().addingPoint(10.0, 5.0)
+        files.stored["washer.dxf"] = SketchDxf.write(drawn.addingCurve { SketchCurve.Circle(it, centre, 4.0) }.first, null, "washer")
+        files.picked = "washer.dxf"
+        partFiles.perform(FileRequest.Open)
+        assertEquals(null, partFiles.failure)
+        val opened = checkNotNull(workspace.front)
+        assertEquals(null, opened.place, "a drawing is saved as a part where the user says")
+        val sketch = opened.part.features.single()
+        val circle = (sketch.definition as FeatureDefinition.Sketch).sketch.curves.single() as SketchCurve.Circle
+        assertEquals(4.0, circle.radius)
+        opened.view.sketch.open(sketch.id)
+        files.chosen = "again.dxf"
+        assertTrue(workspace.runCommand(SketchCommands.EXPORT_DXF))
+        partFiles.perform(FileRequest.ExportSketch(opened, sketch.id))
+        assertTrue(checkNotNull(files.stored["again.dxf"]).startsWith("999\ndittoCAD washer: millimetres"))
+        files.picked = "again.dxf"
+        partFiles.perform(FileRequest.ImportSketch(opened, sketch.id))
+        assertEquals(null, partFiles.failure)
+        assertEquals(2, (opened.part.feature(sketch.id).definition as FeatureDefinition.Sketch).sketch.curves.size, "added to the sketch")
+        files.stored["broken.dxf"] = "not a drawing"
+        files.picked = "broken.dxf"
+        partFiles.perform(FileRequest.ImportSketch(opened, sketch.id))
+        assertTrue(checkNotNull(partFiles.failure).startsWith("broken.dxf could not be read as DXF"))
+    }
+
+    @Test
+    fun aPartSavedAsAMeshIsStillToBeSavedAndAMeshDoesNotOpen() = runBlocking {
+        files.chosen = "bracket.stl"
+        partFiles.perform(FileRequest.Save(sample, ask = true, form = FileForm.STL))
+        assertEquals(null, partFiles.failure)
+        assertTrue(checkNotNull(files.bytes["bracket.stl"]).size > 84, "a binary STL of the bracket's triangles")
+        files.chosen = "bracket.3mf"
+        partFiles.perform(FileRequest.Save(sample, ask = true, form = FileForm.THREE_MF))
+        assertEquals("PK", checkNotNull(files.bytes["bracket.3mf"]).copyOf(2).decodeToString())
+        assertEquals(null, sample.place, "a mesh cannot hold the part: it is still to be saved")
+        assertFalse("stl" in FileForm.OPENED || "3mf" in FileForm.OPENED, "the picker offers only what opens")
+        files.picked = "bracket.stl"
+        partFiles.perform(FileRequest.Open)
+        assertEquals("bracket is a mesh, which dittoCAD writes for printing", partFiles.failure)
+    }
+
+    @Test
     fun aStepFileOpensAsItsSolidsAndIsSavedAsAStepxThenInPlace() = runBlocking {
         files.chosen = "bracket.step"
         partFiles.perform(FileRequest.Save(sample, ask = true, form = FileForm.STEP))
@@ -148,19 +259,19 @@ class PartFilesTest {
         assertEquals(null, partFiles.failure)
         val opened = checkNotNull(workspace.front)
         assertEquals(null, opened.place, "geometry alone is saved where the user says")
-        assertTrue(opened.part.features.single().definition is FeatureDefinition.Imported)
+        assertTrue(opened.part.features.all { it.definition is FeatureDefinition.Imported }, "each solid an imported feature")
         assertEquals(sample.evaluation.bodies.size, opened.evaluation.bodies.size)
         files.chosen = "bracket.stepx"
         partFiles.perform(FileRequest.Save(opened, ask = true, form = FileForm.STEPX))
         assertEquals("bracket.stepx", opened.place)
         assertFalse(opened.dirty)
-        opened.update(opened.part.features.single().id) { it.copy(name = "Bought bracket") }
+        opened.update(opened.part.features.first().id) { it.copy(name = "Bought bracket") }
         files.chosen = null
         partFiles.perform(FileRequest.Save(opened, ask = false))
         files.picked = "bracket.stepx"
         workspace.close(Tab.Part(opened))
         partFiles.perform(FileRequest.Open)
-        assertEquals("Bought bracket", checkNotNull(workspace.front).part.features.single().name, "the document came back from the .stepx")
+        assertEquals("Bought bracket", checkNotNull(workspace.front).part.features.first().name, "the document came back from the .stepx")
         assertEquals("bracket.stepx", checkNotNull(workspace.front).place)
     }
 }

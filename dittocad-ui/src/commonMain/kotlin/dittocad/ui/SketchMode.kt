@@ -182,7 +182,7 @@ class SketchMode(private val changed: () -> Unit = {}) {
 
 /** The sketch [feature] defines in [session]'s document, if it is a sketch. */
 fun sketchOf(session: Session, feature: FeatureId?): SketchDefinition? =
-    session.part.features.firstOrNull { it.id == feature }?.let { (it.definition as? FeatureDefinition.Sketch)?.sketch }
+    session.part.featureOrNull(feature)?.let { (it.definition as? FeatureDefinition.Sketch)?.sketch }
 
 /** Where the ray through [pixel] meets the plane of [frame], in the plane's own coordinates; null where it runs along it. */
 fun onPlane(camera: Camera, frame: Frame, pixel: Vec2, width: Int, height: Int): Vec2? {

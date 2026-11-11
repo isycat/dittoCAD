@@ -28,9 +28,10 @@ sealed interface StepValue {
 
 /**
  * An entity instance: one record, as `#12 = PLANE('', #13);`, or a complex instance of several partial records, as the
- * units are, `#20 = (LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI., .METRE.));`, each by its type name.
+ * units are, `#20 = (LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI., .METRE.));`, each by its type name. Where it was read
+ * from a file, [source] is where its text lies in it, from its `#` to its `;`.
  */
-class StepEntity(val id: Int, val records: Map<String, List<StepValue>>) {
+class StepEntity(val id: Int, val records: Map<String, List<StepValue>>, val source: IntRange = IntRange.EMPTY) {
     /** The type of a simple instance; of a complex one, its partial types joined. */
     val type: String get() = records.keys.singleOrNull() ?: records.keys.joinToString(" ")
 
@@ -45,8 +46,11 @@ class StepException(val said: Message) : Exception(said.toString()) {
     constructor(text: String) : this(Message.of(text))
 }
 
-/** The data section of a STEP file, by instance id, and the header's schema names. */
-class StepFile(val schemas: List<String>, val entities: Map<Int, StepEntity>) {
+/** The data section of a STEP file, by instance id, and the header's schema names; [text] is the file it was read from. */
+class StepFile(val schemas: List<String>, val entities: Map<Int, StepEntity>, val text: String = "") {
+    /** [entity]'s instance as the file writes it, byte for byte. */
+    fun source(entity: StepEntity): String = text.substring(entity.source.first, entity.source.last + 1)
+
     operator fun get(reference: StepValue): StepEntity {
         val id = (reference as? StepValue.Reference)?.id ?: throw StepException("expected a reference, found $reference")
         return entities[id] ?: throw StepException("#$id is referred to but not in the file")
@@ -78,7 +82,7 @@ private class Parser(private val text: String) {
             val entity = instance()
             entities[entity.id] = entity
         }
-        return StepFile(schemas, entities)
+        return StepFile(schemas, entities, text)
     }
 
     /** The header section; only FILE_SCHEMA's names are kept. */
@@ -104,6 +108,7 @@ private class Parser(private val text: String) {
     }
 
     private fun instance(): StepEntity {
+        val start = at
         expect('#')
         val id = digits().toInt()
         expect('=')
@@ -123,7 +128,7 @@ private class Parser(private val text: String) {
             records[keyword()] = parameters()
         }
         expect(';')
-        return StepEntity(id, records)
+        return StepEntity(id, records, start until at)
     }
 
     private fun parameters(): List<StepValue> {

@@ -27,6 +27,8 @@ dependencies {
     // The interface, the same on every platform; this module is its window, its exe and its startup on the desktop.
     implementation(project(":dittocad-ui"))
     implementation(libs.kotlinx.coroutines.swing)
+    // The registry, to tell whether this dittoCAD opens its files on a double click; compose-lib writes it with the same.
+    implementation(libs.jna.platform)
     runtimeOnly(libs.skiko.windows)
     runtimeOnly(libs.skiko.linux)
     runtimeOnly(libs.skiko.macos.x64)

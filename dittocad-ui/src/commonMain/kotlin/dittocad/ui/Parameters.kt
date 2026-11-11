@@ -17,6 +17,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -35,11 +37,17 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
 import dittocad.code.ExactQuantity
@@ -48,7 +56,6 @@ import dittocad.code.parseMaths
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.model.document.Parameter
-import dittocad.model.document.PartId
 
 /**
  * The parameters of [scope] as one table on the inspector's grid: each a name and its expression, edited where it is
@@ -106,6 +113,7 @@ private fun ParameterRow(
             ),
             { session.setParameter(scope, parameter.name, it) },
             Modifier.focusRequester(focus),
+            name = { place -> ParameterName(session, scope, parameter, place) },
             action = {
                 if (pointed && !isNumber(parameter.expression)) {
                     InFieldButton(Icons.Outlined.Calculate, "Resolve ${parameter.name}") { session.resolveParameter(scope, parameter.name) }
@@ -259,3 +267,82 @@ private val IN_FIELD_ICON = 14.dp
 private fun isNumber(expression: String): Boolean = parseMaths(expression).valueOrNull().let { read ->
     read is Expression.Literal || (read is Expression.Negation && read.operand is Expression.Literal)
 }
+
+/**
+ * A parameter's name, with its own menu on the right button, as everything named has (owner report 278): Rename, which
+ * turns the name into a field holding it selected, checked as it is typed, taken by Enter or by leaving it, and put
+ * back by Escape; Resolve, where its value is an expression; and Remove.
+ */
+@Composable
+private fun ParameterName(session: Session, scope: ParameterScope, parameter: Parameter, modifier: Modifier) {
+    var menu by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    if (renaming) return ParameterRenameField(session, scope, parameter.name, modifier) { renaming = false }
+    val opens = Modifier.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent()
+                if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                    event.changes.forEach { it.consume() }
+                    menu = true
+                }
+            }
+        }
+    }
+    Box(modifier.then(opens).testTag("$PARAMETER_NAME:${parameter.name}")) {
+        Text(parameter.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            ClosesOnEscape { menu = false }
+            MenuRow("Rename", {
+                menu = false
+                renaming = true
+            }, leading = { Icon(Icons.Outlined.DriveFileRenameOutline, null, Modifier.size(MENU_ICON)) })
+            if (!isNumber(parameter.expression)) {
+                MenuRow("Resolve", {
+                    menu = false
+                    session.resolveParameter(scope, parameter.name)
+                }, leading = {
+                    Icon(Icons.Outlined.Calculate, null, Modifier.size(MENU_ICON))
+                })
+            }
+            MenuRow("Remove", {
+                menu = false
+                session.removeParameter(scope, parameter.name)
+            }, leading = {
+                Icon(Icons.Outlined.Close, null, Modifier.size(MENU_ICON))
+            })
+        }
+    }
+}
+
+/** [from]'s name in a field, all of it selected, to rename the parameter to what is typed where that is a name it can take. */
+@Composable
+private fun ParameterRenameField(session: Session, scope: ParameterScope, from: String, modifier: Modifier, done: () -> Unit) {
+    var value by remember { mutableStateOf(TextFieldValue(from, TextRange(0, from.length))) }
+    val focus = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val to = value.text.trim()
+    val problem = if (to == from) null else session.parameterRenameProblem(scope, from, to)
+    fun take() {
+        if (to != from && problem == null) session.renameParameter(scope, from, to)
+        done()
+    }
+    val home = LocalHome.current
+    Field(
+        value,
+        { value = it },
+        modifier.focusRequester(focus).valueKeys(home, take = { if (problem == null) take() }, putBack = done)
+            .testTag(PARAMETER_RENAME)
+            .onFocusChanged { state ->
+                // Leaving takes the name where it can be taken, and puts it back where it cannot.
+                if (focused && !state.isFocused) if (problem == null) take() else done()
+                focused = state.isFocused
+            },
+        FieldLook(invalid = problem != null),
+    )
+}
+
+/** Marks a parameter's name, with its menu, and the field it is renamed in. */
+const val PARAMETER_NAME = "parameter-name"
+const val PARAMETER_RENAME = "parameter-rename"

@@ -16,13 +16,23 @@ import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
 
 /**
- * What a feature acts on, as a click in its edit context picks it (report 285): a blend's edges and faces, an
- * operation's targets, a path's curves, a profile's regions. A click on one adds it, a click on one it has takes it away.
+ * What a feature acts on, as a click in its edit context picks it (report 285): a blend's edges, faces and volumes, an
+ * operation's targets, a pattern's or mirror's source, a path's curves, a profile's regions. A click on one adds it, a
+ * click on one it has takes it away; a double click takes the whole of what is there (see [wholeAt]).
  */
 sealed interface Input {
     data class Edge(val edge: EdgeReference) : Input
 
     data class Face(val face: FaceReference) : Input
+
+    /** A blend's volume: every edge of it. */
+    data class Volume(val body: BodyId) : Input
+
+    /** What a pattern or a mirror repeats: what [feature] made or acted with, or [body] whole where one is named. */
+    data class Source(val feature: FeatureId, val body: BodyId? = null) : Input
+
+    /** Every curve joined to [curve], for a path. */
+    data class Chain(val curve: SketchCurveKey) : Input
 
     data class Target(val body: BodyId) : Input
 
@@ -46,10 +56,13 @@ class Under(val pick: Pick?, val curve: SketchCurveKey? = null, val region: Inpu
  */
 fun Session.inputAt(feature: FeatureId, under: Under): Input? {
     val definition = definitionOf(feature) ?: return null
-    return under.curve?.takeIf { pathOf(feature) != null }?.let(Input::Curve)
+    val input = under.curve?.takeIf { pathOf(feature) != null }?.let(Input::Curve)
         ?: under.region?.takeIf { it.sketch == profileOf(definition)?.sketch }
         ?: (definition as? FeatureDefinition.Blend)?.let { blendInputAt(feature, it, under.pick) }
+        ?: faceInputAt(definition, under.pick)
+        ?: repeatInputAt(feature, definition, under.pick)
         ?: definition.targets?.let { targetAt(under.pick) }
+    return acyclic(feature, input)
 }
 
 /** Whether [feature] acts on [input] now. */
@@ -57,7 +70,10 @@ fun Session.has(feature: FeatureId, input: Input): Boolean {
     val definition = definitionOf(feature)
     return when (input) {
         is Input.Edge -> (definition as? FeatureDefinition.Blend)?.edges.orEmpty().contains(input.edge)
-        is Input.Face -> (definition as? FeatureDefinition.Blend)?.faces.orEmpty().contains(input.face)
+        is Input.Face -> definition?.let(::facesOf).orEmpty().contains(input.face)
+        is Input.Volume -> (definition as? FeatureDefinition.Blend)?.bodies.orEmpty().contains(input.body)
+        is Input.Source -> definition?.let(::sourceOf) == input
+        is Input.Chain -> false
         is Input.Target -> input.body in evaluation.targetsOf(feature)?.targets.orEmpty()
         is Input.Curve -> pathOf(feature)?.let { it.sketch == input.curve.sketch && input.curve.curve in it.curves } == true
         is Input.Region -> definition?.let(::profileOf)?.let { it.sketch == input.sketch && input.region in regionsIn(it) } == true
@@ -71,40 +87,49 @@ fun Session.has(feature: FeatureId, input: Input): Boolean {
 fun Session.toggleInput(feature: FeatureId, input: Input) {
     val on = has(feature, input)
     if (input is Input.Curve) return pickCurve(feature, input.curve, adding = true, joined = false)
-    update(feature) { current ->
-        val definition = current.definition
-        val next = when (input) {
-            is Input.Edge, is Input.Face -> (definition as? FeatureDefinition.Blend)?.let { toggled(it, input, on) }
-            is Input.Target -> definition.targets?.let { definition.withTargets(toggled(it, input.body, on)) }
-            is Input.Region -> profileOf(definition)?.let { profile -> withProfile(definition, toggled(profile, input.region, on)) }
-            is Input.Curve -> null
-        }
-        next?.let { current.copy(definition = it) } ?: current
-    }
+    if (input is Input.Chain) return pickCurve(feature, input.curve, adding = true, joined = true)
+    update(feature) { current -> withInput(current.definition, input, on)?.let { current.copy(definition = it) } ?: current }
+}
+
+/**
+ * [definition] with [input] added, or taken away where [on]; null where the definition holds no such input, as a path's
+ * curves, which are picked as a path is.
+ */
+internal fun Session.withInput(definition: FeatureDefinition, input: Input, on: Boolean): FeatureDefinition? = when (input) {
+    is Input.Edge, is Input.Volume -> (definition as? FeatureDefinition.Blend)?.let { toggled(it, input, on) }
+    is Input.Face -> (definition as? FeatureDefinition.Blend)?.let { toggled(it, input, on) } ?: withFace(definition, input.face, on)
+    is Input.Target -> definition.targets?.let { definition.withTargets(toggled(it, input.body, on)) }
+    is Input.Region -> profileOf(definition)?.let { profile -> withProfile(definition, toggled(profile, input.region, on)) }
+    is Input.Source -> withSource(definition, input)
+    is Input.Curve, is Input.Chain -> null
 }
 
 /**
  * The faces shown that stand for what the feature whose edit context is open acts on, marked as picked faces are: an
- * operation's targets, a blend's faces and those it made.
+ * operation's targets, a blend's, shell's or draft's faces, a blend's volumes and those it made, a repeat's source.
  */
 fun Session.contextFaces(): List<FaceKey> {
     val feature = view.inContext?.feature ?: return emptyList()
     val definition = definitionOf(feature)
     val targets = definition?.targets?.let { evaluation.targetsOf(feature)?.targets.orEmpty().map { it.value }.toSet() }.orEmpty()
     val blend = definition as? FeatureDefinition.Blend
-    val faces = blend?.faces.orEmpty().map { FaceName(it.value) }
+    val faces = definition?.let(::facesOf).orEmpty().map { FaceName(it.value) }
+    val volumes = blend?.bodies.orEmpty().map { it.value }.toSet()
+    val source = definition?.let(::sourceOf)
     return view.shown.faces.filter { key ->
-        key.body in targets || (blend != null && makerOf(key.face.name) == feature) || faces.any { it in key.face.origins }
+        key.body in targets || key.body in volumes || (blend != null && makerOf(key.face.name) == feature) ||
+            faces.any { it in key.face.origins } || (source != null && isOf(source, key))
     }
 }
 
 /** [feature]'s definition, where the part has it. */
-internal fun Session.definitionOf(feature: FeatureId) = part.features.firstOrNull { it.id == feature }?.definition
+internal fun Session.definitionOf(feature: FeatureId) = part.featureOrNull(feature)?.definition
 
 private fun toggled(blend: FeatureDefinition.Blend, input: Input, on: Boolean): FeatureDefinition.Blend {
     val next = when (input) {
         is Input.Edge -> blend.copy(edges = if (on) blend.edges - input.edge else blend.edges + input.edge)
         is Input.Face -> blend.copy(faces = if (on) blend.faces - input.face else blend.faces + input.face)
+        is Input.Volume -> blend.copy(bodies = if (on) blend.bodies - input.body else blend.bodies + input.body)
         else -> blend
     }
     return next.takeIf { it.edges.isNotEmpty() || it.faces.isNotEmpty() || it.bodies.isNotEmpty() } ?: blend
@@ -126,20 +151,15 @@ private fun toggled(scope: dittocad.model.document.TargetScope, body: BodyId, on
     scope.copy(include = (scope.include + body).distinct(), exclude = scope.exclude - body)
 }
 
-/** A body under [pick] an operation can act on: any of the part's but a tool volume. */
-private fun Session.targetAt(pick: Pick?): Input.Target? = when (pick) {
-    is Pick.OnFace -> pick.key.body
-    is Pick.OnEdge -> pick.key.body
-    is Pick.OnVertex -> pick.key.body
-    else -> null
-}?.takeIf { toolOf(it) == null && !view.drawing.ofAnother(it) }?.let { Input.Target(BodyId(it)) }
-
 /**
  * What of blend [feature], [blend], [pick] is on: an edge, a face, or a face the blend made, which stands for the edge
  * it rounds, or the face that edge was blended round; a corner the blend made stands for nothing.
  */
 private fun Session.blendInputAt(feature: FeatureId, blend: FeatureDefinition.Blend, pick: Pick?): Input? = when (pick) {
-    is Pick.OnEdge -> edgeReferenceOf(pick.key)?.let { edge -> blend.edges.firstOrNull { it == edge } ?: edge }?.let(Input::Edge)
+    // An edge along a round the blend made stands for what the round blends, as the round does: the blend never names
+    // its own faces.
+    is Pick.OnEdge -> pick.key.faces.firstOrNull { makerOf(it) == feature }?.let { roundInput(feature, blend, BodyId(pick.key.body), it) }
+        ?: edgeReferenceOf(pick.key)?.let { edge -> blend.edges.firstOrNull { it == edge } ?: edge }?.let(Input::Edge)
     is Pick.OnFace -> {
         val face = pick.key.face
         when {

@@ -21,6 +21,7 @@ import dittocad.ui.DesktopFiles
 import dittocad.ui.DittoColorScheme
 import dittocad.ui.EngineThread
 import dittocad.ui.FilePreferences
+import dittocad.ui.FileRequest
 import dittocad.ui.SampleModel
 import dittocad.ui.Session
 import dittocad.ui.Workspace
@@ -34,7 +35,7 @@ import javax.imageio.ImageIO
 
 /**
  * Opens the app in a window, its title bar the app's own on Windows, with the opening card showing what it is doing
- * until the window has drawn. With `--snapshot <png> [--select-hole] [--palette] [--card <png>]` it instead renders
+ * until the window has drawn, and any file named after it, as a double click on one names it. With `--snapshot <png> [--select-hole] [--palette] [--card <png>]` it instead renders
  * the window's content, and the opening card's face, off-screen to images and exits, so they can be checked without a
  * screen.
  */
@@ -61,7 +62,8 @@ fun main(args: Array<String>) {
     // Scenes are ordered for painting on a thread of their own, so a pick that adds a tool to the scene never waits.
     val ordering = EngineThread(engine = Executors.newSingleThreadExecutor { Thread(it, ORDERING).apply { isDaemon = true } })
     val first = Session(SampleModel.document(), SampleModel.TITLE, evaluations = engine)
-    val workspace = Workspace(first, preferences, DesktopFiles { frame }, engine, ordering)
+    val workspace = Workspace(first, preferences, DesktopFiles { frame }, engine, ordering, WindowsFileOpeners.here())
+    args.filterNot { it.startsWith("--") }.forEach { workspace.files?.request(FileRequest.OpenAt(File(it).absolutePath)) }
     card.step(OPENING_WINDOW)
     application {
         // Where the window was left last time, or centred the first time.

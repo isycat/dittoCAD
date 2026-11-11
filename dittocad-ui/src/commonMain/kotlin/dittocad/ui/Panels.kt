@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -83,13 +84,14 @@ enum class Panel(val title: String, val icon: ImageVector, val start: PanelPlace
 }
 
 /**
- * Where a panel is and how it shows: the edge it docks at, or [at] where it floats over the viewport instead, from the
- * viewport's top left; whether it is folded to its title; and its width.
+ * Where a panel is and how it shows: the edge it docks at, in the stack at that edge's top or, where [bottom], the one at
+ * its bottom (owner report 325), or [at] where it floats over the viewport instead, from the viewport's top left;
+ * whether it is folded to its title; and its width.
  */
-data class PanelPlace(val side: Side, val collapsed: Boolean, val width: Dp, val at: DpOffset? = null) {
-    /** As kept in the preferences: `left,open,272`, and where it floats, `left,open,272,480,120`. */
+data class PanelPlace(val side: Side, val collapsed: Boolean, val width: Dp, val at: DpOffset? = null, val bottom: Boolean = false) {
+    /** As kept in the preferences: `left,open,272`, at the bottom `left:bottom,open,272`, floating `left,open,272,480,120`. */
     fun written(): String = listOfNotNull(
-        side.name.lowercase(),
+        side.name.lowercase() + if (bottom) ":$BOTTOM" else "",
         if (collapsed) COLLAPSED else OPEN,
         width.value.toInt(),
         at?.let { "${it.x.value.toInt()},${it.y.value.toInt()}" },
@@ -98,18 +100,20 @@ data class PanelPlace(val side: Side, val collapsed: Boolean, val width: Dp, val
     companion object {
         const val COLLAPSED = "collapsed"
         const val OPEN = "open"
+        const val BOTTOM = "bottom"
         val WIDTHS = 200.dp..560.dp
 
         /** A place as [written] writes it, or null for anything else. */
         fun read(text: String): PanelPlace? {
             val parts = text.split(',')
-            val side = Side.entries.firstOrNull { it.name.lowercase() == parts.getOrNull(0) }
+            val (edge, stack) = parts.getOrNull(0).orEmpty().split(':').let { it.first() to it.getOrNull(1) }
+            val side = Side.entries.firstOrNull { it.name.lowercase() == edge }
             val collapsed = mapOf(COLLAPSED to true, OPEN to false)[parts.getOrNull(1)]
             val width = parts.getOrNull(2)?.toIntOrNull()?.dp?.takeIf { it in WIDTHS }
             val at = parts.drop(FLOATS_FROM).mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 }?.let { (x, y) -> DpOffset(x.dp, y.dp) }
             val whole = parts.size == FLOATS_FROM || (parts.size == FLOATS_FROM + 2 && at != null)
-            val known = side != null && collapsed != null && width != null
-            return if (known && whole) PanelPlace(side, collapsed, width, at) else null
+            val known = side != null && collapsed != null && width != null && (stack == null || stack == BOTTOM)
+            return if (known && whole) PanelPlace(side, collapsed, width, at, bottom = stack == BOTTOM) else null
         }
 
         // Where a floating panel's place begins in what is kept.
@@ -131,6 +135,19 @@ class PanelPlaces(private val preferences: Preferences) {
     private var cubeAt: Anchor by mutableStateOf(kept(CUBE) ?: Anchor.TOP_RIGHT)
     private var barAt: Anchor by mutableStateOf(kept(BAR) ?: Anchor.BOTTOM_CENTRE)
     private var cubeEdge: Boolean by mutableStateOf(preferences[CUBE_EDGE] != INNER)
+
+    /**
+     * Whether the inspector shows with nothing selected, the part or the document; hidden at first, so it stands only
+     * for what is selected, the part included where it is picked (owner report 324). A setting, kept as it changes,
+     * which putting the panels back where they start leaves as it is.
+     */
+    var inspectorAlways: Boolean by mutableStateOf(preferences[INSPECTOR_ALWAYS] == ON)
+        private set
+
+    fun inspectorAlways(always: Boolean) {
+        inspectorAlways = always
+        preferences[INSPECTOR_ALWAYS] = if (always) ON else null
+    }
 
     /** Where the view cube stands; kept as it changes. */
     var cube: Anchor
@@ -169,6 +186,11 @@ class PanelPlaces(private val preferences: Preferences) {
         preferences[ORDER] = order.joinToString(",") { it.name.lowercase() }
     }
 
+    /** Opens [panel] where it is folded to its title, as a click on its title does. */
+    fun unfold(panel: Panel) {
+        this[panel].takeIf { it.collapsed }?.let { this[panel] = it.copy(collapsed = false) }
+    }
+
     operator fun get(panel: Panel): PanelPlace = places[panel] ?: (preferences[key(panel)]?.let(PanelPlace::read) ?: panel.start)
 
     operator fun set(panel: Panel, place: PanelPlace) {
@@ -200,6 +222,8 @@ class PanelPlaces(private val preferences: Preferences) {
         const val BAR = "panel.action-bar"
         const val CUBE_EDGE = "panel.view-cube-edge"
         const val INNER = "inner"
+        const val INSPECTOR_ALWAYS = "panel.inspector-always"
+        const val ON = "on"
     }
 }
 
@@ -215,7 +239,7 @@ class PanelArea {
     var origin: Offset by mutableStateOf(Offset.Zero)
     var size: IntSize by mutableStateOf(IntSize.Zero)
     var moving: Panel? by mutableStateOf(null)
-    var docking: Pair<Side, Dp>? by mutableStateOf(null)
+    var docking: Docking? by mutableStateOf(null)
 
     /** While a panel is carried to an edge with other panels, the height in the window it would go in among them. */
     var slot: Float? by mutableStateOf(null)
@@ -232,6 +256,9 @@ class PanelArea {
      */
     val over = mutableStateMapOf<Any, Rect>()
 }
+
+/** Where a carried panel would dock if let go now: the edge, in the stack at its top or its bottom, and how wide it is. */
+data class Docking(val side: Side, val bottom: Boolean, val width: Dp)
 
 /** Keeps where the element it modifies is drawn in [area]'s [PanelArea.over] under [key], while it [stands] still, until it leaves. */
 @Composable
@@ -325,7 +352,12 @@ private fun rememberCarrying(panel: Panel, places: PanelPlaces): Carrying {
     // Where on the title bar it was taken hold of.
     var grip by remember { mutableStateOf(Offset.Zero) }
     val pointer = { bounds.top + grip.y + shift.y }
-    fun docked(side: Side) = places.order.filter { it != panel && places[it].side == side && places[it].at == null }
+    fun docked(side: Side, bottom: Boolean) = places.order.filter {
+        it != panel && places[it].side == side && places[it].at == null && places[it].bottom == bottom && it in area.bounds
+    }
+
+    // Let go in the viewport's lower half, it docks in the stack at the edge's bottom.
+    fun lower() = pointer() - area.origin.y > area.size.height / 2f
     fun dropped(shifted: Offset): Pair<DpOffset, Side?> {
         val near = with(density) { DOCK_NEAR.toPx() }
         val gap = with(density) { PANEL_GAP.toPx() }
@@ -342,21 +374,29 @@ private fun rememberCarrying(panel: Panel, places: PanelPlaces): Carrying {
     }
     fun let() {
         val (at, side) = dropped(shift)
-        // Docked, it goes before the first panel of that edge whose middle is below the pointer.
+        // Docked, it goes before the first panel of that stack whose middle is below the pointer, else after its last.
+        val bottom = side != null && lower()
         side?.let {
-            places.move(panel, docked(it).firstOrNull { other -> area.bounds[other]?.let { b -> b.center.y > pointer() } == true })
+            val stack = docked(it, bottom)
+            val before = stack.firstOrNull { other -> area.bounds[other]?.let { b -> b.center.y > pointer() } == true }
+            val rest = places.order - panel
+            places.move(panel, before ?: stack.lastOrNull()?.let { last -> rest.getOrNull(rest.indexOf(last) + 1) })
         }
-        places[panel] = places[panel].copy(side = side ?: places[panel].side, at = if (side == null) at else null)
+        places[panel] = places[panel].copy(
+            side = side ?: places[panel].side,
+            at = if (side == null) at else null,
+            bottom = if (side == null) places[panel].bottom else bottom,
+        )
         shift = Offset.Zero
         area.moving = null
         area.docking = null
         area.slot = null
     }
 
-    // Among the other panels at [side], the height the pointer would put it at: in the gap before the first whose
-    // middle is below the pointer, or after the last; null where there are none.
-    fun slotAt(side: Side): Float? {
-        val others = docked(side).mapNotNull { area.bounds[it] }
+    // Among the other panels of the stack at [side], the height the pointer would put it at: in the gap before the first
+    // whose middle is below the pointer, or after the last; null where there are none.
+    fun slotAt(side: Side, bottom: Boolean): Float? {
+        val others = docked(side, bottom).mapNotNull { area.bounds[it] }
         val half = with(density) { PANEL_GAP.toPx() } / 2
         return others.firstOrNull { it.center.y > pointer() }?.let { it.top - half } ?: others.lastOrNull()?.let { it.bottom + half }
     }
@@ -388,8 +428,8 @@ private fun rememberCarrying(panel: Panel, places: PanelPlaces): Carrying {
                     if (carried) {
                         change.consume()
                         shift = pulled
-                        area.docking = dropped(shift).second?.let { it to places[panel].width }
-                        area.slot = area.docking?.let { (side, _) -> slotAt(side) }
+                        area.docking = dropped(shift).second?.let { Docking(it, lower(), places[panel].width) }
+                        area.slot = area.docking?.let { slotAt(it.side, it.bottom) }
                     }
                 }
             } finally {
@@ -397,6 +437,8 @@ private fun rememberCarrying(panel: Panel, places: PanelPlaces): Carrying {
             }
         }
     }
+    // A panel gone, as the inspector with nothing selected is, holds no place among the others.
+    DisposableEffect(panel) { onDispose { area.bounds -= panel } }
     val drawn = Modifier.onGloballyPositioned {
         if (shift == Offset.Zero) {
             bounds = it.boundsInWindow()
@@ -454,37 +496,48 @@ fun Tip(text: String) = Surface(
 }
 
 /**
- * The panels on one [side], top to bottom, sharing the height between them; [top] goes first, and [bottom], where there
- * is one, stands at the very bottom, the panels sharing what height it leaves.
+ * The panels on one [side] that [shows], sharing the height between them: [top] first, then the stack docked at the
+ * top, and packed against the bottom the stack docked there (owner report 325), then [bottom], where there is one.
+ * Each panel draws as one element, so the arrangement knows where the bottom's begin.
  */
 @Composable
 fun PanelColumn(
     side: Side,
     places: PanelPlaces,
     modifier: Modifier = Modifier,
+    shows: (Panel) -> Boolean = { true },
     top: @Composable () -> Unit = {},
     bottom: (@Composable () -> Unit)? = null,
     panel: @Composable ColumnScope.(Panel) -> Unit,
 ) {
-    Column(
-        modifier.fillMaxHeight(),
-        horizontalAlignment = if (side == Side.LEFT) Alignment.Start else Alignment.End,
-        verticalArrangement = if (bottom == null) Arrangement.spacedBy(PANEL_GAP) else LastAtBottom,
-    ) {
-        top()
-        places.order.filter { places[it].side == side && places[it].at == null }.forEach { panel(it) }
-        bottom?.invoke()
+    val (low, high) = places.order.filter { places[it].side == side && places[it].at == null && shows(it) }.partition { places[it].bottom }
+    val align = if (side == Side.LEFT) Alignment.Start else Alignment.End
+    val arrangement = remember(high.size) { TopAndBottom(1 + high.size) }
+    Column(modifier.fillMaxHeight(), horizontalAlignment = align, verticalArrangement = arrangement) {
+        Column(horizontalAlignment = align) { top() }
+        high.forEach { panel(it) }
+        low.forEach { panel(it) }
+        Column(horizontalAlignment = align) { bottom?.invoke() }
     }
 }
 
-/** Spaced by [PANEL_GAP] from the top, but for the last, which stands at the bottom. */
-private object LastAtBottom : Arrangement.Vertical {
+/** Spaced by [PANEL_GAP], the first [upper] from the top and the rest packed against the bottom. */
+private class TopAndBottom(private val upper: Int) : Arrangement.Vertical {
     override val spacing = PANEL_GAP
 
     override fun Density.arrange(totalSize: Int, sizes: IntArray, outPositions: IntArray) {
         val gap = spacing.roundToPx()
-        sizes.indices.forEach { index -> outPositions[index] = if (index == 0) 0 else outPositions[index - 1] + sizes[index - 1] + gap }
-        if (sizes.isNotEmpty()) outPositions[sizes.lastIndex] = totalSize - sizes.last()
+        var y = 0
+        sizes.indices.take(upper).forEach { index ->
+            outPositions[index] = y
+            y += sizes[index] + gap
+        }
+        y = totalSize
+        sizes.indices.drop(upper).reversed().forEach { index ->
+            y -= sizes[index]
+            outPositions[index] = y
+            y -= gap
+        }
     }
 }
 
@@ -499,20 +552,27 @@ fun FloatingPanels(
     width: Dp,
     height: Dp,
     anchored: (side: Side, top: Boolean) -> Dp,
+    shows: (Panel) -> Boolean = { true },
     panel: @Composable ColumnScope.(Panel) -> Unit,
 ) {
     val area = LocalPanelArea.current
-    area.docking?.let { (side, wide) ->
+    area.docking?.let { (side, bottom, wide) ->
         val colors = MaterialTheme.colorScheme
-        Box(Modifier.fillMaxHeight().width(width).padding(PANEL_GAP)) {
+        // The half of the edge whose stack it would join.
+        Column(Modifier.fillMaxHeight().width(width).padding(PANEL_GAP)) {
+            if (bottom) Spacer(Modifier.weight(1f))
             Box(
-                Modifier.align(if (side == Side.LEFT) Alignment.TopStart else Alignment.TopEnd)
-                    .padding(top = anchored(side, true), bottom = anchored(side, false))
-                    .width(wide).fillMaxHeight()
+                Modifier.align(if (side == Side.LEFT) Alignment.Start else Alignment.End)
+                    .padding(
+                        top = if (bottom) PANEL_GAP / 2 else anchored(side, true),
+                        bottom = if (bottom) anchored(side, false) else PANEL_GAP / 2,
+                    )
+                    .width(wide).weight(1f)
                     .testTag(DOCK_PLACE)
                     .background(colors.primary.copy(alpha = DOCK_FILL), MaterialTheme.shapes.medium)
                     .border(1.dp, colors.primary.copy(alpha = DOCK_EDGE), MaterialTheme.shapes.medium),
             )
+            if (!bottom) Spacer(Modifier.weight(1f))
         }
         // Among the panels there, the gap it would go in.
         area.slot?.let { slot ->
@@ -524,7 +584,7 @@ fun FloatingPanels(
             }
         }
     }
-    Panel.entries.forEach { floating ->
+    Panel.entries.filter(shows).forEach { floating ->
         val place = places[floating]
         val at = place.at ?: return@forEach
         val x = at.x.coerceIn(0.dp, (width - place.width).coerceAtLeast(0.dp))

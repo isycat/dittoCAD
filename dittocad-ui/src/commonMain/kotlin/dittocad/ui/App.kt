@@ -23,7 +23,9 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
@@ -34,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +52,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -77,8 +81,6 @@ import com.isycat.compose.components.PaletteItem
 import com.isycat.compose.components.SlimDialog
 import com.isycat.compose.ui.TitleBarWindow
 import dittocad.model.document.ElementId
-import dittocad.model.evaluation.makerOf
-import dittocad.viewport.FaceKey
 import kotlin.math.roundToInt
 import kotlin.time.Duration
 
@@ -99,6 +101,7 @@ const val STATUS_LINE = "status-line"
 @Composable
 fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = null, quit: () -> Unit = {}) {
     val typing = remember(workspace) { { focused: Boolean -> workspace.typing = focused } }
+    val typingPlace = remember { TypingPlace() }
     // Where the keyboard rests when no field has it, so keys reach the keymap from the start and after any field.
     val home = remember { FocusRequester() }
     // Whatever held the keyboard and went, as a closed palette or menu does, leaves it home, never with nothing.
@@ -107,20 +110,25 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
     workspace.files?.let { files -> LaunchedEffect(files) { files.serve() } }
     // The code theme is made once, as the window opens, and again only when another is chosen.
     LaunchedEffect(workspace.codeThemes) { workspace.codeThemes.load() }
+    LaunchedEffect(workspace.fileTypes) { workspace.fileTypes.look() }
     DittoTheme {
         CompositionLocalProvider(
             LocalTyping provides typing,
+            LocalTypingPlace provides typingPlace,
             LocalHome provides home,
             LocalCodeTheme provides workspace.codeThemes.theme,
             LocalOrdering provides workspace.ordering,
+            LocalPopups provides workspace.popups,
         ) {
             val keys = Modifier.onFocusChanged { held = it.hasFocus }.focusRequester(home).focusable()
                 .onKeyEvent { handleKey(workspace, it) }
             val sideButtons = Modifier.pointerInput(workspace) { stepOnSideButtons(workspace) }
+                .pointerInput(typingPlace) { confirmOnPressOff(typingPlace, home) }
             Surface(Modifier.fillMaxSize().testTag(APP_ROOT).then(keys).then(sideButtons), color = MaterialTheme.colorScheme.background) {
                 Box {
                     Column(Modifier.fillMaxSize()) {
                         DittoTitleBar(workspace, window, icon)
+                        FileTypesBar(workspace.fileTypes)
                         when (val tab = workspace.shown) {
                             is Tab.Part -> key(tab.session) { PartScreen(workspace, tab.session) }
                             is Tab.Start -> StartPage(workspace, Modifier.weight(1f))
@@ -131,9 +139,31 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
                     val shown = workspace.shown
                     if (shown !is Tab.Part) NoticeBanner(workspace, shown, Modifier.align(Alignment.BottomCenter).padding(NOTICE_MARGIN))
                     if (workspace.paletteOpen) Palette(workspace)
+                    workspace.exporting?.let { session -> ExportDialog(workspace, session) }
+                    workspace.stepOpenings.asking?.let { StepOpeningDialog(it) }
                     workspace.closing?.let { tab -> ClosingDialog(workspace, tab) }
                     if (workspace.quitting) QuittingDialog(workspace, quit)
                 }
+            }
+        }
+    }
+}
+
+/**
+ * A press that starts off the text field that has the keyboard and leaves it there once it is done confirms the field,
+ * as Enter would, by taking the keyboard [home] (owner report 279); the press does what it does all the same, so a click
+ * on another row picks it. A press into another field takes the keyboard there itself, so it is left to do so.
+ */
+private suspend fun PointerInputScope.confirmOnPressOff(place: TypingPlace, home: FocusRequester) = awaitPointerEventScope {
+    var held: Any? = null
+    while (true) {
+        val event = awaitPointerEvent(PointerEventPass.Final)
+        val at = event.changes.first().position
+        when (event.type) {
+            PointerEventType.Press -> held = place.owner?.takeIf { place.off(at) }
+            PointerEventType.Release -> {
+                if (held != null && place.owner === held) home.requestFocus()
+                held = null
             }
         }
     }
@@ -165,7 +195,12 @@ fun handleKey(workspace: Workspace, event: KeyEvent): Boolean {
     // Ctrl held while a handle waits shows the planes through the origin, to reach one.
     val ctrl = event.key == Key.CtrlLeft || event.key == Key.CtrlRight
     if (ctrl) workspace.front?.view?.reaching?.planes = event.type == KeyEventType.KeyDown
-    if (event.type != KeyEventType.KeyDown) return false
+    return event.type == KeyEventType.KeyDown && keyDown(workspace, event)
+}
+
+/** A key pressed: Escape closes the newest popup first (report 328), then the keymap runs, as [handleKey] says. */
+private fun keyDown(workspace: Workspace, event: KeyEvent): Boolean {
+    if (event.key == Key.Escape && workspace.popups.closeNewest()) return true
     if (workspace.typing && !event.isCtrlPressed && !event.isAltPressed) return false
     // A size typed while a sketch tool draws takes the keys it types first.
     return workspace.front?.let { typedSize(it, event) } == true || keysOf(event)?.let(workspace::runKeys) == true
@@ -177,6 +212,8 @@ fun handleKey(workspace: Workspace, event: KeyEvent): Boolean {
  */
 @Composable
 private fun ColumnScope.PartScreen(workspace: Workspace, session: Session) {
+    // Every size is shown to the places the document shown sets.
+    SideEffect { Units.decimals = session.document.decimals }
     var menuAt by remember { mutableStateOf<Offset?>(null) }
     LaunchedEffect(session.view.turning) {
         session.view.turning?.let { direction ->
@@ -223,16 +260,8 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
             area.size = it.size
         },
     ) {
-        // A double click on a face opens what made it; on nothing, it goes back up one level: out of the element being
-        // edited in place, or out of the part to the document as a whole.
-        Viewport(session, menu = menu, opens = { face ->
-            when {
-                face != null -> open(session, face)
-                !session.view.inPart -> Unit
-                session.view.operation != null -> session.view.enter(session.view.editing)
-                else -> session.view.editing?.let { session.view.enter(session.part.element(it).parent) } ?: session.view.enterPart(null)
-            }
-        }, modifier = Modifier.fillMaxSize())
+        // A double click climbs one level: to what the click is on belongs to, whole, then into it (owner report 292).
+        Viewport(session, menu = menu, opens = { pick, before -> climb(session, pick, before) }, modifier = Modifier.fillMaxSize())
         StartList(workspace, session, Modifier.align(Alignment.Center))
         val (cube, bar) = workspace.panels.cube to workspace.panels.bar
         // How wide what stands at the bottom's middle is, so the status at the left's foot ends before it.
@@ -249,6 +278,8 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
                 if (cubeHere && cubeFirst != top) PlacedViewCube(session, workspace.panels)
             }
         }
+        // The inspector stands down with nothing selected, unless the settings keep it (owner report 324).
+        val shows = { panel: Panel -> panel != Panel.INSPECTOR || inspectorShows(workspace, session) }
         Row(Modifier.fillMaxSize().padding(PANEL_GAP)) {
             // A panel, the view cube or the action bar carried out of a column is drawn over the other column.
             val carried = area.moving?.let { workspace.panels[it].side } ?: area.anchorSlot?.from
@@ -258,6 +289,7 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
                     side,
                     workspace.panels,
                     Modifier.zIndex(if (carried == side) 1f else 0f),
+                    shows = shows,
                     top = { anchored(side, true) },
                     // No status bar (owner report 229): the status floats at the left's foot, the view menu at the right's.
                     bottom = {
@@ -288,7 +320,7 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
                 (if (bar.at(side, top) && actionBarShows(workspace, session)) ACTION_BAR_HEIGHT + PANEL_GAP else 0.dp) +
                 (if (side != null && !top) FLOATING_STATUS + PANEL_GAP else 0.dp)
         }
-        FloatingPanels(workspace.panels, maxWidth, maxHeight, anchoredAt) { panel -> PanelFor(panel, workspace, session) }
+        FloatingPanels(workspace.panels, maxWidth, maxHeight, anchoredAt, shows) { panel -> PanelFor(panel, workspace, session) }
         // What stands at the top's middle stands under the view cube and the action bar where they are there.
         val top = Modifier.align(Alignment.TopCenter).padding(top = PANEL_GAP + anchoredAt(null, true))
         EditingPath(session, workspace.keymap.keysFor(Commands.BACK), top)
@@ -305,21 +337,6 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
 }
 
 /**
- * Opens what a double click on [face] reaches: the element of the part, or of the element being edited, that the face
- * was made in, for editing in place; or, for a face made by one of its own features, that feature in the inspector.
- */
-private fun open(session: Session, face: FaceKey) {
-    if (!session.view.inPart) return session.view.enterPart(session.view.drawing.partOf(face.body))
-    val feature = makerOf(face.face.name)
-    val element = session.part.childOf(session.view.editing, feature)
-    when {
-        element != null -> session.view.enter(element)
-        session.view.operation == null && session.hasContext(feature) -> session.view.enter(session.view.editing, feature)
-        else -> session.view.select(Selection.Feature(feature))
-    }
-}
-
-/**
  * Where editing is, at the top of the viewport, while an element is edited in place or one part of several is: the
  * document, the part, then each element down to the one being edited, a click on any going back to it, and a button
  * that goes back up one, as [keys] do.
@@ -327,29 +344,37 @@ private fun open(session: Session, face: FaceKey) {
 @Composable
 private fun EditingPath(session: Session, keys: String?, modifier: Modifier) {
     val editing = session.view.editing
-    val operation = session.view.operation?.let { id -> session.part.features.firstOrNull { it.id == id } }
+    val operation = session.view.operation?.let { id -> session.part.featureOrNull(id) }
     // A sketch open is the innermost edit context, the last step of the path, as an element or an operation is.
-    val sketch = session.view.sketch.feature?.let { id -> session.part.features.firstOrNull { it.id == id } }
+    val sketch = session.view.sketch.feature?.let { id -> session.part.featureOrNull(id) }
     val inside = editing != null || operation != null || sketch != null
     if (!session.view.inPart || (!inside && session.document.parts.size < 2)) return
     val part = session.part
     val path = editing?.let { (listOf(it) + part.ancestors(it)).reversed() }.orEmpty()
     FloatingSurface(modifier.testTag(EDITING_PATH)) {
         Row(Modifier.padding(start = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Crumb(session.title, current = false) { session.view.enterPart(null) }
+            Crumb(Icons.Outlined.Description, "Document", session.title, current = false) { session.view.enterPart(null) }
             PathArrow()
-            Crumb(part.name, current = editing == null && operation == null && sketch == null) { session.view.enter(null) }
+            Crumb(Icons.Outlined.ViewInAr, "Part", part.name, current = editing == null && operation == null && sketch == null) {
+                session.view.enter(null)
+            }
             path.forEach { id ->
                 PathArrow()
-                Crumb(part.element(id).name, current = id == editing && operation == null && sketch == null) { session.view.enter(id) }
+                Crumb(
+                    Icons.Outlined.Category,
+                    "Element",
+                    part.element(id).name,
+                    current =
+                    id == editing && operation == null && sketch == null,
+                ) { session.view.enter(id) }
             }
             operation?.let {
                 PathArrow()
-                Crumb(it.name, current = sketch == null) { session.view.sketch.open(null) }
+                Crumb(iconOf(it), kindOf(it), it.name, current = sketch == null) { session.view.sketch.open(null) }
             }
             sketch?.let {
                 PathArrow()
-                Crumb(it.name, current = true) {}
+                Crumb(iconOf(it), kindOf(it), it.name, current = true) {}
             }
             val parent = editing?.let { part.element(it).parent }
             val up = when {
@@ -376,17 +401,23 @@ private fun PathArrow() =
     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(PATH_ARROW), tint = MaterialTheme.colorScheme.outline)
 
 @Composable
-private fun Crumb(text: String, current: Boolean, onClick: () -> Unit) {
+private fun Crumb(icon: ImageVector, level: String, text: String, current: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Text(
-        text,
-        style = MaterialTheme.typography.labelLarge,
-        color = if (current) colors.onSurface else colors.primary,
-        modifier = Modifier.clip(
-            MaterialTheme.shapes.small,
-        ).pointerTarget().clickable(enabled = !current, onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp),
-    )
+    val tint = if (current) colors.onSurface else colors.primary
+    Row(
+        Modifier.clip(MaterialTheme.shapes.small).pointerTarget().clickable(enabled = !current, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(icon, level, Modifier.size(PATH_ARROW), tint = tint)
+        Text(text, style = MaterialTheme.typography.labelLarge, color = tint)
+    }
 }
+
+/** Whether the inspector shows: something is selected, or the settings keep it for nothing selected too. */
+fun inspectorShows(workspace: Workspace, session: Session): Boolean =
+    session.view.selection != Selection.Empty || workspace.panels.inspectorAlways
 
 /** Marks where editing in place is, at the top of the viewport. */
 const val EDITING_PATH = "editing-path"
@@ -478,6 +509,7 @@ private fun ContextMenu(workspace: Workspace, at: Offset, close: () -> Unit) {
     if (groups.isEmpty()) return close()
     Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
         DropdownMenu(expanded = true, onDismissRequest = close) {
+            ClosesOnEscape(close)
             groups.forEachIndexed { index, group ->
                 if (index > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
                 group.forEach { CommandMenuItem(workspace, it, close) }
@@ -531,6 +563,21 @@ private fun ClosingDialog(workspace: Workspace, tab: Tab.Part) {
     }
 }
 
+/** Asks whether a .step that carries a dittoCAD document opens as the document or as STEP (owner report 299). */
+@Composable
+private fun StepOpeningDialog(opening: StepOpening) {
+    val answers = listOf(
+        DialogAnswer("Open as STEP") { opening.answer.complete(false) },
+        DialogAnswer("Open the document", primary = true) { opening.answer.complete(true) },
+    )
+    Confirmation(
+        "Open STEP",
+        "${opening.name} carries a dittoCAD document",
+        "Open the document to edit it and save it back into this .step, or open as STEP to import its solids alone.",
+        answers,
+    ) { opening.answer.complete(null) }
+}
+
 /** Asks before the window closes on parts with changes not saved. */
 @Composable
 private fun QuittingDialog(workspace: Workspace, quit: () -> Unit) {
@@ -544,10 +591,15 @@ private fun QuittingDialog(workspace: Workspace, quit: () -> Unit) {
     }
 }
 
-/** The app's one dialog (owner report 271): compose-lib's slim one, on the floating surface. */
+/**
+ * The app's one dialog (owner report 271): compose-lib's slim one, opaque, as a question over the whole window is; only
+ * what floats over the model is see-through (owner report 332).
+ */
 @Composable
-private fun Confirmation(title: String, question: String, detail: String, answers: List<DialogAnswer>, close: () -> Unit) =
-    SlimDialog(title, question, detail, answers, close, Modifier.testTag(CONFIRMATION), surface = floatingColour())
+private fun Confirmation(title: String, question: String, detail: String, answers: List<DialogAnswer>, close: () -> Unit) {
+    ClosesOnEscape(close)
+    SlimDialog(title, question, detail, answers, close, Modifier.testTag(CONFIRMATION))
+}
 
 /** Marks the questions asked over the window. */
 const val CONFIRMATION = "confirmation"
@@ -566,6 +618,7 @@ private fun Palette(workspace: Workspace) {
         ) { workspace.runCommand(command.id) }
     }
     val found = workspace.front?.let(::partItems).orEmpty()
+    ClosesOnEscape { workspace.paletteOpen = false }
     CommandPalette(items + found, onDismiss = {
         workspace.paletteOpen = false
     }, placeholder = "Search commands, elements, features and parameters")

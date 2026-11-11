@@ -1,0 +1,78 @@
+package dittocad.model
+
+import dittocad.exchange.step.StepExport
+import dittocad.exchange.step.StepImport
+import dittocad.exchange.step.StepPart
+import dittocad.exchange.step.StepSolid
+import dittocad.kernel.check.MassProperties
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.BodyId
+import dittocad.model.document.DocumentFormat
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.Part
+import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.dissolving
+import dittocad.model.exchange.StepDocuments
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** An imported file's solids are volumes of their own (owner report 301): named as the file names them, placed, movable, dissolvable. */
+class ImportedVolumesTest {
+    private val block = Solids.box(Vec3(10.0, 4.0, 2.0), "block", Frame.WORLD).orThrow()
+    private val base = Solids.box(Vec3(40.0, 30.0, 5.0), "base", Frame.WORLD).orThrow()
+
+    /** A stand: a base, and a block used twice, the second turned a quarter about z and moved 50 along x. */
+    private val text = StepExport.writeAssembly(
+        "stand",
+        listOf(
+            StepPart("Base", listOf(StepSolid("base", base))),
+            StepPart("Block", listOf(StepSolid("block", block)), listOf(Frame.WORLD, Frame(Vec3(50.0, 0.0, 0.0), Vec3.Y, -Vec3.X))),
+        ),
+        "2026-11-11T00:00:00",
+    )
+
+    private val opened = StepDocuments.read(text, "stand.step").document
+    private val part = opened.parts.single()
+
+    @Test
+    fun eachUseOfEachSolidIsAVolumeOfItsOwnInAnElementNamedAfterTheFile() {
+        val element = part.elements.single()
+        assertEquals("stand", element.name)
+        assertEquals(listOf("Base", "Block", "Block 2"), part.features.map { it.name }, "named as the file names each use")
+        assertTrue(part.features.all { it.element == element.id })
+        val evaluation = Evaluator().evaluate(part)
+        assertEquals(emptyList(), evaluation.problems)
+        assertEquals(part.features.map { BodyId.of(it.id) }, evaluation.bodies.keys.toList(), "each the volume of its own feature")
+        // The same solids, in the same places, as the whole file reads.
+        StepImport.read(text).zip(evaluation.bodies.values) { whole, own ->
+            assertEquals(MassProperties.of(whole.body).volume, MassProperties.of(own).volume)
+            assertTrue(whole.body.bounds.min.distanceTo(own.bounds.min) <= 1e-12)
+            assertTrue(whole.body.bounds.max.distanceTo(own.bounds.max) <= 1e-12)
+        }
+        assertEquals(opened, DocumentFormat.decode(DocumentFormat.encode(opened)), "saved and read back as it was")
+    }
+
+    @Test
+    fun aVolumeMovesByItsOriginAndTheElementDissolvesIntoItsVolumes() {
+        val turned = part.features[2]
+        val moved = part.copy(
+            features = part.features.map {
+                val imported = it.definition as FeatureDefinition.Imported
+                if (it == turned) it.copy(definition = imported.copy(origin = listOf("1 mm", "2 mm", "3 mm"))) else it
+            },
+        )
+        val before = Evaluator().evaluate(part).bodies.getValue(BodyId.of(turned.id)).bounds
+        val after = Evaluator().evaluate(moved).bodies.getValue(BodyId.of(turned.id)).bounds
+        val shift = after.min - before.min
+        assertTrue(abs(shift.x - 1.0) <= 1e-12 && abs(shift.y - 2.0) <= 1e-12 && abs(shift.z - 3.0) <= 1e-12, "$shift")
+        val dissolved = moved.dissolving(part.elements.single().id)
+        assertTrue(dissolved.elements.isEmpty())
+        assertTrue(dissolved.features.all { it.element == null }, "plain volumes of the part")
+        val bounds = { of: Part -> Evaluator().evaluate(of).bodies.mapValues { it.value.bounds } }
+        assertEquals(bounds(moved), bounds(dissolved))
+    }
+}

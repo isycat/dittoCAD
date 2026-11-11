@@ -11,7 +11,8 @@ import kotlin.math.PI
  * within one turn from its surface's seam, and STEP has no seam to say where. The boundary is sampled; at each sample the
  * face lies to the left of its loop, seen from outside, so the side of the angle it lies on is known there. Between two
  * neighbouring sampled angles the face covers the tube or leaves it; the seam goes in the middle of the widest stretch no
- * sample shows the face entering. A face round the whole tube leaves no such stretch and is not read.
+ * sample shows the face entering. An edge's ends are corners, where the face's side is that of the next edge as much as
+ * this one: they mark angles, never sides. A face round the whole tube leaves no such stretch and is not read.
  */
 internal fun seamed(torus: Torus, loops: List<Loop>, forward: Boolean, face: String): Torus {
     val samples = loops.flatMap { it.coedges }.flatMap { coedge ->
@@ -24,16 +25,8 @@ internal fun seamed(torus: Torus, loops: List<Loop>, forward: Boolean, face: Str
             val outward = torus.normal(uv).let { if (forward) it else -it }
             val alongTube = torus.derivatives(uv).second.normalized()
             val side = (outward cross tangent).normalized() dot alongTube
-            Sample(
-                wrapped(uv.y, -PI, TWO_PI),
-                if (side > SIDE_CLEAR) {
-                    1
-                } else if (side < -SIDE_CLEAR) {
-                    -1
-                } else {
-                    0
-                },
-            )
+            val corner = k == 0 || k == SEAM_SAMPLES
+            Sample(wrapped(uv.y, -PI, TWO_PI), if (corner) 0 else sideOf(side))
         }
     }.sortedBy { it.angle }
     val angles = samples.fold(emptyList<Stop>()) { stops, sample ->
@@ -52,6 +45,13 @@ internal fun seamed(torus: Torus, loops: List<Loop>, forward: Boolean, face: Str
     val open = gaps.filter { !it.entered }.maxByOrNull { it.to - it.from }
         ?: throw StepException("$face runs round the whole tube of its torus, which is not read yet")
     return torus.copy(seam = wrapped((open.from + open.to) / 2, -PI, TWO_PI))
+}
+
+/** Which side of the tube's angle the face lies on, where it clearly does: 1 above, -1 below, 0 neither. */
+private fun sideOf(side: Double): Int = when {
+    side > SIDE_CLEAR -> 1
+    side < -SIDE_CLEAR -> -1
+    else -> 0
 }
 
 private data class Sample(val angle: Double, val side: Int)

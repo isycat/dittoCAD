@@ -31,6 +31,7 @@ import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 import java.io.File
 import kotlin.random.Random
+import kotlin.system.exitProcess
 
 private fun box(x: Double, y: Double, z: Double, at: Vec3 = Vec3.ZERO, name: String = "box"): Body =
     Solids.box(Vec3(x, y, z), name, Frame(at, Vec3.X, Vec3.Y)).orThrow()
@@ -319,10 +320,20 @@ private fun solverTimings(): List<Timing> {
  * 25-plate part alone.
  */
 fun main(args: Array<String>) {
+    if (args.getOrNull(1) == "step") {
+        val report = stepReport(args[2], args.getOrNull(3)?.toLong() ?: DEFAULT_STEP_LIMIT)
+        print(report)
+        File(args[0]).apply { parentFile.mkdirs() }.writeText(report)
+        exitProcess(0)
+    }
     val timings = when (args.getOrNull(1)) {
         "scripts" -> listOf(coldScriptTiming()) + scriptTimings() + styleTimings() + compileTimings()
         "kernel" -> kernelTimings() + scaleTimings()
-        "plates" -> platesTimings()
+        "plates" -> {
+            // The part itself, beside the timings, for opening in the app or for another bench.
+            args.firstOrNull()?.let { File(it).resolveSibling("plates.dittocad").apply { parentFile.mkdirs() }.writeText(platesFile()) }
+            platesTimings()
+        }
         else -> {
             val cold = coldScriptTiming()
             kernelTimings() + modelTimings() + scaleTimings() + platesTimings() + listOf(cold) + scriptTimings() + styleTimings() +
@@ -330,18 +341,28 @@ fun main(args: Array<String>) {
         }
     }
     val report = buildString {
-        appendLine("| Operation | Runs | Median ms | Best ms |")
-        appendLine("|---|---:|---:|---:|")
-        timings.forEach { appendLine("| ${it.name} | ${it.runs} | ${"%.3f".format(it.medianMillis)} | ${"%.3f".format(it.bestMillis)} |") }
+        appendLine("| Operation | Runs | Median ms | Best ms | Budget ms |")
+        appendLine("|---|---:|---:|---:|---:|")
+        timings.forEach {
+            val budget = it.budgetMillis?.let { most -> "%.0f".format(most) + if (it.over) " OVER" else "" }.orEmpty()
+            appendLine("| ${it.name} | ${it.runs} | ${"%.3f".format(it.medianMillis)} | ${"%.3f".format(it.bestMillis)} | $budget |")
+        }
         appendLine()
         val processors = Runtime.getRuntime().availableProcessors()
         appendLine("JVM ${System.getProperty("java.version")}, $processors logical processors, single thread.")
     }
     print(report)
     args.firstOrNull()?.let { File(it).apply { parentFile.mkdirs() }.writeText(report) }
+    // A timing past its budget has grown back: the run fails, so it is seen.
+    val over = timings.filter { it.over }
+    if (over.isNotEmpty()) {
+        System.err.println("Over budget: ${over.joinToString { it.name }}")
+        exitProcess(1)
+    }
 }
 
 private const val STEP = 1e-3
+private const val DEFAULT_STEP_LIMIT = 120L
 private const val GRID = 5.0
 private const val GRID_CASES = 100
 private const val CHORD = 0.02

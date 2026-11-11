@@ -25,7 +25,9 @@ import androidx.compose.ui.unit.dp
 fun StartList(workspace: Workspace, session: Session, modifier: Modifier = Modifier) {
     val empty = session.part.features.isEmpty() && session.part.elements.isEmpty()
     val offered = empty && session.view.inPart
-    if (!offered || session.view.startDismissed || session.view.sketch.feature != null) return
+    val view = session.view
+    val busy = view.sketch.feature != null || view.waitsForAPick()
+    if (!offered || view.startDismissed || busy) return
     val colors = MaterialTheme.colorScheme
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -51,3 +53,6 @@ const val START_LIST = "start-list"
 // What an empty part starts with.
 private val STARTS = listOf(SketchCommands.NEW_SKETCH, Commands.ADD_BOX, Commands.ADD_CYLINDER, Commands.NEW_ELEMENT)
 private val START_WIDTH = 280.dp
+
+/** Whether something started waits for a pick on the model, as a new sketch waits for its plane: the card stands down (report 334). */
+private fun PartView.waitsForAPick(): Boolean = sketch.placing || pickingFace != null || pickingCurves != null || reaching != null

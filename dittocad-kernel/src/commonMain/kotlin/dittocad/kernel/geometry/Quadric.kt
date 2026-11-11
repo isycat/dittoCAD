@@ -3,6 +3,8 @@ package dittocad.kernel.geometry
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
@@ -33,7 +35,7 @@ internal fun Sphere.quadric(origin: Vec3): Quadric {
  * with `θ = m - w cos φ` over the span `m ± w` and the root's sign that of `sin φ`, so its parameter is smooth through
  * the turning points.
  */
-internal fun rulingBranches(cylinder: Cylinder, other: Surface, quadric: Quadric): SurfaceIntersection.Curves {
+internal fun rulingBranches(cylinder: Cylinder, other: Surface, quadric: Quadric, tolerance: Tolerance): SurfaceIntersection.Curves {
     val q1 = cylinder.frame.x * cylinder.radius
     val q2 = cylinder.frame.y * cylinder.radius
     val w = cylinder.frame.z
@@ -53,8 +55,24 @@ internal fun rulingBranches(cylinder: Cylinder, other: Surface, quadric: Quadric
     val at = { theta: Double, sign: Double -> cylinder.point(Vec2(theta, height(theta, sign))) }
     val meeting = Meeting(cylinder, other)
     val zeros = discriminant.zeros()
-    val touchAngles = zeros.filter { it.double && discriminant.bendAt(it.at) > 0.0 }.map { it.at }
-    val crossings = zeros.filterNot { it.double }.map { it.at }
+    // The two roots at an angle lie 2 √D / a apart: where that comes within the tolerance without reaching zero, they touch.
+    val grazing = discriminant.grazes((a * tolerance.linear / 2).let { it * it }).filter { graze ->
+        zeros.none {
+            abs(wrapped(it.at - graze, -PI, TWO_PI)) <=
+                SAME_ANGLE
+        }
+    }
+    // Two crossings with nothing between them but a sliver thinner than the tolerance are one touching point, which
+    // rounding in the surfaces' places pushed through: an arc of the cylinder that wide rises 2 r sin²(width / 4).
+    val simple = zeros.filterNot { it.double }.map { it.at }
+    val slivers = simple.indices.map { it to (it + 1) % simple.size }.filter { (i, j) ->
+        val width = wrapped(simple[j] - simple[i], 0.0, TWO_PI)
+        i != j && discriminant(simple[i] + width / 2) < 0.0 &&
+            sin(width / QUARTER).let { 2 * cylinder.radius * it * it } <= tolerance.linear
+    }
+    val touchAngles = zeros.filter { it.double && discriminant.bendAt(it.at) > 0.0 }.map { it.at } + grazing +
+        slivers.map { (i, j) -> wrapped(simple[i] + wrapped(simple[j] - simple[i], 0.0, TWO_PI) / 2, 0.0, TWO_PI) }
+    val crossings = simple.filterIndexed { index, _ -> slivers.none { (i, j) -> index == i || index == j } }
     val touched = { from: Double, to: Double -> touchAngles.any { wrapped(it, from, TWO_PI) < from + (to - from) } }
     val plain = when {
         crossings.isEmpty() && (discriminant(0.0) <= 0.0 || touchAngles.isNotEmpty()) -> emptyList()
@@ -81,4 +99,8 @@ internal fun rulingBranches(cylinder: Cylinder, other: Surface, quadric: Quadric
 }
 
 private const val REGION_SAMPLES = 64
+private const val QUARTER = 4.0
+
+/** Angles this close are one: a minimum found beside a zero is that zero. */
+private const val SAME_ANGLE = 1e-6
 private const val REGION_MARGIN = 0.25

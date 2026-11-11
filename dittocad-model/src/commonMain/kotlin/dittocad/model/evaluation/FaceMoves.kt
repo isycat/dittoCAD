@@ -1,5 +1,6 @@
 package dittocad.model.evaluation
 
+import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
@@ -18,6 +19,30 @@ import dittocad.model.document.Part
 fun Part.pressingOrPulling(face: FaceName, distance: String, element: ElementId? = null, body: BodyId? = null): Pair<Part, FeatureId> {
     val definition = FeatureDefinition.FaceMove(FaceReference(face.value), distance, body)
     return adding(definition.word, definition, element = element)
+}
+
+/**
+ * The body [on] as it stands just before the face move [moving] of [part] applies, or, where that is null, just before
+ * a new face move of [face] would: what the features ordered before it left, from this evaluation's own results, so
+ * those after it, a blend round its edges, a draft, a shell, follow the move rather than limit it (report 311). A new
+ * face move takes its place by the part's order as dependencies, priorities and effects give it, the faces sketches lie
+ * on aside. Null where nothing before it left the body.
+ */
+fun Evaluation.bodyBeforeFaceMove(part: Part, face: FaceName, on: BodyId, moving: FeatureId?): Body? {
+    val before: Set<FeatureId> = if (moving != null) {
+        order.takeWhile { it != moving }.toSet()
+    } else {
+        val maker = part.features.firstOrNull { it.id == makerOf(face) }
+        val (with, id) = part.pressingOrPulling(face, "0 mm", maker?.element, on.takeIf { it in derived })
+        val steps = scopeOrder(with, maker?.element) { emptyList() }.first
+        steps.takeWhile { it != Step.Apply(id) }.flatMap { step ->
+            when (step) {
+                is Step.Apply -> listOf(step.feature)
+                is Step.Include -> part.within(step.element).let { inside -> part.features.filter { it.element in inside }.map { it.id } }
+            }
+        }.toSet()
+    }
+    return order.asReversed().firstNotNullOfOrNull { id -> featureBodies[id]?.get(on)?.takeIf { id in before } }
 }
 
 /** Whether this face move cuts, the face pushed in: its distance is written negative. */

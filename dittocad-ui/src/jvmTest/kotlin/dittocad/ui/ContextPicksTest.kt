@@ -53,6 +53,8 @@ class ContextPicksTest {
         val at = assertNotNull(session.view.camera.project(Vec3(x, y, z), size.width, size.height)).pixel.let {
             Offset(it.x.toFloat(), it.y.toFloat())
         }
+        // Clicks apart in time, so a second on the same place is a click of its own, not a double click.
+        mainClock.advanceTimeBy(CLICKS_APART)
         view.performMouseInput { moveTo(at) }
         waitForIdle()
         view.performMouseInput { click(at) }
@@ -184,9 +186,12 @@ class ContextPicksTest {
 }
 
 /** A sketch of lines through [corners] in turn, joined back to the first where [closed], its ids counted [from]. */
-private fun lines(corners: List<Pair<Double, Double>>, closed: Boolean = false, from: Int = 1): SketchDefinition {
+internal fun lines(corners: List<Pair<Double, Double>>, closed: Boolean = false, from: Int = 1): SketchDefinition {
     val points = corners.mapIndexed { i, (x, y) -> SketchPoint(SketchPointId("P${from + i}"), x, y) }
     val ends = points.zipWithNext() + if (closed) listOf(points.last() to points.first()) else emptyList()
     val curves = ends.mapIndexed { i, (a, b) -> SketchCurve.Line(SketchCurveId("C${from + points.size + i}"), a.id, b.id) }
     return SketchDefinition(points = points, curves = curves, nextId = from + points.size + curves.size)
 }
+
+/** Time enough between two clicks for the second not to make a double click. */
+internal const val CLICKS_APART = 1_000L

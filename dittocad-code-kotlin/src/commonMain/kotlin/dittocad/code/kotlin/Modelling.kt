@@ -54,7 +54,12 @@ internal class ScriptFailure(val reason: String, val position: SourcePosition) :
 internal enum class ScriptType(val written: String, val dimension: Dimension? = null) {
     LENGTH("Length", Dimension.LENGTH),
     ANGLE("Angle", Dimension.ANGLE),
-    SOLID("Solid"),
+
+    /**
+     * A volume of the model: what `box(...)`, a Boolean or a move gives, and what `val block by volume(...)` declares;
+     * one type, so what a script holds is a `Volume` however it was made (owner report 277).
+     */
+    SOLID("Volume"),
 
     /** What `param(20.mm)` gives: a length parameter to declare by delegation, `val size by param(20.mm)`. */
     LENGTH_PARAMETER("LengthParameter"),
@@ -63,14 +68,11 @@ internal enum class ScriptType(val written: String, val dimension: Dimension? = 
     /** A length times a length, `width * depth`; its square root is a length again. */
     AREA("Area", Dimension.AREA),
 
-    /** A cubic measure, an area times a length; its cube root is a length again. Not a volume of the model: that is a [VOLUME_DECLARATION]. */
+    /** A cubic measure, an area times a length; its cube root is a length again. Not a volume of the model: that is a [SOLID]. */
     VOLUME("VolumeMeasure", Dimension.VOLUME),
 
     /** An outline on the XY plane to revolve: `rectangle(10.mm, 30.mm).at(10.mm, 0.mm)`. */
     PROFILE("Profile"),
-
-    /** What `volume(box(...))` gives: a volume of the model to declare by delegation, `val block by volume(...)`. */
-    VOLUME_DECLARATION("Volume"),
 
     /** One of the model's axes, `X`, `Y` or `Z`, to pattern along or round. */
     AXIS("Axis"),
@@ -542,26 +544,24 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
     } + volumes()
 
     /**
-     * `val block by volume(box(...))` declares the volume `block`: `volume` gives a declaration to delegate to, its
-     * `provideDelegate` declares the volume under the property's name, and `getValue` reads its solid. A volume named
-     * as it is made, in a loop, is declared by its name written out: `volume("b$i", box(...))`.
+     * `val block by volume(box(...))` declares the volume `block`: `volume` gives the volume, and a volume delegated to
+     * declares itself under the property's name, its `provideDelegate`, and reads as itself, its `getValue`. A volume
+     * named as it is made, in a loop, is declared by its name written out: `volume("b$i", box(...))`.
      */
     private fun volumes(): List<CustomFunctionDefinition> {
-        val (s, d) = ScriptType.SOLID.written to ScriptType.VOLUME_DECLARATION.written
+        val s = ScriptType.SOLID.written
         return listOf(
             global(Declarer.VOLUME.written, "Unit", listOf("name" to "String", "solid" to s)) { i, args ->
                 run.declareBody((args[0] as StringValue).value, solidOf(args[1]), i)
                 UnitValue
             },
-            global(Declarer.VOLUME.written, d, listOf("solid" to s)) { i, args ->
-                DelegatedValue(solidOf(args[0]), ScriptType.VOLUME_DECLARATION.clazz, symbolTable = i.symbolTable())
-            },
-            operator(d, "provideDelegate", d, "Any?", "KProperty<*>") { i, subject, args ->
+            global(Declarer.VOLUME.written, s, listOf("solid" to s)) { i, args -> solid(solidOf(args[0]), i) },
+            operator(s, "provideDelegate", s, "Any?", "KProperty<*>") { i, subject, args ->
                 @Suppress("UNCHECKED_CAST")
                 run.declareBody((args[1] as KotlinValueHolder<String>).value, solidOf(subject), i)
                 subject
             },
-            operator(d, "getValue", s, "Any?", "KProperty<*>") { i, subject, _ -> solid(solidOf(subject), i) },
+            operator(s, "getValue", s, "Any?", "KProperty<*>") { i, subject, _ -> solid(solidOf(subject), i) },
         )
     }
 

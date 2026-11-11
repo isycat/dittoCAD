@@ -6,8 +6,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsFocused
@@ -61,7 +63,7 @@ class WindowContentTest {
         assertEquals(listOf("plate extrude", "slots extrude"), texts(VOLUME_ROW), "the boss stands folded")
         onNodeWithContentDescription("Unfold").performClick()
         assertEquals(listOf("disc extrude", "bore extrude", "plate extrude", "slots extrude"), texts(VOLUME_ROW))
-        onNodeWithContentDescription("Edit in place").performClick()
+        onNodeWithContentDescription("Edit").performClick()
         assertEquals(ElementId("E1"), bracket.view.editing)
         onNodeWithTag(EDITING_PATH).assertExists()
         assertEquals(listOf("disc extrude", "bore extrude"), texts(VOLUME_ROW), "the panel shows what the element is composed of")
@@ -71,8 +73,25 @@ class WindowContentTest {
     }
 
     @Test
+    fun eachLevelOfTheEditingPathIsMarkedAsWhatItIsSoRepeatedNamesReadApart() = runComposeUiTest {
+        // The document titled as its element is named, as an imported part's levels often are (owner report 302).
+        val bracket = Session(BracketModel.document(), "boss")
+        setContent { App(Workspace(bracket)) }
+        bracket.view.enter(ElementId("E1"))
+        waitForIdle()
+        val marked = SemanticsMatcher("marked with its level") { node ->
+            node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it in PATH_LEVELS }
+        }
+        val levels = onAllNodes(hasAnyAncestor(hasTestTag(EDITING_PATH)) and marked)
+            .fetchSemanticsNodes().map { it.config[SemanticsProperties.ContentDescription].single() }
+        assertEquals(PATH_LEVELS, levels)
+    }
+
+    @Test
     fun thePartsNameIsShownOnceOnItsTabAndThePanelsAreTitledByWhatTheyShow() = runComposeUiTest {
-        setContent { App(workspace()) }
+        val workspace = workspace()
+        workspace.front!!.let { it.view.select(Selection.Part(it.active)) }
+        setContent { App(workspace) }
         onAllNodesWithText(SampleModel.TITLE).assertCountEquals(1)
         onNode(hasText("Elements") and hasAnyAncestor(hasTestTag("$PANEL:Elements"))).assertExists()
         onNode(hasText("Part 1") and hasAnyAncestor(hasTestTag("$PANEL_TITLE:Inspector"))).assertExists()
@@ -83,6 +102,7 @@ class WindowContentTest {
         val workspace = workspace()
         val many = (1..30).fold(workspace.front!!.part) { part, n -> part.withParameter("length$n", "$n mm") }
         workspace.front!!.change(many)
+        workspace.front!!.let { it.view.select(Selection.Part(it.active)) }
         setContent { App(workspace) }
         onAllNodesWithContentDescription("Scroll up").assertCountEquals(0)
         onNodeWithContentDescription("Scroll down").performClick()
@@ -257,15 +277,51 @@ class WindowContentTest {
         mainClock.advanceTimeBy(1_000)
         view.performMouseInput { release() }
         waitForIdle()
-        val listed = checkNotNull(session.view.through).faces
+        val listed = checkNotNull(session.view.through).picks
         assertTrue(listed.size >= 2, "the top and what is under it: $listed")
         assertEquals(Selection.Empty, session.view.selection, "letting go picks nothing")
         onNodeWithTag("$THROUGH:1").performMouseInput { moveTo(center) }
-        assertEquals(Selection.Faces(listOf(listed[1])), session.view.pointing, "pointing at an entry lights it")
+        assertEquals(selectionOf(listed[1]), session.view.pointing, "pointing at an entry lights it")
         onNodeWithTag("$THROUGH:1").performClick()
         waitForIdle()
-        assertEquals(Selection.Faces(listOf(listed[1])), session.view.selection, "a click picks the face behind")
+        assertEquals(selectionOf(listed[1]), session.view.selection, "a click picks the face behind")
         assertEquals(null, session.view.through)
+    }
+
+    @Test
+    fun aPressHeldStillOnAnEdgeListsItsEdgeAndVerticesAndFacesEachNamedApart() = runComposeUiTest {
+        val workspace = workspace()
+        val session = checkNotNull(workspace.front)
+        setContent { App(workspace) }
+        val view = onNodeWithContentDescription("model view")
+        val size = view.fetchSemanticsNode().size
+        // On the middle of the plate's top front edge (owner report 286).
+        val pixel = checkNotNull(session.view.camera.project(dittocad.kernel.math.Vec3(35.0, 0.0, 20.0), size.width, size.height)).pixel
+        view.performMouseInput {
+            moveTo(Offset(pixel.x.toFloat(), pixel.y.toFloat()))
+            press()
+        }
+        mainClock.advanceTimeBy(1_000)
+        view.performMouseInput { release() }
+        waitForIdle()
+        val listed = checkNotNull(session.view.through).picks
+        assertTrue(listed.any { it is Pick.OnEdge }, "the edge is listed: $listed")
+        assertTrue(listed.any { it is Pick.OnFace }, "and the faces under it: $listed")
+        assertTrue(
+            listed.indexOfFirst {
+                it is Pick.OnEdge
+            } < listed.indexOfFirst { it is Pick.OnFace },
+            "the edge before the faces: $listed",
+        )
+        val names = listed.indices.map {
+            onNodeWithTag("$THROUGH:$it").fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
+        }
+        assertEquals(names.distinct(), names, "no two rows read the same")
+        assertTrue("Edge between the top and front faces of plate" in names, "$names")
+        val edge = listed.indexOfFirst { it is Pick.OnEdge }
+        onNodeWithTag("$THROUGH:$edge").performClick()
+        waitForIdle()
+        assertEquals(selectionOf(listed[edge]), session.view.selection, "a click picks the edge")
     }
 
     @Test
@@ -368,6 +424,22 @@ class WindowContentTest {
     }
 
     @Test
+    fun theStartCardIsGoneWhileANewSketchStartedFromItWaitsForItsPlane() = runComposeUiTest {
+        val workspace = workspace()
+        setContent { App(workspace) }
+        workspace.newDocument()
+        waitForIdle()
+        onNode(hasText("New sketch") and hasAnyAncestor(hasTestTag(START_LIST))).performClick()
+        waitForIdle()
+        val view = checkNotNull(workspace.front).view
+        assertTrue(view.sketch.placing, "the new sketch waits for its plane")
+        onNodeWithTag(START_LIST).assertDoesNotExist()
+        view.sketch.place(false)
+        waitForIdle()
+        onNodeWithTag(START_LIST).assertExists()
+    }
+
+    @Test
     fun aNewTabOpensOnTheStartPageAndANewPartOpensInIt() = runComposeUiTest {
         val workspace = workspace()
         setContent { App(workspace) }
@@ -388,10 +460,21 @@ class WindowContentTest {
         // Found as a user finds it, by its name: the list is longer than the window.
         onNode(hasSetTextAction()).performTextInput("Frame all")
         waitForIdle()
+        val rowTop = onAllNodesWithTag(KEY_ROW)[0].fetchSemanticsNode().boundsInRoot.top
         onNodeWithText("F").performClick()
         onNodeWithTag(KEY_RECORDER).performKeyInput { pressKey(Key.G) }
         waitForIdle()
-        assertEquals("G", workspace.keymap.keysFor(Commands.FRAME_ALL))
+        assertEquals("F", workspace.keymap.keysFor(Commands.FRAME_ALL), "Standard is shipped: the change waits for a copy's name")
+        assertEquals(rowTop, onAllNodesWithTag(KEY_ROW)[0].fetchSemanticsNode().boundsInRoot.top, "the name is asked where nothing moves")
+        onNodeWithTag(KEY_SCHEME_NAME).performTextInput("Mine")
+        onNodeWithTag(KEY_SCHEME_NAME).performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        assertEquals(KeyScheme("Mine", shipped = false), workspace.keymap.scheme, "the copy is made and chosen")
+        assertEquals("G", workspace.keymap.keysFor(Commands.FRAME_ALL), "and the change made in it")
+        onNodeWithTag(REMOVE_KEY_SCHEME).performClick()
+        assertEquals(Keymap.STANDARD, workspace.keymap.scheme.name, "removing it chooses Standard")
+        onNodeWithTag(RESTORE_KEY_SCHEME).performClick()
+        assertEquals("G", workspace.keymap.keysFor(Commands.FRAME_ALL), "and it is put back as it was")
         onNodeWithText("G").performClick()
         onNodeWithTag(KEY_RECORDER).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.T) } }
         waitForIdle()
@@ -473,6 +556,9 @@ class WindowContentTest {
         assertTrue(session.view.hidden.isNotEmpty(), "H hides the clicked row's volume, the palette gone")
         // A button clicked keeps the keyboard no more than a row: Ctrl+Space opens the palette, not the button again.
         val features = session.part.features.size
+        // What makes something new shows with nothing selected (owner report 288).
+        session.view.select(Selection.Empty)
+        waitForIdle()
         onNode(hasContentDescription("Add construction plane", substring = true) and hasAnyAncestor(hasTestTag(CREATE_BAR))).performClick()
         waitForIdle()
         assertEquals(features + 1, session.part.features.size)
@@ -496,3 +582,6 @@ class WindowContentTest {
 // A window narrower than the tests' own, where the bar is widest against the status.
 private val NARROW_WIDTH = 700.dp
 private val NARROW_HEIGHT = 600.dp
+
+/** What the editing path marks its first three levels as (owner report 302). */
+private val PATH_LEVELS = listOf("Document", "Part", "Element")

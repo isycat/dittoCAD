@@ -12,7 +12,6 @@ import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.cuts
-import dittocad.model.evaluation.dissolving
 
 /**
  * What an edit from [before] to [after] did, in a few words, as Undo and Redo name it: "Set Distance of plate to 25 mm",
@@ -36,7 +35,7 @@ private fun partsChange(before: Document, after: Document): String? {
     }
 }
 
-private fun partChange(before: Part, after: Part): String? = dissolved(before, after) ?: orderChange(before, after) ?: when {
+private fun partChange(before: Part, after: Part): String? = orderChange(before, after) ?: regrouped(before, after) ?: when {
     before.name != after.name -> "Rename ${before.name} to ${after.name}"
     before.origin != after.origin -> "Move ${after.name}"
     before.parameters != after.parameters -> parametersChange(before.parameters, after.parameters, "parameter")
@@ -165,10 +164,37 @@ private fun operationChange(before: Operation, after: Operation, name: String): 
     else -> "Make $name an intersection"
 }
 
-/** An element dissolved, what it held left where it stood. */
-private fun dissolved(before: Part, after: Part): String? {
-    val gone = before.elements.filter { element -> after.elements.none { it.id == element.id } }.singleOrNull() ?: return null
-    return gone.takeIf { after == before.dissolving(it.id) }?.let { "Dissolve ${it.name}" }
+/**
+ * A grouping or an ungrouping (owner report 323): "Group into element 1", "Ungroup boss", "Ungroup 3". Nothing but where
+ * elements and volumes stand changed, with one element made that everything moved went into, or every one moved going
+ * further out, and any element gone dissolved.
+ */
+private fun regrouped(before: Part, after: Part): String? {
+    if (before.features.map { it.id }.toSet() != after.features.map { it.id }.toSet()) return null
+    val made = after.elements.filter { element -> before.elements.none { it.id == element.id } }
+    val movedFeatures = after.features.filter { feature -> before.feature(feature.id).element != feature.element }
+    val movedElements = after.elements.filter { element -> before.elements.any { it.id == element.id && it.parent != element.parent } }
+    return when {
+        made.isEmpty() -> ungrouped(before, after, movedFeatures, movedElements)
+        else -> made.singleOrNull()?.takeIf { group ->
+            after.elements.size == before.elements.size + 1 && (movedFeatures + movedElements).isNotEmpty() &&
+                movedFeatures.all { it.element == group.id } && movedElements.all { it.parent == group.id }
+        }?.let { "Group into ${it.name}" }
+    }
+}
+
+/** An ungrouping: elements dissolved and volumes and elements carried further out, nothing made. */
+private fun ungrouped(before: Part, after: Part, movedFeatures: List<Feature>, movedElements: List<Element>): String? {
+    val gone = before.elements.filter { element -> after.elements.none { it.id == element.id } }
+
+    // Each moved one now stands where something that held it stood: further out, or where a dissolved element was.
+    fun outward(was: ElementId?, now: ElementId?) = was != null && (now == null || now in before.ancestors(was))
+    val out = movedFeatures.all { outward(before.feature(it.id).element, it.element) } &&
+        movedElements.all { element -> outward(before.element(element.id).parent, element.parent) }
+    val lifted = movedFeatures.filter { feature -> gone.none { it.id == before.feature(feature.id).element } }.map { it.name } +
+        movedElements.filter { element -> gone.none { it.id == before.element(element.id).parent } }.map { it.name }
+    val named = gone.map { it.name } + lifted
+    return named.takeIf { out && it.isNotEmpty() }?.let { "Ungroup ${it.singleOrNull() ?: it.size}" }
 }
 
 /**
@@ -181,7 +207,7 @@ private fun orderChange(before: Part, after: Part): String? {
         elements = part.elements.map { it.copy(priority = 0, parent = null) },
     )
     if (before == after || placeless(before) != placeless(after)) return null
-    val features = after.features.mapNotNull { new -> before.features.firstOrNull { it.id == new.id }?.let { it to new } }
+    val features = after.features.mapNotNull { new -> before.featureOrNull(new.id)?.let { it to new } }
     val elements = after.elements.mapNotNull { new -> before.elements.firstOrNull { it.id == new.id }?.let { it to new } }
     val moves = features.filter { (old, new) -> old.element != new.element }.map { (old, new) ->
         move(new.name, old.element, new.element, after.elements)

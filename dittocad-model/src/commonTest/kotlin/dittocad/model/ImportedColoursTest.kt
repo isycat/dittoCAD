@@ -1,0 +1,77 @@
+package dittocad.model
+
+import dittocad.exchange.step.Colour
+import dittocad.exchange.step.StepExport
+import dittocad.exchange.step.StepImport
+import dittocad.exchange.step.StepPart
+import dittocad.exchange.step.StepSolid
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BodyId
+import dittocad.model.document.DocumentFormat
+import dittocad.model.evaluation.BodyColours
+import dittocad.model.evaluation.Evaluator
+import dittocad.model.exchange.StepDocuments
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** An imported file's colours reach the evaluated model, each volume's and each face's, as the file gives them (304). */
+class ImportedColoursTest {
+    private val red = Colour(200, 30, 40)
+    private val teal = Colour(0, 128, 128)
+    private val block = Solids.box(Vec3(10.0, 4.0, 2.0), "block", Frame.WORLD).orThrow()
+    private val base = Solids.box(Vec3(40.0, 30.0, 5.0), "base", Frame.WORLD).orThrow()
+
+    @Test
+    fun eachVolumeHasTheColoursItsFileGivesIt() {
+        val top = block.faces.first().name
+        val text = StepExport.writeAssembly(
+            "stand",
+            listOf(
+                StepPart("Base", listOf(StepSolid("base", base))),
+                StepPart(
+                    "Block",
+                    listOf(StepSolid("block", block, red, mapOf(top to teal))),
+                    listOf(Frame.WORLD, Frame(Vec3(50.0, 0.0, 0.0), Vec3.X, Vec3.Y)),
+                ),
+            ),
+            "2026-11-11T00:00:00",
+        )
+        val part = StepDocuments.read(text, "stand.step").document.parts.single()
+        val evaluation = Evaluator().evaluate(part)
+        val (baseUse, blockUse, secondUse) = part.features
+        assertEquals(null, evaluation.colours[BodyId.of(baseUse.id)], "the base has no colour of its own")
+        for (use in listOf(blockUse, secondUse)) {
+            val id = BodyId.of(use.id)
+            val face = FaceName("${use.id.value}/${top.value}")
+            assertEquals(BodyColours(red, mapOf(face to teal)), evaluation.colours[id], "${use.name}'s colours")
+            assertEquals(true, evaluation.bodies.getValue(id).faces.any { it.name == face }, "the coloured face is one of ${use.name}'s")
+        }
+    }
+
+    /**
+     * A colour the user chooses for a volume or a face is shown over the file's, which stays underneath: taken back, the
+     * file's shows again; saved, it is kept; exported, it is written (format 45).
+     */
+    @Test
+    fun aChosenColourShowsOverTheFilesAndIsKeptAndWritten() {
+        val top = block.faces.first().name
+        val text = StepExport.write("block", listOf(StepSolid("block", block, red)), "2026-11-11T00:00:00")
+        val document = StepDocuments.read(text, "block.step").document
+        val part = document.parts.single()
+        val feature = part.features.single()
+        val id = BodyId.of(feature.id)
+        val face = Evaluator().evaluate(part).bodies.getValue(id).faces.first { it.name.value.endsWith(top.value) }.name
+        val chosen = part.copy(features = listOf(feature.copy(colour = teal.hex, faceColours = mapOf(face.value to red.hex))))
+        assertEquals(BodyColours(teal, mapOf(face to red)), Evaluator().evaluate(chosen).colours[id])
+        assertEquals(BodyColours(red), Evaluator().evaluate(part).colours[id], "taken back, the file's colour")
+        val saved = document.copy(parts = listOf(chosen))
+        assertEquals(saved, DocumentFormat.decode(DocumentFormat.encode(saved)))
+        val written = StepDocuments.write(saved, "block", Evaluator(), "2026-11-11T00:00:00", embed = false)
+        val read = StepImport.read(written).single()
+        assertEquals(teal, read.colour)
+        assertEquals(red, read.faceColours[face])
+    }
+}

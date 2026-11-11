@@ -89,7 +89,7 @@ internal object ConstructionPicks {
     private fun written(point: Vec3): List<String> =
         listOf(point.x, point.y, point.z).map { MICROMETRES.length(if (it == 0.0) 0.0 else it) }
 
-    private val MICROMETRES get() = Units.shown.copy(precision = Precision(decimals = 3, significant = 1, finest = 3))
+    private val MICROMETRES get() = Units.shown.copy(precision = Precision(decimals = 3, significant = 1, finest = 3, ofMillimetres = true))
 
     // How far, in millimetres, a slanted face's second and third points lie from its corner; how near an axis a
     // direction runs along it; how near a line three points lie on it, as a share of their spread.

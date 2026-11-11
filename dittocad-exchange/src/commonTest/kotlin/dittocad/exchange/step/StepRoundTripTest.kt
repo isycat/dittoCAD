@@ -16,7 +16,6 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -140,10 +139,39 @@ class StepRoundTripTest {
         assertEquals(name, back.single().name)
     }
 
+    /** Some writers name every face and solid "NONE": they read as unnamed, each face named after its solid (337). */
+    @Test
+    fun aNameOfNoneIsNoName() {
+        val text = StepExport.write("block", listOf(StepSolid("block", box(1.0, 2.0, 3.0))), "2026-11-10T00:00:00")
+            .replace(Regex("ADVANCED_FACE\\('[^']*'"), "ADVANCED_FACE('NONE'")
+            .replace(Regex("MANIFOLD_SOLID_BREP\\('[^']*'"), "MANIFOLD_SOLID_BREP('NONE'")
+        val read = StepImport.read(text).single()
+        assertTrue(read.body.faces.none { "NONE" in it.name.value }, read.body.faces.map { it.name.value }.toString())
+        assertTrue("NONE" !in read.name, read.name)
+        assertEquals(6, read.body.faces.map { it.name }.distinct().size)
+        assertEquals(emptyList(), read.findings)
+    }
+
     @Test
     fun whatCannotBeReadIsNamed() {
         val text = StepExport.write("block", listOf(StepSolid("block", box(1.0, 2.0, 3.0))), "2026-11-10T00:00:00")
-        val failure = assertFailsWith<StepException> { StepImport.read(text.replaceFirst("=PLANE(", "=B_SPLINE_SURFACE_WITH_KNOTS(")) }
-        assertTrue("b_spline_surface_with_knots is not read yet" in failure.message.orEmpty(), failure.message)
+        val read = StepImport.read(text.replaceFirst("=PLANE(", "=SURFACE_OF_LINEAR_EXTRUSION(")).single()
+        val findings = read.findings.map { it.message }
+        assertTrue(findings.any { "a face is not read" in it && "surface_of_linear_extrusion is not read yet" in it }, findings.toString())
+        assertEquals(5, read.body.faces.size, "the other five faces are read")
+    }
+
+    @Test
+    fun aMalformedBSplineFaceIsNamedNotFatal() {
+        val text = StepExport.write("block", listOf(StepSolid("block", box(1.0, 2.0, 3.0))), "2026-11-10T00:00:00")
+        val read = StepImport.read(text.replaceFirst("=PLANE(", "=B_SPLINE_SURFACE_WITH_KNOTS(")).single()
+        val findings = read.findings.map { it.message }
+        assertTrue(
+            findings.any {
+                "a face is not read" in it && "b_spline_surface_with_knots with 2 attributes" in it
+            },
+            findings.toString(),
+        )
+        assertEquals(5, read.body.faces.size, "the other five faces are read")
     }
 }

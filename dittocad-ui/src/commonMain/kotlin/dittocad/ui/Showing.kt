@@ -29,6 +29,7 @@ fun PartView.datumsOf(picked: Selection): Set<FeatureId> {
         is Selection.Feature -> setOf(picked.id)
         is Selection.Element -> part.within(picked.id).let { inside -> part.features.filter { it.element in inside }.map { it.id } }
         is Selection.Part -> if (picked.id == session.active) part.features.map { it.id } else emptyList()
+        is Selection.Rows -> picked.rows.flatMap { datumsOf(it) }
         else -> emptyList()
     }
     return placed.filter { it in datums }.toSet()
@@ -50,4 +51,5 @@ fun PartView.holds(picked: Selection): Set<BodyId> = when (picked) {
         session.part.features.filter { it.element in inside }.flatMapTo(HashSet()) { bodiesByMaker[it.id].orEmpty() }
     }
     is Selection.Part -> drawing.bodiesOf(picked.id)
+    is Selection.Rows -> picked.rows.flatMapTo(HashSet()) { holds(it) }
 }

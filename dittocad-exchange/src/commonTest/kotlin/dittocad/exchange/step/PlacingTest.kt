@@ -1,5 +1,6 @@
 package dittocad.exchange.step
 
+import dittocad.kernel.check.MassProperties
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
@@ -73,5 +74,30 @@ class PlacingTest {
         val sphere = Sphere(Frame.WORLD, radius)
         val rim = ring(Frame(Vec3(0.0, 0.0, radius * cos(angle)), Vec3.X, Vec3.Y), radius * sin(angle))
         assertEquals(sphere, poled(sphere, listOf(Loop(listOf(Coedge(rim, false)))), forward = true))
+    }
+
+    /**
+     * Half a ball less a cap, as some files bound a turned ball's halves: a half circle round the cap's hole and two arcs
+     * of a great circle meeting at the far side, the sphere framed with its poles in the face (338). The poles are moved
+     * off it, through the hole, and the face holds its true area and meshes.
+     */
+    @Test
+    fun halfABallLessACapIsFramedThroughTheHole() {
+        val radius = 16.0
+        val across = 14.38749456993816
+        val rimRadius = kotlin.math.sqrt(radius * radius - across * across)
+        val (a, b, c) = listOf(Vec3(across, rimRadius, 0.0), Vec3(across, -rimRadius, 0.0), Vec3(-radius, 0.0, 0.0)).map(::Vertex)
+        val rim = Edge(Circle(Frame(Vec3(across, 0.0, 0.0), Vec3.Z, Vec3.Y), rimRadius), PI / 2, 3 * PI / 2, a, b)
+        val gap = kotlin.math.asin(rimRadius / radius)
+        val below = Edge(Circle(Frame(Vec3.ZERO, Vec3.Y, Vec3.X), radius), PI / 2 + gap, 3 * PI / 2, b, c)
+        val above = Edge(Circle(Frame.WORLD, radius), gap, PI, a, c)
+        val loops = listOf(Loop(listOf(Coedge(rim, true), Coedge(below, true), Coedge(above, false))))
+        val asWritten = Sphere(Frame(Vec3.ZERO, Vec3.Y, Vec3.X), radius)
+        val face = { sphere: Sphere -> Body(listOf(Face(sphere, true, loops, FaceName("half")))) }
+        val area = 2 * PI * radius * radius - PI * radius * (radius - across)
+        assertTrue(kotlin.math.abs(MassProperties.of(face(asWritten)).area - area) > 1.0, "the file's frame puts a pole in the face")
+        val framed = poled(asWritten, loops, forward = true)
+        assertEquals(area, MassProperties.of(face(framed)).area, 1e-6, "the half ball's area")
+        assertTrue(Tessellator(0.02).mesh(face(framed)) is dittocad.kernel.diagnostics.Outcome.Done, "it meshes")
     }
 }

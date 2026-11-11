@@ -5,6 +5,7 @@ import dittocad.code.units.Dimension
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
+import dittocad.model.document.Document
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
@@ -33,18 +34,14 @@ fun Session.toggleExclude(feature: FeatureId, body: BodyId) = update(feature) { 
     current.copy(definition = current.definition.withTargets(toggled))
 }
 
-/**
- * Sets, as one change, what one step of a drag on a handle sets: [feature]'s numbers, or the parameters that give them,
- * or an element's or a part's origin, which a handle of no feature, [feature] null, sets.
- */
-fun Session.dragTo(feature: FeatureId?, changes: List<Change>) = changeDocument(
+/** [document] with what [changes] set, of [feature] or of no feature, as [dragTo] sets them. */
+internal fun Session.dragged(document: Document, feature: FeatureId?, changes: List<Change>): Document =
     changes.fold(document) { document, step ->
         when (val target = step.number) {
             is Target.PartOrigin -> document.updatingPart(target.part) { it.copy(origin = it.origin.setting(target.axis, step.expression)) }
             else -> document.updatingPart(active) { next -> withChange(next, feature, target, step.expression) }
         }
-    },
-)
+    }
 
 private fun List<String>.setting(axis: Int, expression: String) = mapIndexed { index, written ->
     if (index ==
@@ -94,6 +91,7 @@ private fun FeatureDefinition.withVolumeSize(field: SizeField, expression: Strin
     is FeatureDefinition.Pattern -> withSize(field, expression)
     is FeatureDefinition.Shell -> if (field == SizeField.THICKNESS) copy(thickness = expression) else this
     is FeatureDefinition.Draft -> if (field == SizeField.ANGLE) copy(angle = expression) else this
+    is FeatureDefinition.Sweep -> if (field == SizeField.PORTION) copy(portion = expression) else this
     else -> this
 }
 
@@ -215,10 +213,13 @@ fun Session.add(base: String, definition: FeatureDefinition) {
     made(id)
 }
 
-/** Goes to parameter [name], the part's or the document's, showing them with its row ready to edit; false where there is none. */
+/**
+ * Goes to parameter [name], the part's or the document's, selecting the part, whose inspector shows both, with its row
+ * ready to edit; false where there is none.
+ */
 fun Session.goToParameter(name: String): Boolean {
     if (part.parameters.none { it.name == name } && document.parameters.none { it.name == name }) return false
-    view.select(Selection.Empty)
+    view.select(Selection.Part(active))
     view.goingTo = name
     return true
 }
@@ -246,6 +247,7 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
             },
         )
         is FeatureDefinition.Code -> copy(origin = origin.with(axis))
+        is FeatureDefinition.Imported -> copy(origin = origin.with(axis))
         is FeatureDefinition.Draft -> copy(origin = origin.with(axis))
         is FeatureDefinition.Pattern -> copy(
             placement =
@@ -254,7 +256,7 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
         is FeatureDefinition.Mirror -> copy(plane = plane.withOrigin(axis))
         is FeatureDefinition.PlaneCut -> copy(plane = plane.withOrigin(axis))
         is FeatureDefinition.FaceMove, is FeatureDefinition.Blend, is FeatureDefinition.Revolve, is FeatureDefinition.Shell,
-        is FeatureDefinition.Imported, is FeatureDefinition.Sweep,
+        is FeatureDefinition.Sweep,
         -> this
     }
 }

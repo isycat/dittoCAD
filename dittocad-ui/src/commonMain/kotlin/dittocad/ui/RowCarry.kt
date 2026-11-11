@@ -151,7 +151,7 @@ val LocalRowCarry = staticCompositionLocalOf<RowCarry?> { null }
  * where it is there already, it is neither, or an element would go inside itself.
  */
 fun Part.movingInto(item: Selection, into: ElementId?): Part? = when (item) {
-    is Selection.Feature -> features.firstOrNull { it.id == item.id }?.takeIf { it.element != into }?.let {
+    is Selection.Feature -> featureOrNull(item.id)?.takeIf { it.element != into }?.let {
         updating(item.id) { feature -> feature.copy(element = into) }
     }
     is Selection.Element -> elements.firstOrNull { it.id == item.id }
@@ -191,7 +191,7 @@ fun Session.listed(scope: ElementId?): List<Selection> {
     val own = part.features.filter { it.element == scope }
     val (sketches, volumes) = own.partition { it.definition is FeatureDefinition.Sketch }
     val applied = evaluation.order.mapNotNull { id ->
-        part.features.firstOrNull { it.id == id }?.let { feature ->
+        part.featureOrNull(id)?.let { feature ->
             if (feature.element == scope) Selection.Feature(id) else feature.element?.let(childOf::get)?.let(Selection::Element)
         }
     }.distinct()
@@ -231,11 +231,11 @@ private fun Part.ranked(order: List<Selection>): Part {
 
 // A sketch, which no order touches.
 private fun Part.isSketch(item: Selection): Boolean =
-    item is Selection.Feature && features.firstOrNull { it.id == item.id }?.definition is FeatureDefinition.Sketch
+    item is Selection.Feature && featureOrNull(item.id)?.definition is FeatureDefinition.Sketch
 
 /** The level [item] stands at: the element it is in, or the part's own. */
 private fun Part.levelOf(item: Selection): Into? = when (item) {
-    is Selection.Feature -> features.firstOrNull { it.id == item.id }?.let { Into(it.element) }
+    is Selection.Feature -> featureOrNull(item.id)?.let { Into(it.element) }
     is Selection.Element -> elements.firstOrNull { it.id == item.id }?.let { Into(it.parent) }
     else -> null
 }

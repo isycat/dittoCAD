@@ -12,12 +12,12 @@ import dittocad.viewport.FaceKey
 
 /** The construction plane selected, of any kind; null where the selection is anything else. */
 internal fun Session.selectedPlane(): FeatureId? = (view.selection as? Selection.Feature)?.id?.takeIf { id ->
-    (part.features.firstOrNull { it.id == id }?.definition as? FeatureDefinition.Construction)?.datum?.isPlane == true
+    (part.featureOrNull(id)?.definition as? FeatureDefinition.Construction)?.datum?.isPlane == true
 }
 
 /** Whether construction plane [plane] is a cutting plane. */
 internal fun Session.cuts(plane: FeatureId): Boolean =
-    (part.features.firstOrNull { it.id == plane }?.definition as? FeatureDefinition.Construction)?.cutting != null
+    (part.featureOrNull(plane)?.definition as? FeatureDefinition.Construction)?.cutting != null
 
 /**
  * Makes construction plane [plane] a cutting plane, splitting every volume it crosses into the pieces on each side, or
@@ -57,7 +57,7 @@ internal fun Session.piecesApart(): Derivation? {
     }
     // Only where a side did come apart: a single piece has nothing to keep together.
     return pieces.firstNotNullOfOrNull { evaluation.derived[it] }?.takeIf { it.count > 1 }?.takeIf { derivation ->
-        val by = part.features.firstOrNull { it.id == derivation.by }
+        val by = part.featureOrNull(derivation.by)
         val cutting = (by?.definition as? FeatureDefinition.Construction)?.cutting
         if (derivation.side != null) cutting?.separate == true else by?.apart == true
     }

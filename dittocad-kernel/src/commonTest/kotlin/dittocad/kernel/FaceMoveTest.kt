@@ -5,6 +5,7 @@ import dittocad.kernel.construct.Shells
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.sqrt
@@ -28,9 +29,9 @@ class FaceMoveTest {
     fun aBlocksTopMovesUpItsSidesStretchingAndNoFaceAdded() {
         val block = box(30.0, 20.0, 10.0)
         val top = block.faces.first { it.normalAt(it.edges.first().startVertex.position).z > 0.99 }.name
-        // Up without limit, short of the body's size; down until the block would close up at its height.
+        // Up without limit, the body's size none (report 311); down until the block would close up at its height.
         val range = Shells.moveRange(block, top)
-        assertNear(Vec3(30.0, 20.0, 10.0).length, range.endInclusive, what = "up as far as the body's size")
+        assertEquals(Double.POSITIVE_INFINITY, range.endInclusive, "up without end")
         assertTrue(abs(range.start + 10.0) <= 1e-3, "down to a micrometre short of its height: $range")
         val moved = Shells.moveFace(block, top, 5.0).orThrow()
         assertNear(30.0 * 20.0 * 15.0, checkedProperties(moved).volume, what = "taller by 5")
@@ -45,8 +46,13 @@ class FaceMoveTest {
             abs(face.normalAt(at).x - 1.0) < 1e-9 && face.bounds.max.y < 20.0
         }
         val range = Shells.moveRange(plate, piece.name)
-        // Up to tangency, to the micrometre the range is found to, where the edge it meets the hole along shrinks to a point.
-        assertTrue(abs(range.start + 8.0) <= 1e-3, "in as far as tangency with the hole, 8 mm: $range")
+        // To tangency itself: at 8 mm exactly the
+        // piece meets the hole's wall along the line they touch on, and the range says 8, not a float just short of it.
+        assertEquals(-8.0, range.start, "in as far as tangency with the hole")
+        val touching = Shells.moveFace(plate, piece.name, -8.0).orThrow()
+        assertEquals(plate.faces.map { it.name }.toSet(), touching.faces.map { it.name }.toSet(), "no face added, none cut")
+        val quarter = (8.0 * 20.0 - 16.0 * PI) * 20.0
+        assertNear(checkedProperties(plate).volume - quarter, checkedProperties(touching).volume, 1e-9, "the strip up to the hole's side")
         assertTrue(abs(range.endInclusive - 8.0) <= 1e-3, "and out as far, the hole's wall stretching to meet it: $range")
         // Pressed in 5: the piece's corner on the hole slides round it, the volume going by the strip between.
         val pressed = Shells.moveFace(plate, piece.name, -5.0).orThrow()

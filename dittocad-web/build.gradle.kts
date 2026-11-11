@@ -70,6 +70,16 @@ val siteTask = tasks.register<Sync>("site") {
     into(site)
 }
 
+// `gradlew :dittocad-web:link`: what the full check builds of the browser app. The app and its STEP worker linked as
+// they are for the site, without the optimising step (Binaryen's wasm-opt), which takes minutes of every core and
+// proves nothing a link doesn't: the site and deploys still optimise.
+tasks.register("link") {
+    description = "Links the browser app and its STEP worker as the site does, unoptimised"
+    group = "verification"
+    dependsOn("compileProductionExecutableKotlinWasmJs")
+    dependsOn(project(":dittocad-exchange-worker").tasks.named("compileProductionExecutableKotlinWasmJs"))
+}
+
 // `gradlew :dittocad-web:serve`: the site at http://localhost:8080 through the JDK's own file server, with the types
 // browsers need for modules and Wasm (serve/content-types.properties), until stopped.
 tasks.register<Exec>("serve") {

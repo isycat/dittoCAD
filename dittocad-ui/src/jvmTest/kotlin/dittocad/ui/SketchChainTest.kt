@@ -93,7 +93,8 @@ class SketchChainTest {
     fun aFaceOfEveryVolumeKindIsNamedByWhatMadeIt() {
         topFaces().forEach { face ->
             val said = session.describe(linkTo(BodyId(face.body), face.face.name))
-            assertTrue(said.startsWith("a face") && "gone" !in said, "${face.body}: $said")
+            // Each a top face, named by its side.
+            assertTrue(said.startsWith("the top face") && "gone" !in said, "${face.body}: $said")
         }
     }
 

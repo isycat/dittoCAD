@@ -1,6 +1,8 @@
 package dittocad.viewport
 
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
+import dittocad.kernel.mesh.FaceMesh
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
@@ -24,8 +26,14 @@ data class Rgb(val red: Int, val green: Int, val blue: Int) {
     }
 }
 
-/** A body as the viewport shows it: its exact geometry for picking and measuring, and its display mesh. */
-class SceneBody(val id: String, val body: Body, val mesh: BodyMesh, val color: Rgb)
+/**
+ * A body as the viewport shows it: its exact geometry for picking and measuring, and its display mesh, in its [color],
+ * its faces named in [faceColors] in theirs.
+ */
+class SceneBody(val id: String, val body: Body, val mesh: BodyMesh, val color: Rgb, val faceColors: Map<FaceName, Rgb> = emptyMap()) {
+    /** The colour [face] is drawn in. */
+    fun colorOf(face: Face): Rgb = faceColors[face.name] ?: color
+}
 
 /** One face of one scene body: what a pick returns and a selection holds. */
 data class FaceKey(val body: String, val face: Face)
@@ -43,7 +51,31 @@ data class VertexKey(val body: String, val vertex: Vertex, val faces: Set<FaceNa
 class Scene(val bodies: List<SceneBody>) {
     val faces: List<FaceKey> = bodies.flatMap { body -> body.mesh.faces.map { FaceKey(body.id, it.face) } }
 
-    fun idOf(key: FaceKey): Int = faces.indexOf(key) + 1
+    private val ids: Map<FaceKey, Int> by lazy { faces.withIndex().associate { (index, key) -> key to index + 1 } }
+
+    fun idOf(key: FaceKey): Int = ids[key] ?: 0
 
     fun keyOf(id: Int): FaceKey? = faces.getOrNull(id - 1)
+
+    private val byId: Map<String, SceneBody> by lazy { bodies.asReversed().associateBy { it.id } }
+
+    /** The first body of id [id], or null where none is. */
+    fun body(id: String): SceneBody? = byId[id]
+
+    private val meshes: Map<FaceKey, FaceMesh> by lazy {
+        bodies.asReversed().flatMap { body -> body.mesh.faces.asReversed().map { FaceKey(body.id, it.face) to it } }.toMap()
+    }
+
+    /** The display mesh of [key], or null where the scene draws no such face. */
+    fun meshOf(key: FaceKey): FaceMesh? = meshes[key]
+
+    /** Each body's corners, by the body's id, each place once a body: what a pointer snaps to. */
+    val corners: List<Pair<String, Vec3>> by lazy {
+        bodies.flatMap { body -> body.body.vertices.map { it.position }.distinct().map { body.id to it } }
+    }
+
+    /** The pieces of each body's edges as they are drawn, by the body's id. */
+    val segments: List<Pair<String, Pair<Vec3, Vec3>>> by lazy {
+        bodies.flatMap { body -> body.mesh.edges.flatMap { it.points.zipWithNext() }.map { body.id to it } }
+    }
 }

@@ -11,7 +11,9 @@ import kotlin.math.abs
 internal class Piece(val bodies: List<SceneBody>, val order: DepthOrder) {
     /** Whether [others] are these bodies as they were: the same meshes, in the same colours. */
     fun isOf(others: List<SceneBody>): Boolean = others.size == bodies.size &&
-        others.indices.all { others[it].mesh === bodies[it].mesh && others[it].color == bodies[it].color }
+        others.indices.all {
+            others[it].mesh === bodies[it].mesh && others[it].color == bodies[it].color && others[it].faceColors == bodies[it].faceColors
+        }
 }
 
 /**
@@ -49,7 +51,7 @@ internal class Stitching(private val scene: Scene, private val kept: List<Piece>
     fun build(): DepthOrder {
         // An empty scene is one empty leaf: a tree always has its root.
         if (scene.bodies.isNotEmpty()) group(scene.bodies) else node(null)
-        val colors = listOf(Rgb(0, 0, 0)) + scene.bodies.flatMap { body -> List(body.mesh.faces.size) { body.color } }
+        val colors = listOf(Rgb(0, 0, 0)) + scene.bodies.flatMap { body -> body.mesh.faces.map { body.colorOf(it.face) } }
         val tree = Tree(planes.toList(), front.toArray(), back.toArray(), starts.toArray(), ends.toArray(), items.toArray())
         return DepthOrder(mesh, strokes.toList(), colors, tree, size, pieces = pieces.toList())
     }

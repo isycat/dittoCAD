@@ -11,6 +11,7 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
+import kotlin.math.round
 
 /** Bodies made from others by moving their faces: offsets, shells and drafts. */
 object Shells {
@@ -53,22 +54,27 @@ object Shells {
     /**
      * How far [face] of [body] moves along its outward normal, in and out, as [moveFace] moves it: the stretch round
      * nothing over which every move succeeds, a move counting only where the moved body passes its checks, which
-     * [moveFace] already asks. Each way it steps out by a [STEPS]th of the body's size, up to the body's size, stops at
-     * the first move refused, and halves between that and the last that went to [RESOLUTION] millimetres, a micrometre,
-     * finer than any size is written to: at most [STEPS] runs and a few dozen more each way.
+     * [moveFace] already asks. Each way it steps out by a [STEPS]th of the body's size, up to the body's size, then
+     * doubles on to [FAR], stops at the first move refused, and halves between that and the last that went to
+     * [RESOLUTION] millimetres, a micrometre, finer than any size is written to, then tries the whole micrometre at the
+     * limit, which is the range's end where that move goes: at most [STEPS] runs and a few dozen more each way. A way no
+     * move is refused up to [FAR] has no end: the body's size is no limit (report 311).
      */
     fun moveRange(body: Body, face: FaceName, tolerance: Tolerance = Tolerance.DEFAULT): ClosedFloatingPointRange<Double> {
         val size = body.bounds.size.length
         fun moves(distance: Double) = moveFace(body, face, distance, tolerance) is Outcome.Done
         fun reach(sign: Double): Double {
             val step = size / STEPS
-            val refused = (1..STEPS).firstOrNull { !moves(sign * step * it) } ?: return sign * size
-            var (good, bad) = step * (refused - 1) to step * refused
+            val near = (1..STEPS).firstOrNull { !moves(sign * step * it) }?.let { step * (it - 1) to step * it }
+            var (good, bad) = near ?: generateSequence(size) { it * 2 }.takeWhile { it <= FAR }.zipWithNext()
+                .firstOrNull { (_, next) -> !moves(sign * next) } ?: return sign * Double.POSITIVE_INFINITY
             while (bad - good > RESOLUTION) {
                 val middle = (good + bad) / 2
                 if (moves(sign * middle)) good = middle else bad = middle
             }
-            return sign * good
+            // The limit itself is often a move that goes, as a face brought to touch a hole: the whole micrometre there is tried.
+            val whole = round(bad / RESOLUTION) * RESOLUTION
+            return sign * if (whole > good && moves(sign * whole)) whole else good
         }
         return reach(-1.0)..reach(1.0)
     }
@@ -76,6 +82,9 @@ object Shells {
     // How finely a face's range is stepped out, as a share of its body's size, and found, in millimetres.
     private const val STEPS = 32
     private const val RESOLUTION = 1e-3
+
+    // How far a face's range is looked for beyond its body's size, in millimetres: a kilometre.
+    private const val FAR = 1e6
 
     /**
      * [body] hollowed to walls [thickness] thick: what lies within [thickness] of its outside kept, the rest cut away,

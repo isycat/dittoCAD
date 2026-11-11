@@ -55,8 +55,8 @@ class BlendCommandTest {
         waitForIdle()
         assertEquals("3 mm", (session.part.features.last().definition as FeatureDefinition.Blend).size)
         assertEquals(emptyList(), session.evaluation.problems)
-        // A blend has no arrow on the model (report 275): its value is the inspector's, one Enter one edit to undo.
-        assertEquals(emptyList(), handlesShown(session)?.second.orEmpty(), "no arrow")
+        // Its value is the inspector's, one Enter one edit to undo; its face drags it too (report 310).
+        assertEquals(listOf(HandleName.RADIUS), handlesShown(session)?.second.orEmpty().map { it.name }, "an arrow on its face")
         session.undo()
         assertEquals("2 mm", (session.part.features.last().definition as FeatureDefinition.Blend).size, "one undo, back to 2 mm")
     }

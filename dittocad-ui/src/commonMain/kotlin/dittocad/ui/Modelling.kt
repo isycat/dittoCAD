@@ -4,25 +4,65 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-/** How modelling goes, as the user chose, kept in [preferences]: whether a sweep of separate regions goes on as a volume each. */
-class Modelling(private val preferences: Preferences) {
-    /** Whether a sweep of a sketch's regions apart from each other goes on as a derived volume each; off at first. */
+/**
+ * How modelling goes, as the user chose, kept in [preferences]: whether a sweep of separate regions goes on as a volume
+ * each, and whether a snap asks to link what it moved to what it was snapped to.
+ */
+class Modelling(private val preferences: Preferences) : SnapLinkChoice {
+    /** Whether a sweep of a sketch's regions apart from each other goes on as a sweep each in a composed element; off at first. */
     var splitsRegions: Boolean by mutableStateOf(preferences[SPLIT_REGIONS] == "on")
         private set
 
-    /** Has sweeps of regions apart from each other go on as a derived volume each, or not, in every one of [parts] and those opened after. */
+    /** Has sweeps of regions apart from each other go on as a sweep each in a composed element, or not, in every one of [parts] and those opened after. */
     fun splitsRegions(split: Boolean, parts: List<Session>) {
         splitsRegions = split
         preferences[SPLIT_REGIONS] = if (split) "on" else "off"
         parts.forEach(::applyTo)
     }
 
+    /** Whether a snap asks to make a link, or makes one, or never does, in every part; it asks at first. */
+    override var linking: SnapLinking by mutableStateOf(
+        SnapLinking.entries.firstOrNull { it.name.lowercase() == preferences[SNAP_LINKS] } ?: SnapLinking.ASK,
+    )
+        private set
+
+    override fun choose(linking: SnapLinking) {
+        this.linking = linking
+        preferences[SNAP_LINKS] = linking.name.lowercase()
+    }
+
     /** Has [session] model as chosen. */
     fun applyTo(session: Session) {
         session.splitsRegions = splitsRegions
+        session.snapLinkChoice = this
     }
 
     private companion object {
         const val SPLIT_REGIONS = "model.split-regions"
+        const val SNAP_LINKS = "model.snap-links"
+    }
+}
+
+/** Whether a snap links what it moved to what it was snapped to: it asks each time, always does, or never does. */
+enum class SnapLinking(val label: String) {
+    ASK("Ask"),
+    ALWAYS("Always"),
+    NEVER("Never"),
+}
+
+/** How snaps link, and where a choice of it is kept. */
+interface SnapLinkChoice {
+    val linking: SnapLinking
+
+    fun choose(linking: SnapLinking)
+}
+
+/** A choice of how snaps link kept by one part's window alone, asking at first: for a part opened outside the workspace. */
+class OwnSnapLinkChoice : SnapLinkChoice {
+    override var linking: SnapLinking by mutableStateOf(SnapLinking.ASK)
+        private set
+
+    override fun choose(linking: SnapLinking) {
+        this.linking = linking
     }
 }

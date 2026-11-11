@@ -80,13 +80,62 @@ class SketchSizesTest {
         val length = shown().single()
         assertEquals("50", length.annotation.text)
         setContent { App(workspace) }
-        onNodeWithTag("$DRIVEN_SIZE:${length.label}").performClick()
+        onNodeWithTag("$DRIVEN_SIZE:${length.key}").performClick()
         onNodeWithTag(SIZE_EDITOR).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         val dimension = definition().constraints.filterIsInstance<SketchConstraint.Distance>().single()
         assertEquals("50 mm", dimension.value)
         assertTrue(shown().none { it.measured }, "now a dimension, it is no longer measured")
         assertEquals(Vec2(40.0, 30.0).length, 50.0)
+    }
+
+    @Test
+    fun aMeasuredSizeOpensAtAMouseClickOnItsText() = runComposeUiTest {
+        part.newSketch()
+        workspace.runKeys("L")
+        pointer().click(pixel(0.0, 0.0), adding = false)
+        pointer().click(pixel(40.0, 30.0), adding = false)
+        workspace.runKeys("Escape")
+        val length = shown().single()
+        setContent { App(workspace) }
+        onNodeWithTag("$DRIVEN_SIZE:${length.key}").performMouseInput { click(center) }
+        waitForIdle()
+        onNodeWithTag(SIZE_EDITOR).assertExists("a real click, not only a click through the semantics, opens it")
+    }
+
+    @Test
+    fun eachOfARectanglesMeasuredSizesOpensAtAMouseClickAndBecomesItsOwnDimension() = runComposeUiTest {
+        part.newSketch()
+        workspace.runKeys("R")
+        pointer().click(pixel(0.0, 0.0), adding = false)
+        pointer().click(pixel(30.0, 20.0), adding = false)
+        workspace.runKeys("Escape")
+        val (width, height) = shown()
+        assertEquals(listOf("30", "20"), listOf(width, height).map { it.annotation.text })
+        setContent { App(workspace) }
+        onNodeWithTag("$DRIVEN_SIZE:${height.key}").performMouseInput { click(center) }
+        waitForIdle()
+        onAllNodes(hasTestTag(SIZE_EDITOR)).assertCountEquals(1)
+        onNodeWithTag(SIZE_EDITOR).performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        assertEquals(listOf("20 mm"), definition().constraints.filterIsInstance<SketchConstraint.Distance>().map { it.value })
+        assertEquals(listOf("30"), shown().filter { it.measured }.map { it.annotation.text }, "the width is still measured")
+        onNodeWithTag("$DRIVEN_SIZE:${width.key}").performMouseInput { click(center) }
+        waitForIdle()
+        onAllNodes(hasTestTag(SIZE_EDITOR)).assertCountEquals(1)
+    }
+
+    @Test
+    fun sizesMeasuredOfTheSameKindOfCurveHaveKeysOfTheirOwn() {
+        part.newSketch()
+        workspace.runKeys("C")
+        pointer().click(pixel(0.0, 0.0), adding = false)
+        pointer().click(pixel(10.0, 0.0), adding = false)
+        pointer().click(pixel(40.0, 0.0), adding = false)
+        pointer().click(pixel(45.0, 0.0), adding = false)
+        workspace.runKeys("Escape")
+        assertEquals(listOf("R 10", "R 5"), shown().map { it.annotation.text })
+        assertEquals(2, shown().map { it.key }.distinct().size)
     }
 
     /** A line 50 mm long with its length a dimension, the sketch open. */

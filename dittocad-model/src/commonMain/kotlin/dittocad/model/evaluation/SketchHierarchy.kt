@@ -100,7 +100,7 @@ private fun repointed(
  * parent's axes are not its own.
  */
 fun Part.reparentingSketch(sketch: FeatureId, parent: FeatureId?, evaluation: Evaluation): Part? {
-    val moving = features.firstOrNull { it.id == sketch }
+    val moving = featureOrNull(sketch)
     val drawn = moving?.let(::sketchIn)
     val frame = evaluation.sketches[sketch]?.frame
     val placed = if (drawn == null || frame == null) null else placedIn(drawn, frame, sketch, parent, evaluation)
@@ -128,10 +128,9 @@ private fun Part.placedIn(
 }
 
 /** The sketches [sketch] lies in, the nearest first. */
-private fun Part.ancestorsOf(sketch: FeatureId): List<FeatureId> =
-    generateSequence(features.firstOrNull { it.id == sketch }?.let(::sketchIn)?.parent) { id ->
-        features.firstOrNull { it.id == id }?.let(::sketchIn)?.parent
-    }.take(features.size).toList()
+private fun Part.ancestorsOf(sketch: FeatureId): List<FeatureId> = generateSequence(featureOrNull(sketch)?.let(::sketchIn)?.parent) { id ->
+    featureOrNull(id)?.let(::sketchIn)?.parent
+}.take(features.size).toList()
 
 private fun sketchIn(feature: Feature): SketchDefinition? = (feature.definition as? FeatureDefinition.Sketch)?.sketch
 

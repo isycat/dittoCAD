@@ -37,7 +37,7 @@ class OrderingTest {
         val held = Held()
         setContent {
             CompositionLocalProvider(LocalOrdering provides held) {
-                Viewport(session, menu = {}, opens = {}, modifier = Modifier.size(640.dp, 480.dp))
+                Viewport(session, menu = {}, opens = { _, _ -> }, modifier = Modifier.size(640.dp, 480.dp))
             }
         }
         waitForIdle()

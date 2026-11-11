@@ -20,6 +20,6 @@ class ProblemSizesTest {
         val inches = Notation(lengthUnit = LengthUnit.INCH)
         assertEquals("an extrusion of 0 mm has no thickness", problem.message, "in millimetres where no reader says")
         assertEquals("an extrusion of 0 in has no thickness", problem.said.written(inches))
-        assertEquals("use a distance larger than 0.000000004 in", problem.fix?.written(inches))
+        assertEquals("use a distance larger than 0.00000000394 in", problem.fix?.written(inches))
     }
 }

@@ -2,6 +2,7 @@ package dittocad.model
 
 import dittocad.exchange.step.StepException
 import dittocad.kernel.check.MassProperties
+import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.FeatureDefinition
@@ -42,14 +43,17 @@ class StepDocumentsTest {
         val opened = StepDocuments.read(text, "Bracket.step")
         assertNull(opened.notice)
         val part = opened.document.parts.single()
-        val imported = part.features.single()
-        assertEquals(FeatureDefinition.Imported("Bracket.step", text), imported.definition)
+        assertEquals(listOf("Plate", "Peg"), part.features.map { it.name }, "a feature for each solid, named as the file names it")
+        assertEquals("Bracket", part.elements.single().name, "held in an element named after the file")
+        assertTrue(part.features.all { (it.definition as FeatureDefinition.Imported).file == "Bracket.step" })
         val evaluation = evaluator.evaluate(opened.document, part.id)
         assertEquals(emptyList(), evaluation.problems)
-        assertEquals(listOf("F1/Plate", "F1/Peg"), evaluation.bodies.keys.map { it.value }, "each volume named for what made it")
+        assertEquals(part.features.map { BodyId.of(it.id) }, evaluation.bodies.keys.toList(), "each the volume of its own feature")
         assertEquals(volumes(document).sorted(), volumes(opened.document).sorted())
-        val faces = evaluation.bodies.values.flatMap { body -> body.faces.map { it.name.value } }
-        assertTrue(faces.all { it.startsWith("F1/F") }, "the file's face names under the feature's own: $faces")
+        evaluation.bodies.forEach { (body, solid) ->
+            val faces = solid.faces.map { it.name.value }
+            assertTrue(faces.all { it.startsWith("${body.value}/F") }, "the file's face names under the feature's own: $faces")
+        }
         assertEquals(opened.document, DocumentFormat.decode(DocumentFormat.encode(opened.document)), "the import is kept as read")
     }
 
@@ -64,7 +68,9 @@ class StepDocumentsTest {
         assertTrue("NEXT_ASSEMBLY_USAGE_OCCURRENCE" in text)
         val opened = StepDocuments.read(text, "Kit.step")
         val evaluation = evaluator.evaluate(opened.document, opened.document.parts.single().id)
-        assertEquals(listOf("F1/Bracket/Plate", "F1/Bracket/Peg", "F1/Lid/Cap"), evaluation.bodies.keys.map { it.value })
+        val names = opened.document.parts.single().features.map { it.name }
+        assertEquals(listOf("Plate", "Peg", "Lid"), names, "a part of one solid by its use")
+        assertEquals(3, evaluation.bodies.size)
         assertEquals(emptyList(), evaluation.problems)
     }
 
@@ -88,7 +94,7 @@ class StepDocumentsTest {
         assertNotNull(opened.notice)
         assertTrue("set aside" in opened.notice.orEmpty())
         assertEquals(false, opened.embedded)
-        assertTrue(opened.document.parts.single().features.single().definition is FeatureDefinition.Imported)
+        assertTrue(opened.document.parts.single().features.all { it.definition is FeatureDefinition.Imported })
     }
 
     @Test

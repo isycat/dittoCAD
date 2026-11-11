@@ -31,7 +31,13 @@ class DepthOrder internal constructor(
     internal fun plane(node: Int): PlaneOf? = tree.plane(node)
 
     /** Every triangle and stroke back to front from [viewer]: a triangle by its index, a stroke by -1 minus its index. */
-    fun order(viewer: Viewer): IntArray = tree.order(viewer)
+    fun order(viewer: Viewer): IntArray = tree.order(viewer, IntArray(tree.items.size))
+
+    /** [order] into [into], an array as long as there are triangles and strokes, kept from frame to frame. */
+    internal fun order(viewer: Viewer, into: IntArray): IntArray = tree.order(viewer, into)
+
+    /** How many triangles and strokes [order] puts in order. */
+    internal val items: Int get() = tree.items.size
 
     /** Which sheet face id [face] is, from 0, or -1 for a body's face. */
     internal fun sheetOf(face: Int): Int = if (face >= firstSheet) face - firstSheet else -1
@@ -64,8 +70,8 @@ internal class Tree(
 
     fun plane(node: Int): PlaneOf? = planes[node]
 
-    fun order(viewer: Viewer): IntArray {
-        val order = IntArray(items.size)
+    /** Every item back to front from [viewer], into [order], as long as [items]. */
+    fun order(viewer: Viewer, order: IntArray): IntArray {
         var count = 0
         val pending = Ints()
         pending.add(0)

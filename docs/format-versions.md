@@ -28,7 +28,12 @@ that lands out of order is fine: a reader accepts every version up to the newest
 | 39 | Pieces apart: any feature whose volume comes apart into disconnected pieces leaves each as a derived volume of its own (report 255) | Cutting plane and derived volumes | landed |
 | 40 | Sweeps: a sketch's regions carried along a path of another sketch's curves, square to it (K5) | Kernel | landed |
 | 41 | Script types renamed: the cubic measure `Volume` is `VolumeMeasure`, and `volume(...)` gives a `Volume` (was `DeclaredVolume`); older scripts are read with the old names rewritten (report 277) | Sizes and see-through | landed |
-| 42 | Links made by snapping: the handle snapped and the place on the model it keeps reaching (report 289) | Snapping links | reserved |
+| 42 | Links made by snapping: the handle snapped and the place on the model it keeps reaching (report 289) | Snapping links | landed |
 | 43 | Blends of faces and whole volumes: every edge round each face, every edge of each volume, kept as the face and the volume so the edges follow them (report 287) | Sketch | landed |
-| 44 | Imports one solid per feature: each solid of a STEP file its own imported feature holding just that solid, placed where the file puts it and movable, in a composite named after the file (report 301) | STEP | reserved |
-| 45 | Colours: a feature's own colour for the volumes it makes and colours of its faces by name, read from STEP styles and written back (report 304) | STEP | reserved |
+| 44 | Imports one solid per feature: each solid of a STEP file its own imported feature holding just that solid, placed where the file puts it and movable, in a composite named after the file (report 301) | STEP | landed |
+| 45 | Colours: a feature's own colour for the volumes it makes and colours of its faces by name, read from STEP styles and written back (report 304) | STEP | landed |
+| 46 | Display precision per document: the places lengths and angles are shown to, at least the micrometre and the thousandth of a degree (report 317) | Sizes and see-through | not used: landed as 50 |
+| 47 | One script type for volumes: what `box(...)`, a Boolean and a declared volume give is a `Volume`; scripts that wrote `Solid` are read with it rewritten (report 277) | Sizes and see-through | not used: landed as 49, after 48 |
+| 48 | A sweep's portion: how much of its path's length a sweep is carried along, 1 the whole of it (report 275) | Kernel | landed |
+| 49 | One script type for volumes: what `box(...)`, a Boolean and a declared volume give is a `Volume`; scripts that wrote `Solid` are read with it rewritten (report 277; reserved as 47, which 48 overtook) | Sizes and see-through | landed |
+| 50 | Display places per document: how many places after the point its lengths and angles show, 3 (the micrometre) to 6 (report 317; reserved as 46) | Sizes and see-through | landed |

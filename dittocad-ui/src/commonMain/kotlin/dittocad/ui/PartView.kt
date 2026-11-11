@@ -9,11 +9,13 @@ import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
+import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.targets
+import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Camera
@@ -27,6 +29,9 @@ import dittocad.viewport.SceneBody
  * to. None of it is part of the document, so none of it is undone.
  */
 class PartView(internal val session: Session) {
+    /** The rows the elements panel shows, where they stand, for the arrow keys to step through. */
+    val shownRows = ShownRows()
+
     /** Whether a part is being edited, the session's [Session.part]; false while the document is looked at as a whole. */
     var inPart: Boolean by mutableStateOf(true)
         private set
@@ -104,7 +109,7 @@ class PartView(internal val session: Session) {
         }
         val theirs = session.document.parts.filter { it.id != session.active }.flatMap { part ->
             session.resultOf(part.id).scene.bodies.map {
-                SceneBody("${part.id.value}$PART_MARK${it.id}", it.body, it.mesh, it.color) to
+                SceneBody("${part.id.value}$PART_MARK${it.id}", it.body, it.mesh, it.color, it.faceColors) to
                     part.id
             }
         }
@@ -126,11 +131,11 @@ class PartView(internal val session: Session) {
      * volume drawn or one made in what is being edited: in an operation's context, what the operation changed.
      */
     fun reaches(face: FaceKey): Boolean {
-        // An operation's context reaches every body it could act on where it is, for a click to add it to its targets
-        // or take it away (report 285).
+        // A context reaches every body its feature could take where it is, for a click to add it or take it away
+        // (report 285): an operation's targets, a blend's edges, faces and volumes, a repeat's source.
         val inOperation = operation?.let { open ->
             BodyId(face.body) in session.evaluation.featureBodies[open].orEmpty() ||
-                (session.definitionOf(open)?.targets != null && session.part.reaches(face, editing))
+                (session.definitionOf(open)?.let(::takesBodies) == true && session.part.reaches(face, editing))
         }
         return when {
             !inPart -> true
@@ -204,6 +209,9 @@ class PartView(internal val session: Session) {
 
     /** The value what was just made is made around, open for typing until it is taken or let go; null while none is. */
     var opening: Opening? by mutableStateOf(null)
+
+    /** Why what was just made was not kept, said until the next pick (report 308); null while nothing was refused. */
+    var refused: Problem? by mutableStateOf(null)
 
     // The parts whose list to start with was dismissed.
     private var dismissedIn: Set<PartId> by mutableStateOf(emptySet())
@@ -316,6 +324,7 @@ class PartView(internal val session: Session) {
      * picks nothing. While the document is looked at as a whole, it picks the part [key] is of.
      */
     fun select(key: FaceKey?, adding: Boolean = false) = steps.taking {
+        refused = null
         val now = selection.picks
         selection = when {
             key == null -> if (adding) selection else Selection.Empty
@@ -327,18 +336,20 @@ class PartView(internal val session: Session) {
 
     fun select(picked: Selection) = steps.taking {
         opening = null
+        refused = null
         selection = picked
     }
 
     /**
-     * Opens [element] for editing in place, or with null goes back to the part; nothing stays picked. A sketch open is
-     * the innermost edit context, so going to any other closes it.
+     * Opens [element] for editing in place, or [operation]'s own context in it, or with null goes back to the part; what
+     * is opened is what is selected (owner report 327). A sketch open is the innermost edit context, so going to any other
+     * closes it.
      */
     fun enter(element: ElementId?, operation: FeatureId? = null) = steps.taking {
         sketch.open(null)
         editing = element
         this.operation = operation
-        selection = Selection.Empty
+        selection = opened()
         pointing = null
     }
 
@@ -405,6 +416,7 @@ class PartView(internal val session: Session) {
             is Selection.Feature -> if (session.part.features.any { it.id == picked.id }) picked else Selection.Empty
             is Selection.Element -> if (session.part.elements.any { it.id == picked.id }) picked else Selection.Empty
             is Selection.Part -> if (session.document.parts.any { it.id == picked.id }) picked else Selection.Empty
+            is Selection.Rows -> session.stillThere(picked)
             Selection.Empty -> picked
         }
         pointing = null
@@ -467,6 +479,14 @@ class Drawing(
     /** The bodies of [part], hidden or not. */
     fun bodiesOf(part: PartId): Set<BodyId> = every.filter { partOf(it.id) == part }.map { BodyId(it.id) }.toSet()
 }
+
+/**
+ * Whether [definition] takes what it acts on from the bodies around it: an operation's targets, a blend's, shell's or
+ * draft's edges and faces, a repeat's source.
+ */
+private fun takesBodies(definition: FeatureDefinition): Boolean =
+    definition.targets != null || facesOf(definition) != null || definition is FeatureDefinition.Pattern ||
+        definition is FeatureDefinition.Mirror
 
 /** The operation whose tool volume the body [body] of the scene is, or null for any other body. */
 fun toolOf(body: String): FeatureId? = body.takeIf { it.startsWith(Session.TOOL) }?.let { FeatureId(it.removePrefix(Session.TOOL)) }

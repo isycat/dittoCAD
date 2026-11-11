@@ -66,6 +66,12 @@ class Edge(val curve: Curve, val start: Double, val end: Double, val startVertex
 
     fun distanceTo(p: Vec3): Double = curve.point(parameterOf(p)).distanceTo(p)
 
+    /** The parameter at which the edge passes through [p] between its ends, or null where it does not or only ends there. */
+    internal fun passing(p: Vec3, tolerance: Double): Double? {
+        val ends = listOf(startVertex, endVertex).any { it.position.distanceTo(p) <= tolerance }
+        return parameterOf(p).takeIf { !ends && curve.point(it).distanceTo(p) <= tolerance }
+    }
+
     /** Points along the edge at [count] equal parameter steps, ends included. */
     fun samples(count: Int): List<Vec3> = List(count + 1) { index ->
         when (index) {
@@ -109,6 +115,9 @@ class Face(val surface: Surface, val forward: Boolean, val loops: List<Loop>, va
 
     /** Tight bounds: its edges' and, on a surface that swells beyond them, where it does ([boxFrom]). */
     val bounds: Aabb by cached { boxFrom(edges.map(Edge::bounds).reduce(Aabb::union)) }
+
+    /** The boundary in the surface's parameters, by which a face on a surface no plane scans is located. */
+    internal val rim: ParameterRim by cached { ParameterRim.of(this) }
 
     /** The outward unit normal at [p], a point on the face. */
     fun normalAt(p: Vec3): Vec3 {

@@ -20,7 +20,7 @@ class ViewportClicksTest {
     @Test
     fun aTripleClickOpensOnceAndNeverTwice() = runComposeUiTest {
         var opened = 0
-        setContent { Viewport(session, menu = {}, opens = { opened++ }, modifier = Modifier.size(640.dp, 480.dp).fillMaxSize()) }
+        setContent { Viewport(session, menu = {}, opens = { _, _ -> opened++ }, modifier = Modifier.size(640.dp, 480.dp).fillMaxSize()) }
         onNodeWithContentDescription("model view").performMouseInput {
             click(center)
             click(center)

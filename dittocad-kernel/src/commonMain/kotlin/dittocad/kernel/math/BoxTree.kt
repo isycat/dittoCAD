@@ -1,5 +1,7 @@
 package dittocad.kernel.math
 
+import kotlin.math.sqrt
+
 /**
  * Boxes in a tree, each node holding the boxes of its two halves, split across the middle of its longest side: the
  * boxes near a point or a segment are found by going down only the nodes that come near it, not by testing every box,
@@ -37,6 +39,45 @@ class BoxTree(private val boxes: List<Aabb>) {
     fun meeting(origin: Vec3, direction: Vec3, length: Double, margin: Double): List<Int> =
         found { it.meetsSegment(origin, direction, length, margin) }
 
+    /**
+     * The index of the box nearest [point] by [distance], the first of them where several are as near: what a scan of
+     * every box finds, from the few leaves that come near. [distance] is never less than the distance from [point] to
+     * that box, so a node farther than the nearest found yet holds none nearer.
+     */
+    fun nearest(point: Vec3, distance: (Int) -> Double): Int? {
+        var best = -1
+        var bestDistance = Double.POSITIVE_INFINITY
+        fun visit(node: Node) {
+            if (gap(node.box, point) > bestDistance * (1 + ROUNDING)) return
+            when (node) {
+                is Leaf -> node.indices.forEach { i ->
+                    val d = distance(i)
+                    if (d < bestDistance || (d == bestDistance && i < best)) {
+                        best = i
+                        bestDistance = d
+                    }
+                }
+                is Split -> if (gap(node.low.box, point) <= gap(node.high.box, point)) {
+                    visit(node.low)
+                    visit(node.high)
+                } else {
+                    visit(node.high)
+                    visit(node.low)
+                }
+            }
+        }
+        root?.let(::visit)
+        return best.takeIf { it >= 0 }
+    }
+
+    /** How far [point] lies outside [box]: nothing inside it. */
+    private fun gap(box: Aabb, point: Vec3): Double {
+        val x = maxOf(box.min.x - point.x, 0.0, point.x - box.max.x)
+        val y = maxOf(box.min.y - point.y, 0.0, point.y - box.max.y)
+        val z = maxOf(box.min.z - point.z, 0.0, point.z - box.max.z)
+        return sqrt(x * x + y * y + z * z)
+    }
+
     private fun found(near: (Aabb) -> Boolean): List<Int> {
         val hits = ArrayList<Int>()
         val pending = ArrayDeque<Node>(listOfNotNull(root))
@@ -52,5 +93,8 @@ class BoxTree(private val boxes: List<Aabb>) {
     private companion object {
         /** The most boxes a leaf holds, tested one by one. */
         const val LEAF_SIZE = 8
+
+        /** The share by which a gap computed in floating point may exceed the distance it bounds. */
+        const val ROUNDING = 1e-12
     }
 }

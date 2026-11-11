@@ -69,7 +69,7 @@ class EditingInPlaceTest {
     fun aFeatureMadeAnElementOfItsOwnStaysWhereItWasAndShapesTheSameBodies() {
         val volumes = bracket.evaluation.bodies.keys
         bracket.view.select(Selection.Feature(FeatureId("F1")))
-        assertTrue(workspace.runCommand(Commands.MAKE_ELEMENT))
+        assertTrue(workspace.runCommand(Commands.GROUP))
         val made = bracket.part.element(checkNotNull(bracket.part.feature(FeatureId("F1")).element))
         assertTrue(made.name != "plate", "named for itself, not after the volume in it: ${made.name}")
         assertEquals(null, made.parent)

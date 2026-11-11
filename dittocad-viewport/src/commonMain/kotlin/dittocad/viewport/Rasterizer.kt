@@ -35,7 +35,7 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
         val pass = Pass(frame, camera)
         for (body in scene.bodies) {
             for (face in body.mesh.faces) {
-                pass.face(face, body.color, scene.idOf(FaceKey(body.id, face.face)))
+                pass.face(face, body.colorOf(face.face), scene.idOf(FaceKey(body.id, face.face)))
             }
             body.mesh.edges.forEach(pass::edge)
         }

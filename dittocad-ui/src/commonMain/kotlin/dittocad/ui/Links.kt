@@ -24,7 +24,11 @@ import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.HandleOwner
 import dittocad.model.document.Link
+import dittocad.model.document.PartId
+import dittocad.model.document.SnapLink
+import dittocad.model.document.snapLinksOf
 import dittocad.model.evaluation.frozenOf
 import dittocad.model.evaluation.linksOf
 import dittocad.model.evaluation.relinking
@@ -60,8 +64,10 @@ fun LinksSection(session: Session, feature: FeatureId) {
     val part = session.part
     val links = part.linksOf(feature)
     val frozen = part.frozenOf(feature)
-    if (links.isEmpty() && frozen.isEmpty()) return
+    val snapped = session.document.snapLinksOf(part.id, HandleOwner.Feature(feature))
+    if (links.isEmpty() && frozen.isEmpty() && snapped.isEmpty()) return
     Heading("Links")
+    SnapLinkRows(session, snapped)
     links.forEach { link ->
         Row(Modifier.fillMaxWidth().testTag(LINK_ROW), verticalAlignment = Alignment.CenterVertically) {
             LinkName(session, link, Modifier.weight(1f))
@@ -79,13 +85,41 @@ fun LinksSection(session: Session, feature: FeatureId) {
     }
 }
 
+/** Each of [links] made by snapping, by what it was snapped to, with Unlink, which leaves what it moved where it is. */
+@Composable
+fun SnapLinkRows(session: Session, links: List<SnapLink>) = links.forEach { link ->
+    Row(Modifier.fillMaxWidth().testTag(SNAP_LINK_ROW), verticalAlignment = Alignment.CenterVertically) {
+        Caption("Snapped to", Modifier)
+        Text(
+            session.describe(link),
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(start = 6.dp),
+        )
+        TextButton(onClick = { session.unlinkSnap(link) }) { Text("Unlink") }
+    }
+}
+
+/** The links made by snapping a handle of [owner] of part [part], under their heading, where there are any. */
+@Composable
+fun SnapLinksSection(session: Session, part: PartId, owner: HandleOwner) {
+    val links = session.document.snapLinksOf(part, owner)
+    if (links.isEmpty()) return
+    Heading("Links")
+    SnapLinkRows(session, links)
+}
+
+/** Marks each row of a link made by snapping. */
+const val SNAP_LINK_ROW = "snap-link-row"
+
 /**
  * A row of an inspector, [label] before the sketch [sketch]'s name as a link that opens it, where a choice's pill stands
  * in other rows, as tall.
  */
 @Composable
 fun SketchRow(label: String, session: Session, sketch: FeatureId) {
-    val found = session.part.features.firstOrNull { it.id == sketch }?.takeIf { it.definition is FeatureDefinition.Sketch }
+    val found = session.part.featureOrNull(sketch)?.takeIf { it.definition is FeatureDefinition.Sketch }
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
         Box(Modifier.weight(1f).height(CHOICE_HEIGHT), contentAlignment = Alignment.CenterStart) {
@@ -107,7 +141,7 @@ fun SketchRow(label: String, session: Session, sketch: FeatureId) {
 const val SKETCH_LINK = "sketch-link"
 
 /** [feature]'s name, or its id where it is gone. */
-fun Session.nameOf(feature: FeatureId): String = part.features.firstOrNull { it.id == feature }?.name ?: feature.value
+fun Session.nameOf(feature: FeatureId): String = part.featureOrNull(feature)?.name ?: feature.value
 
 /** What [link] reads, by name: a sketch as a link that opens it, a face by the feature that made it, a plane by its name. */
 @Composable
@@ -116,7 +150,7 @@ private fun LinkName(session: Session, link: Link, modifier: Modifier) {
     val named = session::nameOf
     when (link) {
         is Link.Sketch -> {
-            val sketch = part.features.firstOrNull { it.id == link.sketch }?.takeIf { it.definition is FeatureDefinition.Sketch }
+            val sketch = part.featureOrNull(link.sketch)?.takeIf { it.definition is FeatureDefinition.Sketch }
             TextButton(onClick = { sketch?.let { session.openSketch(it.id) } }, enabled = sketch != null, modifier = modifier) {
                 Text(sketch?.name ?: named(link.sketch), maxLines = 1)
             }

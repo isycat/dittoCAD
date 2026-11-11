@@ -7,7 +7,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -15,7 +18,9 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
@@ -38,12 +43,19 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import org.jetbrains.skia.BlendMode as SkiaBlend
 
-/** What a press held still on the model reaches: every face under it, nearest first, listed at [at] on the screen. */
-class Through(val at: Offset, val faces: List<FaceKey>)
+/**
+ * What a press held still on the model reaches: everything under it that may be picked, listed at [at] on the screen,
+ * and the one the list points at.
+ */
+class Through(val at: Offset, val picks: List<Pick>) {
+    var pointed: Pick? by mutableStateOf(null)
+}
 
 /**
- * The faces under a press held still, listed where it was held, nearest first. Pointing at one lights it over whatever
- * is in front of it; a click picks it; Escape or a click elsewhere closes the list.
+ * Everything under a press held still (owner report 286), listed where it was held: vertices and edges within reach,
+ * construction geometry, then every face, nearest first, each named so no two rows read the same. Pointing at one lights
+ * it on the model, over whatever is in front of it; a click picks it, Shift adding it; Escape or a click elsewhere
+ * closes the list.
  */
 @Composable
 fun ThroughList(session: Session, through: Through) {
@@ -51,22 +63,33 @@ fun ThroughList(session: Session, through: Through) {
         session.view.through = null
         session.view.pointing = null
     }
+    val names = distinct(through.picks.map { describe(session, selectionOf(it)).orEmpty() })
     Box(Modifier.offset { IntOffset(through.at.x.roundToInt(), through.at.y.roundToInt()) }) {
         DropdownMenu(expanded = true, onDismissRequest = ::close) {
-            through.faces.forEachIndexed { index, face ->
-                val stands = Selection.Faces(listOf(face))
+            ClosesOnEscape(::close)
+            through.picks.forEachIndexed { index, pick ->
+                val stands = selectionOf(pick)
+                var adding by remember { mutableStateOf(false) }
                 MenuRow(
-                    describe(session, stands).orEmpty(),
+                    names[index],
                     onClick = {
-                        session.view.select(face)
+                        session.view.select(pick, adding)
                         close()
                     },
-                    modifier = Modifier.testTag("$THROUGH:$index").pointerInput(face) {
+                    modifier = Modifier.testTag("$THROUGH:$index").pointerInput(pick) {
                         awaitPointerEventScope {
                             while (true) {
-                                when (awaitPointerEvent().type) {
-                                    PointerEventType.Enter -> session.view.pointing = stands
-                                    PointerEventType.Exit -> if (session.view.pointing == stands) session.view.pointing = null
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                when (event.type) {
+                                    PointerEventType.Enter -> {
+                                        through.pointed = pick
+                                        session.view.pointing = stands
+                                    }
+                                    PointerEventType.Exit -> if (through.pointed == pick) {
+                                        through.pointed = null
+                                        session.view.pointing = null
+                                    }
+                                    PointerEventType.Press -> adding = event.keyboardModifiers.isShiftPressed
                                 }
                             }
                         }
@@ -74,6 +97,23 @@ fun ThroughList(session: Session, through: Through) {
                 )
             }
         }
+    }
+}
+
+/** What picking [pick] selects. */
+internal fun selectionOf(pick: Pick): Selection = when (pick) {
+    is Pick.OnFace -> Selection.Faces(listOf(pick.key))
+    is Pick.OnEdge -> Selection.Edges(listOf(pick.key))
+    is Pick.OnVertex -> Selection.Vertices(listOf(pick.key))
+    is Pick.OnDatum -> Selection.Feature(pick.feature)
+}
+
+/** [names] with each that more than one row shares numbered in order, so no two read the same. */
+internal fun distinct(names: List<String>): List<String> {
+    val counts = names.groupingBy { it }.eachCount()
+    val seen = mutableMapOf<String, Int>()
+    return names.map { name ->
+        if (counts.getValue(name) > 1) "$name ${(seen.getOrElse(name) { 0 } + 1).also { seen[name] = it }}" else name
     }
 }
 
@@ -87,7 +127,7 @@ internal fun hiddenDrawings(session: Session, shown: Scene): List<HiddenDrawing>
     val colour = MaterialTheme.colorScheme.primary
     val selected = highlightedFaces(session, session.view.selection).filterNot { session.view.drawing.seeThrough(it.body) }
         .takeIf { session.view.selectionThrough }.orEmpty()
-    val pointed = (session.view.pointing as? Selection.Faces)?.faces?.singleOrNull()?.takeIf { session.view.through != null }
+    val pointed = (session.view.through?.pointed as? Pick.OnFace)?.key
     val seeThrough = session.view.drawing::seeThrough
     val forSelected = remember(selected, shown) { selected.takeIf { it.isNotEmpty() }?.let { HiddenFaces(shown, it, seeThrough) } }
     val forPointed = remember(pointed, shown) { pointed?.let { HiddenFaces(shown, listOf(it), seeThrough) } }
@@ -108,7 +148,7 @@ internal class Strength(val behind: Float, val stripe: Float)
 
 /** The meshes of [faces] as [scene] draws them. */
 private fun meshesOf(scene: Scene, faces: List<FaceKey>): List<FaceMesh> = faces.mapNotNull { face ->
-    scene.bodies.firstOrNull { it.id == face.body }?.mesh?.faces?.firstOrNull { it.face == face.face }
+    scene.meshOf(face)
 }
 
 /**

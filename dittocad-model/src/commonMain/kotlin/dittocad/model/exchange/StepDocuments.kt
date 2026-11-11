@@ -5,9 +5,10 @@ import dittocad.exchange.step.EmbeddedDocument
 import dittocad.exchange.step.StepException
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepFile
-import dittocad.exchange.step.StepImport
 import dittocad.exchange.step.StepPart
 import dittocad.exchange.step.StepSolid
+import dittocad.exchange.step.StepSplit
+import dittocad.exchange.step.numbers
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
@@ -31,11 +32,13 @@ object StepDocuments {
      */
     fun write(document: Document, title: String, evaluator: Evaluator, timestamp: String, embed: Boolean): String {
         val parts = document.parts.map { part ->
+            val evaluation = evaluator.evaluate(document, part.id)
             StepPart(
                 part.name,
-                evaluator.evaluate(document, part.id).bodies.entries.sortedBy {
-                    it.key
-                }.map { (id, body) -> StepSolid(nameOf(part, id), body) },
+                evaluation.bodies.entries.sortedBy { it.key }.map { (id, body) ->
+                    val colours = evaluation.colours[id]
+                    StepSolid(nameOf(part, id), body, colours?.body, colours?.faces.orEmpty())
+                },
             )
         }.filter { it.solids.isNotEmpty() }
         if (parts.isEmpty()) throw StepException("$title has no volume to write")
@@ -50,25 +53,30 @@ object StepDocuments {
 
     /**
      * The document a STEP file read as [file] holds: the one embedded in it while its geometry is unchanged, or else a
-     * new document of one part importing its solids, saying why an embedded document was set aside.
+     * new document of one part importing its solids, saying why an embedded document was set aside. Where not
+     * [asDocument], the solids are imported whatever the file carries, as the user may ask of a .step that carries one.
      */
-    fun read(text: String, file: String): OpenedStep {
+    fun read(text: String, file: String, asDocument: Boolean = true): OpenedStep {
         val parsed = StepFile.parse(text)
         val notice = when (val embedded = EmbeddedDocument.read(parsed)) {
-            is Embedded.Current -> return OpenedStep(DocumentFormat.decode(embedded.document), embedded = true)
+            is Embedded.Current -> if (asDocument) return OpenedStep(DocumentFormat.decode(embedded.document), embedded = true) else null
             Embedded.Changed ->
                 "$file opened as its geometry and names: the dittoCAD document in it was set aside, because its solids or their " +
                     "names changed after dittoCAD wrote it, as when another program saves the file again"
             null -> null
         }
-        // Read now, so a file that cannot be read says why as it opens rather than as a failed feature.
-        StepImport.read(text)
         val name = file.substringBeforeLast('.')
-        val (part, _) = Part(name = name).adding(name, FeatureDefinition.Imported(file, text))
+        // Each solid where the file puts it, a volume of its own named as the file names it; several are held together in
+        // an element named after the file, which dissolves into them as any element does.
+        val uses = StepSplit.of(text, name)
+        val (holding, element) = if (uses.size > 1) Part(name = name).addingElement(name) else Part(name = name) to null
+        val part = uses.fold(holding) { part, use ->
+            part.adding(use.name, FeatureDefinition.Imported(file, use.step, use.placing.numbers()), element = element).first
+        }
         return OpenedStep(Document.of(part), notice)
     }
 
     /** A volume's name: the name its code or file gives it, or else the name of the feature that made it. */
-    private fun nameOf(part: Part, body: BodyId): String =
-        body.value.substringAfter('/', "").ifEmpty { part.features.firstOrNull { it.id == body.creator }?.name ?: body.value }
+    internal fun nameOf(part: Part, body: BodyId): String =
+        body.value.substringAfter('/', "").ifEmpty { part.featureOrNull(body.creator)?.name ?: body.value }
 }

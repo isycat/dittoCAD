@@ -70,7 +70,7 @@ internal class Instances(private val file: StepFile, private val frame: (StepEnt
         if (uses.isEmpty()) return listOf(Instance(Transform.IDENTITY, emptyList()))
         return uses.flatMap { use ->
             val attributes = use.attributes("NEXT_ASSEMBLY_USAGE_OCCURRENCE")
-            val name = attributes[1].text().ifBlank { attributes[0].text() }.ifBlank { "#${use.id}" }
+            val name = attributes[1].label().ifBlank { attributes[0].label() }.ifBlank { "#${use.id}" }
             val step = stepOf(use, definition)
             placements(attributes[RELATING].reference(), depth + 1).map { outer ->
                 Instance(if (step == Transform.IDENTITY) outer.placing else outer.placing after step, outer.path + name)

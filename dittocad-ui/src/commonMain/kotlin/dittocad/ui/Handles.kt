@@ -33,8 +33,6 @@ import dittocad.model.evaluation.frameOn
 import dittocad.model.evaluation.planeOf
 import dittocad.viewport.FaceKey
 import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.sign
 
 /**
@@ -72,7 +70,7 @@ class Handle(
 
     /**
      * What dragging it to [length] changes: each number moved by its share of the change from [Handle.length], written
-     * by [write], to the hundredth unless it says otherwise; null where it does not drag.
+     * by [write], to the micrometre unless it says otherwise; null where it does not drag.
      */
     fun drag(length: Double, write: (Double) -> String = ::startingSize): List<Change>? = (moves as? Moves.Numbers)?.terms?.map { term ->
         val value = term.value + term.perMillimetre * (within(length) - this.length)
@@ -291,7 +289,7 @@ private class Numbers(val extrude: FeatureDefinition.Extrude, val parameters: Ma
         SizeField.WIDTH -> (extrude.profile as ProfileDefinition.Rectangle).width
         SizeField.HEIGHT -> (extrude.profile as ProfileDefinition.Rectangle).height
         SizeField.RADIUS -> (extrude.profile as ProfileDefinition.Circle).radius
-        SizeField.ANGLE, SizeField.SPACING, SizeField.COUNT, SizeField.THICKNESS -> null
+        SizeField.ANGLE, SizeField.SPACING, SizeField.COUNT, SizeField.THICKNESS, SizeField.PORTION -> null
     }
 }
 
@@ -451,8 +449,8 @@ fun faceMoveHandleOf(
     val moves = termOf(target, written, parameters, 1.0)?.let { Moves.Numbers(listOf(it)) } ?: Moves.Not(FORMULA)
     // A new press-pull's handle is no size of the face's maker, so a click on it opens none of the maker's sizes.
     val name = if (moving == null) HandleName.FACE_MOVE else HandleName.DISTANCE
-    // Written to the hundredth, a drag stops at the last hundredth inside what the faces round it allow.
-    val inside = ceil(reach.start * HUNDREDTHS) / HUNDREDTHS..floor(reach.endInclusive * HUNDREDTHS) / HUNDREDTHS
+    // Written to the micrometre, a drag stops at the micrometre each end of what the faces round it allow is.
+    val inside = reachEnd(reach.start, inward = 1.0)..reachEnd(reach.endInclusive, inward = -1.0)
     return Handle(name, middle, face.face.normalAt(middle), value, moves, lying = longestEdgeOf(face), free = true, reach = inside)
 }
 
@@ -536,7 +534,7 @@ class HeldHandles {
 
 /**
  * How a drag snaps, as keys held say: to round steps for the zoom; to large steps, ten times those; or not at all, to
- * the hundredth a size is written to.
+ * the finest step, a hundredth.
  */
 enum class Snap { ZOOM, LARGE, NONE }
 
@@ -580,6 +578,9 @@ object HandleName {
     const val SPACING = "Spacing"
     const val COUNT = "Count"
     const val THICKNESS = "Thickness"
+
+    /** A sweep's end, which sets how far along its path it is carried (owner report 275). */
+    const val PORTION = "Portion"
     const val START = "Start"
     const val WIDTH = "Width"
     const val HEIGHT = "Height"
@@ -600,9 +601,8 @@ object HandleName {
     val MOVE_IN = listOf("Move in YZ", "Move in XZ", "Move in XY")
 }
 
-// A press-pull starts from where its face is; its distance is written to the hundredth.
+// A press-pull starts from where its face is; its distance is written to the micrometre.
 private const val NOTHING = "0 mm"
-private const val HUNDREDTHS = 100.0
 
 internal const val FORMULA = "A formula sets it: edit the formula to change it"
 private const val NO_SKETCH = "Its sketch is not there"

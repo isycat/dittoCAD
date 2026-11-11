@@ -4,6 +4,7 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -41,6 +42,9 @@ fun intersect(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb? = null
     a is Sphere && b is Sphere -> sphereSphere(a, b, tolerance)
     a is Sphere && b is Cylinder -> cylinderSphere(b, a, tolerance)
     a is Cylinder && b is Sphere -> cylinderSphere(a, b, tolerance)
+    a is Cylinder && b is Torus && sharesAxis(a, b, tolerance) -> cylinderTorus(a, b, tolerance)
+    a is Torus && b is Cylinder && sharesAxis(b, a, tolerance) -> cylinderTorus(b, a, tolerance)
+    a is Torus && b is Torus && sharesAxis(a, b, tolerance) && !a.coincidesWith(b, tolerance, a.frame.origin) -> torusTorus(a, b, tolerance)
     else -> traced(a, b, tolerance, region)
 }
 
@@ -48,8 +52,34 @@ fun intersect(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb? = null
 private fun traced(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?): SurfaceIntersection = when {
     region == null -> SurfaceIntersection.Unsupported("a curve with no closed form is traced only within the region where it is wanted")
     a.coincidesWith(b, tolerance, region.center) -> SurfaceIntersection.Coincident
-    else -> intersectionOrGap { tracedBranches(a, b, region) }
+    else -> intersectionOrGap { tracedBySmoothPieces(a, b, tolerance, region) }
 }
+
+/**
+ * The branches of each smooth piece of [a] with each of [b]. A B-spline surface with a crease is traced piece by piece:
+ * along a crease it has two normals, and no curve is followed across one. Each piece's curve runs on past the crease,
+ * off the surface, along the piece's own slope there; the points where the creases meet the other surface are given
+ * as crossings, so a curve is parted there and only its stretch on the surface is kept.
+ */
+private fun tracedBySmoothPieces(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb): SurfaceIntersection.Curves {
+    val (inA, inB) = smoothPieces(a) to smoothPieces(b)
+    if (inA.size == 1 && inB.size == 1) return tracedBranches(a, b, region)
+    val found = inA.flatMap { pieceOfA -> inB.map { pieceOfB -> tracedBranches(pieceOfA, pieceOfB, region) } }
+    val atCreases = creasePoints(a, b, tolerance) + creasePoints(b, a, tolerance)
+    return SurfaceIntersection.Curves(
+        found.flatMap { it.curves },
+        found.flatMap { it.crossings } + atCreases.filter { region.contains(it, tolerance.linear) },
+        found.flatMap { it.touching },
+    )
+}
+
+private fun smoothPieces(surface: Surface): List<Surface> = (surface as? BSplineSurface)?.smoothPieces ?: listOf(surface)
+
+/** Where the creases of [creased] meet [other]. */
+private fun creasePoints(creased: Surface, other: Surface, tolerance: Tolerance): List<Vec3> =
+    (creased as? BSplineSurface)?.creaseCurves.orEmpty().flatMap { crease ->
+        curveSurfaceContact(crease, crease.from, crease.to, other, tolerance).parameters.map(crease::point)
+    }
 
 /** The curves [find] gives, or the gap it ran into, such as a point where the surfaces osculate. */
 private fun intersectionOrGap(find: () -> SurfaceIntersection.Curves): SurfaceIntersection = when (val found = outcomeOf(find)) {
@@ -72,7 +102,7 @@ private fun withPlane(plane: Plane, other: Surface, tolerance: Tolerance, region
         traced(plane, other, tolerance, region)
     }
     is Cone -> if (square(plane, other.frame.z, tolerance)) planeCone(plane, other, tolerance) else traced(plane, other, tolerance, region)
-    is Pipe, is Ruled, is SetbackPatch -> traced(plane, other, tolerance, region)
+    is Pipe, is Ruled, is SetbackPatch, is BSplineSurface -> traced(plane, other, tolerance, region)
 }
 
 /** Whether the plane is square to [axis]. */
@@ -108,7 +138,7 @@ private fun cylinderSphere(cylinder: Cylinder, sphere: Sphere, tolerance: Tolera
     val offset = sphere.frame.origin - cylinder.frame.origin
     val foot = cylinder.frame.origin + axis * (offset dot axis)
     if (foot.distanceTo(sphere.frame.origin) > tolerance.linear) {
-        return intersectionOrGap { rulingBranches(cylinder, sphere, sphere.quadric(cylinder.frame.origin)) }
+        return intersectionOrGap { rulingBranches(cylinder, sphere, sphere.quadric(cylinder.frame.origin), tolerance) }
     }
     val excess = sphere.radius - cylinder.radius
     val circle = { height: Double ->
@@ -201,7 +231,7 @@ private fun crossedCylinders(a: Cylinder, b: Cylinder, tolerance: Tolerance): Su
     val normal = a.frame.z cross b.frame.z
     val skew = ((b.frame.origin - a.frame.origin) dot normal) / normal.length
     if (abs(skew) > tolerance.linear || abs(a.radius - b.radius) > tolerance.linear) {
-        return intersectionOrGap { rulingBranches(a, b, b.quadric(a.frame.origin)) }
+        return intersectionOrGap { rulingBranches(a, b, b.quadric(a.frame.origin), tolerance) }
     }
     val meeting = axesMeeting(a, b)
     val ellipses = listOf(a.frame.z - b.frame.z, a.frame.z + b.frame.z).flatMap { bisector ->
@@ -243,6 +273,52 @@ private fun planeTorus(plane: Plane, torus: Torus, tolerance: Tolerance): Surfac
         else -> {
             val half = sqrt(torus.minor * torus.minor - height * height)
             SurfaceIntersection.Curves(listOf(torus.major - half, torus.major + half).filter { it > tolerance.linear }.map(circle))
+        }
+    }
+}
+
+private fun sharesAxis(cylinder: Cylinder, torus: Torus, tolerance: Tolerance): Boolean =
+    (cylinder.frame.z cross torus.frame.z).length <= tolerance.angular &&
+        ((torus.frame.origin - cylinder.frame.origin) cross cylinder.frame.z).length <= tolerance.linear
+
+/** A cylinder round a torus's axis cuts its tube in up to two circles, one where it touches, as a fillet round a hole's rim does. */
+private fun cylinderTorus(cylinder: Cylinder, torus: Torus, tolerance: Tolerance): SurfaceIntersection {
+    val reach = cylinder.radius - torus.major
+    val gap = abs(reach) - torus.minor
+    val circle = { height: Double ->
+        Circle(Frame(torus.frame.origin + torus.frame.z * height, torus.frame.x, torus.frame.y), cylinder.radius)
+    }
+    return when {
+        gap > tolerance.linear -> NO_CURVES
+        gap >= -tolerance.linear -> touchingAlong(circle(0.0))
+        else -> sqrt(torus.minor * torus.minor - reach * reach).let { SurfaceIntersection.Curves(listOf(circle(-it), circle(it))) }
+    }
+}
+
+private fun sharesAxis(a: Torus, b: Torus, tolerance: Tolerance): Boolean = (a.frame.z cross b.frame.z).length <= tolerance.angular &&
+    ((b.frame.origin - a.frame.origin) cross a.frame.z).length <= tolerance.linear
+
+/**
+ * Two tori round one axis meet in circles round it: in a plane through the axis their tubes are two circles, which
+ * cross at up to two points or touch at one, as the fillets round the two rims of a disc do where they meet.
+ */
+private fun torusTorus(a: Torus, b: Torus, tolerance: Tolerance): SurfaceIntersection {
+    val up = (b.frame.origin - a.frame.origin) dot a.frame.z
+    val between = Vec2(b.major - a.major, up)
+    val apart = between.length
+    val circle = { at: Vec2 -> Circle(Frame(a.frame.origin + a.frame.z * at.y, a.frame.x, a.frame.y), a.major + at.x) }
+    val outside = apart - (a.minor + b.minor)
+    val inside = abs(a.minor - b.minor) - apart
+    return when {
+        outside > tolerance.linear || inside > tolerance.linear -> NO_CURVES
+        outside >= -tolerance.linear -> touchingAlong(circle(between * (a.minor / apart)))
+        inside >= -tolerance.linear -> touchingAlong(circle(between * ((if (a.minor > b.minor) a.minor else -a.minor) / apart)))
+        else -> {
+            val along = (apart * apart + a.minor * a.minor - b.minor * b.minor) / (2 * apart)
+            val across = sqrt(a.minor * a.minor - along * along)
+            val (ahead, aside) = between * (1 / apart) to Vec2(-between.y, between.x) * (1 / apart)
+            val crossings = listOf(ahead * along + aside * across, ahead * along - aside * across)
+            SurfaceIntersection.Curves(crossings.filter { a.major + it.x > tolerance.linear }.map(circle))
         }
     }
 }

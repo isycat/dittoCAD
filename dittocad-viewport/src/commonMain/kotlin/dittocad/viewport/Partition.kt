@@ -220,7 +220,7 @@ internal class Partition(private val scene: Scene, private val sheets: List<Shee
 
     private fun add(body: SceneBody) {
         val outward = outwardNormals(body)
-        val ids = body.mesh.faces.associate { face -> face.face to colors.size.also { colors.add(body.color) } }
+        val ids = body.mesh.faces.associate { face -> face.face to colors.size.also { colors.add(body.colorOf(face.face)) } }
         body.mesh.faces.forEach { face -> addFace(face, ids.getValue(face.face)) }
         val facesOfEdge = body.mesh.faces.flatMap { face -> face.face.edges.map { it to ids.getValue(face.face) } }
             .groupBy({ it.first }, { it.second })

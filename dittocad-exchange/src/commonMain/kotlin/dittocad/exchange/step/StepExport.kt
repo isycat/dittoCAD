@@ -20,13 +20,14 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.locate
 import kotlin.math.atan
 
-/** A solid to exchange: a body under the name it is known by. */
-class StepSolid(val name: String, val body: Body)
+/** A solid to exchange: a body under the name it is known by, in its [colour] and its faces in theirs, where it has them. */
+class StepSolid(val name: String, val body: Body, val colour: Colour? = null, val faceColours: Map<FaceName, Colour> = emptyMap())
 
 /**
  * A part to exchange in an assembly: its [solids] under its [name], in its own placement, used once at each of
@@ -66,6 +67,7 @@ object StepExport {
         // The context says how accurate the geometry is: the model's tolerance, or the stated error of any surface approximated.
         val context = writing.context()
         val representation = writer.add("ADVANCED_BREP_SHAPE_REPRESENTATION", text(name), list(items), context)
+        StepStyles.write(writer, writing.styled, context)
         val definition = writing.product(name, representation)
         return finished(writer, name, timestamp, definition, document)
     }
@@ -90,6 +92,7 @@ object StepExport {
         val context = writing.context()
         val assemblyOrigin = writing.placement(Frame.WORLD)
         val assemblyShape = writer.add("SHAPE_REPRESENTATION", text(name), list(listOf(assemblyOrigin)), context)
+        StepStyles.write(writer, writing.styled, context)
         val assembly = writing.product(name, assemblyShape, category = "assembly") to assemblyShape
         shapes.forEach { (part, items, origin) ->
             val shape = writer.add("ADVANCED_BREP_SHAPE_REPRESENTATION", text(part.name), list(items), context)
@@ -114,6 +117,9 @@ object StepExport {
 private class Writing(private val w: StepWriter, private val tolerance: Tolerance) {
     private val vertices = HashMap<Vertex, String>()
     private val edges = HashMap<Edge, String>()
+
+    /** The solids and faces written with a colour, each by its instance. */
+    val styled = ArrayList<Pair<String, Colour>>()
 
     /** Whether any surface was written as an approximation. */
     private var approximated = false
@@ -209,24 +215,27 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
                 Body(shell).locate(void.first().edges.first().startVertex.position, tolerance) ==
                     Containment.INSIDE
             }
-            val closed = w.add("CLOSED_SHELL", "''", list(shell.map { face(it, solid.name, turned = false) }))
-            if (inside.isEmpty()) {
+            val closed = w.add("CLOSED_SHELL", "''", list(shell.map { face(it, solid, turned = false) }))
+            val brep = if (inside.isEmpty()) {
                 w.add("MANIFOLD_SOLID_BREP", text(solid.name), closed)
             } else {
                 val holes = inside.map { void ->
-                    val around = w.add("CLOSED_SHELL", "''", list(void.map { face(it, solid.name, turned = true) }))
+                    val around = w.add("CLOSED_SHELL", "''", list(void.map { face(it, solid, turned = true) }))
                     w.add("ORIENTED_CLOSED_SHELL", "''", "*", around, ".F.")
                 }
                 w.add("BREP_WITH_VOIDS", text(solid.name), closed, list(holes))
             }
+            solid.colour?.let { styled += brep to it }
+            brep
         }
     }
 
-    private fun face(face: Face, solid: String, turned: Boolean): String {
+    private fun face(face: Face, solid: StepSolid, turned: Boolean): String {
         val bounds = face.loops.map { loop -> bound(if (turned) loop.reversed() else loop) }
-        val (surface, against) = surface(face.surface, face, solid)
+        val (surface, against) = surface(face.surface, face, solid.name)
         val sense = (face.forward != turned) != against
         return w.add("ADVANCED_FACE", text(face.name.value), list(bounds), surface, flag(sense))
+            .also { written -> solid.faceColours[face.name]?.let { styled += written to it } }
     }
 
     private fun bound(loop: Loop): String {

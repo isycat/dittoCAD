@@ -1,8 +1,10 @@
 package dittocad.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -15,7 +17,9 @@ const val HEADS_UP = "heads-up"
 /**
  * What an interaction under way has to say, large, at one fixed heads-up place at the top of the viewport, gone when
  * it ends (docs/interface-design.md, Principles): how far a held handle has moved its face, signed, with how it snaps
- * while a key changes that; or, while a handle waits for a target, the size the pointer would give it.
+ * while a key changes that; or, while a handle waits for a target, the size the pointer would give it; or, after a
+ * snap, whether to link what it moved to what it was snapped to; or why what was just made was not kept, until the
+ * next pick.
  */
 @Composable
 fun HeadsUp(session: Session, modifier: Modifier) {
@@ -27,7 +31,7 @@ fun HeadsUp(session: Session, modifier: Modifier) {
         view.sketch.placing -> Readout(placingText(view.sketch.aimed, session::nameOf), null, modifier)
         view.pickingCurves != null -> Readout(PICK_PATH, null, modifier)
         view.pickingFace != null -> {
-            val text = when (session.part.features.firstOrNull { it.id == view.pickingFace }?.definition) {
+            val text = when (session.part.featureOrNull(view.pickingFace)?.definition) {
                 is FeatureDefinition.Mirror -> MIRROR_IN_FACE
                 is FeatureDefinition.PlaneCut -> CUT_WITH_FACE
                 else -> UP_TO_FACE
@@ -52,8 +56,29 @@ fun HeadsUp(session: Session, modifier: Modifier) {
             }
             Readout(text, null, modifier)
         }
+        session.linkOffer != null -> LinkQuestion(session, modifier)
+        view.refused != null -> view.refused?.let { Readout(it.message, it.remedy, modifier) }
     }
 }
+
+/** Marks the question a snap asks, and each of its answers by its label. */
+const val LINK_QUESTION = "link-question"
+
+/** "Create link?" after a snap, with its answers in a row beneath, as large as any heads-up readout. */
+@Composable
+private fun LinkQuestion(session: Session, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Column(modifier.testTag(LINK_QUESTION), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(CREATE_LINK, style = MaterialTheme.typography.headlineMedium.copy(shadow = halo(colors.background)), color = colors.primary)
+        Row {
+            LinkAnswer.entries.forEach { answer ->
+                TextButton(onClick = { session.answerLink(answer) }, modifier = Modifier.testTag(answer.label)) { Text(answer.label) }
+            }
+        }
+    }
+}
+
+private const val CREATE_LINK = "Create link?"
 
 // What an extrusion waiting for a face to run up to shows, and a mirror waiting for one to reflect in.
 private const val UP_TO_FACE = "Up to a flat face"

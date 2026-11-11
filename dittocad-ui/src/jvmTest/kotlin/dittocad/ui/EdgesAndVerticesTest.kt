@@ -153,7 +153,7 @@ class EdgesAndVerticesTest {
         model.performMouseInput { click(at(sample.view.camera, Vec3(35.0, 0.0, 20.0), width, height)) }
         waitForIdle()
         assertEquals(Selection.Edges(listOf(topFront)), sample.view.selection)
-        onNodeWithText("Edge of plate").assertExists()
+        onNodeWithText("Edge between the top and front faces of plate").assertExists()
         onNodeWithText("Length").assertExists()
         onNodeWithText("70 mm").assertExists()
         model.performMultiModalInput {

@@ -50,13 +50,10 @@ class Reach(
  * vertex or an edge it must be, [snap] pixels, to aim at it rather than at the face beneath.
  */
 class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: Pair<Int, Int>, val snap: Float) {
-    // Each body's corners and the pieces of its edges as drawn, by the body's id in the scene.
-    private val vertexOf = scene.bodies.flatMap { body ->
-        body.body.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.distinct().map { body.id to it }
-    }
-    private val segmentOf = scene.bodies.flatMap { body -> body.mesh.edges.flatMap { it.points.zipWithNext() }.map { body.id to it } }
-    private val vertices = vertexOf.map { it.second }.distinct()
-    private val segments = segmentOf.map { it.second }
+    // Each body's corners and the pieces of its edges as drawn, by the body's id in the scene: the scene's, made once
+    // for it however often the camera moves.
+    private val vertexOf = scene.corners
+    private val segmentOf = scene.segments
 
     /** How far out from the origin the planes through it reach, as they are drawn. */
     val planesHalf: Double by lazy { originPlanesHalf(scene) }
@@ -71,8 +68,8 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
         if (planes) return planeReachAt(handle, pixel)
         val ray = camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), size.first, size.second)
         val hit = picking.hitAt(ray)?.let { (_, distance) -> ray.origin + ray.direction * distance }
-        val vertex = vertices.mapNotNull { near(it, pixel) }.filter { visible(it.first) }.minByOrNull { it.second }
-        val edge = segments.mapNotNull { (a, b) -> closestToRay(a, b, ray.origin, ray.direction) }
+        val vertex = vertexOf.mapNotNull { near(it.second, pixel) }.filter { visible(it.first) }.minByOrNull { it.second }
+        val edge = segmentOf.mapNotNull { (_, ends) -> closestToRay(ends.first, ends.second, ray.origin, ray.direction) }
             .mapNotNull { near(it, pixel) }.filter { visible(it.first) }.minByOrNull { it.second }
         val (point, on) = when {
             vertex != null -> vertex.first to Snapped.VERTEX
@@ -152,4 +149,30 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
 fun stepReaching(reaching: Reaching, reach: Reach): List<Change>? = reach.takeIf { it.reachable }?.let {
     reaching.together.flatMap { handle -> handle.drag(handle.lengthReaching(it.point)) { length -> Units.shown.length(length) }.orEmpty() }
         .takeIf { changes -> changes.isNotEmpty() }
+}
+
+/**
+ * Brings [waiting]'s size to [reach], as one edit, and stops waiting; then offers to link it there. One it cannot
+ * reach waits on.
+ */
+fun Session.bringTo(waiting: Reaching, reach: Reach) {
+    stepReaching(waiting, reach)?.let {
+        dragTo(waiting.feature, it)
+        view.reaching = null
+        offerLink(waiting.feature, waiting.together, SnapTarget(reach.point, reach.on, reach.plane))
+    }
+}
+
+/**
+ * Sets, as one change, what one step of a drag on a handle sets: [feature]'s numbers, or the parameters that give them,
+ * or an element's or a part's origin, which a handle of no feature, [feature] null, sets.
+ */
+fun Session.dragTo(feature: FeatureId?, changes: List<Change>) = changeDocument(dragged(document, feature, changes))
+
+/** The label of the size [handle] sets. */
+internal fun sizeLabelOf(handle: Handle): String = when (handle.name) {
+    HandleName.START -> SizeField.DISTANCE.label
+    HandleName.WIDTH_START -> SizeField.WIDTH.label
+    HandleName.HEIGHT_START -> SizeField.HEIGHT.label
+    else -> handle.name
 }

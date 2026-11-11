@@ -1,0 +1,87 @@
+package dittocad.ui
+
+import dittocad.model.document.BodyId
+import dittocad.model.document.ElementId
+import dittocad.model.document.FeatureId
+import dittocad.model.evaluation.makerOf
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * A double click climbs one level at a time (owner report 292), Edit opens what has an edit context (293), what is
+ * opened is selected (327), and Delete on a picked face takes away what made it, or only the cutting of that volume
+ * (309).
+ */
+class ClimbingTest {
+    private val boss = ElementId("E1")
+
+    private fun Session.faceOf(feature: String) =
+        scene.faces.first { makerOf(it.face.name) == part.features.first { f -> f.name == feature }.id }
+
+    @Test
+    fun aDoubleClickOnAFaceSelectsItsElementWholeAndASecondOpensIt() {
+        val bracket = Session(BracketModel.document(), BracketModel.TITLE)
+        val disc = Pick.OnFace(bracket.faceOf("disc"))
+        bracket.view.select(disc)
+        climb(bracket, disc, before = Selection.Empty)
+        assertEquals(Selection.Element(boss), bracket.view.selection, "the first selects the boss whole")
+        assertNull(bracket.view.editing, "and opens nothing")
+        bracket.view.select(disc)
+        climb(bracket, disc, before = Selection.Element(boss))
+        assertEquals(boss, bracket.view.editing, "the boss selected whole, the next opens it")
+        assertEquals(Selection.Element(boss), bracket.view.selection, "selected as it is opened")
+    }
+
+    @Test
+    fun aDoubleClickOnNothingGoesBackUpOneEditContext() {
+        val bracket = Session(BracketModel.document(), BracketModel.TITLE)
+        bracket.view.enter(boss)
+        climb(bracket, null, before = Selection.Empty)
+        assertNull(bracket.view.editing)
+        assertTrue(bracket.view.inPart)
+    }
+
+    @Test
+    fun editIsOfferedForWhatHasAnEditContextAndOpensItAsADoubleClickDoes() {
+        val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE))
+        val bracket = checkNotNull(workspace.front)
+        bracket.view.select(Selection.Element(boss))
+        assertTrue(Commands.EDIT_ELEMENT in menuGroups(workspace).flatten().map { it.id }, "an element's menu has Edit")
+        assertTrue(workspace.runCommand(Commands.EDIT_ELEMENT))
+        assertEquals(boss, bracket.view.editing)
+        assertFalse(workspace.available(Commands.EDIT_ELEMENT), "what is open already has no Edit")
+        val bore = bracket.part.features.first { it.name == "bore" }.id
+        bracket.view.select(Selection.Feature(bore))
+        assertTrue(workspace.available(Commands.EDIT_ELEMENT), "a cut has a context of its own")
+        assertTrue(workspace.runCommand(Commands.EDIT_ELEMENT))
+        assertEquals(bore, bracket.view.operation)
+        assertEquals(Selection.Feature(bore), bracket.view.selection, "the cut opened is selected")
+    }
+
+    @Test
+    fun deleteOnACutsFaceStopsItCuttingThatVolumeAndOnItsLastVolumeTakesItAway() {
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
+        val sample = checkNotNull(workspace.front)
+        val hole = FeatureId("F3")
+        selectHoleWall(sample)
+        assertTrue(workspace.runCommand(Commands.DELETE))
+        assertEquals(listOf(BodyId("F2/block")), sample.evaluation.targetsOf(hole)?.targets, "it cuts the block alone")
+        sample.view.select(sample.scene.faces.first { it.body == "F2/block" && makerOf(it.face.name) == hole })
+        assertTrue(workspace.runCommand(Commands.DELETE))
+        assertTrue(sample.part.features.none { it.id == hole }, "its last volume, the cut goes")
+    }
+
+    @Test
+    fun deleteOnAFaceOfAFeatureActingOnNoOtherTakesTheFeatureAway() {
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
+        val sample = checkNotNull(workspace.front)
+        sample.view.select(sample.scene.faces.first { it.body == "F1" && makerOf(it.face.name) == FeatureId("F1") })
+        assertTrue(workspace.runCommand(Commands.DELETE))
+        assertTrue(sample.part.features.none { it.id == FeatureId("F1") })
+        sample.undo()
+        assertTrue(sample.part.features.any { it.id == FeatureId("F1") }, "one undo step brings it back")
+    }
+}

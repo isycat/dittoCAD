@@ -38,6 +38,46 @@ data class SweepPath(val start: Vec3, val pieces: List<PathPiece>) {
 
     val isFinite: Boolean
         get() = start.isFinite && pieces.all { it.end.isFinite && (it !is PathPiece.ArcTo || (it.centre.isFinite && it.axis.isFinite)) }
+
+    /** The points each piece starts from: the path's start, then each piece's end but the last. */
+    private val starts: List<Vec3> get() = listOf(start) + pieces.dropLast(1).map { it.end }
+
+    /** How far round its axis an arc from [from] turns: a whole turn where it ends where it starts. */
+    private fun turnOf(arc: PathPiece.ArcTo, from: Vec3): Double {
+        val (out, reach) = (from - arc.centre) to (arc.end - arc.centre)
+        val turn = wrapped(atan2((out cross reach) dot arc.axis.normalized(), out dot reach), 0.0, TWO_PI)
+        return if (turn * out.length <= Tolerance.DEFAULT.linear) TWO_PI else turn
+    }
+
+    private fun lengthOf(piece: PathPiece, from: Vec3): Double = when (piece) {
+        is PathPiece.LineTo -> from.distanceTo(piece.end)
+        is PathPiece.ArcTo -> (from - piece.centre).length * turnOf(piece, from)
+    }
+
+    /** The path's length along its lines and round its arcs. */
+    val length: Double get() = pieces.zip(starts).sumOf { (piece, from) -> lengthOf(piece, from) }
+
+    /**
+     * The path from its start for [portion] of its length, 1 the whole of it: the pieces that fit whole, and the piece
+     * the portion ends on cut there, a line shortened and an arc turned less far. A portion of 1 or more is the path itself.
+     */
+    fun upTo(portion: Double): SweepPath {
+        if (portion >= 1.0) return this
+        val lengths = pieces.zip(starts).map { (piece, from) -> lengthOf(piece, from) }
+        val reach = lengths.sum() * portion
+        val before = lengths.runningFold(0.0, Double::plus)
+        val last = lengths.indices.firstOrNull { before[it + 1] >= reach } ?: lengths.lastIndex
+        val part = if (lengths[last] > 0.0) ((reach - before[last]) / lengths[last]).coerceIn(0.0, 1.0) else 1.0
+        val from = starts[last]
+        val cut = when (val piece = pieces[last]) {
+            is PathPiece.LineTo -> PathPiece.LineTo(from + (piece.end - from) * part)
+            is PathPiece.ArcTo -> {
+                val turned = Transform.rotation(piece.axis.normalized(), turnOf(piece, from) * part, piece.centre).point(from)
+                piece.copy(end = turned)
+            }
+        }
+        return SweepPath(start, pieces.take(last) + cut)
+    }
 }
 
 /** One stretch of a sweep, along which every point of the profile runs one curve and every piece of it one surface. */

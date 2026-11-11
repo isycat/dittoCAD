@@ -110,13 +110,46 @@ internal class Resurfacing(
         val normals = faces.map { it.normalAt(p) }
         val start = p + leastSquares(normals, faces.map(move::distanceOf))
         val moved = faces.map(surfaces::getValue)
-        val found = (0 until MEETING_STEPS).fold(start) { q, _ ->
+        val stepped = (0 until MEETING_STEPS).fold(start) { q, _ ->
             q - leastSquares(moved.map { it.gradient(q) }, moved.map { it.signedDistance(q) })
         }
+        val found = touchingMeeting(normals, moved, stepped) ?: stepped
         if (moved.any { abs(it.signedDistance(found)) > tolerance.linear }) {
             fail(FailureKind.UNSUPPORTED_GEOMETRY, "the offsets of the faces round a corner do not meet at one point", listOf(p))
         }
         return found
+    }
+
+    /**
+     * The corner where two of the [moved] surfaces, which crossed before the move ([normals] apart), now touch near
+     * [near]: steps towards it slow to a crawl along the line they touch on, so it is taken on that line itself, where
+     * the first other surface crosses it. Null where no two of them have come to touch.
+     */
+    private fun touchingMeeting(normals: List<Vec3>, moved: List<Surface>, near: Vec3): Vec3? {
+        val gradients = moved.map { it.gradient(near) }
+        val pair = moved.indices.flatMap { i -> (i + 1 until moved.size).map { i to it } }.firstOrNull { (i, j) ->
+            (normals[i] cross normals[j]).length > SMOOTH && (gradients[i] cross gradients[j]).length <= NEAR_TOUCHING
+        }
+        val other = moved.indices.firstOrNull { it != pair?.first && it != pair?.second }?.let(moved::get)
+        return if (pair == null || other == null) {
+            null
+        } else {
+            touchingLine(moved[pair.first], moved[pair.second], near)?.let { line ->
+                val at = (0 until MEETING_STEPS).fold(line.parameter(near)) { t, _ ->
+                    val slope = other.gradient(line.point(t)) dot line.derivative(t)
+                    if (slope == 0.0) t else t - other.signedDistance(line.point(t)) / slope
+                }
+                line.point(at)
+            }
+        }
+    }
+
+    /** The curve [first] and [second] touch along nearest [near], if they touch. */
+    private fun touchingLine(first: Surface, second: Surface, near: Vec3): Curve? {
+        val reach = body.bounds.size.length
+        val region = Aabb(near - Vec3(reach, reach, reach), near + Vec3(reach, reach, reach))
+        val shared = (intersect(first, second, tolerance, region) as? SurfaceIntersection.Curves)?.touching.orEmpty()
+        return shared.minByOrNull { it.point(it.parameter(near)).distanceTo(near) }
     }
 
     /** [edge] moved: on its faces' offsets, between its moved vertices, running the way it ran. */
@@ -150,8 +183,13 @@ internal class Resurfacing(
         val region = Aabb.of(listOf(start, end, middle)).let {
             Aabb(it.min - Vec3(reach, reach, reach), it.max + Vec3(reach, reach, reach))
         }
-        val curves = (intersect(first, second, tolerance, region) as? SurfaceIntersection.Curves)?.curves.orEmpty()
-        val miss = { curve: Curve -> listOf(start, end, middle).maxOf { curve.point(curve.parameter(it)).distanceTo(it) } }
+        val meeting = intersect(first, second, tolerance, region) as? SurfaceIntersection.Curves
+        val curves = meeting?.curves.orEmpty()
+        // Along a curve the two only touch on, the steps towards a middle point crawl and stop short: its ends place it.
+        val miss = { curve: Curve ->
+            val placed = if (curve in meeting?.touching.orEmpty()) listOf(start, end) else listOf(start, end, middle)
+            placed.maxOf { curve.point(curve.parameter(it)).distanceTo(it) }
+        }
         val found = curves.minByOrNull(miss)?.takeIf { miss(it) <= tolerance.linear * ENDS } ?: fail(
             FailureKind.UNSUPPORTED_GEOMETRY,
             "where two faces' offsets meet near an edge was not found",
@@ -203,6 +241,9 @@ internal class Resurfacing(
         /** How far apart two unit normals may be for their faces to meet smoothly. */
         const val SMOOTH = SMOOTH_NORMALS
         const val MEETING_STEPS = 12
+
+        /** How near parallel, as a sine, two surfaces' normals are where a move has brought them to touch. */
+        const val NEAR_TOUCHING = 1e-2
 
         /** How far, in tolerances, an edge's offset may pass from its corners' offsets. */
         const val ENDS = 10.0

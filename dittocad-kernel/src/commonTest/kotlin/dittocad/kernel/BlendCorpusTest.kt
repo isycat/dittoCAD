@@ -130,7 +130,7 @@ class BlendCorpusTest {
         }
         val tooLarge = assertIs<Outcome.Failed>(Blends.fillet(body, topEdges(body), 15.0, "f"))
         assertEquals(FailureKind.INVALID_INPUT, tooLarge.failure.kind)
-        assertEquals("use a radius of at most 14.999 mm", tooLarge.failure.remedy, tooLarge.failure.message)
+        assertEquals("use a radius under 15 mm", tooLarge.failure.remedy, tooLarge.failure.message)
     }
 
     /** The box with every edge filleted: the inner box grown by the radius, faces, quarter-rounds and ball corners. */
@@ -351,7 +351,7 @@ class BlendCorpusTest {
         val body = block()
         val failed = assertIs<Outcome.Failed>(Blends.fillet(body, allEdges(body), 10.0, "f"))
         assertEquals(FailureKind.INVALID_INPUT, failed.failure.kind)
-        assertEquals("use a radius of at most 9.999 mm", failed.failure.remedy, failed.failure.message)
+        assertEquals("use a radius under 10 mm", failed.failure.remedy, failed.failure.message)
         checkedProperties(Blends.fillet(body, allEdges(body), 9.999, "f").orThrow())
     }
 
@@ -423,7 +423,7 @@ class BlendCorpusTest {
         val both = edge(disc, "cylinder.top", "cylinder.side0") + edge(disc, "cylinder.bottom", "cylinder.side0")
         val failed = assertIs<Outcome.Failed>(Blends.fillet(disc, both, 3.0, "f"))
         assertEquals(FailureKind.INVALID_INPUT, failed.failure.kind)
-        assertEquals("use a radius of at most 2.499 mm", failed.failure.remedy, failed.failure.message)
+        assertEquals("use a radius under 2.5 mm", failed.failure.remedy, failed.failure.message)
         checkedProperties(Blends.fillet(disc, both, 2.499, "f").orThrow())
     }
 

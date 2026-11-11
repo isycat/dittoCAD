@@ -77,6 +77,7 @@ internal fun Surface.curvatureBound(p: Vec3, reach: Double): Double = when (this
     }
     is Ruled -> notCrossable()
     is SetbackPatch -> notCrossable()
+    is BSplineSurface -> curvatureBound(p, reach)
 }
 
 /**
@@ -199,7 +200,7 @@ data class Cylinder(val frame: Frame, val radius: Double) : Surface {
         abs(signedDistance(at)) <= tolerance.linear
 }
 
-/** A sphere about [frame]'s origin, u the longitude about z and v the latitude; its faces keep away from the poles on z. */
+/** A sphere about [frame]'s origin, u the longitude about z and v the latitude; a face may have a pole on z at a corner. */
 data class Sphere(val frame: Frame, val radius: Double) : Surface {
     override val periodU: Double get() = TWO_PI
 
@@ -341,24 +342,41 @@ data class Cone(val frame: Frame, val radius: Double, val slope: Double) : Surfa
 internal class Closing(val level: Double, val point: Vec3)
 
 /**
- * Where the surface closes to one point whatever its u: a cone's apex, and the point a torus as wide as its tube closes
- * to at its middle. A face with a corner there has no edge along that side of its parameters, so what measures or
- * meshes it over them takes the side as given here. Null for a surface that closes nowhere; a sphere's poles are kept
- * off its faces by how the sphere is turned.
+ * Where the surface closes to one point whatever its u: a cone's apex, the point a torus as wide as its tube closes to
+ * at its middle, and a sphere's two poles. A face with a corner there has no edge along that side of its parameters,
+ * so what measures or meshes it over them takes the side as given here. None for a surface that closes nowhere.
  */
-internal fun Surface.closing(): Closing? = when (this) {
-    is Cone -> if (slope == 0.0) null else (-radius / slope).let { Closing(it, frame.origin + frame.z * it) }
-    is Torus -> if (abs(major - minor) <= Tolerance.DEFAULT.linear) Closing(wrapped(PI, seam, TWO_PI), frame.origin) else null
-    else -> null
+internal fun Surface.closings(): List<Closing> = when (this) {
+    is Cone -> if (slope == 0.0) emptyList() else (-radius / slope).let { listOf(Closing(it, frame.origin + frame.z * it)) }
+    is Torus -> if (abs(major - minor) <=
+        Tolerance.DEFAULT.linear
+    ) {
+        listOf(Closing(wrapped(PI, seam, TWO_PI), frame.origin))
+    } else {
+        emptyList()
+    }
+    is Sphere -> listOf(-1.0, 1.0).map { Closing(it * PI / 2, frame.origin + frame.z * (it * radius)) }
+    else -> emptyList()
+}
+
+/**
+ * How far u runs along the side of a surface's parameters where it closes to a point, between the u at which a loop
+ * comes to the point, [from], and the u at which it leaves, [to]. The loop has its face on its left seen from outside,
+ * so u rises along the side where the face's parameters lie above it and its normal is the surface's, or where neither
+ * is so ([rising]), and falls otherwise. A loop that leaves the way it came runs once round.
+ */
+internal fun closedSideSweep(from: Double, to: Double, rising: Boolean, period: Double): Double {
+    val ahead = wrapped(if (rising) to - from else from - to, Tolerance.DEFAULT.angular, period)
+    return if (rising) ahead else -ahead
 }
 
 /**
  * Whether a curve is met with the surface, or a point's distance from it found, by a search: so for a pipe, a ruled
- * surface and a set-back corner, where a plane, cylinder, sphere, torus or cone answers by a formula, thousands of
+ * surface, a set-back corner and a B-spline surface, where a plane, cylinder, sphere, torus or cone answers by a formula, thousands of
  * times sooner.
  */
 internal val Surface.isSearched: Boolean
     get() = when (this) {
         is Plane, is Cylinder, is Sphere, is Torus, is Cone -> false
-        is Pipe, is Ruled, is SetbackPatch -> true
+        is Pipe, is Ruled, is SetbackPatch, is BSplineSurface -> true
     }

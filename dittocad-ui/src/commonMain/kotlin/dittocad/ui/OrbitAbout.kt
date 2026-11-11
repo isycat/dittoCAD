@@ -5,7 +5,7 @@ import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 
-/** When the handles of a selected volume or element show: always, only near the pointer, or never. */
+/** When the size handles of a selected volume or element show: always, only near the pointer, or never; the move handle always does. */
 enum class HandleShow { ALWAYS, NEAR, OFF }
 
 /** What the view turns about: the middle of what is selected, what is at the view's centre, or what is under the pointer. */

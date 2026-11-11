@@ -62,13 +62,17 @@ fun DockedActionBar(workspace: Workspace, session: Session) {
     }
 }
 
-/** Outside a sketch: what can be made in the part being edited, then the selection's actions. */
+/**
+ * Outside a sketch: with nothing selected, what can be made in the part being edited; with something, what acts on it
+ * (owner report 288).
+ */
 @Composable
 private fun RowScope.PartActions(workspace: Workspace, session: Session) {
-    if (session.view.inPart) CreateActions(workspace, session)
+    val making = session.view.inPart && session.view.selection == Selection.Empty
+    if (making) CreateActions(workspace, session)
     val actions = selectionActions(workspace)
     if (actions.isEmpty()) return
-    if (session.view.inPart) {
+    if (making) {
         VerticalDivider(
             Modifier.height(DIVIDER).padding(horizontal = 4.dp),
             color = MaterialTheme.colorScheme.outlineVariant,

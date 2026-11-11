@@ -227,6 +227,7 @@ fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
             halo = true,
         ) { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            ClosesOnEscape { open = false }
             PROJECTIONS.forEach { (projection, title) ->
                 Choice(title, workspace.viewing.projection == projection, projection.name) {
                     workspace.viewing.choose(projection, workspace.documents)

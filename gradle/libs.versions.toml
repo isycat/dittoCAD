@@ -21,6 +21,8 @@ compose-material3 = { module = "org.jetbrains.compose.material3:material3", vers
 compose-icons = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "materialIcons" }
 # The owner's component library, built from the compose-lib submodule (settings.gradle.kts substitutes it).
 compose-lib = { module = "com.github.isycat:compose-lib", version = "v1.0.2" }
+# The registry on Windows, at the version compose-lib uses.
+jna-platform = { module = "net.java.dev.jna:jna-platform", version = "5.14.0" }
 # kotl, the Kotlin interpreter scripts run on, built from the kotl submodule (settings.gradle.kts substitutes it).
 kotl-interpreter = { module = "com.github.isycat.kotl:interpreter", version = "0.1.0" }
 kotl-stdlib = { module = "com.github.isycat.kotl:stdlib", version = "0.1.0" }

@@ -2,6 +2,7 @@ package dittocad.kernel.topology
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.CurveContact
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Tolerance
@@ -59,7 +60,8 @@ internal fun Body.facesOutwardAt(face: Face, p: Vec3, tolerance: Tolerance, byFo
 private fun Body.searches(p: Vec3, direction: Vec3, tolerance: Tolerance): Boolean {
     val reach = bounds.size.length + p.distanceTo(bounds.center) + 1.0
     return faceTree.meeting(p, direction, reach, tolerance.linear).map(faces::get).any { face ->
-        face.surface.isSearched && spanNear(face.extent, p, direction, reach, tolerance) != null
+        face.surface.isSearched &&
+            spanNear(face.extent, p, direction, reach, tolerance)?.let { face.mayMeet(p, direction, it, tolerance) } == true
     }
 }
 
@@ -69,6 +71,7 @@ private fun Body.rayCrossings(p: Vec3, direction: Vec3, tolerance: Tolerance): I
     val ray = Line(p, direction)
     return faceTree.meeting(p, direction, reach, tolerance.linear).map(faces::get).sumOf { face ->
         val (from, to) = spanNear(face.extent, p, direction, reach, tolerance) ?: return@sumOf 0
+        if (!face.mayMeet(p, direction, from to to, tolerance)) return@sumOf 0
         face.rayHits(ray, curveSurfaceContact(ray, from, to, face.surface, tolerance), tolerance)
             ?: return null
     }
@@ -83,12 +86,20 @@ private fun Body.leavingCrossings(start: Face, p: Vec3, direction: Vec3, toleran
     val ray = Line(p, direction)
     return faceTree.meeting(p, direction, reach, tolerance.linear).map(faces::get).sumOf { face ->
         val (from, to) = spanNear(face.extent, p, direction, reach, tolerance) ?: return@sumOf 0
+        if (!face.mayMeet(p, direction, from to to, tolerance)) return@sumOf 0
         val contact = curveSurfaceContact(ray, from, to, face.surface, tolerance)
         val (leaving, beyond) = contact.parameters.partition { it <= tolerance.linear }
         if (leaving.isNotEmpty() && face !== start) return null
         face.rayHits(ray, CurveContact(beyond, contact.liesOnSurface), tolerance) ?: return null
     }
 }
+
+/**
+ * Whether the ray from [origin] along [direction] may meet this face's surface within [span] of it: false where the
+ * surface proves, without a search, that the ray passes clear of it.
+ */
+private fun Face.mayMeet(origin: Vec3, direction: Vec3, span: Pair<Double, Double>, tolerance: Tolerance): Boolean =
+    (surface as? BSplineSurface)?.mayMeet(origin + direction * span.first, direction, span.second - span.first, tolerance.linear) != false
 
 /**
  * The stretch of the ray from [origin] along [direction], up to [reach], near [box], a face's: inside it grown by its own

@@ -1,9 +1,12 @@
 package dittocad.ui
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,11 +31,23 @@ fun RowScope.CreateActions(workspace: Workspace, session: Session) {
     }
 }
 
-/** A bar of actions over the viewport: [content] in a row on the raised surface bars have. */
+/**
+ * A bar of actions over the viewport: [content] in a row on the raised surface bars have. Wider than the room it has,
+ * whatever the window and the edit context, it keeps to that room and its row scrolls along, the wheel moving it and
+ * a faded arrow at each end with more beyond, so nothing is out of reach and nothing round it moves.
+ */
 @Composable
 fun ActionBar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     FloatingSurface(modifier) {
-        Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, content = content)
+        val along = rememberScrollState()
+        Box {
+            Row(
+                Modifier.horizontalScroll(along).wheelScrollsAlong(along).padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                content = content,
+            )
+            HorizontalScrollHints(along, fadeColor = floatingColour())
+        }
     }
 }
 

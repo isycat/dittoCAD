@@ -1,8 +1,12 @@
 package dittocad.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import dittocad.code.ExactQuantity
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
+import dittocad.model.document.Document
 import dittocad.numbers.AngleUnit
 import dittocad.numbers.LengthUnit
 import dittocad.numbers.Message
@@ -24,7 +28,17 @@ object Units {
     val angle: AngleUnit = AngleUnit.DEGREE
 
     /** How numbers are written with their units. */
-    val shown: Notation get() = Notation(lengthUnit = length, angleUnit = angle)
+    val shown: Notation get() = Notation(lengthUnit = length, angleUnit = angle, precision = precision)
+
+    /**
+     * The places the document shown sets its sizes to (owner report 317), within what a document may set: at least the
+     * micrometre's.
+     */
+    var decimals: Int by mutableStateOf(Document.DECIMALS)
+
+    private val precision: Precision get() = decimals.coerceIn(Document.DECIMALS, Document.MOST_DECIMALS).let { places ->
+        Precision.DEFAULT.copy(decimals = places, finest = maxOf(Precision.DEFAULT.finest, places))
+    }
 
     /** How a value is written back as typed, in the units shown: to the 15 significant digits a double holds. */
     private val typedNotation: Notation get() = shown.copy(precision = Precision.TYPED)

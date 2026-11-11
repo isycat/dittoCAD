@@ -99,10 +99,10 @@ fun Session.sweepSketch(sketch: FeatureId, sweep: Sweep) {
             extent = Extent.ThroughAll(if (onFace) Direction.AGAINST else Direction.BOTH),
         )
     }
-    // Regions apart from each other go on as a derived volume each, where that is chosen: made so, one change.
-    val apart = splitsRegions && evaluation.sketches[sketch]?.let { regionGroups(it, profile.regions).size > 1 } == true
+    // Regions apart from each other go on as a sweep each in a composed element, where that is chosen: made so, one change.
     val (next, id) = part.adding(name, definition, element = feature.element)
-    change(next.updating(id) { it.copy(apart = apart) })
+    val split = splitsRegions.takeIf { it }?.let { splitByRegions(next, id) }
+    change(split?.first ?: next)
     made(id)
     // Looked at square on, as a sketch is drawn, what it sweeps would show as its outline, its depth and the handle
     // that drags it pointing at the eye: the view turns three-quarters about the sketch, on the side it was seen from.
@@ -178,11 +178,14 @@ private fun refersOnlyTo(constraint: SketchConstraint, points: Set<SketchPointId
         }
     }
 
-/** A size as a dimension starts out: the length now, to a hundredth of a millimetre, which the solver then holds. */
-fun startingSize(length: Double): String = HUNDREDTHS.length(length)
+/**
+ * A size as a dimension or a drag writes it: the length now, to the micrometre, which the solver then holds; the
+ * finest a size is shown to, so what is written is what shows (owner report 317).
+ */
+fun startingSize(length: Double): String = WRITTEN.length(length)
 
-/** An angle as a dimension starts out: the angle now, to a hundredth of a degree, which the solver then holds. */
-fun startingAngle(radians: Double): String = HUNDREDTHS.angle(radians)
+/** An angle as a dimension or a drag writes it: the angle now, to a thousandth of a degree, which the solver then holds. */
+fun startingAngle(radians: Double): String = WRITTEN.angle(radians)
 
 // How deep a new extrusion starts, of a sketch or of a face, and the finest step a new dimension starts at, through the
 // one formatter.
@@ -190,7 +193,7 @@ internal const val DEPTH = "10 mm"
 
 // A view this nearly along a sketch's normal looks at it square on.
 private const val SQUARE_ON = 0.97
-private val HUNDREDTHS get() = Units.shown.copy(precision = Precision(decimals = 2, significant = 1, finest = 2))
+private val WRITTEN get() = Units.shown.copy(precision = Precision(decimals = 3, significant = 1, finest = 3, ofMillimetres = true))
 
 /**
  * Everything joined to [start] in [sketch]: the curves that share points with it, or that coincidences join to it, on

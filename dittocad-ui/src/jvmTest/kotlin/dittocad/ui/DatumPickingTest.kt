@@ -149,7 +149,9 @@ class DatumPickingTest {
             .flatMap { listOf(it.startVertex, it.endVertex) }.first { it.position == Vec3(0.0, 0.0, 20.0) }
         sample.view.select(Selection.Vertices(listOf(VertexKey("F1", corner, emptySet()))))
         waitForIdle()
-        onNode(hasContentDescription("Add construction point") and hasAnyAncestor(hasTestTag(ACTION_BAR))).performClick()
+        // With something picked the bar offers what acts on it, not what makes something new (owner report 288).
+        onNode(hasContentDescription("Add construction point") and hasAnyAncestor(hasTestTag(ACTION_BAR))).assertDoesNotExist()
+        onNode(hasContentDescription("Construction point here", substring = true) and hasAnyAncestor(hasTestTag(ACTION_BAR))).performClick()
         waitForIdle()
         assertEquals(
             Datum.Point(listOf("0 mm", "0 mm", "20 mm")),

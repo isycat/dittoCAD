@@ -48,7 +48,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -155,6 +158,16 @@ val LocalRowMenu = staticCompositionLocalOf<(Offset) -> Unit> { {} }
 fun ElementsContent(session: Session) {
     // Elements stand folded until opened; one something is carried into opens to show it.
     val opened = remember { mutableStateMapOf<ElementId, Boolean>() }
+    // What is to be renamed is shown to rename in: every element round it opens.
+    LaunchedEffect(session.view.renaming) {
+        val part = session.part
+        val around = when (val renaming = session.view.renaming) {
+            is Selection.Element -> part.ancestors(renaming.id)
+            is Selection.Feature -> part.features.firstOrNull { it.id == renaming.id }?.element?.let { listOf(it) + part.ancestors(it) }
+            else -> null
+        }
+        around?.forEach { opened[it] = true }
+    }
     val carry = remember(session) { RowCarry(session) { opened[it] = true } }
     var origin by remember { mutableStateOf(Offset.Zero) }
     CompositionLocalProvider(LocalRowCarry provides carry) {
@@ -216,7 +229,7 @@ private fun ScopeRows(session: Session, scope: ElementId?, depth: Int, opened: M
         .forEach { item ->
             when (item) {
                 is Selection.Element -> part.elements.firstOrNull { it.id == item.id }?.let { ElementRows(session, it, depth, opened) }
-                is Selection.Feature -> part.features.firstOrNull { it.id == item.id }?.let { feature ->
+                is Selection.Feature -> part.featureOrNull(item.id)?.let { feature ->
                     VolumeRow(session, feature, depth)
                     SketchElementRows(session, feature.id, STEP * depth)
                     // A cutting plane's pieces fork after it: they stand under it, and can never be listed before it.
@@ -254,7 +267,7 @@ private fun ElementRow(session: Session, element: Element, depth: Int, open: Boo
         RowName(session, Selection.Element(element.id), element.name, Modifier.weight(1f), dim = hidden || empty) {
             session.renameElement(element.id, it)
         }
-        PanelButton(Icons.Outlined.Edit, "Edit in place") { session.view.enter(element.id) }
+        PanelButton(Icons.Outlined.Edit, "Edit") { session.view.enter(element.id) }
         Visibility(session, shown, hidden)
     }
 }
@@ -272,11 +285,7 @@ private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
     val hidden = session.view.isHidden(shown)
     val sketch = feature.definition is FeatureDefinition.Sketch
     val datum = (feature.definition as? FeatureDefinition.Construction)?.datum
-    val opens = when {
-        sketch -> ({ session.openSketch(feature.id) })
-        session.hasContext(feature.id) -> ({ session.view.enter(session.view.editing, feature.id) })
-        else -> null
-    }
+    val opens = opening(session, Selection.Feature(feature.id))
     // A sketch's row takes another sketch carried to it, to stand inside it.
     val takes = Into(feature.element, feature.id).takeIf { sketch }
     TreeRow(session, Selection.Feature(feature.id), VOLUME_ROW, opens = opens, carries = true, takes = takes) {
@@ -415,13 +424,14 @@ private fun TreeRow(
     content: @Composable RowScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val selected = session.view.selection == stands
+    val selected = stands in session.view.selection.rows
     val carry = LocalRowCarry.current
     val carried = carry?.carried == stands
     val target = takes != null && (carry?.over as? Drop.Inside)?.into == takes
     // What is picked on the model lives here: lit faintly, so the row says where (owner report 257).
     val holds = session.holdsPick(stands)
     DisposableEffect(carry, stands, takes) { onDispose { carry?.forget(stands, takes) } }
+    DisposableEffect(stands) { onDispose { session.view.shownRows.gone(stands) } }
     // Where the pointer was pressed on the row, as the row stands, not as it is drawn while carried.
     var pressedAt by remember { mutableStateOf<Offset?>(null) }
     val doubleClick = LocalViewConfiguration.current.doubleTapTimeoutMillis
@@ -432,6 +442,8 @@ private fun TreeRow(
     // A slow second click on the row already selected renames it in place, once no second click makes it a double.
     var wasSelected by remember { mutableStateOf(false) }
     var renameLater by remember { mutableStateOf<Job?>(null) }
+    // Shift or Ctrl held at the press adds the row to what is picked, or takes it out, as Shift does on the model.
+    var adding by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var origin by remember { mutableStateOf(Offset.Zero) }
     val menu = LocalRowMenu.current
@@ -444,6 +456,7 @@ private fun TreeRow(
             // they go by where it stands.
             .onGloballyPositioned {
                 origin = it.positionInWindow()
+                if (!carried) session.view.shownRows.at(stands, origin.y)
                 if (takes != null && !carried) carry?.stands(takes, it.boundsInWindow())
                 if (carries && !carried) carry?.row(stands, it.boundsInWindow())
             }
@@ -455,14 +468,16 @@ private fun TreeRow(
                         when (event.type) {
                             PointerEventType.Enter -> session.view.pointing = stands
                             PointerEventType.Exit -> if (session.view.pointing == stands) session.view.pointing = null
-                            // The right button picks the row and opens the menu for it where the pointer is.
+                            // The right button picks the row, keeping the rows picked with it, and opens the menu for
+                            // them where the pointer is.
                             PointerEventType.Press -> if (event.buttons.isSecondaryPressed) {
-                                session.view.select(stands)
+                                if (stands !in session.view.selection.rows) session.view.select(stands)
                                 event.changes.forEach { it.consume() }
                                 menu(origin + event.changes.first().position)
                             } else {
                                 val at = event.changes.first().uptimeMillis
                                 again = lastPress?.let { at - it <= doubleClick } == true
+                                adding = event.keyboardModifiers.let { it.isShiftPressed || it.isCtrlPressed || it.isMetaPressed }
                                 lastPress = at
                                 wasSelected = session.view.selection == stands
                                 pressedAt = event.changes.first().position
@@ -506,6 +521,10 @@ private fun TreeRow(
             .clickable {
                 renameLater?.cancel()
                 when {
+                    adding && (stands is Selection.Element || stands is Selection.Feature) -> {
+                        lastPress = null
+                        session.view.select(toggledRow(session.view.selection, stands))
+                    }
                     again && opens != null -> {
                         lastPress = null
                         opens()

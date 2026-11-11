@@ -126,7 +126,7 @@ private fun frozenOutline(feature: FeatureId, link: Link, evaluation: Evaluation
 private fun Part.fixedAxis(axis: RevolveAxis, sketch: FeatureId, evaluation: Evaluation): RevolveAxis? = when (axis) {
     is RevolveAxis.OfSketch, is RevolveAxis.Fixed -> axis
     is RevolveAxis.Line -> {
-        val drawn = (features.firstOrNull { it.id == sketch }?.definition as? FeatureDefinition.Sketch)?.sketch
+        val drawn = (featureOrNull(sketch)?.definition as? FeatureDefinition.Sketch)?.sketch
         val line = drawn?.curves?.firstOrNull { it.id == axis.line } as? SketchCurve.Line
         val points = evaluation.sketches[sketch]?.geometry?.points
         val start = line?.let { points?.get(it.start) }

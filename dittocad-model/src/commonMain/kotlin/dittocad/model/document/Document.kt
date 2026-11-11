@@ -443,12 +443,17 @@ sealed interface FeatureDefinition {
      * A sketch's regions carried along [path], kept square to it: along each line of the path they move straight, and
      * round each arc they turn about its centre. An open path starts or ends on the regions' plane and a closed one
      * crosses it, square to it there. What they sweep is the feature's volume, made, cut, added or intersected as
-     * [operation] says.
+     * [operation] says. [portion] is how much of the path's length they are carried along from its start, a number
+     * above 0 and at most 1, as typed: 1, the whole of it, unless given.
      */
     @Serializable
     @SerialName("sweep")
-    data class Sweep(val profile: ProfileDefinition, val path: PathReference, override val operation: Operation = Operation.NewBody) :
-        FeatureDefinition
+    data class Sweep(
+        val profile: ProfileDefinition,
+        val path: PathReference,
+        override val operation: Operation = Operation.NewBody,
+        val portion: String = "1",
+    ) : FeatureDefinition
 
     /**
      * The bodies the faces [open] lie on, and the [bodies] named, hollowed to walls [thickness] thick: what lies within
@@ -516,12 +521,22 @@ sealed interface FeatureDefinition {
 
     /**
      * The solids of a STEP file, [step] its text as it was read, each a new volume named as the file names it, its faces
-     * keeping the file's names under the feature's own. [file] is the name it was read from.
+     * keeping the file's names under the feature's own. [file] is the name it was read from. A file opened since version
+     * 44 is one solid to a feature: [step] that solid alone, as [StepSplit][dittocad.exchange.step.StepSplit] keeps it,
+     * [placing] the motion the file's assemblies put it in place by (the rows of its matrix, each with its move), and
+     * [origin] where it is moved to from there, three lengths, as a script's volumes are. Such a solid is the feature's
+     * own volume, named as the feature is; a feature without [placing] holds a whole file, each solid named as it names it.
      */
     @Serializable
     @SerialName("imported")
-    data class Imported(val file: String, val step: String) : FeatureDefinition {
-        override fun toString(): String = "Imported(file=$file, step=${step.length} characters #${step.hashCode()})"
+    data class Imported(
+        val file: String,
+        val step: String,
+        val placing: List<Double>? = null,
+        val origin: List<String> = listOf("0 mm", "0 mm", "0 mm"),
+    ) : FeatureDefinition {
+        override fun toString(): String =
+            "Imported(file=$file, step=${step.length} characters #${step.hashCode()}, placing=$placing, origin=$origin)"
     }
 }
 
@@ -700,7 +715,9 @@ enum class BlendShape(val word: String) {
  * wherever order matters and dependencies leave a choice; the default 0 suits almost every feature. [sizesAt] says
  * where each of its sizes on the model was dragged to, by the size's name; one not there is shown where it reads best.
  * None of it changes what the feature makes. Where [apart], each volume the feature leaves in pieces that do not touch,
- * as an extrusion of separate regions or a cut through a volume, goes on as one derived volume per piece.
+ * as an extrusion of separate regions or a cut through a volume, goes on as one derived volume per piece. [colour] is
+ * the colour of the volumes it makes, as `#rrggbb`, and [faceColours] those of faces by their names, chosen by the user
+ * over what a file or the view gives them; none of them is kept where none was chosen.
  */
 @Serializable
 data class Feature(
@@ -712,6 +729,8 @@ data class Feature(
     val element: ElementId? = null,
     val sizesAt: Map<String, SizeAt> = emptyMap(),
     val apart: Boolean = false,
+    val colour: String? = null,
+    val faceColours: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -739,7 +758,14 @@ data class Part(
     val nextElement: Int = 1,
     val origin: List<String> = AT_ORIGIN,
 ) {
-    fun feature(id: FeatureId): Feature = features.first { it.id == id }
+    // Features by id, found once a part however many are looked up: a part of a thousand features is asked per volume
+    // and per face.
+    private val featuresById: Map<FeatureId, Feature> by lazy { features.asReversed().associateBy { it.id } }
+
+    fun feature(id: FeatureId): Feature = featuresById[id] ?: throw NoSuchElementException("no feature $id")
+
+    /** The feature [id], or null where the part has none. */
+    fun featureOrNull(id: FeatureId?): Feature? = id?.let(featuresById::get)
 
     fun element(id: ElementId): Element = elements.first { it.id == id }
 
@@ -787,6 +813,13 @@ data class Document(
     val parameters: List<Parameter> = emptyList(),
     @EncodeDefault val parts: List<Part> = listOf(Part()),
     val nextPart: Int = 2,
+    /** The links made by snapping, each keeping a handle on what it was snapped to. */
+    val snapLinks: List<SnapLink> = emptyList(),
+    /**
+     * How many places after the point a length is shown to, in millimetres, and an angle in degrees: never fewer than
+     * the micrometre's three (owner report 317). A larger unit shows as many more as it needs to say as much.
+     */
+    val decimals: Int = DECIMALS,
 ) {
     fun part(id: PartId): Part = parts.first { it.id == id }
 
@@ -834,9 +867,19 @@ data class Document(
         // pieces, and press-pulls on one piece alone, version 37 solids imported from STEP files, version 38 where a
         // sketch's measured sizes were dragged to, version 29, landed after them, placements: an origin on parts, elements
         // and code volumes, version 39 features whose volumes go on apart, one per piece, and version 40 sweeps along a
-        // path, and version 41 scripts' type names: the cubic measure `VolumeMeasure`, what `volume(...)` gives `Volume`.
-        // Version 43 blends of faces and whole volumes, every edge round each.
-        const val VERSION = 43
+        // path, version 41 scripts' type names: the cubic measure `VolumeMeasure`, what `volume(...)` gives `Volume`,
+        // version 42 links made by snapping, version 43 blends of faces and whole volumes, every edge round each, and
+        // version 44 imports of one solid each, placed where their file puts them and moved by an origin of their own,
+        // version 45 colours a feature gives its volumes and faces, chosen over a file's own, version 48 the portion of
+        // its path a sweep is carried along, version 49 one script type for volumes, `Volume`, where `box(...)` and a
+        // Boolean gave `Solid`, and version 50 the places a document shows its sizes to.
+        const val VERSION = 50
+
+        /** The fewest places a length is shown to, in millimetres: the micrometre's. */
+        const val DECIMALS = 3
+
+        /** The most places a length is shown to, in millimetres: the nanometre's, as finely as the kernel's places hold. */
+        const val MOST_DECIMALS = 6
 
         /** A document of [part] alone, without parameters of its own. */
         fun of(part: Part): Document = Document(

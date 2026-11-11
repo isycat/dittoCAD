@@ -19,10 +19,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** The part's parameters, as the inspector shows them with nothing selected, driven as a user would. */
+/** The part's parameters, as the inspector shows them with the part selected, driven as a user would. */
 @OptIn(ExperimentalTestApi::class)
 class ParametersTest {
-    private val session = Session(SampleModel.document(), SampleModel.TITLE)
+    private val session = Session(SampleModel.document(), SampleModel.TITLE).also { it.view.select(Selection.Part(it.active)) }
 
     @Test
     fun plusOpensANameAndAValueAndABareNumberIsAMillimetreLength() = runComposeUiTest {
@@ -125,7 +125,7 @@ class ParametersTest {
         onNodeWithTag("$NUMBER_FIELD:Radius").performClick()
         onNodeWithTag("$NUMBER_FIELD:Radius").performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
         waitForIdle()
-        assertEquals(Selection.Empty, session.view.selection, "the part's parameters show")
+        assertEquals(Selection.Part(session.active), session.view.selection, "the part's parameters show")
         onNodeWithTag("$NUMBER_FIELD:hole").assertIsFocused()
     }
 
@@ -154,7 +154,7 @@ class ParametersTest {
         // "hole" is all the field holds and it is selected on focus: the Go button shows.
         onNodeWithTag(GO_TO).performClick()
         waitForIdle()
-        assertEquals(Selection.Empty, session.view.selection, "the part's parameters show")
+        assertEquals(Selection.Part(session.active), session.view.selection, "the part's parameters show")
         onNodeWithTag("$NUMBER_FIELD:hole").assertIsFocused()
     }
 

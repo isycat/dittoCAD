@@ -47,6 +47,20 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
 - **Standard behaviour everywhere, for everything**. Selecting what a field holds when it is focused, renaming in place
   (a slow second click or F2), dragging to reorder, showing and hiding, and priority hold in every list and field and
   for every kind of element, a composed element included: nothing is special-cased, and no case waits to be asked for.
+  The conventions, each held by a test (the standard-UX audit, 2026-11-11):
+  - a new thing opens with its value or name selected, so typing replaces it: LeadingValueTest, ElementOrderTest;
+  - F2 renames what is selected, Enter opens it, Escape backs out, Delete deletes it as one undo step, Ctrl+Z and
+    Ctrl+Y undo and redo: StandardKeysTest;
+  - Enter takes a field's value and Escape puts it back, in every field: ValueKeysTest;
+  - leaving a field for anywhere else takes it as Enter does: RenameTest;
+  - a double click opens what has an edit context, one level at a time: ClimbingTest;
+  - the right button's menu is the item's under the pointer: ContextMenuTest, RenameTest;
+  - Escape closes the newest popup wherever the keyboard is: PopupEscapeTest;
+  - Ctrl+C and Ctrl+V copy and paste: CopyPiecesTest;
+  - Ctrl+A selects everything in the edit context: SelectAllTest;
+  - Ctrl+D duplicates what is selected: DuplicateTest;
+  - the arrow keys step through the elements panel's rows: RowStepsTest;
+  - Tab and Shift+Tab move between the inspector's fields, taking what was typed: TabFieldsTest.
 - **Elements, not history**. A drag or command edits the element that already defines what it changes: an extrusion's
   face its depth, a cylinder's side its radius, a face a later cut bit into still its maker's. A new element is added
   only when no existing one can take the change, and then it is a thing (an extension, a cut), never an operation.
@@ -140,6 +154,17 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
   distance drags from its end. Its inspector says what it follows in the part's words. **Unlink**, on such a volume or
   on an element holding one, keeps the outline it sweeps now and lets the face go; offered only where the face is
   there to keep.
+- **Links made by snapping** (owner report 289): whenever a handle is snapped to something, a click on it and then on
+  a vertex, an edge, a face or a principal plane, or the move handle's origin point dropped on a vertex or an edge,
+  the heads-up place asks "Create link?" with Always, Yes, No and Never, and nothing waits on the answer; the next
+  edit takes it as No. Always and Never are kept as "Link when snapping" in Settings, General, where they are changed
+  back. A link keeps the handle reaching that place, dragged the way it was snapped (the arrow, the origin point's
+  three, the size or the extension), as the place moves; it is named by the faces it lies on, so it lasts through
+  edits, and a vertex a cut took away is still where its faces' planes meet. Nothing is offered on what the handle
+  itself moves. Whatever sets a number a link holds, a drag, a snap, a typed value, its parameter or its script, lets
+  the link go and the number stays as set. A link is a dependency like any other (report 315): what its place reads
+  applies first, and a snap that would make a cycle offers no link. Its links are listed in its inspector with Unlink,
+  and the element's Unlink ends them too.
 - **Construction geometry** (over the model): construction planes, lines, rays and points drawn where they pass the
   model, a plane as a see-through sheet painted in depth with the model, hidden where the model is in front of it and
   over what is behind it, with a line where it meets the model, a line dashed across the model, a ray from its point

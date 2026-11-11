@@ -81,7 +81,7 @@ class AssistTest {
         assertEquals(SuggestionKind.PARAMETER, thickness.kind)
         assertEquals("Length = 20 mm", thickness.signature)
         val box = suggestions.items.single { it.label == "box" }
-        assertEquals("box(" to "box(width: Length, depth: Length, height: Length): Solid", box.insert to box.signature)
+        assertEquals("box(" to "box(width: Length, depth: Length, height: Length): Volume", box.insert to box.signature)
         assertEquals("val gap = 2.mm", suggestions.items.single { it.label == "gap" }.signature)
     }
 
@@ -122,7 +122,7 @@ class AssistTest {
         assertEquals(listOf("pow") + UNITS_BY_KOTLIN_NAME.keys, labels("2.5."), "a decimal number has pow and the units")
         assertEquals(UNITS_BY_KOTLIN_NAME.keys.toList(), labels("val n = 3\nn."), "a whole number the units")
         assertEquals(listOf("pow") + UNITS_BY_KOTLIN_NAME.keys, labels("ratio.", parameters = mapOf("ratio" to Quantity.number(0.5))))
-        assertEquals(solid, labels("fun peg(r: Length): Solid = cylinder(r, 2.mm)\npeg(1.mm)."), "a function returns what it says")
+        assertEquals(solid, labels("fun peg(r: Length): Volume = cylinder(r, 2.mm)\npeg(1.mm)."), "a function returns what it says")
         val unknown = labels("listOf(1).first().")
         assertTrue("move" in unknown && "mm" in unknown, "what the source does not tell keeps every member and unit: $unknown")
     }

@@ -78,7 +78,7 @@ class VectorFieldsTest {
         onNodeWithTag("$XYZ_FIELD:Through:x").performClick()
         onNodeWithTag("$XYZ_FIELD:Through:x").performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
         waitForIdle()
-        assertEquals(Selection.Empty, session.view.selection, "the part's parameters show")
+        assertEquals(Selection.Part(session.active), session.view.selection, "the part's parameters show")
         onNodeWithTag("$NUMBER_FIELD:hole").assertIsFocused()
     }
 

@@ -1,14 +1,28 @@
 package dittocad.model.document
 
 /**
- * The type names of scripts saved before format version 41 rewritten to today's: the cubic measure `Volume` became
- * `VolumeMeasure`, and `DeclaredVolume`, what `volume(...)` gives, became `Volume`. Only names written as code change:
- * what is in a string or a comment, a volume named "Volume" among them, stays as it was written.
+ * The type names of older scripts rewritten to today's. Before format version 41 the cubic measure `Volume` became
+ * `VolumeMeasure`, and `DeclaredVolume`, what `volume(...)` gave, became `Volume`; before [SOLID_VOLUMES] what
+ * `box(...)` and a Boolean gave, `Solid`, became `Volume` too. Only names written as code change: what is in a string
+ * or a comment, a volume named "Volume" among them, stays as it was written.
  */
 internal object ScriptTypeNames {
-    private val names = mapOf("Volume" to "VolumeMeasure", "DeclaredVolume" to "Volume")
+    private val before41 = mapOf("Volume" to "VolumeMeasure", "DeclaredVolume" to "Volume")
+    private val beforeSolidVolumes = mapOf("Solid" to "Volume")
 
-    fun renamed(source: String): String = buildString {
+    /** The version from which a script's every volume is a `Volume`. */
+    const val SOLID_VOLUMES = 49
+
+    /** Whether a script saved by format version [written] has type names to rewrite. */
+    fun renames(written: Int): Boolean = written < SOLID_VOLUMES
+
+    /** [source], saved by format version [written], with the type names it wrote rewritten to today's. */
+    fun renamed(source: String, written: Int): String {
+        val names = (if (written < VOLUME_TYPES) before41 else emptyMap()) + beforeSolidVolumes
+        return renamed(source, names)
+    }
+
+    private fun renamed(source: String, names: Map<String, String>): String = buildString {
         var at = 0
         while (at < source.length) {
             val skipped = skipped(source, at)
@@ -43,4 +57,7 @@ internal object ScriptTypeNames {
 
     /** What opens and closes a raw string. */
     private const val RAW = "\"\"\""
+
+    /** The version whose scripts call the cubic measure `VolumeMeasure`, and what `volume(...)` gives a `Volume`. */
+    private const val VOLUME_TYPES = 41
 }

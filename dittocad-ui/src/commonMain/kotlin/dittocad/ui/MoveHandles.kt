@@ -118,15 +118,15 @@ fun originOf(definition: FeatureDefinition): List<String>? = when (definition) {
     is FeatureDefinition.Construction -> definition.datum.takeIf {
         it !is Datum.ThroughPoints && it !is Datum.OnFace && it !is Datum.Fixed
     }?.origin
-    // A script's volumes stand at its origin, the script's own zero.
+    // A script's volumes stand at its origin, the script's own zero; an imported solid where its file puts it, moved by its origin.
     is FeatureDefinition.Code -> definition.origin
+    is FeatureDefinition.Imported -> definition.origin
     // A draft's neutral plane, a pattern's centre, a principal plane a mirror or a cut names: each stands at its origin.
     is FeatureDefinition.Draft -> definition.origin
     is FeatureDefinition.Pattern -> (definition.placement as? Placement.Around)?.origin
     is FeatureDefinition.Mirror -> (definition.plane as? PlaneReference.Principal)?.origin
     is FeatureDefinition.PlaneCut -> (definition.plane as? PlaneReference.Principal)?.origin
-    // An import stands where its file puts it.
     is FeatureDefinition.FaceMove, is FeatureDefinition.Blend, is FeatureDefinition.Revolve, is FeatureDefinition.Shell,
-    is FeatureDefinition.Imported, is FeatureDefinition.Sweep,
+    is FeatureDefinition.Sweep,
     -> null
 }

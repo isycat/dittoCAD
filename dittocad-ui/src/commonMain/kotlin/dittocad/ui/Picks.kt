@@ -30,8 +30,10 @@ class Pickables(scene: Scene) {
     class Drawn(val key: EdgeKey, val points: List<Vec3>, val faces: List<FaceKey>)
 
     val edges: List<Drawn> = scene.bodies.flatMap { body ->
+        // Each edge's faces, found once a body: by each face's own edges, not by every face asked per edge.
+        val facesOf = body.body.faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
         body.mesh.edges.map { line ->
-            val faces = body.body.faces.filter { face -> face.edges.any { it === line.edge } }.map { FaceKey(body.id, it) }
+            val faces = facesOf[line.edge].orEmpty().map { FaceKey(body.id, it) }
             Drawn(EdgeKey(body.id, line.edge, faces.map { it.face.name }.toSet()), line.points, faces)
         }
     }
@@ -46,6 +48,10 @@ class Pickables(scene: Scene) {
         VertexKey(at.first, at.second, all.map { it.face.name }.toSet()) to all
     }
 
+    // Edges and vertices by their body and the names of their faces: how an edit finds them again.
+    internal val edgesByFaces by lazy { edges.map { it.key }.groupBy { it.body to it.faces } }
+    internal val verticesByFaces by lazy { vertices.keys.groupBy { it.body to it.faces } }
+
     /** [key] as it is drawn, or null where it is not in the scene. */
     fun drawn(key: EdgeKey): Drawn? = byEdge[key]
 
@@ -56,25 +62,37 @@ class Pickables(scene: Scene) {
      * What is at [pixel] for [aim]: the vertex nearest it within [vertexReach] pixels, else the edge nearest it within
      * [edgeReach], else the face under it; only what is seen and on a face [reach] lets the pointer reach.
      */
-    fun pickAt(pixel: Offset, aim: Aim, reach: (FaceKey) -> Boolean, vertexReach: Float, edgeReach: Float): Pick? {
-        val ray = aim.camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), aim.size.first, aim.size.second)
-        fun near(point: Vec3) = aim.camera.project(point, aim.size.first, aim.size.second)?.pixel
-            ?.let { (Offset(it.x.toFloat(), it.y.toFloat()) - pixel).getDistance() }
-        val vertex = vertices.filter { (_, faces) -> faces.any(reach) }.keys
-            .mapNotNull { key -> near(key.vertex.position)?.takeIf { it <= vertexReach }?.let { key to it } }
+    fun pickAt(pixel: Offset, aim: Aim, reach: (FaceKey) -> Boolean, vertexReach: Float, edgeReach: Float): Pick? =
+        verticesNear(pixel, aim, reach, vertexReach).firstOrNull()?.let(Pick::OnVertex)
+            ?: edgesNear(pixel, aim, reach, edgeReach).firstOrNull()?.let(Pick::OnEdge)
+            ?: aim.picking.faceAt(aim.rayAt(pixel))?.takeIf(reach)?.let(Pick::OnFace)
+
+    /** The vertices seen within [vertexReach] pixels of [pixel], on a face [reach] lets the pointer reach, nearest first. */
+    fun verticesNear(pixel: Offset, aim: Aim, reach: (FaceKey) -> Boolean, vertexReach: Float): List<VertexKey> =
+        vertices.filter { (_, faces) -> faces.any(reach) }.keys
+            .mapNotNull { key -> aim.pixelsFrom(key.vertex.position, pixel)?.takeIf { it <= vertexReach }?.let { key to it } }
             .filter { aim.visible(it.first.vertex.position) }
-            .minByOrNull { it.second }
-        if (vertex != null) return Pick.OnVertex(vertex.first)
-        val edge = edges.filter { it.faces.any(reach) }.mapNotNull { drawn ->
+            .sortedBy { it.second }
+            .map { it.first }
+
+    /** The edges seen within [edgeReach] pixels of [pixel], bounding a face [reach] lets the pointer reach, nearest first. */
+    fun edgesNear(pixel: Offset, aim: Aim, reach: (FaceKey) -> Boolean, edgeReach: Float): List<EdgeKey> {
+        val ray = aim.rayAt(pixel)
+        return edges.filter { it.faces.any(reach) }.mapNotNull { drawn ->
             drawn.points.zipWithNext().mapNotNull { (a, b) -> closestToRay(a, b, ray.origin, ray.direction) }
-                .mapNotNull { point -> near(point)?.takeIf { it <= edgeReach }?.let { point to it } }
+                .mapNotNull { point -> aim.pixelsFrom(point, pixel)?.takeIf { it <= edgeReach }?.let { point to it } }
                 .filter { aim.visible(it.first) }
                 .minByOrNull { it.second }?.let { drawn.key to it.second }
-        }.minByOrNull { it.second }
-        if (edge != null) return Pick.OnEdge(edge.first)
-        return aim.picking.faceAt(ray)?.takeIf(reach)?.let(Pick::OnFace)
+        }.sortedBy { it.second }.map { it.first }
     }
 }
+
+/** The ray from the eye through [pixel]. */
+private fun Aim.rayAt(pixel: Offset) = camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), size.first, size.second)
+
+/** How many pixels [point] is drawn from [pixel], or null where it is not drawn. */
+private fun Aim.pixelsFrom(point: Vec3, pixel: Offset): Float? =
+    camera.project(point, size.first, size.second)?.pixel?.let { (Offset(it.x.toFloat(), it.y.toFloat()) - pixel).getDistance() }
 
 /**
  * Picks what [pick] is on, or with [adding] adds it to what is picked, faces, edges and vertices together, or takes it
@@ -138,23 +156,30 @@ internal fun foundAgain(picked: Selection, scene: Scene, now: () -> Pickables): 
     val picks = picked.picks
     if (picks.faces.isEmpty() && picks.edges.isEmpty() && picks.vertices.isEmpty()) return picked
     val pickables by lazy(now)
+    val named = FacesByName(scene)
     return picked(
-        picks.faces.mapNotNull { faceAgain(it, scene) },
+        picks.faces.mapNotNull { named.again(it) },
         picks.edges.mapNotNull { pickables.again(it) },
         picks.vertices.mapNotNull { pickables.again(it) },
     )
 }
 
-/**
- * [key] found again after an edit: the face of its name on its body; else of its name on the body another volume joined
- * it into; else, where a cut split it, the piece of what made it nearest where it was. Null where none of it is left.
- */
-private fun faceAgain(key: FaceKey, scene: Scene): FaceKey? {
-    val middle = key.face.bounds.center
-    fun nearest(faces: List<FaceKey>) = faces.minByOrNull { it.face.bounds.center.distanceTo(middle) }
-    return scene.faces.firstOrNull { it.body == key.body && it.face.name == key.face.name }
-        ?: nearest(scene.faces.filter { it.face.name == key.face.name })
-        ?: nearest(scene.faces.filter { baseOf(it.face.name) == baseOf(key.face.name) })
+/** [scene]'s faces by their names and by the names they were made from, each grouped once however many are found. */
+private class FacesByName(scene: Scene) {
+    private val byName by lazy { scene.faces.groupBy { it.face.name } }
+    private val byBase by lazy { scene.faces.groupBy { baseOf(it.face.name) } }
+
+    /**
+     * [key] found again after an edit: the face of its name on its body; else of its name on the body another volume
+     * joined it into; else, where a cut split it, the piece of what made it nearest where it was. Null where none of
+     * it is left.
+     */
+    fun again(key: FaceKey): FaceKey? {
+        val middle = key.face.bounds.center
+        fun nearest(faces: List<FaceKey>?) = faces?.minByOrNull { it.face.bounds.center.distanceTo(middle) }
+        val same = byName[key.face.name]
+        return same?.firstOrNull { it.body == key.body } ?: nearest(same) ?: nearest(byBase[baseOf(key.face.name)])
+    }
 }
 
 /** This list with [item] taken out where it is in it, else added at its end. */
@@ -164,11 +189,11 @@ private fun <T> List<T>.toggled(item: T): List<T> = if (item in this) this - ite
  * [edge] found again after an edit made its body anew: the body's edge now that bounds faces of the same names, of
  * those the one whose middle is nearest the old one's; null where none is left.
  */
-fun Pickables.again(edge: EdgeKey): EdgeKey? = edges.map { it.key }.filter { it.body == edge.body && it.faces == edge.faces }
+fun Pickables.again(edge: EdgeKey): EdgeKey? = edgesByFaces[edge.body to edge.faces].orEmpty()
     .minByOrNull { it.edge.midpoint.distanceTo(edge.edge.midpoint) }
 
 /** [vertex] found again after an edit: where faces of the same names meet, the place nearest the old one; null where none is. */
-fun Pickables.again(vertex: VertexKey): VertexKey? = vertices.keys.filter { it.body == vertex.body && it.faces == vertex.faces }
+fun Pickables.again(vertex: VertexKey): VertexKey? = verticesByFaces[vertex.body to vertex.faces].orEmpty()
     .minByOrNull { it.vertex.position.distanceTo(vertex.vertex.position) }
 
 /** The point of segment [a] to [b] nearest the line through [origin] along unit [direction]. */

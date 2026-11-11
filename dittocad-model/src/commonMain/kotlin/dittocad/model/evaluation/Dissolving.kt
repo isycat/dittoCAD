@@ -16,33 +16,9 @@ import dittocad.model.document.ProfileDefinition
  * beside it, as anything there does.
  */
 fun Part.dissolving(element: ElementId): Part {
-    val gone = element(element)
-    val by = gone.origin.takeIf { origin -> origin.any { !isNothing(it) } }
-    return copy(
-        elements = elements.filterNot { it.id == element }.map { held ->
-            if (held.parent != element) {
-                held
-            } else {
-                held.copy(
-                    parent = gone.parent,
-                    priority = gone.priority + held.priority,
-                    origin =
-                    by?.let { plus(held.origin, it) } ?: held.origin,
-                )
-            }
-        },
-        features = features.map { held ->
-            if (held.element != element) {
-                held
-            } else {
-                held.copy(
-                    element = gone.parent,
-                    priority = gone.priority + held.priority,
-                    definition = by?.let { held.definition.movedBy(it) } ?: held.definition,
-                )
-            }
-        },
-    )
+    val held = elements.filter { it.parent == element }.map { it.id }.toSet()
+    val lifted = lifting(element, held, features.filter { it.element == element }.map { it.id }.toSet())
+    return lifted.copy(elements = lifted.elements.filterNot { it.id == element })
 }
 
 /**
@@ -68,8 +44,8 @@ internal fun FeatureDefinition.movedBy(by: List<String>): FeatureDefinition = wh
     is FeatureDefinition.Draft -> copy(origin = plus(origin, by))
     // A sweep stands where its sketches do.
     is FeatureDefinition.Sweep -> this
-    // A STEP file's solids stand where the file put them, whatever holds them.
-    is FeatureDefinition.FaceMove, is FeatureDefinition.Blend, is FeatureDefinition.Revolve, is FeatureDefinition.Imported -> this
+    is FeatureDefinition.Imported -> copy(origin = plus(origin, by))
+    is FeatureDefinition.FaceMove, is FeatureDefinition.Blend, is FeatureDefinition.Revolve -> this
 }
 
 private fun Datum.movedBy(by: List<String>): Datum = when (this) {
@@ -87,7 +63,7 @@ private fun PlaneReference.movedBy(by: List<String>): PlaneReference = when (thi
 }
 
 /** [point] and [by] added, axis by axis, as expressions, exactly: `a + (b)`, or either alone where the other is nothing. */
-private fun plus(point: List<String>, by: List<String>): List<String> = point.zip(by) { a, b ->
+internal fun plus(point: List<String>, by: List<String>): List<String> = point.zip(by) { a, b ->
     when {
         isNothing(b) -> a
         isNothing(a) -> b
@@ -96,4 +72,4 @@ private fun plus(point: List<String>, by: List<String>): List<String> = point.zi
 }
 
 /** Whether [expression] is written as a length of nothing. */
-private fun isNothing(expression: String): Boolean = expression.trim().let { it == "0 mm" || it == "0" || it == "0mm" }
+internal fun isNothing(expression: String): Boolean = expression.trim().let { it == "0 mm" || it == "0" || it == "0mm" }

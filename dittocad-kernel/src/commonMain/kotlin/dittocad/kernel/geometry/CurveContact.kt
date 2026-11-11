@@ -49,10 +49,10 @@ fun curveSurfaceContact(curve: Curve, start: Double, end: Double, surface: Surfa
             is Line -> lineSphereRoots(curve, surface, tolerance)
             is Circle -> circleSphereRoots(curve, surface)
             is Ellipse, is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot, is TouchingBranch,
-            is SectionAcross, is ConicalSpiral, is Parabola,
+            is SectionAcross, is ConicalSpiral, is Parabola, is BSplineCurve,
             -> null
         }
-        is Torus, is Cone, is Pipe, is Ruled, is SetbackPatch -> null
+        is Torus, is Cone, is Pipe, is Ruled, is SetbackPatch, is BSplineSurface -> null
     } ?: numericRoots(curve, start, end, surface, tolerance)
     return CurveContact(withinSpan(roots, curve, start, end, tolerance).sorted(), false)
 }
@@ -89,7 +89,7 @@ private fun planeRoots(curve: Curve, plane: Plane): List<Double>? {
         is Parabola -> quadraticRoots((curve.bend dot normal) / 2.0, curve.derivative(0.0) dot normal, height)
 
         is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot, is TouchingBranch, is SectionAcross,
-        is ConicalSpiral,
+        is ConicalSpiral, is BSplineCurve,
         -> null
     }
 }
@@ -100,7 +100,9 @@ private fun curveCentre(curve: Curve): Vec3? = when (curve) {
     is Ellipse -> curve.frame.origin
     is TorusSection -> curve.origin
     is Parabola -> curve.start
-    is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot, is TouchingBranch, is SectionAcross, is ConicalSpiral -> null
+    is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot, is TouchingBranch, is SectionAcross, is ConicalSpiral,
+    is BSplineCurve,
+    -> null
 }
 
 /**

@@ -52,7 +52,7 @@ object DocumentFormat {
             "the code features ${programs.joinToString { "'${it.name}' (${it.id})" }} are programs in the first slice's language, " +
                 "which format version $SCRIPTS replaced with Kotlin scripts; they have to be written again as scripts"
         }
-        val typed = if (written < VOLUME_TYPES) document.withScripts(ScriptTypeNames::renamed) else document
+        val typed = if (ScriptTypeNames.renames(written)) document.withScripts { ScriptTypeNames.renamed(it, written) } else document
         return typed.copy(version = Document.VERSION)
     }
 
@@ -80,6 +80,18 @@ object DocumentFormat {
         else -> element
     }
 
+    /** [definition] with every text it holds, the names of the faces and volumes it reads among them, made by [rewrite]. */
+    fun rewritingNames(definition: FeatureDefinition, rewrite: (String) -> String): FeatureDefinition = json.decodeFromJsonElement(
+        FeatureDefinition.serializer(),
+        texts(json.encodeToJsonElement(FeatureDefinition.serializer(), definition), rewrite),
+    )
+
+    private fun texts(element: JsonElement, rewrite: (String) -> String): JsonElement = when (element) {
+        is JsonObject -> JsonObject(element.mapValues { (key, value) -> if (key == KIND_KEY) value else texts(value, rewrite) })
+        is JsonArray -> JsonArray(element.map { texts(it, rewrite) })
+        is JsonPrimitive -> if (element.isString) JsonPrimitive(rewrite(element.content)) else element
+    }
+
     /** [element] with every object of kind [from] made of kind [to]. */
     private fun renamed(element: JsonElement, from: String, to: String): JsonElement = when (element) {
         is JsonObject -> JsonObject(
@@ -102,9 +114,6 @@ object DocumentFormat {
 
     /** The version whose adds were no longer called joins. */
     private const val ADDS = 26
-
-    /** The version whose scripts call the cubic measure `VolumeMeasure`, and what `volume(...)` gives a `Volume`. */
-    private const val VOLUME_TYPES = 41
 
     private const val KIND_KEY = "kind"
     private const val PLANE_CUT = "plane-cut"

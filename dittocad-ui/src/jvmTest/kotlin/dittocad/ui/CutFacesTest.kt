@@ -72,12 +72,12 @@ class CutFacesTest {
         sample.view.select(piece)
         val (key, handles) = assertNotNull(handlesShown(sample))
         val press = handles.single()
-        assertEquals(-7.99, assertNotNull(press.reach).start, 1e-9, "in to the last hundredth before tangency with the hole")
+        assertEquals(-8.0, assertNotNull(press.reach).start, 1e-9, "in to tangency with the hole itself")
         val before = sample.scene.bodies.first { it.id == "F1" }.body.faces.map { it.name }.toSet()
         sample.dragTo(key, checkNotNull(press.drag(press.length - 20.0)))
         assertEquals(emptyList(), sample.evaluation.problems, "pressed as far as it goes, and no further")
         assertEquals(
-            "-7.99 mm",
+            "-8 mm",
             (
                 sample.part.features.single {
                     it.definition is FeatureDefinition.FaceMove

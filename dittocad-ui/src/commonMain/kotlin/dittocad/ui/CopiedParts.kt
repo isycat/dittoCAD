@@ -66,7 +66,7 @@ class CopiedPieces(private val from: Part, private val top: Selection, private v
 
     private fun Part.levelOf(item: Selection): ElementId? = when (item) {
         is Selection.Element -> elements.firstOrNull { it.id == item.id }?.parent
-        is Selection.Feature -> features.firstOrNull { it.id == item.id }?.element
+        is Selection.Feature -> featureOrNull(item.id)?.element
         else -> null
     }
 
@@ -86,7 +86,7 @@ fun Session.copyPiece(): Copied? = when (val picked = view.selection) {
             Part(elements = part.elements.filter { it.id in inside }, features = part.features.filter { it.element in inside }),
         )
     }
-    is Selection.Feature -> part.features.firstOrNull { it.id == picked.id }?.let {
+    is Selection.Feature -> part.featureOrNull(picked.id)?.let {
         CopiedPieces(part, picked, Part(features = listOf(it)))
     }
     else -> null

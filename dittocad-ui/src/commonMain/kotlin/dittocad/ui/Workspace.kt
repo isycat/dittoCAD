@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dittocad.model.document.Part
+import kotlinx.coroutines.CompletableDeferred
 
 /** What a title-bar tab shows: a part, the start page, or the settings. */
 sealed interface Tab {
@@ -15,11 +16,38 @@ sealed interface Tab {
     data object Settings : Tab
 }
 
+/** The question whether the .step [name] opens as the document it carries or as STEP, answered through [answer]. */
+class StepOpening(val name: String) {
+    val answer = CompletableDeferred<Boolean?>()
+}
+
+/** The question asked as a .step that carries a dittoCAD document opens, one at a time (owner report 299). */
+class StepOpenings {
+    /** The question being asked, until the user answers it. */
+    var asking: StepOpening? by mutableStateOf(null)
+        private set
+
+    /**
+     * Asks whether the .step [name], which carries a dittoCAD document, opens as that document (true) or as its solids
+     * (false); null where the user cancels.
+     */
+    suspend fun ask(name: String): Boolean? {
+        val question = StepOpening(name)
+        asking = question
+        return try {
+            question.answer.await()
+        } finally {
+            asking = null
+        }
+    }
+}
+
 /**
  * The tabs open in the window and the one in front. Commands for a part act on the part in front ([front]); closing
  * the last tab leaves a start page, so the window always shows something. The user's keys, panel places, recent files
  * and how views project are kept in [preferences]; parts are opened and saved through the platform's [documentFiles],
  * where it has them. Parts it opens are evaluated by [evaluations], and their scenes ordered for painting by [ordering].
+ * Where the platform can make the running dittoCAD open its files on a double click ([fileOpeners]), it offers to.
  */
 class Workspace(
     first: Session,
@@ -27,12 +55,16 @@ class Workspace(
     documentFiles: DocumentFiles? = null,
     val evaluations: Evaluations = EvaluateNow,
     val ordering: Evaluations = EvaluateNow,
+    fileOpeners: FileOpeners? = null,
 ) {
     var tabs: List<Tab> by mutableStateOf(listOf(Tab.Part(first)))
         private set
     var shown: Tab by mutableStateOf(tabs.first())
         private set
     var paletteOpen: Boolean by mutableStateOf(false)
+
+    /** The menus, palettes and questions open over the window. */
+    val popups = OpenPopups()
 
     /** What was copied last, of whatever kind, to paste where it can go. */
     var copied: Copied? by mutableStateOf(null)
@@ -42,6 +74,18 @@ class Workspace(
 
     /** A part with changes not saved whose tab is asked to close, until the user says what becomes of them. */
     var closing: Tab.Part? by mutableStateOf(null)
+
+    /** Whether a .step carrying a document opens as the document or as STEP, as the user is asked. */
+    val stepOpenings = StepOpenings()
+
+    /** The part the export dialog is open for, until it exports or closes. */
+    var exporting: Session? by mutableStateOf(null)
+
+    /** What was exported last, chosen first when the export dialog opens again. */
+    var lastExport: ExportForm by mutableStateOf(ExportForm.STEP)
+
+    /** Whether a STEP export carries the dittoCAD document, as last chosen; off at first, as it shares the whole document. */
+    var exportsDocument: Boolean by mutableStateOf(false)
 
     /** Whether the window was asked to close while parts have changes not saved, until the user says what becomes of them. */
     var quitting: Boolean by mutableStateOf(false)
@@ -54,6 +98,9 @@ class Workspace(
     val viewing = Viewing(preferences)
     val modelling = Modelling(preferences)
     val codeThemes = CodeThemeChoice(preferences)
+
+    /** The offer to open dittoCAD's files on a double click, made as the window opens. */
+    val fileTypes = FileTypesOffer(preferences, fileOpeners)
     private val documentFiles = documentFiles
     val commands: List<Command> = Commands.STANDARD
     val files: PartFiles? = documentFiles?.let { PartFiles(this, it, preferences) }

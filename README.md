@@ -44,3 +44,18 @@ browser loads the compiler's own ES modules and Wasm, with Skia and js-joda besi
 ./gradlew :dittocad-web:serve          that site at http://localhost:8080, through the JDK's own file server
 ./gradlew :dittocad-bench:bench        timings, written to dittocad-bench/build/bench/results.md
 ```
+
+## Hosting
+
+The browser app is hosted on Firebase Hosting, unlisted, through Hosting's own API: nothing is downloaded or installed
+(no Firebase CLI, no Node). The one tool is the `gcloud` already on the machine and signed in (`gcloud auth login`), which
+only hands the tasks an access token; its settings are never changed. Where it's deployed (the Google Cloud project and
+the Hosting site) is kept out of git, in `hosting.local.properties` (`googleProject=`, `hostingSite=`).
+
+```
+./gradlew hostingSetup   adds Firebase and the Hosting site to the project (once)
+./gradlew deployApp      builds the site for hosting (build/hosted) and deploys it
+```
+
+The page and the modules are asked about on every load; each .wasm is named by its content in the hosted copy and kept
+by browsers for good. The page, its headers and robots.txt ask search engines to leave it be.

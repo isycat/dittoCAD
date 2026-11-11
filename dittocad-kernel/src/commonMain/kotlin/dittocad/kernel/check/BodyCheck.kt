@@ -1,7 +1,11 @@
 package dittocad.kernel.check
 
+import dittocad.kernel.exact.Predicates
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.isSearched
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
@@ -27,6 +31,7 @@ object BodyCheck {
         return closedLoops(body) +
             edgeUses(body, tolerance) +
             geometry(body, tolerance) +
+            simpleBoundaries(body) +
             euler(body) +
             orientation(body, tolerance)
     }
@@ -72,6 +77,38 @@ object BodyCheck {
             Finding(Message.say("an edge lies {} off ${face.name}", Message.Size.Length(gap)), edge.midpoint, listOf(face.name))
                 .takeIf { gap > tolerance.linear }
         }
+    }
+
+    /**
+     * No two straight edges of a flat face cross: drawn in its plane, with exact orientation tests, none that are not
+     * neighbours in one loop pass through each other. A face whose boundary does bounds no region, however well its
+     * edges are used: a contact line run through a notch makes one. Curved edges are not tested here.
+     */
+    private fun simpleBoundaries(body: Body): List<Finding> = body.faces.mapNotNull { face ->
+        val plane = face.surface as? Plane ?: return@mapNotNull null
+        val pieces = face.loops.flatMapIndexed { ring, loop ->
+            loop.coedges.mapIndexedNotNull { index, use ->
+                Piece(ring, index, loop.coedges.size, plane.parameters(use.startVertex.position), plane.parameters(use.endVertex.position))
+                    .takeIf { use.edge.curve is Line }
+            }
+        }.sortedBy { minOf(it.from.x, it.to.x) }
+        val crossing = pieces.indices.firstNotNullOfOrNull { i ->
+            val first = pieces[i]
+            val reach = maxOf(first.from.x, first.to.x)
+            pieces.asSequence().drop(i + 1).takeWhile {
+                minOf(it.from.x, it.to.x) <= reach
+            }.firstOrNull { first.crosses(it) }?.let { first }
+        }
+        crossing?.let { Finding("the boundary of ${face.name} crosses itself", plane.point((it.from + it.to) * HALF), listOf(face.name)) }
+    }
+
+    private class Piece(val ring: Int, val index: Int, val size: Int, val from: Vec2, val to: Vec2) {
+        private fun neighbours(other: Piece): Boolean =
+            ring == other.ring && ((index + 1) % size == other.index || (other.index + 1) % size == index)
+
+        fun crosses(other: Piece): Boolean = !neighbours(other) &&
+            Predicates.orient2d(from, to, other.from) * Predicates.orient2d(from, to, other.to) < 0 &&
+            Predicates.orient2d(other.from, other.to, from) * Predicates.orient2d(other.from, other.to, to) < 0
     }
 
     /** The Euler–Poincaré relation, `V - E + F - (L - F) = 2 (1 - G)`, gives a whole non-negative genus for every shell. */
@@ -126,6 +163,7 @@ object BodyCheck {
     }
 
     private const val SAMPLED_FACES = 4
+    private const val HALF = 0.5
     private const val FORMULA_FACES = 16
     private const val SAMPLED_POINTS = 4
 }

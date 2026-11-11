@@ -70,6 +70,28 @@ class PathSweepTest {
         assertTrue(abs(mesh - exact.volume) <= exact.area * 0.001, "mesh volume $mesh against ${exact.volume}")
     }
 
+    /**
+     * Report 275: a sweep along part of its path. A circle carried a portion of the elbow sweeps its area along that
+     * much of the path's length, wherever the portion ends: on the first line, halfway round the bend, on the last
+     * line; the whole of it at 1.
+     */
+    @Test
+    fun aSweepAlongAPortionOfItsPathStopsThatFarAlongItsLength() {
+        val radius = 3.0
+        val length = 30.0 + 20.0 * quarter + 30.0
+        assertNear(length, elbow.length, what = "the elbow's length")
+        assertEquals(elbow, elbow.upTo(1.0))
+        listOf(0.25, 0.5, 0.9).forEach { portion ->
+            val part = elbow.upTo(portion)
+            assertNear(length * portion, part.length, what = "the length of $portion of the path")
+            val pipe = swept(Profile.circle(radius), part)
+            assertNear(PI * radius * radius * length * portion, checkedProperties(pipe).volume, what = "$portion of the pipe")
+            assertMeshAgrees(pipe)
+        }
+        // Halfway along the elbow is halfway round its bend: the path ends there, on the bend's bisector.
+        assertNear(Vec3(20.0 - 20.0 * cos(quarter / 2), 0.0, 30.0 + 20.0 * sin(quarter / 2)), elbow.upTo(0.5).pieces.last().end)
+    }
+
     @Test
     fun aCircleAlongALineABendAndALineIsTwoCylindersAndAQuarterTorus() {
         val radius = 3.0

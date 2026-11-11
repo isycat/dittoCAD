@@ -106,6 +106,8 @@ class FaceLinkTest {
         assertEquals(FaceLink(plate, "F2.bottom"), linkTo(plate, FaceName("F2.bottom")))
         val split = linkTo(plate, FaceName("F1.top~2"))
         assertEquals("F1.top", split.made)
+        // One piece of a face a cut split in several is linked as itself (report 313).
+        assertEquals("F1.side1~[F3.side0]#0", linkTo(plate, FaceName("F1.side1~[F3.side0]#0")).made)
     }
 
     @Test

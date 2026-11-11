@@ -27,6 +27,7 @@ import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -44,9 +45,14 @@ const val DRAG_HANDLE = "drag-handle"
 /**
  * What the handles of one feature do: [set] what a drag changes; [pick] handles to bring to what is clicked next, one
  * arrow, or the move handle's three together; [snap] finds the corner or edge of anything else under the pointer, for
- * the move handle's origin point to drop on.
+ * the move handle's origin point to drop on; [snapped] hears where handles were let go snapped onto.
  */
-class HandleActions(val set: (List<Change>) -> Unit, val pick: (List<Handle>) -> Unit, val snap: (Offset) -> Vec3? = { null })
+class HandleActions(
+    val set: (List<Change>) -> Unit,
+    val pick: (List<Handle>) -> Unit,
+    val snap: (Offset) -> SnapTarget? = { null },
+    val snapped: (List<Handle>, SnapTarget) -> Unit = { _, _ -> },
+)
 
 /**
  * The [handles] on the model, in one layer over everything else in the view: the pointer finds a handle, anywhere on
@@ -58,9 +64,8 @@ class HandleActions(val set: (List<Change>) -> Unit, val pick: (List<Handle>) ->
  * setting the numbers as the pointer goes: one edit of [session] that undoes at once. The numbers snap to round steps
  * for the zoom, to steps ten times larger while Ctrl is held, and not at all while Shift is. A press on an arrow let go
  * without moving past the dead zone is a click: it picks the handle, so the next click on the model brings its face
- * there. With [near], the handles show only near the pointer, the move handle as one, fading in as it comes close, or
- * whole while the pointer is on what it moves, [onIt], however far its origin stands from that; and
- * while one is held the others stay as they were.
+ * there. With [near], the face handles show only near the pointer, fading in as it comes close; the move handle always
+ * shows whole (report 305); and while one is held the others stay as they were.
  */
 @Composable
 fun DragHandles(
@@ -72,7 +77,6 @@ fun DragHandles(
     actions: HandleActions,
     grips: HandleGrips,
     near: Boolean = false,
-    onIt: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -84,13 +88,12 @@ fun DragHandles(
     val drawn = with(density) { drawnHandles(handles, Seen(camera, width, height)) }
     val nearness = with(density) { Nearness(NEAR_FULL.toPx(), NEAR_GONE.toPx()) }
     val pointer = if (held != null) pressedAt else view.pointer
-    // The move handle fades in as one, as the pointer comes near any part of it.
+    // The move handle shows whatever the view menu says of the others (report 305).
     val gizmo = drawn.filter { it.grab !is Grab.Along || it.grab.handle.gizmoAxis != null }
-    val gizmoNear = if (near && !onIt) gizmo.maxOfOrNull { nearness.of(pointer, it) } ?: 0f else 1f
     val shown = drawn.mapNotNull { handle ->
         val fade = when {
             handle.key == heldKey || (held == null && handle.key == view.overHandle) -> 1f
-            handle in gizmo -> handle.shown * gizmoNear
+            handle in gizmo -> handle.shown
             !near -> 1f
             else -> nearness.of(pointer, handle)
         }
@@ -155,6 +158,9 @@ class HandleGrips {
  */
 fun Modifier.handleGrips(session: Session, grips: HandleGrips): Modifier = pointerInput(session, grips) {
     val (reach, deadZone) = HIT.toPx() to DEAD_ZONE.toPx()
+    // The last click let go, so a handle its first click brought under the pointer leaves the second to the model, which
+    // counts the two as a double click (owner report 294); the handle still shows at once.
+    var lastClick: LetGo? = null
     awaitPointerEventScope {
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -168,8 +174,10 @@ fun Modifier.handleGrips(session: Session, grips: HandleGrips): Modifier = point
                     if (on != null) change.consume()
                 }
                 PointerEventType.Exit -> session.view.overHandle = null
+                PointerEventType.Release -> lastClick = LetGo(change.position, change.uptimeMillis, null)
                 PointerEventType.Press -> {
-                    val taken = on?.takeIf { event.buttons.isPrimaryPressed && !change.isConsumed }
+                    val second = lastClick?.pairs(on?.key, change, viewConfiguration) == true
+                    val taken = on?.takeIf { event.buttons.isPrimaryPressed && !change.isConsumed && !second }
                     if (now != null && taken != null) {
                         change.consume()
                         when (val grab = taken.grab) {
@@ -177,12 +185,22 @@ fun Modifier.handleGrips(session: Session, grips: HandleGrips): Modifier = point
                             is Grab.Across -> holdAcross(session, grab, change, now, deadZone)
                             is Grab.Centre -> holdCentre(session, grab, change, now, deadZone)
                         }
-                        session.view.overHandle = grips.now?.let { grabAt(it.drawn, currentEvent.changes.first().position, reach) }?.key
+                        val letGo = currentEvent.changes.first()
+                        lastClick = LetGo(letGo.position, letGo.uptimeMillis, taken.key)
+                        session.view.overHandle = grips.now?.let { grabAt(it.drawn, letGo.position, reach) }?.key
                     }
                 }
             }
         }
     }
+}
+
+/** Where and when a click was let go, and the handle that took it, if one did. */
+private class LetGo(val where: Offset, val at: Long, val handle: String?) {
+    /** Whether [press], on the handle [on] if any, is the second click of a double click this let go, on what was there first. */
+    fun pairs(on: String?, press: PointerInputChange, configuration: ViewConfiguration): Boolean =
+        on != handle && press.uptimeMillis - at <= configuration.doubleTapTimeoutMillis &&
+            (press.position - where).getDistance() <= configuration.touchSlop
 }
 
 /**
@@ -276,9 +294,11 @@ private suspend fun AwaitPointerEventScope.holdCentre(
         arrows.zip(lengths).reversed().fold(null as LiveDrag?) { across, (arrow, length) -> LiveDrag(arrow, length, snap, across) }
     session.view.dragging = held(arrows.map { it.length }, Snap.ZOOM)
     val setting = Setting(session, now.actions.set)
+    var snappedOnto: SnapTarget? = null
     val (moved, letGo) = hold(session, down, deadZone) { event, at ->
         val snap = snapOf(event)
-        val onto = now.actions.snap(at)
+        snappedOnto = now.actions.snap(at)
+        val onto = snappedOnto?.point
         val lengths = if (onto != null) {
             arrows.map { it.lengthReaching(onto) }
         } else {
@@ -293,6 +313,7 @@ private suspend fun AwaitPointerEventScope.holdCentre(
         setting.to(if (unchanged) null else arrows.zip(lengths).flatMap { (arrow, length) -> arrow.drag(length, write).orEmpty() })
     }
     if (!moved && letGo - down.uptimeMillis <= viewConfiguration.longPressTimeoutMillis) now.actions.pick(arrows)
+    snappedOnto?.takeIf { moved }?.let { now.actions.snapped(arrows, it) }
 }
 
 /**

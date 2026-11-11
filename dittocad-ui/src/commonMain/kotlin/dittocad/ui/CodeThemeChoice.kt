@@ -11,13 +11,13 @@ import com.isycat.compose.code.CodeThemes
 val LocalCodeTheme = staticCompositionLocalOf<CodeTheme?> { null }
 
 /**
- * The code theme scripts are edited in, as moonshine's IDE offers them ([CodeThemes]): One Dark Pro Night Flat at first,
- * One Dark Pro, moonshine Dark, Darcula, the themes this machine's JetBrains IDEs and VS Code have (on the desktop),
- * and themes imported from files. The choice, and every theme imported, are kept in [preferences].
+ * The code theme scripts are edited in, among moonshine's ([CodeThemes]): isycat at first, the scheme this machine's
+ * JetBrains IDE uses (on the desktop), and themes imported from files. The choice, and every theme imported, are kept in
+ * [preferences]; a choice kept from an earlier set of themes is carried over to its counterpart.
  */
 class CodeThemeChoice(private val preferences: Preferences) {
     /** The id of the theme chosen. */
-    var chosen: String by mutableStateOf(preferences[KEY] ?: CodeThemes.DEFAULT_ID)
+    var chosen: String by mutableStateOf(preferences[KEY]?.let { CodeThemes.carriedOver(it, DEFAULT) } ?: DEFAULT)
         private set
 
     /** The theme chosen, once made. */
@@ -38,13 +38,13 @@ class CodeThemeChoice(private val preferences: Preferences) {
         choices = CodeThemes.choices(imported())
     }
 
-    /** Makes the theme chosen; where it cannot be made any more (an IDE's theme since removed), the default. */
+    /** Makes the theme chosen; where it cannot be made any more (an IDE's theme since removed or changed), isycat. */
     suspend fun load() {
         val choice = choices.firstOrNull { it.id == chosen } ?: run {
             look()
             choices.firstOrNull { it.id == chosen }
         }
-        theme = runCatching { checkNotNull(choice).load() }.getOrElse { CodeThemes.builtIn.first().load() }
+        theme = runCatching { checkNotNull(choice).load() }.getOrElse { CodeThemes.builtIn.single { it.id == DEFAULT }.load() }
     }
 
     /** Edits scripts in [choice] from now on. */
@@ -70,6 +70,7 @@ class CodeThemeChoice(private val preferences: Preferences) {
     }
 
     private companion object {
+        const val DEFAULT = CodeThemes.ISYCAT_ID
         const val KEY = "code.theme"
         const val IMPORTED = "code.theme.imported"
     }

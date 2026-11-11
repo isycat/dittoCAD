@@ -16,7 +16,7 @@ data class Notation(
     /** A plain number, with no unit. */
     fun number(value: Double): String = decimalOf(value, Rational.ONE, precision)
 
-    fun length(millimetres: Double): String = measured(decimalOf(millimetres, lengthUnit.millimetres, precision), 1)
+    fun length(millimetres: Double): String = measured(decimalOf(millimetres, lengthUnit.millimetres, lengthPrecision), 1)
 
     fun area(squareMillimetres: Double): String =
         measured(decimalOf(squareMillimetres, lengthUnit.millimetres.pow(AREA_POWER), precision), AREA_POWER)
@@ -32,7 +32,10 @@ data class Notation(
 
     fun number(value: Real): String = decimalOf(value, precision)
 
-    fun length(millimetres: Real): String = measured(decimalOf(millimetres / Real.of(lengthUnit.millimetres), precision), 1)
+    fun length(millimetres: Real): String = measured(decimalOf(millimetres / Real.of(lengthUnit.millimetres), lengthPrecision), 1)
+
+    /** [precision] for lengths: to the micrometre in inches too, where it is to the micrometre (owner report 317). */
+    private val lengthPrecision: Precision get() = precision.forLength(lengthUnit)
 
     fun area(squareMillimetres: Real): String =
         measured(decimalOf(squareMillimetres / Real.of(lengthUnit.millimetres.pow(AREA_POWER)), precision), AREA_POWER)

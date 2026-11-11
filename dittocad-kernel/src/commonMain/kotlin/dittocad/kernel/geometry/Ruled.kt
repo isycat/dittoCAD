@@ -112,10 +112,26 @@ private fun solve(a: Vec3, b: Vec3, c: Vec3, rhs: Vec3): Vec3 {
 data class Ruled(val first: Curve, val second: Curve) : Surface {
     override val periodU: Double? get() = first.period
 
-    override fun point(uv: Vec2): Vec3 = first.point(uv.x).let { it + (second.point(uv.x) - it) * uv.y }
+    /** The two curves at one parameter: their points, or their derivatives. */
+    private class Pair2(val u: Double, val first: Vec3, val second: Vec3)
 
-    override fun derivatives(uv: Vec2): Pair<Vec3, Vec3> =
-        first.derivative(uv.x) * (1.0 - uv.y) + second.derivative(uv.x) * uv.y to second.point(uv.x) - first.point(uv.x)
+    // The last segment asked for and the last rates, one of each: a face is measured and meshed along one segment at a
+    // time, and the curves, a chamfer's cuts, are found by a search each time they are asked.
+    private var segment: Pair2? = null
+    private var rates: Pair2? = null
+
+    private fun segmentAt(u: Double): Pair2 =
+        segment?.takeIf { it.u == u } ?: Pair2(u, first.point(u), second.point(u)).also { segment = it }
+
+    private fun ratesAt(u: Double): Pair2 =
+        rates?.takeIf { it.u == u } ?: Pair2(u, first.derivative(u), second.derivative(u)).also { rates = it }
+
+    override fun point(uv: Vec2): Vec3 = segmentAt(uv.x).let { it.first + (it.second - it.first) * uv.y }
+
+    override fun derivatives(uv: Vec2): Pair<Vec3, Vec3> {
+        val (ends, turning) = segmentAt(uv.x) to ratesAt(uv.x)
+        return turning.first * (1.0 - uv.y) + turning.second * uv.y to ends.second - ends.first
+    }
 
     override fun normal(uv: Vec2): Vec3 = derivatives(uv).let { (du, dv) -> (du cross dv).normalized() }
 
@@ -135,7 +151,7 @@ data class Ruled(val first: Curve, val second: Curve) : Surface {
     }
 
     private fun along(u: Double, p: Vec3): Double {
-        val (a, b) = first.point(u) to second.point(u)
+        val (a, b) = segmentAt(u).let { it.first to it.second }
         return ((p - a) dot (b - a)) / ((b - a) dot (b - a))
     }
 

@@ -6,6 +6,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
 import dittocad.model.document.Axis
+import dittocad.model.document.BlendShape
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -13,30 +14,49 @@ import dittocad.model.document.Placement
 import dittocad.viewport.Scene
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sign
+import kotlin.math.sin
 
 /**
  * The handles on what [feature] made, where its number is no extrusion's (owner report 275), one way for every kind:
  * an arrow on a face it made, out along the way that face goes as the number grows, its length the distance that face
  * has gone, each millimetre along it the number's share. A revolve's angle on its end, as far round as a whole turn; a
  * pattern's spacing on its first copy and its count on the far side of its last, along its axis or round it, and round
- * an axis short of a whole turn its angle on its last copy; a shell's thickness on each wall it made. [turn] is the
- * axis a revolve turned about, as the evaluation says; [scene] what is drawn. None where a number does not evaluate.
+ * an axis short of a whole turn its angle on its last copy; a shell's thickness on each wall it made; a blend's radius
+ * or distance on each face it made, so dragging a fillet or a chamfer sizes it (report 310). [turn] is the
+ * axis a revolve turned about, as the evaluation says; [scene] what is drawn. A sweep's portion on its end, as far as
+ * the whole of its path, [path] long. None where a number does not evaluate.
  */
-internal fun madeHandlesOf(feature: Feature, parameters: Map<String, Quantity>, scene: Scene, turn: Pair<Vec3, Vec3>?): List<Handle> {
+internal fun madeHandlesOf(
+    feature: Feature,
+    parameters: Map<String, Quantity>,
+    scene: Scene,
+    turn: Pair<Vec3, Vec3>?,
+    path: Double? = null,
+): List<Handle> {
     val made = Making(feature, scene)
     return when (val definition = feature.definition) {
         is FeatureDefinition.Revolve -> listOfNotNull(turn?.let { made.turnOf(definition, parameters, it) })
         is FeatureDefinition.Pattern -> made.repeatsOf(definition, parameters)
         is FeatureDefinition.Shell -> made.wallsOf(definition, parameters)
+        is FeatureDefinition.Blend -> made.blendsOf(definition, parameters)
+        is FeatureDefinition.Sweep -> listOfNotNull(path?.let { made.portionOf(definition, parameters, it) })
         else -> emptyList()
     }
 }
 
 /** What [feature] made in [scene], its faces found by their names, which start with the feature's id. */
 private class Making(private val feature: Feature, private val scene: Scene) {
+    /** The face named [name] of the body [body], as drawn. */
+    private fun face(body: String, name: String) = scene.bodies.firstOrNull { it.id == body }?.mesh?.faces?.firstOrNull {
+        it.face.name.value ==
+            name
+    }
+
     private fun meshes(prefix: String, suffix: String = ""): List<FaceMesh> = scene.bodies.flatMap { body ->
         body.mesh.faces.filter { it.face.name.value.startsWith(prefix) && it.face.name.value.endsWith(suffix) }
     }
@@ -60,6 +80,27 @@ private class Making(private val feature: Feature, private val scene: Scene) {
             Moves.Numbers(listOf(term.copy(writing = ::startingAngle))),
             reach = radius * ANGLE_STEP..radius * FULL_TURN,
             says = says,
+        )
+    }
+
+    /**
+     * A sweep's portion, on its end where its path is open: dragged along the way the end faces, each millimetre the
+     * path's [length]'s share of it, as far as the whole path.
+     */
+    fun portionOf(definition: FeatureDefinition.Sweep, parameters: Map<String, Quantity>, length: Double): Handle? {
+        if (length <= Tolerance.DEFAULT.linear) return null
+        val portion = quantityOf(definition.portion, parameters, Dimension.NONE)?.value ?: return null
+        val end = meshes("${feature.id.value}.", ".end").firstOrNull() ?: return null
+        val (at, out) = arrowOn(end) ?: return null
+        val term = numberTermOf(Target.Size(SizeField.PORTION), definition.portion, parameters, 1.0 / length, Dimension.NONE) ?: return null
+        return Handle(
+            HandleName.PORTION,
+            at,
+            out,
+            length * portion,
+            Moves.Numbers(listOf(term.copy(writing = ::portionWritten))),
+            reach = length * PORTION_STEP..length,
+            says = { portionWritten(it / length) },
         )
     }
 
@@ -151,6 +192,68 @@ private class Making(private val feature: Feature, private val scene: Scene) {
             }
         }
     }
+
+    /**
+     * A blend's size on each face it made, out the way that face goes as the size grows: in, away from the edge it
+     * rounds, where that edge stood out, and out where it was a corner within. A face of a blend lies between the two
+     * faces it is named after; with α the angle between those, its middle stands cos(α/2) of a chamfer's distance from
+     * the edge and 1/sin(α/2) − 1 of a fillet's radius, so each millimetre it is dragged sets the size by the inverse.
+     */
+    fun blendsOf(definition: FeatureDefinition.Blend, parameters: Map<String, Quantity>): List<Handle> {
+        val size = quantityOf(definition.size, parameters, Dimension.LENGTH)?.value ?: return emptyList()
+        val (name, field) = when (definition.shape) {
+            BlendShape.FILLET -> HandleName.RADIUS to SizeField.RADIUS
+            BlendShape.CHAMFER -> HandleName.DISTANCE to SizeField.DISTANCE
+        }
+        val prefix = "${feature.id.value}["
+        return scene.bodies.flatMap { body -> body.mesh.faces.filter { it.face.name.value.startsWith(prefix) }.map { body.id to it } }
+            .mapNotNull { (body, made) ->
+                val (at, normal) = arrowOn(made) ?: return@mapNotNull null
+                val (first, second) = sidesOf(made.face.name.value.removePrefix(prefix))
+                    ?.map { side ->
+                        face(body, side)?.face?.let { it to it.surface.point(it.surface.parameters(at)) }
+                            ?: return@mapNotNull null
+                    }
+                    ?: return@mapNotNull null
+                val (n1, n2) = first.first.normalAt(first.second) to second.first.normalAt(second.second)
+                val half = (PI - acos((n1 dot n2).coerceIn(-1.0, 1.0))) / 2
+                val share = when (definition.shape) {
+                    BlendShape.FILLET -> 1 / sin(half) - 1
+                    BlendShape.CHAMFER -> cos(half)
+                }.takeIf { it > Tolerance.DEFAULT.angular } ?: return@mapNotNull null
+                // Below the plane of a face it meets, the edge stood out: the face goes in as the size grows.
+                val out = normal * sign((at - first.second) dot n1).let { if (it == 0.0) -1.0 else it }
+                val term =
+                    numberTermOf(Target.Size(field), definition.size, parameters, 1 / share, Dimension.LENGTH) ?: return@mapNotNull null
+                Handle(
+                    name,
+                    at,
+                    out,
+                    size * share,
+                    Moves.Numbers(listOf(term)),
+                    reach = ANGLE_STEP * share..Double.MAX_VALUE,
+                    says = { length -> startingSize(length / share) },
+                )
+            }
+    }
+}
+
+/**
+ * The names of the two faces a blend's face lies between, from its name after the blend's id and its opening bracket:
+ * `first|second]`, either of which may hold brackets of its own; null where it is not named so.
+ */
+private fun sidesOf(named: String): List<String>? {
+    var depth = 0
+    var bar = -1
+    named.forEachIndexed { index, char ->
+        when {
+            char == '[' -> depth++
+            char == ']' && depth == 0 -> return if (bar < 0) null else listOf(named.substring(0, bar), named.substring(bar + 1, index))
+            char == ']' -> depth--
+            char == '|' && depth == 0 -> bar = index
+        }
+    }
+    return null
 }
 
 /** A pattern's copies: its count as [written] and as it is, and the points of its first copy and of its last. */
@@ -204,6 +307,16 @@ private const val AXES = 3
 
 // The least a turn, a spacing or a wall drags to: a hundredth, of a radian or of a millimetre.
 private const val ANGLE_STEP = 0.01
+
+// The least share of its path a sweep's portion drags to, and the decimals it is written to.
+private const val PORTION_STEP = 0.001
+private const val PORTION_DECIMALS = 1000.0
+
+/** A sweep's portion as it is written: to a thousandth, trailing zeros trimmed, as 0.5 or 1. */
+private fun portionWritten(portion: Double): String {
+    val rounded = kotlin.math.round(portion * PORTION_DECIMALS) / PORTION_DECIMALS
+    return if (rounded == kotlin.math.floor(rounded)) rounded.toLong().toString() else rounded.toString()
+}
 
 /**
  * [this] handle setting, for each parameter it would set that is not its element's own by [owns], given the feature

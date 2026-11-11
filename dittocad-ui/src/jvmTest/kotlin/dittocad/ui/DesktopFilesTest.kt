@@ -14,7 +14,7 @@ class DesktopFilesTest {
         try {
             val files = DesktopFiles { null }
             val place = folder.resolve("bracket.$PART_EXTENSION").toString()
-            val saved = checkNotNull(files.write("{ }\n", "ignored", place))
+            val saved = checkNotNull(files.write("{ }\n".encodeToByteArray(), "ignored", place))
             assertEquals("bracket", saved.name)
             assertEquals(place, saved.place)
             val read = files.read(place)

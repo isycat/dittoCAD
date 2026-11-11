@@ -11,7 +11,6 @@ import dittocad.kernel.math.Vec2
 import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -51,7 +50,7 @@ class PointBoundTest {
 
     @Test
     fun aLonePointOffTheApexIsRefused() {
-        val failure = assertFailsWith<StepException> { StepImport.read(withPointAt(2.0, 5.0, 0.0)) }
-        assertTrue("lone point" in failure.message.orEmpty(), failure.message)
+        val findings = StepImport.read(withPointAt(2.0, 5.0, 0.0)).single().findings.map { it.message }
+        assertTrue(findings.any { "a face is not read" in it && "lone point" in it }, findings.toString())
     }
 }

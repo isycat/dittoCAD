@@ -10,6 +10,7 @@ kotlin {
 dependencies {
     implementation(project(":dittocad-numbers"))
     implementation(project(":dittocad-model"))
+    implementation(project(":dittocad-exchange"))
     implementation(project(":dittocad-code-kotlin"))
     implementation(project(":dittocad-viewport"))
     implementation(project(":dittocad-constraints"))
@@ -61,7 +62,10 @@ val kernelBench by tasks.registering(JavaExec::class) {
     outputs.upToDateWhen { false }
 }
 
-/** Times opening, editing and undoing on the 25-plate part alone: `gradlew :dittocad-bench:platesBench`. Results go to build/bench. */
+/**
+ * Times opening, editing, undoing and drawing the 25-plate part alone: `gradlew :dittocad-bench:platesBench`. Results go
+ * to build/bench, with the part itself as build/bench/plates.dittocad.
+ */
 val platesBench by tasks.registering(JavaExec::class) {
     group = "verification"
     description = "Times the 25-plate part of owner report 276 and writes build/bench/plates.md."
@@ -71,6 +75,25 @@ val platesBench by tasks.registering(JavaExec::class) {
     args(output.path, "plates")
     jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
     maxHeapSize = "1g"
+    outputs.file(output)
+    outputs.upToDateWhen { false }
+}
+
+/**
+ * Times opening one STEP file, solid by solid: `gradlew :dittocad-bench:stepBench -Pstep=<file> [-PstepLimit=<seconds>]`.
+ * The file is only read. Results go to build/bench/step.md.
+ */
+val stepBench by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Times reading a STEP file's solids one by one and writes build/bench/step.md."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dittocad.bench.BenchmarksKt")
+    val output = layout.buildDirectory.file("bench/step.md").get().asFile
+    val file = providers.gradleProperty("step")
+    val limit = providers.gradleProperty("stepLimit").orElse("120")
+    argumentProviders.add(CommandLineArgumentProvider { listOf(output.path, "step", file.get(), limit.get()) })
+    jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
+    maxHeapSize = "4g"
     outputs.file(output)
     outputs.upToDateWhen { false }
 }

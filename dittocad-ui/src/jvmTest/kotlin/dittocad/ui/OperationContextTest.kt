@@ -112,7 +112,7 @@ class OperationContextTest {
         }
         mainClock.advanceTimeByFrame()
         assertEquals(slots, bracket.view.operation, "the two clicks came close together, however late the second was handled")
-        assertEquals(Selection.Empty, bracket.view.selection)
+        assertEquals(Selection.Feature(slots), bracket.view.selection, "what opened is selected (report 327)")
     }
 
     @Test

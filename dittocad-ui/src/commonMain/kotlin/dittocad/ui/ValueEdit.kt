@@ -58,6 +58,18 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
     fun putBack() {
         value = TextFieldValue(shown)
     }
+
+    /**
+     * Goes on from [before], the edit of the definition this one replaces, as Enter takes a value and the field keeps the
+     * keyboard: still focused, the caret or selection where it was (owner report 330).
+     */
+    fun goOnFrom(before: ValueEdit) {
+        focused = before.focused
+        if (!focused) return
+        val length = value.text.length
+        val (start, end) = before.value.selection.let { it.start.coerceAtMost(length) to it.end.coerceAtMost(length) }
+        value = value.copy(selection = TextRange(start, end))
+    }
 }
 
 /** A [ValueEdit] of [definition], shown as [shown], kept until either changes. */
@@ -68,9 +80,13 @@ internal fun rememberValueEdit(
     check: (String) -> FieldCheck,
     onCommit: (String) -> Unit,
     takesUnchanged: Boolean = false,
-): ValueEdit = remember(definition, shown) { ValueEdit(definition, shown, takesUnchanged) }.also {
-    it.check = check
-    it.onCommit = onCommit
+): ValueEdit {
+    val last = remember { arrayOfNulls<ValueEdit>(1) }
+    return remember(definition, shown) { ValueEdit(definition, shown, takesUnchanged).apply { last[0]?.let(::goOnFrom) } }.also {
+        last[0] = it
+        it.check = check
+        it.onCommit = onCommit
+    }
 }
 
 /**

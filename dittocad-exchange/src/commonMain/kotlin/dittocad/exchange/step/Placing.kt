@@ -1,10 +1,17 @@
 package dittocad.exchange.step
 
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Loop
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * [loops] without their seams: an edge a loop runs along twice, once each way, is where another system cut a face round
@@ -29,7 +36,8 @@ internal fun withoutSeams(loops: List<Loop>): List<Loop> = loops.flatMap { loop 
 /**
  * [sphere] with its poles off a face bounded by [loops], where that face is a cap within a hemisphere: its poles square to
  * the cap's middle, and the cap's middle half a turn from the seam, as the kernel's own turned caps are. The kernel's
- * faces never hold a pole; a cap of a hemisphere or more cannot keep both off, and keeps the frame it was given.
+ * faces never hold a pole. A face of a hemisphere or more keeps them off through a hole in it, where it has one ([holed]),
+ * and otherwise keeps the frame it was given.
  */
 internal fun poled(sphere: Sphere, loops: List<Loop>, forward: Boolean): Sphere {
     val centre = sphere.frame.origin
@@ -51,9 +59,68 @@ internal fun poled(sphere: Sphere, loops: List<Loop>, forward: Boolean): Sphere 
     val inside = ((at - centre).normalized() + (outward cross along) * INWARD).normalized()
     val rim = boundary.minOf { it dot mean.normalized() }
     val middle = if ((inside dot mean.normalized()) > rim) mean.normalized() else -mean.normalized()
-    if (boundary.any { (it dot middle) <= HEMISPHERE }) return sphere
+    if (boundary.any { (it dot middle) <= HEMISPHERE }) return holed(sphere, loops, forward) ?: sphere
     return Sphere(Frame.fromZ(centre, middle.anyPerpendicular(), -middle), sphere.radius)
 }
+
+/**
+ * [sphere] with one pole in a hole a small circle of [loops] leaves in a face of a hemisphere or more, and the other
+ * outside the face too, or null where no hole lets it: half a sphere less a cap, as another system bounds a turned
+ * ball's halves, keeps its poles off so. The pole axis leans from the hole's middle towards the face, by half the hole,
+ * so the other pole falls on the far side of the face's edge; the seam stands half a turn from the face's middle. An
+ * axis is kept only where the face's boundary winds round it not at all: then neither pole is in the face.
+ */
+private fun holed(sphere: Sphere, loops: List<Loop>, forward: Boolean): Sphere? {
+    val centre = sphere.frame.origin
+    // Each loop's directions in its run, each edge from its start, so the next edge's start is not counted twice.
+    val runs = loops.map { loop ->
+        loop.coedges.flatMap { coedge ->
+            val edge = coedge.edge
+            val (from, to) = if (coedge.forward) edge.start to edge.end else edge.end to edge.start
+            (0 until WINDING_SAMPLES).map { k -> (edge.curve.point(from + (to - from) * k / WINDING_SAMPLES) - centre).normalized() }
+        }
+    }
+    val mean = runs.flatten().fold(Vec3.ZERO) { sum, direction -> sum + direction }
+    return loops.flatMap { it.coedges }.firstNotNullOfOrNull { coedge ->
+        val circle = coedge.edge.curve as? Circle ?: return@firstNotNullOfOrNull null
+        val offset = circle.frame.origin - centre
+        if (offset.length <= sphere.radius * SMALL || circle.radius >= sphere.radius * (1 - SMALL)) return@firstNotNullOfOrNull null
+        val hole = offset.normalized()
+        val rim = offset.length / sphere.radius
+        // The face lies outside the circle's cap: a step into the face from the circle is farther from the hole's middle.
+        if ((inward(coedge, centre, forward) dot hole) >= rim) return@firstNotNullOfOrNull null
+        val across = (mean - hole * (mean dot hole)).takeIf { it.length > SMALL }?.normalized() ?: hole.anyPerpendicular()
+        val lean = acos(rim.coerceIn(-1.0, 1.0)) / 2
+        val axis = (hole * cos(lean) + across * sin(lean)).normalized()
+        val seam = -(across - axis * (across dot axis)).normalized()
+        Sphere(Frame.fromZ(centre, axis, seam), sphere.radius).takeIf { abs(runs.sumOf { winding(it, axis) }) < HALF_TURN }
+    }
+}
+
+/** A step into the face from the middle of [coedge], to the left of its run seen from the side the face faces. */
+private fun inward(coedge: Coedge, centre: Vec3, forward: Boolean): Vec3 {
+    val t = (coedge.edge.start + coedge.edge.end) / 2
+    val at = coedge.edge.curve.point(t)
+    val along = coedge.edge.curve.derivative(t).let { if (coedge.forward) it else -it }.normalized()
+    val outward = (at - centre).normalized().let { if (forward) it else -it }
+    return ((at - centre).normalized() + (outward cross along) * INWARD).normalized()
+}
+
+/** How far, in radians, the closed run of [directions] turns about [axis]. */
+private fun winding(directions: List<Vec3>, axis: Vec3): Double {
+    val x = axis.anyPerpendicular()
+    val y = axis cross x
+    val angles = directions.map { atan2(it dot y, it dot x) }
+    return (angles + angles.first()).zipWithNext { a, b -> (b - a + PI).mod(2 * PI) - PI }.sum()
+}
+
+private const val WINDING_SAMPLES = 64
+
+/** Sizes this small, as a share of the sphere's, are taken as none. */
+private const val SMALL = 1e-9
+
+/** A run winding round an axis turns by a whole turn; one that does not, by none. */
+private const val HALF_TURN = PI
 
 private const val POLE_SAMPLES = 16
 

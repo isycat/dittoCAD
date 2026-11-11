@@ -1,6 +1,7 @@
 package dittocad.kernel.blend
 
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
@@ -26,7 +27,7 @@ import dittocad.kernel.topology.Vertex
 import dittocad.numbers.Message
 import dittocad.numbers.Rational
 import dittocad.numbers.Real
-import kotlin.math.ceil
+import kotlin.math.round
 
 /** Chamfers and fillets on any straight edges between planar faces, swept along the edges as they are now, built from exact pieces. */
 object Blends {
@@ -39,7 +40,7 @@ object Blends {
                     remedy = "use a positive distance",
                 )
             }
-            BlendBuild(body, edges, Section.Flat(distance), name, tolerance).result()
+            blended(body, edges, Section.Flat(distance), name, tolerance)
         }
 
     fun fillet(body: Body, edges: List<Edge>, radius: Double, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
@@ -51,7 +52,7 @@ object Blends {
                     remedy = "use a positive radius",
                 )
             }
-            BlendBuild(body, edges, Section.Round(radius), name, tolerance).result()
+            blended(body, edges, Section.Round(radius), name, tolerance)
         }
 
     /**
@@ -75,6 +76,18 @@ object Blends {
         }
         BlendBuild(body, edges, Section.Round(from, to), name, tolerance).result()
     }
+
+    /**
+     * The blend swept along its edges, their ends moved to make room for it; where that cannot be made, as a blend that
+     * takes the whole of an edge beside it, the blend cut away from the body instead. What the sweep said stands where
+     * the cut does not apply either.
+     */
+    private fun blended(body: Body, edges: List<Edge>, section: Section, name: String, tolerance: Tolerance): Body =
+        when (val swept = outcomeOf { BlendBuild(body, edges, section, name, tolerance).result() }) {
+            is Outcome.Done -> swept.value
+            is Outcome.Failed -> SectionCut.of(body, edges, section, name, tolerance)?.let { cut -> outcomeOf(cut::result).orNull() }
+                ?: throw FailureException(swept.failure)
+        }
 
     /** The edges between faces descended from [a] and from [b]: every piece of the edge the two faces had when named. */
     fun edgesBetween(body: Body, a: FaceName, b: FaceName): List<Edge> {
@@ -162,8 +175,7 @@ private class BlendBuild(
     fun result(): Body {
         requireRoom()
         balls.values.forEach(RollingBall::requireRoom)
-        val faces = body.faces.map(::rebuilt)
-        faces.filter { it.surface is Plane && touched(it) }.forEach(::requireSimple)
+        val faces = body.faces.map { face -> rebuilt(face).also { if (face.surface is Plane && touched(face)) requireSimple(it) } }
         val closed =
             rims.values.filter { it.edge.isClosed }.map(Rim::face) + balls.values.filter { it.edge.isClosed }.map(RollingBall::band) +
                 bands.values.filter { it.edge.isClosed }.map(ChamferBand::band)
@@ -325,7 +337,7 @@ private class BlendBuild(
             ),
             crowded.map { it.first.midpoint } + crowdedRims.map { it.edge.midpoint },
             fix =
-            fitting(largest.min())?.let { Message.say("use a ${section.noun} of at most {}", it) }
+            fitting(largest.min())?.let { Message.say("use a ${section.noun} under {}", it) }
                 ?: Message.of("use a smaller ${section.noun}"),
         )
     }
@@ -416,11 +428,10 @@ private class BlendBuild(
     }
 }
 
-/** The largest whole number of micrometres below [limit], as a length, or null when there is none: a size that fits typed back. */
+/** [limit], the size at which the blend stops fitting, to the nearest micrometre as a length; null when that is nothing. */
 private fun fitting(limit: Double): Message.Size? {
-    val micrometres = ceil(limit * MICROMETRES_PER_MILLIMETRE - HALF).toLong() - 1
+    val micrometres = round(limit * MICROMETRES_PER_MILLIMETRE).toLong()
     return if (micrometres <= 0) null else Message.Size.ExactLength(Real.of(Rational.of(micrometres, MICROMETRES_PER_MILLIMETRE.toLong())))
 }
 
 private const val MICROMETRES_PER_MILLIMETRE = 1000.0
-private const val HALF = 0.5

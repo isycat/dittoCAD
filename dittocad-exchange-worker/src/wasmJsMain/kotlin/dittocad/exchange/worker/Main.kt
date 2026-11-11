@@ -1,7 +1,7 @@
 package dittocad.exchange.worker
 
 import dittocad.code.kotlin.KotlinScripts
-import dittocad.model.exchange.StepWork
+import dittocad.model.exchange.ExchangeWork
 
 /**
  * Answers each message the page posts, a STEP request as text, with its answer as text, one at a time; then says it is
@@ -14,5 +14,5 @@ private external fun answerEach(handle: (String) -> String)
 
 fun main() {
     val scripts = KotlinScripts()
-    answerEach { request -> StepWork.handle(request, scripts) }
+    answerEach { request -> ExchangeWork.handle(request, scripts) }
 }

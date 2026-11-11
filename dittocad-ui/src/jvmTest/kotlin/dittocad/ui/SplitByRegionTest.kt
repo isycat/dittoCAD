@@ -3,6 +3,7 @@ package dittocad.ui
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
@@ -10,12 +11,12 @@ import dittocad.model.document.SketchPoint
 import dittocad.model.document.SketchPointId
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * A sweep of a sketch's regions apart from each other goes on as one derived volume per region from its menu, and a
- * setting makes every such sweep so (owner report 255); regions that share an edge stay one volume.
+ * A sweep of a sketch's regions apart from each other is split into a sweep per region from its menu, side by side in a
+ * composed element, and a setting makes every such sweep so (owner reports 255, 316); regions that share an edge stay one.
  */
 class SplitByRegionTest {
     /** Two squares apart, and two that share a side, as one sketch. */
@@ -52,36 +53,39 @@ class SplitByRegionTest {
         return session to workspace
     }
 
-    /** The extrusions the part has, and the volumes derived from what each left apart, by the extrusion. */
     private fun extrusions(session: Session) = session.part.features.filter { it.definition is FeatureDefinition.Extrude }
 
-    private fun piecesOf(session: Session, feature: FeatureId) = session.evaluation.derived.values.count { it.by == feature }
+    /** The regions [feature] sweeps, as it names them. */
+    private fun regionsOf(session: Session, feature: FeatureId) =
+        ((session.part.feature(feature).definition as FeatureDefinition.Extrude).profile as ProfileDefinition.Sketched).regions
 
     @Test
-    fun theMenuMakesASweepsSeparateRegionsDerivedVolumesThatFollowIt() {
+    fun theMenuSplitsASweepOfSeparateRegionsIntoASweepEachInAComposedElement() {
         val (session, workspace) = session()
         session.sweepSketch(session.part.features.single().id, Sweep.EXTRUDE)
         val sweep = extrusions(session).single().id
-        assertEquals(2, session.regionGroupsOf(sweep)?.size, "a square apart, and two that share a side")
+        val groups = assertNotNull(session.regionGroupsOf(sweep))
+        assertEquals(2, groups.size, "a square apart, and two that share a side")
         assertTrue(workspace.commands.any { it.id == SketchCommands.SPLIT_BY_REGION && it.forSelection && it.available(workspace) })
         assertTrue(workspace.runCommand(SketchCommands.SPLIT_BY_REGION))
-        assertEquals(1, extrusions(session).size, "still one sweep")
-        assertTrue(session.part.feature(sweep).apart)
-        assertEquals(2, piecesOf(session, sweep), "one derived volume per group of regions")
-        assertFalse(workspace.commands.single { it.id == SketchCommands.SPLIT_BY_REGION }.available(workspace), "apart already")
-        // An edit of the sweep reaches every piece.
-        session.update(sweep) { it.copy(definition = (it.definition as FeatureDefinition.Extrude).copy(distance = "25 mm")) }
-        assertEquals(2, piecesOf(session, sweep))
+        val element = session.part.elements.single()
+        assertEquals(Selection.Element(element.id), session.view.selection, "the composed element is picked")
+        val sweeps = extrusions(session)
+        assertEquals(listOf(element.id, element.id), sweeps.map { it.element }, "side by side in it, none within another")
+        assertEquals(groups, sweeps.map { regionsOf(session, it.id) }, "each picking its own regions")
+        assertTrue(sweeps.none { it.apart } && session.evaluation.derived.isEmpty(), "no pieces within a sweep")
+        assertEquals(emptyList(), session.evaluation.problems)
+        assertTrue(sweeps.all { session.regionGroupsOf(it.id) == null }, "nothing left to split")
     }
 
     @Test
-    fun withTheSettingOnEverySweepOfSeparateRegionsGoesOnApart() {
+    fun withTheSettingOnEverySweepOfSeparateRegionsIsMadeASweepEach() {
         val (session, _) = session(splits = true)
         session.sweepSketch(session.part.features.single().id, Sweep.EXTRUDE)
-        val sweep = extrusions(session).single().id
-        assertTrue(session.part.feature(sweep).apart)
-        assertEquals(2, piecesOf(session, sweep))
+        assertEquals(2, extrusions(session).size)
+        assertEquals(1, session.part.elements.size)
+        assertEquals(emptyList(), session.evaluation.problems)
         session.undo()
-        assertTrue(extrusions(session).isEmpty(), "one undo takes the whole sweep back")
+        assertTrue(extrusions(session).isEmpty() && session.part.elements.isEmpty(), "one undo takes the whole sweep back")
     }
 }

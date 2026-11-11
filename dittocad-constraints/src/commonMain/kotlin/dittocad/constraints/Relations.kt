@@ -1,5 +1,6 @@
 package dittocad.constraints
 
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Pipe
@@ -51,7 +52,7 @@ sealed interface Reference {
                 is Sphere -> Point(part, surface.frame.origin)
                 is Torus -> Axis(part, surface.frame.origin, surface.frame.z)
                 is Cone -> Axis(part, surface.frame.origin, surface.frame.z)
-                is Pipe, is Ruled, is SetbackPatch -> null
+                is Pipe, is Ruled, is SetbackPatch, is BSplineSurface -> null
             }
         }
     }

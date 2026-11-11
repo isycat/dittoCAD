@@ -28,13 +28,22 @@ import dittocad.model.document.RevolveAxis
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 
-/** The lasting link to [face] of body [body]: by the name it took from the feature face that made it, whatever split it since. */
-fun linkTo(body: BodyId, face: FaceName): FaceLink = FaceLink(body, baseOf(face).value)
+/**
+ * The lasting link to [face] of body [body], by its name: a face by the name its feature gave it, whatever trims or
+ * splits it later; one piece of a face a cut split in several by that piece's own name, so what links to it acts on it
+ * alone (report 313).
+ */
+fun linkTo(body: BodyId, face: FaceName): FaceLink = FaceLink(body, if (isPiece(face)) face.value else baseOf(face).value)
 
-/** The faces of the link's body made by the feature face it names, whole or in the pieces later features split it into. */
+/**
+ * The faces of the link's body it names: the face itself, or the pieces later features split it into; where it names a
+ * piece no longer there, as when the cut that split it is gone, the whole face the piece was of.
+ */
 internal fun FaceLink.faces(bodies: Map<BodyId, Body>): List<Face> {
     val name = FaceName(made)
-    return bodies[body]?.faces?.filter { baseOf(it.name).value == made || name in it.origins }.orEmpty()
+    val faces = bodies[body]?.faces.orEmpty()
+    return faces.filter { it.name == name || baseOf(it.name).value == made || name in it.origins }
+        .ifEmpty { faces.filter { baseOf(it.name) == baseOf(name) } }
 }
 
 /** A new extrusion of the face [link] finds, by [distance] along its outward normal, acting by [operation]. */

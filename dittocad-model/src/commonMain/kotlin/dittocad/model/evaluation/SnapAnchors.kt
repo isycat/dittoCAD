@@ -1,0 +1,137 @@
+package dittocad.model.evaluation
+
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.model.document.Anchor
+import dittocad.model.document.BodyId
+import dittocad.model.document.Document
+import dittocad.model.document.FaceLink
+import dittocad.model.document.FaceReference
+import dittocad.model.document.FeatureId
+import dittocad.model.document.HandleOwner
+import dittocad.model.document.PartId
+import dittocad.model.document.SketchPlane
+import kotlin.math.abs
+
+/** The features [this] anchor reads: each that made or split a face it is named by, and the creators of their bodies. */
+fun Anchor.reads(): Set<FeatureId> = when (this) {
+    is Anchor.Corner -> faces
+    is Anchor.OnEdge -> faces
+    is Anchor.OnFace -> listOf(face)
+    is Anchor.OnPlane -> emptyList()
+}.flatMap { featuresIn(FaceReference(it.made)) + it.body.creator }.toSet()
+
+/**
+ * What each feature of part [part] reads through the links made by snapping that hold its numbers, or its element's
+ * place: what the place each reaches reads, in the same part. A link is a dependency like any other (owner, report
+ * 315): what it reaches comes first, and a link that would read what reads it is a cycle.
+ */
+fun Document.linkReads(part: PartId): Map<FeatureId, Set<FeatureId>> {
+    val within = parts.firstOrNull { it.id == part } ?: return emptyMap()
+    return snapLinks.filter { it.handle.part == part && it.to.part == part }.flatMap { link ->
+        val reads = link.to.reads()
+        when (val owner = link.handle.of) {
+            is HandleOwner.Feature -> listOf(owner.feature)
+            // An element waits for what any feature within it reads outside it.
+            is HandleOwner.Element -> within.within(owner.element).let { inside -> within.features.filter { it.element in inside } }
+                .map { it.id }
+            HandleOwner.Part -> emptyList()
+        }.map { it to reads }
+    }.groupBy({ it.first }, { it.second }).mapValues { (_, all) -> all.flatten().toSet() }
+}
+
+/** Where [this] anchor is among [bodies] now; null while what it names is not there. */
+fun Anchor.point(bodies: Map<BodyId, Body>): Vec3? = when (this) {
+    is Anchor.Corner -> cornersOf(faces, bodies).minByOrNull { (it - near.vec()).length } ?: planesMeet(faces, bodies)
+    is Anchor.OnEdge -> edgesOf(faces, bodies).minByOrNull {
+        it.distanceTo(near.vec())
+    }?.let { it.curve.point(it.start + (it.end - it.start) * along) }
+    is Anchor.OnFace -> face.faces(bodies).firstOrNull()?.surface?.point(Vec2(at[0], at[1]))
+    is Anchor.OnPlane -> at.vec()
+}
+
+/**
+ * The corner of [body] at [point], among [bodies] of part [part], named by every face meeting there; where a cut took
+ * the corner away, by the flat faces whose planes still meet there. Null where none is there.
+ */
+fun cornerAt(part: PartId, body: BodyId, point: Vec3, bodies: Map<BodyId, Body>): Anchor.Corner? {
+    val found = bodies[body] ?: return null
+    val meeting = found.faces.filter { face -> point in cornersOf(face) }.takeIf { it.size >= MEETING }
+        ?: found.faces.filter { face -> face.surface is Plane && abs(face.surface.signedDistance(point)) <= ON }
+    return Anchor.Corner(part, meeting.map { linkTo(body, it.name) }.distinct(), point.list())
+        .takeIf { anchor -> anchor.faces.size >= MEETING && anchor.point(bodies)?.let { (it - point).length <= ON } == true }
+}
+
+/**
+ * The point of [body]'s edge nearest [point], among [bodies] of part [part], named by the two faces it parts and how far
+ * along it is; null where no edge of two faces is within [near] of it.
+ */
+fun edgePointAt(part: PartId, body: BodyId, point: Vec3, near: Double, bodies: Map<BodyId, Body>): Anchor.OnEdge? {
+    val found = bodies[body] ?: return null
+    val edge = found.edges.minByOrNull { it.distanceTo(point) }?.takeIf { it.distanceTo(point) <= near } ?: return null
+    val faces = found.faces.filter { edge in it.edges }.map { linkTo(body, it.name) }.distinct().takeIf { it.size == PARTED } ?: return null
+    val along = (edge.parameterOf(point) - edge.start) / (edge.end - edge.start)
+    return Anchor.OnEdge(part, faces, along, point.list())
+}
+
+/** The point [point] of face [face] of [body], among [bodies] of part [part]; null where the face is not there. */
+fun facePointAt(part: PartId, body: BodyId, face: Face, point: Vec3, bodies: Map<BodyId, Body>): Anchor.OnFace? {
+    val link = linkTo(body, face.name)
+    val at = face.surface.parameters(point)
+    return Anchor.OnFace(part, link, listOf(at.x, at.y)).takeIf { link.faces(bodies).firstOrNull() === face }
+}
+
+/** The point [point] on principal plane [plane], in part [part]. */
+fun planePointAt(part: PartId, plane: SketchPlane, point: Vec3): Anchor.OnPlane = Anchor.OnPlane(part, plane, point.list())
+
+private fun Vec3.list() = listOf(x, y, z)
+
+private fun List<Double>.vec() = Vec3(this[0], this[1], this[2])
+
+/**
+ * Where the planes of the first three of [links]'s flat faces that meet at one point do: a corner a later cut took away
+ * is still where its faces' planes meet. Null where no three flat ones meet at a point.
+ */
+private fun planesMeet(links: List<FaceLink>, bodies: Map<BodyId, Body>): Vec3? {
+    val planes = links.mapNotNull { link -> (link.faces(bodies).firstOrNull()?.surface as? Plane)?.frame }
+    fun meet(a: Frame, b: Frame, c: Frame): Vec3? {
+        val across = a.z dot (b.z cross c.z)
+        return if (abs(across) < SQUARE_ENOUGH) {
+            null
+        } else {
+            ((b.z cross c.z) * (a.z dot a.origin) + (c.z cross a.z) * (b.z dot b.origin) + (a.z cross b.z) * (c.z dot c.origin)) / across
+        }
+    }
+    return planes.indices.asSequence().flatMap { i ->
+        (i + 1 until planes.size).asSequence().flatMap { j -> (j + 1 until planes.size).asSequence().map { k -> Triple(i, j, k) } }
+    }.firstNotNullOfOrNull { (i, j, k) -> meet(planes[i], planes[j], planes[k]) }
+}
+
+private fun cornersOf(face: Face): Set<Vec3> = face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.toSet()
+
+/** The corners every one of [links]'s faces meets at. */
+private fun cornersOf(links: List<FaceLink>, bodies: Map<BodyId, Body>): List<Vec3> = links.map { link ->
+    link.faces(bodies).flatMap { cornersOf(it) }.toSet()
+}.reduceOrNull { shared, next -> shared intersect next }.orEmpty().toList()
+
+/** The edges the faces [links] find part, each between a face of one and a face of the other. */
+private fun edgesOf(links: List<FaceLink>, bodies: Map<BodyId, Body>): List<Edge> {
+    val (first, second) = links.map { link -> link.faces(bodies).flatMap(Face::edges).toSet() }
+    return (first intersect second).toList()
+}
+
+// A corner is where two faces meet at least, as a circle's one vertex is; an edge parts two faces.
+private const val MEETING = 2
+private const val PARTED = 2
+
+// How near a plane a point lies to be on it: the kernel's own resolution.
+private val ON = Tolerance.DEFAULT.linear
+
+// Three planes whose normals' triple product is below this are taken as meeting along a line, not at a point.
+private const val SQUARE_ENOUGH = 1e-9

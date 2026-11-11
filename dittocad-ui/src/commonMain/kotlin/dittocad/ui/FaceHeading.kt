@@ -20,7 +20,7 @@ import dittocad.model.evaluation.makerOf
  */
 fun faceHeading(session: Session): (@Composable RowScope.() -> Unit)? {
     val face = (session.view.selection as? Selection.Faces)?.faces?.singleOrNull() ?: return null
-    val maker = session.part.features.firstOrNull { it.id == makerOf(face.face.name) } ?: return null
+    val maker = session.part.featureOrNull(makerOf(face.face.name)) ?: return null
     val kind = if (face.face.surface is Plane) "Face" else surfaceKind(face).replaceFirstChar(Char::uppercase) + " face"
     return {
         val style = MaterialTheme.typography.titleSmall

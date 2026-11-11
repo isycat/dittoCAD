@@ -37,3 +37,6 @@ kotlin {
         }
     }
 }
+
+// Tests never open a window or touch the machine's keyboard and mouse.
+tasks.named<Test>("jvmTest") { systemProperty("java.awt.headless", "true") }

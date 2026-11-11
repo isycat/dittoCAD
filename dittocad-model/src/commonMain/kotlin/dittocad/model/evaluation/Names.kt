@@ -13,7 +13,7 @@ import dittocad.numbers.Message
  */
 object Names {
     /** What a user calls feature [id]: its name, or null where the part no longer has it. */
-    fun of(part: Part, id: FeatureId): String? = part.features.firstOrNull { it.id == id }?.name
+    fun of(part: Part, id: FeatureId): String? = part.featureOrNull(id)?.name
 
     /** Feature [id]'s name after [kind], as `the sketch "lid"`, or the kind alone where the part no longer has it. */
     fun quoted(part: Part, kind: String, id: FeatureId): String = of(part, id)?.let { "$kind \"$it\"" } ?: kind
@@ -42,16 +42,27 @@ object Names {
 
     /**
      * What a user calls the face [made] names: its place on the feature that made it, as `top of "block"`, `side 2 of
-     * "block"` or `cut of "plane"`; a face whose feature is gone by its place alone.
+     * "block"` or `cut of "plane"`; a face of a volume a script declared on that volume, by the name it was declared
+     * under, never by the script's own names for its primitives (`top of "block"` for `F1/block.box0.top`); a face
+     * whose feature is gone by its place alone.
      */
     fun ofFace(part: Part, made: String): String {
         val face = FaceName(made)
-        val base = baseOf(face).value
         val maker = makerOf(face)
-        val role = base.removePrefix(maker.value).removePrefix(".").split('.').joinToString(" ") { word ->
+        val rest = baseOf(face).value.removePrefix(maker.value)
+        val declared = rest.takeIf { it.startsWith(BODY) }?.drop(1)?.substringBefore('.')
+        // A script's face: what follows its last primitive's name, `top` of `block.box0.top`.
+        val place = if (declared !=
+            null
+        ) {
+            rest.split('.').let { words -> words.drop(words.indexOfLast(PRIMITIVE::matches) + 1) }
+        } else {
+            rest.removePrefix(".").split('.')
+        }
+        val role = place.filter { it.isNotEmpty() }.joinToString(" ") { word ->
             SIDE.matchEntire(word)?.let { "${it.groupValues[1].replace(Regex("^r$"), "region")} ${it.groupValues[2].toInt() + 1}" } ?: word
         }
-        val owner = of(part, maker)?.let { "\"$it\"" }
+        val owner = (declared ?: of(part, maker))?.let { "\"$it\"" }
         return listOfNotNull(role.ifEmpty { null }, owner).joinToString(" of ").ifEmpty { FACE }
     }
 
@@ -87,6 +98,9 @@ object Names {
 
     // A face as the model names it: its feature's id, its place there, and the cuts that split it, `F1.top~[F3.side0]#0`.
     private val FACE_NAME = Regex("""\b[A-Z]\d+(?:/[\w-]+)?(?:\.[\w-]+)+(?:~\[[^\]]*](?:#\d+)?|#\d+)*""")
+
+    // A script's primitive as its faces' names stem from it, `box0`, and what builds on one, `pattern1`.
+    private val PRIMITIVE = Regex("""(box|cylinder|revolve|pattern|mirror|cut)\d+|\d+""")
 
     // A side or a hole counted from 0 in its name, said counted from 1: side0 is side 1.
     private val SIDE = Regex("""(side|hole|r)(\d+)""")

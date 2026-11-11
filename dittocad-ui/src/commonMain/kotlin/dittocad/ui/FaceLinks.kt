@@ -35,12 +35,14 @@ fun Session.sweptBy(feature: FeatureId): ProfileDefinition.Frozen? = (evaluation
  * name of the feature that made it.
  */
 fun Session.describe(link: FaceLink): String {
-    val maker = part.features.firstOrNull { it.id == makerOf(FaceName(link.made)) }?.name
-    val body = part.features.firstOrNull { it.id == link.body.creator }?.name
+    val maker = part.featureOrNull(makerOf(FaceName(link.made)))?.name
+    val body = part.featureOrNull(link.body.creator)?.let { bodyName(this, link.body.value) }
+    // Named by its side where it has one, as a person says it: "the top face of plate".
+    val face = sideOf(link)?.let { "the $it face" } ?: "a face"
     return when {
         maker == null || body == null -> "a face that is gone"
-        maker == body -> "a face of $body"
-        else -> "a face $maker made on $body"
+        maker == body -> "$face of $body"
+        else -> "$face $maker made on $body"
     }
 }
 

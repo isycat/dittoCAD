@@ -23,26 +23,27 @@ internal fun Session.sweptSketchSizes(feature: Feature, camera: Camera): List<Pa
     val sketch = sketchOf(this, profile.sketch) ?: return emptyList()
     val solved = evaluation.sketches[profile.sketch] ?: return emptyList()
     val values = evaluation.parameters.inScope
-    val own = sketchSizesShown(sketch, solved, values).map { size ->
+    val picked = profile.regions
+    val swept = (solved.regions as? Outcome.Done)?.value.orEmpty().filter { picked == null || it.name in picked }
+    // Only the sizes of what the volume's edges draw: the sketch itself is not drawn once it is closed.
+    val own = drawnOn(sketchSizesShown(sketch, solved, values), swept.flatMap { it.profile.loops }).map { size ->
         size.shown to { expression: String -> editSketch(profile.sketch) { size.set(it, expression) } }
     }
     val distance = evaluateExpression(extrude.distance, values).valueOrNull()?.takeIf { extrude.extent == Extent.Distance }
     val frame = solved.frame
-    val picked = profile.regions
-    val corners = (solved.regions as? Outcome.Done)?.value.orEmpty()
-        .filter { picked == null || it.name in picked }
+    val corners = swept
         .flatMap { region -> cornersOf(region.profile.outer, frame.toLocal(frame.origin + camera.right).let { Vec2(it.x, it.y) }) }
         .map { frame.toWorld(Vec3(it.x, it.y, 0.0)) }
     val from = corners.maxByOrNull { it dot camera.right }
     val across = (camera.right - frame.z * (camera.right dot frame.z)).takeIf { it.length > SIDE_ON }?.normalized() ?: frame.x
-    val swept = if (distance == null || from == null) {
+    val sweep = if (distance == null || from == null) {
         emptyList()
     } else {
         val span = Annotation.Span(from, from + frame.z * distance.value, across, sizeLabel(extrude.distance, distance))
         val size = DrivenSize(SizeField.DISTANCE.label, extrude.distance, span)
         listOf(size to { expression: String -> setDrivenSize(feature.id, size, expression) })
     }
-    val all = own + swept
+    val all = own + sweep
     // Two sizes that read alike are told apart by their keys, for setting the one opened.
     return keyedApart(all.map { it.first }).zip(all) { size, (_, set) -> size to set }
 }

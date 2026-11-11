@@ -35,8 +35,14 @@ internal class Triangulation(initial: List<Vec2>) {
     }
 
     /** Indices of the live triangles, those with a super-triangle corner excluded. */
-    val live: List<Int>
-        get() = triangles.indices.filter { index -> triangles[index]?.all { it >= SUPER_POINTS } == true }
+    val live: List<Int> get() = liveFrom(0)
+
+    /** How many triangles have ever been made: a triangle keeps its index, and a new one takes the next. */
+    val made: Int get() = triangles.size
+
+    /** The live triangles among those made since there were [start]. */
+    fun liveFrom(start: Int): List<Int> =
+        (start until triangles.size).filter { index -> triangles[index]?.all { it >= SUPER_POINTS } == true }
 
     /** The points of each live triangle, counterclockwise. */
     val faces: List<IntArray> get() = live.map { triangles[it]!! }

@@ -1,0 +1,131 @@
+package dittocad.model.evaluation
+
+import dittocad.model.document.ElementId
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
+
+/**
+ * The part with [members] grouped into a new element named [name] (owner report 323), and the new element's id. It is
+ * made where they all are: in the innermost element that holds every one of them, or the part. Each member is carried
+ * out of the elements between, keeping where it stands and its order, as [dissolving] carries what an element held, and
+ * then into the new element at the origin of what holds it. Nothing is redefined: every link, reference and dependency
+ * names what it named before, by id. A sketch drawn in a member sketch goes with it.
+ */
+fun Part.grouping(members: Members, name: String): Pair<Part, ElementId> {
+    val top = topOf(members)
+    require(!top.isEmpty) { "nothing to group" }
+    val holders = top.elements.map { element(it).parent } + top.features.map { feature(it).element }
+    // Each holder and what holds it, out to the part, which is null.
+    val chains = holders.map { holder -> if (holder == null) listOf(null) else listOf<ElementId?>(holder) + ancestors(holder) + null }
+    val common = chains.first().first { holder -> chains.all { holder in it } }
+    val carried = top.elements.fold(this) { part, id -> part.liftingElementTo(id, common) }.let { lifted ->
+        top.features.fold(lifted) { part, id -> part.liftingFeatureTo(id, common) }
+    }
+    val moving = carried.withSketchesIn(top.features)
+    val (made, group) = carried.addingElement(name, common)
+    val lowest = (
+        top.elements.map { id -> made.element(id).priority } + top.features.map { id -> made.feature(id).priority }
+        ).min()
+    return made.copy(
+        elements = made.elements.map {
+            when (it.id) {
+                group -> it.copy(priority = lowest)
+                in top.elements -> it.copy(parent = group, priority = it.priority - lowest)
+                else -> it
+            }
+        },
+        features = made.features.map {
+            when (it.id) {
+                in top.features -> it.copy(element = group, priority = it.priority - lowest)
+                in moving -> it.copy(element = group)
+                else -> it
+            }
+        },
+    ) to group
+}
+
+/**
+ * The part with [members] ungrouped (owner report 323), and what came out, to select: each member element is
+ * dissolved, what it held put in its place, and each member volume in an element is carried out of it into what holds
+ * that, each where it stood. A volume of the part itself has nowhere further out to go and stays. As with grouping,
+ * nothing is redefined, so every link and dependency holds.
+ */
+fun Part.ungrouping(members: Members): Pair<Part, Members> {
+    val top = topOf(members)
+    val lifting = top.features.filter { feature(it).element != null }
+    val lifted = lifting.fold(this) { part, id -> part.liftingFeatureTo(id, part.element(checkNotNull(part.feature(id).element)).parent) }
+    val out = Members(
+        elements = top.elements.flatMap { id -> elements.filter { it.parent == id }.map { it.id } }.toSet(),
+        features = lifting.toSet() + top.elements.flatMap { id -> features.filter { it.element == id }.map { it.id } },
+    )
+    return top.elements.fold(lifted) { part, id -> part.dissolving(id) } to out
+}
+
+/** [members] without those inside a member element, which go with it; ids the part does not have are left out. */
+fun Part.topOf(members: Members): Members {
+    val known = members.elements.filter { id -> elements.any { it.id == id } }.toSet()
+    val inside = { element: ElementId? -> element != null && (listOf(element) + ancestors(element)).any { it in known } }
+    return Members(
+        elements = known.filterNot { inside(element(it).parent) }.toSet(),
+        features = members.features.filter { id -> features.any { it.id == id } && !inside(feature(id).element) }.toSet(),
+    )
+}
+
+/** Element [id] carried out of what holds it, one element at a time, until [into] holds it, where it stood. */
+private fun Part.liftingElementTo(id: ElementId, into: ElementId?): Part = generateSequence(this) { part ->
+    part.element(id).parent?.takeIf { it != into }?.let { part.lifting(it, setOf(id), emptySet()) }
+}.last()
+
+/** Volume [id] carried out of what holds it, with the sketches drawn in it, until [into] holds it, where it stood. */
+private fun Part.liftingFeatureTo(id: FeatureId, into: ElementId?): Part = generateSequence(this) { part ->
+    part.feature(id).element?.takeIf { it != into }?.let { holder -> part.lifting(holder, emptySet(), part.withSketchesIn(setOf(id)) + id) }
+}.last()
+
+/**
+ * The sketches drawn in any of [sketches], however deep, in the same element as the one each is drawn in: they stand in
+ * its frame, so they go where it goes.
+ */
+private fun Part.withSketchesIn(sketches: Set<FeatureId>): Set<FeatureId> {
+    val inside = features.mapNotNull { feature ->
+        (feature.definition as? FeatureDefinition.Sketch)?.sketch?.parent?.let { parent -> feature to parent }
+    }
+    return generateSequence(sketches) { found ->
+        found + inside.filter { (feature, parent) ->
+            parent in found && feature.id !in found && feature.element == features.first { it.id == parent }.element
+        }.map { it.first.id }
+    }.zipWithNext().first { (before, after) -> before == after }.first - sketches
+}
+
+/**
+ * The part with [elementIds] and [featureIds], held by element [from], carried into what holds [from], each where it
+ * stood: [from]'s origin added to theirs, and its priority to theirs, so they keep their order at its place.
+ */
+internal fun Part.lifting(from: ElementId, elementIds: Set<ElementId>, featureIds: Set<FeatureId>): Part {
+    val gone = element(from)
+    val by = gone.origin.takeIf { origin -> origin.any { !isNothing(it) } }
+    return copy(
+        elements = elements.map { held ->
+            if (held.parent != from || held.id !in elementIds) {
+                held
+            } else {
+                held.copy(
+                    parent = gone.parent,
+                    priority = gone.priority + held.priority,
+                    origin = by?.let { plus(held.origin, it) } ?: held.origin,
+                )
+            }
+        },
+        features = features.map { held ->
+            if (held.element != from || held.id !in featureIds) {
+                held
+            } else {
+                held.copy(
+                    element = gone.parent,
+                    priority = gone.priority + held.priority,
+                    definition = by?.let { held.definition.movedBy(it) } ?: held.definition,
+                )
+            }
+        },
+    )
+}

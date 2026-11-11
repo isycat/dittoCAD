@@ -28,16 +28,23 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
     /** Where the parametrisation's pieces join: the trace's knots, whose parameters are the chord lengths up to them. */
     val knots: List<Double> get() = trace.lengths.dropLast(if (trace.closed) 1 else 0)
 
+    /** The last parameter asked for and the curve's point there: a point and its tangent are most often asked together. */
+    private var last: Pair<Double, Vec3>? = null
+
+    /** The curve's point in the plane through the guide's point at [at], square to the guide there. */
+    private fun onCurve(t: Double, at: Double, piece: TracePiece): Vec3 = last?.takeIf { it.first == t }?.second
+        ?: meeting.projectOnto(piece.position(at), piece.velocity(at)).also { last = t to it }
+
     override fun point(t: Double): Vec3 {
         val (at, piece) = trace.locate(t)
-        return meeting.projectOnto(piece.position(at), piece.velocity(at))
+        return onCurve(t, at, piece)
     }
 
     /** The tangent's direction is the surfaces' normals crossed; its length follows from keeping in the guide's plane. */
     override fun derivative(t: Double): Vec3 {
         val (at, piece) = trace.locate(t)
         val guide = piece.velocity(at)
-        val p = meeting.projectOnto(piece.position(at), guide)
+        val p = onCurve(t, at, piece)
         val tangent = meeting.tangentAt(p, guide)
         return tangent * (((guide dot guide) - ((p - piece.position(at)) dot piece.acceleration(at))) / (tangent dot guide))
     }
@@ -95,7 +102,10 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
  * the turns from each end to it to cover the ends' distances from zero: a span whose ends' distances add up to more
  * than the bend holds no root, and the rest are halved until a sign change isolates one. A span turning less than
  * [ROOT_BEND] is taken to change sign at most once: within it the coordinate strays from monotone by at most the turn
- * times the span, the turn squared over the curvature.
+ * times the span, the turn squared over the curvature. A span whose rate is nothing at both ends and the middle, within
+ * [FLAT_RATE], runs square to the direction all along, as a straight ruling does across its surface's turn: no pruning
+ * ends its halving, which would only follow the tangents' rounding, and its middle stands for it. That is taken from
+ * the three rates, not proven from the bend.
  */
 internal fun rootsOfRate(from: Pair<Double, Double>, to: Pair<Double, Double>, bend: Double, rate: (Double) -> Double): List<Double> {
     val changes = (from.second <= 0.0) != (to.second <= 0.0)
@@ -105,13 +115,20 @@ internal fun rootsOfRate(from: Pair<Double, Double>, to: Pair<Double, Double>, b
         else -> {
             val middle = (from.first + to.first) / 2
             val atMiddle = middle to rate(middle)
-            rootsOfRate(from, atMiddle, bend / 2, rate) + rootsOfRate(atMiddle, to, bend / 2, rate)
+            if (listOf(from, atMiddle, to).all { abs(it.second) <= FLAT_RATE }) {
+                listOf(middle)
+            } else {
+                rootsOfRate(from, atMiddle, bend / 2, rate) + rootsOfRate(atMiddle, to, bend / 2, rate)
+            }
         }
     }
 }
 
 /** A turn small enough that the rate of a tangent along a span changes sign at most once. */
 private const val ROOT_BEND = 1e-6
+
+/** A share of a unit tangent along a direction this small is nothing: a traced tangent is known no closer. */
+private const val FLAT_RATE = 1e-9
 
 /** A point of a traced curve with its unit tangent. */
 internal class Knot(val point: Vec3, val tangent: Vec3)
@@ -185,14 +202,16 @@ internal class TracePiece(span: ClosedFloatingPointRange<Double>, val start: Kno
     private val controls =
         listOf(start.point, start.point + start.tangent * (length / CUBIC), end.point - end.tangent * (length / CUBIC), end.point)
 
+    private val firstDifferences = differences(controls)
+    private val secondDifferences = differences(firstDifferences)
+
     private fun fraction(t: Double) = (t - from) / length
 
     fun position(t: Double): Vec3 = casteljau(controls, fraction(t))
 
-    fun velocity(t: Double): Vec3 = casteljau(differences(controls), fraction(t)) * (CUBIC / length)
+    fun velocity(t: Double): Vec3 = casteljau(firstDifferences, fraction(t)) * (CUBIC / length)
 
-    fun acceleration(t: Double): Vec3 =
-        casteljau(differences(differences(controls)), fraction(t)) * (CUBIC * (CUBIC - 1) / (length * length))
+    fun acceleration(t: Double): Vec3 = casteljau(secondDifferences, fraction(t)) * (CUBIC * (CUBIC - 1) / (length * length))
 
     fun chordParameter(p: Vec3): Double = from + (((p - start.point) dot chord) / (length * length)).coerceIn(0.0, 1.0) * length
 
@@ -206,8 +225,13 @@ internal class TracePiece(span: ClosedFloatingPointRange<Double>, val start: Kno
 }
 
 /** The point at [s] of the Bézier curve with these control points. */
-private fun casteljau(controls: List<Vec3>, s: Double): Vec3 =
-    generateSequence(controls) { level -> level.zipWithNext { a, b -> a + (b - a) * s }.takeIf { it.isNotEmpty() } }.last().single()
+private fun casteljau(controls: List<Vec3>, s: Double): Vec3 {
+    val level = controls.toTypedArray()
+    for (count in level.lastIndex downTo 1) {
+        for (i in 0 until count) level[i] = level[i] + (level[i + 1] - level[i]) * s
+    }
+    return level[0]
+}
 
 private fun differences(controls: List<Vec3>): List<Vec3> = controls.zipWithNext { a, b -> b - a }
 

@@ -29,6 +29,29 @@ val wasmTests by tasks.registering {
     description = "Runs the common modules' tests in Wasm on V8."
 }
 
+/** The slowest tests of the last unitTests or wasmTests, from every module's reports: printed, and kept in build/reports/slowest-tests.txt. */
+val slowestTests by tasks.registering {
+    group = "verification"
+    description = "Lists the slowest tests from every module's last test reports."
+    val results = subprojects.map { it.layout.buildDirectory.dir("test-results").get().asFile }
+    val report = layout.buildDirectory.file("reports/slowest-tests.txt").get().asFile
+    doLast {
+        val times = results.flatMap { folder -> folder.walkTopDown().filter { it.isFile && it.extension == "xml" }.toList() }.flatMap { file ->
+            val cases = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file).getElementsByTagName("testcase")
+            (0 until cases.length).map { cases.item(it).attributes }.mapNotNull { test ->
+                val seconds = test.getNamedItem("time")?.nodeValue?.toDoubleOrNull() ?: return@mapNotNull null
+                seconds to "${file.parentFile.name} ${test.getNamedItem("classname").nodeValue}.${test.getNamedItem("name").nodeValue}"
+            }
+        }.sortedByDescending { it.first }
+        val lines = times.map { (seconds, test) -> "%8.2f s  %s".format(seconds, test) }
+        report.parentFile.mkdirs()
+        report.writeText(lines.joinToString("\n", postfix = "\n"))
+        logger.lifecycle(lines.take(15).joinToString("\n", "Slowest tests (all ${lines.size} in ${report.path}):\n"))
+    }
+}
+unitTests { finalizedBy(slowestTests) }
+wasmTests { finalizedBy(slowestTests) }
+
 /** Tools Kotlin downloads for the build, kept in its own folder rather than the machine's Gradle home, as cardSTUDIO does. */
 val tools = layout.buildDirectory.dir("tools")
 
@@ -38,8 +61,13 @@ val lint by tasks.registering {
     description = "Runs ktlint and detekt on every module."
 }
 
-/** The longest one test may run, on the JVM or in V8; the slowest takes about 40 s in V8 on a busy machine. */
-val testTimeLimitSeconds = 60.0
+/**
+ * The longest one test may run, on the JVM or in V8. The slowest takes about 40 s in V8 on a quiet machine, but up to
+ * 160 s while several checks share it, so the 60 s that catches a runaway test alone is scaled: by 5 unless
+ * -PtestTimeScale= or DITTOCAD_TEST_TIME_SCALE says otherwise (1 on a quiet machine).
+ */
+val testTimeLimitSeconds = 60.0 *
+    (providers.gradleProperty("testTimeScale").orElse(providers.environmentVariable("DITTOCAD_TEST_TIME_SCALE")).orNull?.toDouble() ?: 5.0)
 
 val detektSources = listOf("commonMain", "commonTest", "jvmMain", "jvmTest", "wasmJsMain", "wasmJsTest", "main", "test")
     .map { "src/$it/kotlin" }
@@ -77,6 +105,17 @@ subprojects {
         }
     }
 
+    // The landing check (-PlandingCheck, tools/check.ps1) leaves the tests in config/daily-tests.txt to the daily full check.
+    if (providers.gradleProperty("landingCheck").isPresent) {
+        val dailyOnly = rootProject.file("config/daily-tests.txt").readLines().filter { it.isNotBlank() && !it.startsWith("#") }
+            .map { it.trim().split(" ", limit = 2) }
+        tasks.withType<AbstractTestTask>().configureEach {
+            val task = name
+            dailyOnly.filter { it[0] == task }.forEach { filter.excludeTestsMatching(it[1]) }
+            filter.isFailOnNoMatchingTests = false
+        }
+    }
+
     // V8 runs one test at a time and nothing can stop one, so a test that ran too long fails its task once the reports are in.
     tasks.withType<AbstractTestTask>().configureEach {
         val results = reports.junitXml.outputLocation
@@ -107,4 +146,14 @@ subprojects {
         dependsOn(tasks.matching { it.name == "ktlintCheck" })
         dependsOn(tasks.matching { it.name == "detekt" })
     }
+    slowestTests { mustRunAfter(tasks.withType<AbstractTestTask>()) }
+    // What a landing checks of one module (tools/check.ps1): its lint and its tests, on the JVM and in V8.
+    tasks.register("moduleCheck") {
+        group = "verification"
+        description = "Lints this module and runs its tests on the JVM and in V8."
+        dependsOn(tasks.matching { it.name in setOf("ktlintCheck", "detekt", "test", "jvmTest", "wasmJsD8Test") })
+    }
 }
+
+// Hosting the browser app on Firebase Hosting, without the Firebase CLI: see hosting/hosting.gradle.kts.
+apply(from = "hosting/hosting.gradle.kts")

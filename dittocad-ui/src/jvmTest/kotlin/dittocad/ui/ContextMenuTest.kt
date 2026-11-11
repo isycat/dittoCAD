@@ -62,16 +62,16 @@ class ContextMenuTest {
     }
 
     @Test
-    fun anElementsMenuDissolvesItAsOneUndoLeavingWhatItHeldWhereItStood() {
+    fun anElementsMenuUngroupsItAsOneUndoLeavingWhatItHeldWhereItStood() {
         val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE))
         val bracket = checkNotNull(workspace.front)
         val boss = bracket.part.elements.single().id
         bracket.view.select(Selection.Element(boss))
-        assertTrue(Commands.DISSOLVE in menuGroups(workspace).flatten().map { it.id }, "in the element's menu")
-        assertTrue(workspace.runCommand(Commands.DISSOLVE))
+        assertTrue(Commands.UNGROUP in menuGroups(workspace).flatten().map { it.id }, "in the element's menu")
+        assertTrue(workspace.runCommand(Commands.UNGROUP))
         assertTrue(bracket.part.elements.isEmpty(), "the element gone")
         assertTrue(bracket.part.features.all { it.element == null }, "what it held at the part's own level")
-        kotlin.test.assertEquals("Dissolve boss", bracket.undoSteps.first())
+        kotlin.test.assertEquals("Ungroup boss", bracket.undoSteps.first())
         assertTrue(workspace.runCommand(Commands.UNDO))
         kotlin.test.assertEquals(listOf(boss), bracket.part.elements.map { it.id }, "one undo puts it back")
     }

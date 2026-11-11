@@ -80,6 +80,22 @@ class DocumentFormatTest {
     }
 
     @Test
+    fun aScriptSavedWhenVolumesWereSolidsReadsWithEveryVolumeAVolume() {
+        val old = """
+            fun peg(r: Length): Solid = cylinder(r, 2.mm) // a Solid, as it was
+            val made: Volume = volume(peg(1.mm))
+            val tank: VolumeMeasure = 2.mm * 3.mm * 4.mm
+            volume("Solid", box(1.mm, 1.mm, 1.mm))
+        """.trimIndent()
+        val now = old.replaceFirst("): Solid =", "): Volume =")
+        val saved = DocumentFormat.encode(Document.of(Part().adding("pegs", FeatureDefinition.Code(old)).first))
+        fun read(version: Int) = DocumentFormat.decode(saved.replace("\"version\": ${Document.VERSION}", "\"version\": $version"))
+            .parts.single().features.single().definition as FeatureDefinition.Code
+        assertEquals(now, read(48).source, "the type `Solid` written as code is `Volume`; comments and strings stay")
+        assertEquals(old, read(Document.VERSION).source, "a script saved now is read as it is")
+    }
+
+    @Test
     fun aProgramFromBeforeVersionFiveIsRefusedWithTheFeatureNamed() {
         val saved = legacyFile(Part().adding("block", FeatureDefinition.Code("body block = box(1 mm, 1 mm, 1 mm)")).first, null)
         val failure = assertFailsWith<IllegalArgumentException> { DocumentFormat.decode(saved) }

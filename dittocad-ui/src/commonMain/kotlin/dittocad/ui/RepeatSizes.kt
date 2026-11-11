@@ -119,7 +119,7 @@ internal fun FeatureDefinition.Pattern.withSize(field: SizeField, expression: St
     SizeField.SPACING -> (placement as? Placement.Along)?.let { copy(placement = it.copy(spacing = expression)) } ?: this
     SizeField.ANGLE -> (placement as? Placement.Around)?.let { copy(placement = it.copy(angle = expression)) } ?: this
     SizeField.DISTANCE -> (placement as? Placement.Path)?.let { copy(placement = it.copy(distance = expression)) } ?: this
-    SizeField.WIDTH, SizeField.HEIGHT, SizeField.RADIUS, SizeField.THICKNESS -> this
+    SizeField.WIDTH, SizeField.HEIGHT, SizeField.RADIUS, SizeField.THICKNESS, SizeField.PORTION -> this
 }
 
 // The copies are numbered from the source, 1.

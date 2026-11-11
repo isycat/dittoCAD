@@ -107,7 +107,7 @@ class ViewportTest {
     fun sizesAreWrittenInTheUnitsAsked() {
         val top = plate.faces.single { it.name == FaceName("plate.top") }
         val shown = annotate(FaceKey("plate", top), Vec3(0.0, 0.0, -1.0), notation = inches).map { it.text }.sorted()
-        assertEquals(listOf("1.575 in", "2.362 in", "3.545 in²", "Ø 0.472 in"), shown)
+        assertEquals(listOf("1.5748 in", "2.3622 in", "3.545 in²", "Ø 0.47244 in"), shown)
     }
 
     private val inches = Notation(lengthUnit = LengthUnit.INCH)

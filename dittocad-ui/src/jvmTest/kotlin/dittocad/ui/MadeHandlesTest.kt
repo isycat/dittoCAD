@@ -5,22 +5,41 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.document.PathReference
 import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchPlane
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
 /**
- * What a revolve, a pattern or a shell made drags the number that made it, one way for every kind (owner report 275):
+ * What a revolve, a pattern, a shell or a sweep made drags the number that made it, one way for every kind (owner report 275):
  * each kind listed here with the handle it shows when selected, how far it is dragged, and what that writes.
  */
 class MadeHandlesTest {
-    // A block, F1, and a sketch of a 10 by 20 mm rectangle from the origin, F2, for a revolve to turn about its y axis.
+    // A block, F1, and a sketch of a 10 by 20 mm rectangle from the origin, F2, for a revolve to turn about its y axis;
+    // a circle of radius 2 round (-30, 0) on the XY plane, F3, and a line up 40 mm from there on the XZ plane, F4, for a
+    // sweep to carry it along.
     private val block = Part().adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("20 mm", "20 mm"), "10 mm")).first
         .adding("profile", FeatureDefinition.Sketch(rectangle())).first
+        .adding("disc", FeatureDefinition.Sketch(disc())).first
+        .adding("rise", FeatureDefinition.Sketch(rise().first)).first
+
+    private fun disc(): SketchDefinition {
+        val (drawn, centre) = SketchDefinition().addingPoint(-30.0, 0.0)
+        return drawn.addingCurve { SketchCurve.Circle(it, centre, 2.0) }.first
+    }
+
+    /** The line up 40 mm from (-30, 0, 0) on the XZ plane, and its id. */
+    private fun rise(): Pair<SketchDefinition, SketchCurveId> {
+        var drawn = SketchDefinition(plane = SketchPlane.XZ)
+        val (foot, top) = listOf(-30.0 to 0.0, -30.0 to 40.0).map { (x, y) -> drawn.addingPoint(x, y).also { drawn = it.first }.second }
+        return drawn.addingCurve { SketchCurve.Line(it, foot, top) }
+    }
 
     private fun rectangle(): SketchDefinition {
         var drawn = SketchDefinition()
@@ -78,6 +97,18 @@ class MadeHandlesTest {
             { (it as FeatureDefinition.Shell).thickness },
             "3 mm",
         ),
+        "a sweep's portion, on its end" to Kind(
+            FeatureDefinition.Sweep(
+                ProfileDefinition.Sketched(FeatureId("F3")),
+                PathReference(FeatureId("F4"), listOf(rise().second)),
+                portion = "0.5",
+            ),
+            HandleName.PORTION,
+            // Half of the rest of the 40 mm path: from 20 mm along it to 30 mm.
+            10.0,
+            { (it as FeatureDefinition.Sweep).portion },
+            "0.75",
+        ),
     )
 
     @Test
@@ -98,10 +129,10 @@ class MadeHandlesTest {
 
     @Test
     fun theListNamesEveryKind() {
-        assertEquals(KINDS, kinds.size, "a revolve's angle, a pattern's spacing, count and angle, a shell's thickness")
+        assertEquals(KINDS, kinds.size, "a revolve's angle, a pattern's spacing, count and angle, a shell's thickness, a sweep's portion")
     }
 
     private companion object {
-        const val KINDS = 5
+        const val KINDS = 6
     }
 }

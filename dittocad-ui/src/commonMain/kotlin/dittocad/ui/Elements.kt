@@ -17,9 +17,7 @@ fun freeName(base: String, taken: Collection<String>): String =
  * selects it with its name to type over, folded as every element starts.
  */
 fun Session.newElement() {
-    val taken = part.elements.map { it.name }.toSet()
-    val name = generateSequence(1) { it + 1 }.map { "$ELEMENT $it" }.first { it !in taken }
-    val (next, id) = part.addingElement(name, view.editing)
+    val (next, id) = part.addingElement(newElementName(), view.editing)
     change(next)
     view.select(Selection.Element(id))
     view.renaming = Selection.Element(id)
@@ -50,12 +48,12 @@ fun Session.bodiesMadeIn(element: ElementId): Set<BodyId> {
     val inside = part.within(element)
     return scene.bodies.map {
         BodyId(it.id)
-    }.filter { body -> part.features.firstOrNull { it.id == body.creator }?.element in inside }.toSet()
+    }.filter { body -> part.featureOrNull(body.creator)?.element in inside }.toSet()
 }
 
 /** Whether [feature] is in [element] or in an element inside it; every feature is in the part, which is null. */
 fun Part.isIn(feature: FeatureId, element: ElementId?): Boolean =
-    element == null || features.firstOrNull { it.id == feature }?.element?.let { it in within(element) } == true
+    element == null || featureOrNull(feature)?.element?.let { it in within(element) } == true
 
 /** Whether the viewport lets [face] be picked while [element] is edited: it was made inside the element. */
 fun Part.reaches(face: FaceKey, element: ElementId?): Boolean = isIn(makerOf(face.face.name), element)
@@ -65,13 +63,13 @@ fun Part.reaches(face: FaceKey, element: ElementId?): Boolean = isIn(makerOf(fac
  * [feature] is one of [scope]'s own.
  */
 fun Part.childOf(scope: ElementId?, feature: FeatureId): ElementId? {
-    val from = features.firstOrNull { it.id == feature }?.element ?: return null
+    val from = featureOrNull(feature)?.element ?: return null
     return (listOf(from) + ancestors(from)).firstOrNull { element(it).parent == scope }
 }
 
-private const val ELEMENT = "element"
+internal const val ELEMENT = "element"
 
 /** Whether [feature] cuts, adds or intersects: an operation, which has a tool volume of its own. */
-fun Part.isOperation(feature: FeatureId): Boolean = features.firstOrNull { it.id == feature }?.definition?.operation.let {
+fun Part.isOperation(feature: FeatureId): Boolean = featureOrNull(feature)?.definition?.operation.let {
     it is Operation.Cut || it is Operation.Add || it is Operation.Intersect
 }

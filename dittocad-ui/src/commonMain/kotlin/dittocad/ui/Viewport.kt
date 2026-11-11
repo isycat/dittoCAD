@@ -56,9 +56,12 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.HandleOwner
 import dittocad.model.document.Operation
+import dittocad.model.document.PartId
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.baseOf
+import dittocad.model.evaluation.bodyBeforeFaceMove
 import dittocad.model.evaluation.faceMoving
 import dittocad.model.evaluation.makerOf
 import dittocad.numbers.Notation
@@ -86,12 +89,12 @@ import kotlin.math.roundToInt
 
 /**
  * The model view, filling its place: the part drawn, the face under the pointer lit, the selection highlighted with
- * its sizes. A click picks a face (Shift adds or removes one), a double click [opens] what was clicked, the right button
- * asks for the [menu] there; dragging with the left button orbits, with the middle or right button pans, and the wheel
- * zooms towards the pointer.
+ * its sizes. A click picks a face (Shift adds or removes one), a double click [opens] what was clicked, given what was
+ * selected before its first click; the right button asks for the [menu] there; dragging with the left button orbits,
+ * with the middle or right button pans, and the wheel zooms towards the pointer.
  */
 @Composable
-fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit, modifier: Modifier = Modifier) {
+fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection) -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     val grips = remember(session) { HandleGrips() }
     BoxWithConstraints(modifier.background(colors.background).clipToBounds().handleGrips(session, grips)) {
@@ -120,7 +123,9 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
         val painted = painting?.scene ?: shown
         val picking = remember(shown) { Picking(shown) }
         val pickables = remember(shown) { Pickables(shown) }
-        var hovered by remember { mutableStateOf<Pick?>(null) }
+        var pointerOn by remember { mutableStateOf<Pick?>(null) }
+        // What the list under a held press points at is lit as the pointer on the model lights it.
+        val hovered = session.view.through?.pointed ?: pointerOn
         val picked = highlightedFaces(session, session.view.selection) + session.contextFaces()
         // A volume, element or part selected whole is tinted lightly, its shading kept.
         val whole = session.view.selection.let {
@@ -163,7 +168,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
         val home = LocalHome.current
         val actions =
             ViewportActions(hover = {
-                hovered = it
+                pointerOn = it
             }, menu = menu, opens = opens, press = { home?.requestFocus() }, sketch = { sketchPointer })
         val input = Modifier.pointerInput(session) {
             listenForWheelNotches()
@@ -261,16 +266,18 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
                 // An element's or a part's onto everything but what it holds.
                 snap = { at ->
                     val moving = if (feature == null) session.view.bodiesOf(session.view.selection) else emptySet()
-                    aim.snapAt(at) { body -> BodyId(body).creator != feature && BodyId(body) !in moving }?.first
+                    aim.snapAt(at) { body -> BodyId(body).creator != feature && BodyId(body) !in moving }
+                        ?.let { (point, on) -> SnapTarget(point, on) }
                 },
+                snapped = { arrows, target -> session.offerLink(feature, arrows, target) },
             )
-            // A picked face's handle always shows; a volume's or an element's as the view menu says.
+            // A picked face's handle and the move handle always show (report 305); a volume's or an element's sizes as
+            // the view menu says.
             val picked = session.view.selection is Selection.Faces
             val show = session.view.handleShow
             val near = !picked && show == HandleShow.NEAR
-            // Pointing at what is selected shows its move handle too, wherever its origin stands.
-            val onIt = (hovered as? Pick.OnFace)?.key in highlightedFaces(session, session.view.selection)
-            if (picked || show != HandleShow.OFF) DragHandles(session, handles, camera, width, height, actions, grips, near, onIt)
+            val shownNow = if (picked || show != HandleShow.OFF) handles else handles.filter { it.gizmoAxis != null }
+            if (shownNow.isNotEmpty()) DragHandles(session, shownNow, camera, width, height, actions, grips, near)
         }
         if (shown.bodies.isEmpty() && sketching == null) {
             Caption(if (session.scene.bodies.isEmpty()) "Empty part" else "Every volume is hidden", Modifier.align(Alignment.Center))
@@ -323,6 +330,15 @@ private class Picture(
     }
 
     fun reachAt(handle: Handle, at: Offset, planes: Boolean): Reach? = aim.reachAt(handle, at, planes)
+
+    /**
+     * Everything at [at] that may be picked, as the list under a held press shows it (owner report 286): the vertices and
+     * edges within reach, nearest first, the construction geometry there, then every face under it, nearest first.
+     */
+    fun everythingAt(at: Offset): List<Pick> = pickables.verticesNear(at, aim, reach, reaches.first).map(Pick::OnVertex) +
+        pickables.edgesNear(at, aim, reach, reaches.second).map(Pick::OnEdge) +
+        listOfNotNull(datumAt(datums.first, datums.second, aim, at, reaches.second)?.let { Pick.OnDatum(it.feature) }) +
+        facesThrough(at).map(Pick::OnFace)
 
     /** Every face under [at] that may be picked, nearest first, those behind others too. */
     fun facesThrough(at: Offset): List<FaceKey> {
@@ -392,7 +408,7 @@ private fun sizesShown(
  */
 private fun waitingOrigin(session: Session, aim: Aim, labelPixels: Float): List<DrivenSize> {
     val axis = HandleName.ORIGIN.indexOf(session.view.editingSize)
-    val feature = (session.view.selection as? Selection.Feature)?.id?.let { id -> session.part.features.firstOrNull { it.id == id } }
+    val feature = (session.view.selection as? Selection.Feature)?.id?.let { id -> session.part.featureOrNull(id) }
     val written = feature?.let { originOf(it.definition) }
     val arrow = feature?.takeIf { axis >= 0 }?.let { originHandlesOf(it, session.evaluation.parameters.inScope).getOrNull(axis) }
     val (width, height) = aim.size
@@ -409,21 +425,21 @@ private fun sizedFeature(session: Session): Feature? {
         is Selection.Faces -> selection.faces.singleOrNull()?.let { makerOf(it.face.name) }
         else -> null
     }
-    return session.part.features.firstOrNull { it.id == id }
+    return session.part.featureOrNull(id)
 }
 
 /** What the viewport's gestures do besides moving the view: light, ask for the menu, open, take the keyboard, and draw in a sketch. */
 private class ViewportActions(
     val hover: (Pick?) -> Unit,
     val menu: (Offset) -> Unit,
-    val opens: (FaceKey?) -> Unit,
+    val opens: (Pick?, Selection) -> Unit,
     val press: () -> Unit,
     val sketch: () -> SketchPointer?,
 )
 
-/** A press held still at a place: the list of every face under it, to pick one through the others. */
+/** A press held still at a place: the list of everything under it, to pick one through the others. */
 private fun Session.listThrough(picture: Picture, at: Offset) {
-    view.through = picture.facesThrough(at).takeIf { it.isNotEmpty() }?.let { Through(at, it) }
+    view.through = picture.everythingAt(at).takeIf { it.isNotEmpty() }?.let { Through(at, it) }
 }
 
 /**
@@ -461,6 +477,9 @@ private class ViewportGestures(private val session: Session, private val picture
     private var lastAt = 0L
     private var heldStill = false
     private var lastClickWhere = Offset.Zero
+
+    // What was selected before the last single click, which a double click's first click changes (owner report 292).
+    private var selectedBefore: Selection = Selection.Empty
 
     @OptIn(ExperimentalComposeUiApi::class)
     suspend fun run(scope: PointerInputScope) = scope.awaitPointerEventScope {
@@ -630,13 +649,33 @@ private class ViewportGestures(private val session: Session, private val picture
         return Under(picture.pickAt(at), curveUnder(at), region)
     }
 
-    /** A click in a feature's edit context on something it might act on: added to it, or taken away where it has it. */
-    private fun clickInContext(at: Offset): Boolean {
-        val context = session.view.inContext?.takeIf { session.view.sketch.feature == null } ?: return false
-        val input = session.inputAt(context.feature, underAt(at)) ?: return false
-        session.toggleInput(context.feature, input)
-        return true
+    /**
+     * A click in a feature's edit context on something it might act on: added to it, or taken away where it has it. A
+     * double click takes the whole of what is there instead, in place of what its first click did, one change in all;
+     * where there is no more to take, it leaves the first click's change.
+     */
+    private fun clickInContext(at: Offset, double: Boolean): Boolean {
+        val feature = session.view.inContext?.takeIf { session.view.sketch.feature == null }?.feature ?: return false
+        val under = underAt(at)
+        val whole = session.wholeAt(feature, under).takeIf { double }
+        val input = whole ?: session.inputAt(feature, under)
+        when {
+            whole != null -> {
+                if (clickChanged) session.undo()
+                session.toggleInput(feature, whole)
+                clickChanged = false
+            }
+            input != null && !double -> {
+                val before = session.part
+                session.toggleInput(feature, input)
+                clickChanged = session.part != before
+            }
+        }
+        return input != null
     }
+
+    // Whether the last click in an edit context changed the feature, for a double click to take its change back.
+    private var clickChanged = false
 
     /**
      * A click at [at] while something waits for one: a handle's target, a face, curves, or a new sketch's place; true
@@ -668,7 +707,7 @@ private class ViewportGestures(private val session: Session, private val picture
 
     private fun click(button: PointerButton, at: Offset, adding: Boolean, double: Boolean) {
         if (clickWaiting(button, at, adding, double)) return
-        if (button == PointerButton.Primary && clickInContext(at)) return
+        if (button == PointerButton.Primary && clickInContext(at, double)) return
         val pick = picture().pickAt(at)
         val sketch = actions.sketch()
         when {
@@ -677,9 +716,25 @@ private class ViewportGestures(private val session: Session, private val picture
             // Drawing, every click places a point, however quickly it follows the one before.
             sketch != null && double && session.view.sketch.tool == SketchTool.SELECT -> sketch.pickConnected(at)
             sketch != null -> sketch.click(at, adding)
-            double -> actions.opens(picture().faceAt(at))
-            else -> session.view.select(pick, adding)
+            // On an edge or a vertex, the face under the pointer says what it belongs to; a datum is its own.
+            double -> actions.opens(pick.takeIf { it is Pick.OnDatum } ?: picture().faceAt(at)?.let(Pick::OnFace), selectedBefore)
+            adding && toggleSelected(pick) -> Unit
+            else -> {
+                selectedBefore = session.view.selection
+                session.view.select(pick, adding)
+            }
         }
+    }
+
+    /**
+     * Shift and a click on an edge, a face or a volume with a blend, shell or draft selected, out of its edit context:
+     * added to what it acts on, or taken away where it has it, as in its context (report 318); true where it took the click.
+     */
+    private fun toggleSelected(pick: Pick?): Boolean {
+        val feature = (session.view.selection as? Selection.Feature)?.id?.takeIf { session.definitionOf(it)?.let(::facesOf) != null }
+        val input = feature?.let { session.inputAt(it, Under(pick)) }?.takeIf { it is Input.Edge || it is Input.Face || it is Input.Volume }
+        input?.let { session.toggleInput(checkNotNull(feature), it) }
+        return input != null
     }
 
     /** Brings [waiting]'s size to what is clicked at [at]; a click on nothing stops waiting, one it cannot reach waits on. */
@@ -689,10 +744,7 @@ private class ViewportGestures(private val session: Session, private val picture
             session.view.reaching = null
             return
         }
-        stepReaching(waiting, reach)?.let {
-            session.dragTo(waiting.feature, it)
-            session.view.reaching = null
-        }
+        session.bringTo(waiting, reach)
     }
 
     private fun zoom(wheel: Float, at: Offset, width: Int, height: Int) {
@@ -768,13 +820,7 @@ private fun marksOf(
 internal fun handlesShown(session: Session): Pair<FeatureId?, List<Handle>>? {
     if (session.view.sketch.feature != null) return null
     val values = session.evaluation.parameters.inScope
-    val sketches = session.evaluation.sketches
-    val right = session.view.camera.right
-    fun of(id: FeatureId) = session.part.features.firstOrNull { it.id == id }?.let { feature ->
-        val scope = session.evaluation.offsetOf(feature.element)
-        handlesOf(feature, values, sketches, right, session.sweptBy(id), scope) { sketch -> sketchOf(session, sketch) } +
-            madeHandlesOf(feature, values, session.view.shown, session.evaluation.turnOf(id))
-    }.orEmpty() + session.scriptHandlesOf(id)
+    fun of(id: FeatureId) = sizeHandlesOf(session, id)
     return when (val selection = session.view.selection) {
         // A feature shows the handles of its sizes; the starts of its sides show when they are picked, but for a cut or
         // an intersection, whose faces are not there to pick, which shows them all.
@@ -802,6 +848,34 @@ internal fun handlesShown(session: Session): Pair<FeatureId?, List<Handle>>? {
     }?.takeIf { it.second.isNotEmpty() }
 }
 
+/** The handles of [feature]'s sizes, of its sides and of its script's roles, from every side. */
+private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> =
+    session.part.features.firstOrNull { it.id == feature }?.let {
+        val scope = session.evaluation.offsetOf(it.element)
+        val values = session.evaluation.parameters.inScope
+        handlesOf(it, values, session.evaluation.sketches, session.view.camera.right, session.sweptBy(feature), scope) { sketch ->
+            sketchOf(session, sketch)
+        } + madeHandlesOf(it, values, session.view.shown, session.evaluation.turnOf(feature), session.evaluation.pathLengthOf(feature))
+    }.orEmpty() + session.scriptHandlesOf(feature)
+
+/**
+ * Every handle that drags the numbers of [owner] of part [part], from every side, as a selection of it shows them but
+ * for the side turned from the viewer: what a link made by snapping one of them finds it by. A feature's and an
+ * element's are found in the part being edited.
+ */
+internal fun handlesOf(session: Session, part: PartId, owner: HandleOwner): List<Handle> = when {
+    owner == HandleOwner.Part -> session.document.parts.firstOrNull { it.id == part }?.let {
+        partHandlesOf(it, session.resultOf(part).evaluation.parameters.inScope)
+    }.orEmpty()
+    part != session.active -> emptyList()
+    owner is HandleOwner.Feature ->
+        sizeHandlesOf(session, owner.feature) + originHandles(session, owner.feature) + movedFaceHandles(session, owner.feature)
+    owner is HandleOwner.Element -> session.part.elements.firstOrNull { it.id == owner.element }?.let { element ->
+        elementHandlesOf(element, session.evaluation.parameters.inScope, session.evaluation.offsetOf(element.parent))
+    }.orEmpty()
+    else -> emptyList()
+}.filter { it.drags }
+
 /**
  * The handle of [face], picked on its own: what already defines the face edits it first (report 281), its maker's size,
  * [of] gives its handles, where that size moves this face, but not on a piece a cutting plane left or one piece of a
@@ -810,7 +884,7 @@ internal fun handlesShown(session: Session): Pair<FeatureId?, List<Handle>>? {
  */
 private fun faceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List<Handle>): Pair<FeatureId?, List<Handle>>? {
     val maker = makerOf(face.face.name)
-    val mesh = session.view.shown.bodies.firstOrNull { it.id == face.body }?.mesh?.faces?.firstOrNull { it.face === face.face }
+    val mesh = session.view.shown.meshOf(face)
     // A tool volume's face is the cut's to size, never a face of the model to press or pull.
     val tool = toolOf(face.body) != null
     // Any face of a piece a split left, and a piece of a face a cut split in two, move alone (reports 22, 59, 250, 258); the walls one cut leaves in
@@ -832,30 +906,37 @@ private fun faceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List
  * the same handle a pick of that face shows.
  */
 private fun movedFaceHandles(session: Session, feature: FeatureId): List<Handle> {
-    val pressing = session.part.features.firstOrNull { it.id == feature }?.takeIf { it.definition is FeatureDefinition.FaceMove }
+    val pressing = session.part.featureOrNull(feature)?.takeIf { it.definition is FeatureDefinition.FaceMove }
         ?: return emptyList()
     val definition = pressing.definition as FeatureDefinition.FaceMove
     val on = definition.body
     return session.view.shown.faces.filter { it.face.name.value == definition.face.value && (on == null || it.body == on.value) }
         .mapNotNull { face ->
-            val mesh = session.view.shown.bodies.firstOrNull { it.id == face.body }?.mesh?.faces?.firstOrNull { it.face === face.face }
+            val mesh = session.view.shown.meshOf(face)
             faceMoveOf(session, face, mesh, pressing, on)
         }
 }
 
-/** The press-pull handle of [face], [moving] the press-pull that moves it, its reach as far as the faces round it allow. */
+/**
+ * The press-pull handle of [face], [moving] the press-pull that moves it, its reach as far as the faces round it allow
+ * where the move applies: on the body as the features before it leave it, so a blend or anything else after it follows
+ * the move rather than limiting it (report 311).
+ */
 private fun faceMoveOf(session: Session, face: FaceKey, mesh: FaceMesh?, moving: Feature?, on: BodyId?): Handle? {
     val values = session.evaluation.parameters.inScope
-    val body = session.view.shown.bodies.firstOrNull { it.id == face.body }?.body ?: return null
-    val distance = (moving?.definition as? FeatureDefinition.FaceMove)?.distance?.let { lengthOf(it, values) } ?: 0.0
+    val shown = session.view.shown.body(face.body)?.body ?: return null
+    val before = session.evaluation.bodyBeforeFaceMove(session.part, face.face.name, BodyId(face.body), moving?.id)
+    // Before the move its face is where it started; as shown, the move has taken it its distance already.
+    val written = (moving?.definition as? FeatureDefinition.FaceMove)?.distance?.let { lengthOf(it, values) } ?: 0.0
+    val distance = if (before != null) 0.0 else written
     val bodies = session.view.shown.bodies.map { it.body }
-    val reach = session.view.faceReach.of(bodies, session.view.dragging != null, body, face.face.name, distance)
+    val reach = session.view.faceReach.of(bodies, session.view.dragging != null, before ?: shown, face.face.name, distance)
     return faceMoveHandleOf(face, mesh, moving, values, reach, on)
 }
 
 /** The move handle at [feature]'s origin, where it has one. */
 private fun originHandles(session: Session, feature: FeatureId): List<Handle> {
-    val found = session.part.features.firstOrNull { it.id == feature } ?: return emptyList()
+    val found = session.part.featureOrNull(feature) ?: return emptyList()
     val values = session.evaluation.parameters.inScope
     val scope = session.evaluation.offsetOf(found.element)
     // A plane's arrow stands where the plane is drawn, about the model's middle, wherever its origin is.
@@ -867,14 +948,6 @@ private fun originHandles(session: Session, feature: FeatureId): List<Handle> {
 /** Of the handles that set one size from either side, the one whose arrow points most towards the viewer. */
 private fun towardsViewer(handles: List<Handle>, facing: Vec3): List<Handle> =
     handles.groupBy(::sizeLabelOf).values.map { pair -> pair.maxBy { it.direction dot facing } }
-
-/** The label of the size [handle] sets. */
-internal fun sizeLabelOf(handle: Handle): String = when (handle.name) {
-    HandleName.START -> SizeField.DISTANCE.label
-    HandleName.WIDTH_START -> SizeField.WIDTH.label
-    HandleName.HEIGHT_START -> SizeField.HEIGHT.label
-    else -> handle.name
-}
 
 /**
  * The size a held handle sets, drawn as every dimension is, from where it is measured to the face as it moves; none
@@ -982,7 +1055,7 @@ private fun facesShow(session: Session, faces: List<FaceKey>, driven: List<Drive
         // Its own sizes, but those a number drives, which are drawn to be edited; and its area.
         1 -> {
             val face = faces.single()
-            val blended = session.part.features.firstOrNull { it.id == makerOf(face.face.name) }?.definition is FeatureDefinition.Blend
+            val blended = session.part.featureOrNull(makerOf(face.face.name))?.definition is FeatureDefinition.Blend
             ownSizes(session, face, over).filterNot { size ->
                 driven.any {
                     it.annotation == size ||
@@ -1001,7 +1074,7 @@ private fun facesShow(session: Session, faces: List<FaceKey>, driven: List<Drive
 
 /** The clearance between the bodies of two [faces] on different bodies; null where they are on one. */
 private fun clearanceOf(session: Session, faces: List<FaceKey>): Annotation? {
-    val bodies = faces.map { key -> session.scene.bodies.first { it.id == key.body } }.distinct()
+    val bodies = faces.map { key -> checkNotNull(session.scene.body(key.body)) }.distinct()
     if (bodies.size != 2) return null
     val (distance, from, to) = meshClearance(bodies[0].mesh, bodies[1].mesh)
     return clearance(distance, from, to, Session.CHORD_TOLERANCE, Units.onModel)

@@ -2,6 +2,7 @@ package dittocad.ui
 
 import com.isycat.compose.ui.FileTypeFilter
 import com.isycat.compose.ui.NativeFileDialogs
+import dittocad.exchange.fileText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.awt.Window
@@ -23,7 +24,7 @@ class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
             NativeFileDialogs.openFiles(owner(), title, filters = listOf(FileTypeFilter(kind, extensions))).firstOrNull() ?: return null
         return withContext(Dispatchers.IO) {
             try {
-                PickedText(file.name, file.readText())
+                PickedText(file.name, fileText(file.readBytes()))
             } catch (failed: IOException) {
                 throw FileFailure("${file.path} could not be read: ${failed.message}", failed)
             }
@@ -34,17 +35,17 @@ class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
         val file = File(place)
         if (!file.isFile) throw FileFailure("${file.path} is not there any more")
         try {
-            OpenedFile(file.nameWithoutExtension, file.readText(), file.path, FileForm.of(file.name))
+            OpenedFile(file.nameWithoutExtension, fileText(file.readBytes()), file.path, FileForm.of(file.name))
         } catch (failed: IOException) {
             throw FileFailure("${file.path} could not be read: ${failed.message}", failed)
         }
     }
 
-    override suspend fun write(text: String, name: String, place: String?, form: FileForm): SavedFile? {
+    override suspend fun write(bytes: ByteArray, name: String, place: String?, form: FileForm): SavedFile? {
         val file = place?.let(::File)
             ?: NativeFileDialogs.saveFile(
                 owner(),
-                "Save part",
+                "Save as ${form.kind}",
                 fileName = "$name.${form.extension}",
                 filter = FileTypeFilter(form.kind, form.extension),
             )
@@ -52,7 +53,7 @@ class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
         withContext(Dispatchers.IO) {
             try {
                 val writing = File(file.path + ".writing")
-                writing.writeText(text)
+                writing.writeBytes(bytes)
                 Files.move(writing.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             } catch (failed: IOException) {
                 throw FileFailure("${file.path} could not be written: ${failed.message}", failed)
@@ -62,6 +63,6 @@ class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
     }
 
     private companion object {
-        val OPENED = FileTypeFilter("dittoCAD parts and STEP files", FileForm.OPENED)
+        val OPENED = FileTypeFilter("dittoCAD parts, STEP and DXF files", FileForm.OPENED)
     }
 }

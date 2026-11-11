@@ -2,6 +2,8 @@ package dittocad.bench
 
 import dittocad.kernel.mesh.Tessellator
 import dittocad.model.document.Axis
+import dittocad.model.document.Document
+import dittocad.model.document.DocumentFormat
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -9,6 +11,14 @@ import dittocad.model.document.Part
 import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
+import dittocad.viewport.Camera
+import dittocad.viewport.DepthOrder
+import dittocad.viewport.Look
+import dittocad.viewport.Painter
+import dittocad.viewport.Picking
+import dittocad.viewport.Rgb
+import dittocad.viewport.Scene
+import dittocad.viewport.SceneBody
 
 /**
  * Owner report 276's part: [plates] plates side by side, each a volume of its own, each with a hole through it and a
@@ -34,6 +44,9 @@ internal fun platesPart(plates: Int = PLATES, holes: Int = HOLES): Part = (0 unt
     val (holed, cut) = plated.adding("hole ${k + 1}", hole)
     holed.adding("holes ${k + 1}", FeatureDefinition.Pattern(cut, Placement.Along(Axis.X, "8 mm"), "$holes", Operation.Cut())).first
 }
+
+/** The 25-plate part as a dittoCAD file. */
+internal fun platesFile(): String = DocumentFormat.encode(Document.of(platesPart()))
 
 private fun Part.withThickness(plate: Int, thickness: String): Part = updating(FeatureId("F${3 * plate + 1}")) {
     it.copy(definition = (it.definition as FeatureDefinition.Extrude).copy(distance = thickness))
@@ -69,25 +82,58 @@ internal fun platesTimings(): List<Timing> {
         evaluator.evaluate(part)
         evaluator.computations - before
     }
+    val opening = "open the $PLATES-plate, ${PLATES * HOLES}-hole part: evaluate its $features features, cold"
+    val undoing = "undo an edit of the last pattern's count ($undone of $features features computed anew)"
     return listOf(
-        time("open the $PLATES-plate, ${PLATES * HOLES}-hole part: evaluate its $features features, cold", warmups = 1, runs = 3) {
+        time(opening, warmups = 1, runs = 3, budget = 3000.0) {
             Evaluator().evaluate(part)
         },
-        time("open it: mesh its ${opened.bodies.size} volumes, 0.02 mm chord", warmups = 1, runs = 3) {
+        time("open it: mesh its ${opened.bodies.size} volumes, 0.02 mm chord", warmups = 1, runs = 3, budget = 6000.0) {
             opened.bodies.values.forEach { Tessellator(CHORD).mesh(it).orThrow() }
         },
-        time("edit one plate's thickness ($thicker of $features features computed anew)", warmups = 2, runs = 5) {
+        time("edit one plate's thickness ($thicker of $features features computed anew)", warmups = 2, runs = 5, budget = 100.0) {
             warm.evaluate(part.withThickness(middle, thicknesses.next()))
         },
-        time("edit the last pattern's count ($fewer of $features features computed anew)", warmups = 2, runs = 5) {
+        time("edit the last pattern's count ($fewer of $features features computed anew)", warmups = 2, runs = 5, budget = 150.0) {
             warm.evaluate(part.withCount(PLATES - 1, counts.next()))
         },
-        time("undo an edit of the last pattern's count ($undone of $features features computed anew)", warmups = 2, runs = 5) {
+        time(undoing, warmups = 2, runs = 5, budget = 15.0) {
             warm.evaluate(part.withCount(PLATES - 1, HOLES - 1))
             warm.evaluate(part)
         },
+    ) + platesViewTimings(opened.bodies.values.toList())
+}
+
+/**
+ * Drawing the 25-plate part: ordering it, painting views of it while it turns, and what picking on it is made of, the
+ * scene's indexes included.
+ */
+private fun platesViewTimings(bodies: List<dittocad.kernel.topology.Body>): List<Timing> {
+    val scene = Scene(bodies.mapIndexed { index, body -> SceneBody("V$index", body, Tessellator(CHORD).mesh(body).orThrow(), GREY) })
+    val order = DepthOrder.of(scene)
+    val painter = Painter(order)
+    val camera = Camera.framing(bodies.map { it.bounds }.reduce { a, b -> a.union(b) })
+    val look = Look(List(scene.faces.size + 1) { null }, GREY, LINE_WIDTH)
+    val turns = generateSequence(camera) { it.orbited(TURN, TURN / 2) }.iterator()
+    return listOf(
+        time("order it for painting (${order.triangleCount} triangles)", warmups = 1, runs = 3, budget = 1000.0) { DepthOrder.of(scene) },
+        time("paint a $WIDTH x $HEIGHT view of it as it turns", warmups = 10, runs = 30, budget = 150.0) {
+            painter.paint(turns.next(), WIDTH, HEIGHT, look)
+        },
+        time("make its picking", warmups = 2, runs = 5, budget = 20.0) { Picking(scene) },
+        time("index its ${scene.faces.size} faces, corners and edges", warmups = 2, runs = 5, budget = 20.0) {
+            val fresh = Scene(scene.bodies)
+            fresh.faces.forEach(fresh::idOf)
+            fresh.corners.size + fresh.segments.size
+        },
     )
 }
+
+private val GREY = Rgb(150, 160, 175)
+private const val LINE_WIDTH = 1.5
+private const val WIDTH = 1600
+private const val HEIGHT = 1000
+private const val TURN = 0.01
 
 private const val PLATES = 25
 private const val HOLES = 40

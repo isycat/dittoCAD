@@ -35,6 +35,13 @@ internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Doubl
     /** A bound on the second derivative's size. */
     private val bend: Double get() = abs(c1) + abs(s1) + SECOND_BEND * (abs(c2) + abs(s2))
 
+    /**
+     * The angles of the minima that stay above zero by no more than [limit], or by what rounding can hide if that is
+     * more: there the harmonic comes down to zero within what can be told, a double zero rounding lifted off it.
+     */
+    fun grazes(limit: Double): List<Double> = Harmonic(0.0, s1, -c1, DOUBLE_ANGLE * s2, -DOUBLE_ANGLE * c2).zeros().map { it.at }
+        .filter { bendAt(it) > 0.0 && this(it) > 0.0 && this(it) <= maxOf(limit, noise * GRAZE_NOISES) }
+
     /** The rounding error an evaluation can carry. */
     private val noise: Double get() = (abs(c0) + abs(c1) + abs(s1) + abs(c2) + abs(s2)) * ROUNDING
 
@@ -95,6 +102,12 @@ internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Doubl
         const val MERGE = 4e-12
         const val FLAT_SLOPES = 4.0
         const val DOUBLE_SPREAD = 1e-6
+
+        /** How many times an evaluation's rounding a minimum may stand above zero and still be a zero rounding lifted. */
+        const val GRAZE_NOISES = 64.0
+
+        /** The rate of cos 2θ and sin 2θ against their size. */
+        const val DOUBLE_ANGLE = 2.0
 
         /** cos 2θ and sin 2θ have second derivatives four times their size. */
         const val SECOND_BEND = 4.0

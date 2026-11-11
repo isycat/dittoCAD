@@ -2,6 +2,7 @@ package dittocad.kernel.boolean
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
@@ -81,9 +82,22 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         return leaving.sortedBy { use -> wrapped(chordAngle(use, reach), 0.0, TWO_PI) }
     }
 
-    private fun planeAngle(vertex: Vertex, direction: Vec3): Double {
-        val (u, v) = surface.derivatives(surface.parameters(vertex.position))
-        val angle = atan2(direction dot v, direction dot u)
+    /**
+     * The angle about the outward normal of the direction from [vertex] to [near], a point of the surface beside it. On
+     * a crease of a B-spline surface there are two tangent planes and no one normal: the direction is taken between the
+     * two points' parameters, which run through a crease in the same order as the surface does.
+     */
+    private fun planeAngle(vertex: Vertex, near: Vec3): Double {
+        val at = surface.parameters(vertex.position)
+        val angle = if (surface is BSplineSurface && surface.mayTurnAt(at)) {
+            val step = surface.parameters(near) - at
+            val period = surface.periodU
+            atan2(step.y, if (period == null) step.x else wrapped(step.x, -period / 2, period))
+        } else {
+            val (u, v) = surface.derivatives(at)
+            val direction = near - vertex.position
+            atan2(direction dot v, direction dot u)
+        }
         return if (forward) angle else -angle
     }
 
@@ -92,7 +106,7 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         val from = if (use.forward) edge.start else edge.end
         val step = minOf(reach / edge.curve.derivative(from).length, (edge.end - edge.start) * HALF)
         val near = edge.curve.point(if (use.forward) edge.start + step else edge.end - step)
-        return planeAngle(use.startVertex, near - use.startVertex.position)
+        return planeAngle(use.startVertex, near)
     }
 
     /** A loop with its windings round a periodic u, its signed parameter area, and the corners of its parameter box. */
@@ -127,11 +141,8 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
     /** Rings around a periodic surface, paired from the bottom: each lower boundary with the upper one above it. */
     private fun pairRings(rings: List<Traced>): List<List<Traced>> {
         if (rings.isEmpty()) return emptyList()
-        val scan = surface.scan(0.0)
         // One edge used from both sides gives two rings at one height: the band below ends before the band above starts.
-        val ordered = rings.sortedWith(
-            compareBy({ ring -> ring.loop.coedges.flatMap { it.edge.crossings(scan) }.minOrNull() ?: 0.0 }, { it.windings }),
-        )
+        val ordered = rings.sortedWith(compareBy(heights(), { it.windings }))
         if (ordered.size % 2 != 0) {
             fail(
                 FailureKind.OPEN_BOUNDARY,
@@ -149,6 +160,19 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
             }
             listOf(lower, upper)
         }
+    }
+
+    /**
+     * How high a ring lies where it first crosses one path across the surface. A B-spline surface has no plane to cut
+     * such a path: there the path is the line of its parameters where u starts, and the height the ring's v on it.
+     */
+    private fun heights(): (Traced) -> Double {
+        if (surface is BSplineSurface) {
+            val start = surface.spanU.start
+            return { ring -> Face(surface, forward, listOf(ring.loop), PROBE_NAME).rim.crossings(start).minOrNull() ?: 0.0 }
+        }
+        val scan = surface.scan(0.0)
+        return { ring -> ring.loop.coedges.flatMap { it.edge.crossings(scan) }.minOrNull() ?: 0.0 }
     }
 
     /**

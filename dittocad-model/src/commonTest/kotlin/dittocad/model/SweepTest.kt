@@ -89,6 +89,32 @@ class SweepTest {
         assertEquals(part, DocumentFormat.decode(DocumentFormat.encode(Document.of(part))).parts.single(), "reads back as written")
     }
 
+    /**
+     * Report 275: a sweep carried along a portion of its path. Half the elbow's length ends halfway round its bend, and
+     * the pipe is half the whole one; a file saved before sweeps had a portion says nothing of it and is the whole path.
+     */
+    @Test
+    fun aSweepCarriedAlongAPortionOfItsPathStopsThatFarAlongIt() {
+        val (path, curves) = elbow()
+        val pipe = PI * 9.0 * (30.0 + 20.0 * PI / 2 + 30.0)
+        val (whole, sweep) = swept(disc(3.0), path, curves)
+        val portioned = { portion: String ->
+            whole.updating(sweep) { it.copy(definition = (it.definition as FeatureDefinition.Sweep).copy(portion = portion)) }
+        }
+        listOf("0.5" to 0.5, "0.25" to 0.25, "9 / 10" to 0.9, "1" to 1.0).forEach { (typed, portion) ->
+            assertNear(pipe * portion, volumeOf(evaluate(portioned(typed)), sweep), "the pipe along $typed of its path")
+        }
+        val half = portioned("0.5")
+        assertEquals(half, DocumentFormat.decode(DocumentFormat.encode(Document.of(half))).parts.single(), "reads back as written")
+        val saved = DocumentFormat.encode(Document.of(whole))
+        assertTrue("portion" !in saved, "the whole path is not written, as files saved before sweeps had a portion")
+        assertEquals(whole, DocumentFormat.decode(saved).parts.single(), "a file with no portion is the whole path")
+        listOf("0", "1.5").forEach { typed ->
+            val outcome = Evaluator().evaluate(portioned(typed)).outcomes.getValue(sweep)
+            assertIs<FeatureOutcome.Failed>(outcome, "a portion of $typed carries the profile nowhere it can go")
+        }
+    }
+
     @Test
     fun aProfileBesideItsPathIsCarriedByItsOwnCentroidRoundTheBend() {
         // The disc 4 nearer the bend's axis than the path: it turns at 16 where the path turns at 20.

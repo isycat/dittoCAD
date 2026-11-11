@@ -14,10 +14,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Tune
@@ -41,7 +42,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
@@ -124,14 +127,46 @@ private fun GeneralSettings(workspace: Workspace) = SettingsColumn {
     }
     Heading("Modelling", Modifier.padding(top = 24.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Separate regions swept apart", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text("One sweep per separate region", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         Switch(
             checked = workspace.modelling.splitsRegions,
             onCheckedChange = { workspace.modelling.splitsRegions(it, workspace.documents) },
             modifier = Modifier.testTag(SPLIT_REGIONS_SWITCH),
         )
     }
+    Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Link when snapping", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Dropdown(
+            SnapLinking.entries.map { DropdownOption(it, it.label) },
+            workspace.modelling.linking,
+            workspace.modelling::choose,
+            Modifier.width(LINKING_WIDTH).testTag(SNAP_LINKING),
+        )
+    }
+    if (workspace.fileTypes.possible) {
+        Heading("Files", Modifier.padding(top = 24.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Offer to open dittoCAD's files on a double click",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(
+                checked = workspace.fileTypes.offering,
+                onCheckedChange = workspace.fileTypes::offering,
+                modifier = Modifier.testTag(OFFER_FILE_TYPES_SWITCH),
+            )
+        }
+    }
     Heading("Panels", Modifier.padding(top = 24.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Inspector with nothing selected", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(
+            checked = workspace.panels.inspectorAlways,
+            onCheckedChange = workspace.panels::inspectorAlways,
+            modifier = Modifier.testTag(INSPECTOR_ALWAYS_SWITCH),
+        )
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Panel layout", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         OutlinedButton(onClick = workspace.panels::reset) { Text("Reset") }
@@ -143,18 +178,58 @@ private fun KeySettings(workspace: Workspace) {
     var query by remember { mutableStateOf("") }
     var recording by remember { mutableStateOf<String?>(null) }
     var conflict by remember { mutableStateOf<Conflict?>(null) }
-    val typing = LocalTyping.current
+    var naming by remember { mutableStateOf<Naming?>(null) }
+    var removed by remember { mutableStateOf<RemovedScheme?>(null) }
     val keymap = workspace.keymap
+
+    // A change to a shipped scheme waits for a name for the copy it is made in.
+    fun change(action: () -> Unit) {
+        if (keymap.scheme.shipped) naming = Naming.Copy(action) else action()
+    }
+
     fun pressed(command: String, keys: String) {
         recording = null
-        val holder = keymap.commandFor(keys)
-        if (holder == null || holder == command) keymap.bind(command, keys) else conflict = Conflict(command, keys, holder)
+        change {
+            val holder = keymap.commandFor(keys)
+            if (holder == null || holder == command) keymap.bind(command, keys) else conflict = Conflict(command, keys, holder)
+        }
     }
     SettingsColumn {
+        // The scheme's row and the name asked for in its place, at one height, so nothing below moves.
+        Box(Modifier.fillMaxWidth().padding(bottom = 12.dp).height(SCHEME_ROW), contentAlignment = Alignment.CenterStart) {
+            when (val asked = naming) {
+                null -> SchemeRow(
+                    keymap,
+                    removed,
+                    onCopy = { naming = Naming.Copy() },
+                    onRename = { naming = Naming.Rename },
+                    onRemove = { removed = keymap.remove(keymap.scheme.name) },
+                    onRestore = { gone ->
+                        keymap.restore(gone)
+                        removed = null
+                    },
+                )
+                else -> NameRow(
+                    keymap,
+                    renaming = (asked as? Naming.Rename)?.let { keymap.scheme.name },
+                    onName = { name ->
+                        naming = null
+                        when (asked) {
+                            is Naming.Copy -> {
+                                keymap.copy(name)
+                                asked.then()
+                            }
+                            Naming.Rename -> keymap.rename(keymap.scheme.name, name)
+                        }
+                    },
+                    onCancel = { naming = null },
+                )
+            }
+        }
         SearchField(
             query,
             { query = it },
-            Modifier.fillMaxWidth().padding(bottom = 12.dp).onFocusChanged { typing(it.hasFocus) },
+            Modifier.fillMaxWidth().padding(bottom = 12.dp).typingField { it.hasFocus },
             placeholder = "Find a command or keys",
         )
         val wanted = query.trim().lowercase()
@@ -174,10 +249,11 @@ private fun KeySettings(workspace: Workspace) {
                     },
                     onPressed = { pressed(command.id, it) },
                     onCancel = { if (recording == command.id) recording = null },
+                    change = ::change,
                 )
                 conflict?.takeIf { it.command == command.id }?.let { clash ->
                     ConflictRow(workspace, clash, onUse = {
-                        keymap.bind(clash.command, clash.keys)
+                        change { keymap.bind(clash.command, clash.keys) }
                         conflict = null
                     }, onCancel = { conflict = null })
                 }
@@ -186,15 +262,15 @@ private fun KeySettings(workspace: Workspace) {
 }
 
 /**
- * The code theme scripts are edited in: chosen among the bundled ones, those this machine's IDEs have and those
- * imported, or imported from a file, a JetBrains scheme, a VS Code theme or VS Code settings.
+ * The code theme scripts are edited in: chosen among the bundled ones, the scheme this machine's JetBrains IDE uses and
+ * those imported, or imported from a file, a JetBrains scheme, a VS Code theme or VS Code settings.
  */
 @Composable
 private fun CodeThemeRow(workspace: Workspace) {
     val themes = workspace.codeThemes
     val scope = rememberCoroutineScope()
     var failure by remember { mutableStateOf<String?>(null) }
-    // The machine's IDEs' themes are looked for as the settings open, off the window's thread.
+    // The machine's JetBrains scheme is looked for as the settings open, off the window's thread.
     LaunchedEffect(themes) { themes.look() }
     Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Code theme", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
@@ -225,6 +301,11 @@ const val IMPORT_CODE_THEME = "import-code-theme"
 
 private val THEME_WIDTH = 300.dp
 
+/** Marks the choice of whether a snap links. */
+const val SNAP_LINKING = "snap-linking"
+
+private val LINKING_WIDTH = 160.dp
+
 @Composable
 private fun KeyRow(
     workspace: Workspace,
@@ -233,6 +314,7 @@ private fun KeyRow(
     onRecord: () -> Unit,
     onPressed: (String) -> Unit,
     onCancel: () -> Unit,
+    change: (() -> Unit) -> Unit,
 ) {
     val keymap = workspace.keymap
     val keys = keymap.keysFor(command.id)
@@ -257,12 +339,101 @@ private fun KeyRow(
                     } else {
                         "Put back $default"
                     },
-                ) { keymap.reset(command.id) }
+                ) { change { keymap.reset(command.id) } }
             }
-            if (keys != null) PanelButton(Icons.Outlined.Close, "Remove keys") { keymap.unbind(command.id) }
+            if (keys != null) PanelButton(Icons.Outlined.Close, "Remove keys") { change { keymap.unbind(command.id) } }
         }
     }
 }
+
+/** What the name field over the keys is for: a copy of the chosen scheme, [then] a change to make in it; or a new name for it. */
+private sealed interface Naming {
+    class Copy(val then: () -> Unit = {}) : Naming
+
+    data object Rename : Naming
+}
+
+/**
+ * The scheme the keys are bound by, to choose; it can be copied, and renamed and removed where it is the user's own. A
+ * scheme just [removed] is put back from where its buttons were, while Standard, chosen as it went, is.
+ */
+@Composable
+private fun SchemeRow(
+    keymap: Keymap,
+    removed: RemovedScheme?,
+    onCopy: () -> Unit,
+    onRename: () -> Unit,
+    onRemove: () -> Unit,
+    onRestore: (RemovedScheme) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Scheme", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Dropdown(
+            keymap.schemes.map { DropdownOption(it.name, it.name) },
+            keymap.scheme.name,
+            keymap::choose,
+            Modifier.width(THEME_WIDTH).testTag(KEY_SCHEME),
+        )
+        OutlinedButton(onClick = onCopy, modifier = Modifier.padding(start = 8.dp).testTag(COPY_KEY_SCHEME)) { Text("Copy") }
+        // Room for both is kept on a shipped scheme too, so nothing moves as schemes are chosen.
+        Row(Modifier.width(ACTIONS_COLUMN), horizontalArrangement = Arrangement.End) {
+            if (!keymap.scheme.shipped) {
+                val rename = Modifier.testTag(RENAME_KEY_SCHEME)
+                PanelButton(Icons.Outlined.DriveFileRenameOutline, "Rename", modifier = rename, onClick = onRename)
+                PanelButton(Icons.Outlined.Delete, "Remove", modifier = Modifier.testTag(REMOVE_KEY_SCHEME), onClick = onRemove)
+            } else if (removed != null) {
+                val restore = Modifier.testTag(RESTORE_KEY_SCHEME)
+                PanelButton(Icons.AutoMirrored.Outlined.Undo, "Put back ${removed.name}", modifier = restore) { onRestore(removed) }
+            }
+        }
+    }
+}
+
+/** A name for a new scheme, or for [renaming]: Enter or the button takes it where no other scheme has it, Escape leaves it. */
+@Composable
+private fun NameRow(keymap: Keymap, renaming: String?, onName: (String) -> Unit, onCancel: () -> Unit) {
+    var name by remember { mutableStateOf(renaming ?: "") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val unchanged = name.trim() == renaming
+    val problem = keymap.nameProblem(name, renaming).takeUnless { unchanged }
+
+    fun take() {
+        when {
+            unchanged -> onCancel()
+            problem == null -> onName(name)
+        }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Field(
+            name,
+            { written -> name = written.filter { it != '\n' && it != '\t' } },
+            Modifier.weight(1f).focusRequester(focus).testTag(KEY_SCHEME_NAME).onPreviewKeyEvent { event ->
+                when {
+                    event.type != KeyEventType.KeyDown -> false
+                    event.key == Key.Enter -> true.also { take() }
+                    event.key == Key.Escape -> true.also { onCancel() }
+                    else -> false
+                }
+            },
+            invalid = problem != null && name.isNotEmpty(),
+            trailing = problem.takeIf { name.isNotEmpty() },
+            placeholder = if (renaming == null) "Name of the copy" else "New name",
+        )
+        TextButton(onClick = ::take, enabled = problem == null) { Text(if (renaming == null) "Save" else "Rename") }
+        TextButton(onClick = onCancel) { Text("Cancel") }
+    }
+}
+
+/** Mark the key scheme's choice, its buttons and the field a scheme's name is written in. */
+const val KEY_SCHEME = "key-scheme"
+const val COPY_KEY_SCHEME = "copy-key-scheme"
+const val RENAME_KEY_SCHEME = "rename-key-scheme"
+const val REMOVE_KEY_SCHEME = "remove-key-scheme"
+const val KEY_SCHEME_NAME = "key-scheme-name"
+const val RESTORE_KEY_SCHEME = "restore-key-scheme"
+
+private val SCHEME_ROW = 40.dp
 
 /** A command's keys as a chip; a click starts listening for new ones. */
 @Composable
@@ -348,6 +519,10 @@ private val ACTIONS_COLUMN = 64.dp
 /** Marks the setting that has code volumes offer their top-level vals as controls. */
 const val OFFER_VALUES = "offer-values"
 const val SPLIT_REGIONS_SWITCH = "split-regions"
+const val INSPECTOR_ALWAYS_SWITCH = "inspector-always"
+
+/** Marks the switch that has dittoCAD offer to open its files on a double click. */
+const val OFFER_FILE_TYPES_SWITCH = "offer-file-types"
 
 /** Marks the switch that locks the view to ortho on coming face-on by orbiting. */
 const val ORTHO_LOCK = "ortho-lock"

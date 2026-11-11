@@ -8,6 +8,7 @@ import dittocad.code.Span
 import dittocad.code.parseMaths
 import dittocad.code.readNames
 import dittocad.code.units.Quantity
+import dittocad.exchange.step.Colour
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -107,6 +108,8 @@ sealed interface FeatureOutcome {
         val swept: ProfileDefinition.Frozen? = null,
         /** The axis a revolve turns about, a point on it and its direction, where its turn handle reads it. */
         val turn: Pair<Vec3, Vec3>? = null,
+        /** The length of the whole path a sweep is carried along, where its portion handle reads it (owner report 275). */
+        val path: Double? = null,
     ) : FeatureOutcome
 
     data class Failed(val problem: Problem) : FeatureOutcome
@@ -147,6 +150,14 @@ sealed interface DatumGeometry {
     data class Point(val at: Vec3) : DatumGeometry
 }
 
+/**
+ * The colours a body was given: its own, and its faces' where they differ, by the face's name. A body or face without
+ * one is drawn in the colour the view gives it.
+ */
+data class BodyColours(val body: Colour?, val faces: Map<FaceName, Colour> = emptyMap()) {
+    fun isNotEmpty(): Boolean = body != null || faces.isNotEmpty()
+}
+
 /** The evaluated model. */
 class Evaluation(
     /** Features in the order they applied: each element's before its parent's, each scope's from dependencies, effects and priority. */
@@ -181,6 +192,13 @@ class Evaluation(
     val offsets: Map<ElementId?, Vec3> = emptyMap(),
     /** The parameter names each feature's expressions or script read. */
     val reads: Map<FeatureId, Set<String>> = emptyMap(),
+    /**
+     * The colours bodies are shown in, by the body: those the user chose for them, over [givenColours]; a body without
+     * any has none here.
+     */
+    val colours: Map<BodyId, BodyColours> = emptyMap(),
+    /** The colours bodies were given before any the user chose, as a file gives its solids theirs. */
+    val givenColours: Map<BodyId, BodyColours> = emptyMap(),
 ) {
     /** This evaluation with [more] problems found after it, as faces the view could not draw. */
     fun withProblems(more: List<Problem>): Evaluation = if (more.isEmpty()) {
@@ -188,7 +206,7 @@ class Evaluation(
     } else {
         Evaluation(
             order, bodies, parameters, outcomes, tools, problems + more, elementBodies, sketches, scripts, featureBodies, datums,
-            scriptHandles, derived, offsets, reads,
+            scriptHandles, derived, offsets, reads, colours, givenColours,
         )
     }
 
@@ -205,6 +223,9 @@ class Evaluation(
 
     /** The axis revolve [feature] turns about, a point on it and its direction; null for any other, or one that failed. */
     fun turnOf(feature: FeatureId): Pair<Vec3, Vec3>? = (outcomes[feature] as? FeatureOutcome.Done)?.turn
+
+    /** The length of the whole path sweep [feature] is carried along; null for any other, or one that failed. */
+    fun pathLengthOf(feature: FeatureId): Double? = (outcomes[feature] as? FeatureOutcome.Done)?.path
 
     fun targetsOf(feature: FeatureId): TargetResolution? = (outcomes[feature] as? FeatureOutcome.Done)?.targets
 

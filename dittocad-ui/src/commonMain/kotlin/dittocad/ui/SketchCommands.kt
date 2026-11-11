@@ -15,6 +15,7 @@ import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.FilterNone
 import androidx.compose.material.icons.outlined.Flip
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Height
 import androidx.compose.material.icons.outlined.HorizontalRule
 import androidx.compose.material.icons.outlined.LineStyle
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RadioButtonChecked
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.RoundedCorner
+import androidx.compose.material.icons.outlined.SaveAs
 import androidx.compose.material.icons.outlined.SquareFoot
 import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material.icons.outlined.Timeline
@@ -61,6 +63,8 @@ object SketchCommands {
     const val CONSTRUCTION = "sketch.construction"
     const val SPLIT = "sketch.split"
     const val SPLIT_BY_REGION = "sketch.split-by-region"
+    const val IMPORT_DXF = "sketch.import-dxf"
+    const val EXPORT_DXF = "sketch.export-dxf"
 
     /** The command that draws with [tool]. */
     fun toolCommand(tool: SketchTool) = "sketch.tool.${tool.name.lowercase()}"
@@ -167,7 +171,8 @@ object SketchCommands {
             part.change(next.updating(child) { it.copy(name = name) })
             part.openSketch(child)
         },
-        // A sweep of regions apart from each other made one derived volume per group of regions that share edges.
+        // A sweep of regions apart from each other made one sweep per group of regions that share edges, side by side in a
+        // composed element (owner report 316).
         Command(
             SPLIT_BY_REGION,
             "Split into one per region",
@@ -180,8 +185,7 @@ object SketchCommands {
         ) { workspace ->
             val part = checkNotNull(workspace.front)
             val feature = (part.view.selection as Selection.Feature).id
-            // Its pieces go on as derived volumes, one per group of regions, that follow it.
-            part.setApart(feature, true)
+            part.splitByRegions(feature)
         },
         // The curves picked made construction curves, or back; with none picked, construction drawing on or off.
         Command(CONSTRUCTION, "Construction", SKETCH, Icons.Outlined.LineStyle, available = { it.openSketch() != null }) { workspace ->
@@ -217,6 +221,14 @@ object SketchCommands {
             val solved = part.evaluation.sketches[sketch] ?: return@Command
             part.editSketch(sketch) { it.mirrored(solved, mirror) }
             part.view.sketch.pick(null, adding = false)
+        },
+        Command(IMPORT_DXF, "Import DXF…", SKETCH, Icons.Outlined.FolderOpen, available = { it.files != null && it.openSketch() != null }) {
+            val (part, sketch) = checkNotNull(it.openSketch())
+            checkNotNull(it.files).request(FileRequest.ImportSketch(part, sketch))
+        },
+        Command(EXPORT_DXF, "Export DXF…", SKETCH, Icons.Outlined.SaveAs, available = { it.files != null && it.openSketch() != null }) {
+            val (part, sketch) = checkNotNull(it.openSketch())
+            checkNotNull(it.files).request(FileRequest.ExportSketch(part, sketch))
         },
         Command(FINISH, "Finish the sketch", SKETCH, Icons.Outlined.Check, available = { it.openSketch() != null }) {
             checkNotNull(it.front).view.sketch.open(null)
