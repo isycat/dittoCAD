@@ -72,7 +72,10 @@ internal val Feature.link: FaceLink? get() = ((definition as? FeatureDefinition.
 internal fun Feature.dependencies(): Set<FeatureId> = scope?.include?.map {
     it.creator
 }?.toSet().orEmpty() + (definition as? FeatureDefinition.FaceMove)?.face?.let(::featuresIn).orEmpty() +
-    (definition as? FeatureDefinition.Blend)?.edges?.flatMap { featuresIn(it.first) + featuresIn(it.second) }.orEmpty() +
+    (definition as? FeatureDefinition.Blend)?.let { blend ->
+        blend.edges.flatMap { featuresIn(it.first) + featuresIn(it.second) } + blend.faces.flatMap(::featuresIn) +
+            blend.bodies.map { it.creator }
+    }.orEmpty() +
     faceRead?.let { featuresIn(FaceReference(it.made)) + it.body.creator }.orEmpty() +
     listOfNotNull(definition.repeated, ((definition as? FeatureDefinition.Extrude)?.extent as? Extent.UpTo)?.plane) +
     // An edit of one piece of a split comes after the plane that made it.

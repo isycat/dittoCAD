@@ -13,6 +13,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.targets
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Camera
@@ -37,6 +38,9 @@ class PartView(internal val session: Session) {
     /** The feature being edited in its own context, inside [editing]: an operation, or any volume; null where none is. */
     var operation: FeatureId? by mutableStateOf(null)
         private set
+
+    /** The feature whose edit context is open, with what of it the pointer is on, for a click to add or take away. */
+    val inContext: ContextPicking? by derivedStateOf { operation?.takeIf { inPart }?.let(::ContextPicking) }
 
     var camera: Camera by mutableStateOf(framing(session.scene))
 
@@ -122,7 +126,12 @@ class PartView(internal val session: Session) {
      * volume drawn or one made in what is being edited: in an operation's context, what the operation changed.
      */
     fun reaches(face: FaceKey): Boolean {
-        val inOperation = operation?.let { BodyId(face.body) in session.evaluation.featureBodies[it].orEmpty() }
+        // An operation's context reaches every body it could act on where it is, for a click to add it to its targets
+        // or take it away (report 285).
+        val inOperation = operation?.let { open ->
+            BodyId(face.body) in session.evaluation.featureBodies[open].orEmpty() ||
+                (session.definitionOf(open)?.targets != null && session.part.reaches(face, editing))
+        }
         return when {
             !inPart -> true
             drawing.ofAnother(face.body) -> false

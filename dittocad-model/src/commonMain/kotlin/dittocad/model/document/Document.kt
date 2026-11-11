@@ -475,13 +475,20 @@ sealed interface FeatureDefinition {
     ) : FeatureDefinition
 
     /**
-     * Rounds or bevels [edges] of the volumes they lie on: a fillet of radius [size], or a chamfer [size] back along each
-     * face. Each edge is named by the two faces it lies between, so every piece of it those faces share is blended,
-     * however the features after them split it.
+     * Rounds or bevels [edges] of the volumes they lie on, every edge round each of [faces], and every edge of each of
+     * [bodies]: a fillet of radius [size], or a chamfer [size] back along each face. Each edge is named by the two faces
+     * it lies between, so every piece of it those faces share is blended, however the features after them split it; a
+     * face and a volume are kept as themselves, so the edges blended follow them as they change (report 287).
      */
     @Serializable
     @SerialName("blend")
-    data class Blend(val edges: List<EdgeReference>, val size: String, val shape: BlendShape = BlendShape.FILLET) : FeatureDefinition
+    data class Blend(
+        val edges: List<EdgeReference>,
+        val size: String,
+        val shape: BlendShape = BlendShape.FILLET,
+        val faces: List<FaceReference> = emptyList(),
+        val bodies: List<BodyId> = emptyList(),
+    ) : FeatureDefinition
 
     /**
      * Cuts its targets with [plane], a plane parallel to the model's, a construction plane or a flat face, which it
@@ -828,7 +835,8 @@ data class Document(
         // sketch's measured sizes were dragged to, version 29, landed after them, placements: an origin on parts, elements
         // and code volumes, version 39 features whose volumes go on apart, one per piece, and version 40 sweeps along a
         // path, and version 41 scripts' type names: the cubic measure `VolumeMeasure`, what `volume(...)` gives `Volume`.
-        const val VERSION = 41
+        // Version 43 blends of faces and whole volumes, every edge round each.
+        const val VERSION = 43
 
         /** A document of [part] alone, without parameters of its own. */
         fun of(part: Part): Document = Document(

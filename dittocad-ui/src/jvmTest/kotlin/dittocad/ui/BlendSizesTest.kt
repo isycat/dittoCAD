@@ -38,7 +38,7 @@ class BlendSizesTest {
 
     private fun blended(shape: BlendShape, size: String): Feature {
         val faces = setOf(FaceName("F1.top"), FaceName("F1.side0"))
-        session.blend(listOf(EdgeKey("F1", sharp, faces)), shape)
+        session.blend(Blended(listOf(EdgeKey("F1", sharp, faces))), shape)
         val blend = session.part.features.last()
         session.update(blend.id) { it.copy(definition = (it.definition as FeatureDefinition.Blend).copy(size = size)) }
         assertEquals(emptyList(), session.evaluation.problems)

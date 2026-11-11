@@ -55,8 +55,12 @@ private fun Session.settingPath(feature: FeatureId, path: PathReference) = updat
  * picked; with [joined], every curve joined to it. A path runs in one sketch, so a curve of another starts it again.
  */
 fun Session.pickCurve(curve: SketchCurveKey, adding: Boolean, joined: Boolean) {
-    val waiting = view.pickingCurves ?: return
-    val now = pathOf(waiting.feature)?.takeIf { it.sketch == curve.sketch }?.curves.orEmpty()
+    view.pickingCurves?.let { pickCurve(it.feature, curve, adding, joined) }
+}
+
+/** Picks [curve] for [feature]'s path, as [pickCurve] does for the field waiting. */
+fun Session.pickCurve(feature: FeatureId, curve: SketchCurveKey, adding: Boolean, joined: Boolean) {
+    val now = pathOf(feature)?.takeIf { it.sketch == curve.sketch }?.curves.orEmpty()
     val chain = if (joined) {
         sketchOf(this, curve.sketch)?.let { sketch ->
             connected(sketch, SketchItem.Curve(curve.curve)).filterIsInstance<SketchItem.Curve>().map { it.id }
@@ -70,7 +74,7 @@ fun Session.pickCurve(curve: SketchCurveKey, adding: Boolean, joined: Boolean) {
         curve.curve in now && !joined -> now - curve.curve
         else -> (now + chain).distinct()
     }
-    if (next.isNotEmpty()) settingPath(waiting.feature, PathReference(curve.sketch, next))
+    if (next.isNotEmpty()) settingPath(feature, PathReference(curve.sketch, next))
 }
 
 /**
@@ -95,13 +99,16 @@ private fun drawnCurves(session: Session, camera: Camera, size: Pair<Int, Int>):
     }
 
 /**
- * While a field waits for curves, every sketch's curves drawn over the model: faint, the one under the pointer bold, those
- * the field holds in the picked colour, as a sketch's picked curves are.
+ * While a field waits for curves, or the edit context of a feature with a path is open, every sketch's curves drawn over
+ * the model: faint, the one under the pointer bold, those the path holds in the picked colour, as a sketch's picked
+ * curves are.
  */
 @Composable
 fun CurvesOverlay(session: Session, camera: Camera, width: Int, height: Int) {
-    val waiting = session.view.pickingCurves ?: return
-    val picked = session.pathOf(waiting.feature)?.let { path -> path.curves.map { SketchCurveKey(path.sketch, it) } }.orEmpty().toSet()
+    val context = session.view.inContext?.takeIf { session.pathOf(it.feature) != null }
+    val (feature, hovered) = session.view.pickingCurves?.let { it.feature to it.hovered }
+        ?: context?.let { it.feature to (it.hovered as? Input.Curve)?.curve } ?: return
+    val picked = session.pathOf(feature)?.let { path -> path.curves.map { SketchCurveKey(path.sketch, it) } }.orEmpty().toSet()
     val colours = androidx.compose.material3.MaterialTheme.colorScheme
     val curves = drawnCurves(session, camera, width to height)
     Canvas(Modifier.fillMaxSize()) {
@@ -111,8 +118,8 @@ fun CurvesOverlay(session: Session, camera: Camera, width: Int, height: Int) {
                 moveTo(screen.first().x, screen.first().y)
                 screen.drop(1).forEach { lineTo(it.x, it.y) }
             }
-            val colour = if (key in picked) Picked else colours.primary.copy(alpha = if (key == waiting.hovered) 1f else FAINT)
-            drawPath(line, colour, style = Stroke((if (key == waiting.hovered || key in picked) BOLD else THIN).toPx()))
+            val colour = if (key in picked) Picked else colours.primary.copy(alpha = if (key == hovered) 1f else FAINT)
+            drawPath(line, colour, style = Stroke((if (key == hovered || key in picked) BOLD else THIN).toPx()))
         }
     }
 }

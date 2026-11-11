@@ -79,7 +79,10 @@ internal class Partition(private val scene: Scene, private val sheets: List<Shee
      * face's plane takes all its triangles at once, so faces are cut along their own planes first.
      */
     private fun splitter(triangles: Ints): Int {
-        val step = max(1, triangles.size / CANDIDATES)
+        // A few triangles are split by any of their planes about as well: choosing costs more than it saves.
+        val candidates = (triangles.size / PER_CANDIDATE).coerceIn(1, CANDIDATES)
+        if (candidates == 1) return triangles[0]
+        val step = max(1, triangles.size / candidates)
         var best = triangles[0]
         var bestScore = Int.MAX_VALUE
         for (index in 0 until triangles.size step step) {
@@ -111,17 +114,33 @@ internal class Partition(private val scene: Scene, private val sheets: List<Shee
 
     private enum class Side { ON, FRONT, BACK, ACROSS }
 
-    private fun distances(triangle: Int, plane: PlaneOf) = DoubleArray(PaintMesh.CORNERS) { which ->
-        plane.distance(mesh.place(mesh.corner(triangle, which))).let { if (abs(it) <= flat) 0.0 else it }
+    // The distances of the triangle being sorted, written anew for each: nothing is made per triangle.
+    private val corners = DoubleArray(PaintMesh.CORNERS)
+
+    private fun distances(triangle: Int, plane: PlaneOf): DoubleArray {
+        for (which in 0 until PaintMesh.CORNERS) {
+            val corner = mesh.corner(triangle, which)
+            val distance = plane.distance(mesh.placeAxis(corner, 0), mesh.placeAxis(corner, 1), mesh.placeAxis(corner, 2))
+            corners[which] = if (abs(distance) <= flat) 0.0 else distance
+        }
+        return corners
     }
 
     private fun sideOf(triangle: Int, plane: PlaneOf): Side = sideOf(distances(triangle, plane))
 
-    private fun sideOf(distances: DoubleArray): Side = when {
-        distances.all { it == 0.0 } -> Side.ON
-        distances.all { it >= 0.0 } -> Side.FRONT
-        distances.all { it <= 0.0 } -> Side.BACK
-        else -> Side.ACROSS
+    private fun sideOf(distances: DoubleArray): Side {
+        var front = false
+        var back = false
+        for (distance in distances) {
+            if (distance > 0.0) front = true
+            if (distance < 0.0) back = true
+        }
+        return when {
+            front && back -> Side.ACROSS
+            front -> Side.FRONT
+            back -> Side.BACK
+            else -> Side.ON
+        }
     }
 
     private fun sortTriangle(triangle: Int, plane: PlaneOf, sides: Sides) {
@@ -291,6 +310,9 @@ internal class Partition(private val scene: Scene, private val sheets: List<Shee
         const val NUDGE = 1e-6
         const val ALONG = 2.0
         const val CANDIDATES = 8
+
+        // How many triangles a node holds for each plane tried as its splitter, up to [CANDIDATES].
+        const val PER_CANDIDATE = 64
         const val SAMPLE = 128
         const val SPLIT_COST = 6
         const val CUT_CORNERS = 4

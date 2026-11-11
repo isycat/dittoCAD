@@ -54,7 +54,7 @@ class OperationContextTest {
         assertTrue(drawing.seeThrough(tool), "painted see-through")
         assertFalse(drawing.seeThrough("F1"))
         val reached = drawing.scene.faces.filter { bracket.view.reaches(it) }.map { it.body }.toSet()
-        assertEquals(setOf("F1", tool), reached, "the tool's faces, and those of what the cut changed")
+        assertEquals(setOf("F1", "F2", tool), reached, "the tool's faces, what the cut changed, and the disc it could cut too (report 285)")
         assertTrue(
             drawing.scene.faces.any { it.body == "F1" && it.face.name.value.startsWith("F4.") },
             "the faces the slots made are there to work on",

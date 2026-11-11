@@ -14,11 +14,13 @@ class DepthOrder internal constructor(
     internal val strokes: List<Stroke>,
     /** Each face's colour by its id in the scene; index 0, the background's, is unused. */
     internal val colors: List<Rgb>,
-    private val tree: Tree,
+    internal val tree: Tree,
     /** How far the scene reaches across, at least 1. */
     internal val size: Double,
     /** The face id of the first sheet; each sheet's is one more than the last's, after every body's. */
     private val firstSheet: Int = colors.size,
+    /** The groups of bodies ordered apart, each with its own order, for the next scene to take where they are unchanged. */
+    internal val pieces: List<Piece> = emptyList(),
 ) {
     val triangleCount: Int get() = mesh.triangleCount
 
@@ -35,8 +37,13 @@ class DepthOrder internal constructor(
     internal fun sheetOf(face: Int): Int = if (face >= firstSheet) face - firstSheet else -1
 
     companion object {
-        /** [scene]'s faces and edges, with [sheets] to see through, ready to paint in order from any eye. */
-        fun of(scene: Scene, sheets: List<Sheet> = emptyList()): DepthOrder = Partition(scene, sheets).build()
+        /**
+         * [scene]'s faces and edges, with [sheets] to see through, ready to paint in order from any eye. Bodies that
+         * planes square to the axes keep apart are ordered apart and put together under those planes; each group of
+         * them unchanged since [previous] keeps the order it had there, so a change orders again only what it changed.
+         */
+        fun of(scene: Scene, sheets: List<Sheet> = emptyList(), previous: DepthOrder? = null): DepthOrder =
+            if (sheets.isEmpty()) Stitching(scene, previous?.pieces.orEmpty()).build() else Partition(scene, sheets).build()
     }
 }
 
@@ -46,12 +53,12 @@ class DepthOrder internal constructor(
  * sides: triangles by index, then strokes as -1 minus their index. The root is node 0.
  */
 internal class Tree(
-    private val planes: List<PlaneOf?>,
-    private val front: IntArray,
-    private val back: IntArray,
-    private val starts: IntArray,
-    private val ends: IntArray,
-    private val items: IntArray,
+    internal val planes: List<PlaneOf?>,
+    internal val front: IntArray,
+    internal val back: IntArray,
+    internal val starts: IntArray,
+    internal val ends: IntArray,
+    internal val items: IntArray,
 ) {
     val nodes: Int get() = planes.size
 

@@ -351,3 +351,14 @@ internal fun Surface.closing(): Closing? = when (this) {
     is Torus -> if (abs(major - minor) <= Tolerance.DEFAULT.linear) Closing(wrapped(PI, seam, TWO_PI), frame.origin) else null
     else -> null
 }
+
+/**
+ * Whether a curve is met with the surface, or a point's distance from it found, by a search: so for a pipe, a ruled
+ * surface and a set-back corner, where a plane, cylinder, sphere, torus or cone answers by a formula, thousands of
+ * times sooner.
+ */
+internal val Surface.isSearched: Boolean
+    get() = when (this) {
+        is Plane, is Cylinder, is Sphere, is Torus, is Cone -> false
+        is Pipe, is Ruled, is SetbackPatch -> true
+    }

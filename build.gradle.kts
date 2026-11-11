@@ -38,6 +38,9 @@ val lint by tasks.registering {
     description = "Runs ktlint and detekt on every module."
 }
 
+/** The longest one test may run, on the JVM or in V8; the slowest takes about 40 s in V8 on a busy machine. */
+val testTimeLimitSeconds = 60.0
+
 val detektSources = listOf("commonMain", "commonTest", "jvmMain", "jvmTest", "wasmJsMain", "wasmJsTest", "main", "test")
     .map { "src/$it/kotlin" }
 
@@ -71,6 +74,24 @@ subprojects {
         testLogging {
             events("failed")
             exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        }
+    }
+
+    // V8 runs one test at a time and nothing can stop one, so a test that ran too long fails its task once the reports are in.
+    tasks.withType<AbstractTestTask>().configureEach {
+        val results = reports.junitXml.outputLocation
+        val limit = testTimeLimitSeconds
+        doLast {
+            val slow = results.get().asFile.listFiles { file -> file.extension == "xml" }.orEmpty().flatMap { report ->
+                val cases = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(report).getElementsByTagName("testcase")
+                (0 until cases.length).map { cases.item(it).attributes }.mapNotNull { test ->
+                    val seconds = test.getNamedItem("time")?.nodeValue?.toDoubleOrNull() ?: return@mapNotNull null
+                    (seconds to "${test.getNamedItem("classname").nodeValue}.${test.getNamedItem("name").nodeValue}").takeIf { seconds > limit }
+                }
+            }.sortedByDescending { it.first }
+            if (slow.isNotEmpty()) {
+                throw GradleException(slow.joinToString("\n", "No test may run longer than ${limit}s:\n") { (seconds, test) -> "$test ran ${seconds}s" })
+            }
         }
     }
 

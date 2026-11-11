@@ -38,11 +38,17 @@ enum class Anchor(val top: Boolean, val side: Side?, val alignment: Alignment) {
     fun at(side: Side?, top: Boolean): Boolean = this.side == side && this.top == top
 
     companion object {
-        /** The place nearest a middle at [x], [y] in a viewport [width] by [height]: by thirds across, halves down. */
-        fun nearest(x: Float, y: Float, width: Float, height: Float): Anchor {
+        /**
+         * The place nearest a middle at [x], [y] of something [across] wide in a viewport [width] by [height]: by thirds
+         * of the way it can travel across, so one too wide for its middle to reach a third still reaches each side, and
+         * by halves down.
+         */
+        fun nearest(x: Float, y: Float, width: Float, height: Float, across: Float = 0f): Anchor {
+            val travel = (width - across).coerceAtLeast(1f)
+            val along = x - across / 2
             val side = when {
-                x < width / THIRDS -> Side.LEFT
-                x > width * (THIRDS - 1) / THIRDS -> Side.RIGHT
+                along < travel / THIRDS -> Side.LEFT
+                along > travel * (THIRDS - 1) / THIRDS -> Side.RIGHT
                 else -> null
             }
             return entries.first { it.side == side && it.top == y < height / 2 }
@@ -78,7 +84,7 @@ fun rememberAnchorCarrying(docked: Docked, current: Anchor, other: Anchor, place
     var bounds by remember { mutableStateOf(Rect.Zero) }
     var shift by remember { mutableStateOf(Offset.Zero) }
     fun nearest(shifted: Offset): Anchor = (bounds.center + shifted - area.origin).let {
-        Anchor.nearest(it.x, it.y, area.size.width.toFloat(), area.size.height.toFloat())
+        Anchor.nearest(it.x, it.y, area.size.width.toFloat(), area.size.height.toFloat(), bounds.width)
     }
 
     // Whether, let go at [anchor], it goes at the edge of the other one standing there; null where that stands elsewhere.

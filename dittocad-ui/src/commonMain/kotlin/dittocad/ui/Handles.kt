@@ -10,6 +10,7 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
 import dittocad.kernel.topology.Containment
+import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.locate
 import dittocad.model.document.BodyId
@@ -58,6 +59,8 @@ class Handle(
     val gizmoAxis: Int? = null,
     /** The lengths it can be dragged to, where what it moves stops somewhere; null where it goes on either way. */
     val reach: ClosedFloatingPointRange<Double>? = null,
+    /** What it shows for a length it is dragged to, where that is no length: a turn's angle, a pattern's count. */
+    val says: ((Double) -> String)? = null,
 ) {
     /** [length] as far as this handle goes: within its [reach]. */
     fun within(length: Double): Double = reach?.let(length::coerceIn) ?: length
@@ -74,7 +77,7 @@ class Handle(
     fun drag(length: Double, write: (Double) -> String = ::startingSize): List<Change>? = (moves as? Moves.Numbers)?.terms?.map { term ->
         val value = term.value + term.perMillimetre * (within(length) - this.length)
         // A sketch's point or free radius is kept as solved, not written as a size: rounding it would move what it holds.
-        Change(term.number, if (term.number.isPlace) placeOf(value) else write(value))
+        Change(term.number, term.writing?.invoke(value) ?: if (term.number.isPlace) placeOf(value) else write(value))
     }
 
     /** The size that brings this handle's face to [point]: along its direction, or for a radius, out from its axis. */
@@ -85,7 +88,7 @@ class Handle(
 
     /** The same handle standing at [point], pointing [towards]. */
     fun movedTo(point: Vec3, towards: Vec3 = direction, lying: Vec3? = this.lying) =
-        Handle(name, point, towards, length, moves, axis, start, lying, free, gizmoAxis, reach)
+        Handle(name, point, towards, length, moves, axis, start, lying, free, gizmoAxis, reach, says)
 }
 
 /**
@@ -118,21 +121,14 @@ sealed interface Moves {
  * [number] is a parameter, [own] is the number of the element that names it, which a drag sets instead where the
  * parameter is not that element's own (report 281).
  */
-data class Term(val number: Target, val value: Double, val perMillimetre: Double, val own: Target? = null)
-
-/**
- * [this] handle setting, for each parameter it would set that is not its element's own by [owns], given the feature
- * that names it where that is another's than the handle's, the element's own number.
- */
-internal fun Handle.owning(owns: (FeatureId?, String) -> Boolean): Handle {
-    val terms = (moves as? Moves.Numbers)?.terms ?: return this
-    val kept = terms.map { term ->
-        val own = term.own
-        val parameter = term.number as? Target.Parameter
-        if (own != null && parameter != null && !owns((own as? Target.Of)?.feature, parameter.name)) term.copy(number = own) else term
-    }
-    return if (kept == terms) this else Handle(name, at, direction, length, Moves.Numbers(kept), axis, start, lying, free, gizmoAxis, reach)
-}
+data class Term(
+    val number: Target,
+    val value: Double,
+    val perMillimetre: Double,
+    val own: Target? = null,
+    /** How it is written where it is no length: an angle in degrees, a count whole; null for a length. */
+    val writing: ((Double) -> String)? = null,
+)
 
 /** A number of a feature's definition, or the parameter that gives it. */
 sealed interface Target {
@@ -423,7 +419,7 @@ fun handlesMoving(face: FaceKey, handles: List<Handle>, mesh: FaceMesh?): List<H
     val surface = face.face.surface
     val normal = surface.normal(surface.parameters(handle.at))
     val moves = abs(surface.signedDistance(handle.at)) <= ON_FACE && abs(normal dot handle.direction) >= ALONG_NORMAL
-    val middle = mesh?.let { middleOf(face, it) }
+    val middle = mesh?.let { middleOf(face.face, it) }
     val onFace = face.face.locate(handle.at, Tolerance.DEFAULT) != Containment.OUTSIDE
     when {
         !moves -> null
@@ -448,7 +444,7 @@ fun faceMoveHandleOf(
     reach: ClosedFloatingPointRange<Double>,
     body: BodyId? = null,
 ): Handle? {
-    val middle = mesh?.let { middleOf(face, it) } ?: return null
+    val middle = mesh?.let { middleOf(face.face, it) } ?: return null
     val written = (moving?.definition as? FeatureDefinition.FaceMove)?.distance ?: NOTHING
     val target = moving?.let { Target.Of(it.id, Target.Size(SizeField.DISTANCE)) } ?: Target.FaceMove(face.face.name, body)
     val value = lengthOf(written, parameters) ?: return null
@@ -464,16 +460,16 @@ fun faceMoveHandleOf(
  * The middle of [face] as [mesh] shows it: its centre of area, on its surface, where that is on the face, else the
  * point of the face nearest it. It moves smoothly as the face changes, never hopping from one place to another.
  */
-private fun middleOf(face: FaceKey, mesh: FaceMesh): Vec3? {
+internal fun middleOf(face: Face, mesh: FaceMesh): Vec3? {
     val triangles = (mesh.triangles.indices step CORNERS).map { t ->
         Triple(mesh.positions[mesh.triangles[t]], mesh.positions[mesh.triangles[t + 1]], mesh.positions[mesh.triangles[t + 2]])
     }
     val area = triangles.sumOf { (a, b, c) -> ((b - a) cross (c - a)).length }
     if (area == 0.0) return null
     val centre = triangles.fold(Vec3.ZERO) { sum, (a, b, c) -> sum + (a + b + c) * (((b - a) cross (c - a)).length / (CORNERS * area)) }
-    val surface = face.face.surface
+    val surface = face.surface
     val onSurface = surface.point(surface.parameters(centre))
-    return if (face.face.locate(onSurface, Tolerance.DEFAULT) != Containment.OUTSIDE) {
+    return if (face.locate(onSurface, Tolerance.DEFAULT) != Containment.OUTSIDE) {
         onSurface
     } else {
         triangles.map { closestOn(onSurface, it) }.minByOrNull { it.distanceTo(onSurface) }
@@ -576,8 +572,14 @@ internal fun Vec3.axis(axis: Int): Double = when (axis) {
 object HandleName {
     const val DISTANCE = "Distance"
 
-    /** The handle that presses or pulls a face no press-pull moves yet. */
+    /** The handle that extends or cuts a face no face move moves yet. */
     const val FACE_MOVE = "Extend or cut"
+
+    // A revolve's or a pattern's angle, a pattern's spacing and count, a shell's walls: named as the inspector names them.
+    const val ANGLE = "Angle"
+    const val SPACING = "Spacing"
+    const val COUNT = "Count"
+    const val THICKNESS = "Thickness"
     const val START = "Start"
     const val WIDTH = "Width"
     const val HEIGHT = "Height"

@@ -33,6 +33,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /** A face's turn at a vertex: the use of an edge arriving there and the use leaving. */
 internal class Turn(val face: Face, val arriving: Coedge, val leaving: Coedge)
@@ -359,7 +360,7 @@ internal class Corners(
         val cornered = side != null && faces.size == CORNER_FACES && side !== arc.wall
         return when {
             cornered && smooth -> smoothJunction(vertex, arc, partner, checkNotNull(side), edges)
-            cornered && partner in sweeps -> arcMitre(vertex, arc, sweeps.getValue(partner), edges)
+            cornered && partner in sweeps -> straightMitre(vertex, arc, sweeps.getValue(partner), edges)
             cornered && partner in arcs -> arcsMitre(vertex, arc, arcs.getValue(partner), edges)
             else -> null
         } ?: meetingAlone(vertex, turns, edges, faces, blended) ?: notBuilt(ARCS_MEETING, vertex, names)
@@ -459,6 +460,47 @@ internal class Corners(
                 (sweep.edge to y) to foot,
             ),
             blendEnds = mapOf(arc.edge to listOf(seamEdge), sweep.edge to listOf(seamEdge)),
+        )
+    }
+
+    /** A blended arc meeting a straight blend at a corner: fillets along their balls' seam; chamfers, which have no ball, where plane meets cone. */
+    private fun straightMitre(vertex: Vertex, arc: Rim, sweep: Sweep, edges: List<Edge>): Joint? =
+        if (sweep.axis == null) flatArcMitre(vertex, arc, sweep, edges) else arcMitre(vertex, arc, sweep, edges)
+
+    /**
+     * A chamfered arc meeting a straight chamfer at such a corner: the arc's cone and the straight edge's plane meet along
+     * one curve, from where their edges on the arc's plane cross to the edge [g] between their other faces, which both
+     * reach the chamfer's distance down.
+     */
+    private fun flatArcMitre(vertex: Vertex, arc: Rim, sweep: Sweep, edges: List<Edge>): Joint? {
+        val s = arc.plane
+        val y = sweep.other(s)
+        val g = edges.single { it !== arc.edge && it !== sweep.edge }
+        val onPlane = sweep.contact(s)
+        val circle = arc.planeCircle
+        val out = onPlane.origin - circle.frame.origin
+        val half = out dot onPlane.direction
+        val reach = half * half - (out dot out) + circle.radius * circle.radius
+        val down = (g.curve as? Line)?.direction
+        val onArcsPlane = sweep.forward === s || sweep.backward === s
+        if (reach < 0.0 || down == null || !onArcsPlane) return null
+        val start = listOf(-half + sqrt(reach), -half - sqrt(reach)).map(onPlane::point).minBy { it.distanceTo(vertex.position) }
+        val onSide = sweep.contact(y)
+        val square = onSide.direction cross outwardNormal(y)
+        val foot = vertex.position + down * (((onSide.origin - vertex.position) dot square) / (down dot square))
+        if (arc.wallCircle.let { it.point(it.parameter(foot)).distanceTo(foot) } > tolerance.linear) return null
+        val from = Vertex(foot)
+        val to = Vertex(start)
+        val seam = along(sectionNear(arc.surface, sweep.surface, start, arc.size, tolerance), from, to, vertex.position)
+        return Joint(
+            ends = mapOf(g to from),
+            contacts = mapOf(
+                (arc.edge to s) to to,
+                (arc.edge to arc.wall) to from,
+                (sweep.edge to s) to to,
+                (sweep.edge to y) to from,
+            ),
+            blendEnds = mapOf(arc.edge to listOf(seam), sweep.edge to listOf(seam)),
         )
     }
 

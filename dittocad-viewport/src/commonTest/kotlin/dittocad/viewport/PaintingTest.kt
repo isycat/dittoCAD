@@ -64,6 +64,37 @@ class PaintingTest {
     @Test
     fun twoBodiesThroughEachOtherPaintAsTheDepthBufferShowsThem() = agrees(scene("block" to block, "rod" to rod))
 
+    // Apart from the plate, across a plane no body crosses: the block with the rod through it, and a second plate.
+    private val farBlock: Body = Solids.box(Vec3(30.0, 30.0, 30.0), "far", Frame(Vec3(90.0, 0.0, 0.0), Vec3.X, Vec3.Y)).orThrow()
+    private val farRod: Body = Solids.cylinder(8.0, 60.0, "farRod", Frame(Vec3(105.0, 15.0, -15.0), Vec3.X, Vec3.Y)).orThrow()
+    private val above: Body = Solids.box(Vec3(60.0, 40.0, 5.0), "above", Frame(Vec3(0.0, 0.0, 40.0), Vec3.X, Vec3.Y)).orThrow()
+
+    @Test
+    fun bodiesKeptApartAndOrderedApartPaintAsTheDepthBufferShowsThem() {
+        val scene = scene("plate" to plate, "far" to farBlock, "rod" to farRod, "above" to above)
+        assertEquals(3, DepthOrder.of(scene).pieces.size, "the plate, the plate above it, and the block with the rod through it")
+        agrees(scene)
+    }
+
+    @Test
+    fun aGroupUnchangedKeepsItsOrderAndOnlyWhatChangedIsOrderedAgain() {
+        val first = scene("plate" to plate, "far" to farBlock, "rod" to farRod)
+        val before = DepthOrder.of(first)
+        val moved = Solids.box(Vec3(60.0, 40.0, 20.0), "plate2", Frame(Vec3(0.0, 0.0, -50.0), Vec3.X, Vec3.Y)).orThrow()
+        val next = Scene(first.bodies.drop(1) + scene("plate" to moved).bodies)
+        val after = DepthOrder.of(next, previous = before)
+        val kept = before.pieces.single { it.bodies.size == 2 }
+        assertTrue(after.pieces.any { it === kept }, "the block and rod, unchanged, keep their order")
+        assertTrue(after.pieces.none { it === before.pieces.single { piece -> piece.bodies.size == 1 } }, "the plate changed")
+        agrees(next)
+    }
+
+    @Test
+    fun anEmptySceneIsOrderedAndPaintsNothing() {
+        val empty = DepthOrder.of(Scene(emptyList()))
+        assertEquals(0, empty.order(Viewer.at(Vec3(0.0, 0.0, 100.0))).size)
+    }
+
     private fun agrees(scene: Scene) {
         val painter = Painter(DepthOrder.of(scene))
         cameras(scene).forEach { camera ->

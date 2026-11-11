@@ -78,4 +78,38 @@ class SequentialBlendTest {
             what = "the notched plate less the two chamfers",
         )
     }
+
+    /**
+     * The same plate with every top edge chamfered 2, the arc round the notch among them (the owner's case): the chamfer
+     * takes, at each point of the top, 2 less its distance from the nearest edge. Along each straight edge that is d²/2
+     * a millimetre, less d³/3 at each square corner the strips share; round the arc, of radius 8, d²/2 · 8 + d³/6 a
+     * radian over half a turn; and where a short edge's strip and the arc's overlap, the lesser of the two taken once.
+     */
+    @Test
+    fun everyTopEdgeOfANotchedPlateIsChamferedTheStraightOnesMeetingTheArcsInAMitre() {
+        val plate = Solids.box(Vec3(70.0, 40.0, 20.0), "F1").orThrow()
+        val hole = Solids.cylinder(8.0, 20.0, "F2", Frame(Vec3(70.0, 20.0, 0.0), Vec3.X, Vec3.Y)).orThrow()
+        val notched = Booleans.subtract(plate, hole).orThrow()
+        val top = notched.faces.single { it.name == FaceName("F1.top") }
+        val d = 2.0
+        val chamfered = Blends.chamfer(notched, top.edges, d, "F3").orThrow()
+        val straight = d * d / 2 * (40.0 + 70.0 + 70.0 + 24.0) - 4 * d * d * d / 3
+        val round = PI * (d * d / 2 * 8.0 + d * d * d / 6)
+        // Where the strip along x = 70 below the notch and the arc's strip overlap, by the midpoint rule on a fine grid.
+        val steps = 400
+        val cell = d / steps
+        val shared = (0 until steps).sumOf { i ->
+            (0 until steps).sumOf { j ->
+                val (x, y) = 70.0 - (i + 0.5) * cell to 12.0 - (j + 0.5) * cell
+                val fromArc = sqrt((x - 70.0) * (x - 70.0) + (y - 20.0) * (y - 20.0)) - 8.0
+                minOf(d - (70.0 - x), d - fromArc).coerceAtLeast(0.0) * cell * cell
+            }
+        }
+        assertNear(
+            70.0 * 40.0 * 20.0 - PI * 64.0 / 2 * 20.0 - straight - round + 2 * shared,
+            checkedProperties(chamfered).volume,
+            relative = 1e-6,
+            what = "the notched plate less the chamfer round its top",
+        )
+    }
 }

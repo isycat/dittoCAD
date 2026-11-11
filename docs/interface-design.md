@@ -125,7 +125,12 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
   kind following the sign, with the add and cut icons and colours; its inspector has Type (Extend, Cut) and a
   Distance never negative; its undo steps read "Extend <face>" and "Cut <face>". What it leaves is one volume, no
   seam. A drag sets a parameter only where the element it sizes is the only reader of it; a parameter other elements
-  or parameters read stays as it was and the element's own number is set instead. The face stays picked as it moves. Of a size's two sides the one turned most to
+  or parameters read stays as it was and the element's own number is set instead. The face stays picked as it moves. What a revolve, a pattern or a shell made drags the number that
+  made it, one way for every kind (275): an arrow on a face it made, out the way that face goes as the number grows,
+  each millimetre along it the number's share: a revolve's angle on its end, up to a whole turn; a pattern's spacing
+  on its first copy and its count past its last, along its axis or round it, and short of a whole turn its angle on
+  its last copy; a shell's thickness on its walls. The arrow says the number it sets, an angle in degrees, a count
+  whole. A fillet or a chamfer has no arrow: its size is set in the inspector. Of a size's two sides the one turned most to
   the eye of those that drag shows, so an extrusion's depth has its handle from every side. A sketch swept while it
   is seen square on turns the view three-quarters about it, from the side it was seen from, so the new volume's depth
   and its handle read at once.

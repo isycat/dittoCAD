@@ -286,6 +286,12 @@ private fun viewportTimings(): List<Timing> {
         time("order $GRID_PLATES x $GRID_PLATES drilled plates (${gridOrder.triangleCount} triangles)", warmups = 2, runs = 5) {
             DepthOrder.of(grid)
         },
+        // One plate meshed anew, as an edit leaves it: only its group is ordered again, the rest kept from before.
+        time("order $GRID_PLATES x $GRID_PLATES drilled plates again, one of them changed", warmups = 2, runs = 10) {
+            val first = grid.bodies.first()
+            val remeshed = SceneBody(first.id, first.body, Tessellator(CHORD).mesh(first.body).orThrow(), first.color)
+            DepthOrder.of(Scene(listOf(remeshed) + grid.bodies.drop(1)), previous = gridOrder)
+        },
         time("paint a 1440 x 900 view of $GRID_PLATES x $GRID_PLATES drilled plates for the GPU", warmups = 10, runs = 50) {
             gridPainter.paint(gridCamera, FRAME_WIDTH, FRAME_HEIGHT, look)
         },

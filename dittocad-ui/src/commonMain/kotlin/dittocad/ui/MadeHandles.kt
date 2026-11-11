@@ -1,0 +1,226 @@
+package dittocad.ui
+
+import dittocad.code.units.Dimension
+import dittocad.code.units.Quantity
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.FaceMesh
+import dittocad.model.document.Axis
+import dittocad.model.document.Feature
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
+import dittocad.model.document.Placement
+import dittocad.viewport.Scene
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.math.sign
+
+/**
+ * The handles on what [feature] made, where its number is no extrusion's (owner report 275), one way for every kind:
+ * an arrow on a face it made, out along the way that face goes as the number grows, its length the distance that face
+ * has gone, each millimetre along it the number's share. A revolve's angle on its end, as far round as a whole turn; a
+ * pattern's spacing on its first copy and its count on the far side of its last, along its axis or round it, and round
+ * an axis short of a whole turn its angle on its last copy; a shell's thickness on each wall it made. [turn] is the
+ * axis a revolve turned about, as the evaluation says; [scene] what is drawn. None where a number does not evaluate.
+ */
+internal fun madeHandlesOf(feature: Feature, parameters: Map<String, Quantity>, scene: Scene, turn: Pair<Vec3, Vec3>?): List<Handle> {
+    val made = Making(feature, scene)
+    return when (val definition = feature.definition) {
+        is FeatureDefinition.Revolve -> listOfNotNull(turn?.let { made.turnOf(definition, parameters, it) })
+        is FeatureDefinition.Pattern -> made.repeatsOf(definition, parameters)
+        is FeatureDefinition.Shell -> made.wallsOf(definition, parameters)
+        else -> emptyList()
+    }
+}
+
+/** What [feature] made in [scene], its faces found by their names, which start with the feature's id. */
+private class Making(private val feature: Feature, private val scene: Scene) {
+    private fun meshes(prefix: String, suffix: String = ""): List<FaceMesh> = scene.bodies.flatMap { body ->
+        body.mesh.faces.filter { it.face.name.value.startsWith(prefix) && it.face.name.value.endsWith(suffix) }
+    }
+
+    /** The points of the faces whose names start with [prefix]. */
+    private fun points(prefix: String) = meshes(prefix).flatMap { it.positions }
+
+    /** A revolve's angle, on its end, where it turns short of a whole turn: round the axis as far as a whole turn. */
+    fun turnOf(definition: FeatureDefinition.Revolve, parameters: Map<String, Quantity>, axis: Pair<Vec3, Vec3>): Handle? {
+        val angle = quantityOf(definition.angle, parameters, Dimension.ANGLE)?.value ?: return null
+        val end = meshes("${feature.id.value}.", ".end").firstOrNull() ?: return null
+        val (at, out) = arrowOn(end) ?: return null
+        val radius = radiusOf(at, axis).takeIf { it > Tolerance.DEFAULT.linear } ?: return null
+        val term = numberTermOf(Target.Size(SizeField.ANGLE), definition.angle, parameters, 1.0 / radius, Dimension.ANGLE) ?: return null
+        val says = { length: Double -> startingAngle(length / radius) }
+        return Handle(
+            HandleName.ANGLE,
+            at,
+            out,
+            radius * angle,
+            Moves.Numbers(listOf(term.copy(writing = ::startingAngle))),
+            reach = radius * ANGLE_STEP..radius * FULL_TURN,
+            says = says,
+        )
+    }
+
+    /** A pattern's spacing or angle and its count, along its axis or round it. */
+    fun repeatsOf(definition: FeatureDefinition.Pattern, parameters: Map<String, Quantity>): List<Handle> {
+        val count = quantityOf(definition.count, parameters, Dimension.NONE)?.value?.roundToInt()?.takeIf { it >= 2 } ?: return emptyList()
+        val first = points("${feature.id.value}.2.").ifEmpty { return emptyList() }
+        val copies = CopiesMade(definition.count, count, first, points("${feature.id.value}.$count.").ifEmpty { first })
+        return when (val placement = definition.placement) {
+            is Placement.Along -> along(placement, parameters, copies)
+            is Placement.Around -> around(placement, parameters, copies)
+            is Placement.Path -> emptyList()
+        }
+    }
+
+    private fun along(placement: Placement.Along, parameters: Map<String, Quantity>, copies: CopiesMade): List<Handle> {
+        val spacing = quantityOf(placement.spacing, parameters, Dimension.LENGTH)?.value?.takeIf { it != 0.0 } ?: return emptyList()
+        val out = directionOf(placement.axis) * sign(spacing)
+        val step = abs(spacing)
+        val spaced = numberTermOf(Target.Size(SizeField.SPACING), placement.spacing, parameters, sign(spacing), Dimension.LENGTH)
+            ?.let {
+                Handle(
+                    HandleName.SPACING,
+                    middleOf(copies.first),
+                    out,
+                    step,
+                    Moves.Numbers(listOf(it)),
+                    reach =
+                    ANGLE_STEP..Double.MAX_VALUE,
+                )
+            }
+        return listOfNotNull(spaced, countHandle(copies, parameters, copies.last.maxBy { it dot out } to out, step))
+    }
+
+    private fun around(placement: Placement.Around, parameters: Map<String, Quantity>, copies: CopiesMade): List<Handle> {
+        val count = copies.count
+        val angle = quantityOf(placement.angle, parameters, Dimension.ANGLE)?.value?.takeIf { it != 0.0 }
+        val origin = placement.origin.mapNotNull { quantityOf(it, parameters, Dimension.LENGTH)?.value }
+        if (angle == null || origin.size < AXES) return emptyList()
+        val axis = Vec3(origin[0], origin[1], origin[2]) to directionOf(placement.axis) * sign(angle)
+        val middle = middleOf(copies.last)
+        val radius = radiusOf(middle, axis).takeIf { it > Tolerance.DEFAULT.linear } ?: return emptyList()
+        val out = (axis.second cross (middle - axis.first)).normalized()
+        val turn = abs(angle).coerceAtMost(FULL_TURN)
+        val whole = abs(turn - FULL_TURN) <= Tolerance.DEFAULT.angular
+        val step = radius * (if (whole) turn / count else turn / (count - 1))
+        // Round less than a whole turn, the last copy ends the angle; round a whole turn the copies share it.
+        val turned = numberTermOf(Target.Size(SizeField.ANGLE), placement.angle, parameters, sign(angle) / radius, Dimension.ANGLE)
+            ?.takeIf { !whole }
+            ?.let {
+                Handle(
+                    HandleName.ANGLE,
+                    middle,
+                    out,
+                    radius * turn,
+                    Moves.Numbers(listOf(it.copy(writing = ::startingAngle))),
+                    reach = radius * ANGLE_STEP..radius * FULL_TURN,
+                    says = { length -> startingAngle(length / radius) },
+                )
+            }
+        return listOfNotNull(turned, countHandle(copies, parameters, copies.last.maxBy { it dot out } to out, step))
+    }
+
+    /** A pattern's count, on the far side of its last copy, [arrow] where it stands and its way out: each [step] one more copy. */
+    private fun countHandle(copies: CopiesMade, parameters: Map<String, Quantity>, arrow: Pair<Vec3, Vec3>, step: Double): Handle? {
+        val (at, out) = arrow
+        val count = copies.count
+        val term = numberTermOf(Target.Size(SizeField.COUNT), copies.written, parameters, 1.0 / step, Dimension.NONE) ?: return null
+        val whole = { value: Double -> "${max(2, value.roundToInt())}" }
+        return Handle(
+            HandleName.COUNT,
+            at,
+            out,
+            step * count,
+            Moves.Numbers(listOf(term.copy(writing = whole))),
+            reach = step * 2..Double.MAX_VALUE,
+            says = { length -> whole(length / step) },
+        )
+    }
+
+    /** A shell's thickness on each wall it made, out into the hollow as the walls grow thicker. */
+    fun wallsOf(definition: FeatureDefinition.Shell, parameters: Map<String, Quantity>): List<Handle> {
+        val thickness = quantityOf(definition.thickness, parameters, Dimension.LENGTH)?.value ?: return emptyList()
+        val term = numberTermOf(Target.Size(SizeField.THICKNESS), definition.thickness, parameters, 1.0, Dimension.LENGTH)
+            ?: return emptyList()
+        return meshes("${feature.id.value}.").mapNotNull { wall ->
+            arrowOn(wall)?.let { (at, out) ->
+                Handle(HandleName.THICKNESS, at, out, thickness, Moves.Numbers(listOf(term)), reach = ANGLE_STEP..Double.MAX_VALUE)
+            }
+        }
+    }
+}
+
+/** A pattern's copies: its count as [written] and as it is, and the points of its first copy and of its last. */
+private class CopiesMade(val written: String, val count: Int, val first: List<Vec3>, val last: List<Vec3>)
+
+/** Where an arrow stands on [face], its middle, and its outward normal there. */
+private fun arrowOn(face: FaceMesh): Pair<Vec3, Vec3>? {
+    val at = middleOf(face.face, face) ?: return null
+    return at to face.face.normalAt(at)
+}
+
+private fun middleOf(points: List<Vec3>): Vec3 = points.fold(Vec3.ZERO) { sum, point -> sum + point } / points.size.toDouble()
+
+/** How far [point] is from the line [axis], a point on it and its direction. */
+private fun radiusOf(point: Vec3, axis: Pair<Vec3, Vec3>): Double {
+    val (on, along) = axis
+    val offset = point - on
+    return (offset - along * (offset dot along)).length
+}
+
+/**
+ * A term for [number], written as [expression] with [parameters], a quantity of [dimension]: the parameter it names,
+ * the number itself, or null for a formula, which a drag cannot set.
+ */
+private fun numberTermOf(
+    number: Target,
+    expression: String,
+    parameters: Map<String, Quantity>,
+    perMillimetre: Double,
+    dimension: Dimension,
+): Term? {
+    val typed = expression.trim()
+    val value = quantityOf(typed, parameters, dimension)?.value ?: return null
+    return when {
+        typed in parameters -> Term(Target.Parameter(typed), value, perMillimetre, own = number)
+        quantityOf(typed, emptyMap(), dimension) != null -> Term(number, value, perMillimetre)
+        else -> null
+    }
+}
+
+private fun directionOf(axis: Axis): Vec3 = when (axis) {
+    Axis.X -> Vec3.X
+    Axis.Y -> Vec3.Y
+    Axis.Z -> Vec3.Z
+}
+
+private const val FULL_TURN = 2 * PI
+
+// The coordinates of a point.
+private const val AXES = 3
+
+// The least a turn, a spacing or a wall drags to: a hundredth, of a radian or of a millimetre.
+private const val ANGLE_STEP = 0.01
+
+/**
+ * [this] handle setting, for each parameter it would set that is not its element's own by [owns], given the feature
+ * that names it where that is another's than the handle's, the element's own number.
+ */
+internal fun Handle.owning(owns: (FeatureId?, String) -> Boolean): Handle {
+    val terms = (moves as? Moves.Numbers)?.terms ?: return this
+    val kept = terms.map { term ->
+        val own = term.own
+        val parameter = term.number as? Target.Parameter
+        if (own != null && parameter != null && !owns((own as? Target.Of)?.feature, parameter.name)) term.copy(number = own) else term
+    }
+    return if (kept ==
+        terms
+    ) {
+        this
+    } else {
+        Handle(name, at, direction, length, Moves.Numbers(kept), axis, start, lying, free, gizmoAxis, reach, says)
+    }
+}

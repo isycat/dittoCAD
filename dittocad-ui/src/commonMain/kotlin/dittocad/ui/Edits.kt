@@ -181,20 +181,6 @@ private fun SketchDefinition.withNumber(target: Target, expression: String): Ske
 }
 
 /**
- * Adds a blend of [shape] on [edges], each named by the two faces it lies between, and selects it for its size to be
- * set; an edge that does not lie between two faces is left out.
- */
-fun Session.blend(edges: List<EdgeKey>, shape: BlendShape) {
-    val named = edges.mapNotNull { key ->
-        key.faces.map {
-            FaceReference(it.value)
-        }.sortedBy { it.value }.takeIf { it.size == 2 }?.let { (first, second) -> EdgeReference(first, second) }
-    }.distinct()
-    if (named.isEmpty()) return
-    add(shape.word.replaceFirstChar(Char::uppercase), FeatureDefinition.Blend(named, BLEND_SIZE, shape))
-}
-
-/**
  * Hollows what is picked, as a shell, and selects it: the volumes [open]'s faces lie on, opened there, or [bodies]
  * closed all round.
  */
@@ -218,9 +204,6 @@ private const val DRAFT = "Draft"
 /** The walls a new shell starts with, and the angle a new draft tilts its faces by. */
 private const val SHELL_THICKNESS = "2 mm"
 private const val DRAFT_ANGLE = "3 deg"
-
-/** The size a new blend starts at: a radius, or a distance along each face. */
-private const val BLEND_SIZE = "2 mm"
 
 /** Removes [feature] from the part; its bodies go with it, and the selection lets go of what is gone. */
 fun Session.delete(feature: FeatureId) = change(part.copy(features = part.features.filterNot { it.id == feature }))

@@ -1,6 +1,7 @@
 package dittocad.kernel.check
 
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
@@ -100,11 +101,21 @@ object BodyCheck {
         }
     }
 
-    /** A point of [shell] and whether the shell faces outward there, from its faces with the fewest edges first. */
-    private fun outwardSample(body: Body, shell: List<Face>, tolerance: Tolerance): Pair<Vec3, Boolean>? =
-        shell.sortedBy { it.edges.size }.take(SAMPLED_FACES).firstNotNullOfOrNull { face ->
+    /**
+     * A point of [shell] and whether the shell faces outward there, from its faces with the fewest edges first. A ray
+     * that every surface it passes near meets by a formula is looked for first, among more faces: one that passes near
+     * a pipe or a set-back corner is met with it by a search that costs thousands of times as much.
+     */
+    private fun outwardSample(body: Body, shell: List<Face>, tolerance: Tolerance): Pair<Vec3, Boolean>? {
+        val fewestEdgesFirst = shell.sortedBy { it.edges.size }
+        return sampled(body, fewestEdgesFirst.filterNot { it.surface.isSearched }.take(FORMULA_FACES), tolerance, byFormula = true)
+            ?: sampled(body, fewestEdgesFirst.take(SAMPLED_FACES), tolerance, byFormula = false)
+    }
+
+    private fun sampled(body: Body, faces: List<Face>, tolerance: Tolerance, byFormula: Boolean): Pair<Vec3, Boolean>? =
+        faces.firstNotNullOfOrNull { face ->
             face.interiorPoints().take(SAMPLED_POINTS).firstNotNullOfOrNull { p ->
-                body.facesOutwardAt(face, p, tolerance)?.let { p to it }
+                body.facesOutwardAt(face, p, tolerance, byFormula)?.let { p to it }
             }
         }
 
@@ -115,5 +126,6 @@ object BodyCheck {
     }
 
     private const val SAMPLED_FACES = 4
+    private const val FORMULA_FACES = 16
     private const val SAMPLED_POINTS = 4
 }

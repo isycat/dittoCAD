@@ -173,9 +173,15 @@ object Commands {
         else -> emptyList()
     }
 
-    /** The picked edges that lie between two faces: those a blend can name. */
-    private fun Session.pickedEdges() =
-        (view.selection as? Selection.Edges)?.edges.orEmpty().filter { it.faces.size == 2 && toolOf(it.body) == null }
+    /**
+     * What a blend can take of what is picked: the edges that lie between two faces, faces, every edge round each, and
+     * volumes, every edge of each; none of a tool volume's.
+     */
+    private fun Session.blendable() = Blended(
+        view.selection.picks.edges.filter { it.faces.size == 2 && toolOf(it.body) == null },
+        pickedFaces(),
+        pickedBodies(),
+    )
 
     private fun Session.selectedElement() = (view.selection as? Selection.Element)?.id
 
@@ -463,8 +469,8 @@ object Commands {
             CREATE,
             icon,
             forSelection = true,
-            available = { it.onPart { session -> session.pickedEdges().isNotEmpty() } },
-        ) { it.session.blend(it.session.pickedEdges(), shape) }
+            available = { it.onPart { session -> session.blendable().isNotEmpty() } },
+        ) { it.session.blend(it.session.blendable(), shape) }
     } + listOf(
         // Faces picked are the openings of the volumes they lie on; a volume or body picked is hollowed closed all round.
         Command(

@@ -105,6 +105,8 @@ sealed interface FeatureOutcome {
         val removed: List<BodyId> = emptyList(),
         val targets: TargetResolution? = null,
         val swept: ProfileDefinition.Frozen? = null,
+        /** The axis a revolve turns about, a point on it and its direction, where its turn handle reads it. */
+        val turn: Pair<Vec3, Vec3>? = null,
     ) : FeatureOutcome
 
     data class Failed(val problem: Problem) : FeatureOutcome
@@ -200,6 +202,9 @@ class Evaluation(
 
     /** Where the scope [element] stands, which what it places by its own numbers is placed from; null for the part. */
     fun offsetOf(element: ElementId?): Vec3 = offsets[element] ?: Vec3.ZERO
+
+    /** The axis revolve [feature] turns about, a point on it and its direction; null for any other, or one that failed. */
+    fun turnOf(feature: FeatureId): Pair<Vec3, Vec3>? = (outcomes[feature] as? FeatureOutcome.Done)?.turn
 
     fun targetsOf(feature: FeatureId): TargetResolution? = (outcomes[feature] as? FeatureOutcome.Done)?.targets
 

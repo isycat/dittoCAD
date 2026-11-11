@@ -109,14 +109,19 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
         val ordering = LocalOrdering.current
         var ordered by remember { mutableStateOf<Ordered?>(null) }
         remember(shown, sheets) {
-            ordering.run({ Ordered(shown, planes.keys.toList(), Painter(DepthOrder.of(shown, sheets))) }) { ordered = it }
+            // What is unchanged since the last scene ordered keeps the order it had.
+            val last = ordered?.order
+            ordering.run({
+                val order = DepthOrder.of(shown, sheets, last)
+                Ordered(shown, planes.keys.toList(), Painter(order), order)
+            }) { ordered = it }
         }
         val painting = ordered
         val painted = painting?.scene ?: shown
         val picking = remember(shown) { Picking(shown) }
         val pickables = remember(shown) { Pickables(shown) }
         var hovered by remember { mutableStateOf<Pick?>(null) }
-        val picked = highlightedFaces(session, session.view.selection)
+        val picked = highlightedFaces(session, session.view.selection) + session.contextFaces()
         // A volume, element or part selected whole is tinted lightly, its shading kept.
         val whole = session.view.selection.let {
             it is Selection.Body || it is Selection.Feature || it is Selection.Element || it is Selection.Part
@@ -185,6 +190,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (FaceKey?) -> Unit
         SketchOverlay(session, camera, width, height)
         DatumsOverlay(session, camera, width, height, (hovered as? Pick.OnDatum)?.feature, aim::visible)
         CurvesOverlay(session, camera, width, height)
+        RegionsOverlay(session, camera, width, height)
         ConstraintMarks(session, camera, width, height)
         if (session.view.sketch.placing) PlacingOverlay(session.view.sketch.aimed, camera, width, height, aim.planesHalf)
         val values = session.evaluation.parameters.inScope
@@ -606,7 +612,29 @@ private class ViewportGestures(private val session: Session, private val picture
             val aimed = picture().placeAt(at)
             mode.aimed = aimed
             actions.hover(aimed.lit())
+        } ?: view.inContext?.takeIf { view.sketch.feature == null }?.let { context ->
+            // In a feature's edit context the pointer lights what a click adds to it or takes away: a curve or a region
+            // drawn over the model, or the model's face or edge.
+            val under = underAt(at)
+            context.hovered = session.inputAt(context.feature, under)
+            actions.hover(under.pick.takeIf { context.hovered !is Input.Curve && context.hovered !is Input.Region })
         } ?: return false
+        return true
+    }
+
+    /** What is under [at] that a feature in its edit context might act on. */
+    private fun underAt(at: Offset): Under {
+        val picture = picture()
+        val feature = session.view.inContext?.feature
+        val region = feature?.let { regionUnder(session, it, picture.aim.camera, picture.aim.size, at) }
+        return Under(picture.pickAt(at), curveUnder(at), region)
+    }
+
+    /** A click in a feature's edit context on something it might act on: added to it, or taken away where it has it. */
+    private fun clickInContext(at: Offset): Boolean {
+        val context = session.view.inContext?.takeIf { session.view.sketch.feature == null } ?: return false
+        val input = session.inputAt(context.feature, underAt(at)) ?: return false
+        session.toggleInput(context.feature, input)
         return true
     }
 
@@ -640,6 +668,7 @@ private class ViewportGestures(private val session: Session, private val picture
 
     private fun click(button: PointerButton, at: Offset, adding: Boolean, double: Boolean) {
         if (clickWaiting(button, at, adding, double)) return
+        if (button == PointerButton.Primary && clickInContext(at)) return
         val pick = picture().pickAt(at)
         val sketch = actions.sketch()
         when {
@@ -743,7 +772,8 @@ internal fun handlesShown(session: Session): Pair<FeatureId?, List<Handle>>? {
     val right = session.view.camera.right
     fun of(id: FeatureId) = session.part.features.firstOrNull { it.id == id }?.let { feature ->
         val scope = session.evaluation.offsetOf(feature.element)
-        handlesOf(feature, values, sketches, right, session.sweptBy(id), scope) { sketch -> sketchOf(session, sketch) }
+        handlesOf(feature, values, sketches, right, session.sweptBy(id), scope) { sketch -> sketchOf(session, sketch) } +
+            madeHandlesOf(feature, values, session.view.shown, session.evaluation.turnOf(id))
     }.orEmpty() + session.scriptHandlesOf(id)
     return when (val selection = session.view.selection) {
         // A feature shows the handles of its sizes; the starts of its sides show when they are picked, but for a cut or
@@ -1060,4 +1090,4 @@ private const val FAILED = 0.55
 private const val OUTSIDE = 10_000f
 
 /** A [scene] ordered for painting, with the construction planes [planes] painted as sheets in it, by its [painter]. */
-private class Ordered(val scene: Scene, val planes: List<FeatureId>, val painter: Painter)
+private class Ordered(val scene: Scene, val planes: List<FeatureId>, val painter: Painter, val order: DepthOrder)

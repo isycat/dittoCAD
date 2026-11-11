@@ -6,6 +6,7 @@ import dittocad.kernel.geometry.CurveContact
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.curveSurfaceContact
+import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
@@ -45,11 +46,21 @@ internal fun Body.touches(p: Vec3, tolerance: Tolerance): Boolean = faceTree.hol
  * crosses the boundary an even number of times. Null when no ray proves it, each grazing an edge or a surface or passing
  * another face within tolerance of [p].
  */
-internal fun Body.facesOutwardAt(face: Face, p: Vec3, tolerance: Tolerance): Boolean? {
+internal fun Body.facesOutwardAt(face: Face, p: Vec3, tolerance: Tolerance, byFormula: Boolean = false): Boolean? {
     val normal = face.normalAt(p)
-    val directions = listOf(normal) + RAY_DIRECTIONS.filter { (it dot normal) > LEAVING }
+    val leaving = listOf(normal) + RAY_DIRECTIONS.filter { (it dot normal) > LEAVING }
+    // Where asked, only rays that pass near no face whose surface is met by a search.
+    val directions = if (byFormula) leaving.filterNot { searches(p, it, tolerance) } else leaving
     val crossings = directions.firstNotNullOfOrNull { leavingCrossings(face, p, it, tolerance) } ?: return null
     return crossings % 2 == 0
+}
+
+/** Whether the ray from [p] passes near a face whose surface it would be met with by a search. */
+private fun Body.searches(p: Vec3, direction: Vec3, tolerance: Tolerance): Boolean {
+    val reach = bounds.size.length + p.distanceTo(bounds.center) + 1.0
+    return faceTree.meeting(p, direction, reach, tolerance.linear).map(faces::get).any { face ->
+        face.surface.isSearched && spanNear(face.extent, p, direction, reach, tolerance) != null
+    }
 }
 
 /** How many faces the ray from [p] passes through, or null when it grazes an edge or a surface and proves nothing. */

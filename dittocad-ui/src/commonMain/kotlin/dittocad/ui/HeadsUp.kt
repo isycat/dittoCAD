@@ -72,7 +72,8 @@ fun signed(change: Double): String {
 }
 
 /** A size as a handle shows it: a radius with its R, any other length as it is. */
-fun sizeText(handle: Handle, length: Double): String = (if (handle.axis != null) "R " else "") + Units.onModel.length(length)
+fun sizeText(handle: Handle, length: Double): String =
+    handle.says?.invoke(length) ?: ((if (handle.axis != null) "R " else "") + Units.onModel.length(length))
 
 @Composable
 private fun Readout(value: String, note: String?, modifier: Modifier) {

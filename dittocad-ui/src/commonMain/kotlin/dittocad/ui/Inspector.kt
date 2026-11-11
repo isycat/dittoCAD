@@ -781,7 +781,10 @@ private fun BlendEditor(session: Session, feature: FeatureId, definition: Featur
     NumberField(if (definition.shape == BlendShape.FILLET) "Radius" else "Distance", definition.size, length, { written ->
         session.update(feature) { it.copy(definition = definition.copy(size = written)) }
     })
+    // What it blends, each kind always shown, so a pick of one kind moves none of them.
     ReadOnlyRow("Edges", "${definition.edges.size}")
+    ReadOnlyRow("Faces", "${definition.faces.size}")
+    ReadOnlyRow("Volumes", "${definition.bodies.size}")
 }
 
 /** What [feature] makes with its volume, an extrusion's or a script's, the choice keeping the targets it had. */

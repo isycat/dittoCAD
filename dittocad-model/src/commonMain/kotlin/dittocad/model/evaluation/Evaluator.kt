@@ -39,6 +39,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.renamed
 import dittocad.kernel.topology.transformed
@@ -438,7 +439,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         val datum = (feature.definition as? FeatureDefinition.Construction)?.datum ?: return@mapNotNull null
         // A plane on a face is placed among the features, once the face is there.
         if (datum is Datum.OnFace) return@mapNotNull null
-        feature.id to try {
+        feature.id to runCatching<Pair<DatumGeometry?, Problem?>> {
             val (x, y, z) = datum.origin.zip(AXIS_NAMES) { expression, axis -> measuredLength(expression, "origin $axis", parameters) }
             val origin = Vec3(x, y, z)
             val geometry = when (datum) {
@@ -457,9 +458,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             }
             // Placed by its own numbers where its scope stands; a plane frozen where it was stays there.
             (if (datum is Datum.Fixed) geometry else geometry.movedBy(placements.of(feature.element))) to null
-        } catch (failure: FeatureFailure) {
-            null to failure.problem
-        }
+        }.getOrElse { null to problemOf(it) }
     }.toMap()
 
     /** The plane through [origin] and the two [others], its x axis towards the first; a problem where the three lie on one line. */
@@ -530,7 +529,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         val key = "sketch|$sketch|$read|$on|${parent?.key}|$scope|$later"
         return sketchResults.getOrPut(key) {
             computations++
-            try {
+            runCatching {
                 val offset = offsetOf(sketch, parameters)
                 // One on a principal plane lies where its scope stands; one in a sketch, on a plane or a face follows it.
                 val plane =
@@ -548,9 +547,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
                     offset,
                     sketch.on.takeIf { later && onPlaneAlone(sketch) },
                 )
-            } catch (failure: SketchSetupFailure) {
-                SketchComputed(null, failure.problem, key, null, sketch.face, sketch.faceLink)
-            }
+            }.getOrElse { SketchComputed(null, problemOf(it), key, null, sketch.face, sketch.faceLink) }
         }
     }
 
@@ -738,26 +735,30 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         // Where this feature's scope stands: what it places by its own numbers is placed from there.
         private val offset = run.placements.of(feature.element)
 
-        fun result(): Computed = try {
-            when (val definition = feature.definition) {
-                is FeatureDefinition.Code -> runScript(definition)
-                is FeatureDefinition.Extrude -> extrude(definition)
-                is FeatureDefinition.Sketch -> error("a sketch is solved before features apply, never as one")
-                is FeatureDefinition.FaceMove -> faceMove(definition)
-                is FeatureDefinition.Blend -> blend(definition)
-                is FeatureDefinition.Shell -> shelled(definition, bodies, feature.id.value, parameters)
-                is FeatureDefinition.Draft -> drafted(definition, bodies, parameters, offset)
-                is FeatureDefinition.Revolve -> revolve(definition)
-                is FeatureDefinition.Sweep -> sweep(definition)
-                is FeatureDefinition.Pattern -> pattern(definition)
-                is FeatureDefinition.Mirror -> mirror(definition)
-                is FeatureDefinition.PlaneCut -> planeCut(definition)
-                is FeatureDefinition.Construction ->
-                    construction(feature, placedOnFace(definition.datum, linkable, parameters), run.datums[feature.id], bodies)
-                is FeatureDefinition.Imported -> imported(definition, feature.id)
-            }
-        } catch (failure: FeatureFailure) {
-            Computed(emptyMap(), emptyList(), FeatureOutcome.Failed(Names.inProblem(run.part, failure.problem.copy(feature = feature.id))))
+        /**
+         * What the feature makes. Whatever its computation throws is its own problem, said of it by name, and the model
+         * before it stands: a fault in computing one feature never takes the evaluation with it.
+         */
+        fun result(): Computed = runCatching(::computed).getOrElse {
+            Computed(emptyMap(), emptyList(), FeatureOutcome.Failed(Names.inProblem(run.part, problemOf(it).copy(feature = feature.id))))
+        }
+
+        private fun computed(): Computed = when (val definition = feature.definition) {
+            is FeatureDefinition.Code -> runScript(definition)
+            is FeatureDefinition.Extrude -> extrude(definition)
+            is FeatureDefinition.Sketch -> error("a sketch is solved before features apply, never as one")
+            is FeatureDefinition.FaceMove -> faceMove(definition)
+            is FeatureDefinition.Blend -> blend(definition)
+            is FeatureDefinition.Shell -> shelled(definition, bodies, feature.id.value, parameters)
+            is FeatureDefinition.Draft -> drafted(definition, bodies, parameters, offset)
+            is FeatureDefinition.Revolve -> revolve(definition)
+            is FeatureDefinition.Sweep -> sweep(definition)
+            is FeatureDefinition.Pattern -> pattern(definition)
+            is FeatureDefinition.Mirror -> mirror(definition)
+            is FeatureDefinition.PlaneCut -> planeCut(definition)
+            is FeatureDefinition.Construction ->
+                construction(feature, placedOnFace(definition.datum, linkable, parameters), run.datums[feature.id], bodies)
+            is FeatureDefinition.Imported -> imported(definition, feature.id)
         }
 
         private fun runScript(definition: FeatureDefinition.Code): Computed {
@@ -922,12 +923,10 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             return Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList()))
         }
 
-        /** Rounds or bevels the edges the feature names, on every body they lie on. */
+        /** Rounds or bevels the edges the feature names, those round the faces it names and those of its volumes. */
         private fun blend(definition: FeatureDefinition.Blend): Computed {
             val size = length(definition.size, if (definition.shape == BlendShape.FILLET) "radius" else "distance")
-            val blending = bodies.mapValues { (_, body) ->
-                definition.edges.flatMap { Blends.edgesBetween(body, FaceName(it.first.value), FaceName(it.second.value)) }.distinct()
-            }.filterValues { it.isNotEmpty() }
+            val blending = bodies.mapValues { (id, body) -> blendedEdges(definition, id, body) }.filterValues { it.isNotEmpty() }
             if (blending.isEmpty()) {
                 throw FeatureFailure(
                     Problem(
@@ -1254,10 +1253,14 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
                 )
             }
             val (point, direction) = axis
-            return made(
+            val made = made(
                 definition.operation,
                 revolved(feature.id.value, regions, frame, Axis2(point, direction), min(angle, Repeats.FULL_TURN)),
             )
+            // Where its turn handle reads it: the axis in the model, a point on it and its direction.
+            val turn = frame.toWorld(Vec3(point.x, point.y, 0.0)) to (frame.x * direction.x + frame.y * direction.y).normalized()
+            val done = made.outcome as? FeatureOutcome.Done ?: return made
+            return made.ending(done.copy(turn = turn))
         }
 
         /** [solid] as the feature's volume: a body of its own, or what [operation] cuts from, adds to or intersects with its targets. */
@@ -1691,6 +1694,18 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
 
     private class FeatureFailure(val problem: Problem, cause: Throwable? = null) : RuntimeException(problem.message, cause)
 
+    /**
+     * What [thrown], out of a feature's computation, a sketch's or a datum's, says of that feature: the problem it carries,
+     * or, for an exception nothing foresaw, that the feature could not be computed and what the exception says. A
+     * superseded evaluation, and what is no exception, as memory running out, go on up.
+     */
+    private fun problemOf(thrown: Throwable): Problem = when (thrown) {
+        is FeatureFailure -> thrown.problem
+        is SketchSetupFailure -> thrown.problem
+        is Superseded, !is Exception -> throw thrown
+        else -> Problem("it could not be computed: ${thrown.message ?: thrown::class.simpleName}")
+    }
+
     private companion object {
         val AXIS_NAMES = listOf("x", "y", "z")
 
@@ -1798,6 +1813,9 @@ private class Computed(
     /** The same result with the parameters a script declared, the script itself and its parameters' handles. */
     fun with(declared: Map<String, Quantity>, script: Script, handles: List<ScriptHandle>) =
         Computed(bodies, removed, outcome, tool, declared, script, handles, datum, derived, problems)
+
+    /** The same result with [outcome] instead of its own. */
+    fun ending(outcome: FeatureOutcome) = Computed(bodies, removed, outcome, tool, declared, script, handles, datum, derived, problems)
 
     /** The same result, its outcome saying which outline a linked extrusion swept. */
     fun sweeping(swept: ProfileDefinition.Frozen) = Computed(
@@ -2070,3 +2088,15 @@ private fun handlesOf(feature: FeatureId, script: Script, made: Map<BodyId, Body
 
 /** [this] body, built at its own origin, moved [by] to where it stands. */
 private fun Body.placedAt(by: Vec3): Body = if (by == Vec3.ZERO) this else transformed(Transform.translation(by))
+
+/**
+ * The edges of [body], [id], that [definition] blends: those it names, every edge round each face it names, any piece of
+ * it, and every edge of the body where it names the volume.
+ */
+private fun blendedEdges(definition: FeatureDefinition.Blend, id: BodyId, body: Body): List<Edge> {
+    if (id in definition.bodies) return body.edges
+    val named = definition.edges.flatMap { Blends.edgesBetween(body, FaceName(it.first.value), FaceName(it.second.value)) }
+    val faces = definition.faces.map { FaceName(it.value) }
+    val round = body.faces.filter { face -> faces.any { it in face.origins } }.flatMap { it.edges }
+    return (named + round).distinct()
+}

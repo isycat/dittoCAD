@@ -1,0 +1,107 @@
+package dittocad.ui
+
+import dittocad.model.document.Axis
+import dittocad.model.document.FaceReference
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
+import dittocad.model.document.Placement
+import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchDefinition
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+
+/**
+ * What a revolve, a pattern or a shell made drags the number that made it, one way for every kind (owner report 275):
+ * each kind listed here with the handle it shows when selected, how far it is dragged, and what that writes.
+ */
+class MadeHandlesTest {
+    // A block, F1, and a sketch of a 10 by 20 mm rectangle from the origin, F2, for a revolve to turn about its y axis.
+    private val block = Part().adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("20 mm", "20 mm"), "10 mm")).first
+        .adding("profile", FeatureDefinition.Sketch(rectangle())).first
+
+    private fun rectangle(): SketchDefinition {
+        var drawn = SketchDefinition()
+        val corners = listOf(0.0 to 0.0, 10.0 to 0.0, 10.0 to 20.0, 0.0 to 20.0).map { (x, y) ->
+            drawn.addingPoint(x, y).also { drawn = it.first }.second
+        }
+        corners.indices.forEach { i -> drawn = drawn.addingCurve { SketchCurve.Line(it, corners[i], corners[(i + 1) % 4]) }.first }
+        return drawn
+    }
+
+    /** A kind: the feature added after the block, its handle's name, how far it is dragged out, and what it then reads. */
+    private class Kind(
+        val definition: FeatureDefinition,
+        val handle: String,
+        val by: Double,
+        val reads: (FeatureDefinition) -> String,
+        val wanted: String,
+    )
+
+    private val kinds = mapOf(
+        "a revolve's angle, on its end" to Kind(
+            FeatureDefinition.Revolve(ProfileDefinition.Sketched(FeatureId("F2")), angle = "90 deg"),
+            HandleName.ANGLE,
+            // A quarter turn more at the end's middle, 5 mm from the axis.
+            5.0 * kotlin.math.PI / 2,
+            { (it as FeatureDefinition.Revolve).angle },
+            "180 deg",
+        ),
+        "a pattern's spacing along its axis" to Kind(
+            FeatureDefinition.Pattern(FeatureId("F1"), Placement.Along(Axis.X, "30 mm"), "3"),
+            HandleName.SPACING,
+            5.0,
+            { ((it as FeatureDefinition.Pattern).placement as Placement.Along).spacing },
+            "35 mm",
+        ),
+        "a pattern's count along its axis" to Kind(
+            FeatureDefinition.Pattern(FeatureId("F1"), Placement.Along(Axis.X, "30 mm"), "3"),
+            HandleName.COUNT,
+            30.0,
+            { (it as FeatureDefinition.Pattern).count },
+            "4",
+        ),
+        "a pattern's angle round its axis" to Kind(
+            FeatureDefinition.Pattern(FeatureId("F1"), Placement.Around(Axis.Z, listOf("-50 mm", "10 mm", "0 mm"), "90 deg"), "3"),
+            HandleName.ANGLE,
+            // An eighth of a turn more at the last copy's middle, 60 mm from the axis.
+            60.0 * kotlin.math.PI / 4,
+            { ((it as FeatureDefinition.Pattern).placement as Placement.Around).angle },
+            "135 deg",
+        ),
+        "a shell's thickness, on a wall" to Kind(
+            FeatureDefinition.Shell("2 mm", listOf(FaceReference("F1.top"))),
+            HandleName.THICKNESS,
+            1.0,
+            { (it as FeatureDefinition.Shell).thickness },
+            "3 mm",
+        ),
+    )
+
+    @Test
+    fun eachKindDragsTheNumberThatMadeIt() {
+        val wrong = kinds.mapNotNull { (kind, wanted) ->
+            val (part, id) = block.adding(kind, wanted.definition)
+            val session = Session(part, kind)
+            session.view.select(Selection.Feature(id))
+            val handles = assertNotNull(handlesShown(session), "$kind: handles").second
+            val handle = handles.firstOrNull { it.name == wanted.handle }
+                ?: return@mapNotNull "$kind: none named ${wanted.handle} in ${handles.map { it.name }}"
+            session.dragTo(id, checkNotNull(handle.drag(handle.length + wanted.by)))
+            val read = wanted.reads(session.part.feature(id).definition)
+            "$kind: reads $read, not ${wanted.wanted}".takeIf { read != wanted.wanted }
+        }
+        assertEquals(emptyList(), wrong)
+    }
+
+    @Test
+    fun theListNamesEveryKind() {
+        assertEquals(KINDS, kinds.size, "a revolve's angle, a pattern's spacing, count and angle, a shell's thickness")
+    }
+
+    private companion object {
+        const val KINDS = 5
+    }
+}

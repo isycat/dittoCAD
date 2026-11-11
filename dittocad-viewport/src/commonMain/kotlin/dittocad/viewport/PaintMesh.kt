@@ -78,6 +78,25 @@ internal class PaintMesh {
     companion object {
         const val AXES = 3
         const val CORNERS = 3
+
+        /**
+         * Appends [other]'s corners and triangles to [into], each corner's face id as [faceOf] gives it; returns the
+         * index the first of its triangles has there.
+         */
+        fun append(into: PaintMesh, other: PaintMesh, faceOf: (Int) -> Int): Int {
+            val (firstCorner, firstTriangle) = into.cornerCount to into.triangleCount
+            for (corner in 0 until other.cornerCount) {
+                for (axis in 0 until AXES) {
+                    into.places.add(other.places[corner * AXES + axis])
+                    into.normals.add(other.normals[corner * AXES + axis])
+                }
+                into.fades.add(other.fades[corner])
+                into.faces.add(faceOf(other.faces[corner]))
+            }
+            for (index in 0 until other.corners.size) into.corners.add(firstCorner + other.corners[index])
+            into.planes.addAll(other.planes)
+            return firstTriangle
+        }
     }
 }
 

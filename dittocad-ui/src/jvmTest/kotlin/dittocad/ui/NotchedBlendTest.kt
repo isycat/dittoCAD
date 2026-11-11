@@ -1,0 +1,46 @@
+package dittocad.ui
+
+import dittocad.model.document.BlendShape
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.Operation
+import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
+import dittocad.viewport.EdgeKey
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * The owner's plate (report 280): a block with a half-round notch cut through one side, the two short top edges
+ * between the notch and the corners picked and blended, found on the pieces of the side the notch split.
+ */
+class NotchedBlendTest {
+    private fun notched(): Session {
+        val part = Part().adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "20 mm")).first
+            .adding(
+                "notch",
+                FeatureDefinition.Extrude(
+                    ProfileDefinition.Circle("8 mm"),
+                    "20 mm",
+                    origin = listOf("70 mm", "20 mm", "0 mm"),
+                    operation = Operation.Cut(),
+                ),
+            ).first
+        return Session(part, "notched")
+    }
+
+    private fun Session.topEdges(): List<EdgeKey> =
+        Pickables(view.shown).edges.map { it.key }.filter { key -> key.faces.any { it.value == "F1.top" } }
+
+    private fun Session.faces() = evaluation.bodies.values.single().faces.size
+
+    @Test
+    fun theTwoShortEdgesBesideTheNotchAreBlendedOnTheirOwn() {
+        val session = notched()
+        val short = session.topEdges().filter { key -> key.faces.any { "#" in it.value } }
+        assertEquals(2, short.size, "the two edges on the pieces of the side the notch split")
+        val before = session.faces()
+        session.blend(Blended(short), BlendShape.CHAMFER)
+        assertEquals(emptyList(), session.evaluation.problems)
+        assertEquals(before + 2, session.faces())
+    }
+}

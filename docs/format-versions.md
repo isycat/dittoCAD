@@ -29,3 +29,6 @@ that lands out of order is fine: a reader accepts every version up to the newest
 | 40 | Sweeps: a sketch's regions carried along a path of another sketch's curves, square to it (K5) | Kernel | landed |
 | 41 | Script types renamed: the cubic measure `Volume` is `VolumeMeasure`, and `volume(...)` gives a `Volume` (was `DeclaredVolume`); older scripts are read with the old names rewritten (report 277) | Sizes and see-through | landed |
 | 42 | Links made by snapping: the handle snapped and the place on the model it keeps reaching (report 289) | Snapping links | reserved |
+| 43 | Blends of faces and whole volumes: every edge round each face, every edge of each volume, kept as the face and the volume so the edges follow them (report 287) | Sketch | landed |
+| 44 | Imports one solid per feature: each solid of a STEP file its own imported feature holding just that solid, placed where the file puts it and movable, in a composite named after the file (report 301) | STEP | reserved |
+| 45 | Colours: a feature's own colour for the volumes it makes and colours of its faces by name, read from STEP styles and written back (report 304) | STEP | reserved |

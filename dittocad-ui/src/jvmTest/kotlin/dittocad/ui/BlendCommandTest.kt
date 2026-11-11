@@ -17,6 +17,7 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.viewport.EdgeKey
+import dittocad.viewport.FaceKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -54,6 +55,10 @@ class BlendCommandTest {
         waitForIdle()
         assertEquals("3 mm", (session.part.features.last().definition as FeatureDefinition.Blend).size)
         assertEquals(emptyList(), session.evaluation.problems)
+        // A blend has no arrow on the model (report 275): its value is the inspector's, one Enter one edit to undo.
+        assertEquals(emptyList(), handlesShown(session)?.second.orEmpty(), "no arrow")
+        session.undo()
+        assertEquals("2 mm", (session.part.features.last().definition as FeatureDefinition.Blend).size, "one undo, back to 2 mm")
     }
 
     @Test
@@ -62,6 +67,30 @@ class BlendCommandTest {
         assertTrue(workspace.runCommand(Commands.CHAMFER))
         assertEquals(BlendShape.CHAMFER, (session.part.features.last().definition as FeatureDefinition.Blend).shape)
         assertEquals(emptyList(), session.evaluation.problems)
+    }
+
+    @Test
+    fun aPickedFaceIsBlendedAllRoundAndKeptAsTheFace() {
+        val top = session.evaluation.bodies.getValue(BodyId("F1")).faces.single { it.name == FaceName("F1.top") }
+        session.view.select(Selection.Faces(listOf(FaceKey("F1", top))))
+        assertTrue(workspace.available(Commands.FILLET) && workspace.available(Commands.CHAMFER), "a face is blended as its edges are")
+        assertTrue(workspace.runCommand(Commands.FILLET))
+        val blend = session.part.features.last().definition as FeatureDefinition.Blend
+        assertEquals(FeatureDefinition.Blend(emptyList(), "2 mm", BlendShape.FILLET, faces = listOf(FaceReference("F1.top"))), blend)
+        assertEquals(emptyList(), session.evaluation.problems)
+        val rounds = session.evaluation.bodies.getValue(BodyId("F1")).faces.count { it.name.value.startsWith("F2[") }
+        assertTrue(rounds >= 4, "a round face for each of the top's four edges: $rounds")
+    }
+
+    @Test
+    fun aPickedVolumeIsBlendedOnEveryEdge() {
+        session.view.select(Selection.Body(BodyId("F1")))
+        assertTrue(workspace.runCommand(Commands.CHAMFER))
+        val blend = session.part.features.last().definition as FeatureDefinition.Blend
+        assertEquals(listOf(BodyId("F1")), blend.bodies)
+        assertEquals(emptyList(), session.evaluation.problems)
+        val bands = session.evaluation.bodies.getValue(BodyId("F1")).faces.count { it.name.value.startsWith("F2[") }
+        assertTrue(bands >= 12, "a band for each of the block's twelve edges: $bands")
     }
 }
 
