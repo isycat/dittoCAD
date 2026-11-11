@@ -39,4 +39,8 @@ kotlin {
 }
 
 // Tests never open a window or touch the machine's keyboard and mouse.
-tasks.named<Test>("jvmTest") { systemProperty("java.awt.headless", "true") }
+// The interface's tests are the build's slowest on the JVM (about 450 s of test time): four forks rather than two.
+tasks.named<Test>("jvmTest") {
+    systemProperty("java.awt.headless", "true")
+    maxParallelForks = 4
+}

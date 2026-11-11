@@ -41,6 +41,13 @@ data class MassProperties(val volume: Double, val area: Double, val centroid: Ve
     }
 }
 
+/**
+ * The area [this] face's loops bound on its surface, by the integral its solid's area is the sum of. A face whose
+ * boundary runs the wrong way round it, or once round a surface that closes on itself with no second ring to bound a
+ * band with, comes out less than nothing.
+ */
+internal fun Face.boundedArea(): Double = -boundaryIntegral().area
+
 /** The integrals one point, piece or face contributes: volume, area and the first moment `∫ p dV`. */
 private data class Integrals(val volume: Double, val area: Double, val moment: Vec3) {
     operator fun plus(other: Integrals) = Integrals(volume + other.volume, area + other.area, moment + other.moment)

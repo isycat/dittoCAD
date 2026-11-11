@@ -97,3 +97,30 @@ val stepBench by tasks.registering(JavaExec::class) {
     outputs.file(output)
     outputs.upToDateWhen { false }
 }
+
+/**
+ * Times meshing one STEP file's solids one by one:
+ * `gradlew :dittocad-bench:stepMeshBench -Pstep=<file> [-PstepLimit=<seconds>] [-PstepChord=<mm>] [-PstepOnly=4,16]`.
+ * The file is only read. Results go to build/bench/step-mesh.md.
+ */
+val stepMeshBench by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Times meshing a STEP file's solids one by one and writes build/bench/step-mesh.md."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dittocad.bench.BenchmarksKt")
+    val output = layout.buildDirectory.file("bench/step-mesh.md").get().asFile
+    val file = providers.gradleProperty("step")
+    val limit = providers.gradleProperty("stepLimit").orElse("60")
+    val chord = providers.gradleProperty("stepChord").orElse("0.02")
+    val only = providers.gradleProperty("stepOnly").orElse("")
+    val faces = providers.gradleProperty("stepFaces").orElse("")
+    argumentProviders.add(
+        CommandLineArgumentProvider {
+            listOf(output.path, "stepMesh", file.get(), limit.get(), chord.get(), only.get(), faces.get())
+        },
+    )
+    jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
+    maxHeapSize = "4g"
+    outputs.file(output)
+    outputs.upToDateWhen { false }
+}

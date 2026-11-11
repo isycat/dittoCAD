@@ -230,6 +230,15 @@ private fun Face.scanRange(): Pair<Double, Double> {
 /** Scan levels as fractions of the face's extent, spread so that the first few already sample the whole range. */
 private val LEVEL_ORDER = listOf(0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875, 0.0625, 0.3125, 0.6875, 0.9375)
 
+/**
+ * The area this face's loops bound in its surface's parameters, `-∮ v du` round each as it is drawn there, counted the
+ * way the face looks: more than nothing for loops that keep the face on their left, contractible ones and a pair of
+ * rings alike. It is read from a few points of each edge, at the cost of finding their parameters.
+ */
+internal fun Face.parameterArea(): Double = (if (forward) 1.0 else -1.0) * loops.sumOf { loop ->
+    -loop.parameterPolyline(surface).zipWithNext { a, b -> (a.y + b.y) * (b.x - a.x) / 2 }.sum()
+}
+
 /** The loop as points in surface parameters, with u running continuously where it is periodic. */
 internal fun Loop.parameterPolyline(surface: Surface): List<Vec2> {
     val samples = coedges.flatMap { coedge ->

@@ -1,0 +1,89 @@
+package dittocad.kernel
+
+import dittocad.kernel.blend.Blends
+import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Vertex
+import kotlin.math.PI
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * Solids that are wrong though every edge of theirs is used once each way, lies on its faces and closes its loops: the
+ * check finds them by what their faces bound. A corner blend returned one, its volume 2% short, that only a test of
+ * its reflection caught (a prism over a parallelogram, its top front edge filleted, then the three edges at a corner).
+ */
+class WrongFaceCheckTest {
+    /** [body] with each edge [swapped] names in place of the one it names, in every loop that uses it. */
+    private fun Body.with(swapped: Map<Edge, Edge>) = Body(
+        faces.map { face ->
+            Face(
+                face.surface,
+                face.forward,
+                face.loops.map { loop -> Loop(loop.coedges.map { Coedge(swapped[it.edge] ?: it.edge, it.forward) }) },
+                face.name,
+            )
+        },
+    )
+
+    /**
+     * A box with one edge filleted, and the same with the fillet's two arcs run the long way round between the same
+     * ends: the fillet's boundary then goes once round its cylinder and bounds, not a quarter of it, but the three
+     * quarters left less the whole.
+     */
+    @Test
+    fun aFaceWhoseArcsRunTheLongWayRoundIsFound() {
+        val box = Solids.box(Vec3(30.0, 20.0, 10.0), "b").orThrow()
+        val rounded = Blends.fillet(box, Blends.edgesBetween(box, FaceName("b.top"), FaceName("b.side0")), 4.0, "f").orThrow()
+        assertEquals(emptyList(), BodyCheck.findings(rounded), "the filleted box")
+        val fillet = rounded.faces.single { it.surface is Cylinder }
+        val arcs = fillet.edges.filter { it.curve is Circle }
+        assertEquals(2, arcs.size, "the fillet's arcs")
+        val wrong = rounded.with(
+            arcs.associateWith { arc ->
+                val turn = if (arc.end > arc.start) -2 * PI else 2 * PI
+                Edge(arc.curve, arc.start, arc.end + turn, arc.startVertex, arc.endVertex)
+            },
+        )
+        val findings = BodyCheck.findings(wrong)
+        assertTrue(findings.any { fillet.name in it.faces && "bounds no area" in it.message }, "the fillet is found: $findings")
+    }
+
+    /**
+     * A face on a B-spline surface, whose area is read in the surface's parameters: its boundary the right way round
+     * bounds it, and the same edges the other way round bound nothing.
+     */
+    @Test
+    fun aBSplineFaceWhoseBoundaryRunsTheWrongWayIsFound() {
+        val corners = listOf(Vec3(0.0, 0.0, 0.0), Vec3(4.0, 0.0, 0.0), Vec3(4.0, 3.0, 0.8), Vec3(0.0, 3.0, 0.0))
+        val twisted = BSplineSurface(1, 1, STRAIGHT, STRAIGHT, listOf(listOf(corners[0], corners[3]), listOf(corners[1], corners[2])))
+        val vertices = corners.map(::Vertex)
+        val edges = vertices.indices.map { i ->
+            val (from, to) = vertices[i] to vertices[(i + 1) % vertices.size]
+            (to.position - from.position).let { Edge(Line(from.position, it.normalized()), 0.0, it.length, from, to) }
+        }
+        val round = Loop(edges.map { Coedge(it, true) })
+        val back = Loop(edges.asReversed().map { Coedge(it, false) })
+        val found = { loop: Loop ->
+            BodyCheck.findings(Body(listOf(Face(twisted, true, listOf(loop), FaceName("patch"))))).filter { "bounds no area" in it.message }
+        }
+        assertEquals(emptyList(), found(round), "the patch as it is")
+        assertEquals(1, found(back).size, "the patch with its boundary the wrong way round")
+    }
+
+    private companion object {
+        val STRAIGHT = listOf(0.0, 0.0, 1.0, 1.0)
+    }
+}

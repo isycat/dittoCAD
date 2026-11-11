@@ -117,7 +117,9 @@ internal class TouchingMitre(
         )
         val foot = Vertex(farFoot)
         val seam = along(seam(start, meeting.position), start, meeting, vertex.position)
-        val cut = along(sectionNear(far.surface, nearFace.surface, meeting.position, far.size, tolerance), meeting, foot, vertex.position)
+        val ends = listOf(meeting.position, foot.position)
+        val section = sectionNear(far.surface, nearFace.surface, meeting.position, far.size, tolerance, ends)
+        val cut = along(section, meeting, foot, vertex.position)
         return Joint(
             ends = mapOf(g to foot),
             contacts = mapOf(

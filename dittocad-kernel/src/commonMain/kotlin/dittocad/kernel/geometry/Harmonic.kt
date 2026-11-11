@@ -1,6 +1,7 @@
 package dittocad.kernel.geometry
 
 import kotlin.math.abs
+import kotlin.math.cbrt
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -49,21 +50,33 @@ internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Doubl
      * The zeros within one turn from zero, isolated by halving: a span whose midpoint value exceeds what the slope and
      * the second derivative's bound allow over its half-width holds none, a span whose slope cannot reach zero holds
      * at most one, found where the sign changes. A span narrower than [ROOT_WIDTH] that is neither is a double zero.
+     * A harmonic that does not vary has no zero to isolate: it is nowhere zero, or zero at every angle alike. The second
+     * derivative over a span is bounded by its size at the middle and the third's bound over the half-width, so a span
+     * beside a zero of higher order, where slope and second derivative vanish together, is settled once it is a
+     * fraction as wide as it is far from the zero, not the square of that.
      */
-    fun zeros(): List<Zero> = (0 until START_SPANS).flatMap { zerosIn(TWO_PI * it / START_SPANS, TWO_PI * (it + 1) / START_SPANS) }
+    fun zeros(): List<Zero> = if (bend == 0.0) emptyList() else isolated()
+
+    /** A bound on the third derivative's size. */
+    private val twist: Double get() = abs(c1) + abs(s1) + THIRD_BEND * (abs(c2) + abs(s2))
+
+    private fun isolated(): List<Zero> = (0 until START_SPANS)
+        .flatMap { zerosIn(TWO_PI * it / START_SPANS, TWO_PI * (it + 1) / START_SPANS) }
         .fold(emptyList<Zero>()) { kept, zero -> if (kept.isNotEmpty() && zero.at - kept.last().at <= MERGE) kept else kept + zero }
         .let(::doubled)
 
     /**
      * Near a double zero the values lie within rounding of zero over a span as wide as √(noise / bend), where their
-     * slope is no larger than √(noise · bend): zeros found there are one double zero, at their middle.
+     * slope is no larger than √(noise · bend): zeros found there are one double zero, at their middle. Near a zero of
+     * order three, where the bend vanishes too, they lie within rounding over ∛(noise / twist), which is wider.
      */
     private fun doubled(found: List<Zero>): List<Zero> {
         val flat = sqrt(noise * bend) * FLAT_SLOPES
+        val spread = maxOf(DOUBLE_SPREAD, cbrt(noise / twist) * FLAT_SLOPES)
         val faint = { zero: Zero -> zero.double || abs(rate(zero.at)) <= flat }
         return found.fold(emptyList<List<Zero>>()) { groups, zero ->
             val joins =
-                groups.lastOrNull()?.last()?.let { last -> faint(last) && faint(zero) && zero.at - last.at <= DOUBLE_SPREAD } == true
+                groups.lastOrNull()?.last()?.let { last -> faint(last) && faint(zero) && zero.at - last.at <= spread } == true
             if (joins) groups.dropLast(1) + listOf(groups.last() + zero) else groups + listOf(listOf(zero))
         }.map { group ->
             if (group.size == 1 &&
@@ -81,9 +94,10 @@ internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Doubl
         val half = (to - from) / 2
         val value = this(middle)
         val slope = rate(middle)
+        val bent = minOf(bend, abs(bendAt(middle)) + twist * half)
         return when {
-            abs(value) > abs(slope) * half + bend * half * half / 2 + noise -> emptyList()
-            abs(slope) > bend * half + noise -> {
+            abs(value) > abs(slope) * half + bent * half * half / 2 + noise -> emptyList()
+            abs(slope) > bent * half + noise -> {
                 val (atFrom, atTo) = this(from) to this(to)
                 if ((atFrom <= 0.0) != (atTo <= 0.0)) listOf(Zero(monotoneRoot(::invoke, from, to), double = false)) else emptyList()
             }
@@ -105,6 +119,9 @@ internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Doubl
 
         /** How many times an evaluation's rounding a minimum may stand above zero and still be a zero rounding lifted. */
         const val GRAZE_NOISES = 64.0
+
+        /** The third derivative of cos 2θ and sin 2θ against their size. */
+        const val THIRD_BEND = 8.0
 
         /** The rate of cos 2θ and sin 2θ against their size. */
         const val DOUBLE_ANGLE = 2.0

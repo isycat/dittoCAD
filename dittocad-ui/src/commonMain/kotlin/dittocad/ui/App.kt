@@ -35,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -111,6 +112,11 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
     // The code theme is made once, as the window opens, and again only when another is chosen.
     LaunchedEffect(workspace.codeThemes) { workspace.codeThemes.load() }
     LaunchedEffect(workspace.fileTypes) { workspace.fileTypes.look() }
+    // Keys the platform delivers no key event for go to the keymap as any other keys do.
+    DisposableEffect(workspace) {
+        val stop = UndeliveredKeys.take(workspace::runKeys)
+        onDispose { stop() }
+    }
     DittoTheme {
         CompositionLocalProvider(
             LocalTyping provides typing,

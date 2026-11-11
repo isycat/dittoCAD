@@ -41,6 +41,17 @@ class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
         }
     }
 
+    override suspend fun choose(name: String, forms: List<FileForm>): String? {
+        val (first, others) = forms.first() to forms.drop(1)
+        return NativeFileDialogs.saveFile(
+            owner(),
+            "Save as",
+            fileName = "$name.${first.extension}",
+            filter = FileTypeFilter(first.kind, first.extension),
+            alsoAs = others.map { FileTypeFilter(it.kind, it.extension) },
+        )?.path
+    }
+
     override suspend fun write(bytes: ByteArray, name: String, place: String?, form: FileForm): SavedFile? {
         val file = place?.let(::File)
             ?: NativeFileDialogs.saveFile(

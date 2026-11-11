@@ -1,9 +1,11 @@
 package dittocad.kernel.check
 
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.exact.Predicates
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.closings
 import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -13,6 +15,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.facesOutwardAt
 import dittocad.kernel.topology.interiorPoints
+import dittocad.kernel.topology.parameterArea
 import dittocad.numbers.Message
 import kotlin.math.abs
 
@@ -32,6 +35,7 @@ object BodyCheck {
             edgeUses(body, tolerance) +
             geometry(body, tolerance) +
             simpleBoundaries(body) +
+            boundedAreas(body, tolerance) +
             euler(body) +
             orientation(body, tolerance)
     }
@@ -100,6 +104,27 @@ object BodyCheck {
             }.firstOrNull { first.crosses(it) }?.let { first }
         }
         crossing?.let { Finding("the boundary of ${face.name} crosses itself", plane.point((it.from + it.to) * HALF), listOf(face.name)) }
+    }
+
+    /**
+     * Every face's loops bound an area on its surface. A boundary that runs the wrong way round its face, or the long
+     * way round a surface that closes on itself, bounds what is left of the surface instead, and its area comes out
+     * less than nothing: every edge of such a face can be used rightly and lie on it, and the solid's volume still be
+     * wrong. Where the surface is a formula the area is integrated; where its points are found by a search, as a
+     * B-spline's, the integral would cost more than all the rest of the check, and the area is read in the surface's
+     * parameters from a few points of each edge. A searched surface that closes to a point is not asked.
+     */
+    private fun boundedAreas(body: Body, tolerance: Tolerance): List<Finding> = body.faces.mapNotNull { face ->
+        val bounds = when {
+            !face.surface.isSearched -> face.boundedArea() >= -tolerance.linear * face.bounds.size.length
+            face.surface.closings().isNotEmpty() -> true
+            else -> outcomeOf { face.parameterArea() }.orNull()?.let { it >= 0.0 } ?: true
+        }
+        Finding(
+            "the boundary of ${face.name} bounds no area: it runs the wrong way round the face, or the long way round its surface",
+            face.bounds.center,
+            listOf(face.name),
+        ).takeIf { !bounds }
     }
 
     private class Piece(val ring: Int, val index: Int, val size: Int, val from: Vec2, val to: Vec2) {

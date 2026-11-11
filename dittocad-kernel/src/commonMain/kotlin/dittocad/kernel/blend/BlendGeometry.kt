@@ -8,6 +8,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Vec3
@@ -57,15 +58,35 @@ internal fun section(surface: Surface, plane: Plane, tolerance: Tolerance): Curv
     )
 }
 
-/** The edge along [curve] between two of its points; on a closed curve, the arc whose middle lies nearer the corner [near]. */
+/**
+ * The edge along [curve] between two of its points; on a closed curve, the arc whose middle lies nearer the corner [near].
+ * A branch that leaves a touching point and comes back to it is closed too, though its parameter does not wrap: a point
+ * at the touching point is at both its ends, and the edge runs from the end that keeps its middle nearer the corner.
+ */
 internal fun along(curve: Curve, from: Vertex, to: Vertex, near: Vec3): Edge {
     val a = curve.parameter(from.position)
     val b = curve.parameter(to.position)
-    val period = curve.period ?: return if (a < b) Edge(curve, a, b, from, to) else Edge(curve, b, a, to, from)
+    val period = curve.period ?: return loopEnds(curve, from, to)?.let { (ends, fromThere) ->
+        val (start, end) = ends.map { at -> if (fromThere) at to b else a to at }
+            .minBy { (start, end) -> curve.point((start + end) / 2).distanceTo(near) }
+        if (start < end) Edge(curve, start, end, from, to) else Edge(curve, end, start, to, from)
+    } ?: if (a < b) Edge(curve, a, b, from, to) else Edge(curve, b, a, to, from)
     val ahead = a + wrapped(b - a, 0.0, period)
     val back = b + wrapped(a - b, 0.0, period)
     val aheadIsNear = curve.point((a + ahead) / 2).distanceTo(near) <= curve.point((b + back) / 2).distanceTo(near)
     return if (aheadIsNear) Edge(curve, a, ahead, from, to) else Edge(curve, b, back, to, from)
+}
+
+/**
+ * Both ends of [curve]'s parameter, and whether [from] rather than [to] lies there, where the curve is a branch that
+ * comes back to the touching point it left and one of the two lies at that point; null otherwise.
+ */
+private fun loopEnds(curve: Curve, from: Vertex, to: Vertex): Pair<List<Double>, Boolean>? {
+    val branch = curve as? TouchingBranch ?: return null
+    val node = branch.point(0.0)
+    val closes = node.distanceTo(branch.point(branch.span)) <= Tolerance.DEFAULT.linear
+    val there = listOf(from, to).map { it.position.distanceTo(node) <= Tolerance.DEFAULT.linear }
+    return (listOf(0.0, branch.span) to there.first()).takeIf { closes && there.count { it } == 1 }
 }
 
 /** The straight edge from one vertex to another. */

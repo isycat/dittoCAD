@@ -8,9 +8,11 @@ import dittocad.ui.BrowserDocumentFiles
 import dittocad.ui.SampleModel
 import dittocad.ui.Session
 import dittocad.ui.StoragePreferences
+import dittocad.ui.UndeliveredKeys
 import dittocad.ui.Workspace
 import kotlinx.browser.document
 import kotlinx.browser.window
+import org.w3c.dom.events.KeyboardEvent
 import org.w3c.dom.events.MouseEvent
 
 /** The browser app: the same interface as the desktop's, filling the page. */
@@ -23,9 +25,27 @@ fun main() {
     listOf("mousedown", "mouseup", "auxclick").forEach { type ->
         window.addEventListener(type) { event -> if (event.unsafeCast<MouseEvent>().button.toInt() in SIDE_BUTTONS) event.preventDefault() }
     }
+    // Alt with a letter or digit reaches no key handler in Compose for the web, which takes it for typing; off a Mac it
+    // types nothing, so it goes to the app as the keys it is, before anything else on the page sees it.
+    if (!window.navigator.platform.startsWith("Mac")) {
+        document.addEventListener("keydown", { event ->
+            val keys = altLetter(event.unsafeCast<KeyboardEvent>())
+            if (keys != null && UndeliveredKeys.deliver(keys)) {
+                event.preventDefault()
+                event.stopPropagation()
+            }
+        }, true)
+    }
     // A click that moves the page's focus onto the app, after typing in a field, counts as any other.
     focusCanvasOnPress()
     ComposeViewport(checkNotNull(document.body) { "The page has no body" }) { App(workspace) }
+}
+
+/** [key] as the keymap writes it where it is Alt with a letter or digit, Shift or not; null for any other press. */
+private fun altLetter(key: KeyboardEvent): String? {
+    val name = key.code.removePrefix("Key").removePrefix("Digit").takeIf { it.length == 1 && it != key.code }
+    val alone = key.altKey && !key.ctrlKey && !key.metaKey
+    return name?.takeIf { alone }?.let { (if (key.shiftKey) "Shift+" else "") + "Alt+" + it }
 }
 
 // The buttons the browser numbers 3 and 4: back and forward.

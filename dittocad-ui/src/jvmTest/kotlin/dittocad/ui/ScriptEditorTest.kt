@@ -192,6 +192,55 @@ class ScriptEditorTest {
         assertEquals("if (a) {}", value.text, "Ctrl+Y redoes it")
     }
 
+    @Test
+    fun altJAddsACaretAtEachNextPlaceAndTypingGoesInAtEvery() = runComposeUiTest {
+        var value by mutableStateOf(TextFieldValue("val a = a + ab", TextRange(4)))
+        setContent {
+            DittoTheme {
+                ScriptEditor(value, { value = it }, scripts, emptyMap(), oneDarkPro, run = {}, Modifier.fillMaxWidth().height(220.dp))
+            }
+        }
+        val field = onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(SCRIPT_EDITOR)))
+        field.requestFocus()
+        waitForIdle()
+        repeat(2) {
+            field.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.J) } }
+            waitForIdle()
+        }
+        assertEquals(TextRange(8, 9), value.selection, "the next a as a whole word, ab left alone")
+        field.performTextInput("b")
+        waitForIdle()
+        assertEquals("val b = b + ab", value.text, "typed at both")
+        field.performKeyInput { pressKey(Key.DirectionLeft) }
+        field.performKeyInput { pressKey(Key.Backspace) }
+        waitForIdle()
+        assertEquals("valb =b + ab", value.text, "the caret moved and Backspace made at both")
+        field.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Z) } }
+        waitForIdle()
+        assertEquals("val b = b + ab", value.text, "undone as one, leaving one caret")
+        field.performTextInput("c")
+        waitForIdle()
+        assertEquals(1, value.text.count { it == 'c' }, "after Escape, one caret: ${value.text}")
+    }
+
+    /** A browser gives Alt and a letter to no key handler: the page hands them on, and the editor with the keyboard takes its own. */
+    @Test
+    fun altJHandedOnByThePageSelectsAsTheKeyDoes() = runComposeUiTest {
+        var value by mutableStateOf(TextFieldValue("val a = a", TextRange(4)))
+        setContent {
+            DittoTheme {
+                ScriptEditor(value, { value = it }, scripts, emptyMap(), oneDarkPro, run = {}, Modifier.fillMaxWidth().height(220.dp))
+            }
+        }
+        assertTrue(!UndeliveredKeys.deliver("Alt+J"), "without the keyboard, the editor takes nothing")
+        onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(SCRIPT_EDITOR))).requestFocus()
+        waitForIdle()
+        assertTrue(UndeliveredKeys.deliver("Alt+J"))
+        waitForIdle()
+        assertEquals(TextRange(4, 5), value.selection)
+        assertTrue(!UndeliveredKeys.deliver("Alt+K"), "keys not its own are left to others")
+    }
+
     private fun androidx.compose.ui.test.SemanticsNodeInteraction.assertExistsUnmerged() = assertTrue(
         runCatching { fetchSemanticsNode() }.isSuccess,
         "the suggestion is listed",

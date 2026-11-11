@@ -320,8 +320,7 @@ private fun solverTimings(): List<Timing> {
  * 25-plate part alone.
  */
 fun main(args: Array<String>) {
-    if (args.getOrNull(1) == "step") {
-        val report = stepReport(args[2], args.getOrNull(3)?.toLong() ?: DEFAULT_STEP_LIMIT)
+    stepReportFor(args)?.let { report ->
         print(report)
         File(args[0]).apply { parentFile.mkdirs() }.writeText(report)
         exitProcess(0)
@@ -362,7 +361,6 @@ fun main(args: Array<String>) {
 }
 
 private const val STEP = 1e-3
-private const val DEFAULT_STEP_LIMIT = 120L
 private const val GRID = 5.0
 private const val GRID_CASES = 100
 private const val CHORD = 0.02

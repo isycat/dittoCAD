@@ -79,6 +79,9 @@ internal class Triangulation(initial: List<Vec2>) {
         return index
     }
 
+    /** Whether the side between points [a] and [b] is one the triangulation was made to keep: a piece of the boundary. */
+    fun isConstrained(a: Int, b: Int): Boolean = key(a, b) in constrained
+
     /** Makes the segment between points [a] and [b] an edge of the triangulation that later insertions keep. */
     fun constrain(a: Int, b: Int) {
         if (a == b) return

@@ -46,11 +46,12 @@ import dittocad.kernel.topology.Face
 import dittocad.numbers.Message
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.acos
+import kotlin.math.asin
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.round
+import kotlin.math.sqrt
 
 /** Triangles of one face in model space; triangles wind counterclockwise about the outward normal. */
 class FaceMesh(val face: Face, val positions: List<Vec3>, val normals: List<Vec3>, val triangles: IntArray)
@@ -107,7 +108,7 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
             is ConicalSpiral -> ceil(span / turnFor(curve.rho + abs(curve.rhoRate) * maxOf(abs(edge.start), abs(edge.end))))
             is IntersectionCurve -> ceil(curve.chords(edge.start, edge.end, ::chordsFor))
             // Its speed is least between its ends, so the span times the faster end's speed bounds its length.
-            is BSplineCurve -> curve.division(edge.start, edge.end, ::chordsFor).size - 1.0
+            is BSplineCurve -> curve.divisions(edge.start, edge.end, ::chordsFor)
             is Parabola -> {
                 val radius = 1.0 / curve.curvatureBound
                 val length = abs(span) * maxOf(curve.derivative(edge.start).length, curve.derivative(edge.end).length)
@@ -131,12 +132,16 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
         length / ((1.0 / curvature) * turnFor(1.0 / curvature))
     }
 
+    /**
+     * The turn of an arc of [radius] whose chord strays from it by the tolerance. Its half-angle's sine is taken, not
+     * the cosine of the whole: on an arc all but straight the cosine rounds to one, and the turn to nothing.
+     */
     private fun turnFor(radius: Double): Double =
-        if (chordTolerance >= radius) maxTurn else minOf(maxTurn, 2.0 * acos(1.0 - chordTolerance / radius))
+        if (chordTolerance >= radius) maxTurn else minOf(maxTurn, QUARTERS * asin(sqrt(chordTolerance / (2.0 * radius))))
 
     private fun meshFace(face: Face): FaceMesh {
         apexFan(face)?.let { return it }
-        val chart = Chart.of(face)
+        val chart = Chart.of(face, chordTolerance) { bend -> reachAt(1.0 / bend) }
         requireWithinBudget(face, face.edges.sumOf(::steps), "on its boundary")
         val rims = face.loops.map { loop -> loop.coedges.flatMap(::coedgePoints) }
         val loops = rims.map(chart::unwrap)
@@ -285,7 +290,7 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
             // A set-back corner gives no bound on its bending: its edges' pieces measure it instead.
             is SetbackPatch -> 0.0
             // Measured over a spread of its points; the refinement checks every triangle against the surface itself.
-            is BSplineSurface -> reachAt(1.0 / surface.bend)
+            is BSplineSurface -> reachAt(1.0 / surface.bend(chordTolerance))
             // Measured on the chart's own points: the face's bounds would trace its edges' extremes.
             is Pipe -> if (surface.rate == 0.0) {
                 reachAt(1.0 / surface.curvatureBound(chart.point(points.first()), points.maxOf { it.distanceTo(points.first()) }))
@@ -330,8 +335,12 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
             // from the chart's centre on the surface, square to the surface there.
             is Pipe, is Ruled, is SetbackPatch -> strayingAt(corners, chart)
             // A triangle laid across a crease strays most along its sides, so their middles are measured with its centre.
-            is BSplineSurface -> (listOf(corners) + corners.indices.map { listOf(corners[it], corners[(it + 1) % TRIANGLE]) })
-                .maxOf { strayingAt(it, chart) }
+            // A side on the boundary is a piece of an edge, which the edge's own division keeps to its curve: no point
+            // put inside the face would part it, so refinement is not asked to.
+            is BSplineSurface -> (
+                listOf(corners) + corners.indices.filterNot { triangulation.isConstrained(triangle[it], triangle[(it + 1) % TRIANGLE]) }
+                    .map { listOf(corners[it], corners[(it + 1) % TRIANGLE]) }
+                ).maxOf { strayingAt(it, chart) }
         }
     }
 
@@ -349,6 +358,9 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
         /** Pieces across a chamfer's end, from its contact on one face to the other. */
         const val SECTION_STEPS = 8.0
         const val TRIANGLE = 3
+
+        /** A chord's stray is its arc's radius times twice the squared sine of a quarter of its turn. */
+        const val QUARTERS = 4.0
         const val HALF = 0.5
         const val REFINEMENT_ALLOWANCE = 4.0
 
@@ -605,9 +617,10 @@ private class Chart(
         /**
          * The chart of [face]'s surface. Cylinders and cones are straight along v, so a triangle there may run far along
          * v and still keep to the surface: their charts are drawn shortened along v, which lets triangles grow long
-         * along the rulings instead of being refined as if the surface curved that way too.
+         * along the rulings instead of being refined as if the surface curved that way too. [reach] gives the length a
+         * chord may have on a surface bending so much, within [tolerance].
          */
-        fun of(face: Face): Chart = when (val surface = face.surface) {
+        fun of(face: Face, tolerance: Double, reach: (Double) -> Double): Chart = when (val surface = face.surface) {
             is Plane -> Chart(face, 1.0, null)
             is Cylinder -> Chart(face, surface.radius, surface.radius * surface.periodU, RULED_SHORTENING)
             is Sphere -> Chart(face, surface.radius, surface.radius * surface.periodU, surface.radius)
@@ -626,8 +639,18 @@ private class Chart(
                 Chart(face, speed, surface.periodU?.let { it * speed }, surface.radius, curved = true)
             }
             is SetbackPatch -> Chart(face, surface.scale, null, surface.scale, curved = true)
-            is BSplineSurface -> Chart(face, surface.speedU, surface.periodU?.let { it * surface.speedU }, surface.speedV, curved = true)
+            // A fillet or a sweep bends across itself and hardly along: its chart is drawn shortened along the way it
+            // bends less, by as much as a chord may be longer that way, so its triangles grow long along it. Where the
+            // surface twists between the two ways the refinement, which measures every triangle, cuts them shorter.
+            is BSplineSurface -> {
+                val (alongU, alongV) = reach(surface.bendAlongU(tolerance)) to reach(surface.bendAlongV(tolerance))
+                val (scaleU, scaleV) = surface.speedU * shortening(alongU, alongV) to surface.speedV * shortening(alongV, alongU)
+                Chart(face, scaleU, surface.periodU?.let { it * scaleU }, scaleV, curved = true)
+            }
         }
+
+        /** How much shorter a chart is drawn along the way a chord may be [own] long, the other way's chords [other] long. */
+        private fun shortening(own: Double, other: Double): Double = if (own <= other) 1.0 else maxOf(RULED_SHORTENING, other / own)
 
         /** How far from its cone's axis the face's edges reach, at their ends and middles. */
         private fun widestAbout(face: Face, cone: Cone): Double = face.edges.flatMap { edge ->

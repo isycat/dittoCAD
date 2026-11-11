@@ -273,22 +273,44 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
     /**
      * The parameters dividing the curve from [from] up to [to] into chords, as many to each smooth stretch as
      * [perPiece] counts ([chords]): a crease between them is always one of the parameters, since a chord across a
-     * corner of the curve would cut the corner off.
+     * corner of the curve would cut the corner off. Within a stretch each chord takes an even share of that count, not
+     * of the parameter: where the parameter runs fast or the curve bends more, the chords are shorter in it.
      */
     internal fun division(from: Double, to: Double, perPiece: (Double, Double) -> Double): List<Double> =
         listOf(from) + (listOf(from) + basis.creases.filter { it > from && it < to } + to).zipWithNext().flatMap { (a, b) ->
-            val pieces = max(1, ceil(chords(a, b, perPiece)).toInt())
-            (1..pieces).map { a + (b - a) * it / pieces }
+            // Cut finer than the count needs: between two cuts the chords are placed as if the curve asked evenly.
+            val cuts = listOf(a) + cuts(a, b).zipWithNext().flatMap { (low, high) -> (1..FINER).map { low + (high - low) * it / FINER } }
+            val needs = needs(cuts, perPiece)
+            // How many chords the stretch asks for up to each of its cuts.
+            val reached = needs.runningFold(0.0, Double::plus)
+            // As many chords as were counted ([divisions]), from the curve's bend over its wider cuts.
+            val pieces = max(1.0, ceil(chords(a, b, perPiece))).toInt()
+            (1 until pieces).map { piece ->
+                val target = reached.last() * piece / pieces
+                val cut = reached.indexOfLast { it <= target }.coerceAtMost(needs.lastIndex)
+                val share = if (needs[cut] > 0.0) ((target - reached[cut]) / needs[cut]).coerceIn(0.0, 1.0) else 0.0
+                cuts[cut] + (cuts[cut + 1] - cuts[cut]) * share
+            } + b
         }
+
+    /** How many chords [division] makes, counted before any is made: a count past any mesh's use is refused, not built. */
+    internal fun divisions(from: Double, to: Double, perPiece: (Double, Double) -> Double): Double = (
+        listOf(from) + basis.creases.filter {
+            it > from && it < to
+        } + to
+        ).zipWithNext { a, b -> max(1.0, ceil(chords(a, b, perPiece))) }.sum()
 
     /**
      * The sum of [perPiece] over the curve from [from] to [to], cut at its spread of parameters, each piece given by its
      * chord's length and the most it bends at its ends and middle.
      */
-    internal fun chords(from: Double, to: Double, perPiece: (Double, Double) -> Double): Double = cuts(from, to).zipWithNext { a, b ->
+    internal fun chords(from: Double, to: Double, perPiece: (Double, Double) -> Double): Double = needs(cuts(from, to), perPiece).sum()
+
+    /** What [perPiece] counts for the curve between each of [cuts] and the next. */
+    private fun needs(cuts: List<Double>, perPiece: (Double, Double) -> Double): List<Double> = cuts.zipWithNext { a, b ->
         val bend = listOf(a, (a + b) / 2, b).maxOf { t -> jet(t).let { bending(it.first, it.second).length } }
         perPiece(point(a).distanceTo(point(b)), bend)
-    }.sum()
+    }
 
     /** The parameters from [from] to [to] with the curve's spread of parameters between them: each stretch is smooth and short. */
     internal fun cuts(from: Double, to: Double): List<Double> {
@@ -299,6 +321,9 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
 
     private companion object {
         const val NEAREST_STEPS = 24
+
+        /** As many steps between two of the curve's spread of parameters as its chords are placed by. */
+        const val FINER = 4
     }
 }
 
@@ -441,13 +466,12 @@ data class BSplineSurface(
 
     /** The furthest apart two neighbours of that spread of points lie: every point of the surface is this near one of them. */
     private val spread: Double by lazy {
-        val (us, vs) = basisU.samples to basisV.samples
-        us.indices.maxOf { i ->
-            vs.indices.maxOf { j ->
-                val here = point(Vec2(us[i], vs[j]))
+        spreadValues.indices.maxOf { i ->
+            spreadValues[i].indices.maxOf { j ->
+                val here = spreadValues[i][j].point
                 maxOf(
-                    if (i > 0) here.distanceTo(point(Vec2(us[i - 1], vs[j]))) else 0.0,
-                    if (j > 0) here.distanceTo(point(Vec2(us[i], vs[j - 1]))) else 0.0,
+                    if (i > 0) here.distanceTo(spreadValues[i - 1][j].point) else 0.0,
+                    if (j > 0) here.distanceTo(spreadValues[i][j - 1].point) else 0.0,
                 )
             }
         }
@@ -493,8 +517,16 @@ data class BSplineSurface(
         return derivatives(uv + (middle - uv) * INSIDE_STEP).let { (du, dv) -> (du cross dv).normalized() }
     }
 
+    /**
+     * The surface at a spread of its parameters, a row for each along u: its seeds, its speeds and its bend are all
+     * read from these, each point evaluated once.
+     */
+    private val spreadValues: List<List<Value>> by lazy {
+        basisU.samples.map { u -> basisV.samples.map { v -> evaluated(Vec2(u, v), beforeU = false, beforeV = false) } }
+    }
+
     private val seeds: List<Pair<Vec2, Vec3>> by lazy {
-        basisU.samples.flatMap { u -> basisV.samples.map { v -> Vec2(u, v).let { it to point(it) } } }
+        basisU.samples.flatMapIndexed { i, u -> basisV.samples.mapIndexed { j, v -> Vec2(u, v) to spreadValues[i][j].point } }
     }
 
     /** [seeds] in a tree: a file's surface can have thousands. */
@@ -618,28 +650,41 @@ data class BSplineSurface(
     override fun coincidesWith(other: Surface, tolerance: Tolerance, at: Vec3): Boolean = other == this
 
     /** How fast the surface's points move with u, in the mean over a spread of them: the scale of a chart of it along u. */
-    internal val speedU: Double by lazy { seeds.map { derivatives(it.first).first.length }.average() }
+    internal val speedU: Double by lazy { spreadValues.flatten().map { it.du.length }.average() }
 
     /** How fast the surface's points move with v, in the mean over a spread of them. */
-    internal val speedV: Double by lazy { seeds.map { derivatives(it.first).second.length }.average() }
+    internal val speedV: Double by lazy { spreadValues.flatten().map { it.dv.length }.average() }
+
+    /**
+     * Each pair of neighbours of a spread of the surface's points, those along u and those along v: how far apart they
+     * lie, and how far their normals.
+     */
+    private val turns: Pair<List<Pair<Double, Double>>, List<Pair<Double, Double>>> by lazy {
+        val (us, vs) = basisU.samples to basisV.samples
+        // Where the derivatives cross to nothing, at a side closed to a point, the normal is asked for as ever.
+        val normals = spreadValues.mapIndexed { i, row ->
+            row.mapIndexed { j, at -> (at.du cross at.dv).let { if (it.length > 0.0) it.normalized() else normal(Vec2(us[i], vs[j])) } }
+        }
+        val turn = { i: Int, j: Int, k: Int, l: Int ->
+            spreadValues[i][j].point.distanceTo(spreadValues[k][l].point) to normals[i][j].distanceTo(normals[k][l])
+        }
+        us.indices.drop(1).flatMap { i -> vs.indices.map { j -> turn(i - 1, j, i, j) } } to
+            vs.indices.drop(1).flatMap { j -> us.indices.map { i -> turn(i, j - 1, i, j) } }
+    }
 
     /**
      * How sharply the surface bends, measured between neighbours of a spread of its points as the turn of the normal
      * over the distance: a guide to how finely a mesh of it is cut, which the mesh then checks, and no proven bound.
+     * Neighbours no further apart than [least] are left out: where a side of the net closes to a point, or nearly, they
+     * lie as near as rounding and their normals any way at all, and a bend read from them would be without bound.
      */
-    internal val bend: Double by lazy {
-        val (us, vs) = basisU.samples to basisV.samples
-        val turn = { a: Vec2, b: Vec2 -> point(a).distanceTo(point(b)).let { if (it > 0.0) normal(a).distanceTo(normal(b)) / it else 0.0 } }
-        us.indices.maxOf { i ->
-            vs.indices.maxOf { j ->
-                val here = Vec2(us[i], vs[j])
-                maxOf(
-                    if (i > 0) turn(Vec2(us[i - 1], vs[j]), here) else 0.0,
-                    if (j > 0) turn(Vec2(us[i], vs[j - 1]), here) else 0.0,
-                )
-            }
-        }
-    }
+    internal fun bend(least: Double): Double = maxOf(bendAlongU(least), bendAlongV(least))
+
+    /** How sharply the surface bends along u, as [bend] measures it: between neighbours along u alone. */
+    internal fun bendAlongU(least: Double): Double = turns.first.filter { it.first > least }.maxOfOrNull { it.second / it.first } ?: 0.0
+
+    /** How sharply the surface bends along v, as [bend] measures it: between neighbours along v alone. */
+    internal fun bendAlongV(least: Double): Double = turns.second.filter { it.first > least }.maxOfOrNull { it.second / it.first } ?: 0.0
 
     /**
      * The surface as its smooth pieces, one for each stretch between creases along u and along v, each a surface of

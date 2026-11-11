@@ -16,20 +16,61 @@ class BoxTree(private val boxes: List<Aabb>) {
 
     private class Split(override val box: Aabb, val low: Node, val high: Node) : Node
 
-    private val root: Node? = boxes.indices.toList().takeIf { it.isNotEmpty() }?.let(::build)
+    private val root: Node? = if (boxes.isEmpty()) null else build(IntArray(boxes.size) { it }, 0, boxes.size)
 
-    private fun build(indices: List<Int>): Node {
-        val box = indices.map(boxes::get).reduce(Aabb::union)
-        if (indices.size <= LEAF_SIZE) return Leaf(box, indices.toIntArray())
+    /**
+     * The node of the boxes [indices] names from [from] up to [to]. Its halves are the boxes lower and higher along its
+     * longest side, parted in place about their middle one with no sort: a spread of a surface's points, thousands to a
+     * tree and a tree to each surface, is built in the time it takes to read them a few times over.
+     */
+    private fun build(indices: IntArray, from: Int, to: Int): Node {
+        val box = (from + 1 until to).fold(boxes[indices[from]]) { all, at -> all.union(boxes[indices[at]]) }
+        if (to - from <= LEAF_SIZE) return Leaf(box, indices.copyOfRange(from, to))
         val size = box.max - box.min
-        val longest: (Vec3) -> Double = when {
-            size.x >= size.y && size.x >= size.z -> Vec3::x
-            size.y >= size.z -> Vec3::y
-            else -> Vec3::z
+        val axis = when {
+            size.x >= size.y && size.x >= size.z -> 0
+            size.y >= size.z -> 1
+            else -> 2
         }
-        val sorted = indices.sortedBy { longest(boxes[it].min) + longest(boxes[it].max) }
-        val half = sorted.size / 2
-        return Split(box, build(sorted.subList(0, half)), build(sorted.subList(half, sorted.size)))
+        val half = from + (to - from) / 2
+        part(indices, from to to - 1, half, axis)
+        return Split(box, build(indices, from, half), build(indices, half, to))
+    }
+
+    /** Twice the middle of box [index] along [axis]. */
+    private fun place(index: Int, axis: Int): Double = boxes[index].let {
+        when (axis) {
+            0 -> it.min.x + it.max.x
+            1 -> it.min.y + it.max.y
+            else -> it.min.z + it.max.z
+        }
+    }
+
+    /**
+     * Orders [indices] within [span], both ends counted, so that none before place [middle] lies higher along [axis]
+     * than any from it on (Hoare's selection): each pass parts a stretch about one of its boxes and goes on into the
+     * side that holds the middle.
+     */
+    private fun part(indices: IntArray, span: Pair<Int, Int>, middle: Int, axis: Int) {
+        var (low, high) = span
+        while (low < high) {
+            val pivot = place(indices[(low + high) ushr 1], axis)
+            var (rising, falling) = low to high
+            while (rising <= falling) {
+                while (place(indices[rising], axis) < pivot) rising++
+                while (place(indices[falling], axis) > pivot) falling--
+                if (rising <= falling) {
+                    indices[rising] = indices[falling].also { indices[falling] = indices[rising] }
+                    rising++
+                    falling--
+                }
+            }
+            when {
+                middle <= falling -> high = falling
+                middle >= rising -> low = rising
+                else -> return
+            }
+        }
     }
 
     /** The indices, in increasing order, of the boxes holding [point] within [margin]. */

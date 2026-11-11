@@ -1,11 +1,16 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.blend.Section
+import dittocad.kernel.blend.SectionCut
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
 import dittocad.kernel.mesh.Tessellator
@@ -416,6 +421,88 @@ class InterruptedBlendTest {
         // The foot gains its triangle along 24 mm and the top edge loses the same.
         assertNear(before, checkedProperties(mixed).volume, relative = 1e-9, what = "foot and top chamfered 4")
         assertMeshAgrees(mixed)
+    }
+
+    /** The edges of [body] that end at [corner]. */
+    private fun edgesAt(body: Body, corner: Vec3) =
+        body.edges.filter { edge -> listOf(edge.startVertex, edge.endVertex).any { it.position.distanceTo(corner) < 1e-6 } }
+
+    /**
+     * Three fillets at a corner that is not square, on prisms 20 tall over a triangle of 60 degree corners and over a
+     * parallelogram with a sharp and a blunt one. Cut away, with a ball between three planes that are not square, each
+     * corner is the solid the sweep makes of it. Then the corners under an earlier fillet of the top front edge, where
+     * the upright edge ends on that fillet and the sweep finds no corner to build: they are made by the cut.
+     */
+    @Test
+    fun threeFilletsAtACornerThatIsNotSquareAreCutWithABallBetweenItsFaces() {
+        val prism = { points: List<Vec2> -> Solids.extrude(Profile.polygon(points), Frame.WORLD, 20.0, "p").orThrow() }
+        val triangle = prism(listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(20.0, 20.0 * sqrt(3.0))))
+        val parallelogram = prism(listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(60.0, 30.0), Vec2(20.0, 30.0)))
+        val corners = listOf(Vec3(0.0, 0.0, 0.0), Vec3(40.0, 0.0, 0.0))
+        val cut = { body: Body, edges: List<Edge>, radius: Double ->
+            checkNotNull(SectionCut.of(body, edges, Section.Round(radius), "F2", Tolerance.DEFAULT)).result()
+        }
+        listOf(triangle, parallelogram).forEach { body ->
+            corners.forEach { corner ->
+                val swept = checkedProperties(Blends.fillet(body, edgesAt(body, corner), 3.0, "F2").orThrow()).volume
+                val made = cut(body, edgesAt(body, corner), 3.0)
+                assertNear(swept, checkedProperties(made).volume, relative = 1e-9, what = "the corner at $corner, cut and swept")
+                assertMeshAgrees(made)
+            }
+            val front = body.edges.filter { edge ->
+                listOf(edge.startVertex, edge.endVertex).all { it.position.y == 0.0 && it.position.z == 20.0 }
+            }
+            val once = Blends.fillet(body, front, 2.0, "F2").orThrow()
+            val before = checkedProperties(once).volume
+            val plain = checkedProperties(body).volume
+            val under = corners.filter { corner ->
+                // Where the sweep makes a solid of it, that solid is not yet checked here: see the kernel's handover.
+                Blends.fillet(once, edgesAt(once, corner), 2.0, "F3").orNull() != null
+            }
+            assertEquals(corners, under, "both corners under the earlier fillet are filleted")
+            corners.forEach { corner ->
+                val made = cut(once, edgesAt(once, corner), 2.0)
+                val alone = checkedProperties(cut(body, edgesAt(body, corner), 2.0)).volume
+                // The corner's fillets take what they take of the plain prism, less the part of the upright's fillet
+                // the earlier fillet had already taken.
+                val taken = before - checkedProperties(made).volume
+                assertTrue(taken > 0.0 && taken <= plain - alone, "the corner at $corner takes $taken of ${plain - alone}")
+                assertMeshAgrees(made)
+            }
+        }
+    }
+
+    /**
+     * A prism 20 tall over a parallelogram, its top front edge filleted 2 mm, then the three edges at the blunt bottom
+     * corner under it. The upright's fillet ends on the earlier one where their contacts on the front face cross: the
+     * two cylinders touch there, and the curve they meet in leaves that point in a loop that comes back to it. The
+     * sweep once laid the fillet's end the long way round the loop, a solid 515 mm³ short that every check passed. The
+     * cut makes the same corner another way: the two agree.
+     */
+    @Test
+    fun aFilletEndingWhereItTouchesAnEarlierOneRunsTheNearWayRoundTheirCurve() {
+        val base = listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(60.0, 30.0), Vec2(20.0, 30.0))
+        val prism = Solids.extrude(Profile.polygon(base), Frame.WORLD, 20.0, "p").orThrow()
+        val front = prism.edges.filter { edge ->
+            listOf(edge.startVertex, edge.endVertex).all { it.position.y == 0.0 && it.position.z == 20.0 }
+        }
+        val once = Blends.fillet(prism, front, 2.0, "F2").orThrow()
+        val corner = edgesAt(once, Vec3(40.0, 0.0, 0.0))
+        listOf(2.0, 2.5, 3.0).forEach { radius ->
+            val made = Blends.fillet(once, corner, radius, "F3").orThrow()
+            val cut = checkNotNull(SectionCut.of(once, corner, Section.Round(radius), "F3", Tolerance.DEFAULT)).result()
+            val expected = checkedProperties(cut).volume
+            val blends = cut.faces.map { it.name.value }.filter { it.startsWith("F3") }
+            assertTrue(blends.none { "~" in it || "past" in it }, "the cut's blend faces are named for their faces alone: $blends")
+            assertNear(expected, checkedProperties(made).volume, relative = 1e-9, what = "the corner filleted $radius")
+            assertMeshAgrees(made)
+        }
+        // On to twice the earlier fillet's radius: what the fillets take grows evenly, by 8 mm³ more each half millimetre.
+        val volumes = listOf(2.0, 2.5, 3.0, 3.5, 4.0).map { checkedProperties(Blends.fillet(once, corner, it, "F3").orThrow()).volume }
+        val steps = volumes.zipWithNext { larger, smaller -> larger - smaller }
+        steps.zipWithNext { first, second -> second - first }.forEach { growth ->
+            assertNear(8.0, growth, relative = 0.05, what = "the growth of what the fillets take")
+        }
     }
 
     private companion object {

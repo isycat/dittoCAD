@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,6 +56,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isAltPressed
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onPlaced
@@ -78,12 +80,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.isycat.compose.code.Carets
+import com.isycat.compose.code.CodeCarets
 import com.isycat.compose.code.CodeEditing
 import com.isycat.compose.code.CodeHistory
 import com.isycat.compose.code.CodeTheme
 import com.isycat.compose.code.HighlightKey
 import com.isycat.compose.code.KotlinKeys
 import com.isycat.compose.code.Literals
+import com.isycat.compose.code.TextChange
 import com.isycat.compose.code.TextEffect
 import com.isycat.compose.code.TokenStyle
 import dittocad.code.Assist
@@ -111,7 +116,10 @@ const val SCRIPT_SUGGESTIONS = "script-suggestions"
  * ([Assist.renamed]), in a field over it: Enter renames, Escape leaves it. Its keys edit as an IDE's do ([CodeEditing]):
  * brackets and quotes pair, Enter keeps the indent, Tab and Shift+Tab indent and outdent with spaces, Ctrl+/ comments
  * lines, Ctrl+D duplicates, Ctrl+Shift+K deletes lines, Alt+Up and Alt+Down move them, Home goes to the code, Ctrl+C
- * and Ctrl+X with nothing selected take the caret's line, which pastes back in as a line; Ctrl+Z
+ * and Ctrl+X with nothing selected take the caret's line, which pastes back in as a line. Several carets, as JetBrains
+ * IDEs make them ([CodeCarets]): Alt+J selects the word at the caret, then each next place it stands, Alt+Shift+J takes
+ * the last back, Ctrl+Alt+Shift+J selects every place, a click with Alt held adds a caret, Escape leaves the oldest; then
+ * typing and the keys above act at every caret, and the arrows, Home and End move each. Ctrl+Z
  * undoes each edit, Ctrl+Y and Ctrl+Shift+Z redo it ([CodeHistory]). Where [theme] is not ready yet, the code shows in
  * the window's colours.
  */
@@ -149,6 +157,10 @@ fun ScriptEditor(
     val asked = remember { Asked() }
     val copied = remember { CopiedLine() }
     val scope = rememberCoroutineScope()
+    // The selections made before the field's own, oldest first: keys and typing act at these and the field's alike.
+    var others by remember { mutableStateOf(emptyList<TextRange>()) }
+    // Whether Alt+J matches whole words: where it began from a caret, on the word at it.
+    var wholeWords by remember { mutableStateOf(false) }
 
     fun now() = TextFieldValue(state.text.toString(), state.selection)
 
@@ -165,8 +177,24 @@ fun ScriptEditor(
         put(next)
     }
 
+    fun carets() = Carets(state.text.toString(), others + state.selection)
+
+    fun putCarets(next: Carets) {
+        others = next.selections.dropLast(1)
+        put(next.value)
+    }
+
+    // An edit made at every caret, undone as one.
+    fun editEach(change: (TextFieldValue) -> TextFieldValue?) {
+        val next = CodeCarets.editEach(carets(), change)
+        history.record(now(), next.value)
+        asked.offer = false
+        putCarets(next)
+    }
+
     LaunchedEffect(value) {
         if (value != now() && value !in gave) {
+            others = emptyList()
             gave.clear()
             put(value)
         }
@@ -179,11 +207,26 @@ fun ScriptEditor(
             val before = TextFieldValue(originalText.toString(), originalSelection)
             val typed = typedText(before, TextFieldValue(asCharSequence().toString(), selection))
             val literals = literalsOf(lexed.tokens(before.text, keysNow))
-            val line = copied.line?.takeIf { typed != null && typed.length > 1 && typed == it }?.let { EDITING.pasteLine(before, it) }
-            (line ?: typed?.singleOrNull()?.let { char -> EDITING.type(before, char, literals) })?.let { made ->
-                val change = TextChange.between(asCharSequence().toString(), made.text)
+            val many = others
+            if (many.isNotEmpty() && typed != null) {
+                // What was typed goes in at every caret, as it would at one.
+                val all = CodeCarets.editEach(Carets(before.text, many + before.selection)) { at ->
+                    typed.singleOrNull()?.let { char -> EDITING.type(at, char, literals) }
+                        ?: CodeEditing.replaced(at.text, at.selection.min, at.selection.max, typed)
+                }
+                val change = TextChange.between(asCharSequence().toString(), all.text)
                 replace(change.start, change.end, change.insert)
-                selection = made.selection
+                selection = all.newest
+                others = all.selections.dropLast(1)
+            } else {
+                // A change typing did not make, as an input method's, is made at the field's caret alone.
+                if (many.isNotEmpty()) others = emptyList()
+                val line = copied.line?.takeIf { typed != null && typed.length > 1 && typed == it }?.let { EDITING.pasteLine(before, it) }
+                (line ?: typed?.singleOrNull()?.let { char -> EDITING.type(before, char, literals) })?.let { made ->
+                    val change = TextChange.between(asCharSequence().toString(), made.text)
+                    replace(change.start, change.end, change.insert)
+                    selection = made.selection
+                }
             }
             history.record(before, TextFieldValue(asCharSequence().toString(), selection))
             val last = typed?.lastOrNull()
@@ -262,6 +305,63 @@ fun ScriptEditor(
         edit(TextFieldValue(renamed, TextRange(request.caret.coerceAtMost(renamed.length))))
     }
 
+    // Alt+J: the word at the caret, then each next place it stands; with Shift, the last one taken back.
+    fun selectNext(back: Boolean) {
+        val now = carets()
+        if (back) {
+            putCarets(CodeCarets.unselectLast(now))
+            return
+        }
+        if (now.newest.collapsed) {
+            wholeWords = true
+        } else if (now.selections.size == 1) {
+            wholeWords = false
+        }
+        putCarets(CodeCarets.selectNext(now, wholeWords))
+    }
+
+    // While the editor has the keyboard, its own keys among those the platform delivers no key event for.
+    var focused by remember { mutableStateOf(false) }
+    if (focused) {
+        DisposableEffect(Unit) {
+            val stop = UndeliveredKeys.take { keys ->
+                when (keys) {
+                    "Alt+J" -> true.also { selectNext(back = false) }
+                    "Shift+Alt+J" -> true.also { selectNext(back = true) }
+                    else -> false
+                }
+            }
+            onDispose { stop() }
+        }
+    }
+
+    // A key while there are several carets: it acts at each, or puts all but the oldest away.
+    fun manyKeyed(event: KeyEvent, ctrl: Boolean, shift: Boolean): Boolean {
+        val alt = event.isAltPressed
+        when {
+            event.key == Key.Escape -> {
+                val oldest = others.first()
+                others = emptyList()
+                put(TextFieldValue(state.text.toString(), TextRange(oldest.end)))
+            }
+            event.key == Key.Backspace && !ctrl && !alt -> editEach { EDITING.backspace(it) ?: deleted(it, forward = false) }
+            event.key == Key.Delete && !ctrl && !alt -> editEach { deleted(it, forward = true) }
+            event.key in MOVES && !ctrl && !alt -> {
+                val text = state.text.toString()
+                val shown = layout
+                putCarets(Carets(text, (others + state.selection).map { moved(it, event.key, shift, text, shown) }.distinct()))
+            }
+            editKey(event, now(), ctrl, shift) != null -> editEach { editKey(event, it, ctrl, shift) }
+            else -> {
+                // Moving by word or page takes the field's caret alone; anything else, typing among it, goes on to the field.
+                if (event.key in MOVES || event.key == Key.PageUp || event.key == Key.PageDown) others = emptyList()
+                return false
+            }
+        }
+        close()
+        return true
+    }
+
     fun keyed(event: KeyEvent): Boolean {
         if (event.type != KeyEventType.KeyDown) return false
         val ctrl = event.isCtrlPressed || event.isMetaPressed
@@ -276,13 +376,18 @@ fun ScriptEditor(
             list != null && event.key == Key.DirectionUp -> true.also { chosen = (chosen - 1 + list.items.size) % list.items.size }
             list != null && (event.key == Key.Enter || event.key == Key.Tab) -> true.also { write(list.items[chosen]) }
             list != null && event.key == Key.Escape -> true.also { close() }
+            event.isAltPressed && event.key == Key.J -> true.also {
+                if (ctrl && shift) putCarets(CodeCarets.selectAll(carets())) else selectNext(back = shift)
+            }
             ctrl && !event.isAltPressed && (event.key == Key.Z || event.key == Key.Y) -> true.also {
                 (if (event.key == Key.Y || shift) history.redo(now()) else history.undo(now()))?.let { back ->
                     asked.offer = false
+                    others = emptyList()
                     put(back)
                 }
                 close()
             }
+            others.isNotEmpty() -> manyKeyed(event, ctrl, shift)
             // With nothing selected, the field copies or cuts the caret's whole line, which pastes back in as a line.
             ctrl && !shift && !event.isAltPressed && (event.key == Key.C || event.key == Key.X) -> false.also {
                 val before = now()
@@ -324,10 +429,9 @@ fun ScriptEditor(
                     palette?.gutter ?: background,
                 ).heightIn(min = tall).padding(start = CODE_INSET, end = GUTTER_GAP).widthIn(min = GUTTER_WIDTH),
             )
-            CompositionLocalProvider(
-                LocalTextSelectionColors provides
-                    TextSelectionColors(palette?.caret ?: colors.primary, palette?.selection ?: colors.primary.copy(alpha = 0.3f)),
-            ) {
+            val caretColor = palette?.caret ?: colors.primary
+            val selectionColor = palette?.selection ?: colors.primary.copy(alpha = SELECTION_ALPHA)
+            CompositionLocalProvider(LocalTextSelectionColors provides TextSelectionColors(caretColor, selectionColor)) {
                 BasicTextField(
                     state = state,
                     inputTransformation = input,
@@ -344,18 +448,34 @@ fun ScriptEditor(
                             val top = shown.getLineTop(line)
                             val row = Size(size.width, shown.getLineBottom(line) - top)
                             drawRect(palette?.caretRow ?: Color.Transparent, Offset(0f, top), row)
+                            // The carets besides the field's own, each with its selection.
+                            val length = shown.layoutInput.text.length
+                            others.forEach { other ->
+                                if (!other.collapsed) {
+                                    drawPath(shown.getPathForRange(other.min, other.max.coerceAtMost(length)), selectionColor)
+                                }
+                                val at = shown.getCursorRect(other.end.coerceIn(0, length))
+                                drawRect(caretColor, Offset(at.left, at.top), Size(CARET_WIDTH.toPx(), at.height))
+                            }
                         }
                         .onPreviewKeyEvent(::keyed)
                         .pointerInput(Unit) {
                             awaitPointerEventScope {
                                 while (true) {
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    if (event.type == PointerEventType.Press) pressedWithCtrl = event.keyboardModifiers.isCtrlPressed
+                                    if (event.type == PointerEventType.Press) {
+                                        pressedWithCtrl = event.keyboardModifiers.isCtrlPressed
+                                        // A click with Alt held adds a caret where it lands; any other click leaves only that one.
+                                        others = if (event.keyboardModifiers.isAltPressed) others + state.selection else emptyList()
+                                    }
                                 }
                             }
                         }
                         .typingField()
-                        .onFocusChanged { if (!it.isFocused) close() },
+                        .onFocusChanged {
+                            focused = it.isFocused
+                            if (!it.isFocused) close()
+                        },
                 )
             }
         }
@@ -443,16 +563,67 @@ internal fun typedText(value: TextFieldValue, next: TextFieldValue): String? {
     return typed.takeIf { next.text == value.text.replaceRange(start, end, typed) }
 }
 
-/** [insert] in place of the text from [start] until [end]: the one change that turns one text into another. */
-private data class TextChange(val start: Int, val end: Int, val insert: String) {
-    companion object {
-        fun between(old: String, new: String): TextChange {
-            val prefix = old.commonPrefixWith(new).length
-            val suffix = old.commonSuffixWith(new).length.coerceAtMost(minOf(old.length, new.length) - prefix)
-            return TextChange(prefix, old.length - suffix, new.substring(prefix, new.length - suffix))
+/** [range] moved by [key] (Left, Right, Home, End, Up or Down) in [text] laid out as [layout]; [shift] selects. */
+internal fun moved(range: TextRange, key: Key, shift: Boolean, text: String, layout: TextLayoutResult?): TextRange {
+    val caret = range.end
+    val collapsing = !shift && !range.collapsed && (key == Key.DirectionLeft || key == Key.DirectionRight)
+    return when {
+        key == Key.MoveHome -> EDITING.home(TextFieldValue(text, range), extend = shift).selection
+        collapsing -> TextRange(if (key == Key.DirectionLeft) range.min else range.max)
+        else -> {
+            val to = when (key) {
+                Key.DirectionLeft -> (caret - 1).coerceAtLeast(0)
+                Key.DirectionRight -> (caret + 1).coerceAtMost(text.length)
+                Key.MoveEnd -> CodeEditing.lineEnd(text, caret)
+                else -> verticalOf(caret, up = key == Key.DirectionUp, text, layout)
+            }
+            if (shift) TextRange(range.start, to) else TextRange(to)
         }
     }
 }
+
+/** Where a caret at [caret] goes a row [up] or down: as near across as that row has, past the text's ends to them. */
+private fun verticalOf(caret: Int, up: Boolean, text: String, layout: TextLayoutResult?): Int =
+    if (layout == null || layout.layoutInput.text.text != text) lineAcross(caret, up, text) else rowAcross(caret, up, text.length, layout)
+
+/** [verticalOf] by the rows [layout] draws, a long line's wrapped rows among them. */
+private fun rowAcross(caret: Int, up: Boolean, length: Int, layout: TextLayoutResult): Int {
+    val row = layout.getLineForOffset(caret) + if (up) -1 else 1
+    return when {
+        row < 0 -> 0
+        row >= layout.lineCount -> length
+        else -> {
+            val across = layout.getHorizontalPosition(caret, usePrimaryDirection = true)
+            layout.getOffsetForPosition(Offset(across, (layout.getLineTop(row) + layout.getLineBottom(row)) / 2))
+        }
+    }
+}
+
+/** [verticalOf] by the text's lines and columns, before it has been laid out. */
+private fun lineAcross(caret: Int, up: Boolean, text: String): Int {
+    val from = CodeEditing.lineStart(text, caret)
+    val line = if (up) from - 1 else CodeEditing.lineEnd(text, caret) + 1
+    return when {
+        line < 0 -> 0
+        line > text.length -> text.length
+        else -> CodeEditing.lineStart(text, line).let { start -> (start + caret - from).coerceAtMost(CodeEditing.lineEnd(text, start)) }
+    }
+}
+
+/** [value]'s selection deleted, or with none the character before its caret, or after it [forward]; null at the text's end. */
+private fun deleted(value: TextFieldValue, forward: Boolean): TextFieldValue? {
+    val selection = value.selection
+    if (!selection.collapsed) return CodeEditing.replaced(value.text, selection.min, selection.max, "")
+    val caret = selection.start
+    return when {
+        forward && caret < value.text.length -> CodeEditing.replaced(value.text, caret, caret + 1, "")
+        !forward && caret > 0 -> CodeEditing.replaced(value.text, caret - 1, caret, "")
+        else -> null
+    }
+}
+
+/** The keys that move a caret, which with several carets move each. */
+private val MOVES = setOf(Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown, Key.MoveHome, Key.MoveEnd)
 
 /** Where the script's strings and comments are, from its tokens. */
 private fun literalsOf(tokens: List<CodeToken>) = Literals(
@@ -647,6 +818,8 @@ private val RENAME_WIDTH = 120.dp
 /** Marks the field a name is renamed in. */
 const val SCRIPT_RENAME = "script-rename"
 private const val SIGNATURE_ALPHA = 0.6f
+private const val SELECTION_ALPHA = 0.3f
+private val CARET_WIDTH = 2.dp
 private const val DEFAULT_FONT = 13f
 private const val DEFAULT_SPACING = 1.4f
 private const val MIN_FONT = 10f

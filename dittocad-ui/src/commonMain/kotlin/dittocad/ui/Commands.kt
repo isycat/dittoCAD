@@ -86,7 +86,6 @@ object Commands {
     const val OPEN = "document.open"
     const val SAVE = "document.save"
     const val SAVE_AS = "document.save-as"
-    const val SAVE_AS_STEPX = "document.save-as-stepx"
     const val EXPORT = "document.export"
     const val SETTINGS = "app.settings"
     const val UNDO = "edit.undo"
@@ -274,9 +273,6 @@ object Commands {
         },
         Command(SAVE_AS, "Save as…", FILE, Icons.Outlined.SaveAs, available = { it.files != null && it.hasPart() }) {
             checkNotNull(it.files).request(FileRequest.Save(it.session, ask = true))
-        },
-        Command(SAVE_AS_STEPX, "Save as STEPX…", FILE, Icons.Outlined.SaveAs, available = { it.files != null && it.hasPart() }) {
-            checkNotNull(it.files).request(FileRequest.Save(it.session, ask = true, form = FileForm.STEPX))
         },
         // Every other program's form is written through one dialog (report 296).
         Command(EXPORT, "Export…", FILE, Icons.Outlined.IosShare, available = { it.files != null && it.hasPart() }) {
@@ -616,7 +612,7 @@ object Commands {
 
     /** The menu's groups, in order, a divider between each. */
     val MENU: List<List<String>> = listOf(
-        listOf(NEW_TAB, NEW_DOCUMENT, OPEN, SAVE, SAVE_AS, SAVE_AS_STEPX, EXPORT, CLOSE_TAB),
+        listOf(NEW_TAB, NEW_DOCUMENT, OPEN, SAVE, SAVE_AS, EXPORT, CLOSE_TAB),
         listOf(SketchCommands.IMPORT_DXF),
         listOf(UNDO, REDO, DELETE),
         listOf(ADD_PART, NEW_ELEMENT, EDIT_ELEMENT, SketchCommands.NEW_SKETCH, SketchCommands.EXTRUDE, BACK),

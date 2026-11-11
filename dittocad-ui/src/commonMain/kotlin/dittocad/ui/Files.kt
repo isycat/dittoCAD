@@ -84,6 +84,12 @@ interface DocumentFiles {
 /** Files the platform can find again by their place, as the desktop's are: recent files, and saving where a part came from. */
 interface PlacedFiles : DocumentFiles {
     suspend fun read(place: String): OpenedFile
+
+    /**
+     * Asks where to save [name], as one of [forms], the first suggested, the user choosing among them as a save dialog's
+     * "Save as type" does; the place chosen, its form read from its extension, or null when the user cancels.
+     */
+    suspend fun choose(name: String, forms: List<FileForm>): String?
 }
 
 /** What a command asked of the files, done when the window gets to it. */
@@ -115,6 +121,9 @@ sealed interface FileRequest {
     /** [session]'s sketch [sketch], as solved, saved as a DXF drawing where the user chooses. */
     data class ExportSketch(val session: Session, val sketch: FeatureId) : FileRequest
 }
+
+/** The forms a document is saved in, the whole of it kept: dittoCAD's own, and STEP with the document inside. */
+private val DOCUMENTS = listOf(FileForm.PART, FileForm.STEPX)
 
 /**
  * Opening and saving the [workspace]'s parts through the platform's [files], one request at a time, and the files
@@ -177,17 +186,29 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     }
 
     private suspend fun save(session: Session, ask: Boolean, form: FileForm?, withDocument: Boolean = false): Boolean {
-        val from = session.place?.let(FileForm::of) ?: FileForm.PART
-        val writing = form ?: from
-        val place = session.place.takeUnless { ask || files !is PlacedFiles || writing != from }
+        val (place, writing) = where(session, ask, form) ?: return false
         // A .step a document was opened from carries it, and is saved back as it came, the document inside (report 299).
-        val keeps = writing == FileForm.PART || writing == FileForm.STEPX || (writing == FileForm.STEP && place != null)
+        val keeps = writing in DOCUMENTS || (writing == FileForm.STEP && place != null && place == session.place)
         val saved = files.write(bytesOf(session, writing, withDocument || keeps), session.title, place, writing) ?: return false
         // A plain STEP file or a mesh holds the geometry alone: the part is no more saved than it was, and keeps its file.
         if (!keeps) return true
         session.markSaved(saved.name, saved.place)
         saved.place?.let(::remember)
         return true
+    }
+
+    /**
+     * Where [session] is saved, and in what form: where it came from, in that form, unless [ask]ed or saved in another
+     * [form]; a place null for the platform to ask. A document is saved as a .dittocad or a .stepx, whichever the user
+     * chooses in the save dialog (report 297); null where they cancel.
+     */
+    private suspend fun where(session: Session, ask: Boolean, form: FileForm?): Pair<String?, FileForm>? {
+        val from = session.place?.let(FileForm::of) ?: FileForm.PART
+        val writing = form ?: from
+        val place = session.place.takeUnless { ask || files !is PlacedFiles || writing != from }
+        val choosing = place == null && form == null && writing in DOCUMENTS
+        if (!choosing || files !is PlacedFiles) return place to writing
+        return files.choose(session.title, listOf(writing) + (DOCUMENTS - writing))?.let { it to FileForm.of(it) }
     }
 
     /** [session]'s document as a file in [form], a STEP file carrying the document where [withDocument]. */

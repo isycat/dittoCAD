@@ -3,14 +3,15 @@
 #   powershell -File tools\check.ps1          what this branch changed (committed or not)
 #   powershell -File tools\check.ps1 -Full    everything: lint unitTests wasmTests, the desktop snapshot and the
 #                                             optimised site; the daily check, not a landing one
-#   add -DryRun to see what it would run, -Since <commit> to check what changed since that commit
-# The browser app is linked as the site links it but never optimised (wasm-opt), and only when it is affected; the
+#   add -DryRun to see what it would run, -Since <commit> to check what changed since that commit; a check that
+#   runs past -TimeoutMinutes (45; 90 with -Full) is stopped and counts as red
+# The browser app is linked in its development build, never optimised (wasm-opt), and only when it is affected; the
 # desktop snapshot runs only when the desktop app is. A change to the build itself (root scripts, gradle/, config/,
 # the kotl or compose-lib submodules) checks every module. The slow tests listed in config\daily-tests.txt run only
 # with -Full. Runs at below-normal priority; log in build\check.log.
 # At most two checks run on the machine at once (-Slots): a third waits for a slot. A slot is an open file, which
 # Windows releases when its holder ends, however it ends; check-slot-N.lock.txt names the holder.
-param([switch]$Full, [switch]$DryRun, [string]$Since, [int]$Slots = 2, [string]$LockFolder = 'D:\workspace\zz-scratch')
+param([switch]$Full, [switch]$DryRun, [string]$Since, [int]$TimeoutMinutes = 45, [int]$Slots = 2, [string]$LockFolder = 'D:\workspace\zz-scratch')
 $ErrorActionPreference = 'Stop'
 $root = (git rev-parse --show-toplevel).Trim() -replace '/', '\'
 Set-Location $root
@@ -83,8 +84,21 @@ Set-Content -Path $holderPath -Encoding utf8 -Value "$((git rev-parse --abbrev-r
 New-Item -ItemType Directory -Force (Split-Path $log) | Out-Null
 Say "gradlew $($tasks -join ' '), log in $log"
 $started = Get-Date
+# Gradle writes straight into the log files and only Gradle's own process is waited for: a Kotlin compile daemon it
+# starts outlives it and keeps whatever handles it inherited, so waiting for a pipe or the whole tree to close hangs.
+$gradleArgs = "--console=plain --no-daemon --continue $(if (-not $Full) { '-PlandingCheck' }) $($tasks -join ' ')"
 # (Paths unquoted: cmd's /c drops the outer quotes of a quoted command. Checkouts live under paths without spaces.)
-cmd.exe /c "start /belownormal /b /wait cmd.exe /c $root\gradlew.bat -p $root --console=plain --no-daemon --continue $(if (-not $Full) { '-PlandingCheck' }) $($tasks -join ' ') > $log 2>&1" | Out-Null
+$gradle = Start-Process cmd.exe -ArgumentList "/c start /belownormal /b /wait $root\gradlew.bat -p $root $gradleArgs" `
+    -RedirectStandardOutput $log -RedirectStandardError "$log.err" -NoNewWindow -PassThru
+$limit = if ($Full) { 90 } else { $TimeoutMinutes }
+if (-not $gradle.WaitForExit($limit * 60 * 1000)) {
+    # Only this check's own processes: Gradle's tree, below the cmd started above.
+    & taskkill.exe /T /F /PID $gradle.Id 2>&1 | Out-Null
+    Say "RED: stopped after $limit min"
+    exit 1
+}
+Get-Content "$log.err" -ErrorAction SilentlyContinue | Add-Content $log
+Remove-Item "$log.err" -ErrorAction SilentlyContinue
 # gradlew's exit code doesn't survive start /wait: the log says how it went.
 $green = Select-String -Path $log -Pattern '^BUILD SUCCESSFUL' -Quiet
 Say ("{0} in {1:n1} min" -f $(if ($green) { 'green' } else { 'RED' }), ((Get-Date) - $started).TotalMinutes)

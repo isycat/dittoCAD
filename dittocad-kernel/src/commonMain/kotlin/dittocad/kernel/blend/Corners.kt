@@ -148,7 +148,9 @@ internal class Corners(
         val (onX, onY) = between(x, z) to between(y, z)
         val endX = Vertex(reachOn(sweep.contact(x), onX, z, vertex, sweep.setback))
         val endY = Vertex(reachOn(sweep.contact(y), onY, z, vertex, sweep.setback))
-        val cap = along(sectionNear(sweep.surface, z.surface, vertex.position, sweep.section.size, tolerance), endX, endY, vertex.position)
+        val ends = listOf(endX.position, endY.position)
+        val section = sectionNear(sweep.surface, z.surface, vertex.position, sweep.section.size, tolerance, ends)
+        val cap = along(section, endX, endY, vertex.position)
         return Joint(
             ends = mapOf(onX to endX, onY to endY),
             contacts = mapOf((sweep.edge to x) to endX, (sweep.edge to y) to endY),
@@ -491,7 +493,8 @@ internal class Corners(
         if (arc.wallCircle.let { it.point(it.parameter(foot)).distanceTo(foot) } > tolerance.linear) return null
         val from = Vertex(foot)
         val to = Vertex(start)
-        val seam = along(sectionNear(arc.surface, sweep.surface, start, arc.size, tolerance), from, to, vertex.position)
+        val section = sectionNear(arc.surface, sweep.surface, start, arc.size, tolerance, listOf(foot, start))
+        val seam = along(section, from, to, vertex.position)
         return Joint(
             ends = mapOf(g to from),
             contacts = mapOf(

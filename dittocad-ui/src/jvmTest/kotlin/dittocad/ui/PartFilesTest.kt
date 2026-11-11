@@ -33,6 +33,14 @@ class PartFilesTest {
 
         val bytes = mutableMapOf<String, ByteArray>()
 
+        /** The forms the save dialog offered last, the first suggested. */
+        var offered: List<FileForm> = emptyList()
+
+        override suspend fun choose(name: String, forms: List<FileForm>): String? {
+            offered = forms
+            return chosen
+        }
+
         override suspend fun write(bytes: ByteArray, name: String, place: String?, form: FileForm): SavedFile? {
             val at = place ?: chosen ?: return null
             this.bytes[at] = bytes
@@ -91,6 +99,27 @@ class PartFilesTest {
         assertEquals("lid", workspace.front?.title)
         assertEquals(2, workspace.tabs.size, "a file already open is shown, not opened twice")
         assertEquals(listOf("lid.dittocad"), Workspace(sample, preferences, files).files?.recent, "recent files are kept")
+    }
+
+    /**
+     * Save as offers .dittocad and .stepx side by side, as the save dialog's types; saved as .stepx, the part is that
+     * document, and Save writes it back there without asking (report 297).
+     */
+    @Test
+    fun saveAsOffersStepxAsADocumentAndSaveKeepsIt() = runBlocking {
+        files.chosen = "lid.stepx"
+        partFiles.perform(FileRequest.Save(sample, ask = true))
+        assertEquals(listOf(FileForm.PART, FileForm.STEPX), files.offered)
+        assertEquals("lid.stepx", sample.place)
+        assertTrue(
+            dittocad.exchange.step.EmbeddedDocument.read(dittocad.exchange.step.StepFile.parse(files.stored.getValue("lid.stepx"))) != null,
+        )
+        files.chosen = null
+        sample.view.select(Selection.Empty)
+        sample.update(sample.part.features.first().id) { it.copy(name = "renamed") }
+        partFiles.perform(FileRequest.Save(sample, ask = false))
+        assertTrue("renamed" in files.stored.getValue("lid.stepx"), "saved in place, as .stepx, without asking")
+        assertEquals(listOf(FileForm.PART, FileForm.STEPX), files.offered, "nothing asked again")
     }
 
     /** [request], answering the question whether a .step carrying a document opens as it with [asDocument]. */

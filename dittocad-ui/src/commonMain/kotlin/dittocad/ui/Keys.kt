@@ -26,6 +26,25 @@ fun keysOf(event: KeyEvent): String? = keyName(event.key)?.let { name ->
     }
 }
 
+/**
+ * Keys a platform delivers no key event for, as Compose for the web delivers none for Alt and a letter or digit, which it
+ * takes for typing though off a Mac they type nothing: the page hands them [deliver]ed here, written as the keymap writes
+ * keys (`Shift+Alt+J`), and the newest taker that wants them has them. The keymap takes them all; a script editor with
+ * the keyboard takes its own first.
+ */
+object UndeliveredKeys {
+    private val takers = mutableListOf<(String) -> Boolean>()
+
+    /** Hands keys to [taker] until the returned function is called; it says whether it took them. */
+    fun take(taker: (String) -> Boolean): () -> Unit {
+        takers += taker
+        return { takers -= taker }
+    }
+
+    /** Whether a taker took [keys]. */
+    fun deliver(keys: String): Boolean = takers.asReversed().any { it(keys) }
+}
+
 private val NAMES: Map<Key, String> = buildMap {
     listOf(
         Key.A, Key.B, Key.C, Key.D, Key.E, Key.F, Key.G, Key.H, Key.I, Key.J, Key.K, Key.L, Key.M,

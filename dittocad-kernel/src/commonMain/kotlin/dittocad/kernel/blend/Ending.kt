@@ -104,7 +104,7 @@ internal fun cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: Li
  */
 private fun capCurve(ending: Ending, cutter: Surface, ends: Pair<Vec3, Vec3>, tolerance: Tolerance): Curve {
     val canal = (ending.surface as? Pipe)?.takeIf { it.rate != 0.0 }
-        ?: return sectionNear(ending.surface, cutter, ends.first, ending.size, tolerance)
+        ?: return sectionNear(ending.surface, cutter, ends.first, ending.size, tolerance, ends.toList())
     val from = canal.parameters(ends.first).y
     val to = from + wrapped(canal.parameters(ends.second).y - from, -PI, TWO_PI)
     return SectionAcross(canal, cutter, canal.spine.parameter(ends.first), from, to)
@@ -127,11 +127,24 @@ private fun crossingNear(curve: Curve, surface: Surface, near: Vec3, size: Doubl
         )
 }
 
-/** The branch of the curve where [surface] meets [other] passing nearest [near], found within a few [size]s of it. */
-internal fun sectionNear(surface: Surface, other: Surface, near: Vec3, size: Double, tolerance: Tolerance): Curve {
+/**
+ * The branch of the curve where [surface] meets [other], found within a few [size]s of [near], that passes nearest
+ * every point of [through]: the ends an edge is about to be laid between. Where the surfaces touch, as two fillets of
+ * one face do where their contacts cross, several branches leave the touching point, and only the one that runs on to
+ * the other end is the curve between the two; the nearest to one end alone may be any of them.
+ */
+internal fun sectionNear(
+    surface: Surface,
+    other: Surface,
+    near: Vec3,
+    size: Double,
+    tolerance: Tolerance,
+    through: List<Vec3> = listOf(near),
+): Curve {
     val box = Vec3(1.0, 1.0, 1.0) * (size * SECTION_REACH)
     val meeting = intersect(surface, other, tolerance, Aabb(near - box, near + box))
-    return (meeting as? SurfaceIntersection.Curves)?.curves?.minByOrNull { it.point(it.parameter(near)).distanceTo(near) } ?: fail(
+    val off = { curve: Curve -> through.maxOf { curve.point(curve.parameter(it)).distanceTo(it) } }
+    return (meeting as? SurfaceIntersection.Curves)?.curves?.minByOrNull(off) ?: fail(
         FailureKind.UNSUPPORTED_GEOMETRY,
         "a blend surface does not cross the face at its corner",
         listOf(near),
