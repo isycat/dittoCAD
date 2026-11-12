@@ -6,6 +6,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.TextFieldValue
 import dittocad.code.kotlin.KotlinScripts
+import dittocad.drawing.DrawingEvaluator
+import dittocad.drawing.DrawnDrawing
+import dittocad.drawing.SheetLayout
+import dittocad.exchange.sheet.SheetPicture
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.Tessellator
@@ -13,6 +17,7 @@ import dittocad.kernel.mesh.movedTo
 import dittocad.kernel.topology.Body
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
+import dittocad.model.document.DrawingId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -25,6 +30,7 @@ import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Problem
 import dittocad.numbers.Message
+import dittocad.numbers.Notation
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
@@ -45,7 +51,7 @@ fun Session.change(next: Part) = changeDocument(document.updatingPart(active) { 
  * edit's own comes. The state is Compose state, so whatever reads it redraws when it changes, whoever changed it.
  */
 @OptIn(ExperimentalAtomicApi::class)
-class Session(document: Document, title: String, place: String? = null, private val evaluations: Evaluations = EvaluateNow) {
+class Session(document: Document, title: String, place: String? = null, internal val evaluations: Evaluations = EvaluateNow) {
     /** A document of [part] alone. */
     constructor(part: Part, title: String, place: String? = null, evaluations: Evaluations = EvaluateNow) :
         this(Document.of(part), title, place, evaluations)
@@ -53,6 +59,17 @@ class Session(document: Document, title: String, place: String? = null, private 
     /** The language the document's code features are written in. */
     val scripts = KotlinScripts()
     private val evaluator = Evaluator(scripts = scripts, tasks = SideBySide)
+
+    // Drawings are made where parts are evaluated, after them, each view projected again only when its part changed.
+    private val drawings = DrawingEvaluator()
+
+    /** The drawings open in a tab: each evaluation makes them again from their parts, the others waiting till one opens, which makes it at once. */
+    var drawingsShown: Set<DrawingId> = emptySet()
+        set(shown) {
+            val opening = !field.containsAll(shown)
+            field = shown
+            if (opening) show(document)
+        }
 
     /** Bodies meshed, and features computed, over the session's life: what an edit, or no edit, costs, counted. */
     internal var bodiesMeshed = 0
@@ -126,6 +143,9 @@ class Session(document: Document, title: String, place: String? = null, private 
     /** Code typed into a code volume's editor and not run yet: kept while the selection moves, until it is run. */
     val drafts = mutableStateMapOf<FeatureId, CodeDraft>()
 
+    /** Whether a drag that changes the document is under way. */
+    internal val gesturing: Boolean get() = gestureStart != null
+
     /** Starts a drag that changes the document as it goes; [endGesture] makes all it changed one edit. */
     fun beginGesture() {
         gestureStart = document
@@ -165,7 +185,8 @@ class Session(document: Document, title: String, place: String? = null, private 
         val asked = ++revision
         evaluating = true
         loading = Loading(meshed = 0, of = null)
-        evaluations.run({ evaluate(opened, previous = null) }) { result ->
+        val notation = Units.onModel
+        evaluations.run({ evaluate(opened, previous = null, emptySet(), notation) }) { result ->
             if (asked != revision) return@run
             evaluated = result
             evaluating = false
@@ -254,6 +275,9 @@ class Session(document: Document, title: String, place: String? = null, private 
     /** Makes [next] the document, as one edit that can be undone. */
     fun changeDocument(next: Document) = edit(next)
 
+    /** The drawings open in a tab as last made from their parts, and laid out on their sheets. */
+    val drawingsMade: Map<DrawingId, MadeDrawing> get() = evaluated.drawings
+
     /**
      * What [element] of [part] looks like while it is edited in place: its own result, before the features around it act
      * on it, with every body made outside it as the part has it. Null is the part itself. With [operation], what that
@@ -320,6 +344,7 @@ class Session(document: Document, title: String, place: String? = null, private 
      * made, nothing to redo, what was picked picked again, and why it failed said in the heads-up (report 308). A
      * value typed into it that fails is kept, the user's to fix.
      */
+
     internal fun refusedMaking(): Boolean {
         val just = making?.takeIf { it.into === document } ?: return false
         val problem = (evaluation.outcomes[just.feature] as? FeatureOutcome.Failed)?.problem ?: return false
@@ -366,7 +391,10 @@ class Session(document: Document, title: String, place: String? = null, private 
         // shown when it comes.
         val running: (() -> Evaluated, (Evaluated) -> Unit) -> Unit =
             if (gestureStart == null) evaluations::run else evaluations::runApart
-        running({ evaluate(next, before) }) { result ->
+        // What the engine needs of the window's state is read here, never by the engine.
+        val drawn = drawingsShown
+        val notation = Units.onModel
+        running({ evaluate(next, before, drawn, notation) }) { result ->
             if (asked != revision) return@running
             evaluated = result
             evaluating = false
@@ -421,13 +449,18 @@ class Session(document: Document, title: String, place: String? = null, private 
     }
 
     /** Evaluates every part of [next], taking from [previous] the result of each part neither it nor the document's parameters changed. */
-    private fun evaluate(next: Document, previous: Evaluated?): Evaluated {
+    private fun evaluate(next: Document, previous: Evaluated?, drawn: Set<DrawingId>, notation: Notation): Evaluated {
         val start = TimeSource.Monotonic.markNow()
         val parts = next.parts.mapIndexed { index, part ->
             val kept = previous?.parts?.get(part.id)?.takeIf { it.part == part && it.shared == next.parameters && it.colours == index }
             part.id to (kept ?: evaluatePart(next, part, index, previous?.parts?.get(part.id)))
         }.toMap()
-        return Evaluated(parts, start.elapsedNow())
+        val made = next.drawings.filter { it.id in drawn }.associate { drawing ->
+            val drawn = drawings.evaluate(drawing, parts[drawing.part]?.evaluation, notation)
+            val partName = next.parts.firstOrNull { it.id == drawing.part }?.name ?: drawing.part.value
+            drawing.id to MadeDrawing(drawn, SheetLayout.picture(drawn, partName))
+        }
+        return Evaluated(parts, start.elapsedNow(), made)
     }
 
     /**
@@ -522,8 +555,11 @@ class Session(document: Document, title: String, place: String? = null, private 
             this.past === past && this.future === future && this.now.sameAs(now)
     }
 
+    /** A drawing as made from its part, [drawn], and as it lies on its sheet, [picture]. */
+    class MadeDrawing(val drawn: DrawnDrawing, val picture: SheetPicture)
+
     /** Every part's result, and how long the run that made them took. */
-    private class Evaluated(val parts: Map<PartId, PartResult>, val time: Duration)
+    private class Evaluated(val parts: Map<PartId, PartResult>, val time: Duration, val drawings: Map<DrawingId, MadeDrawing> = emptyMap())
 
     companion object {
         /** The meshes' chord tolerance in millimetres: how far a drawn surface may stray from the exact one. */

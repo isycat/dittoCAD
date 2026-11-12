@@ -11,17 +11,22 @@ import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -41,7 +46,7 @@ private fun Face.boundaries(): String = loops.joinToString(" / ") { loop ->
 }
 
 /** What kind of B-spline face [this] is: its surface's degrees and how it closes, and the curves of its boundaries. */
-private fun Face.kind(): String? = (surface as? BSplineSurface)?.let { surface ->
+internal fun Face.kind(): String? = (surface as? BSplineSurface)?.let { surface ->
     val closedV = surface.net.all { it.first().distanceTo(it.last()) <= CLOSES }
     val ways = listOfNotNull("u".takeIf { surface.periodU != null }, "v".takeIf { closedV })
     val closes = ways.joinToString(" and ").ifEmpty { "neither way" }
@@ -55,7 +60,8 @@ private fun Edge.kind(): String = (curve as? BSplineCurve)?.let { curve ->
     val rational = if (curve.weights != null) "rational" else "polynomial"
     "BSplineCurve [degree ${curve.degree} $rational, ${curve.knots.distinct().size - 1} pieces, %.6g..%.6g of %.6g..%.6g]"
         .format(start, end, curve.from, curve.to)
-} ?: curve::class.simpleName.orEmpty()
+} ?: (curve as? IntersectionCurve)?.let { "IntersectionCurve [${it.knots.size} knots, %.6g..%.6g]".format(start, end) }
+    ?: curve::class.simpleName.orEmpty()
 
 /**
  * Where the edges of [face] meet the surface of [other], as a cut looks for the points to split them at: each one's
@@ -95,6 +101,27 @@ private fun crossingsThrough(face: Face, p: Vec3): String {
 }
 
 /**
+ * How the boundaries of [face] run: each edge in turn from the vertex it leaves to the one it reaches, the vertices
+ * lettered as they are met, with the parameters of the face's surface a little in from each end and how many times the
+ * faces of [body] use the edge. A boundary that passes twice through one vertex, or an edge used once, shows here.
+ */
+private fun chain(face: Face, body: Body): String {
+    val letters = HashMap<Vertex, String>()
+    val letter = { vertex: Vertex -> letters.getOrPut(vertex) { "v${letters.size + 1}" } }
+    val near = { coedge: Coedge, share: Double ->
+        val t = coedge.startParameter + (coedge.endParameter - coedge.startParameter) * share
+        face.surface.parameters(coedge.edge.curve.point(t)).let { "(%.4f, %.4f)".format(it.x, it.y) }
+    }
+    return face.loops.withIndex().joinToString("; ") { (index, loop) ->
+        val run = loop.coedges.take(CHAINED).joinToString(", ") { coedge ->
+            val uses = body.faces.sumOf { other -> other.loops.sumOf { it.coedges.count { used -> used.edge === coedge.edge } } }
+            "${letter(coedge.startVertex)} to ${letter(coedge.endVertex)} ${near(coedge, INSET)}..${near(coedge, 1 - INSET)} used $uses"
+        }
+        "boundary ${index + 1} of ${loop.coedges.size}: $run"
+    }
+}
+
+/**
  * The share of its B-spline surface's parameters [this] face reaches over, read from a few points of each edge: one
  * for a face that is the whole of its surface, less for a piece cut out of a larger one.
  */
@@ -108,7 +135,7 @@ private fun share(along: List<Double>, span: ClosedFloatingPointRange<Double>): 
     (along.max() - along.min()) / (span.endInclusive - span.start)
 
 /** A box over all of [body] up to [share] of its way along [axis], a millimetre clear of it elsewhere. */
-private fun halfOver(body: Body, axis: Vec3, share: Double): Body {
+internal fun halfOver(body: Body, axis: Vec3, share: Double): Body {
     val clear = Vec3(CLEAR, CLEAR, CLEAR)
     val size = body.bounds.max - body.bounds.min
     val kept = (size dot axis) * share + CLEAR
@@ -151,23 +178,23 @@ private fun whereOf(failure: Failure, body: Body, half: Body): String {
         it.size == 2
     }?.let { (a, b) -> ", crossing sine %.3g".format((a.normalAt(first) cross b.normalAt(first)).length) }
     val at = places.joinToString { "(%.4f, %.4f, %.4f)".format(it.x, it.y, it.z) }
-    val scanned = faces.firstOrNull()?.let { "; ${crossingsThrough(it, first)}" }.orEmpty()
+    val scanned = faces.firstOrNull()?.let { "; ${crossingsThrough(it, first)}; ${chain(it, body)}" }.orEmpty()
     val met = faces.takeIf { it.size == 2 }?.let { (a, b) -> "; ${meetings(a, b, Tolerance.DEFAULT.over(body, half))}" }.orEmpty()
     val lie = faces.joinToString("; ") { lying(it, first) }
     return "${failure.kind} at $at: $lie${crossing.orEmpty()}$scanned$met; there: ${facesAt(body, first)}"
 }
 
 /** The volume of the solid a Boolean of [body] and [half] [made], checked at the resolution it was [worked] at, or what is wrong with it. */
-private fun volumeOf(made: Outcome<Body>, worked: Tolerance, body: Body, half: Body): Pair<Double?, String> = when (made) {
+private fun volumeOf(made: Outcome<Body>, worked: Tolerance, body: Body, half: Body, work: Spent): Pair<Double?, String> = when (made) {
     is Outcome.Failed -> {
         val where = runCatching {
             whereOf(made.failure, body, half)
         }.getOrElse { "${made.failure.kind}, its place not read: ${it.message}" }
         null to "failed [$where]: ${made.failure.message} (faces ${made.failure.faces.joinToString { it.value }})"
     }
-    is Outcome.Done -> BodyCheck.findings(made.value, worked).let { findings ->
+    is Outcome.Done -> work.counted("checking") { BodyCheck.findings(made.value, worked) }.let { findings ->
         if (findings.isEmpty()) {
-            MassProperties.of(made.value).volume to "valid"
+            measuredVolume(made.value, work) to "valid"
         } else {
             null to "${findings.size} findings: ${findings.first().message}"
         }
@@ -186,8 +213,12 @@ private fun whereIs(thread: Thread?): String = (0 until LOOKS).joinToString(" / 
     (calls.take(INNER_CALLS) + outer.takeIf { it.isNotEmpty() }?.let { listOf("…") + it }.orEmpty()).joinToString(" < ")
 }
 
+/** Where in the kernel [thrown] was thrown: the innermost of its calls there. */
+private fun thrownIn(thrown: Throwable): String = thrown.stackTrace.filter { it.className.startsWith("dittocad.kernel") }.take(THROWN_CALLS)
+    .joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+
 /** What [work] says, cut to [SHOWN] letters, or where it is in the kernel once it has run [limitSeconds]: it is left running in the background. */
-private fun bounded(pool: ExecutorService, limitSeconds: Long, work: () -> String?): String? {
+internal fun bounded(pool: ExecutorService, limitSeconds: Long, work: () -> String?): String? {
     val worker = AtomicReference<Thread>()
     val working = pool.submit<String?> {
         worker.set(Thread.currentThread())
@@ -198,19 +229,36 @@ private fun bounded(pool: ExecutorService, limitSeconds: Long, work: () -> Strin
     } catch (expected: TimeoutException) {
         "over $limitSeconds s, left running in ${whereIs(worker.get())}"
     } catch (failed: ExecutionException) {
-        "threw ${failed.cause?.let { "${it::class.simpleName}: ${it.message}" }}"
+        "threw ${failed.cause?.let { "${it::class.simpleName}: ${it.message} in ${thrownIn(it)}" }}"
     }?.take(SHOWN)?.replace('|', '/')
+}
+
+/**
+ * The volume of [made]. Where measuring it evaluates one B-spline surface [HEAVY] times or more, [work] is told the
+ * faces on the surface evaluated most: each one's kind, its edges' curves and how its boundaries run.
+ */
+private fun measuredVolume(made: Body, work: Spent): Double {
+    val before = made.faces.map { it.surface }.filterIsInstance<BSplineSurface>().distinct().map { it to it.evaluations }
+    val volume = work.counted("measuring") { MassProperties.of(made).volume }
+    val (most, asked) = before.map { (surface, was) -> surface to surface.evaluations - was }.maxByOrNull { it.second } ?: return volume
+    if (asked >= HEAVY) {
+        val faces = made.faces.filter { it.surface === most }.take(LISTED).joinToString(" and ") { face ->
+            "${face.name.value} [${face.kind()}] with ${face.edges.take(LISTED).joinToString { it.kind() }}; ${chain(face, made)}"
+        }
+        work.note("measuring asked $asked of the surface of $faces")
+    }
+    return volume
 }
 
 /**
  * How cutting [body] in two by a box to [share] of its way along [axis] went: nothing said where both parts are sound,
  * each holds some of it, and they sum to it, as nearly as its own edges lie on its faces all over it.
  */
-private fun cut(body: Body, axis: Vec3, share: Double): String? {
+private fun cut(body: Body, axis: Vec3, share: Double, work: Spent): String? {
     val half = halfOver(body, axis, share)
     val worked = Tolerance.DEFAULT.over(body, half)
-    val (inside, saidInside) = volumeOf(Booleans.intersect(body, half), worked, body, half)
-    val (outside, saidOutside) = volumeOf(Booleans.subtract(body, half), worked, body, half)
+    val (inside, saidInside) = volumeOf(work.counted("cutting") { Booleans.intersect(body, half) }, worked, body, half, work)
+    val (outside, saidOutside) = volumeOf(work.counted("cutting") { Booleans.subtract(body, half) }, worked, body, half, work)
     val whole = body.properties
     val over = (inside ?: 0.0) + (outside ?: 0.0) - whole.volume
     val allowed = maxOf(SUMS * abs(whole.volume), body.fit * whole.area)
@@ -223,8 +271,34 @@ private fun cut(body: Body, axis: Vec3, share: Double): String? {
     }
 }
 
+/**
+ * The evaluations of [body]'s B-spline surfaces a row's work takes, summed by what each was for: one row's, counted on
+ * the thread that does the work and read once that is over.
+ */
+private class Spent(private val body: Body) {
+    private val parts = ConcurrentHashMap<String, Long>()
+
+    fun <T> counted(what: String, work: () -> T): T {
+        val before = evaluations(body).first
+        return work().also { parts.merge(what, evaluations(body).first - before, Long::plus) }
+    }
+
+    private val notes = ConcurrentLinkedQueue<String>()
+
+    /** Adds [text] to what is said of the work. */
+    fun note(text: String) {
+        notes += text
+    }
+
+    /** The [whole] count, after it each part where the work had more than one, and what was noted of it. */
+    fun said(whole: Long): String {
+        val split = parts.entries.sortedBy { it.key }.takeIf { it.size > 1 }?.joinToString(prefix = ": ") { "${it.key} ${it.value}" }
+        return "$whole${split.orEmpty()}" + notes.joinToString("") { "; $it" }
+    }
+}
+
 /** How often the B-spline surfaces and curves of [body] have been evaluated so far. */
-private fun evaluations(body: Body): Pair<Long, Long> =
+internal fun evaluations(body: Body): Pair<Long, Long> =
     body.faces.map { it.surface }.distinct().sumOf { (it as? BSplineSurface)?.evaluations ?: 0L } to
         body.edges.map { it.curve }.distinct().sumOf { (it as? BSplineCurve)?.evaluations ?: 0L }
 
@@ -243,6 +317,9 @@ private fun measured(body: Body): String {
  * whose volumes sum to its. A cut that fails says where: the faces it names, how they lie there, at what angle they
  * cross, and which faces of the solid meet there. Each solid is given
  * with how far its edges lie off its faces, the accuracy it is cut at, and first with what measuring it whole takes.
+ * Each row counts how often the solid's B-spline surfaces were evaluated for it, the work whatever else the machine did,
+ * and a cut's row how many of those went to cutting, to checking the parts and to measuring them, with the faces a
+ * part's measuring asked most of where that is much; a cut left running goes on counting into the rows after it.
  * [only], if not empty, names the solids to cut by their place in the file, from 1. A cut or a measuring that takes
  * longer than [limitSeconds] is named and left running in the background.
  */
@@ -258,17 +335,20 @@ internal fun stepCutReport(path: String, limitSeconds: Long, only: Set<Int>): St
                 kinds.getOrPut(kind) { ArrayList() }.add(index + 1)
                 face.covers()?.let { covered.getOrPut(kind) { ArrayList() }.add(it) }
             }
-            val works = listOf<Pair<String, () -> String?>>(WHOLE to { measured(solid.body) }) +
-                listOf("x" to Vec3.X, "y" to Vec3.Y, "z" to Vec3.Z).map { (named, axis) -> named to { cut(solid.body, axis, SHARE) } }
-            works.map { (named, work) ->
+            val whole: Pair<String, (Spent) -> String?> = WHOLE to { measured(solid.body) }
+            val cuts = listOf("x" to Vec3.X, "y" to Vec3.Y, "z" to Vec3.Z).map { (named, axis) ->
+                named to { counts: Spent -> cut(solid.body, axis, SHARE, counts) }
+            }
+            (listOf(whole) + cuts).map { (named, work) ->
                 val start = System.nanoTime()
-                val said = bounded(pool, limitSeconds, work)
+                val before = evaluations(solid.body).first
+                val counts = Spent(solid.body)
+                val said = bounded(pool, limitSeconds) { work(counts) }
                 val millis = (System.nanoTime() - start) / MILLION
+                val asked = counts.said(evaluations(solid.body).first - before)
                 val fit = "%.2g".format(solid.body.fit)
-                val row = "| ${index + 1} | ${solid.name.replace(
-                    '|',
-                    '/',
-                )} | $fit | $named | ${"%.0f".format(millis)} | ${said ?: "sound"} |"
+                val name = solid.name.replace('|', '/')
+                val row = "| ${index + 1} | $name | $fit | $named | ${"%.0f".format(millis)} | $asked | ${said ?: "sound"} |"
                 row.also(System.err::println)
             }
         }
@@ -282,24 +362,31 @@ internal fun stepCutReport(path: String, limitSeconds: Long, only: Set<Int>): St
                 "| ${solids.size} | ${solids.distinct().take(SOLIDS_SHOWN).joinToString(", ")} | $share | $kind |"
             } +
             listOf("", "${cuts.count { it.endsWith("| sound |") }} of ${cuts.size} cuts sound.", "") +
-            listOf("| Solid | Name | Edges off faces, mm | Cut along | ms | Result |", "|---:|---|---:|---|---:|---|") + rows
+            listOf(
+                "| Solid | Name | Edges off faces, mm | Cut along | ms | Evaluations of its B-spline surfaces | Result |",
+                "|---:|---|---:|---|---:|---:|---|",
+            ) + rows
         ).joinToString(System.lineSeparator(), postfix = System.lineSeparator())
 }
 
 private const val CLOSES = 1e-7
 private const val CLEAR = 1.0
-private const val SHARE = 0.637
+internal const val SHARE = 0.637
 private const val SUMS = 1e-6
 private const val WHOLE = "whole"
-private const val SHOWN = 3600
+private const val SHOWN = 9600
 private const val PLACES = 4
 private const val COVER_STEPS = 8
 private const val SCAN_STEPS = 64
 private const val SCAN_TURN = 4
 private const val LISTED = 6
+private const val CHAINED = 8
+private const val INSET = 0.02
 private const val LOOKS = 4
 private const val LOOK_APART_MS = 250L
 private const val INNER_CALLS = 3
 private const val OUTER_CALLS = 5
+private const val THROWN_CALLS = 8
 private const val SOLIDS_SHOWN = 8
 private const val MILLION = 1e6
+private const val HEAVY = 2_000_000L

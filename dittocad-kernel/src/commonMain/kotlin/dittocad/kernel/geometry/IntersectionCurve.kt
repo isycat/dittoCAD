@@ -4,6 +4,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -65,6 +66,27 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
         IntersectionCurve(first.transformed(transform), second.transformed(transform), trace.transformed(transform))
 
     /**
+     * The stretches the curve is summed along from [from] to [to], in the order they are met. Each runs on while the
+     * tangent at the trace's knots keeps within [RUN_TURN] of the way it sets out; between two knots it turns by no more
+     * than [PIECE_BEND] besides, so it never turns square to that way.
+     */
+    internal fun runs(from: Double, to: Double): List<Run> {
+        if (from == to) return emptyList()
+        val sense = if (from <= to) 1.0 else -1.0
+        val turns = period?.let { listOf(-it, 0.0, it) } ?: listOf(0.0)
+        val inner = knots.indices.flatMap { index ->
+            turns.map { Passing(knots[index] + it, trace.points[index], trace.tangents[index] * sense) }
+        }.filter { (it.t - from) * (it.t - to) < 0.0 }.sortedBy { it.t * sense }
+        val met = listOf(passing(from, sense)) + inner + passing(to, sense)
+        val starts = generateSequence(0) { start ->
+            (start + 1 until met.lastIndex).firstOrNull { (met[it].rate dot met[start].rate) < RUN_COSINE }
+        }.toList()
+        return (starts + met.lastIndex).zipWithNext { start, end -> Run(meeting, met.subList(start, end + 1)) }
+    }
+
+    private fun passing(t: Double, sense: Double): Passing = derivative(t).let { Passing(t, point(t), it.normalized() * sense) }
+
+    /**
      * Where the tangent's share along [axis] changes sign. On a plane the tangent turns within it, so the share moves by
      * at most the bend times the axis's part along the plane: none at all when the plane is square to the axis, where the
      * coordinate is the same all along.
@@ -98,6 +120,37 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
 
     private companion object {
         const val NEAREST_STEPS = 8
+
+        /** The cosine of [RUN_TURN]. */
+        val RUN_COSINE = cos(RUN_TURN)
+    }
+}
+
+/** As far as a run's tangent may turn at a knot from the way the run sets out: half a radian, well short of square to it. */
+private const val RUN_TURN = 0.5
+
+/** A point a curve passes at its parameter [t], and its [rate]: how fast it moves there in the measure it is summed along. */
+internal class Passing(val t: Double, val point: Vec3, val rate: Vec3)
+
+/**
+ * A stretch of a curve where two surfaces meet whose tangent keeps near the way it sets out, through the [knots] it
+ * passes. A point of it is told by its mark, how far along that way it lies from the first: the curve is as smooth in
+ * that measure as its surfaces are, where its own parameter has a joint at each knot of its trace.
+ */
+internal class Run(private val meeting: Meeting, val knots: List<Passing>) {
+    private val direction = knots.first().rate
+
+    /** The mark of each knot. */
+    val marks: List<Double> = knots.map { (it.point - knots.first().point) dot direction }
+
+    /** The run's point at [mark], found from the chord between the knots either side of it, with its rate along the marks. */
+    fun at(mark: Double): Passing {
+        val index = marks.binarySearch(mark).let { if (it >= 0) it else -it - 2 }.coerceIn(0, marks.size - 2)
+        val (from, to) = knots[index] to knots[index + 1]
+        val share = (marks[index + 1] - marks[index]).let { if (it == 0.0) 0.0 else (mark - marks[index]) / it }
+        val p = meeting.projectOnto(from.point + (to.point - from.point) * share, direction)
+        val tangent = meeting.tangentAt(p, direction)
+        return Passing(from.t + (to.t - from.t) * share, p, tangent / (tangent dot direction))
     }
 }
 

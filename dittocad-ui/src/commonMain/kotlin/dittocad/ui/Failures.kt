@@ -55,10 +55,12 @@ class Fix(val label: String, val apply: () -> Unit) {
 
 /**
  * Every failure of the part being edited, those that ask to be answered first: an edit just refused, a constraint just
- * added that over-constrains its sketch; then each problem evaluating the part found.
+ * added that over-constrains its sketch; then each problem evaluating the part found; and, with the document looked at
+ * whole, each joint that cannot hold.
  */
 fun Session.failures(): List<Failure> =
-    listOfNotNull(view.refused?.let { refusedFailure(it) }, conflictFailure()) + evaluation.problems.map { failureOf(it) }
+    listOfNotNull(view.refused?.let { refusedFailure(it) }, conflictFailure()) + evaluation.problems.map { failureOf(it) } +
+        jointFailures()
 
 /** The faces the part's failures name: those a failing operation was working on. */
 fun Session.failedFaces(): Set<FaceName> = failures().flatMap { it.faces }.toSet()

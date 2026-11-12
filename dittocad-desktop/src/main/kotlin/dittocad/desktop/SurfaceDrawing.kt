@@ -3,50 +3,81 @@ package dittocad.desktop
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.SwingPanel
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import dittocad.render.SurfaceView
 import dittocad.ui.ModelSurface
 import dittocad.viewport.ModelFrame
-import java.awt.Canvas
-import java.awt.Graphics
+import java.awt.Rectangle
+import java.awt.Window
+import java.awt.event.ComponentAdapter
+import java.awt.event.ComponentEvent
+import javax.swing.JPanel
+import kotlin.math.roundToInt
 
-/** Has Compose draw its own content over components of the window, as the viewport draws over the model's surface. */
+/** Has Compose leave its window see-through where a panel of the window's own is placed, and draw its content over it. */
 private const val BLENDING = "compose.interop.blending"
 
 /**
- * The model shown on a GPU surface inside the window (`--gpu-surface`): a native canvas under the viewport that the
- * GPU presents each frame to itself, in step with the screen. Nothing is read back, and the window's own thread draws
- * only what lies over the model. Must be called before the window opens: Compose reads [BLENDING] as it starts.
+ * The model shown on the window's own GPU surface: the GPU presents each frame to the window itself, in step with the
+ * screen, and the interface, which Compose draws in a layer over the window, is see-through where the viewport is.
+ * Nothing is read back, and the window's own thread draws only what lies over the model. [window] is the app's window
+ * once it is open. Must be called before the window opens: Compose reads [BLENDING] as it starts.
+ *
+ * Measured on the sample model with `--orbit-check` (2026-11-12, a 240 Hz screen): 225 to 240 frames a second with the
+ * window filling a 3840 x 2160 screen, where reading each frame back (`--gpu-readback`) showed 98.
  */
-fun surfaceDrawing(): ModelSurface {
+fun surfaceDrawing(window: () -> Window?): ModelSurface {
     System.setProperty(BLENDING, "true")
-    return SurfaceDrawing()
+    return WindowSurface(window)
 }
 
-private class SurfaceDrawing : ModelSurface {
-    private val canvas = SurfaceCanvas()
-    private val view = SurfaceView(canvas).also { canvas.uncovered = it::again }
+/** How many frames the GPU has presented on the window's surface: what --window-check counts. */
+internal val ModelSurface.presented: Int get() = (this as? WindowSurface)?.presents ?: 0
 
-    override fun draw(canvas: org.jetbrains.skia.Canvas, frame: ModelFrame, ready: () -> Unit) = view.show(frame)
+private class WindowSurface(private val window: () -> Window?) : ModelSurface {
+    private var view: SurfaceView? = null
 
-    @Composable
-    override fun Host(modifier: Modifier) = SwingPanel(factory = { canvas }, modifier = modifier)
-}
+    val presents: Int get() = view?.presents ?: 0
 
-/**
- * The canvas the GPU presents to. It takes no pointer, key or focus, which stay the viewport's; the system asking it
- * to paint means it lost what it showed, and the last frame is presented again.
- */
-private class SurfaceCanvas : Canvas() {
-    var uncovered: () -> Unit = {}
+    /** Where the viewport is in the window, in pixels. */
+    private var place: Rectangle? = null
 
-    init {
-        isFocusable = false
-        isEnabled = false
-        ignoreRepaint = true
+    override fun draw(canvas: org.jetbrains.skia.Canvas, frame: ModelFrame, ready: () -> Unit) {
+        val shown = view ?: window()?.let(::viewOn) ?: return
+        shown.show(frame, place)
     }
 
-    override fun paint(graphics: Graphics) = uncovered()
+    /** The view on [window]'s surface, presenting its last frame again whenever the window is shown or changes size. */
+    private fun viewOn(window: Window): SurfaceView = SurfaceView(window).also { made ->
+        view = made
+        window.addComponentListener(
+            object : ComponentAdapter() {
+                override fun componentResized(event: ComponentEvent) = made.again()
 
-    // The default clears the canvas to its background first, which would flash between frames.
-    override fun update(graphics: Graphics) = paint(graphics)
+                override fun componentShown(event: ComponentEvent) = made.again()
+            },
+        )
+        window.addWindowStateListener { made.again() }
+    }
+
+    /**
+     * An empty see-through panel where the viewport is: Compose leaves its layer clear there, so the window's own
+     * surface, where the model is, shows through, under everything the viewport draws.
+     */
+    @Composable
+    override fun Host(modifier: Modifier) = SwingPanel(
+        // It takes no pointer, key or focus: those stay the viewport's.
+        factory = {
+            JPanel().apply {
+                isOpaque = false
+                isEnabled = false
+                isFocusable = false
+            }
+        },
+        modifier = modifier.onGloballyPositioned {
+            val bounds = it.boundsInWindow()
+            place = Rectangle(bounds.left.roundToInt(), bounds.top.roundToInt(), bounds.width.roundToInt(), bounds.height.roundToInt())
+        },
+    )
 }

@@ -13,6 +13,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.crossedFrom
 import dittocad.kernel.topology.extent
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
@@ -206,31 +207,59 @@ private class BooleanOperation(
         val parent = { face: Face -> face.origins.first() }
         val loose = arrangement.looseEnds()
         val uncut = along.firstOrNull { passesThrough(it, other) }?.let { whole.faceNamed(parent(it)) }
-        val met = uncut?.let { face ->
-            other.faces.filter { it.extent.overlaps(face.extent, tolerance.linear) }.take(MEETINGS_SAID)
-                .map { it to outcomeOf { arrangement.meetingSaid(face, it) } }
-        }.orEmpty()
-        val found = met.joinToString("") { (meets, said) ->
-            val what = when (said) {
-                is Outcome.Done -> said.value.first
-                is Outcome.Failed -> said.failure.message
+        // With no face found uncut, the cut between the two is said as it was found: where their face meets the faces that made it.
+        val between = beside.first().edges.filter { it in beside.last().edges }.map(Edge::midpoint)
+        val asked = uncut ?: whole.faceNamed(parent(beside.first()))
+        val meeting = other.faces.filter { face ->
+            if (uncut != null) {
+                face.extent.overlaps(uncut.extent, tolerance.linear)
+            } else {
+                between.any { face.extent.contains(it, tolerance.linear) && abs(face.surface.signedDistance(it)) <= tolerance.linear }
             }
-            "; where ${uncut?.name} meets ${meets.name}: $what"
         }
+        val met = asked?.let { face -> meeting.take(MEETINGS_SAID).map { it to outcomeOf { arrangement.meetingSaid(face, it) } } }.orEmpty()
+        val found = Message.joined(
+            met.map { (meets, said) ->
+                val what = when (said) {
+                    is Outcome.Done -> said.value.first
+                    is Outcome.Failed -> said.failure.said
+                }
+                Message.of("; where ${asked?.name} meets ${meets.name}: ") + what
+            },
+            "",
+        )
         val route = along.map(parent).distinct().takeIf { it.isNotEmpty() }?.joinToString(prefix = ", reached from one another by way of ")
+        val proofs = beside.map { piece -> piece to proof(piece, other) }
+        val proven = proofs.takeIf { along.isEmpty() }.orEmpty().mapNotNull { (piece, proof) -> proof?.let { sideSaid(piece, it, other) } }
         val why = listOfNotNull(
-            uncut?.let { "${it.name} passes through the other solid and was not cut$found" },
-            loose.firstOrNull()?.second?.let { "the cut across ${it.first()} ends inside it" },
-        ).joinToString("; ").ifEmpty { "a cut beside it was not found" }
+            uncut?.let { Message.of("${it.name} passes through the other solid and was not cut") + found },
+            loose.firstOrNull()?.second?.let { Message.of("the cut across ${it.first()} ends inside it") },
+        ).takeIf { it.isNotEmpty() }?.let { Message.joined(it, "; ") }
+            ?: (Message.of("a cut beside it was not found") + found + Message.joined(proven, ""))
         fail(
             FailureKind.UNCLASSIFIABLE_REGION,
-            "the faces either side of a cut through ${parent(beside.first())} lie on one side of the other solid${route.orEmpty()}: $why",
+            Message.of("the faces either side of a cut through ${parent(beside.first())} lie on one side of the other solid") +
+                "${route.orEmpty()}: " + why,
             at = met.flatMap { (_, said) -> (said as? Outcome.Done)?.value?.second.orEmpty() } + loose.map { it.first } +
-                beside.flatMap { it.interiorPoints().take(1) },
+                proofs.mapNotNull { (piece, proof) -> proof?.first ?: piece.interiorPoints().firstOrNull() },
             faces = (
                 listOfNotNull(uncut?.name) + met.map { it.first.name } + loose.firstOrNull()?.second.orEmpty() + along.map(parent) +
                     beside.map(parent)
                 ).distinct(),
+        )
+    }
+
+    /** The point of [piece] that says which side of [other] it lies, with the side. */
+    private fun proof(piece: Face, other: Body): Pair<Vec3, Side>? =
+        piece.interiorPoints().take(SAMPLE_LIMIT).firstNotNullOfOrNull { at -> sideAt(piece, at, other)?.let { at to it } }
+
+    /** How [piece] came by its side: the point of it that says so, and the faces of [other] a ray from that point passes through. */
+    private fun sideSaid(piece: Face, proof: Pair<Vec3, Side>, other: Body): Message {
+        val (point, side) = proof
+        val through = other.crossedFrom(point, tolerance).joinToString { (face, times) -> "${face.name} $times" }.ifEmpty { "no face" }
+        return Message.say(
+            "; a piece of ${piece.origins.first()} is ${side.name.lowercase()} by a ray from {} through $through",
+            Message.Size.Point(point.x, point.y, point.z),
         )
     }
 

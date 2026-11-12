@@ -1,14 +1,19 @@
 package dittocad.model
 
+import dittocad.exchange.step.AssemblyUse
+import dittocad.exchange.step.SolidUse
 import dittocad.exchange.step.StepException
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.math.Transform
 import dittocad.model.document.BodyId
+import dittocad.model.document.CodeFeature
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Operation
+import dittocad.model.document.Parameter
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
@@ -113,5 +118,63 @@ class StepDocumentsTest {
                 StepDocuments.write(Document.of(Part()), "Empty", evaluator, "2026-11-10T00:00:00Z", embed = false)
             }
         assertEquals("Empty has no volume to write", failure.message)
+    }
+
+    /**
+     * Every kind of thing a document holds comes back from a .stepx exactly: parameters, a script whose text is long
+     * enough to be held in several pieces and carries quotes, backslashes, a line break and letters outside ASCII, and a
+     * second part.
+     */
+    @Test
+    fun aStepxCarriesTheWholeDocumentExactly() {
+        val source = "val note = \"it's \\ here\"\n// " + "x".repeat(3990) + "😀 é ✓ 'end'"
+        val (pair, lid) = document.addingPart("Lid")
+        val rich = pair.updatingPart(document.parts.first().id) { part ->
+            part.copy(parameters = listOf(Parameter("thickness", "6 mm"), Parameter("gap", "thickness / 2")))
+                .adding("Script", CodeFeature(source)).first
+        }.updatingPart(lid) { it.adding("Cap", ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), "3 mm")).first }
+        val written = StepDocuments.written(rich, "Kit", evaluator, "2026-11-12T00:00:00Z", embed = true)
+        assertTrue(written.text.split("dittoCAD document").size > 3, "the document is held in several pieces")
+        val opened = StepDocuments.read(written.text, "Kit.stepx")
+        assertTrue(opened.embedded)
+        assertEquals(rich, opened.document)
+        // Evaluated without scripts, the script fails: the one loss there is, said by name.
+        assertEquals(1, written.losses.size, written.losses.toString())
+        assertTrue(written.losses.single().startsWith("Script failed"), written.losses.toString())
+    }
+
+    @Test
+    fun aPlainFileSaysItHoldsTheSolidsAlone() {
+        val plain = StepDocuments.written(document, "Bracket", evaluator, "2026-11-12T00:00:00Z", embed = false)
+        assertEquals(listOf("Only the solids as made, their names and colours are in the file, not 3 features"), plain.losses)
+        assertEquals(emptyList(), StepDocuments.written(document, "Bracket", evaluator, "2026-11-12T00:00:00Z", embed = true).losses)
+    }
+
+    /** A file's sub-assemblies open as elements nested as it nests them, each use of one an element of its own. */
+    @Test
+    fun subAssembliesOpenAsNestedElements() {
+        val wheel = { n: Int -> AssemblyUse("1/$n", "Wheel $n") }
+        val axle = AssemblyUse("1", "Axle")
+        val uses = listOf(
+            SolidUse("Hub", "", Transform.IDENTITY, listOf(axle, wheel(2))),
+            SolidUse("Tyre", "", Transform.IDENTITY, listOf(axle, wheel(2))),
+            SolidUse("Hub 2", "", Transform.IDENTITY, listOf(axle, wheel(3))),
+            SolidUse("Base", "", Transform.IDENTITY),
+        )
+        val part = StepDocuments.partOf(uses, "Cart.step", "Cart")
+        val elements = part.elements.associateBy { it.id }
+        val path = { feature: String ->
+            generateSequence(
+                part.features.single {
+                    it.name == feature
+                }.element?.let(elements::getValue),
+            ) { it.parent?.let(elements::getValue) }
+                .map { it.name }.toList().reversed()
+        }
+        assertEquals(listOf("Cart", "Axle", "Wheel 2"), path("Hub"))
+        assertEquals(listOf("Cart", "Axle", "Wheel 2"), path("Tyre"))
+        assertEquals(listOf("Cart", "Axle", "Wheel 3"), path("Hub 2"))
+        assertEquals(listOf("Cart"), path("Base"))
+        assertEquals(4, part.elements.size, "one element for each use of an assembly, and the file's")
     }
 }

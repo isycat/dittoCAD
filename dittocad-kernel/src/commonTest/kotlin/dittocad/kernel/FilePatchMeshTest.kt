@@ -15,6 +15,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 private val QUADRATIC = listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
@@ -39,8 +40,9 @@ class FilePatchMeshTest {
             listOf(Vec3(tip, 0.0, 1.0), Vec3(-tip, tip, 1.0), Vec3(0.0, -tip, 1.0)),
         )
         val patch = BSplineSurface(2, 2, QUADRATIC, QUADRATIC, net)
-        assertTrue(patch.bend(0.0) > 1e4, "between the tip's points the normal turns without measure: ${patch.bend(0.0)}")
-        assertTrue(patch.bend(CHORD) < 100.0, "the patch's own bend: ${patch.bend(CHORD)}")
+        val bend = { least: Double -> (patch.stridesAlongU(least) + patch.stridesAlongV(least)).maxOf { it.bend } }
+        assertTrue(bend(0.0) > 1e4, "between the tip's points the normal turns without measure: ${bend(0.0)}")
+        assertTrue(bend(CHORD) < 100.0, "the patch's own bend: ${bend(CHORD)}")
         val (first, last, top) = listOf(net[0][0], net[0][2], Vec3(0.0, 0.0, 1.0)).map(::Vertex)
         val along = { curve: BSplineCurve, from: Vertex, to: Vertex -> Edge(curve, curve.from, curve.to, from, to) }
         val foot = along(BSplineCurve(2, QUADRATIC, net[0]), first, last)
@@ -99,7 +101,44 @@ class FilePatchMeshTest {
         assertTrue(count in 8..LONG_TRIANGLES, "the fillet takes $count triangles")
     }
 
+    /**
+     * A face over one piece of a strip [STRIP_WIDTH] wide, eight pieces long, straight along where the face lies. With
+     * [curled] the strip's far end rolls up tightly, three pieces on from the face.
+     */
+    private fun onStrip(curled: Boolean): Face {
+        val straight = (0..10).map { Vec3(2.0 * it, 0.0, 0.0) }
+        val curl = listOf(Vec3(14.0, 0.0, 0.0), Vec3(14.05, 0.0, 0.05), Vec3(14.0, 0.0, 0.1), Vec3(13.9, 0.0, 0.1))
+        val low = if (curled) straight.take(7) + curl else straight
+        val high = low.map { it + Vec3(0.0, STRIP_WIDTH, 0.3 * it.x) }
+        val strip = BSplineSurface(1, 3, STRAIGHT, cubicKnots(8), listOf(low, high))
+        val sides = listOf(low, high).map { BSplineCurve(3, cubicKnots(8), it) }
+        val corners = sides.flatMap { side -> listOf(side.point(1.0), side.point(2.0)) }.map(::Vertex)
+        val across = { from: Vertex, to: Vertex ->
+            BSplineCurve(1, STRAIGHT, listOf(from.position, to.position)).let { Edge(it, it.from, it.to, from, to) }
+        }
+        val coedges = listOf(
+            Coedge(across(corners[0], corners[2]), true),
+            Coedge(Edge(sides[1], 1.0, 2.0, corners[2], corners[3]), true),
+            Coedge(across(corners[1], corners[3]), false),
+            Coedge(Edge(sides[0], 1.0, 2.0, corners[0], corners[1]), false),
+        )
+        return Face(strip, true, listOf(Loop(coedges)), FaceName("strip"))
+    }
+
+    /**
+     * A file's face can be a hundredth of its surface. Its chart was drawn by the sharpest bend anywhere on the surface,
+     * so a strip that rolls up tightly far from the face cut the face's triangles as short as the roll's.
+     */
+    @Test
+    fun aFaceOnPartOfAStripMeshesAtItsOwnPartsBend() {
+        val (alone, beside) = triangles(onStrip(curled = false)) to triangles(onStrip(curled = true))
+        assertTrue(alone in 2..LONG_TRIANGLES, "the face on a strip straight all along takes $alone triangles")
+        assertEquals(alone, beside, "the triangles of the same face on a strip that rolls up far from it")
+    }
+
     private companion object {
+        const val STRIP_WIDTH = 5.0
+
         /** Either face within a fiftieth of a millimetre takes some hundreds of triangles; many times that is a mesh gone astray. */
         const val MOST_TRIANGLES = 20_000
 

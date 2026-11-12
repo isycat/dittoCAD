@@ -35,6 +35,7 @@ import dittocad.code.Checked
 import dittocad.code.units.Dimension
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.viewport.Projection
+import dittocad.viewport.Smoothing
 
 /**
  * How the user chose parts' views to show the model, kept in [preferences]: how they project it, perspective with ortho
@@ -102,6 +103,21 @@ class Viewing(private val preferences: Preferences) {
         parts.forEach(::applyTo)
     }
 
+    private var smoothed: Smoothing by mutableStateOf(
+        preferences[SMOOTHING]?.let { kept -> Smoothing.entries.firstOrNull { it.name == kept } } ?: Smoothing.FAST,
+    )
+
+    /**
+     * How the model's picture is smoothed where its edges would step from pixel to pixel; the fast way at first. Set, it
+     * is kept, and is how the parts opened after are drawn; [applyTo] gives it to a part already open.
+     */
+    var smoothing: Smoothing
+        get() = smoothed
+        set(chosen) {
+            smoothed = chosen
+            preferences[SMOOTHING] = chosen.name
+        }
+
     /** Whether code volumes offer their top-level vals as controls; on at first. */
     var offerValues: Boolean by mutableStateOf(preferences[VALUES] != "off")
         private set
@@ -163,6 +179,7 @@ class Viewing(private val preferences: Preferences) {
         session.view.grid = grid
         session.view.selectionThrough = selectionThrough
         session.view.handleShow = handleShow
+        session.view.smoothing = smoothing
         session.offerValues = offerValues
     }
 
@@ -175,6 +192,7 @@ class Viewing(private val preferences: Preferences) {
         const val ORTHO_FACE_ON = "view.ortho-face-on"
         const val ORTHO_WITHIN = "view.ortho-within"
         const val HANDLES = "view.handles"
+        const val SMOOTHING = "view.smoothing"
         const val VALUES = "code.values"
     }
 }
@@ -282,7 +300,7 @@ private fun Choice(title: String, chosen: Boolean, name: String, onClick: () -> 
 
 /** The menu's row for what the view turns about: its title, then one pill of the choices, the one in use filled. */
 @Composable
-private fun <T> PillRow(title: String, options: List<Pair<T, String>>, chosen: T, tag: (T) -> String, choose: (T) -> Unit) {
+internal fun <T> PillRow(title: String, options: List<Pair<T, String>>, chosen: T, tag: (T) -> String, choose: (T) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.height(MENU_ITEM_HEIGHT).padding(start = MENU_ITEM_PADDING + MENU_ICON_SLOT + MENU_TEXT_GAP, end = MENU_ITEM_PADDING),

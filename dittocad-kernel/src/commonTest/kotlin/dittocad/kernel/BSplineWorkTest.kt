@@ -10,6 +10,8 @@ import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -208,6 +210,29 @@ class BSplineWorkTest {
     }
 
     /**
+     * A ray is asked how far it lies from a B-spline surface where it nears the surface, not all along: the search for
+     * a point's nearest says how clear of the surface the point lies, and the ray is not asked again within that. Asked
+     * at each of the six hundred knots of its eighty millimetres, the ray through the dome takes 15,595 evaluations.
+     */
+    @Test
+    fun aRayIsAskedItsDistanceFromASurfaceOnlyWhereItNearsIt() {
+        val dome = dome()
+        val through = Line(Vec3(-1.7, 1.1, RAY / 2), Vec3(0.2, 0.1, -1.0).normalized())
+        val beside = Line(Vec3(-1.7, 1.1, RAY / 2), Vec3(1.0, 0.1, -1.0).normalized())
+        // The first search near each piece spreads that piece's points to start from, once.
+        listOf(through, beside).forEach { curveSurfaceContact(it, 0.0, RAY, dome, Tolerance.DEFAULT) }
+        val before = dome.evaluations
+        val met = curveSurfaceContact(through, 0.0, RAY, dome, Tolerance.DEFAULT).parameters
+        val asked = dome.evaluations - before
+        assertEquals(1, met.size, "the ray meets the dome once: $met")
+        assertTrue(abs(dome.signedDistance(through.point(met.single()))) <= 1e-9, "where it meets it, it lies on it")
+        assertTrue(asked <= RAY_THROUGH, "a ray through the dome took $asked evaluations")
+        assertEquals(emptyList(), curveSurfaceContact(beside, 0.0, RAY, dome, Tolerance.DEFAULT).parameters, "a ray past the dome's border")
+        val passing = dome.evaluations - before - asked
+        assertTrue(passing <= RAY_PAST, "a ray past the dome took $passing evaluations")
+    }
+
+    /**
      * Dividing an edge for its mesh asks after the curve at each of its spread of parameters and halfway between them,
      * once, to count its chords. Placing them asks again only where a gap of that spread holds more than one chord, at
      * its finer cuts and halfway between those: an edge of fewer chords than gaps is placed from what counted them.
@@ -361,6 +386,11 @@ class BSplineWorkTest {
         const val NEAR_PIECES = 90L
 
         const val DOME = 4
+
+        /** How long a ray is asked where it meets the dome, and the evaluations that takes at most, through it and past it. */
+        const val RAY = 80.0
+        const val RAY_THROUGH = 640L
+        const val RAY_PAST = 90L
         const val SEARCHES_ACROSS = 20
 
         /** How far off the dome a point is searched from, on either side: three eighths of the way to where its normals meet. */

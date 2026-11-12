@@ -70,6 +70,23 @@ class TubeBooleanTest {
         )
     }
 
+    /** A tube through [sections], its side one face between its two end circles with no edge along it: a band right round its surface. */
+    private fun tubeBand(sections: List<Section>): Body {
+        val side = sideOf(sections)
+        val (first, last) = sections.first() to sections.last()
+        val circle = { at: Section, row: Int ->
+            Vertex(side.net.first()[row]).let { Edge(Circle(Frame(at.centre, at.out, at.up), at.radius), 0.0, TWO_PI, it, it) }
+        }
+        val (low, high) = circle(first, 0) to circle(last, sections.lastIndex)
+        return Body(
+            listOf(
+                Face(side, true, listOf(Loop(listOf(Coedge(low, true))), Loop(listOf(Coedge(high, false)))), FaceName("side")),
+                Face(Plane(Frame(first.centre, first.up, first.out)), true, listOf(Loop(listOf(Coedge(low, false)))), FaceName("foot")),
+                Face(Plane(Frame(last.centre, last.out, last.up)), true, listOf(Loop(listOf(Coedge(high, true)))), FaceName("head")),
+            ),
+        )
+    }
+
     /**
      * A tube through [sections], its side two faces that meet along the lines a quarter and three quarters of the way
      * round: one lies across the seam of their surface, where its parameters start again, with no edge there.
@@ -110,6 +127,58 @@ class TubeBooleanTest {
         )
     }
 
+    /**
+     * A tube through [sections] round in two half circles, its side two faces that meet along the surface's seam and
+     * along the line half way round: each face is half a turn, with one edge on the seam its surface closes at.
+     */
+    private fun tubeInHalves(sections: List<Section>): Body {
+        val side = sideOf(sections, HALVES)
+        val (first, last) = sections.first() to sections.last()
+        val along = listOf(0, HALF_ROW).map { row ->
+            BSplineCurve(3, side.knotsV, side.net[row]).let { Edge(it, it.from, it.to, Vertex(it.point(it.from)), Vertex(it.point(it.to))) }
+        }
+        val half = { column: Int, at: Int, end: (Edge) -> Vertex ->
+            val rows = if (at == 0) 0..HALF_ROW else HALF_ROW..2 * HALF_ROW
+            val knots = List(4) { at * 0.5 } + List(4) { (at + 1) * 0.5 }
+            val curve = BSplineCurve(3, knots, rows.map { side.net[it][column] }, rows.map { HALVES.weights[it] })
+            Edge(curve, curve.from, curve.to, end(along[at]), end(along[1 - at]))
+        }
+        val low = listOf(half(0, 0, Edge::startVertex), half(0, 1, Edge::startVertex))
+        val high = (sections.size - 1).let { listOf(half(it, 0, Edge::endVertex), half(it, 1, Edge::endVertex)) }
+        val patch = { at: Int ->
+            listOf(Coedge(low[at], true), Coedge(along[1 - at], true), Coedge(high[at], false), Coedge(along[at], false))
+        }
+        return Body(
+            listOf(
+                Face(side, true, listOf(Loop(patch(0))), FaceName("first half")),
+                Face(side, true, listOf(Loop(patch(1))), FaceName("second half")),
+                Face(
+                    Plane(Frame(first.centre, first.up, first.out)),
+                    true,
+                    listOf(
+                        Loop(
+                            low.reversed().map {
+                                Coedge(it, false)
+                            },
+                        ),
+                    ),
+                    FaceName("foot"),
+                ),
+                Face(Plane(Frame(last.centre, last.out, last.up)), true, listOf(Loop(high.map { Coedge(it, true) })), FaceName("head")),
+            ),
+        )
+    }
+
+    @Test
+    fun aBarrelInTwoHalvesThatMeetAlongItsSeamIsCutAcross() = tubeInHalves(barrelSections()).let {
+        assertCutInTwo(it, halfOver(it, Vec3.X), 3, 3, "a barrel in two halves cut across")
+    }
+
+    @Test
+    fun aBarrelInTwoHalvesThatMeetAlongItsSeamIsCutAlong() = tubeInHalves(barrelSections()).let {
+        assertCutInTwo(it, halfOver(it, Vec3.Y), 4, 4, "a barrel in two halves cut along")
+    }
+
     private fun barrelSections(): List<Section> = (0 until BARREL_SECTIONS).map { j ->
         val t = 2.0 * j / (BARREL_SECTIONS - 1) - 1
         Section(Vec3(BARREL_LENGTH * (t + 1) / 2, 0.0, 0.0), Vec3.Y, Vec3.Z, BARREL_RADIUS - BARREL_WAIST * t * t)
@@ -144,12 +213,13 @@ class TubeBooleanTest {
      * A turned face has a few pieces round and as many along as its profile was fitted with. Its volume is summed along
      * its edges, at each point across the pieces from the face's low side to there: across those round, a few at each
      * point, where across those along each point of the seam took as many as the tube has, and a tube four times as
-     * long took sixteen times the work. So for a face that lies across the seam with no edge there too.
+     * long took sixteen times the work. So for a face that lies across the seam with no edge there too, and for a band
+     * right round the tube between two rings, where a turn of the tube is summed once over each piece between them.
      */
     @Test
     fun aLongTubeIsMeasuredAcrossTheFewPiecesRoundIt() {
         val volume = PI * TAPER_LENGTH * (TAPER_FOOT * TAPER_FOOT + TAPER_FOOT * TAPER_HEAD + TAPER_HEAD * TAPER_HEAD) / 3
-        listOf<(List<Section>) -> Body>({ tube(it) }, ::tubeInTwo).forEach { made ->
+        listOf<(List<Section>) -> Body>({ tube(it) }, ::tubeInTwo, ::tubeBand).forEach { made ->
             listOf(SHORT_TAPER, LONG_TAPER).forEach { count ->
                 val body = made(taper(count))
                 val side = body.faces.first().surface as BSplineSurface
@@ -183,21 +253,25 @@ class TubeBooleanTest {
     }
 
     /**
-     * A tube cut along its length is bounded by two curves where the cut crosses its side, each traced in hundreds of
-     * short pieces, and its volume is summed along them. A rule at each piece is checked by one of half its points, and
-     * a rule across each weighted piece round likewise: two rules of 16 points to a piece, and a halving across, were
-     * three times the work.
+     * A tube cut in two is bounded by curves where the cut crosses its side, each traced in hundreds of short pieces,
+     * and its volume is summed along them: in a few long stretches, each cut where the curve passes from one piece of
+     * the side to the next, and across the side by the rule that is exact where the side is a polynomial that way. A
+     * rule at each short piece, and two rules across every piece of a side with weights, were ten times the work.
      */
     @Test
-    fun aTubeCutAlongItsLengthIsMeasuredInAFewPointsToEachPieceOfItsCut() {
-        val body = tube(taper(SHORT_TAPER), HALVES)
-        val tool = halfOver(body, Vec3.Y)
-        val parts = listOf(Booleans.intersect(body, tool).orThrow(), Booleans.subtract(body, tool).orThrow())
-        val side = body.faces.first().surface as BSplineSurface
-        val before = side.evaluations
-        assertNear(MassProperties.of(body).volume, parts.sumOf { MassProperties.of(it).volume }, 1e-10, "the two parts of the tube")
-        val asked = side.evaluations - before
-        assertTrue(asked <= CUT_MEASURED, "measuring a tube and its two parts took $asked evaluations")
+    fun aTubeCutInTwoIsMeasuredInAFewPointsToEachPieceOfItsSideTheCutCrosses() {
+        listOf(SHORT_TAPER to CUT_MEASURED, LONG_TAPER to LONG_CUT_MEASURED).forEach { (count, most) ->
+            listOf(Vec3.X, Vec3.Y).forEach { axis ->
+                val body = tube(taper(count), HALVES)
+                val tool = halfOver(body, axis)
+                val parts = listOf(Booleans.intersect(body, tool).orThrow(), Booleans.subtract(body, tool).orThrow())
+                val side = body.faces.first().surface as BSplineSurface
+                val before = side.evaluations
+                assertNear(MassProperties.of(body).volume, parts.sumOf { MassProperties.of(it).volume }, 1e-10, "the two parts of the tube")
+                val asked = side.evaluations - before
+                assertTrue(asked <= most, "measuring a tube of $count sections and its two parts cut along $axis took $asked evaluations")
+            }
+        }
     }
 
     /** A box over all of [body] up to [SHARE] of its way along [axis], a millimetre clear of it elsewhere. */
@@ -269,6 +343,9 @@ class TubeBooleanTest {
 
         /** The row of the side's control points a quarter of the way round, which the side passes through. */
         const val QUARTER_ROW = 2
+
+        /** The row of a side round in two half circles that lies half way round. */
+        const val HALF_ROW = 3
         const val BARREL_SECTIONS = 15
         const val BARREL_LENGTH = 55.0
         const val BARREL_RADIUS = 24.6
@@ -290,8 +367,9 @@ class TubeBooleanTest {
          */
         const val MEASURED = 3600L
 
-        /** Evaluations of a tube's side when measuring it and the two parts of it cut along its length, at most. */
-        const val CUT_MEASURED = 1_100_000L
+        /** Evaluations of a tube's side when measuring it and the two parts of it cut in two, at most: of 20 sections and of 80. */
+        const val CUT_MEASURED = 240_000L
+        const val LONG_CUT_MEASURED = 860_000L
         const val SHARE = 0.637
         const val CLEAR = 1.0
         const val CHORD = 0.05

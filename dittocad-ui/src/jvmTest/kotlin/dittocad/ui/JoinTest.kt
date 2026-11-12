@@ -1,0 +1,224 @@
+package dittocad.ui
+
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.Document
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.JointKind
+import dittocad.model.document.Operation
+import dittocad.model.document.PartId
+import dittocad.model.document.ProfileDefinition
+import dittocad.viewport.FaceKey
+import dittocad.viewport.Ray
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** Two parts joined by picking a face of each with the document looked at whole: placed so the joint holds, and drawn so. */
+class JoinTest {
+    private val p2 = PartId("P2")
+
+    /** A 40 x 40 x 10 plate with a hole of radius 5 at its middle, and a pin of radius 5, 30 long, standing apart. */
+    private val session = Session(
+        Document().updatingPart(PartId("P1")) { part ->
+            part.adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "10 mm")).first
+                .adding(
+                    "hole",
+                    ExtrudeFeature(
+                        ProfileDefinition.Circle("5 mm"),
+                        "-20 mm",
+                        origin = listOf("20 mm", "20 mm", "15 mm"),
+                        operation = Operation.Cut(),
+                    ),
+                ).first
+        }.addingPart("Pin").let { (document, pin) ->
+            document.updatingPart(pin) { part ->
+                part.adding(
+                    "pin",
+                    ExtrudeFeature(ProfileDefinition.Circle("5 mm"), "30 mm", origin = listOf("100 mm", "50 mm", "0 mm")),
+                ).first
+            }
+        },
+        "pinned",
+    ).also { it.view.enterPart(null) }
+
+    private fun round(part: String): FaceKey =
+        session.view.shown.faces.single { it.face.surface is Cylinder && session.view.drawing.partOf(it.body).value == part }
+
+    @Test
+    fun aPinsSideAndTheHolesWallPickedAreJoinedConcentricAndThePinIsDrawnInTheHole() {
+        // A click on the plate's hole picks the plate whole; one added on the pin's side picks the two faces.
+        session.view.select(round("P1"))
+        assertEquals(Selection.Part(PartId("P1")), session.view.selection)
+        session.view.select(round("P2"), adding = true)
+        assertEquals(2, (session.view.selection as Selection.Faces).faces.size)
+        assertTrue(Workspace(session).runCommand(Commands.JOIN))
+        assertEquals(JointKind.CONCENTRIC, session.document.joints.single().holds)
+        assertNull(session.joined().problems[0])
+        val axis = (round("P2").face.surface as Cylinder).frame
+        assertTrue(((axis.origin - Vec3(20.0, 20.0, 0.0)) cross Vec3.Z).length < 1e-6, "drawn on the hole's axis: ${axis.origin}")
+        assertTrue(session.document.places.any { it.part == p2 }, "where it went is kept")
+    }
+
+    @Test
+    fun twoFacesOfOnePartAreNotJoined() {
+        val top = session.view.shown.faces.first { it.face.name.value == "F1.top" && session.view.drawing.partOf(it.body).value == "P1" }
+        session.view.select(top)
+        session.view.select(round("P1"), adding = true)
+        assertEquals(Selection.Part(PartId("P1")), session.view.selection, "still the part, whole")
+        assertTrue(!Workspace(session).available(Commands.JOIN))
+    }
+
+    @Test
+    fun aPinJoinedInTheHoleDraggedUpSlidesUpItsAxisAsOneUndo() {
+        session.view.select(round("P1"))
+        session.view.select(round("P2"), adding = true)
+        assertTrue(Workspace(session).runCommand(Commands.JOIN))
+        val pin = round("P2")
+        session.view.select(Selection.Part(p2))
+        // Seen from the side, along Y: grabbed at the pin's middle, then pulled 25 up.
+        val middle = faceMiddle(pin)
+        val facing = Vec3(0.0, -1.0, 0.0)
+        val drag = assertNotNull(session.partDragAt(Pick.OnFace(pin), Ray(middle + Vec3(0.0, 200.0, 0.0), -facing), facing))
+        val before = (round("P2").face.surface as Cylinder).frame.origin
+        session.dragPart(drag, Ray(middle + Vec3(0.0, 200.0, 25.0), -facing))
+        session.endGesture()
+        val after = (round("P2").face.surface as Cylinder).frame.origin
+        assertEquals(before.z + 25.0, after.z, 0.1, "up the hole's axis")
+        assertTrue(((after - Vec3(20.0, 20.0, 0.0)) cross Vec3.Z).length < 1e-6, "still in the hole")
+        session.undo()
+        assertEquals(before.z, (round("P2").face.surface as Cylinder).frame.origin.z, 1e-6, "one undo puts it back")
+    }
+
+    @Test
+    fun theFirstPartIsNotDragged() {
+        val plate = round("P1")
+        session.view.select(Selection.Part(PartId("P1")))
+        assertNull(session.partDragAt(Pick.OnFace(plate), Ray(Vec3(0.0, 0.0, 100.0), -Vec3.Z), Vec3.Z))
+    }
+
+    @Test
+    fun aPinInTheHoleSaysItSlidesAndTurnsAndBetweenSlideStopsIsDraggedNoFurtherThanTheFarOne() {
+        session.view.select(round("P1"))
+        session.view.select(round("P2"), adding = true)
+        assertTrue(Workspace(session).runCommand(Commands.JOIN))
+        assertEquals("Slides along Z, turns about Z", session.freedomOf(p2))
+        assertEquals("Stays where it is: the first part", session.freedomOf(PartId("P1")))
+        session.view.select(Selection.Part(p2))
+        assertTrue(annotationsOf(session).any { it.text == "Slides along Z, turns about Z" }, "said on the model too")
+        val marks = annotationsOf(session)
+        val slide = marks.filterIsInstance<dittocad.viewport.Annotation.Span>().single { it.text == "slides" }
+        assertTrue(((slide.to - slide.from) cross Vec3.Z).length < 1e-6, "an arrow along the pin's axis")
+        val turn = marks.filterIsInstance<dittocad.viewport.Annotation.Angle>().single { it.text == "turns" }
+        assertTrue(((turn.vertex - Vec3(20.0, 20.0, 0.0)) cross Vec3.Z).length < 1e-4, "an arc round the pin's axis: ${turn.vertex}")
+        // The plate's top, then the pin's end: stops from where the end is now to 0, typed then to 5 above the top.
+        val top = session.view.shown.faces.single { it.face.name.value == "F1.top" && session.view.drawing.partOf(it.body).value == "P1" }
+        val end = session.view.shown.faces.single { it.face.name.value == "F1.bottom" && session.view.drawing.partOf(it.body) == p2 }
+        session.view.select(top)
+        session.view.select(end, adding = true)
+        assertTrue(Workspace(session).runCommand(Commands.ADD_STOPS))
+        val stops = session.document.joints.last()
+        assertEquals(JointKind.SLIDE_STOPS, stops.holds)
+        assertNull(session.setJoints(session.document.joints.dropLast(1) + stops.copy(value = "-20 mm", upTo = "5 mm")))
+        val pin = round("P2")
+        session.view.select(Selection.Part(p2))
+        val middle = faceMiddle(pin)
+        val facing = Vec3(0.0, -1.0, 0.0)
+        val drag = assertNotNull(session.partDragAt(Pick.OnFace(pin), Ray(middle + Vec3(0.0, 200.0, 0.0), -facing), facing))
+        session.dragPart(drag, Ray(middle + Vec3(0.0, 200.0, 100.0), -facing))
+        session.endGesture()
+        val bottom = session.view.shown.faces.single { it.face.name.value == "F1.bottom" && session.view.drawing.partOf(it.body) == p2 }
+        assertEquals(15.0, (bottom.face.surface as dittocad.kernel.geometry.Plane).frame.origin.z, 1e-3, "its end stopped 5 above the top")
+    }
+
+    @Test
+    fun aPinsSideAndThePlatesTopPickedRestTheOneOnTheOther() {
+        val top = session.view.shown.faces.single { it.face.name.value == "F1.top" && session.view.drawing.partOf(it.body).value == "P1" }
+        session.view.select(top)
+        session.view.select(round("P2"), adding = true)
+        assertTrue(Workspace(session).runCommand(Commands.JOIN))
+        assertEquals(JointKind.TANGENT, session.document.joints.single().holds)
+        assertEquals(15.0, (round("P2").face.surface as Cylinder).frame.origin.z, 1e-6, "its axis its radius above the top")
+    }
+
+    @Test
+    fun aJointThatCannotHoldIsAFailureOnTheModelThatCanBeRemoved() {
+        session.view.select(round("P1"))
+        session.view.select(round("P2"), adding = true)
+        assertTrue(Workspace(session).runCommand(Commands.JOIN))
+        // Made to hold flat faces against each other, which a pin's side and a hole's wall are not.
+        assertNull(session.setJoints(listOf(session.document.joints.single().copy(holds = JointKind.MATE))))
+        val failure = session.failures().single { it.what.endsWith("does not hold") }
+        assertTrue(failure.at.isNotEmpty(), "drawn at its faces")
+        failure.fixes.first { it.label.startsWith("Remove") }.apply()
+        assertTrue(session.document.joints.isEmpty())
+        assertTrue(session.failures().none { it.what.endsWith("does not hold") })
+    }
+
+    @Test
+    fun aPinLetGoOverTheHoleOffersAConcentricJointThatIsMadeWhenTaken() {
+        session.view.select(Selection.Part(p2))
+        val pin = round("P2")
+        val middle = faceMiddle(pin)
+        val facing = Vec3(0.0, 0.0, -1.0)
+        val drag = assertNotNull(session.partDragAt(Pick.OnFace(pin), Ray(middle + Vec3(0.0, 0.0, 200.0), -facing), facing))
+        // Let go half a millimetre off the hole's axis, seen from above.
+        val shift = Vec3(20.5, 20.0, 0.0) - (pin.face.surface as Cylinder).frame.origin.let { Vec3(it.x, it.y, 0.0) }
+        session.dragPart(drag, Ray(middle + shift + Vec3(0.0, 0.0, 200.0), -facing))
+        session.endGesture()
+        session.offerJoint(p2)
+        assertEquals(JointKind.CONCENTRIC, assertNotNull(session.view.jointOffer).holds)
+        assertTrue(session.document.joints.isEmpty(), "offered, not made")
+        session.acceptJointOffer()
+        assertNull(session.view.jointOffer)
+        assertEquals(JointKind.CONCENTRIC, session.document.joints.single().holds)
+        val axis = (round("P2").face.surface as Cylinder).frame.origin
+        assertTrue(((axis - Vec3(20.0, 20.0, 0.0)) cross Vec3.Z).length < 1e-6, "now on the hole's axis: $axis")
+    }
+
+    @Test
+    fun aPinLetGoFarFromAnythingIsOfferedNoJoint() {
+        session.view.select(Selection.Part(p2))
+        session.offerJoint(p2)
+        assertNull(session.view.jointOffer)
+    }
+
+    @Test
+    fun twoPartsPickedWholeAreHeldAsOneAtTheirOrigins() {
+        session.view.select(Selection.Rows(listOf(Selection.Part(PartId("P1")), Selection.Part(p2))))
+        assertTrue(Workspace(session).runCommand(Commands.JOIN))
+        val joint = session.document.joints.single()
+        assertEquals(JointKind.FIXED, joint.holds)
+        assertTrue(joint.a.isOrigin && joint.b.isOrigin, "at the origins: $joint")
+        assertNull(session.joined().problems[0])
+        assertTrue(session.joined().placements.getValue(p2).point(Vec3.ZERO).length < 1e-6, "the pin's origin on the plate's")
+    }
+
+    @Test
+    fun slideStopsHeldAtASizeSetThePinThereAndASweepLeavesItAsItWas() {
+        session.view.select(round("P1"))
+        session.view.select(round("P2"), adding = true)
+        assertTrue(Workspace(session).runCommand(Commands.JOIN))
+        val top = session.view.shown.faces.single { it.face.name.value == "F1.top" && session.view.drawing.partOf(it.body).value == "P1" }
+        val end = session.view.shown.faces.single { it.face.name.value == "F1.bottom" && session.view.drawing.partOf(it.body) == p2 }
+        session.view.select(top)
+        session.view.select(end, adding = true)
+        assertTrue(Workspace(session).runCommand(Commands.ADD_STOPS))
+        assertNull(
+            session.setJoints(session.document.joints.dropLast(1) + session.document.joints.last().copy(value = "-20 mm", upTo = "5 mm")),
+        )
+        fun bottom() = (
+            session.view.shown.faces.single { it.face.name.value == "F1.bottom" && session.view.drawing.partOf(it.body) == p2 }
+                .face.surface as dittocad.kernel.geometry.Plane
+            ).frame.origin.z
+        session.drive(1, "3 mm")
+        assertEquals(13.0, bottom(), 1e-3, "its end held 3 above the top")
+        val held = session.document
+        kotlinx.coroutines.runBlocking { session.sweep(1) }
+        assertEquals(held, session.document, "a sweep leaves it as it was")
+        session.undo()
+        assertNull(session.document.joints[1].at, "the sweep was no edit: one undo takes back the size")
+    }
+}

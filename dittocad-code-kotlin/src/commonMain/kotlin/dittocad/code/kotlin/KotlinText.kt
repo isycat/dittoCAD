@@ -89,14 +89,14 @@ private fun revolutionOf(solid: Solid.Revolution): String {
     return "revolve($placed, ${kotlinOf(solid.angle)})"
 }
 
-/** An extrusion as a script writes it: `box(...)` or `cylinder(...)`, moved to its origin. */
+/** An extrusion as a script writes it: `box(...)` or `cylinder(...)`, drawn on its plane, moved to its origin. */
 private fun extrusionOf(solid: Solid.Extrusion): String {
-    require(solid.plane == Plane.XY) { "Kotlin scripts make extrusions on the XY plane, not ${solid.plane}" }
-    val primitive = when (val profile = solid.profile) {
+    val made = when (val profile = solid.profile) {
         is Profile.Rectangle -> "box(${kotlinOf(profile.width)}, ${kotlinOf(profile.height)}, ${kotlinOf(solid.distance)})"
         is Profile.Circle -> "cylinder(${kotlinOf(profile.radius)}, ${kotlinOf(solid.distance)})"
     }
-    return if (solid.origin == Point.ORIGIN) primitive else "$primitive.move(${solid.origin.coordinates.joinToString { kotlinOf(it) }})"
+    val drawn = if (solid.plane == Plane.XY) made else "$made.on(${solid.plane.name})"
+    return if (solid.origin == Point.ORIGIN) drawn else "$drawn.move(${solid.origin.coordinates.joinToString { kotlinOf(it) }})"
 }
 
 internal fun kotlinOf(solid: Solid): String = when (solid) {

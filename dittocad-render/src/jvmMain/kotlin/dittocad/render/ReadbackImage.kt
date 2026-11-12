@@ -25,6 +25,8 @@ private const val KEPT_FRAMES = 3
 class ReadbackImage {
     private val view = OffscreenView()
 
+    private val stats = FrameStats.of("readback")
+
     /** Held while a frame is made, so one is made at a time. */
     private val making = Any()
 
@@ -41,6 +43,12 @@ class ReadbackImage {
 
     /** How many body meshes the GPU has been given since this was made. */
     val uploads: Int get() = view.uploads
+
+    /** How many shaders have been made for bodies since this was made: the same few however many bodies are drawn. */
+    val bodyShaders: Int get() = view.bodyShaders
+
+    /** How many times the faces' states have been given to the GPU since this was made. */
+    val stateUploads: Int get() = view.stateUploads
 
     /** The frame to draw next, where one waits for the frame being drawn; guarded by this. */
     private var waiting: Pair<ModelFrame, () -> Unit>? = null
@@ -105,6 +113,7 @@ class ReadbackImage {
             Data.makeWithoutCopy(checkNotNull(buffer.peekPixels()).addr, buffer.rowBytes * height, buffer),
             buffer.rowBytes,
         )
+        stats?.count()
         synchronized(this) {
             frames++
             kept.addLast(Kept(buffer, image, key))

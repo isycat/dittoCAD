@@ -105,6 +105,10 @@ abstract class MergeJars : DefaultTask() {
     @get:Input
     abstract val mainClass: Property<String>
 
+    /** The commit the jar is built from, kept in its manifest as Git-Commit so an installed exe says what it is. */
+    @get:Input
+    abstract val commit: Property<String>
+
     @get:OutputFile
     abstract val archiveFile: RegularFileProperty
 
@@ -114,7 +118,7 @@ abstract class MergeJars : DefaultTask() {
         ZipArchiveOutputStream(archiveFile.get().asFile).use { out ->
             val manifest = ZipArchiveEntry("META-INF/MANIFEST.MF")
             out.putArchiveEntry(manifest)
-            out.write("Manifest-Version: 1.0\r\nMain-Class: ${mainClass.get()}\r\n\r\n".toByteArray())
+            out.write("Manifest-Version: 1.0\r\nMain-Class: ${mainClass.get()}\r\nGit-Commit: ${commit.get()}\r\n\r\n".toByteArray())
             out.closeArchiveEntry()
             seen += manifest.name
             for (jar in jars.files.filter { it.isFile }) {
@@ -144,6 +148,7 @@ val fatJar by tasks.registering(MergeJars::class) {
     }
     jars.from(tasks.jar, windowsOnly)
     mainClass.set(appMain)
+    commit.set(providers.exec { commandLine("git", "rev-parse", "HEAD") }.standardOutput.asText.map { it.trim() })
     // Named for what went into it, so each build's jar is a file of its own: an app already running keeps reading the
     // jar it started from while the next build writes another (owner report 93).
     archiveFile.set(layout.buildDirectory.file(buildStamp.map { "libs/dittoCAD-$it.jar" }))

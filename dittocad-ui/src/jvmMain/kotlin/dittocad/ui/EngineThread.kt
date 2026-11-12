@@ -21,12 +21,27 @@ class EngineThread(
     private val deliver: (() -> Unit) -> Unit = { EventQueue.invokeLater(it) },
     private val patience: Duration = PATIENCE,
     private val engine: Executor = Executors.newSingleThreadExecutor { Thread(it, ENGINE).apply { isDaemon = true } },
+    private val besides: Executor = Executors.newSingleThreadExecutor {
+        Thread(it, BESIDES).apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }
+    },
 ) : Evaluations {
     private val latest = AtomicLong()
 
     override fun <T : Any> run(work: () -> T, done: (T) -> Unit) = start(work, done, apart = false)
 
     override fun <T : Any> runApart(work: () -> T, done: (T) -> Unit) = start(work, done, apart = true)
+
+    override fun <T : Any> runAside(work: () -> T, done: (T) -> Unit) {
+        CompletableFuture.supplyAsync(work, besides).whenComplete { value, failure ->
+            deliver {
+                if (failure != null) throw failure.cause ?: failure
+                done(value)
+            }
+        }
+    }
 
     private fun <T : Any> start(work: () -> T, done: (T) -> Unit, apart: Boolean) {
         val ticket = latest.incrementAndGet()
@@ -55,6 +70,9 @@ class EngineThread(
     companion object {
         /** The name of the engine's thread. */
         const val ENGINE = "dittoCAD engine"
+
+        /** The name of the thread that works out what the window asks about the model beside the engine. */
+        const val BESIDES = "dittoCAD measures"
 
         // A little under a frame at 60 Hz: an edit that evaluates in this time shows its result in the same frame.
         private val PATIENCE = 12.milliseconds

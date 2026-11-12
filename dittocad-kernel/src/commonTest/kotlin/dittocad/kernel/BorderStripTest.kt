@@ -11,6 +11,7 @@ import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -35,6 +36,24 @@ private const val CURVE_SAMPLES = 400
 /** A step for a slope read from two distances, and how nearly the slope found must agree with it. */
 private const val NUDGE = 1e-6
 private const val SLOPE_AGREES = 1e-6
+
+private const val TURNS = 6
+private const val PIECES_A_TURN = 12
+private const val LAND_RADIUS = 3.25
+private const val LEAD = 3.5
+private const val LAND_WIDTH = 2.8
+
+/**
+ * The land of a coarse thread about z: a band [LAND_WIDTH] wide along the axis, winding [TURNS] turns, its lines straight
+ * along the axis. Past each border its slope carried on is the slope the next turn carries back, to a cubic's error.
+ */
+private fun threadLand(): BSplineSurface {
+    val low = (0 until TURNS * PIECES_A_TURN + 3).map { i ->
+        val angle = 2 * PI * i / PIECES_A_TURN
+        Vec3(LAND_RADIUS * cos(angle), LAND_RADIUS * sin(angle), LEAD * i / PIECES_A_TURN)
+    }
+    return BSplineSurface(1, 3, ACROSS, cubicKnots(TURNS * PIECES_A_TURN), listOf(low, low.map { it + Vec3.Z * LAND_WIDTH }))
+}
 
 /**
  * A ruled strip between two wavy cubics, the second turning about the first by [TWIST] a control point: its lines are
@@ -101,6 +120,26 @@ class BorderStripTest {
                 assertTrue(points.any { strip.beyond(it) > 0.0 }, "the curve is followed past the border")
                 points.forEach { assertTrue(abs(plane.signedDistance(it)) + abs(strip.signedDistance(it)) < 1e-9, "$it lies on both") }
             }
+        }
+    }
+
+    /**
+     * A plane along a thread's axis meets its land once a turn each side. A file's thread lost its curve between two
+     * turns: followed past one turn's border it was carried over the gap onto the next turn's slope, where the nearest
+     * point of the land jumps from one turn to the other and the curve has no point.
+     */
+    @Test
+    fun aCurveAlongAThreadsLandEndsInTheGapBetweenItsTurns() {
+        val land = threadLand()
+        val plane = Plane(Frame.fromZ(Vec3(LAND_RADIUS / 3, 0.0, 0.0), Vec3.X))
+        val met = intersect(plane, land, Tolerance.DEFAULT, land.box) as SurfaceIntersection.Curves
+        val curves = met.curves.filterIsInstance<IntersectionCurve>()
+        assertTrue(curves.size >= 2 * (TURNS - 1), "the plane crosses every turn twice: ${curves.size} curves")
+        curves.forEach { curve ->
+            val points = (0..CURVE_SAMPLES).map { curve.point(curve.knots.last() * it / CURVE_SAMPLES) }
+            points.forEach { assertTrue(abs(plane.signedDistance(it)) + abs(land.signedDistance(it)) < 1e-9, "$it lies on both") }
+            val along = points.map { land.parameters(it).y }
+            assertTrue(along.max() - along.min() < PIECES_A_TURN / 2, "a curve keeps to one turn: ${along.min()}..${along.max()}")
         }
     }
 }

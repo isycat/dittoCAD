@@ -13,7 +13,7 @@ import dittocad.exchange.fileText
 class BrowserDocumentFiles : DocumentFiles {
     override suspend fun pick(): OpenedFile? =
         BrowserFiles.pick(FileForm.OPENED.joinToString(",") { ".$it" }, multiple = false).firstOrNull()?.let { file ->
-            OpenedFile(file.name.substringBeforeLast('.'), fileText(file.bytes), place = null, FileForm.of(file.name))
+            OpenedFile.of(file.name, file.bytes, place = null)
         }
 
     override suspend fun pickText(title: String, kind: String, extensions: List<String>): PickedText? = BrowserFiles.pick(
@@ -35,7 +35,7 @@ class BrowserDocumentFiles : DocumentFiles {
                 failed,
             )
         }
-        return OpenedFile(name.substringBeforeLast('.'), fileText(bytes), place = null, FileForm.of(name))
+        return OpenedFile.of(name, bytes, place = null)
     }
 
     override suspend fun write(bytes: ByteArray, name: String, place: String?, form: FileForm): SavedFile {

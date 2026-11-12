@@ -1,0 +1,230 @@
+package dittocad.desktop
+
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
+import dittocad.ui.APP_NAME
+import dittocad.ui.App
+import dittocad.ui.DesktopFiles
+import dittocad.ui.EngineThread
+import dittocad.ui.FilePreferences
+import dittocad.ui.FileRequest
+import dittocad.ui.Selection
+import dittocad.ui.Session
+import dittocad.ui.Tab
+import dittocad.ui.Workspace
+import org.jetbrains.skiko.SkiaLayer
+import java.awt.Component
+import java.awt.Container
+import java.awt.EventQueue
+import java.awt.event.InputEvent
+import java.awt.event.MouseEvent
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+private const val WINDOW_WIDTH = 1443
+private const val WINDOW_HEIGHT = 900
+
+/** Far off every screen: the window is drawn and driven there, and never seen. */
+private const val OFF_SCREEN = -20_000
+
+/** How long the window's thread may take to answer after any step before the app counts as frozen. */
+private const val ANSWER_SECONDS = 5L
+
+private const val OPEN_LIMIT_SECONDS = 120L
+private const val SHOW_LIMIT_SECONDS = 30L
+private const val PAUSE_MILLIS = 50L
+
+/** Clicks are tried on a grid this many window units apart, out from the viewport's middle, until one picks a face. */
+private const val CLICK_GRID = 24
+private const val CLICK_RINGS = 6
+
+private const val HOVERS = 16
+private const val HOVER_STEP = 15
+private const val ORBIT_STEPS = 12
+private const val ORBIT_X = 8
+private const val ORBIT_Y = 3
+
+/**
+ * `--window-check <file> [file ...]`: the app in a real window as the exe opens it, its model presented by the GPU on
+ * the window's own surface, but placed far off every screen, never focusable and with its settings in a throwaway
+ * folder; it is driven by mouse events posted inside the app, never by the system's pointer. For each file in turn: it
+ * opens and the GPU presents its model; a click picks a face; hovering and an orbit drag are each answered by the
+ * window's thread within [ANSWER_SECONDS] and the orbit presents new frames; the start page and back present the model
+ * again. Ends 0 where every step passed, 1 naming the file and the step that failed.
+ */
+fun windowCheck(files: List<String>): Nothing {
+    require(files.isNotEmpty()) { "--window-check needs a file to open" }
+    var awtWindow: java.awt.Window? = null
+    val surface = surfaceDrawing { awtWindow }
+    val kept = Files.createTempDirectory("dittocad-window-check")
+    val workspace =
+        Workspace(null, FilePreferences(kept.resolve("preferences.properties")), DesktopFiles { null }, EngineThread(), null, surface)
+    var layer: SkiaLayer? = null
+    thread(name = "window check", isDaemon = true) {
+        val code = try {
+            val shown = waitFor("the window", SHOW_LIMIT_SECONDS) { layer }
+            files.forEach { file -> WindowRun(workspace, shown, File(file)) { surface.presented }.check() }
+            0
+        } catch (failed: WindowCheckFailed) {
+            System.err.println("Window check failed: ${failed.message}")
+            1
+        }
+        awtWindow?.let { window -> EventQueue.invokeLater { window.dispose() } }
+        Runtime.getRuntime().halt(code)
+    }
+    application(exitProcessOnExit = false) {
+        val state =
+            rememberWindowState(position = WindowPosition(OFF_SCREEN.dp, OFF_SCREEN.dp), size = DpSize(WINDOW_WIDTH.dp, WINDOW_HEIGHT.dp))
+        Window(onCloseRequest = {}, title = "$APP_NAME window check", state = state, focusable = false, alwaysOnTop = false) {
+            window.isAutoRequestFocus = false
+            window.focusableWindowState = false
+            awtWindow = window
+            layer = findLayer(window)
+            App(workspace, PictureWindow, rememberAppIcon())
+        }
+    }
+    System.err.println("Window check failed: the window closed before the check ended")
+    Runtime.getRuntime().halt(1)
+    error("unreachable")
+}
+
+private class WindowCheckFailed(message: String) : Exception(message)
+
+private fun stop(message: String): Nothing = throw WindowCheckFailed(message)
+
+private fun findLayer(component: Component): SkiaLayer? = when (component) {
+    is SkiaLayer -> component
+    is Container -> component.components.firstNotNullOfOrNull(::findLayer)
+    else -> null
+}
+
+private fun <T : Any> waitFor(what: String, seconds: Long, value: () -> T?): T {
+    val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
+    while (System.nanoTime() < until) {
+        value()?.let { return it }
+        Thread.sleep(PAUSE_MILLIS)
+    }
+    stop("$what did not come within ${seconds}s")
+}
+
+private class WindowRun(
+    private val workspace: Workspace,
+    private val layer: SkiaLayer,
+    private val file: File,
+    private val presented: () -> Int,
+) {
+    private val name = file.name
+
+    fun check() {
+        workspace.files?.request(FileRequest.OpenAt(file.absolutePath)) ?: stop("the desktop opens no files")
+        val session = waitFor("$name to open", OPEN_LIMIT_SECONDS) { workspace.front?.takeIf { it.title == file.nameWithoutExtension } }
+        answers("opening $name")
+        presents("$name's model on the window's surface (the viewport stays blank)")
+        val at = clickFace(session)
+        hover(at)
+        orbit(at)
+        startPageAndBack(session, at)
+        println(
+            "Window check: $name opened and was presented, a click picked a face, hover and orbit answered, after the start page and back an orbit presented it again",
+        )
+    }
+
+    /** The GPU presents a frame more than it had within [SHOW_LIMIT_SECONDS]. */
+    private fun presents(what: String) {
+        val before = presented()
+        onWindowThread { layer.needRedraw() }
+        waitFor(what, SHOW_LIMIT_SECONDS) { presented().takeIf { it > before } }
+    }
+
+    /** Clicks out from the window's middle until one picks a face: each click answered, a face picked within the rings. */
+    private fun clickFace(session: Session): Pair<Int, Int> {
+        val (cx, cy) = WINDOW_WIDTH / 2 to WINDOW_HEIGHT / 2
+        val tries = (0..CLICK_RINGS).flatMap { ring ->
+            (-ring..ring).flatMap { i -> (-ring..ring).map { j -> i to j } }.filter { (i, j) ->
+                maxOf(kotlin.math.abs(i), kotlin.math.abs(j)) ==
+                    ring
+            }
+        }.map { (i, j) -> cx + i * CLICK_GRID to cy + j * CLICK_GRID }
+        for (at in tries) {
+            mouse(MouseEvent.MOUSE_MOVED, at, 0)
+            mouse(MouseEvent.MOUSE_PRESSED, at, InputEvent.BUTTON1_DOWN_MASK)
+            mouse(MouseEvent.MOUSE_RELEASED, at, 0)
+            mouse(MouseEvent.MOUSE_CLICKED, at, 0)
+            answers("a click at $at on $name")
+            if (onWindowThread { session.view.selection } is Selection.Faces) return at
+        }
+        stop("$name: no click near the viewport's middle picked a face (last: ${onWindowThread { session.view.selection }})")
+    }
+
+    private fun hover(from: Pair<Int, Int>) = repeat(HOVERS) { step ->
+        mouse(MouseEvent.MOUSE_MOVED, from.first + HOVER_STEP * step to from.second - HOVER_STEP * step / 2, 0)
+        answers("hover ${step + 1} of $HOVERS on $name")
+    }
+
+    private fun orbit(at: Pair<Int, Int>) {
+        val before = presented()
+        mouse(MouseEvent.MOUSE_PRESSED, at, InputEvent.BUTTON1_DOWN_MASK)
+        repeat(ORBIT_STEPS) { step ->
+            mouse(
+                MouseEvent.MOUSE_DRAGGED,
+                at.first + ORBIT_X * (step + 1) to at.second + ORBIT_Y * (step + 1),
+                InputEvent.BUTTON1_DOWN_MASK,
+            )
+            answers("orbit step ${step + 1} on $name")
+        }
+        mouse(MouseEvent.MOUSE_RELEASED, at.first + ORBIT_X * ORBIT_STEPS to at.second + ORBIT_Y * ORBIT_STEPS, 0)
+        answers("the end of the orbit on $name")
+        waitFor("$name's orbit to present new frames", SHOW_LIMIT_SECONDS) { presented().takeIf { it > before } }
+    }
+
+    private fun startPageAndBack(session: Session, at: Pair<Int, Int>) {
+        onWindowThread { workspace.show(Tab.Start) }
+        answers("showing the start page")
+        val part = workspace.tabs.firstOrNull { it is Tab.Part && it.session === session } ?: stop("$name's tab is gone")
+        onWindowThread { workspace.show(part) }
+        answers("showing $name again")
+        // The surface keeps its last frame and an unchanged one is not presented again: turning the view must present.
+        orbit(at)
+    }
+
+    /** The window's thread answers within [ANSWER_SECONDS]: else the app is frozen. */
+    private fun answers(after: String) {
+        val answered = CountDownLatch(1)
+        EventQueue.invokeLater { answered.countDown() }
+        if (!answered.await(
+                ANSWER_SECONDS,
+                TimeUnit.SECONDS,
+            )
+        ) {
+            stop("the window did not answer within ${ANSWER_SECONDS}s after $after (frozen)")
+        }
+    }
+
+    private fun <T> onWindowThread(action: () -> T): T? {
+        var result: T? = null
+        val done = CountDownLatch(1)
+        EventQueue.invokeLater {
+            result = action()
+            done.countDown()
+        }
+        if (!done.await(ANSWER_SECONDS, TimeUnit.SECONDS)) stop("the window did not answer within ${ANSWER_SECONDS}s (frozen)")
+        return result
+    }
+
+    /** A mouse event posted inside the app, at [at] in the window's own units, to the component Compose listens on. */
+    private fun mouse(id: Int, at: Pair<Int, Int>, modifiers: Int) {
+        EventQueue.invokeLater {
+            val target = layer.canvas
+            val button = if (id == MouseEvent.MOUSE_MOVED || id == MouseEvent.MOUSE_DRAGGED) MouseEvent.NOBUTTON else MouseEvent.BUTTON1
+            target.dispatchEvent(MouseEvent(target, id, System.currentTimeMillis(), modifiers, at.first, at.second, 1, false, button))
+        }
+        Thread.sleep(PAUSE_MILLIS)
+    }
+}

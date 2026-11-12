@@ -3,9 +3,14 @@ package dittocad.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dittocad.exchange.archive.ArchiveException
+import dittocad.exchange.fileText
+import dittocad.exchange.sheet.SheetDxf
+import dittocad.exchange.sheet.SheetPdf
 import dittocad.exchange.step.StepException
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.DrawingId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -27,13 +32,15 @@ const val PART_EXTENSION = "dittocad"
  * for printing, the volumes meshed as STL or 3MF, which dittoCAD writes and does not open; or a sketch as a DXF drawing,
  * which opens as a part of that one sketch. Each has its [media] type.
  */
-enum class FileForm(val extension: String, val kind: String, val media: String, val opens: Boolean = true) {
+enum class FileForm(val extension: String, val kind: String, val media: String, val opens: Boolean = true, val binary: Boolean = false) {
     PART(PART_EXTENSION, "dittoCAD parts", "application/json"),
     STEP("step", "STEP files", "model/step"),
     STEPX("stepx", "STEP files with the dittoCAD document", "model/step"),
     STL("stl", "STL meshes", "model/stl", opens = false),
     THREE_MF("3mf", "3MF packages", "model/3mf", opens = false),
     DXF("dxf", "DXF drawings", "image/vnd.dxf"),
+    F3D("f3d", "Fusion 360 archives", "application/octet-stream", binary = true),
+    PDF("pdf", "PDF documents", "application/pdf", opens = false),
     ;
 
     companion object {
@@ -53,7 +60,16 @@ enum class FileForm(val extension: String, val kind: String, val media: String, 
  * A part's file as read: its name without the extension, its text, its place where the platform can find it again, and
  * the [form] it is in.
  */
-class OpenedFile(val name: String, val text: String, val place: String?, val form: FileForm = FileForm.PART)
+class OpenedFile(val name: String, val text: String, val place: String?, val form: FileForm = FileForm.PART, val bytes: ByteArray? = null) {
+    companion object {
+        /** The file [bytes] are, named [name] with its extension: a binary form's kept as bytes, any other's as its text. */
+        fun of(name: String, bytes: ByteArray, place: String?): OpenedFile {
+            val form = FileForm.of(name)
+            val base = name.substringBeforeLast('.')
+            return if (form.binary) OpenedFile(base, "", place, form, bytes) else OpenedFile(base, fileText(bytes), place, form)
+        }
+    }
+}
 
 /** Where a part was saved: the file's name without the extension, and its place where the platform can find it again. */
 class SavedFile(val name: String, val place: String?)
@@ -130,6 +146,9 @@ sealed interface FileRequest {
 
     /** [session]'s sketch [sketch], as solved, saved as a DXF drawing where the user chooses. */
     data class ExportSketch(val session: Session, val sketch: FeatureId) : FileRequest
+
+    /** [session]'s drawing [drawing], as last made, written as [form], PDF or DXF, where the user chooses. */
+    data class ExportDrawing(val session: Session, val drawing: DrawingId, val form: FileForm) : FileRequest
 }
 
 /** The forms a document is saved in, the whole of it kept: dittoCAD's own, and STEP with the document inside. */
@@ -192,6 +211,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
                 }
                 is FileRequest.ImportSketch -> importSketch(request.session, request.sketch)
                 is FileRequest.ExportSketch -> exportSketch(request.session, request.sketch)
+                is FileRequest.ExportDrawing -> exportDrawing(request)
             }
         } catch (failed: FileFailure) {
             workspace.notices.notify(workspace.shown, Notice(failed.message.orEmpty(), failed = true))
@@ -249,11 +269,21 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         FileForm.THREE_MF -> meshOf(session.document, session.title, MeshForm.THREE_MF)
         // A part is never saved as a drawing: a DXF file opens as a part with no place, and holds one sketch.
         FileForm.DXF -> error("a sketch, not a part, is saved as DXF")
+        // F3D archives are read, never written: a part opened from one is saved where the user says.
+        FileForm.F3D -> error("a part is never saved as a Fusion archive")
+        FileForm.PDF -> error("a drawing, not a part, is written as PDF")
     }
 
-    /** [document] as a STEP file, evaluated afresh away from the window, so the file is the document as it now stands. */
+    /**
+     * [document] as a STEP file, evaluated afresh away from the window, so the file is the document as it now stands; what
+     * the file leaves out is said, never left to be found later.
+     */
     private suspend fun stepOf(document: Document, title: String, embed: Boolean): String = try {
-        writeStep(document, title, Clock.System.now().toString(), embed)
+        writeStep(document, title, Clock.System.now().toString(), embed).also { written ->
+            if (written.losses.isNotEmpty()) {
+                workspace.notices.notify(workspace.shown, Notice("$title: " + written.losses.joinToString("; "), failed = false))
+            }
+        }.text
     } catch (unwritable: StepException) {
         throw FileFailure("$title could not be written as STEP: ${unwritable.message}", unwritable)
     }
@@ -280,6 +310,12 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         files.write(text.encodeToByteArray(), name, place = null, FileForm.DXF)
     }
 
+    private suspend fun exportDrawing(request: FileRequest.ExportDrawing) {
+        val made = request.session.drawn(request.drawing) ?: return
+        val text = if (request.form == FileForm.PDF) SheetPdf.write(made.picture) else SheetDxf.write(made.picture)
+        files.write(text.encodeToByteArray(), made.drawn.drawing.name, place = null, request.form)
+    }
+
     private fun readDxf(text: String, name: String, into: SketchDefinition): ReadSketch = try {
         SketchDxf.read(text, into)
     } catch (unreadable: IllegalArgumentException) {
@@ -301,6 +337,14 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
                 Document.of(Part(name = file.name).adding(file.name, SketchFeature(read.sketch)).first) to null
             }
             FileForm.STL, FileForm.THREE_MF -> throw FileFailure("${file.name} is a mesh, which dittoCAD writes for printing")
+            FileForm.F3D -> {
+                val opened = readF3d(file)
+                notice = opened.notice
+                // An F3D archive is imported, never written back: its volumes are saved where the user says.
+                opened.document to null
+            }
+            // A PDF document is written from a drawing, and never offered to open.
+            FileForm.PDF -> error("a PDF document is never opened")
             FileForm.STEP, FileForm.STEPX -> {
                 var opened = readStep(file)
                 // A .step that carries a document, as one renamed from .stepx to publish it, opens as either (report 299).
@@ -322,6 +366,14 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         // How the file was read is the new tab's to tell, and nothing went wrong.
         notice?.let { workspace.notices.notify(Tab.Part(session), Notice(it, failed = false)) }
         file.place?.let(::remember)
+    }
+
+    private suspend fun readF3d(file: OpenedFile): OpenedStep = try {
+        readF3d(checkNotNull(file.bytes), "${file.name}.${file.form.extension}")
+    } catch (unreadable: ArchiveException) {
+        throw FileFailure("${file.name} could not be read as a Fusion archive: ${unreadable.message}", unreadable)
+    } catch (unreadable: StepException) {
+        throw FileFailure("${file.name} could not be read as a Fusion archive: ${unreadable.message}", unreadable)
     }
 
     private suspend fun readStep(file: OpenedFile, asDocument: Boolean = true): OpenedStep = try {

@@ -3,12 +3,16 @@ package dittocad.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dittocad.model.document.DrawingId
 import dittocad.model.document.Part
 import kotlinx.coroutines.CompletableDeferred
 
-/** What a title-bar tab shows: a part, the start page, or the settings. */
+/** What a title-bar tab shows: a part, a drawing of one, the start page, or the settings. */
 sealed interface Tab {
     data class Part(val session: Session) : Tab
+
+    /** Drawing [drawing] of [session]'s document: the same document as its part's tab, edited and undone with it. */
+    data class Drawing(val session: Session, val drawing: DrawingId) : Tab
 
     /** The start page: always open, pinned first, and never closed. */
     data object Start : Tab
@@ -122,6 +126,13 @@ class Workspace(
     /** The part in front, if a part's tab is in front. */
     val front: Session? get() = (shown as? Tab.Part)?.session
 
+    /** The document in front, whether its part's tab or one of its drawings' is: what is undone, redone and saved. */
+    val document: Session? get() = when (val tab = shown) {
+        is Tab.Part -> tab.session
+        is Tab.Drawing -> tab.session
+        else -> null
+    }
+
     /** The documents open, one per tab. */
     val documents: List<Session> get() = tabs.filterIsInstance<Tab.Part>().map { it.session }
 
@@ -139,8 +150,8 @@ class Workspace(
         open(Session(Part(), title, evaluations = evaluations))
     }
 
-    /** Shows [session] in a tab of its own. */
-    fun open(session: Session) = place(Tab.Part(session))
+    /** Shows [tab], where it is open, or in a new tab beside the one in front. */
+    fun open(tab: Tab) = if (tab in tabs) shown = tab else place(tab)
 
     /** Shows the start page, whose tab is always open. */
     fun openStart() {
@@ -162,11 +173,14 @@ class Workspace(
     fun close(tab: Tab) {
         val index = tabs.indexOf(tab)
         if (index < 0 || tab == Tab.Start) return
-        val rest = tabs - tab
+        // A document's drawings close with it: they are its drawings, not files of their own.
+        val going = setOf(tab) + if (tab is Tab.Part) tabs.filter { it is Tab.Drawing && it.session == tab.session } else emptyList()
+        val rest = tabs - going
         if (closing == tab) closing = null
-        notices.dismiss(tab)
+        going.forEach(notices::dismiss)
+        going.filterIsInstance<Tab.Drawing>().forEach { it.session.showDrawing(it.drawing, false) }
         tabs = rest
-        if (shown == tab) shown = rest[index.coerceAtMost(rest.lastIndex)]
+        if (shown in going) shown = rest[index.coerceAtMost(rest.lastIndex)]
     }
 
     fun show(tab: Tab) {
@@ -199,3 +213,12 @@ class Workspace(
         val THEME_EXTENSIONS = listOf("icls", "xml", "json", "jsonc")
     }
 }
+
+/** Shows drawing [id] of [session]'s document, in its tab if it is open, or a tab of its own. */
+fun Workspace.openDrawing(session: Session, id: DrawingId) {
+    session.showDrawing(id, true)
+    open(Tab.Drawing(session, id))
+}
+
+/** Shows [session]'s document in its part's tab. */
+fun Workspace.open(session: Session) = open(Tab.Part(session))

@@ -112,7 +112,7 @@ class MatrixProbe(private val shape: String, private val body: Body, private val
         }
 
     companion object {
-        private const val CAUSE_LENGTH = 120
+        private const val CAUSE_LENGTH = 240
         private const val ON_PLANE = 1e-9
 
         /** A rim blended by this much of its uprights' radius is larger than they are. */

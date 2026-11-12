@@ -70,7 +70,9 @@ object Shells {
         // In steps no longer than the face's own size, so each starts its corners' search near where they end.
         val size = body.faces.first { it.name == face }.bounds.let { (it.max - it.min).length } * SHIFT_STEP
         val steps = kotlin.math.ceil(by.length / size).toInt().coerceAtLeast(1)
-        (1..steps).fold(body) { moved, _ -> Resurfacing(moved, ShiftMove(face, by / steps.toDouble()), tolerance).result() }
+        (1..steps).fold(body) { moved, step ->
+            Resurfacing(moved, ShiftMove(face, by / steps.toDouble(), step < steps), tolerance).result()
+        }
     }
 
     /**
@@ -89,14 +91,20 @@ object Shells {
      * nothing over which every move succeeds, a move counting only where the moved body passes its checks, which
      * [moveFace] already asks. Each way it steps out by a [STEPS]th of the body's size, up to the body's size, then
      * doubles on to [FAR], stops at the first move refused, and halves between that and the last that went to
-     * [RESOLUTION] millimetres, a micrometre, finer than any size is written to, then tries the whole micrometre at the
-     * limit, which is the range's end where that move goes: at most [STEPS] runs and a few dozen more each way. A way no
-     * move is refused up to [FAR] has no end: the body's size is no limit (report 311).
+     * [RESOLUTION] millimetres, a micrometre, finer than any size is written to. Within that last micrometre it tries,
+     * the furthest first, where the face comes to a point its body turns at ([passingsOf]) and the whole micrometre: the
+     * furthest that goes is the range's end, so a face brought to touch a hole ends exactly where they touch. At most
+     * [STEPS] runs and a few dozen more each way. A way no move is refused up to [FAR] has no end: the body's size is no
+     * limit (report 311). The least move is tried first each way: where it is refused the face does not go that way,
+     * and one move has said so.
      */
     fun moveRange(body: Body, face: FaceName, tolerance: Tolerance = Tolerance.DEFAULT): ClosedFloatingPointRange<Double> {
         val size = body.bounds.size.length
         fun moves(distance: Double) = moveFace(body, face, distance, tolerance) is Outcome.Done
+        val passings by lazy { body.faceNamed(face)?.let { passingsOf(body, it) }.orEmpty() }
         fun reach(sign: Double): Double {
+            // A face that does not go the least way goes no way: one move says so, not a search for how far.
+            if (!moves(sign * RESOLUTION)) return sign * 0.0
             val step = size / STEPS
             val near = (1..STEPS).firstOrNull { !moves(sign * step * it) }?.let { step * (it - 1) to step * it }
             var (good, bad) = near ?: generateSequence(size) { it * 2 }.takeWhile { it <= FAR }.zipWithNext()
@@ -105,11 +113,25 @@ object Shells {
                 val middle = (good + bad) / 2
                 if (moves(sign * middle)) good = middle else bad = middle
             }
-            // The limit itself is often a move that goes, as a face brought to touch a hole: the whole micrometre there is tried.
+            // The limit itself is often a move that goes, as a face brought to touch a hole: where it comes to a point of the
+            // body within the last step, and the whole micrometre there, are tried, the furthest first.
             val whole = round(bad / RESOLUTION) * RESOLUTION
-            return sign * if (whole > good && moves(sign * whole)) whole else good
+            val ends = (passings.map { it * sign } + whole).filter { it > good && it <= bad }.distinct().sortedDescending()
+            return sign * (ends.firstOrNull { moves(sign * it) } ?: good)
         }
         return reach(-1.0)..reach(1.0)
+    }
+
+    /**
+     * How far [face] moves along its outward normal to pass through each point its [body] turns at: its vertices and,
+     * for a flat face, where its edges turn back along the normal, as a hole's rim does where the face comes to touch it.
+     */
+    private fun passingsOf(body: Body, face: Face): List<Double> {
+        val turns = (face.surface as? Plane)?.frame?.z?.let { normal ->
+            body.edges.flatMap { edge -> edge.withinSpan(edge.curve.extremes(normal)).map(edge.curve::point) }
+        }.orEmpty()
+        val sense = if (face.forward) 1.0 else -1.0
+        return (body.vertices.map { it.position } + turns).map { sense * face.surface.signedDistance(it) }
     }
 
     /** What the walls of a shell's opening through a flat face are named after, beside the face. */

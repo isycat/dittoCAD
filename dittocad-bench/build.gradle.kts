@@ -119,6 +119,48 @@ val stepOpenBench by tasks.registering(JavaExec::class) {
 }
 
 /**
+ * Moves a face of each kind of each solid of one STEP file that has a B-spline face, and finds how far it goes:
+ * `gradlew :dittocad-bench:stepMoveBench -Pstep=<file> [-PstepLimit=<seconds>] [-PstepOnly=4,16]`.
+ * The file is only read. Results go to build/bench/step-move.md.
+ */
+val stepMoveBench by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Moves faces of a STEP file's solids with B-spline faces and writes build/bench/step-move.md."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dittocad.bench.BenchmarksKt")
+    val output = layout.buildDirectory.file("bench/step-move.md").get().asFile
+    val file = providers.gradleProperty("step")
+    val limit = providers.gradleProperty("stepLimit").orElse("60")
+    val only = providers.gradleProperty("stepOnly").orElse("")
+    argumentProviders.add(CommandLineArgumentProvider { listOf(output.path, "stepMove", file.get(), limit.get(), only.get()) })
+    jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
+    maxHeapSize = "4g"
+    outputs.file(output)
+    outputs.upToDateWhen { false }
+}
+
+/**
+ * Says, curve by curve, what the two faces a failed cut of a STEP file's solid names meet in:
+ * `gradlew :dittocad-bench:stepMeetBench -Pstep=<file> [-PstepLimit=<seconds>] [-PstepOnly=4,16]`.
+ * The file is only read. Results go to build/bench/step-meet.md.
+ */
+val stepMeetBench by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Says what the faces a failed cut of a STEP file's solid names meet in and writes build/bench/step-meet.md."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dittocad.bench.BenchmarksKt")
+    val output = layout.buildDirectory.file("bench/step-meet.md").get().asFile
+    val file = providers.gradleProperty("step")
+    val limit = providers.gradleProperty("stepLimit").orElse("60")
+    val only = providers.gradleProperty("stepOnly").orElse("")
+    argumentProviders.add(CommandLineArgumentProvider { listOf(output.path, "stepMeet", file.get(), limit.get(), only.get()) })
+    jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
+    maxHeapSize = "4g"
+    outputs.file(output)
+    outputs.upToDateWhen { false }
+}
+
+/**
  * Counts one STEP file's B-spline faces by kind and cuts each solid that has one in two, three ways:
  * `gradlew :dittocad-bench:stepCutBench -Pstep=<file> [-PstepLimit=<seconds>] [-PstepOnly=4,16]`.
  * The file is only read. Results go to build/bench/step-cut.md.

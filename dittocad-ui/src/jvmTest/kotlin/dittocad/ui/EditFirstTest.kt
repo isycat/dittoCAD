@@ -125,9 +125,19 @@ class EditFirstTest {
     }
 
     @Test
-    fun aFaceMovedBeforeDragsTheFaceMoveThatMovedIt() {
+    fun aCodeVolumesFaceDragsTheNumberItsScriptWritesForIt() {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
-        // The block's top: no handle of the script's moves it, so the first drag adds one face move.
+        // The block's top: its script writes its height, 20.mm, so the drag edits that number and adds nothing.
+        val (key, added) = dragged(sample, sample.face("F2") { it.facing(Vec3.Z) })
+        assertEquals(FeatureId("F2") to false, key to added)
+        assertEquals(false, "20.mm" in (sample.part.feature(FeatureId("F2")).definition as CodeFeature).source)
+    }
+
+    @Test
+    fun aFaceMovedBeforeDragsTheFaceMoveThatMovedIt() {
+        val sample = Session(sampleWithRisingBlock(), SampleModel.TITLE)
+        // The block's top: a parameter of the part sets its height, no handle of the script's moves it, so the first
+        // drag adds one face move.
         val top = { sample.face("F2") { it.facing(Vec3.Z) } }
         val (first, added) = dragged(sample, top())
         assertEquals(null to true, first to added)

@@ -35,7 +35,7 @@ class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
         val file = File(place)
         if (!file.isFile) throw FileFailure("${file.path} is not there any more")
         try {
-            OpenedFile(file.nameWithoutExtension, fileText(file.readBytes()), file.path, FileForm.of(file.name))
+            OpenedFile.of(file.name, file.readBytes(), file.path)
         } catch (failed: IOException) {
             throw FileFailure("${file.path} could not be read: ${failed.message}", failed)
         }

@@ -11,6 +11,7 @@ import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlin.math.round
 import kotlin.math.sqrt
 
 /**
@@ -453,6 +454,19 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
         perPiece(start.point.distanceTo(end.point), maxOf(start.bend, middle.bend, end.bend))
     }
 
+    /**
+     * The furthest the curve's point moves to a unit of its parameter, null for a rational curve: a polynomial one's
+     * derivative is a B-spline a degree lower through its control points' differences over their knots' spans, and
+     * lies within their hull.
+     */
+    internal val speedLimit: Double? by lazy {
+        if (weights != null) {
+            null
+        } else {
+            (0 until points.size - 1).maxOf { degree * points[it].distanceTo(points[it + 1]) / (knots[it + degree + 1] - knots[it + 1]) }
+        }
+    }
+
     /** The parameters from [from] to [to] with the knots between them where the curve's pieces meet: each stretch is one piece. */
     internal fun pieces(from: Double, to: Double): List<Double> {
         val (low, high) = minOf(from, to) to maxOf(from, to)
@@ -543,9 +557,20 @@ data class BSplineSurface(
         return Value(point, (sums.sum(1, 0) - point * sums.weight(1, 0)) / w, (sums.sum(0, 1) - point * sums.weight(0, 1)) / w)
     }
 
-    /** How many times the surface has been evaluated: the work asked of it, the same on every machine. */
-    var evaluations = 0L
-        private set
+    /**
+     * How many times the surface has been evaluated, and the pieces made of it that are asked in its stead: the work
+     * asked of it, the same on every machine.
+     */
+    val evaluations: Long get() = asked + made().sumOf { it.evaluations }
+
+    private var asked = 0L
+
+    /** The surfaces made of this one so far and asked in its stead: the surface parted, or else its smooth pieces. */
+    private fun made(): List<BSplineSurface> = when {
+        partedOnce.isInitialized() && parted !== this -> listOf(parted)
+        piecesOnce.isInitialized() -> smoothPieces.filter { it !== this }
+        else -> emptyList()
+    }
 
     private val columns = net.first().size
     private val xs = DoubleArray(net.size * columns) { net[it / columns][it % columns].x }
@@ -560,7 +585,7 @@ data class BSplineSurface(
      */
     private fun sums(uv: Vec2, order: Int, beforeU: Boolean = false, beforeV: Boolean = false): DoubleArray {
         val u = if (closedU && (uv.x < basisU.from || uv.x > basisU.to)) wrapped(uv.x, basisU.from, basisU.to - basisU.from) else uv.x
-        evaluations++
+        asked++
         val inU = basisU.at(u, order, beforeU)
         val inV = basisV.at(uv.y, order, beforeV)
         val sums = DoubleArray(DERIVED * DERIVED * HOMOGENEOUS)
@@ -720,6 +745,28 @@ data class BSplineSurface(
         return normal + along * (turned / (e - (offset dot bend)))
     }
 
+    /** The parameters its columns close over, where every row of the net ends at the point it starts from. */
+    private val periodV: Double? by lazy {
+        (basisV.to - basisV.from).takeIf { net.all { row -> row.first().distanceTo(row.last()) <= Tolerance.DEFAULT.linear } }
+    }
+
+    /**
+     * Whether the nearest points to [p] and [q] lie as near along the surface as through space: the difference of their
+     * parameters, carried by the slopes at either, reaches no more than [JOINED] times as far as the points lie apart.
+     * Where it reaches further the surface comes round near itself, as a thread's turns do, and they lie on parts of it
+     * with a gap between.
+     */
+    internal fun joined(p: Vec3, q: Vec3): Boolean {
+        val (a, b) = parameters(p) to parameters(q)
+        val across = Vec2(shortWay(b.x - a.x, periodU), shortWay(b.y - a.y, periodV))
+        val along = listOf(a, b).minOf { derivatives(it).let { (du, dv) -> (du * across.x + dv * across.y).length } }
+        return along <= JOINED * point(a).distanceTo(point(b))
+    }
+
+    /** The [difference] of two parameters, the short way round where they close over a [period]. */
+    private fun shortWay(difference: Double, period: Double?): Double =
+        period?.let { difference - it * round(difference / it) } ?: difference
+
     override fun point(uv: Vec2): Vec3 = evaluate(uv).point
 
     override fun derivatives(uv: Vec2): Pair<Vec3, Vec3> = evaluate(uv).let { it.du to it.dv }
@@ -754,10 +801,37 @@ data class BSplineSurface(
      * pieces whose control points come as near as that are evaluated ([pieceTree]): a file's surface has thousands of
      * pieces, and a point near its border is asked after far more often than one of its middle.
      */
-    private fun nearestSeed(p: Vec3): Vec2 {
+    private fun nearestSeed(p: Vec3): Pair<Vec2, Double> {
         val across = basisV.pieces.size
-        val piece = checkNotNull(pieceTree.nearest(p) { seedIn(it / across, it % across, p).second })
-        return seedIn(piece / across, piece % across, p).first
+        var clear = Double.POSITIVE_INFINITY
+        val piece = checkNotNull(
+            pieceTree.nearest(p) { at ->
+                seedIn(at / across, at % across, p).second.also { clear = minOf(clear, it - coverOf(at / across, at % across)) }
+            },
+        )
+        return seedIn(piece / across, piece % across, p).first to maxOf(clear, 0.0)
+    }
+
+    /** How far a point of each piece may lie from the nearest its search starts from, `[a * pieces along v + b]`, once asked for. */
+    private val coverKnown: Array<Double?> by lazy { arrayOfNulls(basisU.pieces.size * basisV.pieces.size) }
+
+    /**
+     * How far a point of the [a]-th piece along u and the [b]-th along v may lie from the nearest of the spread of
+     * points, or of the lines, its search starts from ([seedIn]): a gap of that spread along u and one along v, where
+     * half of each would reach the nearest. It is measured between neighbours of the spread, as [spread] is.
+     */
+    private fun coverOf(a: Int, b: Int): Double = (a * basisV.pieces.size + b).let { at ->
+        coverKnown[at] ?: run {
+            val (rows, columns) = basisU.endsOf(a).let { it.first..it.second } to basisV.endsOf(b).let { it.first..it.second }
+            val gap = { i: Int, j: Int, nextI: Int, nextJ: Int -> spreadAt(i, j).point.distanceTo(spreadAt(nextI, nextJ).point) }
+            val alongU = { across: Iterable<Int> -> rows.zipWithNext().maxOf { (i, next) -> across.maxOf { j -> gap(i, j, next, j) } } }
+            val alongV = { across: Iterable<Int> -> columns.zipWithNext().maxOf { (j, next) -> across.maxOf { i -> gap(i, j, i, next) } } }
+            when {
+                basisV.degree == 1 -> alongU(listOf(columns.first, columns.last))
+                basisU.degree == 1 -> alongV(listOf(rows.first, rows.last))
+                else -> alongU(columns) + alongV(rows)
+            }
+        }.also { coverKnown[at] = it }
     }
 
     /**
@@ -804,8 +878,11 @@ data class BSplineSurface(
         return from.first + (to.first - from.first) * along to (from.second + line * along).distanceTo(p)
     }
 
+    /** A point whose nearest was found: the parameters of that, and a distance within which no point of the surface lies of it. */
+    private class Found(val p: Vec3, val uv: Vec2, val clear: Double)
+
     /** The last point whose parameters were found, with them: its distance, normal and bending are asked for in turn. */
-    private var last: Pair<Vec3, Vec2>? = null
+    private var last: Found? = null
 
     /**
      * The parameters of the point nearest [p]: the nearest of a spread of the surface's points, refined within its
@@ -813,20 +890,30 @@ data class BSplineSurface(
      * a search ends at a crease or the seam, the piece beyond is searched from there. The nearest is kept. A search
      * that ran across a crease would be led by the wrong side's slope.
      */
-    override fun parameters(p: Vec3): Vec2 = last?.takeIf { it.first == p }?.second ?: nearest(p).also { last = p to it }
+    override fun parameters(p: Vec3): Vec2 = found(p).uv
 
-    private fun nearest(p: Vec3): Vec2 {
-        val start = nearestSeed(p)
+    /**
+     * A distance within which no point of the surface lies of [p]: each of its points lies within its piece's reach of
+     * one of the spread its search starts from ([coverOf]), and none of those the search weighed is nearer [p] than
+     * this and that reach; a piece it passed over lies further off whole, in its box.
+     */
+    internal fun clearance(p: Vec3): Double = found(p).clear
+
+    private fun found(p: Vec3): Found = last?.takeIf { it.p == p } ?: nearest(p).also { last = it }
+
+    private fun nearest(p: Vec3): Found {
+        val (start, clear) = nearestSeed(p)
         val alongU = basisU.stretchesNear(start.x) + when {
             !closedU -> emptyList()
             start.x - basisU.from <= basisU.reach -> listOf(basisU.stretches.lastIndex to basisU.to)
             basisU.to - start.x <= basisU.reach -> listOf(0 to basisU.from)
             else -> emptyList()
         }
-        return alongU
+        val nearest = alongU
             .flatMap { (i, u) -> basisV.stretchesNear(start.y).map { (j, v) -> Piece(i, j) to Vec2(u, v) } }
             .map { (piece, from) -> settled(p, piece, within(piece, p, from), MAX_HOPS) }
             .minBy { point(it).distanceTo(p) }
+        return Found(p, nearest, clear)
     }
 
     /** A smooth piece of the surface: a stretch between creases along u and one along v. */
@@ -983,44 +1070,67 @@ data class BSplineSurface(
     }
 
     /**
-     * How sharply the surface bends, measured between neighbours of a spread of its points as the turn of the normal
-     * over the distance: a guide to how finely a mesh of it is cut, which the mesh then checks, and no proven bound.
-     * Neighbours no further apart than [least] are left out: where a side of the net closes to a point, or nearly, they
-     * lie as near as rounding and their normals any way at all, and a bend read from them would be without bound.
-     */
-    internal fun bend(least: Double): Double = maxOf(bendAlongU(least), bendAlongV(least))
-
-    /** How sharply the surface bends along u, as [bend] measures it: between neighbours along u alone. */
-    private fun bendAlongU(least: Double): Double = turns.first.filter { it.first > least }.maxOfOrNull { it.second / it.first } ?: 0.0
-
-    /** How sharply the surface bends along v, as [bend] measures it: between neighbours along v alone. */
-    private fun bendAlongV(least: Double): Double = turns.second.filter { it.first > least }.maxOfOrNull { it.second / it.first } ?: 0.0
-
-    /**
      * One gap of the spread of the surface's parameters along u or v, [from] one of them [to] the next: the [length] of
-     * the longest step between the surface's points across it, and the sharpest [bend] along it, as [bend] measures it.
+     * the longest step between the surface's points across it, and the sharpest [bend] along it, the turn of the normal
+     * over the distance between two neighbours of the spread: a guide to how finely a mesh of it is cut, which the mesh
+     * then checks, and no proven bound. Neighbours no further apart than the least asked for are left out: where a side
+     * of the net closes to a point, or nearly, they lie as near as rounding and their normals any way at all, and a bend
+     * read from them would be without bound.
      */
     internal class Stride(val from: Double, val to: Double, val length: Double, val bend: Double)
 
-    /** The surface gap by gap of its spread along u: a surface a file fitted bends sharply in one place and hardly in the next. */
-    internal fun stridesAlongU(least: Double): List<Stride> =
-        strides(basisU.stations.map(basisU.samples::get), turns.first.chunked(basisV.stations.size), least)
+    /**
+     * The surface gap by gap of its spread along u: a surface a file fitted bends sharply in one place and hardly in the
+     * next. With [along] only the gaps that reach it are given, and with [across] each is measured between the points
+     * whose v lies in it or next beyond it: a face that is a small part of its surface is drawn by its own part's bend.
+     */
+    internal fun stridesAlongU(
+        least: Double,
+        along: ClosedFloatingPointRange<Double>? = null,
+        across: ClosedFloatingPointRange<Double>? = null,
+    ): List<Stride> = strides(basisU to along, basisV to across, turns.first.chunked(basisV.stations.size), least)
 
-    /** The surface gap by gap of its spread along v. */
-    internal fun stridesAlongV(least: Double): List<Stride> =
-        strides(basisV.stations.map(basisV.samples::get), turns.second.chunked(basisU.stations.size), least)
+    /** The surface gap by gap of its spread along v, those that reach [along], each measured where u lies [across]. */
+    internal fun stridesAlongV(
+        least: Double,
+        along: ClosedFloatingPointRange<Double>? = null,
+        across: ClosedFloatingPointRange<Double>? = null,
+    ): List<Stride> = strides(basisV to along, basisU to across, turns.second.chunked(basisU.stations.size), least)
 
-    private fun strides(samples: List<Double>, gaps: List<List<Pair<Double, Double>>>, least: Double): List<Stride> =
-        gaps.mapIndexed { at, pairs ->
+    /**
+     * The [gaps] along [own] basis, each a pair for every station of the [other], as strides: of the gaps that reach
+     * the own range, or all where none does, measured at the other's stations in or next beyond its range.
+     */
+    private fun strides(
+        own: Pair<Basis, ClosedFloatingPointRange<Double>?>,
+        other: Pair<Basis, ClosedFloatingPointRange<Double>?>,
+        gaps: List<List<Pair<Double, Double>>>,
+        least: Double,
+    ): List<Stride> {
+        val samples = own.first.stations.map(own.first.samples::get)
+        val beside = other.first.stations.map(other.first.samples::get).let { at ->
+            val range = other.second ?: return@let at.indices.toList()
+            at.indices.filter {
+                at[minOf(it + 1, at.lastIndex)] >= range.start && at[maxOf(it - 1, 0)] <= range.endInclusive
+            }.ifEmpty { at.indices.toList() }
+        }
+        val reached = own.second?.let { range ->
+            gaps.indices.filter { samples[it + 1] >= range.start && samples[it] <= range.endInclusive }
+        }
+        return (reached?.ifEmpty { null } ?: gaps.indices).map { at ->
+            val pairs = beside.map(gaps[at]::get)
             val bend = pairs.filter { it.first > least }.maxOfOrNull { it.second / it.first } ?: 0.0
             Stride(samples[at], samples[at + 1], pairs.maxOf { it.first }, bend)
         }
+    }
 
     /**
      * The surface as its smooth pieces, one for each stretch between creases along u and along v, each a surface of
      * its own over the same points: itself where it has no crease.
      */
-    internal val smoothPieces: List<BSplineSurface> by lazy {
+    internal val smoothPieces: List<BSplineSurface> get() = piecesOnce.value
+
+    private val piecesOnce: Lazy<List<BSplineSurface>> = lazy {
         val (alongU, alongV) = basisU.slices() to basisV.slices()
         if (parted !== this) {
             parted.smoothPieces
@@ -1086,7 +1196,9 @@ data class BSplineSurface(
      * point beyond the corner is nearest. It is the same surface with a knot written [degreeU] times at the break
      * nearest the middle of its span, so that each of its pieces has one end at the seam.
      */
-    private val parted: BSplineSurface by lazy {
+    private val parted: BSplineSurface get() = partedOnce.value
+
+    private val partedOnce: Lazy<BSplineSurface> = lazy {
         if (!seamTurns || basisU.creases.isNotEmpty()) {
             this
         } else {
@@ -1123,11 +1235,20 @@ data class BSplineSurface(
     /** The parameters where the surface's pieces meet along v, the span's ends among them. */
     internal val breaksV: List<Double> get() = basisV.breaks
 
+    /** Whether each piece is a polynomial along u at any v: the weights, where there are any, do not change along u. */
+    internal val polynomialAlongU: Boolean by lazy { weights?.let { rows -> rows.all { it == rows.first() } } ?: true }
+
+    /** Whether each piece is a polynomial along v at any u: the weights, where there are any, do not change along v. */
+    internal val polynomialAlongV: Boolean by lazy { weights?.all { row -> row.all { it == row.first() } } ?: true }
+
     /** A box holding the whole surface over its knots' span: with positive weights it lies within its control points' hull. */
     internal val box: Aabb by lazy {
         val points = net.flatten()
         points.drop(1).fold(Aabb(points.first(), points.first()), Aabb::including)
     }
+
+    /** A box the whole surface lies in: that of its control points, their weights positive. */
+    internal val hull: Aabb by lazy { Aabb.of(net.flatten()) }
 
     /**
      * The surface's pieces each in a box, in a tree: a piece lies within the hull of the control points that draw it,
@@ -1166,6 +1287,9 @@ data class BSplineSurface(
 
         /** As many pieces as a search may go on into: more than any point's nearest lies beyond. */
         const val MAX_HOPS = 8
+
+        /** Nearest points this many times further apart along the surface than through space lie on parts of it apart. */
+        const val JOINED = 2.0
 
         /** A step's share of the one before is no longer falling when it is this much of the last share or more. */
         const val STEADY = 0.5

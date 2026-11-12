@@ -281,27 +281,93 @@ private fun squareCircleCylinderRoots(circle: Circle, cylinder: Cylinder, tolera
 private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): List<Double> {
     val distance = { t: Double -> surface.signedDistance(curve.point(t)) }
     val rate = { t: Double -> surface.gradient(curve.point(t)) dot curve.derivative(t) }
+    val knots = soughtAt(curve, start, end)
+    val steps = knots.lastIndex
+    val near = nearSpans(curve, knots, surface, tolerance)
+    val values = near.flatMap { it - 1..it + 2 }.distinct().filter { it in knots.indices }.associateWith { distance(knots[it]) }
+    val valueAt = { index: Int -> values[index] ?: distance(knots[index]) }
+    val extremes = near.flatMap { listOf(it, it + 1) }.distinct().filter { it in 1 until steps }.mapNotNull { index ->
+        // Two knots either side of an extreme may lie as far from the surface as each other: it is sought on to the next.
+        val level = index + 1 < steps && valueAt(index + 1) == valueAt(index)
+        val last = if (level) index + 2 else index + 1
+        val turns = (valueAt(index) - valueAt(index - 1)) * (valueAt(last) - valueAt(index)) < 0.0
+        (knots[index - 1] to knots[last]).takeIf { turns }?.let { (from, to) ->
+            val found = extreme(distance, from, to, valueAt(index) > valueAt(index - 1))
+            val height = distance(found)
+            if (abs(height) <= tolerance.linear) touchNear(rate, found, from, to).let { it to distance(it) } else found to height
+        }
+    }
+    val roots = near.flatMap { index ->
+        val within = extremes.filter { it.first > knots[index] && it.first < knots[index + 1] }.sortedBy { it.first }
+        rootsBetween(
+            listOf(knots[index] to values.getValue(index)) + within + (knots[index + 1] to values.getValue(index + 1)),
+            distance,
+            tolerance,
+        )
+    }.distinct()
+    return deduplicated(roots, curve, tolerance, distance, Span(start, end, extremes.map { it.first }.toSet()))
+}
+
+/**
+ * The parameters from [start] to [end], both among them, at which a curve is asked its distance from a surface:
+ * [ROOT_SAMPLES_PER_TURN] to a turn of a curve that turns with its parameter. A B-spline's parameter is whatever its
+ * file chose, a helix of twenty turns as soon over nothing to one as another over its length: each of its pieces is
+ * asked in one stretch more than its degree, since along a piece its distance from a plane is a polynomial of that degree.
+ */
+private fun soughtAt(curve: Curve, start: Double, end: Double): List<Double> = if (curve is BSplineCurve) {
+    val stretches = curve.degree + 1
+    curve.pieces(start, end).zipWithNext().flatMap { (from, to) -> List(stretches) { from + (to - from) * it / stretches } } + end
+} else {
     val turns = max((end - start) / TWO_PI, 1.0 / ROOT_SAMPLES_PER_TURN)
     val steps = (turns * ROOT_SAMPLES_PER_TURN).toInt() + 1
-    val knots = List(steps + 1) { start + (end - start) * it / steps }
-    val values = knots.map(distance)
-    val extremes = (1 until steps)
-        .filter { (values[it] - values[it - 1]) * (values[it + 1] - values[it]) < 0.0 }
-        .map { index ->
-            val (from, to) = knots[index - 1] to knots[index + 1]
-            val found = extreme(distance, from, to, values[index] > values[index - 1])
-            if (abs(distance(found)) <= tolerance.linear) touchNear(rate, found, from, to) else found
-        }
-    val breaks = (knots + extremes).sorted()
-    val roots = breaks.zipWithNext().mapNotNull { (a, b) ->
-        val fa = distance(a)
+    // The last is the span's end itself, not one worked out to within a rounding of it: a touch there is told by being there.
+    List(steps) { start + (end - start) * it / steps } + end
+}
+
+/**
+ * The roots of [distance] between consecutive [marks], each a parameter with the distance there, between which it only
+ * rises or only falls: a mark on the surface, and a crossing between two marks either side of it.
+ */
+private fun rootsBetween(marks: List<Pair<Double, Double>>, distance: (Double) -> Double, tolerance: Tolerance): List<Double> =
+    marks.zipWithNext().mapNotNull { (a, b) ->
         when {
-            abs(fa) <= tolerance.linear -> a
-            fa * distance(b) < 0.0 -> monotoneRoot(distance, a, b)
+            abs(a.second) <= tolerance.linear -> a.first
+            a.second * b.second < 0.0 -> monotoneRoot(distance, a.first, b.first, a.second, b.second)
             else -> null
         }
-    } + listOfNotNull(breaks.last().takeIf { abs(distance(it)) <= tolerance.linear })
-    return deduplicated(roots, curve, tolerance, distance, Span(start, end, extremes.toSet()))
+    } + listOfNotNull(marks.last().takeIf { abs(it.second) <= tolerance.linear }?.first)
+
+/**
+ * The spans between consecutive [knots] along [curve] that [surface] may come within the tolerance of, each by the
+ * place of its first knot. Where the surface says how clear of it a point lies and the curve how fast it runs, the
+ * knots the curve cannot reach the surface by are passed over: a ray is asked its distance where it nears a face, not
+ * all along. Past its border a surface with one is no surface, and a root of its slope carried on out there is none.
+ */
+private fun nearSpans(curve: Curve, knots: List<Double>, surface: Surface, tolerance: Tolerance): List<Int> {
+    val speed = curve.speedLimit() ?: return knots.indices.toList().dropLast(1)
+    // The first knot after the one at a place that the curve may have reached the surface by, from how clear of it that one lies.
+    val reached = { at: Int ->
+        val clear = (surface.clearance(curve.point(knots[at])) - tolerance.linear) / speed
+        (at + 1..knots.lastIndex).firstOrNull { knots[it] - knots[at] > clear } ?: knots.size
+    }
+    return generateSequence(0 to reached(0)) { (at, next) ->
+        max(next - 1, at + 1).takeIf { it < knots.lastIndex }?.let { it to reached(it) }
+    }
+        .filter { (at, next) -> next == at + 1 }.map { it.first }.toList()
+}
+
+/** A distance within which no point of [this] surface lies of [p], where its own search for the distance tells one: a B-spline's. */
+private fun Surface.clearance(p: Vec3): Double = (this as? BSplineSurface)?.clearance(p) ?: 0.0
+
+/** The furthest the curve's point moves to a unit of its parameter, where one number says it. */
+private fun Curve.speedLimit(): Double? = when (this) {
+    is Line -> direction.length
+    is Circle -> radius
+    is Ellipse -> max(major, minor)
+    is BSplineCurve -> speedLimit
+    is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot, is TouchingBranch, is SectionAcross,
+    is ConicalSpiral, is Parabola,
+    -> null
 }
 
 /**

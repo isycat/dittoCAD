@@ -65,18 +65,35 @@ private fun traced(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?):
  * The branches of each smooth piece of [a] with each of [b]. A B-spline surface with a crease is traced piece by piece:
  * along a crease it has two normals, and no curve is followed across one. Each piece's curve runs on past the crease,
  * off the surface, along the piece's own slope there; the points where the creases meet the other surface are given
- * as crossings, so a curve is parted there and only its stretch on the surface is kept.
+ * as crossings, so a curve is parted there and only its stretch on the surface is kept. Each pair of pieces is traced
+ * where both reach ([sharedReach]).
  */
 private fun tracedBySmoothPieces(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb): SurfaceIntersection.Curves {
     val (inA, inB) = smoothPieces(a) to smoothPieces(b)
     if (inA.size == 1 && inB.size == 1) return tracedBranches(a, b, region)
-    val found = inA.flatMap { pieceOfA -> inB.map { pieceOfB -> tracedBranches(pieceOfA, pieceOfB, region) } }
+    val found = inA.flatMap { pieceOfA ->
+        inB.mapNotNull { pieceOfB -> sharedReach(region, pieceOfA, pieceOfB)?.let { tracedBranches(pieceOfA, pieceOfB, it) } }
+    }
     val atCreases = creasePoints(a, b, tolerance) + creasePoints(b, a, tolerance)
     return SurfaceIntersection.Curves(
         found.flatMap { it.curves },
         found.flatMap { it.crossings } + atCreases.filter { region.contains(it, tolerance.linear) },
         found.flatMap { it.touching },
     )
+}
+
+/**
+ * The part of [region] a curve of the pieces [a] and [b] is sought in: where both reach, each as far as its control
+ * points and as far past them as a curve is followed past a border of the region; null where they reach none of it
+ * together. A piece's curve runs on past a crease no further than its own size allows, and a piece far from the region
+ * is asked nothing.
+ */
+private fun sharedReach(region: Aabb, a: Surface, b: Surface): Aabb? {
+    val past = (region.size.length * PAST_BORDER).let { Vec3(it, it, it) }
+    val reach = listOf(a, b).mapNotNull { (it as? BSplineSurface)?.hull }.fold(region) { within, hull ->
+        within.intersection(Aabb(hull.min - past, hull.max + past))
+    }
+    return reach.takeIf { it.size.x > 0.0 && it.size.y > 0.0 && it.size.z > 0.0 }
 }
 
 private fun smoothPieces(surface: Surface): List<Surface> = (surface as? BSplineSurface)?.smoothPieces ?: listOf(surface)

@@ -48,9 +48,13 @@ internal class OffsetMove(
 
     private fun shut(face: Face): Boolean = radiusOf(face)?.let { it <= tolerance.linear } ?: false
 
-    /** [face]'s surface moved by its distance along its outward normal, which is its natural normal or that turned round. */
+    /**
+     * [face]'s surface moved by its distance along its outward normal, which is its natural normal or that turned round.
+     * A face moved by nothing keeps its surface, of whatever kind.
+     */
     override fun surfaceOf(face: Face): Surface {
         val surface = face.surface
+        if (distances(face) == 0.0) return surface
         if (surface !is Plane && surface !is Cone && radiusOf(face) == null) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,

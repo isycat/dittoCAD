@@ -13,11 +13,15 @@ import androidx.compose.ui.test.pressKey
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.CodeFeature
+import dittocad.model.document.Document
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
 import dittocad.viewport.Annotation
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -83,6 +87,55 @@ class CodeSizesTest {
         onNodeWithTag("$DRIVEN_SIZE:size").assertExists()
         onNodeWithTag("$DRIVEN_SIZE:size 2").assertDoesNotExist()
     }
+
+    @Test
+    fun aSizeTheScriptComputesFromANumberIsEditedThroughThatNumber() {
+        val source = "val size by param(10.mm)\nval block by volume(box(size * 2, size + 5.mm, 3 * 5.mm))"
+        val session = Session(Document.of(Part().adding("block", CodeFeature(source)).first), "computed")
+        val top = session.view.shown.faces.first {
+            it.face.surface is Plane &&
+                it.face.normalAt(Vec3(1.0, 1.0, 15.0)).distanceTo(Vec3.Z) < 1e-9
+        }
+        val sizes = mainSizes(top, { Over.AIR }, session.view.camera.up, Units.onModel).orEmpty().mapNotNull { session.codeDriven(top, it) }
+        assertEquals(listOf("20 mm", "15 mm"), sizes.map { it.expression }.sorted().reversed(), "the width and depth, each as it is")
+        assertTrue(sizes.all { it.label == "size" })
+        val width = sizes.first { it.expression == "20 mm" }
+        assertTrue(session.driveCheck(assertNotNull(width.drive))("31") is FieldCheck.Valid)
+        assertTrue(session.driveCheck(assertNotNull(width.drive))("size") is FieldCheck.Invalid, "a name is not put in a number's place")
+        session.setDrivenSize(FeatureId("F1"), width, "31 mm")
+        assertEquals("val size by param(15.5.mm)\nval block by volume(box(size * 2, size + 5.mm, 3 * 5.mm))", source(session))
+        assertEquals(31.0, session.evaluation.bodies.values.single().bounds.size.x, 1e-9)
+        val front = session.view.shown.faces.first {
+            it.face.surface is Plane &&
+                it.face.normalAt(Vec3(1.0, 0.0, 1.0)).distanceTo(-Vec3.Y) < 1e-9
+        }
+        val height = mainSizes(front, { Over.AIR }, session.view.camera.up, Units.onModel).orEmpty()
+            .mapNotNull { session.codeDriven(front, it) }.single { it.label != "size" }
+        assertTrue(session.driveCheck(assertNotNull(height.drive))("10") is FieldCheck.Invalid, "a third of 10 mm has no decimal")
+    }
+
+    @Test
+    fun draggingAFaceOfACodeVolumeWritesTheNumberThatDrivesIt() {
+        val source = "val size by param(10.mm)\n// the lid\nval block by volume(box(size * 2, 20.mm, size + 5.mm))"
+        val session = Session(Document.of(Part().adding("block", CodeFeature(source)).first), "dragged")
+        fun facing(normal: Vec3) = session.view.shown.faces.first {
+            it.face.surface is Plane && it.face.normalAt((it.face.surface as Plane).frame.origin).distanceTo(normal) < 1e-9
+        }
+        session.view.select(facing(Vec3.Z))
+        val (key, handles) = assertNotNull(handlesShown(session))
+        val lift = handles.single()
+        assertEquals(FeatureId("F1"), key, "the script's own number, not a new press-pull")
+        session.dragTo(key, checkNotNull(lift.drag(lift.length + 6.0)))
+        assertEquals("val size by param(16.mm)\n// the lid\nval block by volume(box(size * 2, 20.mm, size + 5.mm))", source(session))
+        assertTrue(session.part.features.none { it.definition is FaceMoveFeature })
+        session.view.select(facing(Vec3.X))
+        val (_, sides) = assertNotNull(handlesShown(session))
+        session.dragTo(FeatureId("F1"), checkNotNull(sides.single().drag(sides.single().length - 12.0)))
+        assertEquals("val size by param(10.mm)\n// the lid\nval block by volume(box(size * 2, 20.mm, size + 5.mm))", source(session))
+        assertEquals(20.0, session.evaluation.bodies.values.single().bounds.size.x, 1e-9)
+    }
+
+    private fun source(session: Session) = (session.part.feature(FeatureId("F1")).definition as CodeFeature).source
 
     /** [face]'s overall sizes, as a picked face shows them. */
     private fun annotate(face: dittocad.viewport.FaceKey): List<Annotation> =

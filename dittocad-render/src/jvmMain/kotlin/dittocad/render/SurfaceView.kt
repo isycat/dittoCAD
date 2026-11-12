@@ -6,55 +6,75 @@ import de.fabmax.kool.pipeline.backend.wgpu.RenderBackendWgpu4k
 import de.fabmax.kool.platform.swing.SwingWindowSubsystem
 import dittocad.viewport.ModelFrame
 import kotlinx.coroutines.runBlocking
-import java.awt.Canvas
+import java.awt.Component
+import java.awt.Rectangle
 import java.util.concurrent.Executors
 
 /**
- * The [ModelView] drawn straight into [canvas], a native window of its own inside the app's: the GPU presents each
- * frame there itself, in step with the screen, and nothing is read back or drawn by the window's own thread. A frame
- * is presented for each change of what is shown ([FrameDriver]), on a thread of its own.
+ * The [ModelView] drawn straight onto [surface]'s own native surface: a window's, or a canvas's. The GPU presents each
+ * frame there itself, in step with the screen: nothing is read back, and the window's own thread draws nothing of the
+ * model. A frame is presented for each change of what is shown ([FrameDriver]), on a thread of its own.
  *
- * The one kool context of the JVM is made here, on the canvas, the first time a frame is shown while the canvas has
- * its native window. A JVM that shows its model this way does not use [Offscreen].
+ * On a window the model takes the rectangle it is given and the rest of the surface is left to what the window draws
+ * over it: an interface that is see-through where the model is shows the model under it.
+ *
+ * The one kool context of the JVM is made here, on the surface, the first time a frame is shown while the surface is
+ * showing. A JVM that shows its model this way does not use [Offscreen].
  */
-class SurfaceView(private val canvas: Canvas) {
+class SurfaceView(private val surface: Component) {
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "kool").apply { isDaemon = true } }
-    private val window = SwingWindowSubsystem(providedCanvas = canvas, makeFocusable = false)
+    private val window = SwingWindowSubsystem(providedCanvas = surface, makeFocusable = false)
     private var view: ModelView? = null
 
-    /** The canvas's size when a frame was last drawn. */
+    /** The surface's size when a frame was last drawn. */
     private var sized: Pair<Int, Int>? = null
-    private val driver = FrameDriver<ModelFrame>(thread::execute, { a, b -> FrameKey(a) == FrameKey(b) }, ::present)
+    private val driver = FrameDriver<Shown>(thread::execute, { a, b -> a.at == b.at && FrameKey(a.frame) == FrameKey(b.frame) }, ::present)
+    private val stats = FrameStats.of("surface")
 
     /** How many frames have been presented, and how many changes of what is shown were asked for. */
     val presents: Int get() = driver.presents
     val changes: Int get() = driver.changes
 
-    /** Shows [frame]: presented off the calling thread, unless it draws as the frame shown last does. */
-    fun show(frame: ModelFrame) = driver.show(frame)
+    /**
+     * Shows [frame] in the rectangle [at] of the surface, in its pixels, or over all of it where [at] is null: presented
+     * off the calling thread, unless it draws as the frame shown last does in the same place.
+     */
+    fun show(frame: ModelFrame, at: Rectangle? = null) = driver.show(Shown(frame, at))
 
-    /** Presents the frame shown last again: the canvas lost what it showed. */
+    /** Presents the frame shown last again: the surface lost what it showed, or has only now come to be. */
     fun again() = driver.again()
 
-    /**
-     * Draws [frame] and presents it; false where the canvas has no native window or no size yet. The canvas keeps its
-     * native window for as long as this holds its tree's lock.
-     */
-    private fun present(frame: ModelFrame): Boolean = synchronized(canvas.treeLock) {
-        if (!canvas.isDisplayable || canvas.width <= 0 || canvas.height <= 0) return false
+    /** Draws [shown] and presents it; false where the surface is not showing or has no size yet. */
+    private fun present(shown: Shown): Boolean {
+        if (!surface.isShowing || surface.width <= 0 || surface.height <= 0) return false
         runBlocking {
             val model = view ?: start()
-            model.show(frame)
+            model.show(shown.frame)
+            // The window may have changed size since the rectangle was laid out: no more of it than the surface has.
+            val within = shown.at?.intersection(pixels()) ?: pixels()
+            if (within.isEmpty) return@runBlocking
+            model.place(ModelPlace(within.x, within.y, within.width, within.height))
             // kool takes a new size with the frame after the one it first sees it in, as [Offscreen.render] allows for:
             // that frame is drawn and not kept.
-            val size = canvas.width to canvas.height
-            if (size != sized) {
+            val size = surface.width to surface.height
+            val settling = model.takeUnsettled()
+            if (size != sized || settling) {
                 sized = size
                 window.renderFrame()
             }
             window.renderFrame()
         }
-        true
+        stats?.count()
+        return true
+    }
+
+    /** The surface in its pixels: what lies inside a window's borders, at the scale of its screen. */
+    private fun pixels(): Rectangle {
+        val insets = (surface as? java.awt.Window)?.insets
+        val scale = surface.graphicsConfiguration?.defaultTransform
+        val width = (surface.width - (insets?.let { it.left + it.right } ?: 0)) * (scale?.scaleX ?: 1.0)
+        val height = (surface.height - (insets?.let { it.top + it.bottom } ?: 0)) * (scale?.scaleY ?: 1.0)
+        return Rectangle(0, 0, Math.round(width).toInt(), Math.round(height).toInt())
     }
 
     private suspend fun start(): ModelView {
@@ -74,5 +94,37 @@ class SurfaceView(private val canvas: Canvas) {
             context.scenes += it.kool
             view = it
         }
+    }
+
+    /** A frame and where on the surface it is shown. */
+    private class Shown(val frame: ModelFrame, val at: Rectangle?)
+}
+
+/**
+ * Frames counted and printed once a second, where the JVM is started with -Ddittocad.frameStats=true: how many frames
+ * reached the screen in each second, for measuring a build by hand. Counts nothing and prints nothing otherwise.
+ */
+class FrameStats private constructor(private val name: String) {
+    private var frames = 0
+    private var since = System.nanoTime()
+
+    /** Counts a frame, and prints the count of each second gone by. */
+    @Synchronized
+    fun count() {
+        frames++
+        val now = System.nanoTime()
+        if (now - since >= SECOND) {
+            println("frames $name: $frames in ${(now - since) / MILLISECOND} ms")
+            frames = 0
+            since = now
+        }
+    }
+
+    companion object {
+        private const val SECOND = 1_000_000_000L
+        private const val MILLISECOND = 1_000_000L
+
+        /** Frame counting named [name], or null where the JVM was not asked for it. */
+        fun of(name: String): FrameStats? = if (System.getProperty("dittocad.frameStats") == "true") FrameStats(name) else null
     }
 }

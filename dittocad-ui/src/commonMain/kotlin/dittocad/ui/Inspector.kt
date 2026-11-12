@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.JoinInner
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Visibility
@@ -31,6 +32,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,10 +75,13 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.ImportedFeature
+import dittocad.model.document.Joint
+import dittocad.model.document.JointKind
 import dittocad.model.document.Keep
 import dittocad.model.document.Link
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
+import dittocad.model.document.PartFace
 import dittocad.model.document.PartId
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
@@ -105,6 +110,7 @@ import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
 import dittocad.viewport.annotate
+import kotlinx.coroutines.launch
 
 /**
  * The inspector's title for [selection]: the feature, the body, the faces, the element or the part it shows, or with
@@ -177,6 +183,8 @@ private fun PartInspector(session: Session, part: PartId) {
         session.dragTo(null, listOf(Change(Target.PartOrigin(part, index), written)))
     }
     SnapLinksSection(session, part, HandleOwner.Part)
+    ReadOnlyRow("Moves", session.freedomOf(part))
+    session.clashesOf(part).forEach { ReadOnlyRow("Clashes", it) }
     ParametersSection(session, ParameterScope.OfPart(part))
     ParametersSection(session, ParameterScope.OfDocument)
     DecimalsRow(session)
@@ -189,6 +197,62 @@ private fun PartInspector(session: Session, part: PartId) {
 private fun DocumentInspector(session: Session) {
     ParametersSection(session, ParameterScope.OfDocument)
     DecimalsRow(session)
+    JointsSection(session)
+    val clashes = session.clashesOf(null)
+    if (clashes.isNotEmpty()) {
+        Heading("Clashes")
+        clashes.forEach { Caption(it) }
+    }
+}
+
+/** The document's joints, each how it holds, at what size where it holds one, why where it cannot, and a way to remove it. */
+@Composable
+private fun JointsSection(session: Session) {
+    val joints = session.document.joints
+    if (joints.isEmpty()) return
+    Heading("Joints")
+    val joined = session.joined()
+    joints.forEachIndexed { index, joint ->
+        val set = { changed: Joint -> session.setJoints(joints.toMutableList().also { it[index] = changed }, index)?.let(session::refuse) }
+        val named = { end: PartFace -> session.document.part(end.part).let { "${it.name}: ${Names.ofEnd(it, end)}" } }
+        Caption("${joint.name}: ${named(joint.a)} to ${named(joint.b)}")
+        // Each end its face, or the origin of its part or of one of the part's elements.
+        listOf("First" to joint.a, "Second" to joint.b).forEachIndexed { which, (label, end) ->
+            val origins = listOf(PartFace.origin(end.part)) +
+                session.document.part(end.part).elements.map { PartFace.origin(end.part, it.id) }
+            val ends = listOfNotNull(end.takeUnless { it.isOrigin }) + origins
+            Choice(label, ends, end, { Names.ofEnd(session.document.part(it.part), it) }) {
+                set(if (which == 0) joint.copy(a = it) else joint.copy(b = it))
+            }
+        }
+        // Stops stay stops, and a joint that holds the parts stays one.
+        val kinds = JointKind.entries.filter { it.stops == joint.holds.stops }
+        Choice("Holds", kinds, joint.holds, { it.word.replaceFirstChar(Char::uppercase) }) { set(joint.copy(holds = it)) }
+        if (joint.holds.sized) {
+            val dimension = if (joint.holds.length) Dimension.LENGTH else Dimension.ANGLE
+            val check = expressionCheck(session.evaluation.parameters.ofDocument, dimension)
+            val label = when {
+                joint.holds.stops -> "From"
+                joint.holds.length -> "Distance"
+                else -> "Angle"
+            }
+            NumberField(label, joint.value, check, { set(joint.copy(value = it)) })
+            if (joint.holds.stops) {
+                NumberField("To", joint.upTo, check, { set(joint.copy(upTo = it)) })
+                // Stops can hold the parts at a size between them: a hinge set to an angle, a slider to a travel.
+                Choice("Moves", listOf(false, true), joint.at != null, { if (it) "Held at a size" else "Freely between them" }) {
+                    session.drive(index, if (it) joint.value else null)
+                }
+                joint.at?.let { at -> NumberField("At", at, check, { session.drive(index, it) }) }
+            }
+        }
+        joined.problems[index]?.let { FailureCard(Failure("${joint.name} does not hold", it.message, hint = it.remedy)) }
+        val scope = rememberCoroutineScope()
+        InspectorButtons {
+            if (joint.holds.stops) InspectorAction(SWEEP, Icons.Outlined.PlayArrow) { scope.launch { session.sweep(index) } }
+            DeleteButton { session.setJoints(joints.filterIndexed { at, _ -> at != index }) }
+        }
+    }
 }
 
 @Composable
@@ -345,7 +409,7 @@ private fun FaceColourRow(session: Session, face: FaceKey) {
 
 /** A name, taken on Enter or when the field is left; an empty name is not taken. */
 @Composable
-private fun NameField(name: String, onRename: (String) -> Unit) {
+internal fun NameField(name: String, onRename: (String) -> Unit) {
     var text by remember(name) { mutableStateOf(name) }
     fun commit() {
         if (text.isNotBlank() && text.trim() != name) onRename(text.trim()) else text = name
@@ -1202,3 +1266,6 @@ private val FACE_SIDES = listOf("Width", "Height")
 const val MADE_BY = "made-by"
 
 private val CODE_HEIGHT = 220.dp
+
+// Sweeps a pair of stops from one to the other and back, the parts moving with it.
+private const val SWEEP = "Sweep between stops"

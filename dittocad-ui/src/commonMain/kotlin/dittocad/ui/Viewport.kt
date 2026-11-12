@@ -133,7 +133,8 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val inPart = session.view.inPart
         // While a sketch is open the part is its backdrop: faded, and out of the pointer's reach; so are the other parts
         // while one is edited.
-        val reach = { face: FaceKey -> sketching == null && session.view.reaches(face) }
+        val reacher = session.view.reacher()
+        val reach = { face: FaceKey -> sketching == null && reacher(face) }
         val failed = session.failedFaces()
         val lineWidth = with(density) { EDGE_WIDTH.toPx().toDouble() }
         val pickedFeature = (session.view.selection as? Selection.Feature)?.id
@@ -188,7 +189,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             val (w, h) = size.width.roundToInt().coerceAtLeast(1) to size.height.roundToInt().coerceAtLeast(1)
             val framing = Framing(session.view.camera, w, h)
             val grid = if (session.view.grid) grids.of(framing, gridStyle) else null
-            val frame = ModelFrame(painted, sheets, look, framing, Backdrop(background, grid), hiddenLayers)
+            val frame = ModelFrame(painted, sheets, look, framing, Backdrop(background, grid), hiddenLayers, session.view.smoothing)
             // Read here, so a frame made has the canvas draw again.
             if (made >= 0) drawIntoCanvas { drawing.draw(it.skiaCanvas, frame) { made++ } }
         }
@@ -235,7 +236,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             height,
             driven = driven,
             check = { size ->
-                sizedFeature(session)?.let { session.controlOf(it.id, size) }?.let(::controlCheck)
+                size.drive?.let(session::driveCheck)
                     ?: expressionCheck(values, size.dimension)
             },
             onSet = onSet,
@@ -455,6 +456,9 @@ private class ViewportGestures(private val session: Session, private val picture
     // Whether the button held went down on a sketch's point, so the drag moves the point rather than the view.
     private var draggingPoint = false
 
+    // The part picked whole that the primary button went down on, with the document looked at whole, which the drag moves.
+    private var draggingPart: PartDrag? = null
+
     // Whether the button held went down on nothing of an open sketch, so the drag draws a box to pick in.
     private var boxing = false
 
@@ -559,6 +563,16 @@ private class ViewportGestures(private val session: Session, private val picture
         draggingPoint = button == PointerButton.Primary && actions.sketch()?.grab(at) == true
         boxing = button == PointerButton.Primary && !draggingPoint && actions.sketch()?.boxesFrom(at) == true
         sketching = button == PointerButton.Primary && actions.sketch() != null
+        draggingPart = if (button == PointerButton.Primary && !sketching) {
+            val aim = picture().aim
+            session.partDragAt(
+                picture().pickAt(at),
+                aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second),
+                aim.camera.facing,
+            )
+        } else {
+            null
+        }
         pivot = null
         orbiting = null
     }
@@ -603,11 +617,18 @@ private class ViewportGestures(private val session: Session, private val picture
 
     /**
      * A drag on to [at]: what it went down on in a sketch follows it, or a box is drawn from where it began; in a sketch
-     * the primary button does nothing else, and out of one, or with another button, the view moves.
+     * the primary button does nothing else; a part picked whole that it went down on follows it as its joints let it;
+     * else, or with another button, the view moves.
      */
     private fun dragOn(button: PointerButton, at: Offset, height: Int) {
         when {
             draggingPoint -> actions.sketch()?.dragTo(at)
+            draggingPart != null -> picture().aim.let { aim ->
+                session.dragPart(
+                    checkNotNull(draggingPart),
+                    aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second),
+                )
+            }
             boxing -> session.view.sketch.box = SketchBox(start, at)
             sketching -> Unit
             else -> drag(button, at - last, height)
@@ -650,6 +671,12 @@ private class ViewportGestures(private val session: Session, private val picture
             if (dragging) actions.sketch()?.boxed(start, at, adding)
             boxing = false
         }
+        // A part dragged is one edit; one only pressed on, a click.
+        draggingPart?.let {
+            session.endGesture()
+            if (dragging) session.offerJoint(it.part)
+        }
+        draggingPart = null
         if (heldStill) {
             // The press listed what is under it; letting go picks nothing.
             heldStill = false
@@ -858,16 +885,19 @@ private fun marksOf(
     val accent = colors.primary.toRgb()
     val faded = Mark(colors.background.toRgb(), FADED)
     val failure = Mark(colors.error.toRgb(), FAILED)
-    val pickedIds = highlights.picked.map(scene::idOf).toSet()
-    val pointedIds = highlights.pointed.map(scene::idOf).toSet()
+    // Which faces are picked and pointed at, by id, in flat arrays: asked of every face, they box no number.
+    val pickedIds = BooleanArray(scene.faces.size + 1).also { ids -> highlights.picked.forEach { ids[scene.idOf(it)] = true } }
+    val pointedIds = BooleanArray(scene.faces.size + 1).also { ids -> highlights.pointed.forEach { ids[scene.idOf(it)] = true } }
     // Asked once a body, not once a face.
     val clear = scene.bodies.mapNotNullTo(HashSet()) { body -> body.id.takeIf(seeThrough) }
+    val (pickedMark, pointedMark) = Mark(accent, if (highlights.whole) WHOLE else PICKED) to Mark(accent, HOVERED)
+    val both = Mark(accent, if (highlights.whole) WHOLE_AND_HOVERED else PICKED_AND_HOVERED)
     return List(scene.faces.size + 1) { id ->
         val mark = when {
             id == 0 -> null
-            id in pickedIds && id in pointedIds -> Mark(accent, if (highlights.whole) WHOLE_AND_HOVERED else PICKED_AND_HOVERED)
-            id in pickedIds -> Mark(accent, if (highlights.whole) WHOLE else PICKED)
-            id in pointedIds -> Mark(accent, HOVERED)
+            pickedIds[id] && pointedIds[id] -> both
+            pickedIds[id] -> pickedMark
+            pointedIds[id] -> pointedMark
             !reach(scene.faces[id - 1]) -> faded
             scene.faces[id - 1].face.name in highlights.failed -> failure
             else -> null
@@ -929,7 +959,7 @@ private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> =
         handlesOf(it, values, session.evaluation.sketches, session.view.camera.right, session.sweptBy(feature), scope) { sketch ->
             sketchOf(session, sketch)
         } + madeHandlesOf(it, values, session.view.shown, session.evaluation.turnOf(feature), session.evaluation.pathLengthOf(feature))
-    }.orEmpty() + session.scriptHandlesOf(feature)
+    }.orEmpty() + session.scriptHandlesOf(feature) + session.codeFaceHandlesOf(feature)
 
 /**
  * Every handle that drags the numbers of [owner] of part [part], from every side, as a selection of it shows them but
@@ -1003,7 +1033,9 @@ private fun faceMoveOf(session: Session, face: FaceKey, mesh: FaceMesh?, moving:
     val written = (moving?.definition as? FaceMoveFeature)?.distance?.let { lengthOf(it, values) } ?: 0.0
     val distance = if (before != null) 0.0 else written
     val bodies = session.view.shown.bodies.map { it.body }
+    // Unknown while it is worked out aside (report 378): the handle drags freely until then.
     val reach = session.view.faceReach.of(bodies, session.view.dragging != null, before ?: shown, face.face.name, distance)
+        ?: Double.NEGATIVE_INFINITY..Double.POSITIVE_INFINITY
     return faceMoveHandleOf(face, mesh, moving, values, reach, on)
 }
 
@@ -1082,6 +1114,13 @@ private fun faceDriven(session: Session, face: FaceKey, driven: List<DrivenSize>
 
 /** A picked face's own sizes, as the view is set: its main ones, or every edge's. */
 private fun ownSizes(session: Session, face: FaceKey, over: (Vec3) -> Over): List<Annotation> {
+    // Worked out once a frame: the sizes edited in place and those only shown both ask, and placing each casts rays.
+    val key = listOf(face, over, session.view.faceSizes, session.view.camera)
+    session.view.ownSizesLast?.takeIf { it.first == key }?.let { return it.second }
+    return ownSizesOf(session, face, over).also { session.view.ownSizesLast = key to it }
+}
+
+private fun ownSizesOf(session: Session, face: FaceKey, over: (Vec3) -> Over): List<Annotation> {
     val all = annotate(face, session.view.camera.target - session.view.camera.eye, notation = Units.onModel).filterNot {
         it is Annotation.Note
     }
@@ -1130,6 +1169,8 @@ internal fun annotationsOf(
     is Selection.Mixed -> picked.each().takeIf { it.size == 2 }?.let { (a, b) ->
         withLeast(session.view.shown, a, b, between(a, b, Units.onModel), Units.onModel)
     }.orEmpty()
+    // A part picked whole, the document looked at whole, says how it can still move, over its middle.
+    is Selection.Part -> session.freedomShown(picked.id)
     else -> facesShow(session, (picked as? Selection.Faces)?.faces.orEmpty(), driven, over)
 }
 

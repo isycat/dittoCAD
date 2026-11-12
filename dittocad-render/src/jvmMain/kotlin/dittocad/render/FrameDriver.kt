@@ -20,6 +20,9 @@ class FrameDriver<T : Any>(
     /** The state to present next, where it is not yet taken. Guarded by this. */
     private var waiting: T? = null
 
+    /** Whether [latest] could not be presented when it was tried: there was nothing to present on yet. Guarded by this. */
+    private var unpresented = false
+
     /** Whether the worker has a drain to run or running. Guarded by this. */
     private var draining = false
 
@@ -31,11 +34,15 @@ class FrameDriver<T : Any>(
     var changes = 0
         private set
 
-    /** Shows [state]: presents it, unless it draws the same as the state shown last. */
+    /**
+     * Shows [state]: presents it, unless it draws the same as the state shown last and that one was presented. A state
+     * that could not be presented yet is kept, and presented when it is shown again or [again] is called.
+     */
     fun show(state: T) {
         synchronized(this) {
-            if (latest?.let { same(it, state) } == true) return
-            changes++
+            val shown = latest?.let { same(it, state) } == true
+            if (shown && !unpresented) return
+            if (!shown) changes++
             latest = state
             waiting = state
             if (draining) return
@@ -44,7 +51,10 @@ class FrameDriver<T : Any>(
         worker(::drain)
     }
 
-    /** Presents the state shown last again: the surface lost what it showed, as when the window is uncovered. */
+    /**
+     * Presents the state shown last again: the surface lost what it showed, as when the window is uncovered, or has
+     * only now come to be, where the state could not be presented before.
+     */
     fun again() {
         synchronized(this) {
             waiting = latest ?: return
@@ -64,11 +74,9 @@ class FrameDriver<T : Any>(
             }
             val presented = present(state)
             synchronized(this) {
-                if (presented) {
-                    presents++
-                } else if (latest === state) {
-                    latest = null
-                }
+                if (presented) presents++
+                // A newer state may be waiting already: what could not be presented matters only while it is the latest.
+                if (latest === state) unpresented = !presented
             }
         }
     }

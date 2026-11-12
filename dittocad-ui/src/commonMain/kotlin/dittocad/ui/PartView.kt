@@ -6,12 +6,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
+import dittocad.kernel.mesh.movedTo
+import dittocad.kernel.topology.transformed
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Joint
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
@@ -20,10 +24,12 @@ import dittocad.model.document.SketchDefinition
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.makerOf
+import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
+import dittocad.viewport.Smoothing
 
 /**
  * How [session]'s document is looked at and what in it is picked: whether a part is being edited, and the element of it
@@ -118,6 +124,8 @@ class PartView(internal val session: Session) {
             session.active,
             session.scene,
             session.document.parts.map { session.resultOf(it.id).scene },
+            session.joined().placements,
+            session.gesturing,
         )
         lastDrawing?.takeIf { it.first == made }?.second ?: drawingOf(tool).also { lastDrawing = made to it }
     }
@@ -131,18 +139,23 @@ class PartView(internal val session: Session) {
             toolOf(it.id) != null
         }
         val theirs = session.document.parts.filter { it.id != session.active }.flatMap { part ->
+            // Each where its joints place it, seen from the part being edited.
+            val placed = session.seenFromActive(part.id)
             session.resultOf(part.id).scene.bodies.map {
-                SceneBody("${part.id.value}$PART_MARK${it.id}", it.body, it.mesh, it.color, it.faceColors) to
-                    part.id
+                val body = if (placed == Transform.IDENTITY) it.body else it.body.transformed(placed)
+                val mesh = if (body === it.body) it.mesh else it.mesh.movedTo(body)
+                SceneBody("${part.id.value}$PART_MARK${it.id}", body, mesh, it.color, it.faceColors) to part.id
             }
         }
         val all = own + theirs.map { it.first }
+        // With the document looked at whole, where parts clash, drawn see-through in red over them.
+        val shownTools = if (inPart) tools else tools + session.clashBodies()
         return Drawing(
-            Scene((if (hidden.isEmpty()) all else all.filter { BodyId(it.id) !in hidden }) + tools),
+            Scene((if (hidden.isEmpty()) all else all.filter { BodyId(it.id) !in hidden }) + shownTools),
             all,
             theirs.associate { (body, part) -> body.id to part },
             session.active,
-            tools,
+            shownTools,
         )
     }
 
@@ -150,21 +163,26 @@ class PartView(internal val session: Session) {
     val shown: Scene get() = drawing.scene
 
     /**
-     * Whether [face] can be picked: any face of any part while the document is looked at whole, else one of the tool
-     * volume drawn or one made in what is being edited: in an operation's context, what the operation changed.
+     * [PartView.reaches] for the view as it is now, read once: asking it of every face of a scene reads nothing more of
+     * the session or the view per face.
      */
-    fun reaches(face: FaceKey): Boolean {
+    fun reacher(): (FaceKey) -> Boolean {
+        // Where parts clash is drawn to be seen, not picked.
+        if (!inPart) return { face -> !clashing(face.body) }
+        val (drawing, part, editing) = Triple(drawing, session.part, editing)
         // A context reaches every body its feature could take where it is, for a click to add it or take it away
         // (report 285): an operation's targets, a blend's edges, faces and volumes, a repeat's source.
         val inOperation = operation?.let { open ->
-            BodyId(face.body) in session.evaluation.featureBodies[open].orEmpty() ||
-                (session.definitionOf(open)?.let(::takesBodies) == true && session.part.reaches(face, editing))
+            val bodies = session.evaluation.featureBodies[open].orEmpty()
+            val takes = session.definitionOf(open)?.let(::takesBodies) == true
+            { face: FaceKey -> BodyId(face.body) in bodies || (takes && part.reaches(face, editing)) }
         }
-        return when {
-            !inPart -> true
-            drawing.ofAnother(face.body) -> false
-            toolOf(face.body) != null -> true
-            else -> inOperation ?: session.part.reaches(face, editing)
+        return { face ->
+            when {
+                drawing.ofAnother(face.body) -> false
+                toolOf(face.body) != null -> true
+                else -> inOperation?.invoke(face) ?: part.reaches(face, editing)
+            }
         }
     }
 
@@ -215,11 +233,24 @@ class PartView(internal val session: Session) {
         get() {
             val held = reachHeld.takeIf { dragging != null }
             if (held != null) return held
-            return DatumReach.around(session.scene.bodies.map { it.body.bounds }.reduceOrNull(Aabb::union)).also { reachHeld = it }
+            // Worked out once a scene, however often the window draws it.
+            val scene = session.scene
+            reachFor?.takeIf { it.first === scene }?.let { return it.second }
+            // From the meshes' boxes, kept with each mesh: a moved body's is its source's, moved, never measured again.
+            return DatumReach.around(scene.bodies.mapNotNull { it.mesh.box }.reduceOrNull(Aabb::union)).also {
+                reachHeld = it
+                reachFor = scene to it
+            }
         }
 
+    // The reach worked out last, with the scene it was worked out for.
+    private var reachFor: Pair<Scene, DatumReach>? = null
+
+    /** A picked face's own sizes as last worked out, with what they were worked out for: see `ownSizes`. */
+    internal var ownSizesLast: Pair<List<Any>, List<Annotation>>? = null
+
     /** How far the faces picked can be pressed or pulled, worked out once for the bodies as they are. */
-    internal val faceReach = FaceReach()
+    internal val faceReach = FaceReach { work, done -> session.evaluations.runAside(work, done) }
 
     /** The handle the pointer is on, by its name, lit whole and taking a press before the model; null while none is. */
     var overHandle: String? by mutableStateOf(null)
@@ -238,6 +269,9 @@ class PartView(internal val session: Session) {
 
     /** Why what was just made was not kept, said until the next pick (report 308); null while nothing was refused. */
     var refused: Problem? by mutableStateOf(null)
+
+    /** The joint a part let go near another part's matching face offers, until it is answered or the next pick. */
+    var jointOffer: Joint? by mutableStateOf(null)
 
     // The parts whose list to start with was dismissed.
     private var dismissedIn: Set<PartId> by mutableStateOf(emptySet())
@@ -260,6 +294,9 @@ class PartView(internal val session: Session) {
 
     /** Whether what is selected shows through what is in front of it. */
     var selectionThrough: Boolean by mutableStateOf(true)
+
+    /** How the model's picture is smoothed. */
+    var smoothing: Smoothing by mutableStateOf(Smoothing.FAST)
 
     /** Whether the grid on the XY plane shows. */
     var grid: Boolean by mutableStateOf(true)
@@ -345,16 +382,26 @@ class PartView(internal val session: Session) {
         private fun here() = Visit(inPart, session.active, editing, operation, sketch.feature, sketch.picked, selection)
     }
 
+    // The face last clicked to pick its part whole, while the document is looked at whole: a joint's first face.
+    private var wholeFace: FaceKey? = null
+
     /**
      * Picks [key], or with [adding] adds it to what is picked, faces, edges and vertices together, or takes it out; null
-     * picks nothing. While the document is looked at as a whole, it picks the part [key] is of.
+     * picks nothing. While the document is looked at as a whole, it picks the part [key] is of; a face of another part
+     * added to a part picked so picks the two faces, to join them.
      */
     fun select(key: FaceKey?, adding: Boolean = false) = steps.taking {
         refused = null
+        jointOffer = null
         val now = selection.picks
         selection = when {
             key == null -> if (adding) selection else Selection.Empty
-            !inPart -> Selection.Part(drawing.partOf(key.body))
+            // A face of another part added to a part picked whole picks the two faces, to join them.
+            !inPart && adding && (selection as? Selection.Part)?.id.let { it != null && it != drawing.partOf(key.body) } &&
+                wholeFace?.let { drawing.partOf(it.body) == (selection as Selection.Part).id } == true ->
+                Selection.Faces(listOf(checkNotNull(wholeFace), key))
+            !inPart && adding && selection is Selection.Faces -> picked(if (key in now.faces) now.faces - key else now.faces + key)
+            !inPart -> Selection.Part(drawing.partOf(key.body)).also { wholeFace = key }
             adding -> picked(if (key in now.faces) now.faces - key else now.faces + key, now.edges, now.vertices)
             else -> Selection.Faces(listOf(key))
         }
@@ -363,6 +410,7 @@ class PartView(internal val session: Session) {
     fun select(picked: Selection) = steps.taking {
         opening = null
         refused = null
+        jointOffer = null
         selection = picked
     }
 
@@ -527,6 +575,12 @@ class Drawing(
 private fun takesBodies(definition: FeatureDefinition): Boolean =
     definition.targets != null || facesOf(definition) != null || definition is PatternFeature ||
         definition is MirrorFeature
+
+/**
+ * Whether [face] can be picked: any face of any part while the document is looked at whole, else one of the tool volume
+ * drawn or one made in what is being edited: in an operation's context, what the operation changed.
+ */
+fun PartView.reaches(face: FaceKey): Boolean = reacher()(face)
 
 /** The operation whose tool volume the body [body] of the scene is, or null for any other body. */
 fun toolOf(body: String): FeatureId? = body.takeIf { it.startsWith(Session.TOOL) }?.let { FeatureId(it.removePrefix(Session.TOOL)) }

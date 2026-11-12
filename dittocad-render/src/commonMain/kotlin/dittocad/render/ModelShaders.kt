@@ -75,7 +75,6 @@ import de.fabmax.kool.scene.vertexAttrib
 import de.fabmax.kool.util.MemoryLayout
 import de.fabmax.kool.util.Struct
 
-internal const val FIRST_FACE = "uFirstFace"
 internal const val FACE_STATES = "tFaces"
 internal const val KEY_LIGHT = "uKey"
 internal const val TO_EYE = "uToEye"
@@ -84,7 +83,6 @@ internal const val EYE = "uEye"
 internal const val PARALLEL = "uParallel"
 internal const val EDGE_RGB = "uEdges"
 internal const val SHEET_COLOUR = "uSheet"
-internal const val EDGE_LAYER = "uEdgeLayer"
 
 /** Which of a body's edges a line mesh draws: all of them, those behind its faces, or those in front. */
 internal enum class EdgeLayer(val code: Float) { ALL(0f), BEHIND(1f), IN_FRONT(2f) }
@@ -112,6 +110,16 @@ private const val LEVELS = 255f
  */
 private const val FACE_OFFSET = 1f
 private const val FACE_OFFSET_SLOPE = 1f
+
+/**
+ * What a body's meshes are drawn with besides their corners, one value a mesh: the id of the body's first face, and
+ * for its edges which of them the mesh draws ([EdgeLayer]). They are the mesh's own, so every body is drawn by the
+ * same shaders.
+ */
+internal object BodyInstance : Struct("BodyInstance", MemoryLayout.TightlyPacked) {
+    val first = float1("instFirstFace")
+    val layer = float1("instEdgeLayer")
+}
 
 /** A corner of a face's triangles: its place, its normal, and its face's number within its body, from 0. */
 internal object FaceCorner : Struct("FaceCorner", MemoryLayout.TightlyPacked) {
@@ -153,7 +161,6 @@ internal fun faceShader(seeThrough: Boolean) = KslShader(
         depthBiasSlope = FACE_OFFSET_SLOPE,
     ),
 ) {
-    val first = uniformInt1(FIRST_FACE)
     val key = uniformFloat3(KEY_LIGHT)
     val toEye = uniformFloat3(TO_EYE)
     val halfway = uniformFloat3(HALFWAY)
@@ -167,7 +174,7 @@ internal fun faceShader(seeThrough: Boolean) = KslShader(
             val model by modelMatrix().matrix
             val world by model * float4Value(vertexAttrib(FaceCorner.position), 1f.const)
             val normal by (model * float4Value(vertexAttrib(FaceCorner.normal), 0f.const)).xyz
-            id.input set first + vertexAttrib(FaceCorner.face).toInt1()
+            id.input set instanceAttribFloat1(BodyInstance.first.name).toInt1() + vertexAttrib(FaceCorner.face).toInt1()
             diffuse.input set AMBIENT.const + KEY_SHARE.const * max(dot(normal, key), 0f.const) +
                 HEAD_SHARE.const * max(dot(normal, toEye), 0f.const)
             highlight.input set HIGHLIGHT.const * pow(max(dot(normal, halfway), 0f.const), SHARPNESS.const)
@@ -203,12 +210,10 @@ internal fun lineShader() = KslShader(
     "dittoCAD edges",
     PipelineConfig(blendMode = BlendMode.DISABLED, cullMethod = CullMethod.NO_CULLING, isWriteDepth = false),
 ) {
-    val first = uniformInt1(FIRST_FACE)
     val edges = uniformFloat3(EDGE_RGB)
     val eye = uniformFloat3(EYE)
     val toEye = uniformFloat3(TO_EYE)
     val parallel = uniformFloat1(PARALLEL)
-    val layer = uniformFloat1(EDGE_LAYER)
     val states = texture2d(FACE_STATES)
     val idA = interStageInt1()
     val idB = interStageInt1()
@@ -219,6 +224,8 @@ internal fun lineShader() = KslShader(
             val at by placedAt.xyz
             val turnA by (model * float4Value(vertexAttrib(LineCorner.turnA), 0f.const)).xyz
             val turnB by (model * float4Value(vertexAttrib(LineCorner.turnB), 0f.const)).xyz
+            val first by instanceAttribFloat1(BodyInstance.first.name).toInt1()
+            val layer by instanceAttribFloat1(BodyInstance.layer.name)
             idA.input set faceId(first, vertexAttrib(LineCorner.faceA))
             idB.input set faceId(first, vertexAttrib(LineCorner.faceB))
             val towards by mix(eye - at, toEye, parallel)
@@ -370,11 +377,10 @@ internal const val MEMBERS = "tMembers"
 /** The opaque faces' ids, nearest the eye at each pixel, into an integer texture: which face is seen where. */
 internal fun seenShader() =
     KslShader("dittoCAD seen faces", PipelineConfig(blendMode = BlendMode.DISABLED, cullMethod = CullMethod.CULL_BACK_FACES)) {
-        val first = uniformInt1(FIRST_FACE)
         val id = interStageInt1()
         vertexStage {
             main {
-                id.input set first + vertexAttrib(FaceCorner.face).toInt1()
+                id.input set instanceAttribFloat1(BodyInstance.first.name).toInt1() + vertexAttrib(FaceCorner.face).toInt1()
                 outPosition set cameraData().viewProjMat * modelMatrix().matrix * float4Value(vertexAttrib(FaceCorner.position), 1f.const)
             }
         }

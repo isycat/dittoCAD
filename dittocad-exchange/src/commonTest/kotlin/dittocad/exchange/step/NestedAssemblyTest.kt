@@ -114,4 +114,12 @@ class NestedAssemblyTest {
         assertEquals(listOf("block", "block 2"), StepSplit.of(text, "assembly").map { it.name })
         assertTrue(StepImport.read(text).none { "NAUO" in it.name }, StepImport.read(text).map { it.name }.toString())
     }
+
+    @Test
+    fun eachUseOfASubAssemblyIsWithinItsOwnUse() {
+        val uses = StepSplit.of(relatedShapes(), "file")
+        assertEquals(2, uses.size)
+        assertEquals(listOf(listOf("sub"), listOf("sub")), uses.map { use -> use.within.map { it.name } })
+        assertEquals(2, uses.map { it.within.single().key }.toSet().size, "the two uses of the sub-assembly are told apart")
+    }
 }

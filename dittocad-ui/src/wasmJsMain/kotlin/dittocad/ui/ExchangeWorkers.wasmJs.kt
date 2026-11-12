@@ -2,6 +2,7 @@
 
 package dittocad.ui
 
+import dittocad.exchange.archive.ArchiveException
 import dittocad.exchange.step.StepException
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
@@ -11,6 +12,7 @@ import dittocad.model.exchange.ExchangeRequest
 import dittocad.model.exchange.ExchangeWork
 import dittocad.model.exchange.MeshForm
 import dittocad.model.exchange.OpenedStep
+import dittocad.model.exchange.WrittenStep
 import kotlinx.coroutines.CompletableDeferred
 import kotlin.io.encoding.Base64
 
@@ -36,13 +38,15 @@ private object ExchangeWorker {
         val answer = CompletableDeferred<ExchangeAnswer>()
         waiting[id] = answer
         post(worker, ExchangeWork.request(request(id)))
-        return answer.await().also { failed ->
-            when (failed.failed) {
-                ExchangeFailure.STEP -> throw StepException(failed.reason.orEmpty())
-                ExchangeFailure.DOCUMENT -> throw IllegalArgumentException(failed.reason)
-                null -> Unit
-            }
-        }
+        return answer.await().also { failed -> failure(failed)?.let { throw it } }
+    }
+
+    /** The exception the worker's [answer] failed with, as the work itself would have thrown it here; null where it did not fail. */
+    private fun failure(answer: ExchangeAnswer): Exception? = when (answer.failed) {
+        ExchangeFailure.STEP -> StepException(answer.reason.orEmpty())
+        ExchangeFailure.DOCUMENT -> IllegalArgumentException(answer.reason)
+        ExchangeFailure.ARCHIVE -> ArchiveException(answer.reason.orEmpty())
+        null -> null
     }
 
     /** The worker's module, beside the page's. */
@@ -52,12 +56,19 @@ private object ExchangeWorker {
     const val FAILED = -1
 }
 
-internal actual suspend fun writeStep(document: Document, title: String, timestamp: String, embed: Boolean): String =
-    checkNotNull(ExchangeWorker.ask { ExchangeRequest.Write(it, DocumentFormat.encode(document), title, timestamp, embed) }.text)
+internal actual suspend fun writeStep(document: Document, title: String, timestamp: String, embed: Boolean): WrittenStep =
+    ExchangeWorker.ask { ExchangeRequest.Write(it, DocumentFormat.encode(document), title, timestamp, embed) }.let {
+        WrittenStep(checkNotNull(it.text), it.losses)
+    }
 
 internal actual suspend fun writeMesh(document: Document, title: String, form: MeshForm, timestamp: String): ByteArray =
     ExchangeWorker.ask { ExchangeRequest.Mesh(it, DocumentFormat.encode(document), title, timestamp, form) }.let {
         Base64.decode(checkNotNull(it.text))
+    }
+
+internal actual suspend fun readF3d(bytes: ByteArray, file: String): OpenedStep =
+    ExchangeWorker.ask { ExchangeRequest.ReadF3d(it, Base64.encode(bytes), file) }.let { answer ->
+        OpenedStep(DocumentFormat.decode(checkNotNull(answer.document)), answer.notice)
     }
 
 internal actual suspend fun readStep(text: String, file: String, asDocument: Boolean): OpenedStep =

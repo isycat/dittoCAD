@@ -39,6 +39,7 @@ import dittocad.kernel.geometry.contactLength
 import dittocad.kernel.geometry.curvatureBound
 import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.geometry.wrapped
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -69,6 +70,15 @@ class EdgePolyline(val edge: Edge, val points: List<Vec3>)
 class BodyMesh(val faces: List<FaceMesh>, val edges: List<EdgePolyline>, val motion: MeshMotion? = null) {
     /** Where each face's mesh is in [faces], the first of a face: found once a mesh, however many scenes draw it. */
     val faceIndex: Map<Face, Int> by lazy { faces.indices.reversed().associateBy { faces[it].face } }
+
+    /**
+     * A box round the mesh, null where it has no points: found once a mesh; a moved mesh's from its source's corners,
+     * moved, so moving a body never measures it again.
+     */
+    val box: Aabb? by lazy {
+        motion?.let { moved -> moved.source.box?.let { box -> Aabb.of(box.corners.map(moved.transform::point)) } }
+            ?: faces.flatMap { it.positions }.takeIf { it.isNotEmpty() }?.let(Aabb::of)
+    }
 }
 
 /** How a mesh is [source] moved by the rigid [transform]. */
@@ -188,9 +198,9 @@ class Tessellator(
 
     private fun meshFace(face: Face, edges: Rims): FaceMesh {
         apexFan(face, edges)?.let { return it }
-        val chart = Chart.of(face, chordTolerance) { bend -> reachAt(1.0 / bend) }
         requireWithinBudget(face, face.edges.sumOf(edges::steps), "on its boundary")
         val rims = face.loops.map { loop -> loop.coedges.flatMap { coedgePoints(it, edges) } }
+        val chart = Chart.of(face, chordTolerance, rims.flatten()) { bend -> reachAt(1.0 / bend) }
         val unwrapped = rims.map(chart::unwrap)
         val loops = unwrapped.map { it.loop }
         val polygons = chart.polygons(loops, face, chordTolerance)
@@ -392,8 +402,8 @@ class Tessellator(
             is Ruled -> reachAt(1.0 / maxOf(surface.first.curvatureBound(), surface.second.curvatureBound()))
             // A set-back corner gives no bound on its bending: its edges' pieces measure it instead.
             is SetbackPatch -> 0.0
-            // Measured over a spread of its points; the refinement checks every triangle against the surface itself.
-            is BSplineSurface -> reachAt(1.0 / surface.bend(chordTolerance))
+            // Measured over a spread of its points where the face lies; the refinement checks every triangle against the surface itself.
+            is BSplineSurface -> chart.reach
             // Measured on the chart's own points: the face's bounds would trace its edges' extremes.
             is Pipe -> if (surface.rate == 0.0) {
                 reachAt(1.0 / surface.curvatureBound(chart.point(points.first()), points.maxOf { it.distanceTo(points.first()) }))
@@ -692,6 +702,10 @@ private class Chart(
     val period: Double?,
     private val alongV: Axis = Axis(1.0),
     val curved: Boolean = period != null,
+    /** The chord the surface's bend allows in a chart drawn by its own measure of that, as a B-spline's is. */
+    val reach: Double = Double.POSITIVE_INFINITY,
+    /** The surface's parameters at points of the boundary found before the chart was drawn, which are not searched for again. */
+    private val known: Map<Vec3, Vec2> = emptyMap(),
 ) {
     constructor(face: Face, scaleU: Double, period: Double?, scaleV: Double = 1.0, curved: Boolean = period != null) :
         this(face, Axis(scaleU), period, Axis(scaleV), curved)
@@ -700,7 +714,7 @@ private class Chart(
     val scaleV: Double get() = alongV.scale
 
     /** The surface's point nearest [p], and its place in the chart. */
-    private fun foot(p: Vec3): Pair<Vec2, Vec3> = face.surface.parameters(p).let { uv ->
+    private fun foot(p: Vec3): Pair<Vec2, Vec3> = (known[p] ?: face.surface.parameters(p)).let { uv ->
         Vec2(alongU.place(uv.x), alongV.place(uv.y)) to face.surface.point(uv)
     }
 
@@ -877,9 +891,9 @@ private class Chart(
          * The chart of [face]'s surface. Cylinders and cones are straight along v, so a triangle there may run far along
          * v and still keep to the surface: their charts are drawn shortened along v, which lets triangles grow long
          * along the rulings instead of being refined as if the surface curved that way too. [reach] gives the length a
-         * chord may have on a surface bending so much, within [tolerance].
+         * chord may have on a surface bending so much, within [tolerance]; [rim] is the points of the face's boundary.
          */
-        fun of(face: Face, tolerance: Double, reach: (Double) -> Double): Chart = when (val surface = face.surface) {
+        fun of(face: Face, tolerance: Double, rim: List<Vec3>, reach: (Double) -> Double): Chart = when (val surface = face.surface) {
             is Plane -> Chart(face, 1.0, null)
             is Cylinder -> Chart(face, surface.radius, surface.radius * surface.periodU, RULED_SHORTENING)
             is Sphere -> Chart(face, surface.radius, surface.radius * surface.periodU, surface.radius)
@@ -911,16 +925,29 @@ private class Chart(
                 Chart(face, scaleU, surface.periodU?.let { it * scaleU }, surface.radius * shortening(across, alongU), curved = true)
             }
             is SetbackPatch -> Chart(face, surface.scale, null, surface.scale, curved = true)
-            // A fillet or a sweep bends across itself and hardly along, and a file's fitted surface sharply in one place
-            // and hardly in the next: each gap of its spread of parameters is drawn shortened by as much as a chord may
-            // be longer along it than where the surface bends most, so its triangles are as long there as that allows.
-            // Where the surface twists between the two ways the refinement, which measures every triangle, cuts them.
-            is BSplineSurface -> {
-                val (stridesU, stridesV) = surface.stridesAlongU(tolerance) to surface.stridesAlongV(tolerance)
-                val tightest = (stridesU + stridesV).minOf { reach(it.bend) }
-                val alongU = axis(stridesU, tightest, surface.periodU != null, reach)
-                Chart(face, alongU, surface.periodU?.let { alongU.length }, axis(stridesV, tightest, false, reach), curved = true)
-            }
+            is BSplineSurface -> fitted(face, surface, tolerance, rim, reach)
+        }
+
+        /**
+         * The chart of a face on a B-spline [surface]. A fillet or a sweep bends across itself and hardly along, and a
+         * file's fitted surface sharply in one place and hardly in the next: each gap of its spread of parameters is
+         * drawn shortened by as much as a chord may be longer along it than where the surface bends most, so its
+         * triangles are as long there as that allows. Where the surface twists between the two ways the refinement,
+         * which measures every triangle, cuts them. The spread is read over the face's own reach of the surface, where
+         * the points of its boundary lie: a file's face can be a hundredth of its surface, which bends elsewhere as the
+         * face does not. Round a surface that repeats, u is drawn whole.
+         */
+        private fun fitted(face: Face, surface: BSplineSurface, tolerance: Double, rim: List<Vec3>, reach: (Double) -> Double): Chart {
+            val feet = rim.distinct().associateWith(surface::parameters)
+            val reachU = feet.values.takeIf {
+                surface.periodU == null && it.isNotEmpty()
+            }?.let { at -> at.minOf { it.x }..at.maxOf { it.x } }
+            val reachV = feet.values.takeIf { it.isNotEmpty() }?.let { at -> at.minOf { it.y }..at.maxOf { it.y } }
+            val (stridesU, stridesV) = surface.stridesAlongU(tolerance, reachU, reachV) to surface.stridesAlongV(tolerance, reachV, reachU)
+            val tightest = (stridesU + stridesV).minOf { reach(it.bend) }
+            val alongU = axis(stridesU, tightest, surface.periodU != null, reach)
+            val alongV = axis(stridesV, tightest, false, reach)
+            return Chart(face, alongU, surface.periodU?.let { alongU.length }, alongV, curved = true, tightest, feet)
         }
 
         /** The axis [strides] make, each drawn as long as its chords, [tightest] where the surface bends most, are fewer. */

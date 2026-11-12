@@ -4,6 +4,7 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.about
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.TouchingBranch
@@ -23,6 +24,7 @@ import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.extent
 import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.locate
+import dittocad.numbers.Message
 import kotlin.math.abs
 
 /**
@@ -162,27 +164,57 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
 
     /**
      * What was found where [face] and [other] meet, for a failure to say why one was not cut along it: each curve of
-     * their surfaces with its stops, and where the middle of each stretch between two of them lies in either face.
-     * The middles are given with it.
+     * their surfaces with its stops, where the middle of each stretch between two of them lies in either face, and how
+     * near it passes the nearest point it does not stop at. Curves found alike are said once. The middles are given with it.
      */
-    fun meetingSaid(face: Face, other: Face): Pair<String, List<Vec3>> {
-        if (eitherSideOfAPlane(face, other)) return "they lie either side of a plane" to emptyList()
+    fun meetingSaid(face: Face, other: Face): Pair<Message, List<Vec3>> {
+        if (eitherSideOfAPlane(face, other)) return Message.of("they lie either side of a plane") to emptyList()
         return when (val meeting = meetingOf(face, other)) {
-            SurfaceIntersection.Coincident -> "they lie on one surface" to emptyList()
-            is SurfaceIntersection.Unsupported -> meeting.reason to emptyList()
-            is SurfaceIntersection.Curves -> (meeting.curves - meeting.touching.toSet()).map { curve ->
-                val stops =
-                    stopsOn(curve, face, other, meeting.crossings) ?: return@map "a closed curve with no stop" to listOf(curve.point(0.0))
-                val middles = stops.zipWithNext { (from, _), (to, _) -> curve.point((from + to) / 2) }
-                val lying = stops.zipWithNext { (_, start), (_, end) -> start to end }.zip(middles) { (start, end), middle ->
-                    "${lies(lying(face, middle, start, end))} ${face.name} and ${lies(lying(other, middle, start, end))} ${other.name}"
-                }
-                val between = lying.distinct().takeIf { it.isNotEmpty() }?.joinToString(prefix = ", between them ").orEmpty()
-                "a curve with ${stops.size - if (curve.period == null) 0 else 1} stops$between" to middles
-            }.let { said ->
-                said.joinToString("; ") { it.first }.ifEmpty { "their surfaces do not meet there" } to
-                    said.flatMap { it.second }
-            }
+            SurfaceIntersection.Coincident -> Message.of("they lie on one surface") to emptyList()
+            is SurfaceIntersection.Unsupported -> Message.of(meeting.reason) to emptyList()
+            is SurfaceIntersection.Curves ->
+                alikeSaid((meeting.curves - meeting.touching.toSet()).map { curveSaid(it, face, other, meeting.crossings) })
+        }
+    }
+
+    private fun alikeSaid(said: List<CurveSaid>): Pair<Message, List<Vec3>> {
+        val alike = said.groupBy { it.what }.map { (what, curves) ->
+            val times = if (curves.size > 1) ", ${curves.size} times" else ""
+            val passed = curves.mapNotNull { it.passed }.minOrNull()
+                ?.let { Message.say(", the nearest point not stopped at {} off", Message.Size.Length(it)) }
+            Message.of(what + times) + (passed ?: Message.of(""))
+        }
+        return (Message.joined(alike, "; ").takeIf { alike.isNotEmpty() } ?: Message.of("their surfaces do not meet there")) to
+            said.flatMap { it.middles }
+    }
+
+    /** What is said of one curve where two faces meet, how near it [passed] a point it does not stop at, and its stretches' [middles]. */
+    private class CurveSaid(val what: String, val passed: Double?, val middles: List<Vec3>)
+
+    private fun curveSaid(curve: Curve, face: Face, other: Face, crossings: List<Vec3>): CurveSaid {
+        val stops = stopsOn(curve, face, other, crossings)
+            ?: return CurveSaid("a closed curve with no stop", null, listOf(curve.point(0.0)))
+        val middles = stops.zipWithNext { (from, _), (to, _) -> curve.point((from + to) / 2) }
+        val lying = stops.zipWithNext { (_, start), (_, end) -> start to end }.zip(middles) { (start, end), middle ->
+            "${lies(lying(face, middle, start, end))} ${face.name} and ${lies(lying(other, middle, start, end))} ${other.name}"
+        }
+        val between = lying.distinct().takeIf { it.isNotEmpty() }?.joinToString(prefix = ", between them ").orEmpty()
+        val passed = stopCandidates(curve, face, other, crossings).map { it.position }
+            .map { curve.point(curve.parameter(it)).distanceTo(it) }.filter { it > tolerance.linear }.minOrNull()
+        val count = stops.size - if (curve.period == null) 0 else 1
+        return CurveSaid("a curve with $count stops$between${endsSaid(curve, face, other)}", passed, middles)
+    }
+
+    /**
+     * Where the two ends of a traced [curve] that does not close lie in [face] and in [other]: a curve that ends inside
+     * both was not followed to their edges.
+     */
+    private fun endsSaid(curve: Curve, face: Face, other: Face): String {
+        val ends = (curve as? IntersectionCurve)?.takeIf { it.period == null }?.let { listOf(it.knots.first(), it.knots.last()) }.orEmpty()
+            .map(curve::point)
+        if (ends.isEmpty()) return ""
+        return listOf(face, other).joinToString(prefix = ", its ends ") { at ->
+            "${ends.joinToString(" and ") { lies(at.locate(it, tolerance)) }} ${at.name}"
         }
     }
 
@@ -247,21 +279,24 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
      * through one beyond them is outside a face all along, so leaving it out changes nothing.
      */
     private fun stopsOn(curve: Curve, face: Face, other: Face, crossings: List<Vec3>): List<Pair<Double, Vertex>>? {
-        val shared = face.extent.intersection(other.extent)
-        val near = (vertexSet(face) + vertexSet(other)).filter { shared.contains(it.position, tolerance.linear) }
-        // A curve through a point a surface closes to, as two lines of a cone through its apex, leaves a face holding it
-        // there with no edge to say so: it stops there too.
-        val closing = (face.surface.closings() + other.surface.closings()).map { it.point }
-            .filter { shared.contains(it, tolerance.linear) && curve.point(curve.parameter(it)).distanceTo(it) <= tolerance.linear }
-        val stops = (near + (crossings + closing).map(vertices::at)).distinct().flatMap { vertex ->
-            stopsAt(curve, vertex)
-        }.sortedBy { it.first }
+        val stops = stopCandidates(curve, face, other, crossings).flatMap { stopsAt(curve, it) }.sortedBy { it.first }
         val period = curve.period
         return when {
             period == null -> stops
             stops.isEmpty() -> null
             else -> stops + (stops.first().first + period to stops.first().second)
         }
+    }
+
+    /** Where [curve] may stop: the vertices of both faces within the bounds they share, the [crossings], and points a surface closes to. */
+    private fun stopCandidates(curve: Curve, face: Face, other: Face, crossings: List<Vec3>): List<Vertex> {
+        val shared = face.extent.intersection(other.extent)
+        val near = (vertexSet(face) + vertexSet(other)).filter { shared.contains(it.position, tolerance.linear) }
+        // A curve through a point a surface closes to, as two lines of a cone through its apex, leaves a face holding it
+        // there with no edge to say so: it stops there too.
+        val closing = (face.surface.closings() + other.surface.closings()).map { it.point }
+            .filter { shared.contains(it, tolerance.linear) && curve.point(curve.parameter(it)).distanceTo(it) <= tolerance.linear }
+        return (near + (crossings + closing).map(vertices::at)).distinct()
     }
 
     /** Where [curve] passes [vertex]: both ends of a branch that leaves a touching point and comes back to it, else the nearest point. */

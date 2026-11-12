@@ -57,7 +57,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     }
     private val kept: Map<String, BodyPicks> = byBody.associateBy { it.body.id }
 
-    val edges: List<Drawn> = byBody.flatMap { it.edges }
+    val edges: List<Drawn> by lazy { byBody.flatMap { it.edges } }
 
     /** Every vertex, with the faces that meet at it. */
     val vertices: Map<VertexKey, List<FaceKey>> by lazy {
@@ -258,7 +258,7 @@ internal fun foundAgain(picked: Selection, scene: Scene, now: () -> Pickables): 
 }
 
 /** [scene]'s faces by their names and by the names they were made from, each grouped once however many are found. */
-private class FacesByName(scene: Scene) {
+private class FacesByName(private val scene: Scene) {
     private val work = scene.work
     private val byName by lazy { scene.faces.also { work.add(it.size) }.groupBy { it.face.name } }
     private val byBase by lazy { scene.faces.also { work.add(it.size) }.groupBy { baseOf(it.face.name) } }
@@ -271,8 +271,11 @@ private class FacesByName(scene: Scene) {
     fun again(key: FaceKey): FaceKey? {
         val middle = key.face.bounds.center
         fun nearest(faces: List<FaceKey>?) = faces?.also { work.add(it.size) }?.minByOrNull { it.face.bounds.center.distanceTo(middle) }
+        // On its own body first, looked up there alone: an edit of one of thousands of bodies groups no other's faces.
+        scene.body(key.body)?.mesh?.faces?.also { work.add(it.size) }?.firstOrNull { it.face.name == key.face.name }
+            ?.let { return FaceKey(key.body, it.face) }
         val same = byName[key.face.name]?.also { work.add(it.size) }
-        return same?.firstOrNull { it.body == key.body } ?: nearest(same) ?: nearest(byBase[baseOf(key.face.name)])
+        return nearest(same) ?: nearest(byBase[baseOf(key.face.name)])
     }
 }
 

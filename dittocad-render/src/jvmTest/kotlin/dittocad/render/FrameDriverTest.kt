@@ -71,6 +71,23 @@ class FrameDriverTest {
         assertEquals(listOf("a"), presented)
     }
 
+    /** The window draws before its surface exists, and may not draw again: the surface, once there, asks for the frame. */
+    @Test
+    fun aStateShownBeforeThereIsASurfaceIsPresentedWhenTheSurfaceAsks() {
+        ready = false
+        driver.show("a")
+        runTasks()
+        assertEquals(0, driver.presents, "nothing to present on yet")
+        ready = true
+        driver.again()
+        runTasks()
+        assertEquals(listOf("a"), presented)
+        assertEquals(1, driver.changes, "one change")
+        driver.show("a")
+        runTasks()
+        assertEquals(1, driver.presents, "presented once, and not again for the same state")
+    }
+
     @Test
     fun theLastStateIsPresentedAgainWhenTheSurfaceLostIt() {
         driver.show("a")

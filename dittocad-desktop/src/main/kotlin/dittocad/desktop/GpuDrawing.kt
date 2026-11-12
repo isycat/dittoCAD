@@ -7,7 +7,8 @@ import javax.swing.JOptionPane
 import kotlin.system.exitProcess
 
 /**
- * The GPU's drawing of the model, off-screen on WebGPU and off the window's thread, read back into the window. Where
+ * The GPU's drawing of the model, off-screen on WebGPU and off the window's thread, read back into the window
+ * (`--gpu-readback`; without it the GPU presents on the window's own surface, [surfaceDrawing]). Where
  * this machine cannot start WebGPU, a dialog names the cause and the app ends: the desktop app draws the model only on
  * the GPU.
  */

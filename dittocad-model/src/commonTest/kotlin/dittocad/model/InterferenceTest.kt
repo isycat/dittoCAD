@@ -1,0 +1,42 @@
+package dittocad.model
+
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.Document
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.PartId
+import dittocad.model.document.ProfileDefinition
+import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.Interference
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** Parts placed into each other's space are found to clash, by how much; parts only touching are not. */
+class InterferenceTest {
+    private val p1 = PartId("P1")
+    private val p2 = PartId("P2")
+
+    // Two 10 mm cubes, each from its own origin.
+    private val document = Document().updatingPart(p1) {
+        it.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first
+    }
+        .addingPart("Other").let { (two, other) ->
+            two.updatingPart(other) { it.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first }
+        }
+
+    private fun clashes(by: Vec3) =
+        Interference.of(document, { Evaluator().evaluate(document.part(it)).bodies.values }, mapOf(p2 to Transform.translation(by)))
+
+    @Test
+    fun aCubeMovedHalfIntoAnotherClashesByWhatTheyShare() {
+        val clash = clashes(Vec3(5.0, 0.0, 0.0)).single()
+        assertEquals(p1 to p2, clash.a to clash.b)
+        assertEquals(500.0, clash.volume, 1e-6)
+    }
+
+    @Test
+    fun cubesFaceToFaceOrApartDoNotClash() {
+        assertEquals(emptyList(), clashes(Vec3(10.0, 0.0, 0.0)))
+        assertEquals(emptyList(), clashes(Vec3(30.0, 0.0, 0.0)))
+    }
+}

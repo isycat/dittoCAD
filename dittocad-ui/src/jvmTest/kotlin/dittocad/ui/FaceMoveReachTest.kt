@@ -25,9 +25,9 @@ import kotlin.test.assertTrue
 class FaceMoveReachTest {
     private val top = "F1/b.box0.top"
 
-    /** A 40 by 30 by 20 code volume, [later] applied to it. */
+    /** A 40 by 30 by 20 code volume, its height a parameter of the part so its top extends, [later] applied to it. */
     private fun block(later: FeatureDefinition?): Session {
-        val (part, _) = Part().adding("b", CodeFeature("volume(\"b\", box(40.mm, 30.mm, 20.mm))\n"))
+        val (part, _) = Part().withParameter("rise", "20 mm").adding("b", CodeFeature("volume(\"b\", box(40.mm, 30.mm, rise))\n"))
         return Session(later?.let { part.adding("later", it).first } ?: part, "block")
     }
 

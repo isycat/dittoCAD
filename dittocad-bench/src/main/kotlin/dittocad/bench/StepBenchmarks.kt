@@ -172,6 +172,16 @@ internal fun stepReportFor(args: Array<String>): String? = when (args.getOrNull(
         args[3].toLong(),
         args.getOrNull(CUT_ONLY).orEmpty().split(',').mapNotNull(String::toIntOrNull).toSet(),
     )
+    "stepMove" -> stepMoveReport(
+        args[2],
+        args[3].toLong(),
+        args.getOrNull(CUT_ONLY).orEmpty().split(',').mapNotNull(String::toIntOrNull).toSet(),
+    )
+    "stepMeet" -> stepMeetReport(
+        args[2],
+        args[3].toLong(),
+        args.getOrNull(CUT_ONLY).orEmpty().split(',').mapNotNull(String::toIntOrNull).toSet(),
+    )
     else -> null
 }
 

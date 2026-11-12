@@ -151,6 +151,8 @@ object Commands {
     const val MAKE_COINCIDENT = "constraint.coincident"
     const val MAKE_CONCENTRIC = "constraint.concentric"
     const val MAKE_TANGENT = "constraint.tangent"
+    const val JOIN = "joint.make"
+    const val ADD_STOPS = "joint.stops"
     const val HOLD_RADIUS = "constraint.radius"
     const val HOLD_DIAMETER = "constraint.diameter"
     const val MIRROR = "feature.mirror"
@@ -181,6 +183,11 @@ object Commands {
     private const val CREATE = "Create"
     private const val ELEMENT = "Element"
     private const val PART = "Part"
+
+    /** Saves the document in front, where it was opened from unless [ask], else where the user chooses. */
+    private fun Workspace.canSave() = files != null && document != null
+
+    private fun Workspace.save(ask: Boolean) = checkNotNull(files).request(FileRequest.Save(checkNotNull(document), ask))
 
     /** Whether a document is in front and [test] holds for it. */
     private fun Workspace.hasPart(test: (Session) -> Boolean = { true }) = front?.let(test) == true
@@ -305,19 +312,15 @@ object Commands {
         Command(OPEN, "Open…", FILE, Icons.Outlined.FolderOpen, available = { it.files?.opening == false }) {
             checkNotNull(it.files).request(FileRequest.Open)
         },
-        Command(SAVE, "Save", FILE, Icons.Outlined.Save, available = { it.files != null && it.hasPart() }) {
-            checkNotNull(it.files).request(FileRequest.Save(it.session, ask = false))
-        },
-        Command(SAVE_AS, "Save as…", FILE, Icons.Outlined.SaveAs, available = { it.files != null && it.hasPart() }) {
-            checkNotNull(it.files).request(FileRequest.Save(it.session, ask = true))
-        },
+        Command(SAVE, "Save", FILE, Icons.Outlined.Save, available = { it.canSave() }) { it.save(ask = false) },
+        Command(SAVE_AS, "Save as…", FILE, Icons.Outlined.SaveAs, available = { it.canSave() }) { it.save(ask = true) },
         // Every other program's form is written through one dialog (report 296).
         Command(EXPORT, "Export…", FILE, Icons.Outlined.IosShare, available = { it.files != null && it.hasPart() }) {
             it.exporting = it.session
         },
         Command(SETTINGS, "Settings", FILE, Icons.Outlined.Settings) { it.openSettings() },
-        Command(UNDO, "Undo", EDIT, Icons.AutoMirrored.Outlined.Undo, available = { it.hasPart(Session::canUndo) }) { it.session.undo() },
-        Command(REDO, "Redo", EDIT, Icons.AutoMirrored.Outlined.Redo, available = { it.hasPart(Session::canRedo) }) { it.session.redo() },
+        Command(UNDO, "Undo", EDIT, Icons.AutoMirrored.Outlined.Undo, available = { it.document?.canUndo == true }) { it.document?.undo() },
+        Command(REDO, "Redo", EDIT, Icons.AutoMirrored.Outlined.Redo, available = { it.document?.canRedo == true }) { it.document?.redo() },
         // One copy and paste for the whole app, each kind pasted in the edit context it was copied in; text being
         // typed copies and pastes as text.
         // Everything in the edit context open, as Ctrl+A picks everything in any program (report 341).
@@ -551,7 +554,7 @@ object Commands {
                 it.onPart { session -> session.view.selection !is Selection.Feature && featureOf(session.view.selection) != null }
             },
         ) { it.session.view.select(Selection.Feature(checkNotNull(featureOf(it.session.view.selection)))) },
-    ) + listOf(
+    ) + convertCommand(ELEMENT) + listOf(
         Triple(FILLET, BlendShape.FILLET, Icons.Outlined.RoundedCorner),
         Triple(CHAMFER, BlendShape.CHAMFER, Glyphs.Chamfer),
     ).map { (id, shape, icon) ->
@@ -677,6 +680,25 @@ object Commands {
             },
         ) { workspace -> checkNotNull(workspace.session.roundToHold()).let { (held, moved) -> workspace.session.hold(held, moved, holds) } }
     } + listOf(
+        // Two faces of two parts picked, the document looked at whole: the parts joined as the faces suggest.
+        Command(
+            JOIN,
+            "Make joint",
+            CREATE,
+            Icons.Outlined.Link,
+            forSelection = true,
+            available = { it.onPart { session -> session.facesToJoin() != null || session.partsToJoin() != null } },
+        ) { it.session.join() },
+        // The same two faces kept between stops as the parts are dragged: how far one slides or turns from the other.
+        Command(
+            ADD_STOPS,
+            "Add stops",
+            CREATE,
+            Icons.Outlined.Link,
+            forSelection = true,
+            available = { it.onPart { session -> session.facesToJoin() != null } },
+        ) { it.session.addStops() },
+    ) + listOf(
         // One round face picked, held at the size it is now, open to type.
         Triple(HOLD_RADIUS, "Hold radius", FaceConstraintKind.RADIUS),
         Triple(HOLD_DIAMETER, "Hold diameter", FaceConstraintKind.DIAMETER),
@@ -737,7 +759,7 @@ object Commands {
         Command(viewCommand(view), "${view.title} view", VIEW, Icons.Outlined._3dRotation, available = { it.hasPart() }) {
             it.session.view.turning = view.direction
         }
-    } + SketchCommands.ALL
+    } + SketchCommands.ALL + DrawingCommands.ALL
 
     /** The menu's groups, in order, a divider between each. */
     val MENU: List<List<String>> = listOf(

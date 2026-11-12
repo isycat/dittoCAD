@@ -3,15 +3,12 @@ package dittocad.model.document
 import dittocad.code.Checked
 import dittocad.code.Declarations
 import dittocad.code.DeclaredBody
-import dittocad.code.Evaluated
 import dittocad.code.Frontend
-import dittocad.code.Plane
 import dittocad.code.Point
 import dittocad.code.Profile
 import dittocad.code.Script
 import dittocad.code.Solid
 import dittocad.code.Span
-import dittocad.code.evaluate
 import dittocad.code.toMaths
 import dittocad.code.units.Quantity
 
@@ -30,20 +27,15 @@ sealed interface Conversion {
  * language, and a script converts back when what it declares is one extrusion.
  */
 class Conversions(private val scripts: Frontend) {
-    /** [feature]'s code form; [parameters] are the values in the part's scope, which decide the extrusion's direction. */
-    fun toCode(feature: Feature, parameters: Map<String, Quantity>): Conversion {
+    /** [feature]'s code form: an extrusion of a rectangle or a circle, on any plane, either way along its normal. */
+    fun toCode(feature: Feature): Conversion {
         val definition = feature.definition as? ExtrudeFeature
             ?: return Conversion.NotConvertible(
                 if (feature.definition is CodeFeature) "the feature is already code" else "a sketch has no code form yet",
             )
-        val read = definition.instruction(feature.id.value)
-        val refusal = when {
-            read == null -> "an extrusion of a sketch has no code form yet"
-            definition.plane != SketchPlane.XY -> "only extrusions on the XY plane have a code form yet"
-            else -> null
-        }
-        return refusal?.let { Conversion.NotConvertible(it) } ?: when (read) {
-            is Checked.Accepted -> codeOf(feature, read.value, parameters)
+        if (definition.extent != Extent.Distance) return Conversion.NotConvertible("an extrusion without end has no code form yet")
+        return when (val read = definition.instruction(feature.id.value)) {
+            is Checked.Accepted -> codeOf(feature, read.value)
             is Checked.Rejected -> Conversion.NotConvertible(read.diagnostics.first().message)
             null -> Conversion.NotConvertible("an extrusion of a sketch has no code form yet")
         }
@@ -56,27 +48,21 @@ class Conversions(private val scripts: Frontend) {
             is Checked.Accepted -> visualOf(run.value, definition.operation)
         }
 
-    private fun codeOf(feature: Feature, extrusion: Solid.Extrusion, parameters: Map<String, Quantity>): Conversion =
-        when (val distance = extrusion.distance.evaluate(parameters::get)) {
-            is Evaluated.Failed -> Conversion.NotConvertible("distance '${extrusion.distance.toMaths()}': ${distance.reason}")
-            is Evaluated.Value -> if (distance.quantity.value < 0.0) {
-                Conversion.NotConvertible("an extrusion towards -Z has no code form yet")
-            } else {
-                val solid = Solid.Moved(extrusion.copy(origin = Point.ORIGIN), extrusion.origin)
-                val body = DeclaredBody(identifier(feature.name), solid, Span(0, 0))
-                val definition = feature.definition as ExtrudeFeature
-                Conversion.Converted(CodeFeature(scripts.write(Declarations(bodies = listOf(body))), definition.operation))
-            }
-        }
+    private fun codeOf(feature: Feature, extrusion: Solid.Extrusion): Conversion {
+        val placed = extrusion.origin
+        val solid = if (placed == Point.ORIGIN) extrusion else Solid.Moved(extrusion.copy(origin = Point.ORIGIN), placed)
+        val body = DeclaredBody(identifier(feature.name), solid, Span(0, 0))
+        val definition = feature.definition as ExtrudeFeature
+        return Conversion.Converted(CodeFeature(scripts.write(Declarations(bodies = listOf(body))), definition.operation))
+    }
 
     private fun visualOf(script: Script, operation: Operation): Conversion {
         val body = script.declarations.bodies.singleOrNull()
             ?: return Conversion.NotConvertible("the script declares ${script.declarations.bodies.size} volumes; an extrusion makes one")
         val (extrusion, origin) = when (val solid = body.solid) {
-            is Solid.Extrusion -> solid.takeIf { it.plane == Plane.XY }?.let { it to it.origin }
-            is Solid.Moved -> (solid.solid as? Solid.Extrusion)?.takeIf { it.plane == Plane.XY && it.origin == Point.ORIGIN }?.let {
-                it to
-                    solid.offset
+            is Solid.Extrusion -> solid to solid.origin
+            is Solid.Moved -> (solid.solid as? Solid.Extrusion)?.takeIf { it.origin == Point.ORIGIN }?.let {
+                it to solid.offset
             }
             else -> null
         } ?: return Conversion.NotConvertible("only a box or a cylinder, moved or not, has an extrusion form", body.span)
@@ -91,6 +77,7 @@ class Conversions(private val scripts: Frontend) {
                 origin = origin.coordinates.map {
                     it.toMaths()
                 },
+                plane = SketchPlane.entries.first { it.plane == extrusion.plane },
                 operation = operation,
             ),
             script.declarations.parameters.map { Parameter(it.name, it.value.toMaths()) },

@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.Joint
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.PlaneCutFeature
 
@@ -61,8 +62,32 @@ fun HeadsUp(session: Session, modifier: Modifier) {
             Readout(text, null, modifier)
         }
         session.linkOffer != null -> LinkQuestion(session, modifier)
+        view.jointOffer != null -> JointQuestion(session, checkNotNull(view.jointOffer), modifier)
     }
 }
+
+/** Marks the question a part let go near a matching face asks, and each of its answers by its label. */
+const val JOINT_QUESTION = "joint-question"
+
+/** "Make a mate joint?" after a part is let go near a matching face, with its answers in a row beneath. */
+@Composable
+private fun JointQuestion(session: Session, joint: Joint, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Column(modifier.testTag(JOINT_QUESTION), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            "Make a ${joint.holds.word} joint?",
+            style = MaterialTheme.typography.headlineMedium.copy(shadow = halo(colors.background)),
+            color = colors.primary,
+        )
+        Row {
+            TextButton(onClick = { session.acceptJointOffer() }, modifier = Modifier.testTag(MAKE_JOINT)) { Text(MAKE_JOINT) }
+            TextButton(onClick = { session.view.jointOffer = null }, modifier = Modifier.testTag(NOT_NOW)) { Text(NOT_NOW) }
+        }
+    }
+}
+
+const val MAKE_JOINT = "Make joint"
+const val NOT_NOW = "Not now"
 
 /** Marks the question a snap asks, and each of its answers by its label. */
 const val LINK_QUESTION = "link-question"

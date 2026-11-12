@@ -15,10 +15,11 @@ class FrameKey(frame: ModelFrame) {
     private val background = frame.backdrop.background
     private val grid = frame.backdrop.grid
     private val hidden = frame.hidden
+    private val smoothing = frame.smoothing
 
     override fun equals(other: Any?) = other is FrameKey && other.scene === scene && other.look === look && other.sheets == sheets &&
         other.framing == framing && other.background == background && sameGrid(other.grid, grid) &&
-        other.hidden == hidden
+        other.hidden == hidden && other.smoothing == smoothing
 
     override fun hashCode() = framing.hashCode()
 

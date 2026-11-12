@@ -8,9 +8,13 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /**
  * One place a STEP file puts one of its solids: [name]d as the file names that use of it (or the solid itself, where no
- * assembly uses it), the solid alone as a STEP file of its own, [step], and the motion [placing] that puts it there.
+ * assembly uses it), the solid alone as a STEP file of its own, [step], and the motion [placing] that puts it there,
+ * inside the uses of sub-assemblies [within], from the outermost in.
  */
-class SolidUse(val name: String, val step: String, val placing: Transform)
+class SolidUse(val name: String, val step: String, val placing: Transform, val within: List<AssemblyUse> = emptyList())
+
+/** One use of an assembly in a file: its [name], and [key], which tells it from every other use, of it or another. */
+data class AssemblyUse(val key: String, val name: String)
 
 /**
  * A STEP file taken apart into its solids, each where the file's assemblies put it, so each can be a volume of its own.
@@ -33,14 +37,21 @@ object StepSplit {
         val solids = uses.distinctBy { (solid, _, _) -> solid.id }
         val alone = solids.map { (solid, _, _) -> solid.id }
             .zip(tasks.all(solids.map { (solid, context, instances) -> { alone(file, solid, context, styles, instances.size) } })).toMap()
-        // A use names the solid when it is the only solid there; a product of several names each by the solid's own name.
-        val solidsAt = uses.flatMap { (_, _, instances) -> instances.map { it.path } }.groupingBy { it }.eachCount()
+        // A use names the solid when it is the only solid there (the uses that place it, not their names, which may repeat);
+        // a product of several names each by the solid's own name.
+        val solidsAt = uses.flatMap { (_, _, instances) -> instances.map { it.uses } }.groupingBy { it }.eachCount()
         return uses.flatMap { (solid, _, instances) ->
             val step = alone.getValue(solid.id)
             val own = solid.attributes()[0].label().ifBlank { title }
             instances.map { instance ->
-                val name = instance.path.lastOrNull()?.takeIf { solidsAt.getValue(instance.path) == 1 } ?: own
-                SolidUse(unique(name, names), step, instance.placing)
+                val only = solidsAt.getValue(instance.uses) == 1
+                val name = instance.path.lastOrNull()?.takeIf { only } ?: own
+                // The uses over it that are assemblies: all of them, but for a use of its own product, which names it.
+                val assemblies = if (only) instance.path.size - 1 else instance.path.size
+                val within = (0 until maxOf(assemblies, 0)).map { at ->
+                    AssemblyUse(instance.uses.take(at + 1).joinToString("/"), instance.path[at])
+                }
+                SolidUse(unique(name, names), step, instance.placing, within)
             }
         }
     }

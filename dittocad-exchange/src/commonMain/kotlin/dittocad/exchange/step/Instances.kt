@@ -4,8 +4,11 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 
-/** One use of a solid: where the assemblies over it place it, and the names of those uses from the outermost in. */
-internal class Instance(val placing: Transform, val path: List<String>)
+/**
+ * One use of a solid: where the assemblies over it place it, and the names of those uses from the outermost in, and
+ * the uses themselves, by their instances' ids.
+ */
+internal class Instance(val placing: Transform, val path: List<String>, val uses: List<Int> = emptyList())
 
 /**
  * Where each solid of [file] stands. A solid is an item of a representation; a representation is the shape of a product's
@@ -77,7 +80,8 @@ internal class Instances(private val file: StepFile, private val frame: (StepEnt
             val name = attributes[1].label().ifBlank { productName(definition) }.ifBlank { attributes[0].label() }.ifBlank { "#${use.id}" }
             val step = stepOf(use, definition)
             placements(attributes[RELATING].reference(), depth + 1).map { outer ->
-                Instance(if (step == Transform.IDENTITY) outer.placing else outer.placing after step, outer.path + name)
+                val placing = if (step == Transform.IDENTITY) outer.placing else outer.placing after step
+                Instance(placing, outer.path + name, outer.uses + use.id)
             }
         }
     }

@@ -12,7 +12,7 @@ import dittocad.kernel.topology.Body
 import kotlin.math.max
 
 /** What a cut by a plane takes away: the side of the plane its normal points to, as far as the bodies there reach. */
-internal object HalfSpace {
+object HalfSpace {
     /**
      * A box standing on the plane through [origin] square to [away], on the side [away] points to: reaching past every
      * one of [bodies] there and wider than all of them by [PAST] each way, its faces named after [name]. Its face on the

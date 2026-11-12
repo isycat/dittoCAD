@@ -27,6 +27,12 @@ the distinction matters, never the everyday word.
   follows its source's edits and takes its own on top. Never "split body", "copy".
 - **sketch**: a flat drawing on a plane or face, of curves, points, dimensions and constraints. A sketch may hold
   sketches.
+- **drawing**: a sheet of views of a part, with dimensions, kept in the document and made again from the part as it
+  is; exported as PDF or DXF. Never "drawing file", "layout", "blueprint"; a sketch is never called a drawing.
+- **view**: one picture of the part on a drawing's sheet, seen along one direction. A **base view** looks along the
+  part's own axes; a **projected view** is the part turned a quarter from another view, kept in line with it; a
+  **section** is the part cut along a line across a view, its cut faces hatched; a **detail** is a circle of a view
+  drawn larger.
 - **profile**, **region**: a closed area a sketch's curves bound, the thing extruded, revolved or swept. "Region" is
   one such area; "profile" is what an operation takes (one or more regions).
 - **path**: the curves a sweep or a pattern follows.
@@ -62,6 +68,9 @@ the distinction matters, never the everyday word.
 - **snap**: a drag landing exactly on something; it may make a link.
 - **unlink**: ending a link, leaving the thing where it is.
 - **dissolve**: putting a composite element's children in its place.
+- **convert**: giving an element its other form: **Convert to code** writes the script that declares the same volume,
+  **Convert to visual** makes the element a script declares. What reads it keeps reading it. Never "bake", "flatten",
+  "export to code".
 
 ## The window
 

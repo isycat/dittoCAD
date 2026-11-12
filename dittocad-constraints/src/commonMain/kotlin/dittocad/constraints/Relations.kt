@@ -85,12 +85,33 @@ sealed interface Relation {
         override val references get() = listOf(a, b)
     }
 
+    /** The round face about axis [b], of [radius], resting on flat face [a]: its axis along the face, [radius] out from it. */
+    data class Tangent(val a: Reference.PlaneFace, val b: Reference.Axis, val radius: Double) : Relation {
+        override val label get() = "tangent ${a.part} and ${b.part}"
+        override val references get() = listOf(a, b)
+    }
+
+    /** Two parts held as one, part [b] where [relative] puts it from part [a]'s own coordinates. */
+    data class Fixed(val a: Reference.Point, val b: Reference.Point, val relative: Transform) : Relation {
+        override val label get() = "fixed ${a.part} and ${b.part}"
+        override val references get() = listOf(a, b)
+    }
+
+    /** Point [b] at [distance] from the plane of [a], along its normal: a slider held at a stop. */
+    data class Offset(val a: Reference.PlaneFace, val b: Reference.Point, val distance: Double) : Relation {
+        override val label get() = "offset ${Notation.DEFAULT.length(distance)} between ${a.part} and ${b.part}"
+        override val references get() = listOf(a, b)
+    }
+
     /** The angle between two axes, in radians. */
     data class Angle(val a: Reference.Axis, val b: Reference.Axis, val angle: Double) : Relation {
         override val label get() = "angle between ${a.part} and ${b.part}"
         override val references get() = listOf(a, b)
     }
 }
+
+/** A limit on how far point [b] lies from the plane of [a], along its normal, while parts move, as a slider's stops. */
+data class LinearLimit(val a: Reference.PlaneFace, val b: Reference.Point, val minimum: Double, val maximum: Double)
 
 /** A limit on the angle between two axes while parts move, as a hinge's stops. */
 data class AngleLimit(val a: Reference.Axis, val b: Reference.Axis, val minimum: Double, val maximum: Double, val about: Vec3)

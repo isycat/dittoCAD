@@ -44,6 +44,24 @@ class LargerRimTest {
     fun aTrianglesLargerRimAndItsThinShellsHoldTheirVolumes() = holds(swept("triangle", listOf(1.6, 2.6), 1.5))
 
     /**
+     * Walls that leave a fifth of a millimetre or less of the uprights' rounding in the hollow: 3 mm round uprights of
+     * 3.2, 1 mm round 1.1. Each crease between a rim's blend and an upright then runs round what little is left of
+     * the rounding, and which way it runs was judged at a point found from the edge's old middle, which lay past the
+     * crease's end where it had turned away: the upright's face ran the long way round ("an offset that closes faces
+     * up or turns them inside out is not built yet", 12 shells of the probe).
+     */
+    @Test
+    fun aLargerRimsShellsHoldWhereLittleIsLeftOfTheUprightsRounding() {
+        val walls = mapOf(3.2 to 3.0, 1.1 to 1.0)
+        listOf("parallelogram" to listOf(3.2), "triangle" to listOf(1.1, 3.2)).forEach { (shape, radii) ->
+            val sweep = MatrixSweep(shape, MatrixSweep.SHAPES.getValue(shape))
+            sweep.run(radii, listOf(1.5), { radius, _ -> listOf(walls.getValue(radius)) })
+            assertEquals(emptyList(), sweep.table(), shape)
+            assertEquals(radii.size * CASES / 2, sweep.tried, "$shape: the cases tried")
+        }
+    }
+
+    /**
      * The same fillet by a second route that shares none of the first's cuts: the prism with sharp uprights takes the
      * rim's fillet, whose straight runs mitre at its corners, and the rounded column cuts that body to itself. The two
      * agree on each shape, at sizes the first route refused.

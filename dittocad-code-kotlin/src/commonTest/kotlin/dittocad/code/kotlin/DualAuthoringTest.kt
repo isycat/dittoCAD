@@ -6,19 +6,21 @@ import dittocad.code.ControlValue
 import dittocad.code.Diagnostic
 import dittocad.code.Script
 import dittocad.code.Size
-import dittocad.code.controlDriving
+import dittocad.code.driving
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.Conversion
 import dittocad.model.document.Conversions
+import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SketchPlane
 import dittocad.model.evaluation.Evaluator
 import kotlin.math.PI
 import kotlin.math.abs
@@ -74,7 +76,7 @@ class DualAuthoringTest {
 
     @Test
     fun draggingAFaceOfACodeBodyEditsTheParameterThatDrivesIt() {
-        val height = assertNotNull(accepted(scripts.run(program, emptyMap())).controlDriving("block.box0", Size.HEIGHT))
+        val height = assertNotNull(accepted(scripts.run(program, emptyMap())).driving("block.box0", Size.HEIGHT)?.control)
         assertEquals(ControlId("size"), height.id)
         assertEquals("20 mm", height.value.toString())
         val dragged = accepted(scripts.withControl(program, height.id, value("25 mm")))
@@ -110,13 +112,60 @@ class DualAuthoringTest {
         val extrude = ExtrudeFeature(ProfileDefinition.Rectangle("w", "40 mm"), "h / 2", origin = listOf("5 mm", "0 mm", "w"))
         val (document, id) = Part().withParameter("w", "30 mm").withParameter("h", "8 mm").adding("plate", extrude)
         val parameters = evaluator().evaluate(document).parameters.inScope
-        val code = assertIs<Conversion.Converted>(Conversions(scripts).toCode(document.feature(id), parameters)).definition
+        val code = assertIs<Conversion.Converted>(Conversions(scripts).toCode(document.feature(id))).definition
         assertEquals(CodeFeature("val plate by volume(box(w, 40.mm, h / 2).move(5.mm, 0.mm, w))\n"), code)
         val back = assertIs<Conversion.Converted>(Conversions(scripts).toVisual(code as CodeFeature, parameters))
         assertEquals(extrude, back.definition)
         val visual = evaluator().evaluate(document).bodies.getValue(BodyId("F1"))
         val coded = evaluator().evaluate(document.updating(id) { it.copy(definition = code) }).bodies.getValue(BodyId("F1/plate"))
         assertNear(MassProperties.of(visual).volume, MassProperties.of(coded).volume)
+    }
+
+    /**
+     * [extrude] converted to code is [source], which converts back to [extrude]; both make the same solid, by its
+     * volume and its box.
+     */
+    private fun convertsBothWays(extrude: ExtrudeFeature, source: String) {
+        val (document, id) = Part().adding("plate", extrude)
+        val code = assertIs<CodeFeature>(assertIs<Conversion.Converted>(Conversions(scripts).toCode(document.feature(id))).definition)
+        assertEquals(source, code.source)
+        assertEquals(extrude, assertIs<Conversion.Converted>(Conversions(scripts).toVisual(code, emptyMap())).definition)
+        val visual = evaluator().evaluate(document).bodies.getValue(BodyId("F1"))
+        val coded = evaluator().evaluate(document.updating(id) { it.copy(definition = code) }).bodies.getValue(BodyId("F1/plate"))
+        assertNear(MassProperties.of(visual).volume, MassProperties.of(coded).volume)
+        assertEquals(visual.bounds, coded.bounds)
+    }
+
+    @Test
+    fun anExtrusionOnTheXzPlaneConvertsBothWays() = convertsBothWays(
+        ExtrudeFeature(ProfileDefinition.Rectangle("30 mm", "20 mm"), "10 mm", SketchPlane.XZ, listOf("5 mm", "0 mm", "0 mm")),
+        "val plate by volume(box(30.mm, 20.mm, 10.mm).on(XZ).move(5.mm, 0.mm, 0.mm))\n",
+    )
+
+    @Test
+    fun anExtrusionOnTheYzPlaneConvertsBothWays() = convertsBothWays(
+        ExtrudeFeature(ProfileDefinition.Circle("6 mm"), "25 mm", SketchPlane.YZ),
+        "val plate by volume(cylinder(6.mm, 25.mm).on(YZ))\n",
+    )
+
+    @Test
+    fun anExtrusionAgainstItsPlanesNormalConvertsBothWays() = convertsBothWays(
+        ExtrudeFeature(ProfileDefinition.Rectangle("30 mm", "20 mm"), "-8 mm", origin = listOf("0 mm", "0 mm", "4 mm")),
+        "val plate by volume(box(30.mm, 20.mm, -8.mm).move(0.mm, 0.mm, 4.mm))\n",
+    )
+
+    @Test
+    fun anExtrusionWithoutEndHasNoCodeForm() {
+        val through = ExtrudeFeature(ProfileDefinition.Circle("4 mm"), "10 mm", operation = Operation.Cut(), extent = Extent.ThroughAll())
+        val (document, id) = Part().adding("drill", through)
+        assertIs<Conversion.NotConvertible>(Conversions(scripts).toCode(document.feature(id)))
+    }
+
+    @Test
+    fun aScriptDrawsOnlyAnUnmovedBoxOrCylinderOnAnotherPlane() {
+        val moved = "val a by volume(box(1.mm, 1.mm, 1.mm).move(1.mm, 0.mm, 0.mm).on(XZ))"
+        assertTrue("on draws" in rejected(scripts.run(moved, emptyMap())).message)
+        assertTrue("on draws" in rejected(scripts.run("val a by volume(box(1.mm, 1.mm, 1.mm).on(-XZ))", emptyMap())).message)
     }
 
     @Test

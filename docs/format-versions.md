@@ -44,3 +44,10 @@ that lands out of order is fine: a reader accepts every version up to the newest
 | 55 | Faces turned about any line: an edge, a round face's axis, a construction line, or X, Y or Z through a point; 54's turns read as about their shared edge | Relations | landed |
 | 56 | Face constraints: a face held to another, parallel, at a distance or in its plane, re-solved each time the part is made (`face-constraint`) | Relations | landed |
 | 57 | Face constraints on round faces: a round face held on another's axis (`concentric`), touching a flat or round face (`tangent`), or at a `radius` or `diameter` | Relations | landed |
+| 58 | Joints between parts: two parts held by a face of each, mated, a distance apart, concentric, parallel or at an angle (`joints`), and where each part is placed (`places`) | Assemblies | landed |
+| 59 | Joint stops: how far a face of one part may lie from a flat face of another (`slide-stops`), or how far two faces may turn apart (`turn-stops`), from `value` to `upTo`, kept as parts are dragged | Assemblies | landed |
+| 60 | Joints `perpendicular`, `tangent` (a round face resting on a flat face) and `fixed` (two parts held as one, as they stand) | Assemblies | landed |
+| 61 | Drawings: sheets of views of a part (base, projected, section and detail) and dimensions on them that name the model's edges, kept in the document and made from the live model | Drawings | landed |
+| 62 | A joint end may be an origin instead of a face: the part's (`origin`) or an element's (`origin:E3`), its plane, Z axis or point as the joint holds it; two origins `fixed` lie as one, their axes running the same way | Assemblies | landed |
+| 63 | Stops held at a size between them (`at`): a hinge set to an angle, a slider to a travel; without it they leave the parts free between them | Assemblies | landed |
+| 64 | Where a drawing's dimension was dragged to: a distance's value slid along its line (`slide`), a radius or diameter's leader turned round its circle (`turn`) | Drawings | landed |

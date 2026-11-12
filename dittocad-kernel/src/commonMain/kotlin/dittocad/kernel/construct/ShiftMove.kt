@@ -12,9 +12,10 @@ import dittocad.kernel.topology.FaceName
 
 /**
  * The face [shifted] carried by [by], its surface moved whole and unturned, every other face keeping its surface and
- * meeting it anew: a hole moved across the plate it goes through.
+ * meeting it anew: a hole moved across the plate it goes through. A shift made in steps is [onItsWay] at all but the
+ * last: a hole on its way across another crosses its rim, and only where it comes to rest is asked for.
  */
-internal class ShiftMove(private val shifted: FaceName, private val by: Vec3) : SurfaceMove {
+internal class ShiftMove(private val shifted: FaceName, private val by: Vec3, override val onItsWay: Boolean = false) : SurfaceMove {
     private val shift = Transform.translation(by)
 
     // How far the face goes along its own normal at its middle, where the search for its corners starts.

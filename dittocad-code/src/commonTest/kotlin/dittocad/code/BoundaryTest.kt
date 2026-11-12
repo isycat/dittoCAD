@@ -125,10 +125,10 @@ class BoundaryTest {
             ),
             listOf(size, literal).map { Control(it, it.value, ControlValue(Decimal.of("1")!!, Unit.MILLIMETRE), Span(0, 1)) },
         )
-        assertEquals(size, script.controlDriving("block.box0", Size.WIDTH)?.id)
-        assertEquals(literal, script.controlDriving("block.box0", Size.HEIGHT)?.id)
-        assertNull(script.controlDriving("block.box0", Size.DEPTH), "a model parameter sets it")
-        assertNull(script.controlDriving("block.box0", Size.RADIUS), "a box has no radius")
+        assertEquals(size, script.driving("block.box0", Size.WIDTH)?.control?.id)
+        assertEquals(literal, script.driving("block.box0", Size.HEIGHT)?.control?.id)
+        assertNull(script.driving("block.box0", Size.DEPTH), "a model parameter sets it")
+        assertNull(script.driving("block.box0", Size.RADIUS), "a box has no radius")
     }
 
     private fun <T> accepted(checked: Checked<T>): T = assertIs<Checked.Accepted<T>>(checked).value

@@ -106,7 +106,7 @@ class AssistTest {
     @Test
     fun afterADotComesWhatTheValueBeforeItHas() {
         // `cut` by solids or a plane, and by a plane beside it; `mirror` in a plane, and in a plane beside it.
-        val solid = listOf("chamfer", "cut", "cut", "draft", "fillet", "mirror", "mirror", "move", "pattern", "rotateZ", "shell")
+        val solid = listOf("chamfer", "cut", "cut", "draft", "fillet", "mirror", "mirror", "move", "on", "pattern", "rotateZ", "shell")
         assertEquals(
             listOf("at"),
             labels("volume(\"b\", box(1.mm, 1.mm, 1.mm).pattern(3, around(Z, 90.deg)."),

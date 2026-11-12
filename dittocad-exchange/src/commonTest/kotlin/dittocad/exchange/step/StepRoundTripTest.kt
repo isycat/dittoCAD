@@ -8,12 +8,15 @@ import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -173,5 +176,61 @@ class StepRoundTripTest {
             findings.toString(),
         )
         assertEquals(5, read.body.faces.size, "the other five faces are read")
+    }
+
+    /** A quarter disc whose arc is a rational quadratic B-spline, extruded: its wall a rational B-spline surface. */
+    private fun splineSolid(curve: BSplineCurve, end: Vec2): Body {
+        val start = Vec2(curve.points.first().x, curve.points.first().y)
+        val profile = Profile(
+            ProfileLoop.Path(Vec2(0.0, 0.0), listOf(Segment.LineTo(start), Segment.CurveTo(end, curve), Segment.LineTo(Vec2(0.0, 0.0)))),
+        )
+        return Solids.extrude(profile, Frame.WORLD, 7.0, "spline").orThrow()
+    }
+
+    private fun exactSplinesComeBack(body: Body, rational: Boolean) {
+        val text = StepExport.write("spline", listOf(StepSolid("spline", body)), "2026-11-12T00:00:00")
+        assertTrue("B_SPLINE_SURFACE_WITH_KNOTS" in text && "B_SPLINE_CURVE_WITH_KNOTS" in text, "written as B-splines")
+        assertEquals(rational, "RATIONAL_B_SPLINE_SURFACE" in text && "RATIONAL_B_SPLINE_CURVE" in text, "rational as rational")
+        val again = roundTrip("spline", body)
+        val splines = { b: Body -> b.faces.map { it.surface }.filterIsInstance<BSplineSurface>().toSet() }
+        assertEquals(splines(body), splines(again), "the B-spline wall comes back as it was, not refitted")
+        assertTrue(splines(body).isNotEmpty())
+        val curves = { b: Body -> b.edges.map { it.curve }.filterIsInstance<BSplineCurve>().toSet() }
+        assertEquals(curves(body), curves(again), "the B-spline edges come back as they were")
+    }
+
+    @Test
+    fun aRationalBSplineSolidComesBackExactly() {
+        val arc = BSplineCurve(
+            2,
+            listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
+            listOf(Vec3(20.0, 0.0, 0.0), Vec3(20.0, 20.0, 0.0), Vec3(0.0, 20.0, 0.0)),
+            listOf(1.0, sqrt(0.5), 1.0),
+        )
+        exactSplinesComeBack(splineSolid(arc, Vec2(0.0, 20.0)), rational = true)
+    }
+
+    @Test
+    fun aCubicBSplineSolidComesBackExactly() {
+        val cubic = BSplineCurve(
+            3,
+            listOf(0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0),
+            listOf(Vec3(20.0, 0.0, 0.0), Vec3(21.0, 6.0, 0.0), Vec3(14.0, 11.0, 0.0), Vec3(6.0, 13.0, 0.0), Vec3(0.0, 10.0, 0.0)),
+        )
+        exactSplinesComeBack(splineSolid(cubic, Vec2(0.0, 10.0)), rational = false)
+    }
+
+    @Test
+    fun aWholeCylinderIsWrittenWithItsSeam() {
+        val body = cylinder(8.0, 20.0, Frame.WORLD, "post")
+        val file = StepFile.parse(StepExport.write("post", listOf(StepSolid("post", body)), "2026-11-12T00:00:00"))
+        val side = file.ofType("ADVANCED_FACE").single { file[it.attributes("ADVANCED_FACE")[2]].has("CYLINDRICAL_SURFACE") }
+        val bounds = side.attributes("ADVANCED_FACE")[1].items()
+        assertEquals(1, bounds.size, "one loop round the side")
+        val uses = file[file[bounds.single()].attributes()[1]].attributes("EDGE_LOOP")[1].items().map { file[it] }
+        assertEquals(4, uses.size, "rim, seam, rim, seam")
+        val seam = uses.map { it.attributes("ORIENTED_EDGE")[3] }.groupBy { it }.filterValues { it.size == 2 }.keys.single()
+        assertTrue(file[file[seam].attributes("EDGE_CURVE")[3]].has("LINE"), "the seam is a line up the side")
+        roundTrip("post", body)
     }
 }

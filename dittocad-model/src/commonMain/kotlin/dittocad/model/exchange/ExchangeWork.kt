@@ -1,6 +1,7 @@
 package dittocad.model.exchange
 
 import dittocad.code.Frontend
+import dittocad.exchange.archive.ArchiveException
 import dittocad.exchange.step.StepException
 import dittocad.model.document.DocumentFormat
 import dittocad.model.evaluation.Evaluator
@@ -25,6 +26,11 @@ sealed interface ExchangeRequest {
     @SerialName("read")
     data class Read(override val id: Int, val text: String, val file: String, val asDocument: Boolean = true) : ExchangeRequest
 
+    /** The F3D archive whose bytes are [archive] in base64, read as [file]. */
+    @Serializable
+    @SerialName("readF3d")
+    data class ReadF3d(override val id: Int, val archive: String, val file: String) : ExchangeRequest
+
     /** [document]'s volumes meshed for printing in [form], titled [title], stamped [timestamp]: answered as base64 [ExchangeAnswer.text]. */
     @Serializable
     @SerialName("mesh")
@@ -32,8 +38,8 @@ sealed interface ExchangeRequest {
         ExchangeRequest
 }
 
-/** Why STEP work failed: the STEP itself, or a dittoCAD document in it that cannot be read. */
-enum class ExchangeFailure { STEP, DOCUMENT }
+/** Why exchange work failed: the STEP itself, a dittoCAD document in it that cannot be read, or an archive that cannot be. */
+enum class ExchangeFailure { STEP, DOCUMENT, ARCHIVE }
 
 /**
  * The answer to request [id]: a written file's [text] (a mesh's bytes in base64); or a read file's [document] (as DocumentFormat writes it), what
@@ -45,6 +51,7 @@ data class ExchangeAnswer(
     val text: String? = null,
     val document: String? = null,
     val notice: String? = null,
+    val losses: List<String> = emptyList(),
     val embedded: Boolean = false,
     val failed: ExchangeFailure? = null,
     val reason: String? = null,
@@ -66,16 +73,13 @@ object ExchangeWork {
         val request = json.decodeFromString(ExchangeRequest.serializer(), text)
         val answer = try {
             when (request) {
-                is ExchangeRequest.Write -> ExchangeAnswer(
-                    request.id,
-                    text = StepDocuments.write(
-                        DocumentFormat.decode(request.document),
-                        request.title,
-                        Evaluator(scripts = scripts),
-                        request.timestamp,
-                        request.embed,
-                    ),
-                )
+                is ExchangeRequest.Write -> StepDocuments.written(
+                    DocumentFormat.decode(request.document),
+                    request.title,
+                    Evaluator(scripts = scripts),
+                    request.timestamp,
+                    request.embed,
+                ).let { ExchangeAnswer(request.id, text = it.text, losses = it.losses) }
                 is ExchangeRequest.Mesh -> ExchangeAnswer(
                     request.id,
                     text = Base64.encode(
@@ -88,6 +92,9 @@ object ExchangeWork {
                         ),
                     ),
                 )
+                is ExchangeRequest.ReadF3d -> F3dDocuments.read(Base64.decode(request.archive), request.file).let { opened ->
+                    ExchangeAnswer(request.id, document = DocumentFormat.encode(opened.document), notice = opened.notice)
+                }
                 is ExchangeRequest.Read -> StepDocuments.read(request.text, request.file, request.asDocument).let { opened ->
                     ExchangeAnswer(
                         request.id,
@@ -99,6 +106,8 @@ object ExchangeWork {
             }
         } catch (failure: StepException) {
             ExchangeAnswer(request.id, failed = ExchangeFailure.STEP, reason = failure.message)
+        } catch (failure: ArchiveException) {
+            ExchangeAnswer(request.id, failed = ExchangeFailure.ARCHIVE, reason = failure.message)
         } catch (failure: IllegalArgumentException) {
             ExchangeAnswer(request.id, failed = ExchangeFailure.DOCUMENT, reason = failure.message)
         }

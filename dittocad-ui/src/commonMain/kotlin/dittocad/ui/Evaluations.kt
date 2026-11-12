@@ -13,6 +13,13 @@ interface Evaluations {
      * for, frame after frame, while the drag goes on.
      */
     fun <T : Any> runApart(work: () -> T, done: (T) -> Unit) = run(work, done)
+
+    /**
+     * Runs [work] beside the engine, never superseded and never holding up an evaluation, and hands its result to [done]
+     * on the UI thread: what the window works out about the model as it is, however long that takes, as how far a face
+     * can be moved.
+     */
+    fun <T : Any> runAside(work: () -> T, done: (T) -> Unit) = done(work())
 }
 
 /**

@@ -58,7 +58,10 @@ internal class Wedge(
     val onSecond: Vec3 get() = contacts.second
 
     /** A point beyond the edge, outside both faces, as far from it as the contacts are. */
-    val outside: Vec3 get() = start - ((onFirst - start) + (onSecond - start)).normalized() * size
+    val outside: Vec3 get() = beyond(size)
+
+    /** A point beyond the edge, outside both faces, [reach] from it. */
+    fun beyond(reach: Double): Vec3 = start - ((onFirst - start) + (onSecond - start)).normalized() * reach
 }
 
 /**
@@ -529,12 +532,12 @@ internal class SectionCut private constructor(
     }
 
     /**
-     * The section drawn in a plane through [origin] with axes [x] and [y]: from one contact out beyond the edge, back to
-     * the other, and closed by the blend's own line or arc, which is the last side a sweep of it makes.
+     * The section drawn in a plane through [origin] with axes [x] and [y]: from one contact out beyond the edge, [reach]
+     * from it, back to the other, and closed by the blend's own line or arc, which is the last side a sweep of it makes.
      */
-    private fun section(wedge: Wedge, origin: Vec3, x: Vec3, y: Vec3): Profile {
+    private fun section(wedge: Wedge, origin: Vec3, x: Vec3, y: Vec3, reach: Double = wedge.size): Profile {
         val flat = { p: Vec3 -> (p - origin).let { Vec2(it dot x, it dot y) } }
-        val apex = if (wedge.concave) wedge.start else wedge.outside
+        val apex = if (wedge.concave) wedge.start else wedge.beyond(reach)
         val (one, other, outside) = Triple(flat(wedge.onFirst), flat(wedge.onSecond), flat(apex))
         val turn = { a: Vec2, b: Vec2 -> a.x * b.y - a.y * b.x }
         val (first, last) = if (turn(outside - one, other - one) > 0.0) one to other else other to one
@@ -559,13 +562,19 @@ internal class SectionCut private constructor(
         return prism(wedge, direction, ends.min(), ends.max())
     }
 
-    /** The section of [wedge] turned once round its circle's axis. */
+    /**
+     * The section of [wedge] turned once round its circle's axis. Inside an elbow, where the body lies outside the
+     * circle, the open side of the edge lies towards the axis: the section's corner beyond the edge stops half way to
+     * the axis, however large the blend, so the section stays on its own side of it.
+     */
     private fun ring(wedge: Wedge): Body {
         val circle = wedge.edge.curve as Circle
         val frame = Frame(circle.frame.origin, (wedge.start - circle.frame.origin).normalized(), circle.frame.z)
         val blend = blendName(wedge)
-        return made(Solids.revolve(section(wedge, frame.origin, frame.x, frame.y), frame, UPRIGHT, TWO_PI, blend.value, tolerance))
-            .blendNamed(blend)
+        val inward = (wedge.start - wedge.outside) dot frame.x
+        val reach = if (inward > circle.radius * HALF) wedge.size * circle.radius * HALF / inward else wedge.size
+        val section = section(wedge, frame.origin, frame.x, frame.y, reach)
+        return made(Solids.revolve(section, frame, UPRIGHT, TWO_PI, blend.value, tolerance)).blendNamed(blend)
     }
 
     /** The face the section's closing side swept takes the blend's name. */
@@ -665,16 +674,25 @@ internal class SectionCut private constructor(
         }
 
         /**
-         * Whether [edge] is an arc tighter than [section] is wide, where a flat face meets a rounding square to it: a
-         * flat face's rim round an upright edge rounded by less than the rim is blended by. No ball of the blend's size
-         * rolls round it, and no chamfer's cone holds: the blend swallows it.
+         * Whether [edge] is an arc tighter than [section] is wide, where a flat face meets a rounding square to it and
+         * turns round the body: a flat face's rim round an upright edge rounded by less than the rim is blended by. No
+         * ball of the blend's size rolls round it, and no chamfer's cone holds: the blend swallows it.
          */
         private fun tighter(edge: Edge, uses: List<Pair<Coedge, Face>>, section: Section, tolerance: Tolerance): Boolean {
             val circle = edge.curve as? Circle ?: return false
             val (first, second) = uses.singleOrNull { it.first.forward }?.second to uses.singleOrNull { !it.first.forward }?.second
             return first != null && second != null && !edge.isClosed && circle.radius < section.size - tolerance.linear &&
+                turnsRoundBody(first, second) &&
                 Rim.fits(edge, listOf(first to Coedge(edge, true), second to Coedge(edge, false)), tolerance)
         }
+
+        /**
+         * Whether an arc between [first] and [second], a flat face and a rounding square to it, turns round the body:
+         * the rounding has the body inside it, so a blend's contact on the flat face lies nearer the arc's axis than the
+         * arc does, and a blend wider than the arc's radius has nowhere to lie. Round the other way, as a flat face's
+         * rim inside an elbow, the contact lies further out than the arc, and no blend is too wide for it.
+         */
+        fun turnsRoundBody(first: Face, second: Face): Boolean = listOf(first, second).any { it.surface is Cylinder && it.forward }
 
         /** Whether [arc] runs on smoothly, at each end, into a straight one of [edges]. */
         private fun runsOnIntoLines(arc: Edge, edges: List<Edge>): Boolean = listOf(arc.startVertex to arc.start, arc.endVertex to arc.end)

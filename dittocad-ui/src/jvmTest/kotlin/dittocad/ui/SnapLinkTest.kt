@@ -36,7 +36,8 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalTestApi::class)
 class SnapLinkTest {
-    private val sample = Session(SampleModel.document(), SampleModel.TITLE)
+    // The block's height set by a parameter of the part: no number of its script moves its top.
+    private val sample = Session(sampleWithRisingBlock(), SampleModel.TITLE)
     private val plate = FeatureId("F1")
     private val block = FeatureId("F2")
     private val hole = FeatureId("F3")

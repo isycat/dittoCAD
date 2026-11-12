@@ -259,7 +259,7 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
         /** How near a closed form a volume lies, as a share of it. */
         const val CLOSE = 1e-9
         private const val EXACT = 1e-12
-        private const val CAUSE_LENGTH = 120
+        private const val CAUSE_LENGTH = 240
 
         /** The panels of Simpson's rule over a blend's depth: its error is far under [CLOSE] of a volume. */
         private const val PANELS = 2000

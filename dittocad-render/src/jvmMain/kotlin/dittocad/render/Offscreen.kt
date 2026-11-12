@@ -98,6 +98,12 @@ class OffscreenView {
     /** How many body meshes have been uploaded since this was made. */
     val uploads: Int get() = view.uploads
 
+    /** How many shaders have been made for bodies since this was made. */
+    val bodyShaders: Int get() = view.bodyShaders
+
+    /** How many times the faces' states have been given to the GPU since this was made. */
+    val stateUploads: Int get() = view.stateUploads
+
     /**
      * Draws [frame] and copies it, premultiplied blue, green, red and alpha, into [into], [rowBytes] apart, which must
      * hold [Framing.height] rows of [Framing.width] pixels.
@@ -108,6 +114,8 @@ class OffscreenView {
         val model = view
         Offscreen.on { ctx ->
             model.show(frame)
+            // A picture that changed size is drawn once at the old size first: that frame is not kept.
+            if (model.takeUnsettled()) Offscreen.render(ctx, model.kool, width, height)
             target = into
             targetStride = rowBytes
             Offscreen.window.onFrame(copy)
@@ -124,6 +132,7 @@ class OffscreenView {
         val model = view
         Offscreen.on { ctx ->
             model.show(frame)
+            if (model.takeUnsettled()) Offscreen.render(ctx, model.kool, frame.framing.width, frame.framing.height)
             Offscreen.render(ctx, model.kool, frame.framing.width, frame.framing.height)
         }
     }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Architecture
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ViewInAr
@@ -16,6 +17,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.painter.Painter
@@ -37,20 +41,30 @@ const val APP_NAME = "dittoCAD"
  */
 @Composable
 fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?) {
-    val front = workspace.front
+    val front = workspace.document
+    // What the bar shows of each session, read through states that tell it only when what it shows changes: an edit
+    // that changes nothing shown, as each frame of a drag, does not draw the bar again.
+    val words = remember(front) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            UndoWords(front?.undoSteps.orEmpty(), front?.redoSteps.orEmpty(), front?.canUndo == true, front?.canRedo == true)
+        }
+    }.value
     fun withKeys(label: String, command: String) = workspace.keymap.keysFor(command)?.let { "$label ($it)" } ?: label
     TabbedTitleBar(
         tabs = workspace.tabs.map { tab ->
             val (title, symbol) = when (tab) {
                 is Tab.Part -> tab.session.title to Icons.Outlined.ViewInAr
+                is Tab.Drawing -> drawingTitle(tab) to Icons.Outlined.Architecture
                 Tab.Start -> START_TITLE to Icons.Outlined.Home
                 Tab.Settings -> SETTINGS_TITLE to Icons.Outlined.Settings
             }
             TitleBarTab(
                 title,
                 icon = { Icon(symbol, null) },
-                tooltip = (tab as? Tab.Part)?.session?.place ?: title,
-                dirty = (tab as? Tab.Part)?.session?.dirty == true,
+                tooltip = (tab as? Tab.Part)?.session?.place ?: (tab as? Tab.Drawing)?.let { "$title, of ${it.session.title}" } ?: title,
+                dirty = (tab as? Tab.Part)?.session?.let { session ->
+                    remember(session) { derivedStateOf { session.dirty } }.value
+                } == true,
                 // The start page's tab is just its icon, and never closes.
                 onClose = if (tab == Tab.Start) null else ({ workspace.requestClose(tab) }),
                 key = tab,
@@ -72,11 +86,10 @@ fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?)
             hidden = workspace.paletteOpen,
         ),
         undoRedo = front.let { session ->
-            val undoSteps = session?.undoSteps.orEmpty()
-            val redoSteps = session?.redoSteps.orEmpty()
+            val (undoSteps, redoSteps) = words.undo to words.redo
             TitleBarUndoRedo(
-                canUndo = session?.canUndo == true,
-                canRedo = session?.canRedo == true,
+                canUndo = words.canUndo,
+                canRedo = words.canRedo,
                 onUndo = { session?.undo() },
                 onRedo = { session?.redo() },
                 // Each names what it would do: "Undo Set Distance of plate to 25 mm".
@@ -96,6 +109,9 @@ fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?)
         colors = TitleBarDefaults.colors(selectedTab = MaterialTheme.colorScheme.surface),
     )
 }
+
+/** What undo and redo would do, as the title bar names them, and whether each can. */
+private data class UndoWords(val undo: List<String>, val redo: List<String>, val canUndo: Boolean, val canRedo: Boolean)
 
 /** The titles of the start page's and the settings' tabs. */
 const val START_TITLE = "Start"
@@ -175,3 +191,7 @@ private val MENU_ROW_INSET = 4.dp
 
 /** The size of a menu row's icon. */
 internal val MENU_ICON = 20.dp
+
+/** What a drawing's tab is called: the drawing's name, while the document has it. */
+private fun drawingTitle(tab: Tab.Drawing): String =
+    tab.session.document.drawings.firstOrNull { it.id == tab.drawing }?.name ?: DRAWING_NAME

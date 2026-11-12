@@ -1,6 +1,9 @@
 package dittocad.kernel.topology
 
+import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.Integrals
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.check.measureOf
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.wrapped
@@ -127,6 +130,12 @@ class Face(val surface: Surface, val forward: Boolean, val loops: List<Loop>, va
 
     /** How far each edge strays from the surface ([straysOf]). */
     internal val strays: Map<Edge, Double> by cached { straysOf(this) }
+
+    /** What the face adds to its solid's volume, area and moments ([measureOf]), integrated once whichever solids hold it. */
+    internal val measure: Integrals by cached { measureOf(this) }
+
+    /** What a check finds of the face alone ([BodyCheck.alone]), found once whichever solids hold it. */
+    internal val alone: BodyCheck.Alone by cached { BodyCheck.alone(this) }
 
     /** The outward unit normal at [p], a point on the face. */
     fun normalAt(p: Vec3): Vec3 {

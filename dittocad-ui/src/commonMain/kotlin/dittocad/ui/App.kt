@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Architecture
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Close
@@ -139,6 +140,7 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
                         FileTypesBar(workspace.fileTypes)
                         when (val tab = workspace.shown) {
                             is Tab.Part -> key(tab.session) { PartScreen(workspace, tab.session) }
+                            is Tab.Drawing -> key(tab) { DrawingScreen(workspace, tab, Modifier.weight(1f)) }
                             Tab.Start -> StartPage(workspace, Modifier.weight(1f))
                             Tab.Settings -> SettingsPage(workspace, Modifier.weight(1f))
                         }
@@ -473,8 +475,11 @@ private fun ColumnScope.PanelFor(panel: Panel, workspace: Workspace, session: Se
             panel,
             workspace.panels,
             share,
-            actions = { PanelButton(Icons.Outlined.Add, "Add part") { session.addPart() } },
-        ) { ElementsContent(session) }
+            actions = {
+                PanelButton(Icons.Outlined.Architecture, "New drawing") { workspace.runCommand(DrawingCommands.NEW_DRAWING) }
+                PanelButton(Icons.Outlined.Add, "Add part") { session.addPart() }
+            },
+        ) { ElementsContent(session) { workspace.openDrawing(session, it) } }
         Panel.INSPECTOR -> FloatingPanel(
             panel,
             workspace.panels,

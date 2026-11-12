@@ -1,13 +1,17 @@
 package dittocad.ui
 
-import dittocad.code.Control
 import dittocad.code.ControlValue
+import dittocad.code.Drive
 import dittocad.code.Plane
+import dittocad.code.Script
 import dittocad.code.Size
 import dittocad.code.Solid
-import dittocad.code.controlDriving
+import dittocad.code.driving
+import dittocad.code.exactly
+import dittocad.code.parseMaths
 import dittocad.code.parts
 import dittocad.code.units.Dimension
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.makerOf
@@ -17,22 +21,105 @@ import kotlin.math.abs
 
 /**
  * [size], one of [face]'s own, as a number of its code volume's script drives it: where it runs the whole width, depth
- * or height of a box the script made, or is a cylinder's radius, and the script writes that size as a number, or names
- * a parameter it declares as one. Its value to edit is that number, as the script writes it. Null for any other size,
- * a face of no code volume, and a box the script turns, whose sides no longer run along the axes it was drawn on.
+ * or height of a box the script made, or is a cylinder's radius, and the script computes that size from one number in
+ * proportion to it (`size`, `size * 2`, `size + 2.mm`). Its value to edit is the size; set, it writes that number. Null
+ * for any other size, a face of no code volume, and a box the script turns, whose sides no longer run along the axes it
+ * was drawn on.
  */
 internal fun Session.codeDriven(face: FaceKey, size: Annotation): DrivenSize? {
     val feature = makerOf(face.face.name)
     val script = evaluation.scripts[feature] ?: return null
-    val primitive = PRIMITIVE.matchEntire(face.face.name.value.removePrefix("${feature.value}/"))?.groupValues?.get(1)
-    val extrusion = primitive?.let { name -> script.declarations.bodies.firstNotNullOfOrNull { it.solid.unturned(name) } }
+    val extrusion = extrusionOf(face, feature, script)
     val measured = extrusion?.let { measureOf(size, axesOf(it.plane)) }
-    val control = measured?.let { (which, _) -> script.controlDriving(extrusion.name, which) }
-    val millimetres = control?.let(::millimetresOf)
-    // Where the face is cut short of the box's whole size, its own size is not the number.
-    val whole = millimetres != null && abs(abs(millimetres) - measured.second) <= SAME_LENGTH * maxOf(1.0, measured.second)
-    return control?.takeIf { whole }?.let { DrivenSize(it.label, it.value.toString(), size, control = it.id) }
+    val drive = measured?.let { script.driving(extrusion.name, it.first) }
+    val value = drive?.value(evaluation.parameters.exact::get)?.takeIf { it.dimension == Dimension.LENGTH }
+    // Where the face is cut short of the box's whole size, its own size is not the number's.
+    val whole = value != null && abs(abs(value.quantity.value) - measured.second) <= SAME_LENGTH * maxOf(1.0, measured.second)
+    return drive?.takeIf { whole }?.let {
+        val shown = if (it.isDirect) it.control.value.toString() else checkNotNull(value).written(Units.shown)
+        DrivenSize(it.control.label, shown, size, drive = it)
+    }
 }
+
+/** The extrusion of [feature]'s [script] that made [face], where no rotation turns it. */
+private fun extrusionOf(face: FaceKey, feature: FeatureId, script: Script): Solid.Extrusion? {
+    val primitive = PRIMITIVE.matchEntire(face.face.name.value.removePrefix("${feature.value}/"))?.groupValues?.get(1)
+    return primitive?.let { name -> script.declarations.bodies.firstNotNullOfOrNull { it.solid.unturned(name) } }
+}
+
+/**
+ * What [drive]'s number is to be written as for its size to be [expression], a number with its unit; null for anything
+ * else, which would put a number in place of what was typed, and where no number gives it exactly.
+ */
+internal fun Session.drivenSetting(drive: Drive, expression: String): ControlValue.Number? {
+    val exact = evaluation.parameters.exact
+    return ControlValue.parse(expression)?.let {
+        parseMaths(expression).valueOrNull()?.exactly(exact::get)
+    }?.let { drive.setting(it, exact::get) }
+}
+
+/** Checks what is typed as a size [drive] sets: a length as a number, which a number in place of the script's gives exactly. */
+internal fun Session.driveCheck(drive: Drive): (String) -> FieldCheck = { text ->
+    val definition = definitionOf(text, Dimension.LENGTH)
+    when {
+        ControlValue.parse(definition)?.dimension != Dimension.LENGTH ->
+            FieldCheck.Invalid("a length as the script writes it, with its unit: ${drive.control.value}")
+        drivenSetting(
+            drive,
+            definition,
+        ) == null -> FieldCheck.Invalid("no number in place of ${drive.control.value} gives $definition exactly")
+        else -> FieldCheck.Valid(null, definition)
+    }
+}
+
+/**
+ * The handles that drag the faces of [feature], a code volume, by the numbers of its script that drive them (report
+ * 281: what already defines a face edits it): a box's top and its sides that face along its width and depth, a
+ * cylinder's top and its round side, where the script computes that size from one number in proportion to it. A drag
+ * writes that number. None for a number a parameter's own handle drags already.
+ */
+internal fun Session.codeFaceHandlesOf(feature: FeatureId): List<Handle> {
+    val script = evaluation.scripts[feature] ?: return emptyList()
+    val dragged = evaluation.scriptHandles[feature].orEmpty().mapNotNull { it.control }.toSet()
+    val exact = evaluation.parameters.exact
+    return view.shown.faces.filter { makerOf(it.face.name) == feature && toolOf(it.body) == null }.mapNotNull { face ->
+        val extrusion = extrusionOf(face, feature, script)
+        val middle = view.shown.meshOf(face)?.let { middleOf(face.face, it) } ?: return@mapNotNull null
+        val (size, axis) = extrusion?.let { sizeMovedBy(face, it.plane, face.face.normalAt(middle)) } ?: return@mapNotNull null
+        val drive = script.driving(extrusion.name, size)?.takeIf { it.control.id !in dragged } ?: return@mapNotNull null
+        val length = drive.value(exact::get)?.takeIf { it.dimension == Dimension.LENGTH }?.quantity?.value?.takeIf { it > 0.0 }
+        val rate = drive.rate(exact::get)
+        val number = drive.control.value as? ControlValue.Number
+        val millimetres = number?.unit?.let { number.number.toDouble() * it.size * (if (number.negative) -1.0 else 1.0) }
+        if (length == null || rate == null || millimetres == null) return@mapNotNull null
+        Handle(
+            drive.control.label,
+            middle,
+            face.face.normalAt(middle),
+            length,
+            Moves.Numbers(listOf(Term(Target.Control(drive.control.id), millimetres, 1.0 / rate))),
+            axis = axis,
+        )
+    }
+}
+
+/**
+ * Which size of an extrusion drawn on [plane] moving [face] sets, and for a round side its axis: the top and the far
+ * sides of a box, those facing along the plane's normal and its axes; a cylinder's round side its radius.
+ */
+private fun sizeMovedBy(face: FaceKey, plane: Plane, normal: Vec3): Pair<Size, Pair<Vec3, Vec3>?>? =
+    when (val surface = face.face.surface) {
+        is Cylinder -> (Size.RADIUS to (surface.frame.origin to surface.frame.z)).takeIf {
+            (surface.frame.z cross axesOf(plane).third).length <=
+                ALONG
+        }
+        is dittocad.kernel.geometry.Plane -> {
+            val (width, depth, height) = axesOf(plane)
+            listOf(width to Size.WIDTH, depth to Size.DEPTH, height to Size.HEIGHT)
+                .firstOrNull { (axis, _) -> (normal - axis).length <= ALONG }?.let { it.second to null }
+        }
+        else -> null
+    }
 
 /** Which size of a box or a cylinder drawn along [axes] [size] is, and how long; null for one along none of them. */
 private fun measureOf(size: Annotation, axes: Triple<Vec3, Vec3, Vec3>): Pair<Size, Double>? = when (size) {
@@ -46,16 +133,6 @@ private fun measureOf(size: Annotation, axes: Triple<Vec3, Vec3, Vec3>): Pair<Si
     else -> null
 }
 
-/** What [control] holds in millimetres, where it is a length. */
-private fun millimetresOf(control: Control): Double? {
-    val number = control.value as? ControlValue.Number
-    return number?.unit?.takeIf { it.dimension == Dimension.LENGTH }?.let { number.number.toDouble() * it.size }
-}
-
-/** The control a size [size] of [feature] stands for sets, where a code volume's number drives it. */
-internal fun Session.controlOf(feature: FeatureId, size: DrivenSize) =
-    size.control?.let { id -> evaluation.scripts[feature]?.controls?.firstOrNull { it.id == id } }
-
 /**
  * The sizes of [feature], a code volume, that numbers of its script drive, each once: of the faces it made in the view,
  * each face's own as [ownOf] gives them, on one where [visible] says it is seen, the face the viewer sees most squarely.
@@ -67,7 +144,7 @@ internal fun Session.codeSizes(feature: FeatureId, ownOf: (FaceKey) -> List<Anno
     val found = faces.flatMap { face ->
         ownOf(face).mapNotNull { size -> codeDriven(face, size)?.let { it to face } }
     }
-    return found.groupBy { it.first.control }.values.mapNotNull { sizes ->
+    return found.groupBy { it.first.drive }.values.mapNotNull { sizes ->
         sizes.maxByOrNull { (size, face) ->
             val middle = middleOf(size.annotation)
             (if (visible(middle)) SEEN else 0.0) + (face.face.normalAt(middle) dot towards)

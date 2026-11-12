@@ -4,6 +4,8 @@ import dittocad.exchange.step.StepWriter.Companion.list
 import dittocad.exchange.step.StepWriter.Companion.real
 import dittocad.exchange.step.StepWriter.Companion.text
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
@@ -15,6 +17,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
@@ -37,8 +40,9 @@ class StepPart(val name: String, val solids: List<StepSolid>, val placements: Li
 
 /**
  * Writes solids as a STEP file of AP242 (ISO 10303-242), the managed model-based 3D engineering protocol: each solid an
- * exact B-rep in millimetres, its faces on planes, cylinders, cones, spheres and tori, its edges on lines, circles and
- * ellipses, and every other curve as a cubic B-spline within the model's tolerance. Faces keep their names.
+ * exact B-rep in millimetres, its faces on planes, cylinders, cones, spheres, tori and B-spline surfaces, its edges on
+ * lines, circles, ellipses and B-spline curves, rational ones too, each as the kernel holds it; any other curve or surface
+ * as a cubic B-spline within the model's tolerance. Faces keep their names.
  */
 object StepExport {
     /**
@@ -231,20 +235,72 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
     }
 
     private fun face(face: Face, solid: StepSolid, turned: Boolean): String {
-        val bounds = face.loops.map { loop -> bound(if (turned) loop.reversed() else loop) }
+        val loops = face.loops.map { if (turned) it.reversed() else it }
+        val bounds = seamed(face.surface, loops) ?: loops.map(::bound)
         val (surface, against) = surface(face.surface, face, solid.name)
         val sense = (face.forward != turned) != against
         return w.add("ADVANCED_FACE", text(face.name.value), list(bounds), surface, flag(sense))
             .also { written -> solid.faceColours[face.name]?.let { styled += written to it } }
     }
 
-    private fun bound(loop: Loop): String {
-        val uses = loop.coedges.map { w.add("ORIENTED_EDGE", "''", "*", "*", edge(it.edge), flag(it.forward)) }
-        return w.add("FACE_BOUND", "''", w.add("EDGE_LOOP", "''", list(uses)), ".T.")
+    private fun bound(loop: Loop): String = bound(loop.coedges.map { use(edge(it.edge), it.forward) })
+
+    /**
+     * Whether [loop] on the periodic [surface] reaches the line of it at angle [u]: sampled along its edges, whether any
+     * sample lies on that angle or two in a row lie either side of it (not either side of the opposite angle).
+     */
+    private fun crosses(surface: Surface, loop: Loop, u: Double): Boolean {
+        val period = surface.periodU ?: return true
+        val off = loop.coedges.flatMap { coedge ->
+            val edge = coedge.edge
+            (0..SEAM_SAMPLES).map { k ->
+                val v = surface.parameters(edge.curve.point(edge.start + (edge.end - edge.start) * k / SEAM_SAMPLES)).x - u
+                v - period * kotlin.math.round(v / period)
+            }
+        }
+        return off.any { kotlin.math.abs(it) <= tolerance.angular } ||
+            off.zipWithNext().any { (p, q) -> (p < 0) != (q < 0) && kotlin.math.abs(p - q) < period / 2 }
+    }
+
+    /** Whether [a] and [b] lie on one line of [surface]: [b] is where the line through [a], at its angle, reaches [b]'s height. */
+    private fun onOneLine(surface: Surface, a: Vec3, b: Vec3): Boolean =
+        a != b && surface.point(Vec2(surface.parameters(a).x, surface.parameters(b).y)).distanceTo(b) <= tolerance.linear
+
+    private fun Edge.isRim() = isClosed && curve is Circle
+
+    private fun bound(uses: List<String>): String = w.add("FACE_BOUND", "''", w.add("EDGE_LOOP", "''", list(uses)), ".T.")
+
+    private fun use(edge: String, forward: Boolean) = w.add("ORIENTED_EDGE", "''", "*", "*", edge, flag(forward))
+
+    /**
+     * The bounds of a face round the whole of a cylinder or cone, between its two rims, with the seam the kernel's faces
+     * never hold: a line up the surface from one rim's vertex to the other's, used once each way in one loop with both
+     * rims, as readers that build pcurves expect a periodic face. Null for any
+     * other face, or where the rims' vertices do not lie on one line of the surface; it is then written as it is.
+     */
+    private fun seamed(surface: Surface, loops: List<Loop>): List<String>? {
+        val (rims, others) = loops.partition { it.coedges.singleOrNull()?.edge?.isRim() == true }
+        val ends = rims.map { it.coedges.single().edge.startVertex.position }
+        val fits = (surface is Cylinder || surface is Cone) && rims.size == 2 && onOneLine(surface, ends[0], ends[1]) &&
+            others.none { crosses(surface, it, surface.parameters(ends[0]).x) }
+        if (!fits) return null
+        val (a, b) = ends
+        val seam = w.add(
+            "EDGE_CURVE",
+            "''",
+            vertex(rims[0].coedges.single().edge.startVertex),
+            vertex(rims[1].coedges.single().edge.startVertex),
+            w.add("LINE", "''", point(a), w.add("VECTOR", "''", direction((b - a).normalized()), real(1.0))),
+            ".T.",
+        )
+        val (first, second) = rims.map { it.coedges.single().let { c -> use(edge(c.edge), c.forward) } }
+        // Begun at the second rim, so a reader cutting the loop at its seams finds the rims in the face's own order.
+        return listOf(bound(listOf(second, use(seam, false), first, use(seam, true)))) + others.map(::bound)
     }
 
     private fun edge(edge: Edge): String = edges.getOrPut(edge) {
-        w.add("EDGE_CURVE", "''", vertex(edge.startVertex), vertex(edge.endVertex), curve(edge), ".T.")
+        // An edge running against its curve's parameter runs from its first vertex to its last the curve's other way.
+        w.add("EDGE_CURVE", "''", vertex(edge.startVertex), vertex(edge.endVertex), curve(edge), flag(edge.start <= edge.end))
     }
 
     private fun vertex(vertex: Vertex): String = vertices.getOrPut(vertex) { w.add("VERTEX_POINT", "''", point(vertex.position)) }
@@ -253,6 +309,7 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
         is Line -> w.add("LINE", "''", point(curve.origin), w.add("VECTOR", "''", direction(curve.direction), real(1.0)))
         is Circle -> w.add("CIRCLE", "''", placement(curve.frame), real(curve.radius))
         is Ellipse -> w.add("ELLIPSE", "''", placement(curve.frame), real(curve.major), real(curve.minor))
+        is BSplineCurve -> exact(curve)
         else -> bSpline(cubicFit(curve, edge.start, edge.end, tolerance.linear / 2))
     }
 
@@ -277,8 +334,10 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
         is Plane -> w.add("PLANE", "''", placement(surface.frame)) to false
         is Cylinder -> w.add("CYLINDRICAL_SURFACE", "''", placement(surface.frame), real(surface.radius)) to false
         is Sphere -> w.add("SPHERICAL_SURFACE", "''", placement(surface.frame), real(surface.radius)) to false
-        is Torus -> w.add("TOROIDAL_SURFACE", "''", placement(surface.frame), real(surface.major), real(surface.minor)) to false
+        is Torus -> torus(surface) to false
         is Cone -> cone(surface) to false
+        // The kernel's normal is u across v, as STEP's is.
+        is BSplineSurface -> exact(surface) to false
         else -> fitFace(face, StepExport.APPROXIMATION / 2, "${face.name} of $solid").let {
             approximated = true
             bSpline(it.surface) to it.turned
@@ -306,12 +365,70 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
         )
     }
 
+    /**
+     * [curve] exactly, its own degree, points and knots: as B_SPLINE_CURVE_WITH_KNOTS, or where it has weights as the
+     * complex instance of a rational one.
+     */
+    private fun exact(curve: BSplineCurve): String {
+        val (knots, times) = distinct(curve.knots.toDoubleArray())
+        val points = list(curve.points.map(::point))
+        val closed = flag(curve.points.size > 1 && curve.points.first() == curve.points.last())
+        val withKnots = listOf(list(times.map(Int::toString)), list(knots.map(::real)), ".UNSPECIFIED.")
+        val weights = curve.weights ?: return w.add(
+            "B_SPLINE_CURVE_WITH_KNOTS",
+            (listOf("''", curve.degree.toString(), points, ".UNSPECIFIED.", closed, ".F.") + withKnots).joinToString(","),
+        )
+        return w.complex(
+            "BOUNDED_CURVE()",
+            "B_SPLINE_CURVE(${curve.degree},$points,.UNSPECIFIED.,$closed,.F.)",
+            "B_SPLINE_CURVE_WITH_KNOTS(${withKnots.joinToString(",")})",
+            "CURVE()",
+            "GEOMETRIC_REPRESENTATION_ITEM()",
+            "RATIONAL_B_SPLINE_CURVE(${list(weights.map(::real))})",
+            "REPRESENTATION_ITEM('')",
+        )
+    }
+
+    /** [surface] exactly, as [exact] writes a curve: its degrees, net, knots and, where it is rational, weights. */
+    private fun exact(surface: BSplineSurface): String {
+        val (uKnots, uTimes) = distinct(surface.knotsU.toDoubleArray())
+        val (vKnots, vTimes) = distinct(surface.knotsV.toDoubleArray())
+        val net = list(surface.net.map { row -> list(row.map(::point)) })
+        val closedU = flag(surface.periodU != null)
+        val closedV = flag(surface.net.all { it.size > 1 && it.first() == it.last() })
+        val withKnots = listOf(
+            list(uTimes.map(Int::toString)),
+            list(vTimes.map(Int::toString)),
+            list(uKnots.map(::real)),
+            list(vKnots.map(::real)),
+            ".UNSPECIFIED.",
+        )
+        val head = listOf(surface.degreeU.toString(), surface.degreeV.toString(), net, ".UNSPECIFIED.", closedU, closedV, ".F.")
+        val weights = surface.weights ?: return w.add("B_SPLINE_SURFACE_WITH_KNOTS", (listOf("''") + head + withKnots).joinToString(","))
+        return w.complex(
+            "BOUNDED_SURFACE()",
+            "B_SPLINE_SURFACE(${head.joinToString(",")})",
+            "B_SPLINE_SURFACE_WITH_KNOTS(${withKnots.joinToString(",")})",
+            "GEOMETRIC_REPRESENTATION_ITEM()",
+            "RATIONAL_B_SPLINE_SURFACE(${list(weights.map { row -> list(row.map(::real)) })})",
+            "REPRESENTATION_ITEM('')",
+            "SURFACE()",
+        )
+    }
+
     /** A full knot vector as its distinct knots and how many times each comes. */
     private fun distinct(knots: DoubleArray): Pair<List<Double>, List<Int>> {
         val runs = knots.toList().fold(emptyList<Pair<Double, Int>>()) { runs, knot ->
             if (runs.lastOrNull()?.first == knot) runs.dropLast(1) + (knot to runs.last().second + 1) else runs + (knot to 1)
         }
         return runs.map { it.first } to runs.map { it.second }
+    }
+
+    /** A torus, or where its tube crosses its axis, STEP's degenerate torus, its outer part where faces lie. */
+    private fun torus(torus: Torus): String = if (torus.major > torus.minor) {
+        w.add("TOROIDAL_SURFACE", "''", placement(torus.frame), real(torus.major), real(torus.minor))
+    } else {
+        w.add("DEGENERATE_TOROIDAL_SURFACE", "''", placement(torus.frame), real(torus.major), real(torus.minor), ".T.")
     }
 
     /** STEP's cone widens along its axis by a positive semi-angle: a narrowing cone is written with its axis turned round. */
@@ -322,4 +439,9 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
     }
 
     private fun flag(value: Boolean) = if (value) ".T." else ".F."
+
+    private companion object {
+        /** Samples along each edge of a loop, to tell whether it reaches where a seam would run. */
+        const val SEAM_SAMPLES = 32
+    }
 }

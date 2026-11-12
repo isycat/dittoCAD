@@ -28,18 +28,22 @@ internal class FaceStates {
     private var rows = 1
     private var shown: Pair<Scene, Look>? = null
 
-    /** Writes [scene]'s faces with [look]'s marks, where either changed; true where [texture] is a new one to bind. */
+    /** Whether a texel written since the last upload differs from what the GPU holds. */
+    private var changed = true
+
+    /** How many times the states have been given to the GPU since this was made. */
+    var uploads = 0
+        private set
+
+    /**
+     * Writes [scene]'s faces with [look]'s marks, where either changed, and gives them to the GPU where a face's
+     * colour, opacity or mark is another: a scene whose bodies only moved gives it nothing. True where [texture] is a
+     * new one to bind.
+     */
     fun show(scene: Scene, look: Look): Boolean {
         if (shown?.let { it.first === scene && it.second === look } == true) return false
         shown = scene to look
-        val needed = (scene.faces.size + 1 + FACES_PER_ROW - 1) / FACES_PER_ROW
-        val grown = needed > rows
-        if (grown) {
-            rows = needed
-            buffer = Uint8Buffer(STATE_ROW * rows * RGBA)
-            texture.release()
-            texture = textureOf(rows)
-        }
+        val grown = grownTo((scene.faces.size + 1 + FACES_PER_ROW - 1) / FACES_PER_ROW)
         write(0, 0, 0, 0, LEVELS)
         writeMark(0, 0, 0, 0, 0)
         var id = 1
@@ -59,8 +63,27 @@ internal class FaceStates {
                 id++
             }
         }
-        texture.uploadLazy(BufferedImageData2d(buffer, STATE_ROW, rows, TexFormat.RGBA))
+        upload()
         return grown
+    }
+
+    /** Makes room for [needed] rows of faces; true where that took a new, larger texture. */
+    private fun grownTo(needed: Int): Boolean {
+        if (needed <= rows) return false
+        rows = needed
+        buffer = Uint8Buffer(STATE_ROW * rows * RGBA)
+        texture.release()
+        texture = textureOf(rows)
+        changed = true
+        return true
+    }
+
+    /** Gives the states to the GPU, where a texel differs from what it holds. */
+    private fun upload() {
+        if (!changed) return
+        changed = false
+        uploads++
+        texture.uploadLazy(BufferedImageData2d(buffer, STATE_ROW, rows, TexFormat.RGBA))
     }
 
     private fun write(id: Int, red: Int, green: Int, blue: Int, alpha: Int) = put(id * TEXELS_PER_FACE, red, green, blue, alpha)
@@ -69,6 +92,8 @@ internal class FaceStates {
 
     private fun put(texel: Int, red: Int, green: Int, blue: Int, alpha: Int) {
         val at = texel * RGBA
+        changed = changed || buffer[at] != red.toUByte() || buffer[at + 1] != green.toUByte() ||
+            buffer[at + 2] != blue.toUByte() || buffer[at + ALPHA] != alpha.toUByte()
         buffer[at] = red.toUByte()
         buffer[at + 1] = green.toUByte()
         buffer[at + 2] = blue.toUByte()

@@ -1,14 +1,20 @@
 package dittocad.kernel
 
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.check.area
 import dittocad.kernel.construct.Shells
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.transformed
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.sqrt
+import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -18,11 +24,38 @@ import kotlin.test.assertTrue
  * as far as the faces round it allow.
  */
 class FaceMoveTest {
-    /** A 70 by 40 by 20 plate with a hole of radius 8 cut down through it at (70, 20), splitting its end face in two. */
-    private fun notched(): Body {
+    /** A 70 by 40 by 20 plate with a hole of [radius] cut down through it at (70, 20), splitting its end face in two. */
+    private fun notched(radius: Double = 8.0): Body {
         val plate = box(70.0, 40.0, 20.0)
-        val hole = cylinder(8.0, 40.0, Frame.WORLD.copy(origin = Vec3(70.0, 20.0, -10.0)))
+        val hole = cylinder(radius, 40.0, Frame.WORLD.copy(origin = Vec3(70.0, 20.0, -10.0)))
         return Booleans.subtract(plate, hole).orThrow()
+    }
+
+    /** The piece of the notched plate's end face on the low side of the hole. */
+    private fun lowPiece(plate: Body) = plate.faces.first { face ->
+        val at = face.edges.first().startVertex.position
+        abs(face.normalAt(at).x - 1.0) < 1e-9 && face.bounds.max.y < 20.0
+    }
+
+    /**
+     * A face moved asks nothing of what it leaves in place. A file's solid kept the press-pull handle busy for minutes:
+     * every edge of it was met again for each move tried, and a fillet a file brings, which no move offsets, refused
+     * them all. The front of a block moves in as far as its top allows with the fillet at its back asked nothing.
+     */
+    @Test
+    fun aFaceMovedAsksNothingOfAFilletItDoesNotTouch() {
+        val block = filletedBlock()
+        val fillet = block.faces.first { it.name == FaceName("fillet") }
+        val front = block.faces.first { it.name == FaceName("front") }
+        val volume = checkedProperties(block).volume
+        val asked = (fillet.surface as BSplineSurface).evaluations
+        val range = Shells.moveRange(block, front.name)
+        assertEquals(Double.POSITIVE_INFINITY, range.endInclusive, "out without end")
+        assertTrue(abs(range.start + 5.0) <= 1e-3, "in until the top closes up at the fillet: $range")
+        val moved = Shells.moveFace(block, front.name, 2.0).orThrow()
+        assertEquals(asked, (fillet.surface as BSplineSurface).evaluations, "what the moves asked of the fillet's surface")
+        assertTrue(moved.faces.any { it === fillet }, "the fillet is the face it was")
+        assertNear(volume + 2.0 * front.area(), checkedProperties(moved).volume, 1e-9, "deeper by 2")
     }
 
     @Test
@@ -38,13 +71,25 @@ class FaceMoveTest {
         assertEquals(block.faces.map { it.name }.toSet(), moved.faces.map { it.name }.toSet(), "the same faces, no new one")
     }
 
+    /**
+     * A floor raised goes as far as the low side of a slanted rim above it and no further. Past there the floor's rim
+     * and the slanted one cross on the wall between them, though neither has a corner to pass another.
+     */
+    @Test
+    fun aFloorRaisedGoesNoFurtherThanTheLowSideOfASlantedRimAboveIt() {
+        val slant = box(40.0, 40.0, 20.0, Vec3(-20.0, -20.0, 0.0), "cut")
+            .transformed(Transform.translation(Vec3(0.0, 0.0, 15.0)) after Transform.rotation(Vec3.X, SLANT))
+        val slanted = Booleans.subtract(cylinder(10.0, 20.0), slant).orThrow()
+        val range = Shells.moveRange(slanted, FaceName("cylinder.bottom"))
+        val low = 15.0 - 10.0 * tan(SLANT)
+        assertTrue(abs(range.start + low) <= 2e-3, "up as far as the rim's low side at $low: $range")
+        assertEquals(Double.POSITIVE_INFINITY, range.endInclusive, "and down without end")
+    }
+
     @Test
     fun aPieceOfTheEndFacePressedInGoesAsFarAsTangentWithTheHole() {
         val plate = notched()
-        val piece = plate.faces.first { face ->
-            val at = face.edges.first().startVertex.position
-            abs(face.normalAt(at).x - 1.0) < 1e-9 && face.bounds.max.y < 20.0
-        }
+        val piece = lowPiece(plate)
         val range = Shells.moveRange(plate, piece.name)
         // To tangency itself: at 8 mm exactly the
         // piece meets the hole's wall along the line they touch on, and the range says 8, not a float just short of it.
@@ -62,5 +107,25 @@ class FaceMoveTest {
         val under = 2.5 * sqrt(64.0 - 25.0) + 32.0 * asin(5.0 / 8.0)
         val area = 5.0 * 20.0 - under
         assertNear(checkedProperties(plate).volume - area * 20.0, checkedProperties(pressed).volume, 1e-9, "the strip taken")
+    }
+
+    /**
+     * A hole whose radius no micrometre counts out: the range ends where the piece touches the hole's wall, as near as
+     * a float says it, and the piece moved there leaves no sliver of a wall between them.
+     */
+    @Test
+    fun aPiecePressedInTouchesAHoleOfARadiusNoMicrometreCountsOut() {
+        val radius = 25.0 / 3.0
+        val plate = notched(radius)
+        val piece = lowPiece(plate)
+        val range = Shells.moveRange(plate, piece.name)
+        assertNear(-radius, range.start, 1e-13, "in as far as tangency with the hole")
+        val touching = Shells.moveFace(plate, piece.name, range.start).orThrow()
+        val quarter = (radius * 20.0 - PI * radius * radius / 4.0) * 20.0
+        assertNear(checkedProperties(plate).volume - quarter, checkedProperties(touching).volume, 1e-9, "the strip up to the hole's side")
+    }
+
+    private companion object {
+        const val SLANT = 0.4
     }
 }

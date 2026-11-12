@@ -190,6 +190,28 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
   part being edited is what selection reaches; the other parts stay drawn, dimmed and fixed. Escape out of a part, or a
   click on the document in the breadcrumb, looks at the document whole: there a click picks a part as a whole, on the
   model or in the elements panel, and a double click opens it.
+- Parts are joined by their faces, with the document looked at whole: a click on a face picks its part whole, and a
+  face of another part added to it (Shift) picks the two faces; Make joint holds them as their shapes suggest, two flat faces
+  mated against each other, two round faces on one axis, a round face resting on a flat one, any other two running
+  the same way (perpendicular and fixed, two parts held as one, are chosen in the joints list), and the parts are placed
+  at once so it holds, the first part staying put. The document's inspector lists its joints: how each holds, which
+  can be changed, its distance or angle where it holds one, why where it cannot, and a way to remove it. Parts are
+  placed anew whenever one changes, so a joint holds through any edit. A drag that starts on a part picked whole moves
+  it, as near the pointer as its joints let it, the parts joined to it following as they must, one edit in all: a pin
+  in a hole slides and turns on its axis; a part no joint holds goes where it is dragged. The first part, and the part
+  last edited, from which the rest are drawn, are not dragged. A part let go with a flat face lying against another
+  part's, facing it, or a round face on another's axis, is offered that joint over the model (Make joint or Not now),
+  never made unasked. Add stops, on the same two picked faces, keeps them within
+  stops as parts are dragged: where the second runs square to the first, flat face, how far it may lie from it (a
+  slider's travel), else how far apart they may turn (a hinge's swing), its From and To typed in the joints list; Moves holds
+  them at a size typed between (a hinge set to an angle, a slider to a travel), and Sweep runs the parts from one stop
+  to the other and back, leaving them as they were. A joint's ends are faces, or the origin of a part or of one of its
+  elements, chosen in the list; two parts picked whole are held as one at their origins. A
+  part picked whole says how it can still move, in its inspector and over it on the model: held fast, free of every
+  joint, or the ways it slides and turns, drawn on it as an arrow along each way it slides and an arc round each axis
+  it turns about. Where placed parts take up the same space, the overlap is drawn see-through in red with
+  the document looked at whole, out of the pointer's reach, and said in the document's inspector and each clashing
+  part's, with how much space they share; it is found again once a drag ends, not at each step of it.
 - Double-click an element, in the viewport or the panel, or press its edit button: it opens where it is. The rest of
   the part stays drawn, dimmed and fixed; the breadcrumb at the top of the viewport says where editing is
   (Bracket › Part 1 › Boss, shown while an element is open or the document has several parts); Escape or a click on

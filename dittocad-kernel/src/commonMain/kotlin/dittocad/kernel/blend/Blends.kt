@@ -81,29 +81,39 @@ object Blends {
     /**
      * The blend swept along its edges, their ends moved to make room for it; where that cannot be made, as a blend that
      * takes the whole of an edge beside it, the blend cut away from the body instead. What the sweep said stands where
-     * the cut does not apply either.
+     * the cut does not apply either, unless an edge turns round a corner tighter than the blend: then that is why, and
+     * it is said of that edge ([tightCorner]). Where the cut applies, carrying the blend past such corners, and cannot
+     * be made, what the cut ran into is said, and where: the corners are not what stopped it.
      */
-    private fun blended(body: Body, edges: List<Edge>, section: Section, name: String, tolerance: Tolerance): Body =
-        when (val swept = outcomeOf { BlendBuild(body, edges, section, name, tolerance).result() }) {
-            is Outcome.Done -> swept.value
-            is Outcome.Failed -> SectionCut.of(body, edges, section, name, tolerance)?.let { cut -> outcomeOf(cut::result).orNull() }
-                ?: throw FailureException(tightCorner(body, edges, section, tolerance) ?: swept.failure)
+    private fun blended(body: Body, edges: List<Edge>, section: Section, name: String, tolerance: Tolerance): Body {
+        val swept = outcomeOf { BlendBuild(body, edges, section, name, tolerance).result() }
+        if (swept is Outcome.Done) return swept.value
+        val tight = tightCorner(body, edges, section, tolerance)
+        val refused = tight ?: (swept as Outcome.Failed).failure
+        val cut = SectionCut.of(body, edges, section, name, tolerance) ?: throw FailureException(refused)
+        return when (val made = outcomeOf(cut::result)) {
+            is Outcome.Done -> made.value
+            is Outcome.Failed -> throw FailureException(if (tight == null) refused else made.failure)
         }
+    }
 
     /**
      * Why a blend of [edges] that could not be made is refused, where one of them turns round a corner tighter than the
-     * blend is wide: an arc of a smaller radius than the blend's size, as a flat face's rim round an upright edge
-     * rounded by less. No blend of that size runs round the arc: the straight blends either side of it run on past it
-     * and meet, cutting the corner's own rounding in a crease each ([SectionCut]), and where that could not be made,
-     * or the arc was chosen alone, the message names the tightest such edge and its radius, the size to stay within.
-     * Null where no edge is so tight.
+     * blend is wide: an arc of a smaller radius than the blend's size that turns round the body, as a flat face's rim
+     * round an upright edge rounded by less. No blend of that size runs round the arc: the straight blends either side
+     * of it run on past it and meet, cutting the corner's own rounding in a crease each ([SectionCut]), and where the
+     * arc does not run on into straight blended edges, or was chosen alone, the message names the tightest such edge
+     * and its radius, the size to stay within. An arc the body turns round, as inside an elbow, is never too tight: the
+     * blend's path there is wider than the arc. Null where no edge is so tight.
      */
     private fun tightCorner(body: Body, edges: List<Edge>, section: Section, tolerance: Tolerance): Failure? {
         val radiusOf = { edge: Edge -> (edge.curve as? Circle)?.radius?.takeIf { !edge.isClosed } }
+        val besideOf = { edge: Edge -> body.faces.filter { edge in it.edges } }
         val tight = edges.filter { edge -> radiusOf(edge)?.let { it < section.size - tolerance.linear } == true }
+            .filter { edge -> besideOf(edge).let { it.size == 2 && SectionCut.turnsRoundBody(it[0], it[1]) } }
             .minByOrNull { radiusOf(it) ?: 0.0 } ?: return null
         val radius = checkNotNull(radiusOf(tight))
-        val beside = body.faces.filter { tight in it.edges }.map { it.name }
+        val beside = besideOf(tight).map { it.name }
         return Failure(
             FailureKind.INVALID_INPUT,
             Message.say(

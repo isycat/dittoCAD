@@ -86,16 +86,26 @@ private fun Body.searches(p: Vec3, direction: Vec3, tolerance: Tolerance): Boole
 }
 
 /** How many faces the ray from [p] passes through, or null when it grazes an edge or a surface and proves nothing. */
-private fun Body.rayCrossings(p: Vec3, direction: Vec3, tolerance: Tolerance): Int? {
+private fun Body.rayCrossings(p: Vec3, direction: Vec3, tolerance: Tolerance): Int? =
+    facesCrossed(p, direction, tolerance)?.sumOf { it.second }
+
+/** Each face near the ray from [p] with how many times the ray passes through it, or null when it grazes an edge or a surface. */
+private fun Body.facesCrossed(p: Vec3, direction: Vec3, tolerance: Tolerance): List<Pair<Face, Int>>? {
     val reach = bounds.size.length + p.distanceTo(bounds.center) + 1.0
     val ray = Line(p, direction)
-    return faceTree.meeting(p, direction, reach, tolerance.linear).map(faces::get).sumOf { face ->
-        val (from, to) = spanNear(face.extent, p, direction, reach, tolerance) ?: return@sumOf 0
-        if (!face.mayMeet(p, direction, from to to, tolerance)) return@sumOf 0
-        face.rayHits(ray, curveSurfaceContact(ray, from, to, face.surface, tolerance), tolerance)
-            ?: return null
+    return faceTree.meeting(p, direction, reach, tolerance.linear).map(faces::get).map { face ->
+        val (from, to) = spanNear(face.extent, p, direction, reach, tolerance) ?: return@map face to 0
+        if (!face.mayMeet(p, direction, from to to, tolerance)) return@map face to 0
+        face to (face.rayHits(ray, curveSurfaceContact(ray, from, to, face.surface, tolerance), tolerance) ?: return null)
     }
 }
+
+/**
+ * The faces the ray that says where [p] lies passes through, each with how many times: what [locate] counted, for a
+ * failure to say how a point came to lie on the side it was given.
+ */
+internal fun Body.crossedFrom(p: Vec3, tolerance: Tolerance): List<Pair<Face, Int>> =
+    RAY_DIRECTIONS.firstNotNullOfOrNull { facesCrossed(p, it, tolerance) }.orEmpty().filter { it.second > 0 }
 
 /**
  * How many faces the ray from [p], a point of [start], passes through after leaving it, or null when it grazes, or meets

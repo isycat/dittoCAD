@@ -83,6 +83,9 @@ private fun browWithASliver(wide: Double) = { from: Vertex, to: Vertex ->
     Brow(pieces.reversed().map(::back), listOf(on(pieces[0]), back(arc), on(pieces[2])), listOf(sliver))
 }
 
+/** A block 20 by 10 by 8 with its back top edge rounded by a B-spline face named fillet, 5 in radius, that lies on its edges. */
+internal fun filletedBlock(): Body = roundedBlock(0.0)
+
 /**
  * A block with one edge along x rounded, as a file brings a fillet: a rational B-spline face, cubic along the edge and
  * a quarter circle across it, between two B-spline curves where it runs into the flat faces and two circular arcs at

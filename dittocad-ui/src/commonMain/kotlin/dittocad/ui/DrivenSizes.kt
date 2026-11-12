@@ -1,6 +1,6 @@
 package dittocad.ui
 
-import dittocad.code.ControlId
+import dittocad.code.Drive
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Line
@@ -52,7 +52,7 @@ enum class SizeField(val label: String) {
  * A size a definition drives: which number it is, by its [label], its expression as written, and where it is drawn.
  * A [measured] one is what the geometry measures where nothing drives it yet; set, it becomes a dimension. One that can
  * be dragged to where it reads best has a [move]. Its number is of [dimension]: a length, or an angle. One a code
- * volume's script writes is that script's [control]. Its [key] tells it from the others shown, which a number that
+ * volume's script computes is set through the number of the script that [drive]s it. Its [key] tells it from the others shown, which a number that
  * drives two sizes shares its label with. One that is an item of a sketch, a dimension, [stands] for it, to be picked.
  */
 class DrivenSize(
@@ -62,7 +62,7 @@ class DrivenSize(
     val measured: Boolean = false,
     val move: SizeMove? = null,
     val dimension: Dimension = Dimension.LENGTH,
-    val control: ControlId? = null,
+    val drive: Drive? = null,
     val key: String = label,
     val stands: SketchItem? = null,
 )
@@ -76,7 +76,7 @@ internal fun keyedApart(sizes: List<DrivenSize>): List<DrivenSize> {
         if (count == 1) {
             size
         } else {
-            with(size) { DrivenSize(label, expression, annotation, measured, move, dimension, control, "$key $count", stands) }
+            with(size) { DrivenSize(label, expression, annotation, measured, move, dimension, drive, "$key $count", stands) }
         }
     }
 }

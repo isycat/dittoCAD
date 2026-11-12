@@ -111,7 +111,8 @@ internal class WebSurface : ModelSurface {
         checkNotNull(view).show(frame)
         // kool takes a new size with the frame after the one it first sees it in: that frame is drawn and not kept.
         val size = canvas.clientWidth to canvas.clientHeight
-        if (size != sized) {
+        val settling = checkNotNull(view).takeUnsettled()
+        if (size != sized || settling) {
             sized = size
             made.renderOnce(time)
         }

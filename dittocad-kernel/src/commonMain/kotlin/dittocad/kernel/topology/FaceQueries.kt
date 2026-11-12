@@ -246,8 +246,8 @@ internal class ParameterRim(private val surface: Surface, private val pieces: Li
     val reach: Pair<Vec2, Vec2> =
         Vec2(low, pieces.minOf { minOf(it.start.y, it.end.y) }) to Vec2(high, pieces.maxOf { maxOf(it.start.y, it.end.y) })
 
-    /** The whole turns of the surface each loop closes on from where it began: none on a surface that does not repeat. */
-    val turns: List<Int> get() = pieces.mapNotNull { it.closing?.turns }
+    /** Each loop on a surface that repeats: the v it closes at, where it began, and the whole turns it closes on. */
+    val closes: List<Pair<Double, Int>> get() = pieces.mapNotNull { piece -> piece.closing?.let { piece.end.y to it.turns } }
 
     /**
      * The u the boundary is drawn at along [coedge], running on round its loop: at a parameter of its curve, the turn

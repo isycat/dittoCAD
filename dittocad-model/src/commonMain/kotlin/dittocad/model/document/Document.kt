@@ -701,8 +701,32 @@ data class Document(
      * needs to say as much.
      */
     val decimals: Int = DECIMALS,
+    /** The joints holding parts to each other. */
+    val joints: List<Joint> = emptyList(),
+    /** Where parts are placed, as joints last placed them or a move left them; a part without one stands as it is made. */
+    val places: List<PartPlace> = emptyList(),
+    /** The drawings of its parts, each made again from its part as it is evaluated. */
+    val drawings: List<Drawing> = emptyList(),
+    val nextDrawing: Int = 1,
 ) {
     fun part(id: PartId): Part = parts.first { it.id == id }
+
+    fun drawing(id: DrawingId): Drawing = drawings.first { it.id == id }
+
+    /** Adds an empty drawing of [part] with a new id; returns the document and the id. */
+    fun addingDrawing(name: String, part: PartId): Pair<Document, DrawingId> {
+        val id = DrawingId("D$nextDrawing")
+        return copy(drawings = drawings + Drawing(id, name, part), nextDrawing = nextDrawing + 1) to id
+    }
+
+    /** The document with drawing [id] changed by [change], which keeps its id. */
+    fun updatingDrawing(id: DrawingId, change: (Drawing) -> Drawing): Document = copy(
+        drawings = drawings.map { drawing ->
+            if (drawing.id == id) change(drawing).also { require(it.id == id) { "drawing $id cannot become ${it.id}" } } else drawing
+        },
+    )
+
+    fun removingDrawing(id: DrawingId): Document = copy(drawings = drawings.filterNot { it.id == id })
 
     /** Adds an empty part with a new id; returns the document and the id. */
     fun addingPart(name: String): Pair<Document, PartId> {
@@ -717,7 +741,12 @@ data class Document(
         },
     )
 
-    fun removingPart(id: PartId): Document = copy(parts = parts.filterNot { it.id == id })
+    /** The document without part [id], and without the joints that hold it and where it was placed. */
+    fun removingPart(id: PartId): Document = copy(
+        parts = parts.filterNot { it.id == id },
+        joints = joints.filterNot { it.a.part == id || it.b.part == id },
+        places = places.filterNot { it.part == id },
+    )
 
     /** The document with its parameter [name], which every part can read, set to [expression]; added when it has none. */
     fun withParameter(name: String, expression: String): Document = copy(parameters = parameters.setting(name, expression))
@@ -757,8 +786,13 @@ data class Document(
         // edge of the model, which they follow until unlinked, version 52 code features that read faces, version 53
         // equation curves in sketches, drawn by a formula from an anchor, version 54 flat faces turned about an edge,
         // version 55 faces turned about any line, an edge, a round face's axis, a construction line or X, Y or Z, and
-        // version 56 faces held to another: parallel, at a distance, or in its plane.
-        const val VERSION = 57
+        // version 56 faces held to another: parallel, at a distance, or in its plane, version 57 round faces held on an
+        // axis, touching or at a size, version 58 joints between parts and where parts are placed, and version 59 stops
+        // on how far parts slide or turn, version 60 joints perpendicular, tangent and fixed, and version 61 drawings: views
+        // of a part on a sheet, made again from the part each time, with dimensions naming its edges; version 62
+        // joint ends at a part's or an element's origin, version 63 stops held at a size between them, version 64 where
+        // a drawing's dimension was dragged to.
+        const val VERSION = 64
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

@@ -183,7 +183,7 @@ class CodeOperationsTest {
             operation = listed,
         )
         val drill = Part().adding("drill", cutting).first.feature(FeatureId("F1"))
-        val code = assertIs<Conversion.Converted>(Conversions(scripts).toCode(drill, emptyMap())).definition
+        val code = assertIs<Conversion.Converted>(Conversions(scripts).toCode(drill)).definition
         assertEquals(listed, assertIs<CodeFeature>(code).operation)
         val back = assertIs<Conversion.Converted>(Conversions(scripts).toVisual(code, emptyMap())).definition
         assertEquals(listed, back.operation)

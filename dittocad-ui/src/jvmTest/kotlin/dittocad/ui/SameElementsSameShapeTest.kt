@@ -44,7 +44,8 @@ class SameElementsSameShapeTest {
         }.sorted()
     }
 
-    private fun fresh() = Session(SampleModel.document(), SampleModel.TITLE)
+    // The block's height set by a parameter of the part, so pulling its top adds the extension these ways order.
+    private fun fresh() = Session(sampleWithRisingBlock(), SampleModel.TITLE)
 
     @Test
     fun everyWayToTheSameElementsGivesTheSameShape() {

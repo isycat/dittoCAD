@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
 
 /**
  * Drives a headless browser over the DevTools protocol from a script, one step per line: open URL, click X Y [MODS],
- * drag X0 Y0 X1 Y1, key NAME [MODS], type TEXT, gap MS, wait MS, shot FILE, eval EXPRESSION (its value printed), console (what the page logs from then on is printed). Started by tools/browser-check.ps1.
+ * drag X0 Y0 X1 Y1, key NAME [MODS], type TEXT, gap MS, wait MS, shot FILE, eval EXPRESSION (its value printed), console (what the page logs from then on is printed), size WIDTH HEIGHT [SCALE] (the page's size and pixel ratio). Started by tools/browser-check.ps1.
  */
 public class Drive {
     static WebSocket ws;
@@ -62,6 +62,7 @@ public class Drive {
             switch (p[0]) {
                 case "open" -> send("Page.navigate", "{\"url\":\"" + rest + "\"}");
                 case "gap" -> gap = Long.parseLong(rest);
+                case "size" -> { String[] wh = rest.split(" "); send("Emulation.setDeviceMetricsOverride", "{\"width\":" + wh[0] + ",\"height\":" + wh[1] + ",\"deviceScaleFactor\":" + (wh.length > 2 ? wh[2] : "1") + ",\"mobile\":false}"); }
                 case "console" -> { console = true; send("Runtime.enable", "{}"); send("Log.enable", "{}"); }
                 case "wait" -> Thread.sleep(Long.parseLong(rest));
                 case "drag" -> {

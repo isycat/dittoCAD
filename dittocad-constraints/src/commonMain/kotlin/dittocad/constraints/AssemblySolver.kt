@@ -13,6 +13,7 @@ data class Assembly(
     val grounded: Set<PartId>,
     val relations: List<Relation>,
     val limits: List<AngleLimit> = emptyList(),
+    val slides: List<LinearLimit> = emptyList(),
 )
 
 /** One way a part can still move: a translation along [direction], or a rotation about the line through [point]. */
@@ -64,7 +65,7 @@ class AssemblySolver(private val tolerance: Double = 1e-9) {
         fun pulled(within: Assembly) =
             relax(within, relax(within, assembly.placements, goals, RELAXED_WEIGHT).placements, emptyList()).placements
         val unstopped = pulled(assembly)
-        val stops = assembly.limits.mapNotNull { stopFor(it, unstopped) }
+        val stops = assembly.limits.mapNotNull { stopFor(it, unstopped) } + assembly.slides.mapNotNull { stopFor(it, unstopped) }
         val placements = if (stops.isEmpty()) unstopped else pulled(assembly.copy(relations = assembly.relations + stops))
         return place(assembly.copy(placements = placements))
     }
@@ -150,7 +151,13 @@ class AssemblySolver(private val tolerance: Double = 1e-9) {
         placements + free.mapIndexed { index, part ->
             val (spin, shift) = step.partMotion(index)
             val transform = placements.getValue(part)
-            val rotated = if (spin == Vec3.ZERO) transform else Transform.rotation(spin, spin.length, transform.translation) after transform
+            val rotated = if (spin.length <=
+                STEP_FLOOR
+            ) {
+                transform
+            } else {
+                Transform.rotation(spin, spin.length, transform.translation) after transform
+            }
             part to (Transform.translation(shift) after rotated)
         }
 
@@ -182,6 +189,16 @@ class AssemblySolver(private val tolerance: Double = 1e-9) {
                 relation.a.placed(at(relation.a)).position.distanceTo(relation.b.placed(at(relation.b)).position) -
                     relation.distance,
             )
+            is Relation.Offset -> listOf(offsetOf(relation.a, relation.b, placements) - relation.distance)
+            is Relation.Tangent -> {
+                val plane = relation.a.placed(at(relation.a))
+                val axis = relation.b.placed(at(relation.b))
+                listOf(((axis.origin - plane.origin) dot plane.normal) - relation.radius, axis.direction dot plane.normal)
+            }
+            is Relation.Fixed -> {
+                val (a, b) = at(relation.a) to at(relation.b)
+                listOf(Vec3.ZERO, Vec3.X, Vec3.Y).flatMap { p -> components(b.point(p) - a.point(relation.relative.point(p))) }
+            }
             is Relation.Angle -> listOf(
                 (relation.a.placed(at(relation.a)).direction dot relation.b.placed(at(relation.b)).direction) -
                     cos(relation.angle),
@@ -199,6 +216,21 @@ class AssemblySolver(private val tolerance: Double = 1e-9) {
             angle < limit.minimum -> Relation.Angle(limit.a, limit.b, abs(limit.minimum))
             else -> null
         }
+    }
+
+    /** A stop at the limit [limit] passes, or null when the placement keeps within it. */
+    private fun stopFor(limit: LinearLimit, placements: Map<PartId, Transform>): Relation? {
+        val distance = offsetOf(limit.a, limit.b, placements)
+        return when {
+            distance > limit.maximum -> Relation.Offset(limit.a, limit.b, limit.maximum)
+            distance < limit.minimum -> Relation.Offset(limit.a, limit.b, limit.minimum)
+            else -> null
+        }
+    }
+
+    private fun offsetOf(a: Reference.PlaneFace, b: Reference.Point, placements: Map<PartId, Transform>): Double {
+        val plane = a.placed(placements.getValue(a.part))
+        return (b.placed(placements.getValue(b.part)).position - plane.origin) dot plane.normal
     }
 
     private fun signedAngle(limit: AngleLimit, placements: Map<PartId, Transform>): Double {

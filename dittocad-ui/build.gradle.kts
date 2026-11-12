@@ -18,6 +18,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":dittocad-model"))
+            api(project(":dittocad-drawing"))
             api(project(":dittocad-code-kotlin"))
             api(project(":dittocad-viewport"))
             api(project(":dittocad-constraints"))

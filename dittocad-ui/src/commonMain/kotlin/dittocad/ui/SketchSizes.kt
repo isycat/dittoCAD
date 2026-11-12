@@ -86,7 +86,7 @@ fun SketchSize.dragged(session: Session, feature: FeatureId, camera: Camera, fra
             session.editSketch(feature) { place(it, point) }
         }
     })
-    return with(shown) { DrivenSize(label, expression, annotation, measured, move, dimension, control, key, stands) }
+    return with(shown) { DrivenSize(label, expression, annotation, measured, move, dimension, drive, key, stands) }
 }
 
 private fun measuredSizes(sketch: SketchDefinition, solved: SolvedSketch): List<SketchSize> {

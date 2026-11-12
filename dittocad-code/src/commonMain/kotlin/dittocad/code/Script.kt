@@ -171,27 +171,6 @@ data class Control(
 enum class Size { WIDTH, DEPTH, HEIGHT, RADIUS }
 
 /**
- * The control that sets [size] of the primitive named [primitive] (the stem of its faces' names, as `block.box0`): the
- * literal written there, or the literal a parameter of the same script named there is declared as. Null when the size
- * is computed or a model parameter sets it.
- */
-fun Script.controlDriving(primitive: String, size: Size): Control? {
-    val extrusion = declarations.bodies.flatMap { it.solid.extrusions }.firstOrNull { it.name == primitive } ?: return null
-    val expression = when (size) {
-        Size.HEIGHT -> extrusion.distance
-        Size.WIDTH -> (extrusion.profile as? Profile.Rectangle)?.width
-        Size.DEPTH -> (extrusion.profile as? Profile.Rectangle)?.height
-        Size.RADIUS -> (extrusion.profile as? Profile.Circle)?.radius
-    }
-    val literal = when (expression) {
-        is Expression.Literal -> expression
-        is Expression.Name -> declarations.parameters.firstOrNull { it.name == expression.name }?.value as? Expression.Literal
-        else -> null
-    }
-    return literal?.control?.let { id -> controls.firstOrNull { it.id == id } }
-}
-
-/**
  * A language scripts are written in. A front end turns its source into the model's own structures and writes them back
  * as source, and helps edit it ([Assist]); evaluation, caching, identities and dual editing never depend on the language.
  */

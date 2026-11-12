@@ -502,6 +502,12 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
                 val (x, y, z) = lengths(args, "move", "x", "y", "z")
                 solid(Solid.Moved(solidOf(subject), Point(x.expression, y.expression, z.expression)), i)
             },
+            member(s, "on", s, listOf("plane" to ScriptType.PLANE.written)) { i, subject, args ->
+                val facing = facingOf(args[0])
+                val drawn = (solidOf(subject) as? Solid.Extrusion)?.takeIf { it.plane == Plane.XY && !facing.flipped }
+                    ?: throw ScriptFailure("on draws a box or a cylinder as made on XY, XZ or YZ", i.providedCallPosition)
+                solid(drawn.copy(plane = facing.plane), i)
+            },
             member(s, "rotateZ", s, listOf("angle" to a)) { i, subject, args ->
                 solid(Solid.Rotated(solidOf(subject), Axis.Z, measure(args[0]).also { run.role(it, "rotateZ.angle") }.expression), i)
             },

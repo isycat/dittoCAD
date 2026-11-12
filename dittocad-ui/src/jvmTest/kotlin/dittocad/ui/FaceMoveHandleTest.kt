@@ -16,7 +16,8 @@ import kotlin.test.assertNotNull
  * handle; any other adds a face move of it, and dragging it again changes that face move, as one edit a drag.
  */
 class FaceMoveHandleTest {
-    private val sample = Session(SampleModel.document(), SampleModel.TITLE)
+    // The block's height set by a parameter of the part: no number of its script moves its top.
+    private val sample = Session(sampleWithRisingBlock(), SampleModel.TITLE)
     private val plate = FeatureId("F1")
     private val block = FeatureId("F2")
 

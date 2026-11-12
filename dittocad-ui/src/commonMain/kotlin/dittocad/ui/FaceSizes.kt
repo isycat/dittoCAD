@@ -186,8 +186,8 @@ internal fun sameSize(a: Annotation, b: Annotation.Span): Boolean {
 
 /** Sets the number [size] stands for, of extrusion [feature], or the literal of code volume [feature]'s script, to [expression]. */
 internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, expression: String) {
-    size.control?.let { control ->
-        ControlValue.parse(expression)?.let { setControl(feature, control, it) }
+    size.drive?.let { drive ->
+        drivenSetting(drive, expression)?.let { setControl(feature, drive.control.id, it) }
         return
     }
     update(feature) {

@@ -42,7 +42,10 @@ import javax.imageio.ImageIO
  */
 fun main(args: Array<String>) {
     val launch = Launch.of(args)
+    if (launch.orbitCheck != null) System.setProperty("dittocad.frameStats", "true")
     launch.gpuCheck?.let { gpuCheck(it, launch.files) }
+    launch.uiCheck?.let { uiCheck(it, launch.files) }
+    if (launch.windowCheck) windowCheck(launch.files)
     launch.snapshot?.let { return writeSnapshots(it, launch.files) }
     val kept = Path.of(System.getProperty("user.home"), ".dittocad")
     val timings = kept.resolve("opening-timings")
@@ -51,7 +54,7 @@ fun main(args: Array<String>) {
     var frame: java.awt.Window? = null
     val preferences = FilePreferences(kept.resolve("preferences.properties"))
     val engine = EngineThread()
-    val drawing = if (launch.gpuSurface) surfaceDrawing() else gpuDrawing()
+    val drawing = if (launch.gpuReadback) gpuDrawing() else surfaceDrawing { frame }
     val workspace = Workspace(null, preferences, DesktopFiles { frame }, engine, WindowsFileOpeners.here(), drawing)
     launch.files.forEach { workspace.files?.request(FileRequest.OpenAt(File(it).absolutePath)) }
     card.step(OPENING_WINDOW)
@@ -72,10 +75,50 @@ fun main(args: Array<String>) {
                 repeat(2) { withFrameNanos { } }
                 card.close()
             }
+            launch.orbitCheck?.let { seconds ->
+                LaunchedEffect(Unit) {
+                    orbitCheck(workspace, seconds, window)
+                    exitApplication()
+                }
+            }
             App(workspace, titleBar, icon, quit = ::exitApplication)
         }
     }
 }
+
+/** How long the orbit check waits for the file to open and be evaluated before it turns the view. */
+private const val ORBIT_SETTLE_MILLIS = 4000L
+
+/** How far the orbit check turns the view each window frame, in radians. */
+private const val ORBIT_STEP = 0.01
+
+/**
+ * Turns the view of [workspace]'s front part a step every window frame, for [seconds] seconds with [window] as it
+ * opened, as long again with it filling the screen, and as long again with it put back, and prints how many window
+ * frames each was; the frames the GPU showed are printed each second (dittocad.frameStats).
+ */
+private suspend fun orbitCheck(workspace: Workspace, seconds: Int, window: java.awt.Frame) {
+    kotlinx.coroutines.delay(ORBIT_SETTLE_MILLIS)
+    val session = checkNotNull(workspace.front) { "--orbit-check needs a file to open" }
+    listOf(
+        "as opened" to java.awt.Frame.NORMAL,
+        "filling the screen" to java.awt.Frame.MAXIMIZED_BOTH,
+        "put back" to java.awt.Frame.NORMAL,
+    ).forEach { (name, state) ->
+        window.extendedState = state
+        val start = System.nanoTime()
+        var frames = 0
+        while (System.nanoTime() - start < seconds * NANOS_IN_SECOND) {
+            withFrameNanos { session.view.camera = session.view.camera.orbited(ORBIT_STEP, 0.0) }
+            frames++
+        }
+        println(
+            "orbit check, $name (${window.width} x ${window.height}): $frames window frames in $seconds s, ${frames / seconds} a second",
+        )
+    }
+}
+
+private const val NANOS_IN_SECOND = 1_000_000_000L
 
 /** Opens [files] in a workspace of their own, the last in front, and draws what [snapshot] asks for. */
 private fun writeSnapshots(snapshot: Launch.Snapshot, files: List<String>) {
@@ -115,7 +158,7 @@ fun writeSnapshot(workspace: Workspace, file: File, width: Int = 1440, height: I
 private const val SETTLE_NANOS = 100_000_000L
 
 /** The window a snapshot is a picture of: its title bar is drawn as the window's own, and its buttons are never pressed. */
-private object PictureWindow : TitleBarWindow {
+internal object PictureWindow : TitleBarWindow {
     override val isMaximized = false
 
     override fun minimize() = Unit

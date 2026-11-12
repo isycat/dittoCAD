@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Architecture
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -69,6 +70,8 @@ import dittocad.model.document.CodeFeature
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.DraftFeature
+import dittocad.model.document.Drawing
+import dittocad.model.document.DrawingId
 import dittocad.model.document.Element
 import dittocad.model.document.ElementId
 import dittocad.model.document.ExtrudeFeature
@@ -106,6 +109,7 @@ const val PART_ROW = "part-row"
 const val ELEMENT_ROW = "element-row"
 const val VOLUME_ROW = "volume-row"
 const val PIECE_ROW = "piece-row"
+const val DRAWING_ROW = "drawing-row"
 
 /** A volume shaping a body: the feature whose volume it is, and whether it adds to the body or takes from it. */
 data class Volume(val feature: FeatureId, val adds: Boolean)
@@ -174,7 +178,7 @@ val LocalRowMenu = staticCompositionLocalOf<(Offset) -> Unit> { {} }
  * construction geometry, is hidden and shown from its row. Pointing at a row lights what it stands for in the viewport, and a click selects it.
  */
 @Composable
-fun ElementsContent(session: Session) {
+fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
     // Elements stand folded until opened; one something is carried into opens to show it.
     val opened = remember { mutableStateMapOf<ElementId, Boolean>() }
     // What is to be renamed is shown to rename in: every element round it opens.
@@ -197,6 +201,8 @@ fun ElementsContent(session: Session) {
                     PartRow(session, part, editing)
                     if (editing) ScopeRows(session, session.view.editing, depth = 1, opened)
                 }
+                // The document's drawings after its parts, each opened in a tab of its own.
+                session.document.drawings.forEach { drawing -> DrawingRow(drawing) { openDrawing(drawing.id) } }
             }
             // Where a carried row would go between others.
             val accent = MaterialTheme.colorScheme.primary
@@ -207,6 +213,25 @@ fun ElementsContent(session: Session) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DrawingRow(drawing: Drawing, open: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = ROW_HEIGHT).clip(MaterialTheme.shapes.small).clickable(onClick = open)
+            .testTag("$DRAWING_ROW:${drawing.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RowIcon(Icons.Outlined.Architecture, MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            drawing.name,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        PanelButton(Icons.Outlined.Edit, "Open", onClick = open)
     }
 }
 
@@ -231,11 +256,13 @@ private fun ScopeRows(session: Session, scope: ElementId?, depth: Int, opened: M
     // another stands under it, a step further in. Then the elements and volumes in the order they apply, which dragging
     // their rows sets.
     val listed = session.listed(scope)
-    val sketches = listed.mapNotNull { item -> part.features.firstOrNull { item is Selection.Feature && it.id == item.id } }
+    // Looked up by id, never by scanning: a part of thousands of volumes lists them on every edit, as each frame of a drag.
+    val sketches = listed.mapNotNull { item -> (item as? Selection.Feature)?.let { part.featureOrNull(it.id) } }
         .filter { it.definition is SketchFeature }
+    val sketchIds = sketches.mapTo(HashSet()) { it.id }
     val parentOf = { feature: Feature -> (feature.definition as? SketchFeature)?.sketch?.parent }
     fun nested(parent: FeatureId?, level: Int): List<Pair<Feature, Int>> =
-        sketches.filter { sketch -> parentOf(sketch).let { it == parent || (parent == null && sketches.none { s -> s.id == it }) } }
+        sketches.filter { sketch -> parentOf(sketch).let { it == parent || (parent == null && it !in sketchIds) } }
             .flatMap { listOf(it to level) + nested(it.id, level + 1) }
     nested(null, 0).forEach { (sketch, level) ->
         VolumeRow(session, sketch, depth + level)
@@ -244,10 +271,11 @@ private fun ScopeRows(session: Session, scope: ElementId?, depth: Int, opened: M
     }
     // An edit of one piece of a split stands under that piece, on its branch of the fork, not among the rest.
     val pieceEdits = part.features.filter { it.element == scope && pieceOf(it) in session.evaluation.derived }
-    listed.filterNot { item -> sketches.any { item == Selection.Feature(it.id) } || pieceEdits.any { item == Selection.Feature(it.id) } }
+    val pieceEditIds = pieceEdits.mapTo(HashSet()) { it.id }
+    listed.filterNot { item -> item is Selection.Feature && (item.id in sketchIds || item.id in pieceEditIds) }
         .forEach { item ->
             when (item) {
-                is Selection.Element -> part.elements.firstOrNull { it.id == item.id }?.let { ElementRows(session, it, depth, opened) }
+                is Selection.Element -> part.elementsById[item.id]?.let { ElementRows(session, it, depth, opened) }
                 is Selection.Feature -> part.featureOrNull(item.id)?.let { feature ->
                     VolumeRow(session, feature, depth)
                     SketchElementRows(session, feature.id, STEP * depth)

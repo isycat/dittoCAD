@@ -30,6 +30,12 @@ internal fun Surface.beyond(p: Vec3): Double {
     return (offset - normal * (offset dot normal)).length
 }
 
+/** Whether the nearest points to [p] and [q] lie on one part of a surface that has a border, with no gap of it between. */
+internal fun Surface.joined(p: Vec3, q: Vec3): Boolean = this !is BSplineSurface || joined(p, q)
+
+/** Whether neither surface's nearest point jumps a gap between [p] and [q]: past it the curve is another, on another slope. */
+internal fun Meeting.joined(p: Vec3, q: Vec3): Boolean = first.joined(p, q) && second.joined(p, q)
+
 /** Where two surfaces meet: what every branch of their curve asks of both at once. */
 internal class Meeting(val first: Surface, val second: Surface) {
     /** How far [p] lies past the border of either surface, the further of the two. */
@@ -51,16 +57,17 @@ internal class Meeting(val first: Surface, val second: Surface) {
 
     /**
      * A proven bound on the curvature of the curve between its points [p] and [q], or null where the surfaces cannot
-     * be shown to cross all along it or the piece may bend by more than [PIECE_BEND]. The curvature vector lies across
-     * the curve, its share along each surface's normal that surface's normal curvature, so it is at most the sum of the
-     * surfaces' curvatures over the sine of their crossing angle; that sine changes no faster than the normals turn.
+     * be shown to cross all along it, the piece may bend by more than [PIECE_BEND], or a surface's nearest point jumps
+     * a gap between them. The curvature vector lies across the curve, its share along each surface's normal that
+     * surface's normal curvature, so it is at most the sum of the surfaces' curvatures over the sine of their crossing
+     * angle; that sine changes no faster than the normals turn.
      */
     fun pieceCurvature(p: Vec3, q: Vec3): Double? {
         val chord = p.distanceTo(q)
         val middle = (p + q) * HALF
         val bending = first.curvatureBound(middle, chord) + second.curvatureBound(middle, chord)
         val crossing = minOf(crossingSine(p), crossingSine(q)) - bending * chord * ARC_PER_CHORD
-        return (bending / crossing).takeIf { crossing > 0.0 && it * chord * ARC_PER_CHORD <= PIECE_BEND }
+        return (bending / crossing).takeIf { crossing > 0.0 && it * chord * ARC_PER_CHORD <= PIECE_BEND && joined(p, q) }
     }
 
     /**
@@ -68,7 +75,10 @@ internal class Meeting(val first: Surface, val second: Surface) {
      * settle. Both signed distances and the plane's are linear to first order, so it converges quadratically wherever
      * the surfaces cross.
      */
-    fun projection(near: Vec3, direction: Vec3): Vec3? = settled(near) { p ->
+    fun projection(near: Vec3, direction: Vec3): Vec3? = settled(near, inPlane(near, direction))
+
+    /** Newton's step from a point towards the curve's point in the plane through [near] square to [direction]. */
+    private fun inPlane(near: Vec3, direction: Vec3): (Vec3) -> Vec3 = { p ->
         val na = first.gradient(p)
         val nb = second.gradient(p)
         val across = nb cross direction
@@ -76,8 +86,13 @@ internal class Meeting(val first: Surface, val second: Surface) {
             (na dot across)
     }
 
-    /** The curve's point in the plane through [near] square to [direction]; a failure where it is not settled on. */
-    fun projectOnto(near: Vec3, direction: Vec3): Vec3 = projection(near, direction) ?: unsettled(near)
+    /**
+     * The curve's point in the plane through [near] square to [direction]; a failure where it is not settled on, which
+     * says how long the last steps taken still were: steps that shrink too slowly, that go back and forth, and that
+     * wander are told apart by them.
+     */
+    fun projectOnto(near: Vec3, direction: Vec3): Vec3 = projection(near, direction)
+        ?: unsettled(near, stepping(near, inPlane(near, direction)).toList().takeLast(STEPS_SAID))
 
     /** The point of the curve nearest [near], by Newton's method with least-norm steps, or null where it does not settle. */
     fun nearest(near: Vec3): Vec3? = settled(near) { p ->
@@ -119,17 +134,22 @@ internal class Meeting(val first: Surface, val second: Surface) {
 
     /** Applies the Newton [step] from [near] until a step is negligible against the coordinates, or gives up. */
     private fun settled(near: Vec3, step: (Vec3) -> Vec3): Vec3? =
-        generateSequence(near to Double.MAX_VALUE) { (p, _) -> step(p).let { (p - it) to it.length } }
-            .drop(1)
-            .take(NEWTON_STEPS)
-            .firstOrNull { (p, length) -> length <= SETTLED * (1.0 + p.largestComponent) }
-            ?.first
+        stepping(near, step).firstOrNull { (p, length) -> length <= SETTLED * (1.0 + p.largestComponent) }?.first
+
+    /**
+     * The points the Newton [step] leads through from [near], each with the length of the step that reached it. They
+     * end where a step is no number, as where the surfaces' normals are parallel: there is no point to go on from.
+     */
+    private fun stepping(near: Vec3, step: (Vec3) -> Vec3): Sequence<Pair<Vec3, Double>> =
+        generateSequence(near to Double.MAX_VALUE) { (p, _) -> step(p).takeIf { it.length.isFinite() }?.let { (p - it) to it.length } }
+            .drop(1).take(NEWTON_STEPS)
 
     private companion object {
         const val HALF = 0.5
         const val START_KNOTS = 32
         const val MAX_HALVINGS = 40
         const val NEWTON_STEPS = 40
+        const val STEPS_SAID = 3
 
         /** A Newton step this small against the coordinates leaves an error of its square: the step lands on the curve. */
         const val SETTLED = 1e-12
@@ -151,14 +171,37 @@ internal fun Meeting.lost(near: Vec3, how: Message): Nothing {
     )
 }
 
-/** The failure where Newton's method does not settle on the curve from [near]. */
-private fun Meeting.unsettled(near: Vec3): Nothing = lost(
+/**
+ * The failure where Newton's method does not settle on the curve from [near], a point how far off the surfaces and how
+ * far past the border of one, with its [last] points and the lengths of the steps to them where those are given.
+ */
+private fun Meeting.unsettled(near: Vec3, last: List<Pair<Vec3, Double>> = emptyList()): Nothing = lost(
     near,
     Message.say(
-        "Newton's method did not settle on it from {} off the surfaces",
+        "Newton's method did not settle on it from {} off the surfaces and {} past a border",
         Message.Size.Length(maxOf(abs(first.signedDistance(near)), abs(second.signedDistance(near)))),
-    ),
+        Message.Size.Length(beyond(near)),
+    ) +
+        last.fold(Message.of(if (last.isEmpty()) "" else ", its last steps")) { said, (_, step) ->
+            said + Message.say(" {}", Message.Size.Length(step))
+        } +
+        (last.takeLast(2).map { it.first }.takeIf { it.size == 2 }?.let { (a, b) -> foundAt(a, b) } ?: Message.of("")),
 )
+
+/**
+ * What each surface finds at the last two points [a] and [b] of a search that does not settle: how far it lies from
+ * each, and how far apart its nearest points to them are. Nearest points far further apart than the two points are two
+ * places of the surface taken in turn; near ones, with distances that do not follow the step, are a slope misread.
+ */
+private fun Meeting.foundAt(a: Vec3, b: Vec3): Message =
+    listOf(first, second).fold(Message.say("; its last two points lie {} apart", Message.Size.Length(a.distanceTo(b)))) { said, surface ->
+        said + Message.say(
+            ", a surface {} and {} from them with its nearest points {} apart",
+            Message.Size.Length(surface.signedDistance(a)),
+            Message.Size.Length(surface.signedDistance(b)),
+            Message.Size.Length(surface.point(surface.parameters(a)).distanceTo(surface.point(surface.parameters(b)))),
+        )
+    }
 
 /** Surfaces whose normals lie this near each other touch, as nearly as normals a metre from the origin are known. */
 private const val TOUCHING_SINE = 1e-6

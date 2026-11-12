@@ -17,7 +17,8 @@ import kotlin.math.max
  * normals' spreads cannot close the angle between them, holds the curve only as arcs that cross it, and projecting its
  * centre onto both surfaces seeds them. Each seed not on a branch traced already starts one, marched both ways with
  * every piece's bend proven, until the branch closes or leaves the region. A surface with a border is met a little way
- * past it and no further ([Meeting.beyond]): out there it is no surface, only its slope at the border carried on.
+ * past it and no further ([Meeting.beyond]): out there it is no surface, only its slope at the border carried on, and
+ * where its nearest point jumps to another part of the border ([Meeting.joined]) the curve ends short of the jump.
  */
 internal fun tracedBranches(a: Surface, b: Surface, region: Aabb): SurfaceIntersection.Curves {
     val meeting = Meeting(a, b)
@@ -102,15 +103,30 @@ private class Cover(private val meeting: Meeting, private val region: Aabb) {
         val angle = acos((a.gradient(centre) dot b.gradient(centre)).coerceIn(-1.0, 1.0))
         val crossing = flat && angle > spread && angle < PI - spread
         return when {
-            crossing -> listOfNotNull(
-                meeting.nearest(centre)?.takeIf { it.distanceTo(centre) <= 2 * radius && meeting.beyond(it) <= margin }
-                    ?.let { Found.Seed(it, radius) },
-            )
+            crossing -> meeting.nearest(centre)?.takeIf { it.distanceTo(centre) <= 2 * radius }?.let { on ->
+                when {
+                    followed(on) -> listOf(Found.Seed(on, radius))
+                    // Past a border by less than the cell is wide, the curve may come back onto the surface within the cell.
+                    radius > smallest && meeting.beyond(on) <= 2 * radius -> halves(box).flatMap(::cell)
+                    else -> emptyList()
+                }
+            }.orEmpty()
             // Past a border the surfaces touch nowhere: a point of either within the cell would leave its centre nearer the border.
             radius <= smallest -> listOfNotNull(Found.Unresolved(centre).takeIf { meeting.beyond(centre) <= radius })
             else -> halves(box).flatMap(::cell)
         }
     }
+
+    /**
+     * Whether a curve is followed as far as its point [p]: past a border no further than the margin, and not to within
+     * [SEED_CLEAR] shortest steps of where a nearest point jumps, which is further than any walk stops short of the jump.
+     */
+    private fun followed(p: Vec3): Boolean = meeting.beyond(p).let { out ->
+        out <= 0.0 || (out <= margin && clearOfJumps(p, meeting.tangentAt(p, a.gradient(p) cross b.gradient(p))))
+    }
+
+    private fun clearOfJumps(p: Vec3, along: Vec3): Boolean =
+        listOf(along, -along).all { meeting.joined(p, p + it * (margin * NEAR_JUMP * SEED_CLEAR)) }
 
     /** The cell split across each side at least half as long as its longest, so cells stay near cubes. */
     private fun halves(box: Aabb): List<Aabb> {
@@ -141,6 +157,7 @@ private class Cover(private val meeting: Meeting, private val region: Aabb) {
         const val SMALLEST_CELL = 1e-7
         const val MAX_CELLS = 2_000_000
         const val CORNERS = 8
+        const val SEED_CLEAR = 4
     }
 }
 
@@ -148,7 +165,7 @@ private class Cover(private val meeting: Meeting, private val region: Aabb) {
  * Walks a branch from a seed with steps whose bend is proven, both ways, until it closes or leaves the region. Past a
  * surface's border it leaves at [PAST_BORDER] of the region's size, or sooner where it can go no further: the nearest
  * point of a surface that comes round near itself, as a spring's coils do, jumps from one part of its border to
- * another out there, and the curve followed ends in mid air.
+ * another out there, and the curve followed ends in mid air, within [NEAR_JUMP] of the margin of the jump.
  */
 internal class Marcher(private val meeting: Meeting, region: Aabb) {
     private val a = meeting.first
@@ -217,11 +234,12 @@ internal class Marcher(private val meeting: Meeting, region: Aabb) {
 
     /**
      * The longest step, halving from an eighth of the region, whose bend is proven and whose end turns little from here;
-     * null where there is none past a surface's border, and the curve ends.
+     * null where there is none past a surface's border, however short a step that matters there, and the curve ends.
      */
     private fun step(here: Vec3, heading: Vec3): Pair<Vec3, Double>? {
         val sine = meeting.crossingSine(here)
-        return generateSequence(reach * FIRST_STEP) { it / 2 }.take(MAX_HALVINGS).filter { length ->
+        val shortest = if (meeting.beyond(here) > reach * OFF_SURFACE) margin * NEAR_JUMP else 0.0
+        return generateSequence(reach * FIRST_STEP) { it / 2 }.take(MAX_HALVINGS).takeWhile { it >= shortest }.filter { length ->
             length * (a.curvatureBound(here, length) + b.curvatureBound(here, length)) <= PIECE_BEND * sine
         }.firstNotNullOfOrNull { length ->
             meeting.projection(here + heading * length, heading)?.let { next ->
@@ -229,14 +247,7 @@ internal class Marcher(private val meeting: Meeting, region: Aabb) {
                     (meeting.tangentAt(next, heading) dot heading) > TURN_LIMIT
                 }?.let { next to it }
             }
-        }
-            ?: if (meeting.beyond(here) >
-                reach * OFF_SURFACE
-            ) {
-                null
-            } else {
-                meeting.lost(here, Message.of("no step along it from there, however short, was proven"))
-            }
+        } ?: if (shortest > 0.0) null else meeting.lost(here, Message.of("no step along it from there, however short, was proven"))
     }
 
     private companion object {
@@ -254,4 +265,7 @@ internal class Marcher(private val meeting: Meeting, region: Aabb) {
 }
 
 /** How far past a surface's border a curve is followed, against the size of the region it is wanted in. */
-private const val PAST_BORDER = 0.02
+internal const val PAST_BORDER = 0.02
+
+/** The shortest step taken past a border, against how far past it a curve is followed: a walk ends this near a jump. */
+private const val NEAR_JUMP = 1.0 / 64

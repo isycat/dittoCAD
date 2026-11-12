@@ -40,7 +40,7 @@ object BodyCheck {
      */
     fun findings(body: Body, tasks: Tasks, worked: (Body) -> Tolerance): List<Finding> {
         if (body.isEmpty) return emptyList()
-        val alone = tasks.all(body.faces.map { face -> { Alone(face, face.strays, simpleBoundary(face), boundedArea(face)) } })
+        val alone = tasks.all(body.faces.map { face -> { face.alone } })
         val tolerance = worked(body)
         return closedLoops(body) +
             edgeUses(body, tolerance) +
@@ -55,7 +55,9 @@ object BodyCheck {
      * What one face's own check found: how far its edges stray from its surface, its boundary crossing itself, and the
      * [area] its boundary bounds, if that is asked of it.
      */
-    private class Alone(val face: Face, val strays: Map<Edge, Double>, val crossing: Finding?, val area: Double?)
+    internal class Alone(val face: Face, val strays: Map<Edge, Double>, val crossing: Finding?, val area: Double?)
+
+    internal fun alone(face: Face): Alone = Alone(face, face.strays, simpleBoundary(face), boundedArea(face))
 
     private fun closedLoops(body: Body): List<Finding> = body.faces.flatMap { face ->
         face.loops.flatMap { loop ->

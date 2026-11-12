@@ -198,7 +198,8 @@ fun Session.listed(scope: ElementId?): List<Selection> {
     }.distinct()
     val rest = children.sortedWith(compareBy({ it.priority }, { it.id })).map { Selection.Element(it.id) } +
         volumes.sortedWith(compareBy({ it.priority }, { it.id })).map { Selection.Feature(it.id) }
-    return sketches.map { Selection.Feature(it.id) } + applied + rest.filterNot { it in applied }
+    val appliedSet = applied.toHashSet()
+    return sketches.map { Selection.Feature(it.id) } + applied + rest.filterNot { it in appliedSet }
 }
 
 /**
