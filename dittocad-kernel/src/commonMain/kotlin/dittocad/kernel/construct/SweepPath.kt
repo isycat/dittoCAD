@@ -2,6 +2,7 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
@@ -124,7 +125,19 @@ internal class Straight(override val before: Transform, private val offset: Vec3
 
     override fun surfaceOf(piece: ProfilePiece, section: Frame, tolerance: Tolerance): Surface {
         val centre = piece.centre
-        return if (centre == null) {
+        val curve = piece.curve
+        return if (curve != null) {
+            // Ruled along the leg: along the curve in u, along the leg in v.
+            val placed = curveEdge(curve, section::place)
+            BSplineSurface(
+                curve.degree,
+                1,
+                curve.knots,
+                listOf(0.0, 0.0, 1.0, 1.0),
+                placed.points.map { listOf(it, it + offset) },
+                curve.weights?.map { listOf(it, it) },
+            )
+        } else if (centre == null) {
             Plane(Frame.fromZ(section.place(piece.from), offset cross (section.place(piece.to) - section.place(piece.from)), offset))
         } else {
             Cylinder(section.copy(origin = section.place(centre)), centre.distanceTo(piece.from))
@@ -183,6 +196,7 @@ internal class Bend(
             piece.counterclockwise != mirrored,
             piece.name,
             piece.materialLeft,
+            piece.curve?.let { curve -> curveEdge(curve) { p -> local(p).let { Vec3(it.x, it.y, 0.0) } } },
         )
     }
 

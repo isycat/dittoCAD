@@ -3,10 +3,13 @@ package dittocad.ui
 import dittocad.code.units.Dimension
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.model.document.EdgeReference
+import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.FeatureId
 import dittocad.model.document.TurnAxis
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.levelFor
@@ -91,6 +94,16 @@ internal fun relationSizes(session: Session): List<Pair<DrivenSize, (String) -> 
     val move = relation.move ?: return@mapNotNull null
     val current = span.from.distanceTo(span.to)
     val size = DrivenSize(relation.kind.label, startingSize(current), span, measured = true, key = "$RELATION ${relation.kind.name}")
+    // A distance a constraint holds is that constraint's to set, never fought by a move of its own.
+    val faces = (session.view.selection as? Selection.Faces)?.faces.orEmpty()
+    val held = faces.takeIf {
+        relation.kind == RelationKind.BETWEEN_PLANES && it.size == 2
+    }?.let { (one, other) -> session.distanceHeld(one, other) }
+    if (held != null) {
+        return@mapNotNull size to { expression: String ->
+            session.update(held.id) { it.copy(definition = (it.definition as FaceConstraintFeature).copy(distance = expression)) }
+        }
+    }
     size to { expression: String ->
         lengthOf(expression, session.evaluation.parameters.inScope)?.let { session.setSpan(move, it, current) }?.let { why ->
             session.refuse(
@@ -123,6 +136,44 @@ private fun angleSize(session: Session, kind: RelationKind, drawn: Annotation.An
     }
 }
 
+/**
+ * A picked face's own size [span] that no number drives, as a size to type into where it is drawn: setting it moves the
+ * face at one of its ends along its normal, as a face move; null where no face of the body ends it squarely.
+ */
+internal fun Session.faceSpanSize(face: FaceKey, span: Annotation.Span, index: Int): DrivenSize? = spanMoveOf(face, span)?.let {
+    DrivenSize(SizeField.DISTANCE.label, startingSize(span.from.distanceTo(span.to)), span, measured = true, key = "$FACE_SPAN $index")
+}
+
+/** Sets [size], shown for picked [face] or for [feature], to [expression]: a face's own size by moving a face, else its number. */
+internal fun Session.setShownSize(face: FaceKey?, feature: FeatureId?, size: DrivenSize, expression: String) {
+    if (face != null &&
+        size.key.startsWith(FACE_SPAN)
+    ) {
+        setFaceSpan(face, size, expression)
+    } else {
+        feature?.let { setDrivenSize(it, size, expression) }
+    }
+}
+
+/** Sets [size], one of [face]'s own sizes no number drives, to [expression], moving the face it ends on; refused saying why. */
+internal fun Session.setFaceSpan(face: FaceKey, size: DrivenSize, expression: String) {
+    val span = size.annotation as? Annotation.Span ?: return
+    val move = spanMoveOf(face, span) ?: return refuse(Problem("${size.label} cannot be $expression: $NOTHING_MOVES"))
+    val wanted = lengthOf(expression, evaluation.parameters.inScope) ?: return
+    setSpan(move, wanted, span.from.distanceTo(span.to))?.let { why ->
+        refuse(Problem("${size.label} cannot be $expression: $why", at = listOf(move.at), faces = listOf(move.face.face.name)))
+    }
+}
+
+/** The face of [face]'s body that ends [span] squarely, at its far end or else its near one, and its move there. */
+private fun Session.spanMoveOf(face: FaceKey, span: Annotation.Span): SpanMove? {
+    val others = view.shown.faces.filter { it.body == face.body && it != face && it.face.surface is Plane && toolOf(it.body) == null }
+    fun at(from: Vec3, to: Vec3) = others.filter { abs((it.face.surface as Plane).signedDistance(to)) <= ON_PLANE }
+        .sortedByDescending { other -> other.face.edges.any { it in face.face.edges } }
+        .firstNotNullOfOrNull { spanMove(it, from, to) }
+    return at(span.from, span.to) ?: at(span.to, span.from)
+}
+
 /** [shown], the sizes to edit and what setting one does, with what relates two picked faces where typing a value sets it. */
 internal fun withRelationSizes(
     session: Session,
@@ -144,6 +195,8 @@ internal fun drawnRelations(session: Session): List<Relation> {
 // A handle runs along a face's normal where their directions differ by less than this; relation sizes' keys start so.
 private const val ALONG = 1e-9
 private const val RELATION = "relation"
+private const val FACE_SPAN = "face span"
+private const val ON_PLANE = 1e-6
 private const val NOTHING_MOVES = "nothing that sizes the face moves it along this distance"
 
 // What a face turned by typing the angle it makes, or by its action, is named after.

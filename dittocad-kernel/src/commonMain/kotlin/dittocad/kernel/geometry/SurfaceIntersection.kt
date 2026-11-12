@@ -6,6 +6,7 @@ import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.atan2
@@ -292,7 +293,9 @@ private fun apexLines(plane: Plane, cone: Cone, tolerance: Tolerance): SurfaceIn
     val facing = atan2(y, x)
     return when {
         abs(cosine) > 1.0 + tolerance.angular -> NO_CURVES
-        abs(cosine) >= 1.0 - tolerance.angular -> touchingAlong(line(facing + acos(cosine.coerceIn(-1.0, 1.0))))
+        // The line it touches along faces the plane exactly, or away from it: an arc cosine of a cosine that is one but
+        // for rounding places it only to the square root of that rounding, a ten-millionth of a turn off.
+        abs(cosine) >= 1.0 - tolerance.angular -> touchingAlong(line(if (cosine > 0.0) facing else facing + PI))
         else -> SurfaceIntersection.Curves(listOf(1.0, -1.0).map { line(facing + it * acos(cosine)) })
     }
 }

@@ -13,6 +13,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.extent
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
@@ -36,11 +37,11 @@ object Booleans {
         apply(BooleanKind.INTERSECTION, target, tool, tolerance)
 
     fun apply(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
-        outcomeOf { BooleanOperation(kind, target, tool, tolerance.over(target, tool)).run() }
+        outcomeOf { BooleanOperation(kind, target, tool, tolerance.over(target, tool), tolerance).run() }
 
     /** The Boolean with every split face classified by a point of its own, to check that spreading changes nothing. */
     internal fun classifyingEachFace(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
-        outcomeOf { BooleanOperation(kind, target, tool, tolerance.over(target, tool), spreading = false).run() }
+        outcomeOf { BooleanOperation(kind, target, tool, tolerance.over(target, tool), tolerance, spreading = false).run() }
 }
 
 /** Where a split face of one operand lies relative to the other operand. */
@@ -51,15 +52,16 @@ private class BooleanOperation(
     val target: Body,
     val tool: Body,
     val tolerance: Tolerance,
+    val asked: Tolerance,
     val spreading: Boolean = true,
 ) {
     fun run(): Body {
         if (target.isEmpty || tool.isEmpty || !target.bounds.overlaps(tool.bounds, tolerance.linear)) return disjoint()
-        val arrangement = Arrangement(target, tool, tolerance)
+        val arrangement = Arrangement(target, tool, tolerance, asked)
         val targetPieces = target.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }
         val toolPieces = tool.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }
-        val targetSides = sides(targetPieces.map { it.first }, tool, arrangement.cutEdges)
-        val toolSides = sides(toolPieces.map { it.first }, target, arrangement.cutEdges)
+        val targetSides = sides(targetPieces.map { it.first }, target, tool, arrangement)
+        val toolSides = sides(toolPieces.map { it.first }, tool, target, arrangement)
         val fromTarget = targetPieces.filter { (piece, _) -> keepsTargetFace(targetSides.getValue(piece)) }
         val fromTool = toolPieces.mapNotNull { (piece, parent) -> toolFace(piece, toolSides.getValue(piece))?.let { it to parent } }
         val kept = withParentNames(fromTarget + fromTool)
@@ -116,23 +118,31 @@ private class BooleanOperation(
      * Where each of one operand's split faces lies relative to [other]. A face classified by a point of its own passes an
      * inside or outside on to the faces it meets across an edge that neither a cut nor [other]'s boundary touches: near
      * such an edge [other] lies wholly to one side, so the faces on both sides of it lie alike. One point classifies each
-     * stretch of faces no cut crosses.
+     * stretch of faces no cut crosses. Where a face of [other] passes through one of these, the pieces either side of the
+     * cut lie one inside and one outside: two that lie alike were reached round the end of a cut that was not found,
+     * and the solid they would make is the whole operand or nothing of it. That is said with the faces the side was
+     * passed along from one to the other, what was found where the one [other] passes through meets it, and where a
+     * cut ends with nothing to carry it on.
      */
-    private fun sides(pieces: List<Face>, other: Body, cuts: Set<Edge>): Map<Face, Side> {
+    private fun sides(pieces: List<Face>, whole: Body, other: Body, arrangement: Arrangement): Map<Face, Side> {
+        val cuts = arrangement.cutEdges
         val byEdge = HashMap<Edge, MutableList<Face>>()
         pieces.forEach { piece -> piece.edges.forEach { byEdge.getOrPut(it) { ArrayList(2) } += piece } }
         val clear = HashMap<Edge, Boolean>()
         val sides = HashMap<Face, Side>()
+        val passedFrom = HashMap<Face, Face>()
         fun spread(seed: Face, side: Side) {
             sides[seed] = side
             val frontier = ArrayDeque(listOf(seed))
             while (frontier.isNotEmpty()) {
-                frontier.removeFirst().edges
+                val from = frontier.removeFirst()
+                from.edges
                     .filter { edge -> clear.getOrPut(edge) { edge !in cuts && !other.touches(edge.midpoint, tolerance) } }
                     .flatMap(byEdge::getValue)
                     .filter { it !in sides }
                     .forEach { next ->
                         sides[next] = side
+                        passedFrom[next] = from
                         frontier += next
                     }
             }
@@ -147,7 +157,58 @@ private class BooleanOperation(
             }
         }
         unproven.firstOrNull { it !in sides }?.let(::unclassifiable)
+        arrangement.throughEdges.firstNotNullOfOrNull { edge -> byEdge[edge]?.takeIf { it.size == 2 && alike(sides[it[0]], sides[it[1]]) } }
+            ?.let { unparted(it, passedAlong(it, passedFrom), arrangement, whole, other) }
         return sides
+    }
+
+    private fun alike(one: Side?, other: Side?): Boolean = one == other && (one == Side.INSIDE || one == Side.OUTSIDE)
+
+    /** The faces a side was passed along from one of [beside] to the other, or none where each was given its own. */
+    private fun passedAlong(beside: List<Face>, passedFrom: Map<Face, Face>): List<Face> {
+        val (one, other) = beside.map { generateSequence(it, passedFrom::get).toList() }
+        val both = one.firstOrNull { it in other } ?: return emptyList()
+        return (one.takeWhile { it !== both } + both + other.takeWhile { it !== both }.reversed()).filter { it !in beside }
+    }
+
+    /**
+     * Whether [other]'s boundary passes through [piece], which was not cut there: points of its edges lie inside
+     * [other] and points of them outside.
+     */
+    private fun passesThrough(piece: Face, other: Body): Boolean =
+        piece.edges.flatMap { it.samples(STRADDLE_STEPS) }.map { other.locate(it, tolerance) }
+            .let { Containment.INSIDE in it && Containment.OUTSIDE in it }
+
+    private fun unparted(beside: List<Face>, along: List<Face>, arrangement: Arrangement, whole: Body, other: Body): Nothing {
+        val parent = { face: Face -> face.origins.first() }
+        val loose = arrangement.looseEnds()
+        val uncut = along.firstOrNull { passesThrough(it, other) }?.let { whole.faceNamed(parent(it)) }
+        val met = uncut?.let { face ->
+            other.faces.filter { it.extent.overlaps(face.extent, tolerance.linear) }.take(MEETINGS_SAID)
+                .map { it to outcomeOf { arrangement.meetingSaid(face, it) } }
+        }.orEmpty()
+        val found = met.joinToString("") { (meets, said) ->
+            val what = when (said) {
+                is Outcome.Done -> said.value.first
+                is Outcome.Failed -> said.failure.message
+            }
+            "; where ${uncut?.name} meets ${meets.name}: $what"
+        }
+        val route = along.map(parent).distinct().takeIf { it.isNotEmpty() }?.joinToString(prefix = ", reached from one another by way of ")
+        val why = listOfNotNull(
+            uncut?.let { "${it.name} passes through the other solid and was not cut$found" },
+            loose.firstOrNull()?.second?.let { "the cut across ${it.first()} ends inside it" },
+        ).joinToString("; ").ifEmpty { "a cut beside it was not found" }
+        fail(
+            FailureKind.UNCLASSIFIABLE_REGION,
+            "the faces either side of a cut through ${parent(beside.first())} lie on one side of the other solid${route.orEmpty()}: $why",
+            at = met.flatMap { (_, said) -> (said as? Outcome.Done)?.value?.second.orEmpty() } + loose.map { it.first } +
+                beside.flatMap { it.interiorPoints().take(1) },
+            faces = (
+                listOfNotNull(uncut?.name) + met.map { it.first.name } + loose.firstOrNull()?.second.orEmpty() + along.map(parent) +
+                    beside.map(parent)
+                ).distinct(),
+        )
     }
 
     /** Classifies a split face by a point of its interior, against the other operand, or null where no point proves it. */
@@ -201,6 +262,12 @@ private class BooleanOperation(
 
     private companion object {
         const val SAMPLE_LIMIT = 16
+
+        /** Into how many steps each edge of a face is cut to see whether the other solid passes through the face. */
+        const val STRADDLE_STEPS = 8
+
+        /** Of how many of the other solid's faces a failure says what was found where an uncut face meets them. */
+        const val MEETINGS_SAID = 2
         const val PARALLEL = 1.0 - 1e-9
     }
 }

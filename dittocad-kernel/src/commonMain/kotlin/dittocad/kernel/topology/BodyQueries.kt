@@ -36,13 +36,14 @@ const val LOOSEST_FIT = 1e-3
 private const val FIT_MARGIN = 2.0
 
 /**
- * The resolution to work on [bodies] at: this one, or coarser where their own edges stray further from their faces, as
- * a file's do, so that what the file took for one point is one point. A solid beyond [LOOSEST_FIT] is not loose but
- * wrong: it is worked on as it is asked, and the check of the result says where.
+ * The resolution to work on [bodies] at: this one, or coarser where their own edges stray further from their faces
+ * than it allows, as a file's do, so that what the file took for one point is one point. A solid that keeps to this
+ * resolution is worked on at it, however nearly it fills it. A solid beyond [LOOSEST_FIT] is not loose but wrong: it is
+ * worked on as it is asked, and the check of the result says where.
  */
 fun Tolerance.over(vararg bodies: Body): Tolerance {
     val fit = bodies.maxOf { it.fit }
-    return if (fit * FIT_MARGIN > linear && fit <= LOOSEST_FIT) copy(linear = fit * FIT_MARGIN) else this
+    return if (fit > linear && fit <= LOOSEST_FIT) copy(linear = fit * FIT_MARGIN) else this
 }
 
 /** Whether [p] lies inside this solid, on its boundary or outside it. */

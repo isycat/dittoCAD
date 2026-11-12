@@ -19,7 +19,6 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
-import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.extent
 import dittocad.kernel.topology.locate
@@ -29,28 +28,52 @@ import kotlin.math.abs
  * Imprints two solids on each other: every edge split where the other solid's boundary crosses it, and every face given
  * the curves along which the other solid's faces cross it. Intersections are found in order of dimension (vertex on
  * vertex, vertex on edge, edge through face, face through face), and every point found is unified within tolerance with
- * those found before, so one crossing found from several faces is one vertex.
+ * those found before, so one crossing found from several faces is one vertex. A solid's own vertices and edges are one
+ * only as nearly as [own] allows, the tolerance the work was asked at: where the solids are worked on more coarsely,
+ * for the accuracy of a file, that joins what one solid meets of the other, and not a solid's own short edge to a point.
  */
-internal class Arrangement(target: Body, tool: Body, private val tolerance: Tolerance) {
+internal class Arrangement(target: Body, tool: Body, private val tolerance: Tolerance, own: Tolerance = tolerance) {
     private val vertices = VertexTable(tolerance)
-    private val registry = EdgeRegistry(tolerance)
-    private val canonical = (target.vertices + tool.vertices).associateWith { vertices.unify(it) }
+    private val registry = EdgeRegistry(tolerance, own)
+    private val canonical = target.vertices.associateWith { vertices.unify(it, own.linear) } +
+        VertexTable(own).let { apart -> tool.vertices.associateWith(apart::unify) }.let { ofTool ->
+            // Each of the tool's is looked for among the target's before any is added: none is taken for another of the tool's.
+            val met = ofTool.values.distinct().associateWith { vertices.find(it.position) ?: it }
+            met.values.forEach { vertices.unify(it, own.linear) }
+            ofTool.mapValues { (_, stood) -> met.getValue(stood) }
+        }
     private val splits = (splitsAtVertices(target, tool) + splitsAtVertices(tool, target))
         .plus(crossings(target, tool) + crossings(tool, target))
         .groupBy({ it.edge }, { it.vertex to it.at })
         .mapValues { (_, stops) -> stops.toMap() }
-    private val pieces = (target.edges + tool.edges).associateWith(::cutIntoPieces)
+    private val pieces = target.edges.associateWith { cutIntoPieces(it, target) } + tool.edges.associateWith { cutIntoPieces(it, tool) }
     private val vertexSets = HashMap<Face, List<Vertex>>()
     private val cuts = overlapping(target.faces, tool.faces, tolerance.linear, Face::extent, Face::extent)
-        .flatMap { (face, other) -> imprint(face, other) }
+        // What cannot be found of where two faces meet is said of the two, at the middle of what they share.
+        .flatMap { (face, other) ->
+            about(listOf(face.name, other.name), { overlap(face.extent, other.extent).center }) { imprint(face, other) }
+        }
     private val interiors = cuts.groupBy({ it.face }, { it.edge }).mapValues { (_, edges) -> edges.toSet() }
     private val cutters = cuts.groupBy({ it.face to it.edge }, { it.by }).mapValues { (_, names) -> names.toSet() }
 
     /** The edges along which one solid's boundary cuts the other's faces. */
     val cutEdges: Set<Edge> = cuts.mapTo(HashSet()) { it.edge }
 
-    /** The cuts where a face of each solid passes through the other's, inside both: each parts both faces along it. */
-    private val through = cuts.groupBy({ it.edge }, { it.face }).filterValues { it.distinct().size > 1 }.keys
+    /** The cuts where a face of each solid passes through the other's, inside both: each has the other solid on one side of it only. */
+    val throughEdges: Set<Edge> = cuts.groupBy({ it.edge }, { it.face }).filterValues { it.distinct().size > 1 }.keys
+
+    /**
+     * The ends of cuts that nothing carries on, each with the face it lies inside and the faces that cut it there: no
+     * other cut across the face and no edge of it starts where the cut ends. The cut of a neighbour was not found there.
+     */
+    fun looseEnds(): List<Pair<Vec3, List<FaceName>>> = interiors.flatMap { (face, across) ->
+        val bounding = face.loops.flatMap { loop -> loop.coedges.flatMap(::piecesOf) }.map(Coedge::edge)
+        val uses = (across + bounding).flatMap { listOf(it.startVertex, it.endVertex) }.groupingBy { it }.eachCount()
+        across.flatMap { edge ->
+            listOf(edge.startVertex, edge.endVertex).filter { uses[it] == 1 }
+                .map { it.position to listOf(face.name) + cutters[face to edge].orEmpty() }
+        }
+    }
 
     /** A point where an edge is to be split, at parameter [at]. */
     private class Split(val edge: Edge, val vertex: Vertex, val at: Double)
@@ -61,8 +84,9 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
     /** The faces [face] falls into once cut by the other solid's boundary. */
     fun split(face: Face): List<Face> {
         val boundary = face.loops.flatMap { loop -> loop.coedges.flatMap(::piecesOf) }
-        val regions = RegionTracer(face.surface, face.forward, tolerance).trace(boundary, interiors[face].orEmpty())
-        requireParted(face, regions)
+        val regions = about(face.name, { face.bounds.center }) {
+            RegionTracer(face.surface, face.forward, tolerance).trace(boundary, interiors[face].orEmpty())
+        }
         if (regions.size == 1) return listOf(Face(face.surface, face.forward, regions.single(), face.name, face.origins))
         val named = regions.map { loops ->
             val bounding = loops.flatMap { loop -> loop.coedges.flatMap { cutters[face to it.edge].orEmpty() } }
@@ -72,23 +96,6 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
             Face(face.surface, face.forward, loops, FaceName("${face.name}~$bounding"), face.origins)
         }
         return disambiguated(named)
-    }
-
-    /**
-     * Each curve along which another face passes through [face] bounds one of its [regions]. One left out ends inside
-     * the face, where the cut of its neighbour was not found to carry it on: the face is not parted, and whatever was
-     * said of its sides would be said of both.
-     */
-    private fun requireParted(face: Face, regions: List<List<Loop>>) {
-        val bounding = regions.flatMap { loops -> loops.flatMap { loop -> loop.coedges.map(Coedge::edge) } }.toHashSet()
-        val loose = interiors[face].orEmpty().filter { it in through && it !in bounding }
-        if (loose.isEmpty()) return
-        fail(
-            FailureKind.OPEN_BOUNDARY,
-            "the cut across ${face.name} ends inside it",
-            at = loose.flatMap { listOf(it.startVertex.position, it.endVertex.position) },
-            faces = (listOf(face.name) + loose.flatMap { cutters[face to it].orEmpty() }).distinct(),
-        )
     }
 
     private fun piecesOf(coedge: Coedge): List<Coedge> {
@@ -124,12 +131,12 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
             (listOf(edge) + met).mapNotNull { splitAt(it, vertex) }
         }
 
-    private fun cutIntoPieces(edge: Edge): List<Coedge> {
+    private fun cutIntoPieces(edge: Edge, solid: Body): List<Coedge> {
         val stops = listOf(edge.start to canonical.getValue(edge.startVertex)) +
             splits[edge].orEmpty().entries.map { it.value to it.key }.sortedBy { it.first } +
             (edge.end to canonical.getValue(edge.endVertex))
         return stops.zipWithNext { (from, start), (to, end) ->
-            val piece = registry.obtain(edge.curve, from, to, start, end)
+            val piece = registry.obtain(edge.curve, from, to, start, end, solid)
             Coedge(piece, runsAlike(piece, edge, (from + to) / 2, start))
         }
     }
@@ -145,17 +152,47 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
         face.edges.flatMap { edge -> pieces.getValue(edge).flatMap { listOf(it.edge.startVertex, it.edge.endVertex) } }.distinct()
     }
 
-    private fun imprint(face: Face, other: Face): List<Cut> {
-        if (eitherSideOfAPlane(face, other)) return emptyList()
-        val meeting = if (coincident(face, other, tolerance)) {
-            SurfaceIntersection.Coincident
-        } else {
-            // What cannot be found of the curve where two surfaces meet is said of the two faces on them.
-            overlap(face.extent, other.extent).let { shared ->
-                about(listOf(face.name, other.name), { shared.center }) { intersect(face.surface, other.surface, tolerance, shared) }
+    private fun meetingOf(face: Face, other: Face): SurfaceIntersection = if (coincident(face, other, tolerance)) {
+        SurfaceIntersection.Coincident
+    } else {
+        intersect(face.surface, other.surface, tolerance, overlap(face.extent, other.extent))
+    }
+
+    /**
+     * What was found where [face] and [other] meet, for a failure to say why one was not cut along it: each curve of
+     * their surfaces with its stops, and where the middle of each stretch between two of them lies in either face.
+     * The middles are given with it.
+     */
+    fun meetingSaid(face: Face, other: Face): Pair<String, List<Vec3>> {
+        if (eitherSideOfAPlane(face, other)) return "they lie either side of a plane" to emptyList()
+        return when (val meeting = meetingOf(face, other)) {
+            SurfaceIntersection.Coincident -> "they lie on one surface" to emptyList()
+            is SurfaceIntersection.Unsupported -> meeting.reason to emptyList()
+            is SurfaceIntersection.Curves -> (meeting.curves - meeting.touching.toSet()).map { curve ->
+                val stops =
+                    stopsOn(curve, face, other, meeting.crossings) ?: return@map "a closed curve with no stop" to listOf(curve.point(0.0))
+                val middles = stops.zipWithNext { (from, _), (to, _) -> curve.point((from + to) / 2) }
+                val lying = middles.map {
+                    "${lies(face.locate(it, tolerance))} ${face.name} and ${lies(other.locate(it, tolerance))} ${other.name}"
+                }
+                val between = lying.distinct().takeIf { it.isNotEmpty() }?.joinToString(prefix = ", between them ").orEmpty()
+                "a curve with ${stops.size - if (curve.period == null) 0 else 1} stops$between" to middles
+            }.let { said ->
+                said.joinToString("; ") { it.first }.ifEmpty { "their surfaces do not meet there" } to
+                    said.flatMap { it.second }
             }
         }
-        return when (meeting) {
+    }
+
+    private fun lies(where: Containment): String = when (where) {
+        Containment.INSIDE -> "inside"
+        Containment.BOUNDARY -> "on the edge of"
+        Containment.OUTSIDE -> "outside"
+    }
+
+    private fun imprint(face: Face, other: Face): List<Cut> {
+        if (eitherSideOfAPlane(face, other)) return emptyList()
+        return when (val meeting = meetingOf(face, other)) {
             SurfaceIntersection.Coincident -> overlap(face, other) + overlap(other, face)
             is SurfaceIntersection.Unsupported -> fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
@@ -195,10 +232,19 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
         .map { Cut(face, it, other.name) }
 
     /**
-     * The pieces of [curve] inside both faces, between the points where either face's boundary meets it. Only those within
-     * both faces' bounds count: a piece through one beyond them is outside a face all along, so leaving it out changes nothing.
+     * The pieces of [curve] inside both faces, between the points where either face's boundary meets it. A closed curve
+     * that meets neither face's boundary is cut whole or not at all.
      */
-    private fun section(curve: Curve, face: Face, other: Face, crossings: List<Vec3>): List<Cut> {
+    private fun section(curve: Curve, face: Face, other: Face, crossings: List<Vec3>): List<Cut> =
+        stopsOn(curve, face, other, crossings)?.zipWithNext()?.flatMap { (from, to) -> span(curve, from, to, face, other) }
+            ?: closedSection(curve, face, other)
+
+    /**
+     * Where [curve] stops, in its order: at the points where either face's boundary meets it, a closed curve's first
+     * given again a turn on, and null for a closed curve with none. Only those within both faces' bounds count: a piece
+     * through one beyond them is outside a face all along, so leaving it out changes nothing.
+     */
+    private fun stopsOn(curve: Curve, face: Face, other: Face, crossings: List<Vec3>): List<Pair<Double, Vertex>>? {
         val shared = face.extent.intersection(other.extent)
         val near = (vertexSet(face) + vertexSet(other)).filter { shared.contains(it.position, tolerance.linear) }
         // A curve through a point a surface closes to, as two lines of a cone through its apex, leaves a face holding it
@@ -209,12 +255,11 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
             stopsAt(curve, vertex)
         }.sortedBy { it.first }
         val period = curve.period
-        val around = when {
+        return when {
             period == null -> stops
-            stops.isEmpty() -> return closedSection(curve, face, other)
+            stops.isEmpty() -> null
             else -> stops + (stops.first().first + period to stops.first().second)
         }
-        return around.zipWithNext().flatMap { (from, to) -> span(curve, from, to, face, other) }
     }
 
     /** Where [curve] passes [vertex]: both ends of a branch that leaves a touching point and comes back to it, else the nearest point. */

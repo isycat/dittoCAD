@@ -72,6 +72,7 @@ import dittocad.model.document.DraftFeature
 import dittocad.model.document.Element
 import dittocad.model.document.ElementId
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
@@ -147,6 +148,7 @@ fun kindOf(feature: Feature): String = when (val definition = feature.definition
     is ShellFeature -> "shell"
     is DraftFeature -> "draft"
     is FaceTurnFeature -> "turn"
+    is FaceConstraintFeature -> definition.holds.word
     // A solid read from a file is a solid, as it is: where it came from is its history, not its kind (owner, 2026-11-12).
     is ImportedFeature -> "solid"
     // A cut with a plane is a cut, as any is.

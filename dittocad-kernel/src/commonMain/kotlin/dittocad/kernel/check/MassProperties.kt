@@ -193,7 +193,7 @@ private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean): Integrals {
     if (patch != null && acrossU(patch)) return patchAcrossU(patch, curve, from, to)
     val base = baseLevel()
     return pieces(coedge).zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
-        sum + along(curve, a, b) { t ->
+        sum + along(curve, a, b, areaAlone) { t ->
             // The tangent first: a B-spline curve keeps the point it found it at.
             val tangent = curve.derivative(t)
             val uv = surface.parameters(curve.point(t))
@@ -232,7 +232,7 @@ private fun acrossU(patch: BSplineSurface): Boolean = patch.periodU == null && p
 private fun Face.patchAcrossU(patch: BSplineSurface, curve: Curve, from: Double, to: Double): Integrals {
     val base = patch.spanU.start
     return breaks(curve, from, to).zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
-        sum + along(curve, a, b) { t ->
+        sum + along(curve, a, b, areaAlone = false) { t ->
             // The tangent first: a B-spline curve keeps the point it found it at.
             val tangent = curve.derivative(t)
             val uv = patch.parameters(curve.point(t))
@@ -293,14 +293,16 @@ private fun breaks(curve: Curve, from: Double, to: Double): List<Double> = when 
  * The integral of [f] along one smooth piece of [curve], from [a] to [b], on this face. Where what is integrated is a
  * polynomial the rule that is exact for it is used: on a plane, along a line, of degree three at most; along a B-spline
  * of degree p with no weights, of degree 4p - 1, since the plane's `H` has degree three in a point's coordinates and
- * u's rate one less than the curve's. Any other piece of a B-spline is as long and bends as much as its file made it,
- * so it is integrated until two rules agree ([settled]); every other curve's pieces are cut short enough for one rule.
+ * u's rate one less than the curve's, and for the [areaAlone], whose `H` has degree one, of degree 2p - 1. Any other
+ * piece of a B-spline is as long and bends as much as its file made it, so it is integrated until two rules agree
+ * ([settled]); every other curve's pieces are cut short enough for one rule.
  */
-private fun Face.along(curve: Curve, a: Double, b: Double, f: (Double) -> Integrals): Integrals {
+private fun Face.along(curve: Curve, a: Double, b: Double, areaAlone: Boolean, f: (Double) -> Integrals): Integrals {
     val exact = when {
         surface !is Plane -> null
         curve is Line -> TWO_POINT
-        curve is BSplineCurve && curve.weights == null -> EXACT_RULES.firstOrNull { (points, _) -> points >= 2 * curve.degree }?.second
+        curve is BSplineCurve && curve.weights == null ->
+            EXACT_RULES.firstOrNull { (points, _) -> points >= if (areaAlone) curve.degree else 2 * curve.degree }?.second
         else -> null
     }
     return when {
@@ -376,6 +378,16 @@ private fun gauss(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: (Do
 /** The node and weight of the 2-point rule, positive half: exact for polynomials up to degree three. */
 private val TWO_POINT = listOf(0.5773502691896258 to 1.0)
 
+/** Nodes and weights of the 4-point rule, positive half. */
+private val FOUR_POINT = listOf(0.3399810435848563 to 0.6521451548625461, 0.8611363115940526 to 0.3478548451374538)
+
+/** Nodes and weights of the 6-point rule, positive half. */
+private val SIX_POINT = listOf(
+    0.2386191860831969 to 0.4679139345726910,
+    0.6612093864662645 to 0.3607615730481386,
+    0.9324695142031521 to 0.1713244923791704,
+)
+
 /** Nodes and weights of the 8-point rule, positive half. */
 private val EIGHT_POINT = listOf(
     0.1834346424956498 to 0.3626837833783620,
@@ -397,4 +409,4 @@ private val SIXTEEN_POINT = listOf(
 )
 
 /** The rules by how many points each takes: one of n points is exact for polynomials of degree 2n - 1. */
-private val EXACT_RULES = listOf(2 to TWO_POINT, 8 to EIGHT_POINT, 16 to SIXTEEN_POINT)
+private val EXACT_RULES = listOf(2 to TWO_POINT, 4 to FOUR_POINT, 6 to SIX_POINT, 8 to EIGHT_POINT, 16 to SIXTEEN_POINT)

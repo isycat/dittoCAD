@@ -42,3 +42,4 @@ that lands out of order is fine: a reader accepts every version up to the newest
 | 53 | Equation curves in sketches: a curve a formula draws, y of x, x and y of t, or r of t, from its anchor, turned, its ends held where the formula puts them; a frozen outline's `curve` piece, a B-spline | Equation curve | reserved |
 | 54 | Faces turned about an edge they share with another face (`turn-face`) | Relations | landed |
 | 55 | Faces turned about any line: an edge, a round face's axis, a construction line, or X, Y or Z through a point; 54's turns read as about their shared edge | Relations | landed |
+| 56 | Face constraints: a face held to another, parallel, at a distance or in its plane, re-solved each time the part is made (`face-constraint`) | Relations | landed |

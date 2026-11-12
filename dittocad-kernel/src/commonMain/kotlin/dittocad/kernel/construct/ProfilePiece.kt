@@ -1,5 +1,6 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Line
@@ -16,8 +17,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * One piece of a profile loop as a sweep carries it: a line, or an arc round [centre], from [from] to [to], and the side
- * of it its loop's material lies.
+ * One piece of a profile loop as a sweep carries it: a line, an arc round [centre], or along a B-spline [curve] drawn in
+ * the profile's plane, from [from] to [to], and the side of it its loop's material lies.
  */
 internal class ProfilePiece(
     val from: Vec2,
@@ -26,6 +27,7 @@ internal class ProfilePiece(
     val counterclockwise: Boolean,
     val name: String,
     val materialLeft: Boolean,
+    val curve: BSplineCurve? = null,
 ) {
     /** The angle from an arc's centre to its start. */
     private fun beginRound(centre: Vec2): Double = atan2(from.y - centre.y, from.x - centre.x)
@@ -35,6 +37,7 @@ internal class ProfilePiece(
 
     /** The direction of travel at [p] on the piece. */
     fun tangentAt(p: Vec2): Vec2 {
+        curve?.let { curve -> return flat(curve.derivative(curve.parameter(Vec3(p.x, p.y, 0.0)))).let { it * (1.0 / it.length) } }
         val centre = centre ?: return (to - from).let { it * (1.0 / it.length) }
         val out = (p - centre).let { it * (1.0 / it.length) }
         return if (counterclockwise) Vec2(-out.y, out.x) else Vec2(out.y, -out.x)
@@ -49,6 +52,7 @@ internal class ProfilePiece(
 
     val midpoint: Vec2
         get() {
+            curve?.let { return flat(it.point((it.from + it.to) * HALF)) }
             val centre = centre ?: return (from + to) * HALF
             val turn = beginRound(centre) + sweep / 2
             return centre + Vec2(cos(turn), sin(turn)) * centre.distanceTo(from)
@@ -58,6 +62,7 @@ internal class ProfilePiece(
     val leastX: Double
         get() {
             val ends = minOf(from.x, to.x)
+            curve?.let { return minOf(ends, samples(it).minOf(Vec2::x)) }
             val centre = centre ?: return ends
             val turn = sweep
             val toNear = wrapped(PI - beginRound(centre), if (turn > 0.0) 0.0 else -TWO_PI, TWO_PI)
@@ -85,6 +90,7 @@ internal class ProfilePiece(
 
     /** The piece's edge between [start] and [end], drawn in [section]'s xy plane, run as its curve runs. */
     fun edgeIn(section: Frame, start: Vertex, end: Vertex): Edge {
+        curve?.let { return curveEdge(it) { p -> section.toWorld(Vec3(p.x, p.y, 0.0)) }.let { c -> Edge(c, c.from, c.to, start, end) } }
         val centre = centre
         if (centre == null) {
             val length = start.position.distanceTo(end.position)
@@ -102,6 +108,11 @@ internal class ProfilePiece(
      * corner's, where the cut and the section meet, and its long axis the arc's radius stretched across it.
      */
     fun edgeAcross(section: Frame, cut: Mitre, start: Vertex, end: Vertex): Edge {
+        // Run out along the leg onto the cut, a plane, a spline's points move as all of it does: it stays a spline.
+        curve?.let { curve ->
+            val across = curveEdge(curve) { p -> cut.onto(section.toWorld(Vec3(p.x, p.y, 0.0)), section.z) }
+            return Edge(across, across.from, across.to, start, end)
+        }
         val centre = centre ?: return edgeIn(section, start, end)
         val radius = centre.distanceTo(from)
         val short = cut.axis(section.z)
@@ -122,6 +133,19 @@ internal class ProfilePiece(
         const val SPLIT_MARGIN = 1e-9
     }
 }
+
+/** [curve], drawn in a profile's plane, its control points each placed by [place]: an affine map leaves it a spline. */
+internal fun curveEdge(curve: BSplineCurve, place: (Vec2) -> Vec3): BSplineCurve =
+    curve.copy(points = curve.points.map { place(Vec2(it.x, it.y)) })
+
+private fun flat(p: Vec3) = Vec2(p.x, p.y)
+
+/** Points along [curve], [CURVE_SAMPLES] to each of its pieces, ends included: to find how near an axis it comes. */
+private fun samples(curve: BSplineCurve): List<Vec2> = curve.knots.distinct().zipWithNext().flatMap { (a, b) ->
+    (0..CURVE_SAMPLES).map { flat(curve.point(a + (b - a) * it / CURVE_SAMPLES)) }
+}
+
+private const val CURVE_SAMPLES = 16
 
 /** The turn of an arc round [centre] from [from] to [to], signed: positive counterclockwise. */
 internal fun arcSweep(from: Vec2, to: Vec2, centre: Vec2, counterclockwise: Boolean): Double {

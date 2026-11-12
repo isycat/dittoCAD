@@ -752,9 +752,10 @@ data class Document(
         // its path a sweep is carried along, version 49 one script type for volumes, `Volume`, where `box(...)` and a
         // Boolean gave `Solid`, version 50 the places a document shows its sizes to, version 51 sketch curves held on an
         // edge of the model, which they follow until unlinked, version 52 code features that read faces, version 53
-        // equation curves in sketches, drawn by a formula from an anchor, version 54 flat faces turned about an edge, and
-        // version 55 faces turned about any line, an edge, a round face's axis, a construction line or X, Y or Z.
-        const val VERSION = 55
+        // equation curves in sketches, drawn by a formula from an anchor, version 54 flat faces turned about an edge,
+        // version 55 faces turned about any line, an edge, a round face's axis, a construction line or X, Y or Z, and
+        // version 56 faces held to another: parallel, at a distance, or in its plane.
+        const val VERSION = 56
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

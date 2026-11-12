@@ -1,10 +1,8 @@
 package dittocad.kernel
 
-import dittocad.kernel.boolean.Arrangement
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
-import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.BSplineCurve
@@ -26,10 +24,10 @@ import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.over
 import kotlin.math.PI
+import kotlin.math.asin
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -39,24 +37,65 @@ private const val HEIGHT = 8.0
 private const val RADIUS = 5.0
 private val CUBIC = listOf(0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0)
 private val ARC = listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+private const val SLIVER_LENGTH = 4.0
 
 private fun face(name: String, surface: Surface, vararg coedges: Coedge) =
     Face(surface, true, listOf(Loop(coedges.toList())), FaceName(name))
 
+private fun line(from: Vertex, to: Vertex) =
+    (to.position - from.position).let { Edge(Line(from.position, it.normalized()), 0.0, it.length, from, to) }
+
+private fun on(edge: Edge) = Coedge(edge, true)
+
+private fun back(edge: Edge) = Coedge(edge, false)
+
+/** What lies along the edge where the front of a block meets its top: its pieces as each face runs them, and [faces] set into it. */
+private class Brow(val ofFront: List<Coedge>, val ofTop: List<Coedge>, val faces: List<Face> = emptyList())
+
+/** One edge from [from] to [to]. */
+private fun plainBrow(from: Vertex, to: Vertex) = line(from, to).let { Brow(listOf(back(it)), listOf(on(it))) }
+
+/** The lines from [from] to [to] with a piece [long] between them, a third of the way along. */
+private fun inThree(from: Vertex, to: Vertex, long: Double): List<Edge> {
+    val along = (to.position - from.position).normalized()
+    val near = Vertex(from.position + (to.position - from.position) / 3.0)
+    val far = Vertex(near.position + along * long)
+    return listOf(line(from, near), line(near, far), line(far, to))
+}
+
+/** An edge in three pieces, the middle one [long]: a corner a file leaves in an edge, shorter than its own accuracy. */
+private fun browWithAShortEdge(long: Double) = { from: Vertex, to: Vertex ->
+    inThree(from, to, long).let { pieces -> Brow(pieces.reversed().map(::back), pieces.map(::on)) }
+}
+
+/**
+ * An edge with a face set into the top beside it, [SLIVER_LENGTH] long and [wide] at its middle, between a piece of the
+ * edge and an arc from one end of the piece to the other: a face a file leaves, thinner than its own accuracy.
+ */
+private fun browWithASliver(wide: Double) = { from: Vertex, to: Vertex ->
+    val pieces = inThree(from, to, SLIVER_LENGTH)
+    val (near, far) = pieces[1].startVertex to pieces[1].endVertex
+    val radius = (SLIVER_LENGTH * SLIVER_LENGTH / 4 + wide * wide) / (2 * wide)
+    val centre = (near.position + far.position) / 2.0 + Vec3.Y * (wide - radius)
+    val swept = asin(SLIVER_LENGTH / 2 / radius)
+    val arc = Edge(Circle(Frame(centre, Vec3.X, Vec3.Y), radius), PI / 2 - swept, PI / 2 + swept, far, near)
+    val sliver = face("sliver", Plane(Frame(from.position, Vec3.X, Vec3.Y)), on(pieces[1]), on(arc))
+    Brow(pieces.reversed().map(::back), listOf(on(pieces[0]), back(arc), on(pieces[2])), listOf(sliver))
+}
+
 /**
  * A block with one edge along x rounded, as a file brings a fillet: a rational B-spline face, cubic along the edge and
  * a quarter circle across it, between two B-spline curves where it runs into the flat faces and two circular arcs at
- * its ends. The fillet's surface lies [gap] outside those four edges, as a file's faces lie off its edges.
+ * its ends. The fillet's surface lies [gap] outside those four edges, as a file's faces lie off its edges, and stops
+ * [short] of the arcs at its ends, as a file's surfaces stop short of the edges drawn on them. The edge where its front
+ * meets its top is as [brow] makes it.
  */
-private fun roundedBlock(gap: Double): Body {
+private fun roundedBlock(gap: Double, brow: (Vertex, Vertex) -> Brow = ::plainBrow, short: Double = 0.0): Body {
     val at = { x: Double, y: Double, z: Double -> Vertex(Vec3(x, y, z)) }
     val low = listOf(at(0.0, 0.0, 0.0), at(LENGTH, 0.0, 0.0), at(LENGTH, WIDTH, 0.0), at(0.0, WIDTH, 0.0))
     val front = listOf(at(0.0, 0.0, HEIGHT), at(LENGTH, 0.0, HEIGHT))
     val top = listOf(at(0.0, WIDTH - RADIUS, HEIGHT), at(LENGTH, WIDTH - RADIUS, HEIGHT))
     val side = listOf(at(0.0, WIDTH, HEIGHT - RADIUS), at(LENGTH, WIDTH, HEIGHT - RADIUS))
-    val line = { from: Vertex, to: Vertex ->
-        (to.position - from.position).let { Edge(Line(from.position, it.normalized()), 0.0, it.length, from, to) }
-    }
     val fitted = { from: Vertex, to: Vertex ->
         BSplineCurve(3, CUBIC, (0..3).map { from.position + (to.position - from.position) * (it / 3.0) })
             .let { Edge(it, it.from, it.to, from, to) }
@@ -66,21 +105,22 @@ private fun roundedBlock(gap: Double): Body {
     }
     val (south, east, north, west) = listOf(line(low[0], low[1]), line(low[1], low[2]), line(low[3], low[2]), line(low[0], low[3]))
     val posts = listOf(line(low[0], front[0]), line(low[1], front[1]), line(low[2], side[1]), line(low[3], side[0]))
-    val brow = line(front[0], front[1])
+    val along = brow(front[0], front[1])
     val (leftTop, rightTop) = line(front[0], top[0]) to line(front[1], top[1])
     val (alongTop, alongSide) = fitted(top[0], top[1]) to fitted(side[0], side[1])
     val (leftArc, rightArc) = arc(0.0, top[0], side[0]) to arc(LENGTH, top[1], side[1])
-    val (on, back) = { edge: Edge -> Coedge(edge, true) } to { edge: Edge -> Coedge(edge, false) }
     val net = (0..3).map { i ->
-        val x = LENGTH * i / 3.0
+        val x = short + (LENGTH - 2 * short) * i / 3.0
         listOf(Vec3(x, WIDTH - RADIUS, HEIGHT + gap), Vec3(x, WIDTH + gap, HEIGHT + gap), Vec3(x, WIDTH + gap, HEIGHT - RADIUS))
     }
     val fillet = BSplineSurface(3, 2, CUBIC, ARC, net, net.map { listOf(1.0, sqrt(0.5), 1.0) })
+    val frontLoop = listOf(on(south), on(posts[1])) + along.ofFront + back(posts[0])
+    val topLoop = along.ofTop + listOf(on(rightTop), back(alongTop), back(leftTop))
     return Body(
         listOf(
             face("fillet", fillet, on(alongTop), on(rightArc), back(alongSide), back(leftArc)),
             face("bottom", Plane(Frame(Vec3.ZERO, Vec3.Y, Vec3.X)), on(west), on(north), back(east), back(south)),
-            face("front", Plane(Frame(Vec3.ZERO, Vec3.X, Vec3.Z)), on(south), on(posts[1]), back(brow), back(posts[0])),
+            face("front", Plane(Frame(Vec3.ZERO, Vec3.X, Vec3.Z)), *frontLoop.toTypedArray()),
             face(
                 "right",
                 Plane(Frame(low[1].position, Vec3.Y, Vec3.Z)),
@@ -92,8 +132,8 @@ private fun roundedBlock(gap: Double): Body {
             ),
             face("back", Plane(Frame(low[3].position, Vec3.Z, Vec3.X)), back(north), on(posts[3]), on(alongSide), back(posts[2])),
             face("left", Plane(Frame(Vec3.ZERO, Vec3.Z, Vec3.Y)), back(west), on(posts[0]), on(leftTop), on(leftArc), back(posts[3])),
-            face("top", Plane(Frame(front[0].position, Vec3.X, Vec3.Y)), on(brow), on(rightTop), back(alongTop), back(leftTop)),
-        ),
+            face("top", Plane(Frame(front[0].position, Vec3.X, Vec3.Y)), *topLoop.toTypedArray()),
+        ) + along.faces,
     )
 }
 
@@ -150,29 +190,73 @@ class LooseSolidBooleanTest {
     @Test
     fun theLoosestAFileMayBeIsCutToo() = roundedBlock(LOOSEST_FIT / 2).let { assertCutInTwo(it, Vec3.X, 7, 7, "a cut across the loosest") }
 
+    /**
+     * An edge a file draws past the border of its face's surface lies on the surface carried on: the solid is not loose
+     * for it, and the curve a cut makes across the face is followed past the border to the edge. The face's box was its
+     * surface's alone, the edge's corners outside it were not taken for places the curve stops at, and no cut along the
+     * fillet came out.
+     */
+    @Test
+    fun aSolidWhoseSurfaceStopsShortOfItsEdgesIsCutAlongIt() = listOf(FILE_GAP, BARELY_SHORT).forEach { short ->
+        val body = roundedBlock(0.0, short = short)
+        assertTrue(body.fit < Tolerance.DEFAULT.linear, "a fillet that stops $short short of its arcs lies on them")
+        assertCutInTwo(body, Vec3.Y, 7, 6, "a fillet $short short, cut along from the side")
+        assertCutInTwo(body, Vec3.Z, 7, 6, "a fillet $short short, cut along from above")
+    }
+
+    /**
+     * A solid cut at the accuracy of its file keeps what it has of its own that is finer: an edge shorter than that
+     * accuracy was taken for a point and a face thinner than it for an edge, and no cut of the solid came out, whichever
+     * way it was cut.
+     */
+    @Test
+    fun aLooseSolidKeepsAnEdgeShorterThanItsAccuracy() = roundedBlock(LOOSE_GAP, browWithAShortEdge(FINE)).let {
+        assertTrue(FINE < Tolerance.DEFAULT.over(it).linear, "the edge is shorter than the solid is worked at")
+        assertCutInTwo(it, Vec3.X, 7, 7, "a short edge, cut across beside it")
+        assertCutInTwo(it, Vec3.Y, 7, 6, "a short edge, cut along")
+    }
+
+    @Test
+    fun aLooseSolidKeepsAFaceThinnerThanItsAccuracy() = roundedBlock(LOOSE_GAP, browWithASliver(FINE)).let {
+        assertTrue(FINE < Tolerance.DEFAULT.over(it).linear, "the face is thinner than the solid is worked at")
+        assertCutInTwo(it, Vec3.X, 7, 7, "a thin face, cut across beside it")
+        assertCutInTwo(it, Vec3.Y, 7, 6, "a thin face, cut along")
+    }
+
+    /**
+     * Beyond the loosest a file may be, a solid is cut at the tolerance asked, and the fillet's cut ends short of its
+     * edges: the flat faces are parted and the fillet is not, so the pieces either side of each cut were found to lie
+     * alike. That is said, with the fillet and a place its cut should start from, where the whole solid or nothing came back.
+     */
     @Test
     fun aSolidTooLooseToBeRightIsNotCutSilently() {
         val body = roundedBlock(2 * LOOSEST_FIT)
         val tool = halfOver(body, Vec3.X)
         listOf(Booleans.intersect(body, tool), Booleans.subtract(body, tool)).forEach { made ->
-            assertEquals(FailureKind.OPEN_BOUNDARY, assertIs<Outcome.Failed>(made).failure.kind, "what it failed for")
+            val failure = assertIs<Outcome.Failed>(made).failure
+            assertEquals(FailureKind.UNCLASSIFIABLE_REGION, failure.kind, "what it failed for")
+            assertTrue("fillet passes through the other solid and was not cut" in failure.message, "what was found: ${failure.message}")
+            assertEquals(FaceName("fillet"), failure.faces.first(), "the face that was not cut is named first")
+            val off = failure.at.first().let { end -> body.faceNamed(FaceName("fillet"))!!.edges.minOf { it.distanceTo(end) } }
+            assertNear(
+                0.0,
+                off,
+                1e-9,
+                "the first place is on the fillet's edge, where the cut of a flat face ends and the fillet's does not carry it on",
+            )
         }
-    }
-
-    /** At the model's own accuracy the fillet's cut ends short of its edges: the box's face it should part says so. */
-    @Test
-    fun aCutThatEndsInsideAFaceIsAFailure() {
-        val body = roundedBlock(FILE_GAP)
-        val tool = halfOver(body, Vec3.X)
-        val arrangement = Arrangement(body, tool, Tolerance.DEFAULT)
-        val failure = assertFailsWith<FailureException> { tool.faces.forEach(arrangement::split) }.failure
-        assertEquals(FailureKind.OPEN_BOUNDARY, failure.kind, failure.message)
-        assertEquals(FaceName("half.side1"), failure.faces.first(), "the face left unparted")
     }
 
     private companion object {
         /** How far a file's faces lie off its edges, of the order files are written with. */
         const val FILE_GAP = 5e-5
+
+        /** A length a little over the tolerance asked: a surface this short of its edges is nearer them than no cut reaches. */
+        const val BARELY_SHORT = 1e-6
+
+        /** A gap of the largest order a file's faces lie off its edges, and a length finer than a solid with it is worked at. */
+        const val LOOSE_GAP = 5e-4
+        const val FINE = 4e-4
         const val SHARE = 0.637
         const val CLEAR = 1.0
     }

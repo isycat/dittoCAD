@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Rotate90DegreesCcw
 import androidx.compose.material.icons.outlined.RoundedCorner
@@ -58,6 +59,7 @@ import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceConstraintKind
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -144,6 +146,9 @@ object Commands {
     const val CUT_WITH_FACE = "feature.cut-with-face"
     const val PRESS_PULL = "feature.press-pull"
     const val TURN_FACE = "feature.turn-face"
+    const val MAKE_PARALLEL = "constraint.parallel"
+    const val HOLD_DISTANCE = "constraint.distance"
+    const val MAKE_COINCIDENT = "constraint.coincident"
     const val MIRROR = "feature.mirror"
     const val ADD_BOX = "create.box"
     const val ADD_CYLINDER = "create.cylinder"
@@ -627,6 +632,27 @@ object Commands {
             checkNotNull(workspace.session.turnPicked()).let { (face, axis) -> workspace.session.turnFace(face, axis) }
         },
     ) + listOf(
+        // The second face picked held to the first: parallel, at the distance between them, or in its plane.
+        Triple(MAKE_PARALLEL, "Make parallel", FaceConstraintKind.PARALLEL),
+        Triple(HOLD_DISTANCE, "Hold distance", FaceConstraintKind.DISTANCE),
+        Triple(MAKE_COINCIDENT, "Make coincident", FaceConstraintKind.COINCIDENT),
+    ).map { (id, title, holds) ->
+        Command(
+            id,
+            title,
+            CREATE,
+            Icons.Outlined.PushPin,
+            forSelection = true,
+            available = {
+                it.onPart { session ->
+                    session.view.sketch.feature == null && session.facesToHold()?.let { (held, moved) ->
+                        // Parallel faces are parallel already; a distance or one plane needs them so.
+                        parallel(held, moved) != (holds == FaceConstraintKind.PARALLEL)
+                    } == true
+                }
+            },
+        ) { workspace -> checkNotNull(workspace.session.facesToHold()).let { (held, moved) -> workspace.session.hold(held, moved, holds) } }
+    } + listOf(
         Triple(PATTERN, "Pattern", Icons.Outlined.ViewWeek) to Session::pattern,
         Triple(MIRROR, "Mirror", Icons.Outlined.Flip) to Session::mirror,
     ).map { (command, repeat) ->

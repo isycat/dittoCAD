@@ -60,6 +60,8 @@ import dittocad.model.document.DraftFeature
 import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceConstraintFeature
+import dittocad.model.document.FaceConstraintKind
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
@@ -844,6 +846,13 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             is SketchFeature -> error("a sketch is solved before features apply, never as one")
             is FaceMoveFeature -> modified(
                 run.part.movedFaces(definition, length(definition.distance, "distance"), bodies, tolerance) { throw FeatureFailure(it) },
+            )
+            is FaceConstraintFeature -> modified(
+                Constraining(run.part, tolerance) { throw FeatureFailure(it) }.held(
+                    definition,
+                    if (definition.holds == FaceConstraintKind.DISTANCE) length(definition.distance, "distance") else 0.0,
+                    bodies,
+                ),
             )
             is FaceTurnFeature -> modified(
                 Turning(run.part, run.datums, offset, ::length) { throw FeatureFailure(it) }

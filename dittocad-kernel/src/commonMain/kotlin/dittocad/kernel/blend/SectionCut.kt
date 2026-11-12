@@ -652,13 +652,39 @@ internal class SectionCut private constructor(
             }.groupBy { it.first.edge }
             val around = body.faces.flatMap { face -> face.loops.flatMap { loop -> loop.coedges.map { it.endVertex to face } } }
                 .groupBy({ it.first }, { it.second })
-            val wedges = edges.distinct().map { edge -> wedgeOf(edge, users[edge].orEmpty(), section, tolerance) }
+            // An arc tighter than the blend is wide has no blend of its own: the straight blends either side of it run
+            // on along their lines until they meet, and cut the arc's rounding in a crease each.
+            val (tight, cut) = edges.distinct().partition { tighter(it, users[it].orEmpty(), section, tolerance) }
+            if (tight.any { arc -> !runsOnIntoLines(arc, cut) }) return null
+            val wedges = cut.map { edge -> wedgeOf(edge, users[edge].orEmpty(), section, tolerance) }
             val made = wedges.filterNotNull()
             val convex = made.filterNot { it.concave }
             val fits = section !is Section.Round || (!section.varies && cornersFit(convex, around, tolerance))
             val applies = made.isNotEmpty() && made.size == wedges.size && fits && fillsFit(made, around, tolerance)
             return if (applies) SectionCut(body, made, (section as? Section.Round)?.radius, name, tolerance) else null
         }
+
+        /**
+         * Whether [edge] is an arc tighter than [section] is wide, where a flat face meets a rounding square to it: a
+         * flat face's rim round an upright edge rounded by less than the rim is blended by. No ball of the blend's size
+         * rolls round it, and no chamfer's cone holds: the blend swallows it.
+         */
+        private fun tighter(edge: Edge, uses: List<Pair<Coedge, Face>>, section: Section, tolerance: Tolerance): Boolean {
+            val circle = edge.curve as? Circle ?: return false
+            val (first, second) = uses.singleOrNull { it.first.forward }?.second to uses.singleOrNull { !it.first.forward }?.second
+            return first != null && second != null && !edge.isClosed && circle.radius < section.size - tolerance.linear &&
+                Rim.fits(edge, listOf(first to Coedge(edge, true), second to Coedge(edge, false)), tolerance)
+        }
+
+        /** Whether [arc] runs on smoothly, at each end, into a straight one of [edges]. */
+        private fun runsOnIntoLines(arc: Edge, edges: List<Edge>): Boolean = listOf(arc.startVertex to arc.start, arc.endVertex to arc.end)
+            .all { (end, at) ->
+                val tangent = arc.curve.derivative(at).normalized()
+                edges.any { edge ->
+                    val line = edge.curve as? Line
+                    line != null && (edge.startVertex === end || edge.endVertex === end) && (tangent cross line.direction).length <= JOINED
+                }
+            }
 
         /**
          * Whether fillets that share vertices do so as the cut makes them: two at a vertex meet where their cylinders

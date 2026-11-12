@@ -994,12 +994,16 @@ data class BSplineSurface(
         }
     }
 
-    /** The curves along which the surface's smooth pieces meet: at each crease, the row or column of control points it passes through. */
+    /**
+     * The curves along which the surface's smooth pieces meet: at each crease, the row or column of control points it
+     * passes through, and the seam of a surface closed in u that has pieces along u, whose first and last meet there
+     * whether it turns a corner or not.
+     */
     internal val creaseCurves: List<BSplineCurve> by lazy {
         if (parted !== this) {
             parted.creaseCurves
         } else {
-            (listOf(0).filter { seamTurns } + basisU.slices().drop(1).map { it.second })
+            (listOf(0).filter { closedU && basisU.creases.isNotEmpty() } + basisU.slices().drop(1).map { it.second })
                 .map { row -> BSplineCurve(degreeV, knotsV, net[row], weights?.get(row)) } +
                 basisV.slices().drop(1).map { (_, column) ->
                     BSplineCurve(degreeU, knotsU, net.map { it[column] }, weights?.map { it[column] })

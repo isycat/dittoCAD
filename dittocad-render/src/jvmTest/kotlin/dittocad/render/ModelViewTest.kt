@@ -17,6 +17,7 @@ import dittocad.viewport.Rasterizer
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
+import dittocad.viewport.Sheet
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.BlendMode
 import org.jetbrains.skia.ColorAlphaType
@@ -141,6 +142,34 @@ class ModelViewTest {
             }
         }
         assertTrue(byFace.keys.any { scene.faces[it - 1].body == "block" }, "the block is seen")
+    }
+
+    /**
+     * Owner report 357: a construction plane is a crisp, flat, see-through fill. Drawn alone, square to the eye and
+     * slanted, every pixel it covers shows its one colour over the background and every other pixel the background:
+     * no outline, no feather, no gradient.
+     */
+    @Test
+    fun aSheetIsAFlatFillWithSharpEdgesAndNoOutline() {
+        val sheet = Sheet.square(Vec3.ZERO, Vec3.X, Vec3.Y, 20.0)
+        val colour = 0x52FF8000
+        val look = Look(listOf(null), Rgb(255, 255, 255), 2.0, listOf(colour))
+        val bounds = dittocad.kernel.math.Aabb(Vec3(-20.0, -20.0, -1.0), Vec3(20.0, 20.0, 1.0))
+        val views = listOf(Camera.framing(bounds, yaw = 0.0, pitch = Math.PI / 2 - 0.01), Camera.framing(bounds, yaw = 0.5, pitch = 0.7))
+        views.forEachIndexed { index, view ->
+            val drawn = ReadbackImage().imageOf(
+                ModelFrame(Scene(emptyList()), listOf(sheet), look, Framing(view, width, height), Backdrop(BACKGROUND, null), emptyList()),
+            ).pixels().also { writeImage("sheet-$index", it) }
+            val colours = drawn.argb.toList().groupingBy { it }.eachCount()
+            assertEquals(
+                2,
+                colours.size,
+                "view $index: the background and the sheet's one colour over it, nothing between: ${colours.keys.map(Int::toUInt)}",
+            )
+            assertTrue(background in colours.keys, "view $index: the background shows round the sheet")
+            val covered = colours.filterKeys { it != background }.values.single()
+            assertTrue(covered > 2000, "view $index: the sheet covers $covered pixels")
+        }
     }
 
     /**

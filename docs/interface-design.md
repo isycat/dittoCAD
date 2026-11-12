@@ -254,6 +254,13 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
 - A keybinding editor in Settings (a tab, as cardSTUDIO's): every command, its keys, conflicts shown as they are made,
   kept per user.
 
+## Face constraints
+
+- Two flat faces picked offer "Make parallel", or where they are parallel "Hold distance" and "Make coincident": the
+  second picked is held to the first by a constraint in the history, which measures them where it stands and turns or
+  moves the second face to hold, so it holds through every change made before it. A held distance is drawn between its
+  faces and typed where it is drawn.
+
 ## Failures
 
 - A failed element is marked in the panel and its involved faces and edges are highlighted in the viewport; the

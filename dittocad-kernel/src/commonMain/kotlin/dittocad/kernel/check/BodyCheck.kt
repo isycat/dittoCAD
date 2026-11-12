@@ -3,6 +3,7 @@ package dittocad.kernel.check
 import dittocad.kernel.Tasks
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.exact.Predicates
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
@@ -181,14 +182,15 @@ object BodyCheck {
     }
 
     /**
-     * A point of [shell] and whether the shell faces outward there, from its faces with the fewest edges first. A ray
-     * that every surface it passes near meets by a formula is looked for first, among more faces: one that passes near
-     * a pipe or a set-back corner is met with it by a search that costs thousands of times as much.
+     * A point of [shell] and whether the shell faces outward there, from the faces soonest sampled first: those with
+     * the fewest edges a file fitted, each as long and of as many pieces as its file made it, then those with the
+     * fewest edges. A ray that every surface it passes near meets by a formula is looked for first, among more faces:
+     * one that passes near a pipe or a set-back corner is met with it by a search that costs thousands of times as much.
      */
     private fun outwardSample(body: Body, shell: List<Face>, tolerance: Tolerance): Pair<Vec3, Boolean>? {
-        val fewestEdgesFirst = shell.sortedBy { it.edges.size }
-        return sampled(body, fewestEdgesFirst.filterNot { it.surface.isSearched }.take(FORMULA_FACES), tolerance, byFormula = true)
-            ?: sampled(body, fewestEdgesFirst.take(SAMPLED_FACES), tolerance, byFormula = false)
+        val soonestFirst = shell.sortedWith(compareBy({ face -> face.edges.count { it.curve is BSplineCurve } }, { it.edges.size }))
+        return sampled(body, soonestFirst.filterNot { it.surface.isSearched }.take(FORMULA_FACES), tolerance, byFormula = true)
+            ?: sampled(body, soonestFirst.take(SAMPLED_FACES), tolerance, byFormula = false)
     }
 
     private fun sampled(body: Body, faces: List<Face>, tolerance: Tolerance, byFormula: Boolean): Pair<Vec3, Boolean>? =

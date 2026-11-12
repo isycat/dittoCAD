@@ -448,7 +448,13 @@ internal class Resurfacing(
             val placed = if (curve in meeting?.touching.orEmpty()) listOf(start, end) else listOf(start, end, middle)
             placed.maxOf { curve.point(curve.parameter(it)).distanceTo(it) }
         }
-        val found = curves.minByOrNull(miss)?.takeIf { miss(it) <= tolerance.linear * ENDS } ?: fail(
+        // Two round faces of one radius whose axes cross meet in two curves that cross each other, as two fillets at a
+        // corner do: once little is left of their radius the two lie close together, and the steps towards a middle
+        // point may end on the other one. An open edge's curve is the one through both its corners; the middle only
+        // chooses between several of those, and places a closed edge, which has no two corners.
+        val through = { curve: Curve -> listOf(start, end).maxOf { curve.point(curve.parameter(it)).distanceTo(it) } }
+        val reached = curves.filter { curve -> (if (edge.isClosed) miss(curve) else through(curve)) <= tolerance.linear * ENDS }
+        val found = reached.minByOrNull(miss) ?: fail(
             FailureKind.UNSUPPORTED_GEOMETRY,
             "where two faces' offsets meet near an edge was not found",
             listOf(edge.midpoint),

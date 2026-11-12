@@ -56,7 +56,7 @@ data class SpanMove(val face: FaceKey, val at: Vec3, val rate: Double)
  * The move of [face] at [at], the end of a distance that runs from [from] to it, where the face's normal there runs
  * along the distance and moving the face moves that end along it: a plane's, a cylinder's or a sphere's.
  */
-private fun spanMove(face: FaceKey, from: Vec3, at: Vec3): SpanMove? {
+internal fun spanMove(face: FaceKey, from: Vec3, at: Vec3): SpanMove? {
     if (face.face.surface !is Plane && face.face.surface !is Cylinder && face.face.surface !is Sphere) return null
     val along = (at - from).takeIf { it.length > Tolerance.DEFAULT.linear }?.normalized() ?: return null
     val rate = face.face.normalAt(at) dot along

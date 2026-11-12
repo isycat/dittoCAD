@@ -4,6 +4,9 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.numbers.Message
+import kotlin.math.abs
+import kotlin.math.asin
 
 /** How far, in radians, a branch's tangent may turn over one piece of its trace. */
 internal const val PIECE_BEND = 0.1
@@ -73,8 +76,8 @@ internal class Meeting(val first: Surface, val second: Surface) {
             (na dot across)
     }
 
-    /** The curve's point in the plane through [near] square to [direction]; a failure where the surfaces touch there. */
-    fun projectOnto(near: Vec3, direction: Vec3): Vec3 = projection(near, direction) ?: touching(near)
+    /** The curve's point in the plane through [near] square to [direction]; a failure where it is not settled on. */
+    fun projectOnto(near: Vec3, direction: Vec3): Vec3 = projection(near, direction) ?: unsettled(near)
 
     /** The point of the curve nearest [near], by Newton's method with least-norm steps, or null where it does not settle. */
     fun nearest(near: Vec3): Vec3? = settled(near) { p ->
@@ -92,7 +95,7 @@ internal class Meeting(val first: Surface, val second: Surface) {
      * bend of each is proven within [PIECE_BEND].
      */
     fun trace(span: ClosedFloatingPointRange<Double>, closed: Boolean, guide: (Double) -> Vec3): Trace {
-        val exact = { s: Double -> nearest(guide(s)) ?: touching(guide(s)) }
+        val exact = { s: Double -> nearest(guide(s)) ?: unsettled(guide(s)) }
         val width = span.endInclusive - span.start
         val starts = List(START_KNOTS + if (closed) 0 else 1) { span.start + width * it / START_KNOTS }.map { it to exact(it) }
         val ends = if (closed) starts.drop(1) + (span.endInclusive to starts.first().second) else starts.drop(1)
@@ -108,7 +111,7 @@ internal class Meeting(val first: Surface, val second: Surface) {
 
     private fun halved(start: Pair<Double, Vec3>, end: Pair<Double, Vec3>, exact: (Double) -> Vec3, depth: Int): List<Piece> {
         pieceCurvature(start.second, end.second)?.let { return listOf(Piece(end.second, it)) }
-        if (depth >= MAX_HALVINGS) touching(start.second)
+        if (depth >= MAX_HALVINGS) lost(start.second, Message.of("no piece of it there, however short, was proven to bend little"))
         val middle = (start.first + end.first) / 2
         val at = middle to exact(middle)
         return halved(start, at, exact, depth + 1) + halved(at, end, exact, depth + 1)
@@ -132,6 +135,33 @@ internal class Meeting(val first: Surface, val second: Surface) {
         const val SETTLED = 1e-12
     }
 }
+
+/**
+ * The failure where the curve cannot be followed at [near]. Where the surfaces touch there, that is what is not built;
+ * where they cross, it says at what angle and [how] the curve was lost, which is a fault of the following and not of
+ * the surfaces.
+ */
+internal fun Meeting.lost(near: Vec3, how: Message): Nothing {
+    val sine = crossingSine(near)
+    if (sine <= TOUCHING_SINE) touching(near)
+    fail(
+        FailureKind.UNSUPPORTED_GEOMETRY,
+        Message.say("the curve where two surfaces cross at {} was lost: ", Message.Size.Angle(asin(minOf(sine, 1.0)))) + how,
+        listOf(near),
+    )
+}
+
+/** The failure where Newton's method does not settle on the curve from [near]. */
+private fun Meeting.unsettled(near: Vec3): Nothing = lost(
+    near,
+    Message.say(
+        "Newton's method did not settle on it from {} off the surfaces",
+        Message.Size.Length(maxOf(abs(first.signedDistance(near)), abs(second.signedDistance(near)))),
+    ),
+)
+
+/** Surfaces whose normals lie this near each other touch, as nearly as normals a metre from the origin are known. */
+private const val TOUCHING_SINE = 1e-6
 
 /** The failure where a curve would pass through a point at which its two surfaces touch rather than cross. */
 internal fun touching(near: Vec3): Nothing = fail(

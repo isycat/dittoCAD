@@ -393,9 +393,7 @@ private fun sizesShown(
     }
     // Each where it was dragged to, and dragged on by its text.
     val placed = feature?.let { made -> shown.map { session.movable(made, it, aim) } } ?: shown
-    return placed to { size, expression ->
-        feature?.let { made -> session.setDrivenSize(made.id, size, expression) }
-    }
+    return placed to { size, expression -> session.setShownSize(face, feature?.id, size, expression) }
 }
 
 /**
@@ -1066,13 +1064,16 @@ private fun faceDriven(session: Session, face: FaceKey, driven: List<DrivenSize>
         }?.let { DrivenSize(it.label, it.expression, span.copy(text = it.annotation.text)) }
             ?: session.codeDriven(face, size)
     }
+    // What no number drives is set by moving the face it ends on, as a face move (report 371).
+    val moved = own.filterIsInstance<Annotation.Span>().filter { span -> matched.none { sameSize(it.annotation, span) } }
+        .mapIndexedNotNull { index, span -> session.faceSpanSize(face, span, index) }
     val waiting = session.view.editingSize?.let { label -> driven.firstOrNull { it.label == label } }?.takeIf { w ->
         matched.none {
             it.label ==
                 w.label
         }
     }
-    return keyedApart(matched + listOfNotNull(waiting))
+    return keyedApart(matched + moved + listOfNotNull(waiting))
 }
 
 /** A picked face's own sizes, as the view is set: its main ones, or every edge's. */

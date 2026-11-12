@@ -28,7 +28,7 @@ internal class ShellChecks(private val thickness: Double, private val tolerance:
      */
     fun hollow(body: Body, stays: List<Face>, move: SurfaceMove, name: String): Body {
         val facesOf = facesOfEdges(body)
-        stays.firstOrNull { nothingBehind(it, facesOf, move) }?.let { face ->
+        val nothing = { face: Face ->
             fail(
                 FailureKind.INVALID_INPUT,
                 "walls this thick leave nothing behind ${face.name} to open it into",
@@ -36,7 +36,10 @@ internal class ShellChecks(private val thickness: Double, private val tolerance:
                 remedy = "use thinner walls",
             )
         }
+        stays.firstOrNull { nothingBehind(it, facesOf, move) }?.let(nothing)
         val hollow = Resurfacing(body, move, tolerance, { FaceName("$name.${it.value}") }).result()
+        // The faces beside it may close the hollow below it between them, as three chamfers' walls over a small top.
+        stays.firstOrNull { hollow.faceNamed(FaceName("$name.${it.name.value}")) == null }?.let(nothing)
         wallsCrossing(hollow)?.let { (at, one, other) ->
             val walls = listOf(one, other).map { FaceName(it.name.value.removePrefix("$name.")) }
             fail(

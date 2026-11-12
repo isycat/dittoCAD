@@ -69,15 +69,10 @@ internal class PathSweep(
         }
         // Loops are normalised, so the material lies left of travel round each.
         return loop.asPath().pieces.flatMapIndexed { at, (from, segment) ->
-            if (segment is Segment.CurveTo) {
-                fail(
-                    FailureKind.INVALID_INPUT,
-                    "loop $index of the profile has a curved piece that is neither a line nor an arc",
-                    remedy = "only profiles of lines, circles and arcs sweep along a path for now: extrude this one instead",
-                )
-            }
             val arc = segment as? Segment.ArcTo
-            val whole = ProfilePiece(from, segment.end, arc?.centre, arc?.counterclockwise ?: true, ExtrusionRoles.side(index, at), true)
+            val curve = (segment as? Segment.CurveTo)?.curve
+            val name = ExtrusionRoles.side(index, at)
+            val whole = ProfilePiece(from, segment.end, arc?.centre, arc?.counterclockwise ?: true, name, true, curve)
             // Split where any leg needs it, so every leg carries the same pieces.
             whole.split(legs.indices.flatMap { legs[it].splits(whole, sections[it], tolerance) })
         }
@@ -119,7 +114,7 @@ internal class PathSweep(
 
     /** A piece of the profile where a leg starts or ends, shared by the faces either side of it: a line a bend holds is one edge. */
     private fun sectionEdge(piece: ProfilePiece, at: Int): Edge {
-        val home = if (piece.centre == null) home(listOf(piece.from, piece.to), station(at)) else station(at)
+        val home = if (piece.centre == null && piece.curve == null) home(listOf(piece.from, piece.to), station(at)) else station(at)
         return sectionEdges.getOrPut(piece to home) {
             val (start, end) = vertex(piece.from, home) to vertex(piece.to, home)
             course.mitres[home]?.let { piece.edgeAcross(sections[home], it, start, end) } ?: piece.edgeIn(sections[home], start, end)

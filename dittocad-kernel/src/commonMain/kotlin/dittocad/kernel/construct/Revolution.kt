@@ -3,6 +3,8 @@ package dittocad.kernel.construct
 import dittocad.kernel.blend.closedLoop
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
@@ -28,6 +30,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** The roles of a revolution's end faces; its sides are named as an extrusion's are. */
 object RevolutionRoles {
@@ -60,15 +63,49 @@ internal class Turning(private val around: (Double) -> Frame, private val tolera
         }
     }
 
+    /**
+     * The surface [curve] sweeps a whole turn about the axis, exactly: a rational B-spline, round the axis in u as a circle
+     * of four quarters is, along the curve in v; closed in u, its seam where the turn starts.
+     */
+    private fun revolved(curve: BSplineCurve): Surface {
+        val level = around(0.0)
+        val net = (0..QUARTERS * 2).map { k ->
+            val angle = k * PI / 4
+            val reach = if (k % 2 == 0) 1.0 else sqrt(2.0)
+            val out = (level.x * cos(angle) + level.y * sin(angle)) * reach
+            curve.points.map { level.origin + level.z * it.y + out * it.x }
+        }
+        val weights = (0..QUARTERS * 2).map { k ->
+            val round = if (k % 2 == 0) 1.0 else sqrt(2.0) / 2
+            curve.points.indices.map { round * (curve.weights?.get(it) ?: 1.0) }
+        }
+        val knotsU =
+            listOf(0.0, 0.0, 0.0) + (1 until QUARTERS).flatMap { listOf(it * PI / 2, it * PI / 2) } + listOf(TWO_PI, TWO_PI, TWO_PI)
+        return BSplineSurface(2, curve.degree, knotsU, curve.knots, net, weights)
+    }
+
     private companion object {
         /** How far from the axis, as an angle from a sphere's middle, its caps round the axis reach: 45°. */
         const val CAP_REACH = PI / 4
+
+        /** A whole turn as a rational spline is drawn in quarters. */
+        const val QUARTERS = 4
     }
 
     /** The surface [piece] sweeps; null for a line along the axis, which sweeps nothing. */
     fun surfaceOf(piece: ProfilePiece): Surface? {
         val (from, to) = piece.from to piece.to
         val centre = piece.centre
+        piece.curve?.let { curve ->
+            if (piece.leastX <= tolerance.linear) {
+                fail(
+                    FailureKind.UNSUPPORTED_GEOMETRY,
+                    "turning a curve that reaches the axis is not built yet: it closes to a point there",
+                    remedy = "start the curve a little way off the axis, or join it to the axis by a line",
+                )
+            }
+            return revolved(curve)
+        }
         return when {
             centre == null && onAxis(from) && onAxis(to) -> null
             centre == null && abs(from.y - to.y) <= tolerance.linear -> Plane(around(from.y))
@@ -127,22 +164,16 @@ internal class Revolution(
         val materialLeft = loop.isCounterclockwise == (index == 0)
         return loop.asPath().pieces.flatMapIndexed { at, (from, segment) ->
             val name = ExtrusionRoles.side(index, at)
-            if (segment is Segment.CurveTo) {
-                fail(
-                    FailureKind.INVALID_INPUT,
-                    "loop $index of the profile has a curved piece that is neither a line nor an arc",
-                    remedy = "only profiles of lines, circles and arcs revolve for now: extrude this one instead",
-                )
-            }
             val arc = segment as? Segment.ArcTo
-            val whole = ProfilePiece(from, segment.end, arc?.centre, arc?.counterclockwise ?: true, name, materialLeft)
+            val curve = (segment as? Segment.CurveTo)?.curve
+            val whole = ProfilePiece(from, segment.end, arc?.centre, arc?.counterclockwise ?: true, name, materialLeft, curve)
             whole.split(turning.splits(whole))
         }
     }
 
     /** The profile keeps to the side of the axis where x is not negative, and an arc off the axis does not reach it. */
     private fun requireBeside(piece: ProfilePiece) {
-        if (piece.from.x < -tolerance.linear || piece.to.x < -tolerance.linear) {
+        if (piece.from.x < -tolerance.linear || piece.to.x < -tolerance.linear || piece.leastX < -tolerance.linear) {
             fail(
                 FailureKind.INVALID_INPUT,
                 "a revolution's profile reaches across the axis it turns about",

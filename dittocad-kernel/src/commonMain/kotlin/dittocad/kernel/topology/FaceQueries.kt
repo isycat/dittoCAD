@@ -93,8 +93,8 @@ internal fun Face.boxFrom(rim: Aabb): Aabb = when (val shape = surface) {
     is Plane, is Cylinder, is Ruled, is Pipe, is SetbackPatch -> rim
     // A cone's lines all end at its apex, which a face may hold with no edge there.
     is Cone -> swollen(rim, shape.ends().map { it.point })
-    // It may swell beyond its edges anywhere, and lies within its control points' hull.
-    is BSplineSurface -> shape.box
+    // It may swell beyond its edges anywhere, within its control points' hull; a file's edges may lie past its border, outside that.
+    is BSplineSurface -> rim.union(shape.box)
     is Sphere -> swollen(rim, AXES.flatMap { listOf(shape.frame.origin + it * shape.radius, shape.frame.origin - it * shape.radius) })
     is Torus -> swollen(rim, AXES.flatMap(shape::turningPoints))
 }
@@ -105,14 +105,13 @@ internal fun Face.boxFrom(rim: Aabb): Aabb = when (val shape = surface) {
  */
 internal val Face.extent: Aabb
     get() = when (val shape = surface) {
-        is Plane, is Cylinder, is Cone, is Ruled, is Sphere, is Torus -> bounds
+        is Plane, is Cylinder, is Cone, is Ruled, is Sphere, is Torus, is BSplineSurface -> bounds
         is Pipe -> {
             val widest = edges.flatMap { edge -> listOf(edge.start, edge.end, (edge.start + edge.end) / 2).map(edge.curve::point) }
                 .maxOf { shape.radiusAt(shape.spine.parameter(it)) }
             Vec3(widest, widest, widest).let { swell -> Aabb(bounds.min - swell * 2.0, bounds.max + swell * 2.0) }
         }
         is SetbackPatch -> shape.box
-        is BSplineSurface -> shape.box
     }
 
 /**
@@ -214,7 +213,11 @@ internal class ParameterRim(private val surface: Surface, private val pieces: Li
     /** A [point] of [edge] the rim is drawn through, and the surface's parameters [at] the point of it nearest. */
     class Drawn(val edge: Edge, val point: Vec3, val at: Vec2)
 
-    /** How far each edge strays from the surface, along its normal: the furthest of the points the edge is drawn through. */
+    /**
+     * How far each edge strays from the surface, along its normal: the furthest of the points the edge is drawn through.
+     * Past the surface's border that is from its slope there carried on, as a curve across the face is followed: an
+     * edge a file draws past the border is not off the surface by how far past.
+     */
     val strays: Map<Edge, Double> by cached {
         drawn.groupBy({ it.edge }, { abs((it.point - surface.point(it.at)) dot surface.normal(it.at)) }).mapValues { it.value.max() }
     }

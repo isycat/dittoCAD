@@ -261,6 +261,8 @@ class BSplineWorkTest {
                 val properties = body.properties
                 assertNear(areaUnder(longCurve(pieces), pieces) * HEIGHT, properties.volume, 1e-12, "the volume of $pieces pieces")
             }
+            val floor = checkNotNull(body.faceNamed(FaceName("floor")))
+            assertNear(areaUnder(longCurve(pieces), pieces), floor.boundedArea(), 1e-12, "the floor's area alone, by its own rule")
             assertTrue(curves <= MEASURED_ALONG * pieces, "the edges of $pieces pieces took $curves evaluations")
             assertTrue(surfaces <= MEASURED_ACROSS * pieces, "the wall of $pieces pieces took $surfaces evaluations")
             curves + surfaces
@@ -387,19 +389,20 @@ class BSplineWorkTest {
 
         /**
          * Evaluations of the curves to each piece when measuring, at most: one for the point and tangent at each point of
-         * the floor's and the roof's 8-point rule and of the wall's 8-point and 16-point, 64 in all, and as much again by
-         * half for the pieces where the sway turns and the wall's two rules only agree on each half.
+         * the floor's and the roof's 6-point rule and of the wall's 8-point and 16-point, 60 in all, and a few more for
+         * the pieces where the sway turns and the wall's two rules only agree on each half.
          */
-        const val MEASURED_ALONG = 100L
+        const val MEASURED_ALONG = 70L
 
         /** Evaluations of the wall to each piece when measuring, at most: at each point of its edges' rules a search and a rule across. */
         const val MEASURED_ACROSS = 540L
 
         /**
-         * Evaluations of the curves to each piece when checking, at most: a flat face's area by its rule, the wall's
-         * boundary drawn point by point, and the scans across a flat face at the turns of its edge.
+         * Evaluations of the curves to each piece when checking, at most: the floor's and the roof's area by the 4-point
+         * rule that is exact for it, and the wall's boundary drawn point by point. Which way the solid faces is asked of
+         * a face with straight edges alone.
          */
-        const val CHECKED_ALONG = 50L
+        const val CHECKED_ALONG = 30L
 
         /** Evaluations to each piece of a long curve when its turns along its sway are found, at most: few of its pieces turn. */
         const val TURNED = 2L
@@ -408,7 +411,7 @@ class BSplineWorkTest {
         const val FINE = 16
 
         /** Evaluations of the wall to each piece when checking, at most: a search at each point its boundary is drawn through. */
-        const val CHECKED_ACROSS = 28L
+        const val CHECKED_ACROSS = 15L
 
         const val RADIUS = 2.0
 

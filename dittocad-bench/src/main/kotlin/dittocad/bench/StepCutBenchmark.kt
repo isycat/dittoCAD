@@ -9,12 +9,15 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
 import java.io.File
 import java.util.concurrent.ExecutionException
@@ -22,6 +25,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
 /** What kind of B-spline face [this] is: its surface's degrees and how it closes, and the curves of its boundaries. */
@@ -71,7 +75,21 @@ private fun lying(face: Face, p: Vec3): String {
     return "${face.name.value} [$kind] at (%.6g, %.6g)$knots, %.2g mm off".format(uv.x, uv.y, face.surface.signedDistance(p))
 }
 
-/** Where a Boolean of [body] and [half] failed: the kind of failure, its first places, and how the first two faces it names lie at the first. */
+/** The faces of [body] that hold [p] or border on it, as nearly as twice the accuracy the solid is cut at: each one's kind and how far its surface passes. */
+private fun facesAt(body: Body, p: Vec3): String {
+    val reach = Tolerance.DEFAULT.over(body).linear * 2
+    return body.faces
+        .filter { it.bounds.contains(p, reach) && abs(it.surface.signedDistance(p)) <= reach }
+        .filter { it.locate(p, Tolerance.DEFAULT.copy(linear = reach)) != Containment.OUTSIDE }
+        .joinToString("; ") {
+            "${it.name.value} [${it.kind() ?: it.surface::class.simpleName}] %.2g mm off".format(it.surface.signedDistance(p))
+        }
+}
+
+/**
+ * Where a Boolean of [body] and [half] failed: the kind of failure, its first places, how the first two faces it names
+ * lie at the first, and which faces of the solid meet there.
+ */
 private fun whereOf(failure: Failure, body: Body, half: Body): String {
     val faces = failure.faces.mapNotNull { body.faceNamed(it) ?: half.faceNamed(it) }.distinct().take(2)
     val places = failure.at.take(PLACES)
@@ -80,7 +98,7 @@ private fun whereOf(failure: Failure, body: Body, half: Body): String {
         it.size == 2
     }?.let { (a, b) -> ", crossing sine %.3g".format((a.normalAt(first) cross b.normalAt(first)).length) }
     val at = places.joinToString { "(%.4f, %.4f, %.4f)".format(it.x, it.y, it.z) }
-    return "${failure.kind} at $at: ${faces.joinToString("; ") { lying(it, first) }}${crossing.orEmpty()}"
+    return "${failure.kind} at $at: ${faces.joinToString("; ") { lying(it, first) }}${crossing.orEmpty()}; there: ${facesAt(body, first)}"
 }
 
 /** The volume of the solid a Boolean of [body] and [half] [made], checked at the resolution it was [worked] at, or what is wrong with it. */
@@ -100,39 +118,77 @@ private fun volumeOf(made: Outcome<Body>, worked: Tolerance, body: Body, half: B
     }
 }
 
-/** How cutting [body] in two by a box to [share] of its way along [axis] went: nothing said where both parts are sound and sum to it. */
-private fun cut(body: Body, axis: Vec3, share: Double, pool: ExecutorService, limitSeconds: Long): String? {
-    val cutting = pool.submit<String?> {
-        val half = halfOver(body, axis, share)
-        val worked = Tolerance.DEFAULT.over(body, half)
-        val (inside, saidInside) = volumeOf(Booleans.intersect(body, half), worked, body, half)
-        val (outside, saidOutside) = volumeOf(Booleans.subtract(body, half), worked, body, half)
-        val whole = MassProperties.of(body).volume
-        when {
-            inside == null -> "the part inside $saidInside"
-            outside == null -> "the part outside $saidOutside"
-            abs(
-                inside + outside - whole,
-            ) > SUMS * abs(whole) -> "the parts are ${inside + outside - whole} mm³ more than the whole of $whole"
-            else -> null
-        }
+/**
+ * Where [thread] is in the kernel, looked at [LOOKS] times a little apart: the innermost of its own calls each time,
+ * and the outermost, which say what the work is for.
+ */
+private fun whereIs(thread: Thread?): String = (0 until LOOKS).joinToString(" / ") {
+    Thread.sleep(LOOK_APART_MS)
+    val calls = thread?.stackTrace.orEmpty().filter { it.className.startsWith("dittocad.kernel") }
+        .map { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+    val outer = calls.drop(INNER_CALLS).takeLast(OUTER_CALLS)
+    (calls.take(INNER_CALLS) + outer.takeIf { it.isNotEmpty() }?.let { listOf("…") + it }.orEmpty()).joinToString(" < ")
+}
+
+/** What [work] says, cut to [SHOWN] letters, or where it is in the kernel once it has run [limitSeconds]: it is left running in the background. */
+private fun bounded(pool: ExecutorService, limitSeconds: Long, work: () -> String?): String? {
+    val worker = AtomicReference<Thread>()
+    val working = pool.submit<String?> {
+        worker.set(Thread.currentThread())
+        work()
     }
     return try {
-        cutting.get(limitSeconds, TimeUnit.SECONDS)
+        working.get(limitSeconds, TimeUnit.SECONDS)
     } catch (expected: TimeoutException) {
-        "over $limitSeconds s, left running"
+        "over $limitSeconds s, left running in ${whereIs(worker.get())}"
     } catch (failed: ExecutionException) {
         "threw ${failed.cause?.let { "${it::class.simpleName}: ${it.message}" }}"
     }?.take(SHOWN)?.replace('|', '/')
 }
 
 /**
+ * How cutting [body] in two by a box to [share] of its way along [axis] went: nothing said where both parts are sound,
+ * each holds some of it, and they sum to it, as nearly as its own edges lie on its faces all over it.
+ */
+private fun cut(body: Body, axis: Vec3, share: Double): String? {
+    val half = halfOver(body, axis, share)
+    val worked = Tolerance.DEFAULT.over(body, half)
+    val (inside, saidInside) = volumeOf(Booleans.intersect(body, half), worked, body, half)
+    val (outside, saidOutside) = volumeOf(Booleans.subtract(body, half), worked, body, half)
+    val whole = body.properties
+    val over = (inside ?: 0.0) + (outside ?: 0.0) - whole.volume
+    val allowed = maxOf(SUMS * abs(whole.volume), body.fit * whole.area)
+    return when {
+        inside == null -> "the part inside $saidInside"
+        outside == null -> "the part outside $saidOutside"
+        minOf(inside, outside) <= 0.0 -> "the solid was not cut: $inside mm³ of it inside and $outside outside"
+        abs(over) > allowed -> "the parts are $over mm³ more than the whole of ${whole.volume}"
+        else -> null
+    }
+}
+
+/** How often the B-spline surfaces and curves of [body] have been evaluated so far. */
+private fun evaluations(body: Body): Pair<Long, Long> =
+    body.faces.map { it.surface }.distinct().sumOf { (it as? BSplineSurface)?.evaluations ?: 0L } to
+        body.edges.map { it.curve }.distinct().sumOf { (it as? BSplineCurve)?.evaluations ?: 0L }
+
+/** What measuring [body] whole takes: its volume and area, and how often its B-spline surfaces and curves are evaluated for them. */
+private fun measured(body: Body): String {
+    val (surfacesBefore, curvesBefore) = evaluations(body)
+    val whole = body.properties
+    val (surfaces, curves) = evaluations(body)
+    return "%.6g mm³ and %.6g mm² in %d evaluations of its B-spline surfaces and %d of its curves, over %d faces"
+        .format(whole.volume, whole.area, surfaces - surfacesBefore, curves - curvesBefore, body.faces.size)
+}
+
+/**
  * The B-spline faces of one STEP file counted by kind, with how much of their surfaces they cover, and each solid that has one cut in two by a box, three ways:
- * to [SHARE] of its way along each axis. Both parts of each cut must be sound solids whose volumes sum to the whole's.
- * A cut that fails says where: the faces it names, how they lie there and at what angle they cross. Each solid is given
- * with how far its edges lie off its faces, the accuracy it is cut at. [only], if not empty, names the solids to cut by
- * their place in the file, from 1. A cut that takes longer than
- * [limitSeconds] is named and left running in the background.
+ * to [SHARE] of its way along each axis. Both parts of each cut must be sound solids, each holding some of the whole,
+ * whose volumes sum to its. A cut that fails says where: the faces it names, how they lie there, at what angle they
+ * cross, and which faces of the solid meet there. Each solid is given
+ * with how far its edges lie off its faces, the accuracy it is cut at, and first with what measuring it whole takes.
+ * [only], if not empty, names the solids to cut by their place in the file, from 1. A cut or a measuring that takes
+ * longer than [limitSeconds] is named and left running in the background.
  */
 internal fun stepCutReport(path: String, limitSeconds: Long, only: Set<Int>): String {
     val uses = StepSplit.of(fileText(File(path).readBytes()), File(path).nameWithoutExtension)
@@ -146,9 +202,11 @@ internal fun stepCutReport(path: String, limitSeconds: Long, only: Set<Int>): St
                 kinds.getOrPut(kind) { ArrayList() }.add(index + 1)
                 face.covers()?.let { covered.getOrPut(kind) { ArrayList() }.add(it) }
             }
-            listOf("x" to Vec3.X, "y" to Vec3.Y, "z" to Vec3.Z).map { (named, axis) ->
+            val works = listOf<Pair<String, () -> String?>>(WHOLE to { measured(solid.body) }) +
+                listOf("x" to Vec3.X, "y" to Vec3.Y, "z" to Vec3.Z).map { (named, axis) -> named to { cut(solid.body, axis, SHARE) } }
+            works.map { (named, work) ->
                 val start = System.nanoTime()
-                val said = cut(solid.body, axis, SHARE, pool, limitSeconds)
+                val said = bounded(pool, limitSeconds, work)
                 val millis = (System.nanoTime() - start) / MILLION
                 val fit = "%.2g".format(solid.body.fit)
                 val row = "| ${index + 1} | ${solid.name.replace(
@@ -159,6 +217,7 @@ internal fun stepCutReport(path: String, limitSeconds: Long, only: Set<Int>): St
             }
         }
     }
+    val cuts = rows.filterNot { "| $WHOLE |" in it }
     return (
         listOf("| Faces | In solids | Least and middle share of the surface covered | Kind |", "|---:|---|---|---|") +
             kinds.entries.sortedByDescending { it.value.size }.map { (kind, solids) ->
@@ -166,7 +225,7 @@ internal fun stepCutReport(path: String, limitSeconds: Long, only: Set<Int>): St
                 val share = shares.takeIf { it.isNotEmpty() }?.let { "%.2f, %.2f".format(it.first(), it[it.size / 2]) }.orEmpty()
                 "| ${solids.size} | ${solids.distinct().take(SOLIDS_SHOWN).joinToString(", ")} | $share | $kind |"
             } +
-            listOf("", "${rows.count { it.endsWith("| sound |") }} of ${rows.size} cuts sound.", "") +
+            listOf("", "${cuts.count { it.endsWith("| sound |") }} of ${cuts.size} cuts sound.", "") +
             listOf("| Solid | Name | Edges off faces, mm | Cut along | ms | Result |", "|---:|---|---:|---|---:|---|") + rows
         ).joinToString(System.lineSeparator(), postfix = System.lineSeparator())
 }
@@ -175,8 +234,13 @@ private const val CLOSES = 1e-7
 private const val CLEAR = 1.0
 private const val SHARE = 0.637
 private const val SUMS = 1e-6
-private const val SHOWN = 900
-private const val PLACES = 2
+private const val WHOLE = "whole"
+private const val SHOWN = 1400
+private const val PLACES = 4
 private const val COVER_STEPS = 8
+private const val LOOKS = 4
+private const val LOOK_APART_MS = 250L
+private const val INNER_CALLS = 3
+private const val OUTER_CALLS = 5
 private const val SOLIDS_SHOWN = 8
 private const val MILLION = 1e6

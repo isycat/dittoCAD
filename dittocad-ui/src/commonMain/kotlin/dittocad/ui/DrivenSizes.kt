@@ -12,6 +12,7 @@ import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
@@ -130,6 +131,7 @@ fun drivenSizes(
         is PatternFeature -> scene?.let { repeatSizes(feature, parameters, it, camera) }.orEmpty()
         is ShellFeature -> listOfNotNull(scene?.let { wallSize(feature, parameters, it, view) })
         is DraftFeature -> listOfNotNull(scene?.let { draftSize(feature, parameters, it, view) })
+        is FaceConstraintFeature -> listOfNotNull(scene?.let { heldSize(definition, it) })
         // A code volume's sizes are its script's numbers' (codeSizes); a mirror and a cut by a plane have only a plane;
         // a sketch's sizes are its own, construction geometry has a place, not a size, and an import is as its file gives it.
         // A turned face's angle is typed on the angle between the two faces, as it is drawn.

@@ -1,6 +1,7 @@
 package dittocad.kernel.blend
 
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
@@ -86,8 +87,36 @@ object Blends {
         when (val swept = outcomeOf { BlendBuild(body, edges, section, name, tolerance).result() }) {
             is Outcome.Done -> swept.value
             is Outcome.Failed -> SectionCut.of(body, edges, section, name, tolerance)?.let { cut -> outcomeOf(cut::result).orNull() }
-                ?: throw FailureException(swept.failure)
+                ?: throw FailureException(tightCorner(body, edges, section, tolerance) ?: swept.failure)
         }
+
+    /**
+     * Why a blend of [edges] that could not be made is refused, where one of them turns round a corner tighter than the
+     * blend is wide: an arc of a smaller radius than the blend's size, as a flat face's rim round an upright edge
+     * rounded by less. No blend of that size runs round the arc: the straight blends either side of it run on past it
+     * and meet, cutting the corner's own rounding in a crease each ([SectionCut]), and where that could not be made,
+     * or the arc was chosen alone, the message names the tightest such edge and its radius, the size to stay within.
+     * Null where no edge is so tight.
+     */
+    private fun tightCorner(body: Body, edges: List<Edge>, section: Section, tolerance: Tolerance): Failure? {
+        val radiusOf = { edge: Edge -> (edge.curve as? Circle)?.radius?.takeIf { !edge.isClosed } }
+        val tight = edges.filter { edge -> radiusOf(edge)?.let { it < section.size - tolerance.linear } == true }
+            .minByOrNull { radiusOf(it) ?: 0.0 } ?: return null
+        val radius = checkNotNull(radiusOf(tight))
+        val beside = body.faces.filter { tight in it.edges }.map { it.name }
+        return Failure(
+            FailureKind.INVALID_INPUT,
+            Message.say(
+                "the ${section.noun} of {} is larger than the radius of {} that the edge between ${beside.joinToString(" and ")} " +
+                    "turns round, and the blend could not be carried past that corner",
+                Message.Size.Length(section.size),
+                Message.Size.Length(radius),
+            ),
+            listOf(tight.midpoint),
+            beside,
+            Message.say("use a ${section.noun} of {} or less, or round that corner by more first", Message.Size.Length(radius)),
+        )
+    }
 
     /** The edges between faces descended from [a] and from [b]: every piece of the edge the two faces had when named. */
     fun edgesBetween(body: Body, a: FaceName, b: FaceName): List<Edge> {

@@ -4,6 +4,7 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
+import dittocad.numbers.Message
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -228,7 +229,14 @@ internal class Marcher(private val meeting: Meeting, region: Aabb) {
                     (meeting.tangentAt(next, heading) dot heading) > TURN_LIMIT
                 }?.let { next to it }
             }
-        } ?: if (meeting.beyond(here) > reach * OFF_SURFACE) null else touching(here)
+        }
+            ?: if (meeting.beyond(here) >
+                reach * OFF_SURFACE
+            ) {
+                null
+            } else {
+                meeting.lost(here, Message.of("no step along it from there, however short, was proven"))
+            }
     }
 
     private companion object {

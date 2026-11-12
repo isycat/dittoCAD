@@ -10,6 +10,7 @@ import dittocad.model.document.DraftFeature
 import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
@@ -46,7 +47,7 @@ private val Feature.effect: Effect
         when (definition.operation) {
             Operation.NewBody -> Effect.CREATES
             null -> when (definition) {
-                is FaceMoveFeature, is FaceTurnFeature -> Effect.ADDS
+                is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature -> Effect.ADDS
                 is BlendFeature -> Effect.BLENDS
                 is ConstructionFeature -> if (cutting == null) Effect.CREATES else Effect.SPLITS
                 is DraftFeature -> Effect.DRAFTS
@@ -95,6 +96,9 @@ internal fun Feature.dependencies(): Set<FeatureId> = scope?.include?.map {
         shell.open.flatMap(::featuresIn) + shell.bodies.map { it.creator }
     }.orEmpty() +
     (definition as? DraftFeature)?.faces?.flatMap(::featuresIn).orEmpty() +
+    (definition as? FaceConstraintFeature)?.let { held ->
+        featuresIn(held.held) + featuresIn(held.moved) + listOfNotNull(held.body?.creator)
+    }.orEmpty() +
     (definition as? FaceTurnFeature)?.let { turn ->
         featuresIn(turn.face) + turn.about.faces.flatMap(::featuresIn) +
             listOfNotNull(turn.body?.creator, (turn.about as? TurnAxis.Construction)?.feature)
@@ -218,7 +222,7 @@ private fun placers(active: List<Feature>): (Feature) -> List<FeatureId> {
     }.map { it.first.id }
     return { feature ->
         when (val definition = feature.definition) {
-            is FaceMoveFeature, is FaceTurnFeature -> emptyList()
+            is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature -> emptyList()
             is DraftFeature -> definition.faces.flatMap { of(moves, it.value) }
             is BlendFeature ->
                 definition.edges.flatMap { ofFace(it.first.value) + ofFace(it.second.value) } +

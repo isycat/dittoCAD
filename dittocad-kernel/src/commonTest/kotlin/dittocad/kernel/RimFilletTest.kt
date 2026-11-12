@@ -1,9 +1,11 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
@@ -18,6 +20,7 @@ import kotlin.math.sin
 import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** A top rim filleted by the radius of the rounded uprights it ends on, where the rim's ball stays put round each corner. */
 class RimFilletTest {
@@ -125,6 +128,84 @@ class RimFilletTest {
             val expected = checkedProperties(rimmed(prism(smaller, 20.0 - 2 * by), 1.0 - by)).volume
             assertNear(expected, checkedProperties(Shells.offset(whole, -by).orThrow()).volume, what = "in by $by")
         }
+    }
+
+    /**
+     * The same rim filleted 2 and 3.2 mm, offset in until a twentieth to three tenths of a millimetre is left of the
+     * fillet (refused: "where two faces' offsets meet near an edge was not found", for nearly every size from 2 mm up).
+     * Two fillets that meet at a corner meet in one of the two curves their cylinders cross in; with little radius
+     * left the two curves lie close together, and the edge was looked for on the wrong one.
+     */
+    @Test
+    fun aTrianglesFilletedRimOffsetsInUntilLittleIsLeftOfItsRadius() {
+        val triangle = listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(0.0, 30.0))
+        val prism = { points: List<Vec2>, height: Double -> Solids.extrude(Profile.polygon(points), Frame.WORLD, height, "p").orThrow() }
+        val rimmed = { body: Body, radius: Double -> Blends.fillet(body, body.faceNamed(FaceName("p.top"))!!.edges, radius, "r").orThrow() }
+        listOf(2.0, 3.2).forEach { radius ->
+            val whole = rimmed(prism(triangle, 20.0), radius)
+            listOf(0.3, 0.2, 0.1, 0.05).forEach { left ->
+                val by = radius - left
+                val smaller = triangle.map { Vec2(10.0, 10.0) + (it - Vec2(10.0, 10.0)) * ((10.0 - by) / 10.0) }
+                val expected = checkedProperties(rimmed(prism(smaller, 20.0 - 2 * by), left)).volume
+                assertNear(expected, checkedProperties(Shells.offset(whole, -by).orThrow()).volume, what = "rim $radius in by $by")
+            }
+        }
+    }
+
+    /**
+     * A rim blended by more than its uprights' radius: no ball of that size rolls round a corner's arc, so the straight
+     * blends either side of each corner run on along their lines until they meet in a mitre, and cut the upright's
+     * rounding in a crease each (refused before: "the radius is too large for these edges: the blend runs past 8 edges
+     * beside it"). It is the blend the prism with sharp uprights takes, cut to the rounded column: for a chamfer that
+     * solid, made by the other route, has the same volume on a block, a hexagon and a triangle. A fillet's other
+     * route is itself refused (its cylinders touch the uprights' at a point), so a block's fillets are held by the
+     * sweep's closed form ([MatrixSubsetTest]); here they make no face for a corner's arc. On prisms whose corners are
+     * not square a fillet so large is still refused at some sizes, by the corner that is too tight.
+     */
+    @Test
+    fun aRimBlendedByMoreThanItsUprightsRadiusMitresPastItsCorners() {
+        val shapes = mapOf(
+            "block" to listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(40.0, 30.0), Vec2(0.0, 30.0)),
+            "hexagon" to (0 until 6).map { Vec2(20.0 * cos(it * PI / 3), 20.0 * sin(it * PI / 3)) },
+            "triangle" to listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(0.0, 30.0)),
+        )
+        val rim = { body: Body -> body.faceNamed(FaceName("p.top"))!!.edges }
+        shapes.forEach { (what, points) ->
+            val sharp = Solids.extrude(Profile.polygon(points), Frame.WORLD, 20.0, "p").orThrow()
+            val uprights = sharp.edges.filter { it.curve is Line && it.startVertex.position.z != it.endVertex.position.z }
+            listOf(0.5 to 0.75, 1.0 to 1.5, 1.0 to 3.0, 2.0 to 2.1).forEach { (radius, size) ->
+                val column = Blends.fillet(sharp, uprights, radius, "u").orThrow()
+                val chamfered = Blends.chamfer(column, rim(column), size, "c").orThrow()
+                val cut = Booleans.intersect(column, Blends.chamfer(sharp, rim(sharp), size, "c").orThrow()).orThrow()
+                val case = "$what uprights $radius, chamfer $size"
+                assertNear(checkedProperties(cut).volume, checkedProperties(chamfered).volume, what = case)
+                if (what == "block") {
+                    val filleted = Blends.fillet(column, rim(column), size, "r").orThrow()
+                    checkedProperties(filleted)
+                    assertEquals(0, filleted.faces.count { it.surface is Sphere || it.surface is Torus }, "no face for a corner's arc")
+                }
+            }
+        }
+    }
+
+    /**
+     * A corner's arc blended alone by more than its own radius is not built: nothing runs on past it to swallow it.
+     * It is refused by the edge that is too tight and that edge's radius, the size to stay within, where it said only
+     * that the radius was too large for these edges.
+     */
+    @Test
+    fun aCornersArcBlendedAloneByMoreThanItsRadiusNamesItselfAsTooTight() {
+        val body = block()
+        val uprights = (0..3).flatMap { edge(body, "box.side$it", "box.side${(it + 1) % 4}") }
+        val column = Blends.fillet(body, uprights, 2.0, "u").orThrow()
+        val arc = column.faceNamed(FaceName("box.top"))!!.edges.first { it.curve !is Line }
+        val refused = (Blends.fillet(column, listOf(arc), 3.0, "r") as Outcome.Failed).failure
+        val tight = "is larger than the radius of 2 mm that the edge between "
+        assertTrue(refused.message.startsWith("the radius of 3 mm $tight"), refused.message)
+        assertTrue(refused.message.endsWith("turns round, and the blend could not be carried past that corner"), refused.message)
+        assertEquals("use a radius of 2 mm or less, or round that corner by more first", refused.fix.toString())
+        val chamfer = (Blends.chamfer(column, listOf(arc), 3.0, "c") as Outcome.Failed).failure
+        assertTrue(chamfer.message.startsWith("the distance of 3 mm $tight"), chamfer.message)
     }
 
     /**

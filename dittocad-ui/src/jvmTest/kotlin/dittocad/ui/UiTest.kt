@@ -21,6 +21,8 @@ internal val UI_TEST_TIME_LIMIT = 5.minutes
  * what is captured shows the model as it is. A viewport given no drawing draws nothing of the model.
  */
 internal fun testModelDrawing(): ModelDrawing {
+    // Skipped where there is no GPU to draw with, rather than taking the test run down with it.
+    assumeGpu()
     val gpu = dittocad.render.ReadbackImage()
     return ModelDrawing { canvas, frame, _ -> gpu.draw(canvas, frame) }
 }
