@@ -47,9 +47,6 @@ const val SKETCH_BAR = "sketch-bar"
 /** Marks how defined the open sketch is, in its bar; a click picks what can still move. */
 const val SKETCH_FREEDOM = "sketch-freedom"
 
-/** Marks the question a constraint that over-constrains its sketch asks. */
-const val CONFLICT_PROMPT = "conflict-prompt"
-
 /**
  * What the open sketch offers: its drawing tools, the one drawing lit; the constraints that can be put on what is
  * picked; how defined the sketch is, a click on which picks what can still move; and the ways out, each once:
@@ -172,42 +169,6 @@ fun freeItems(session: Session, solved: SolvedSketch): List<SketchItem> {
         sketch.curves.filter { curveIsFree(it, solved) }.map { SketchItem.Curve(it.id) }
 }
 
-/**
- * After a constraint was added that its sketch cannot hold with the others: which ones it conflicts with, and the
- * three ways on: take those out, keep the conflict to sort out later, or take the new one back.
- */
-@Composable
-fun ConflictPrompt(session: Session, feature: FeatureId) {
-    val mode = session.view.sketch
-    val sketch = sketchOf(session, feature)
-    val solved = session.evaluation.sketches[feature]
-    val added = mode.added?.takeIf { solved != null && it in solved.conflicting }
-    if (added == null || sketch == null || solved == null) return
-    val others = (solved.conflicting - added).sorted()
-    val colors = MaterialTheme.colorScheme
-    FloatingSurface(Modifier.padding(top = 8.dp).width(PROMPT_WIDTH).testTag(CONFLICT_PROMPT)) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Text("This constraint over-constrains the sketch", style = MaterialTheme.typography.titleSmall, color = colors.error)
-            Caption("It cannot hold together with:", Modifier.padding(top = 6.dp))
-            val names = SketchNames(sketch, solved)
-            others.mapNotNull { index -> sketch.constraints.getOrNull(index)?.let { index to it } }.forEach { (index, constraint) ->
-                Text("${index + 1}. ${names.constraint(constraint)}", style = MaterialTheme.typography.bodyMedium)
-            }
-            Row(Modifier.padding(top = 8.dp)) {
-                TextButton(onClick = {
-                    session.editSketch(feature) { it.copy(constraints = it.constraints.filterIndexed { index, _ -> index !in others }) }
-                    mode.added = null
-                }) { Text("Delete those") }
-                TextButton(onClick = { mode.added = null }) { Text("Keep the conflict") }
-                TextButton(onClick = {
-                    session.editSketch(feature) { it.copy(constraints = it.constraints.filterIndexed { index, _ -> index != added }) }
-                    mode.added = null
-                }) { Text("Cancel") }
-            }
-        }
-    }
-}
-
 /** Adds [constraint] to sketch [feature], from what was picked, which it then lets go; a conflict it makes is asked about. */
 fun Session.constrain(feature: FeatureId, constraint: SketchConstraint) {
     val index = sketchOf(this, feature)?.constraints?.size ?: return
@@ -244,4 +205,3 @@ fun Session.constrainArmed(feature: FeatureId) {
 
 private val DIVIDER = 28.dp
 private val FREEDOM_WIDTH = 128.dp
-private val PROMPT_WIDTH = 380.dp

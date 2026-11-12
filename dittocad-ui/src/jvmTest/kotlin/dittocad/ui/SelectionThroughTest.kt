@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
@@ -31,7 +32,12 @@ class SelectionThroughTest {
     private fun ComposeUiTest.changedBySeeingThrough(selection: Selection, of: Session = sample): Int {
         of.view.select(selection)
         of.view.selectionThrough = false
-        setContent { Viewport(of, menu = {}, opens = { _, _ -> }, modifier = Modifier.size(WIDTH.dp, HEIGHT.dp)) }
+        val drawing = testModelDrawing()
+        setContent {
+            CompositionLocalProvider(LocalModelDrawing provides drawing) {
+                Viewport(of, menu = {}, opens = { _, _ -> }, modifier = Modifier.size(WIDTH.dp, HEIGHT.dp))
+            }
+        }
         waitForIdle()
         val plain = onRoot().captureToImage().toPixelMap()
         of.view.selectionThrough = true

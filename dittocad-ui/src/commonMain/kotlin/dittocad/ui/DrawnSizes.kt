@@ -3,6 +3,7 @@ package dittocad.ui
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.EquationCurve
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
@@ -93,6 +94,10 @@ private fun Segment.passesThrough(from: Vec2, point: Vec2): Boolean = when (this
         val radius = from.distanceTo(centre)
         val onCircle = abs(point.distanceTo(centre) - radius) <= HAIR * maxOf(1.0, radius)
         onCircle && turnOf(from, point) <= turnOf(from, end) + HAIR
+    }
+    is Segment.CurveTo -> {
+        val nearest = curve.point(curve.parameter(Vec3(point.x, point.y, 0.0)))
+        Vec2(nearest.x, nearest.y).distanceTo(point) <= HAIR * maxOf(1.0, from.distanceTo(end))
     }
 }
 

@@ -51,7 +51,7 @@ class PartView(internal val session: Session) {
 
     var camera: Camera by mutableStateOf(framing(session.scene))
 
-    /** The scene the viewport last finished ordering for painting; null until it has ordered one. */
+    /** The scene the viewport shows; null until it has shown one. */
     var painting: Scene? by mutableStateOf(null)
         internal set
 

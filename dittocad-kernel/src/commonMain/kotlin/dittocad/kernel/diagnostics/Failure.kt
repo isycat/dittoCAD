@@ -107,9 +107,12 @@ internal fun <T> Outcome<T>.orFail(): T = when (this) {
  * Runs [block]; a failure it raises that names no face is said to be about [face], at [at] if it gives no place. The
  * place is found only then: finding it can cost more than the work it explains.
  */
-internal inline fun <T> about(face: FaceName, at: () -> Vec3, block: () -> T): T = try {
+internal inline fun <T> about(face: FaceName, at: () -> Vec3, block: () -> T): T = about(listOf(face), at, block)
+
+/** Runs [block]; a failure it raises that names no face is said to be about [faces], at [at] if it gives no place. */
+internal inline fun <T> about(faces: List<FaceName>, at: () -> Vec3, block: () -> T): T = try {
     block()
 } catch (failure: FailureException) {
-    val named = failure.failure.takeIf { it.faces.isEmpty() }?.let { it.copy(faces = listOf(face), at = it.at.ifEmpty { listOf(at()) }) }
+    val named = failure.failure.takeIf { it.faces.isEmpty() }?.let { it.copy(faces = faces, at = it.at.ifEmpty { listOf(at()) }) }
     throw named?.let(::FailureException) ?: failure
 }

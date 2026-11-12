@@ -2,13 +2,20 @@ package dittocad.model
 
 import dittocad.code.units.Quantity
 import dittocad.code.units.Unit
+import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.MassProperties
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.model.document.EquationCurve
 import dittocad.model.document.EquationForm
 import dittocad.model.document.SketchConstraint
+import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
+import dittocad.model.evaluation.SketchRegion
 import dittocad.model.evaluation.SketchSetupFailure
 import dittocad.model.evaluation.namesIn
 import dittocad.model.evaluation.solveSketch
@@ -20,6 +27,7 @@ import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -120,5 +128,19 @@ class EquationCurveTest {
         val (drawn, _) = sketch(EquationForm.OfX("10 mm * sqrt(x / 1 mm)"), "-1 mm", "10 mm")
         val failure = assertFailsWith<SketchSetupFailure> { solveSketch(drawn, emptyMap()) }
         assertTrue(failure.problem.message.startsWith("curve C4's formula"), failure.problem.message)
+    }
+
+    @Test
+    fun aCurveAndTheLineAcrossItsEndsBoundTheAreaUnderIt() {
+        val (drawn, _) = sketch(EquationForm.OfX("amplitude * sin(x / 10 mm)"), "0 mm", "10 mm * PI")
+        val curve = drawn.curves.single() as EquationCurve
+        val closed = drawn.addingCurve { SketchCurve.Line(it, curve.end, curve.start) }.first
+        val regions = solveSketch(closed, parameters).on(Frame.WORLD).regions
+        val region = assertIs<Outcome.Done<List<SketchRegion>>>(regions).value.single()
+        val body = Solids.extrude(region.profile, Frame.WORLD, 2.0, "under").orThrow()
+        // Under one arch of 10 sin(x / 10): 10 * 10 * 2 square millimetres, twice that extruded 2 mm.
+        val volume = MassProperties.of(body).volume
+        assertTrue(abs(volume - 400.0) <= 1e-6, "the arch's volume is $volume")
+        assertEquals(emptyList(), BodyCheck.findings(body))
     }
 }

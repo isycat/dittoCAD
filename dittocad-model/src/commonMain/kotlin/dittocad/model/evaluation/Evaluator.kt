@@ -842,8 +842,13 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             is CodeFeature -> runScript(definition)
             is ExtrudeFeature -> extrude(definition)
             is SketchFeature -> error("a sketch is solved before features apply, never as one")
-            is FaceMoveFeature -> faceMove(definition)
-            is FaceTurnFeature -> turned(definition, bodies, parameters, run.part)
+            is FaceMoveFeature -> modified(
+                run.part.movedFaces(definition, length(definition.distance, "distance"), bodies, tolerance) { throw FeatureFailure(it) },
+            )
+            is FaceTurnFeature -> modified(
+                Turning(run.part, run.datums, offset, ::length) { throw FeatureFailure(it) }
+                    .turned(definition, angle(definition.angle, "angle"), bodies, tolerance),
+            )
             is BlendFeature -> blend(definition)
             is ShellFeature -> shelled(definition, bodies, feature.id.value, parameters)
             is DraftFeature -> drafted(definition, bodies, parameters, offset)
@@ -971,55 +976,6 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             val (frame, profiles) = outline
             return profiles.map { kernel(Prisms.of(frame, it, distance, feature.id.value, tolerance)) }
                 .reduce { sum, next -> kernel(Booleans.union(sum, next, tolerance)) }
-        }
-
-        /**
-         * The face [definition] names moved along its normal: the prism each matching face sweeps added to its body or taken
-         * from it. A distance of nothing leaves the bodies as they are, as a drag starts.
-         */
-        private fun faceMove(definition: FaceMoveFeature): Computed {
-            val distance = length(definition.distance, "distance")
-            val name = FaceName(definition.face.value)
-            val moving = bodies.filterKeys { definition.body == null || it == definition.body }.mapValues { (_, body) ->
-                body.faces.filter { it.name == name || name in it.origins }
-            }.filterValues { it.isNotEmpty() }
-            if (moving.isEmpty()) {
-                throw FeatureFailure(
-                    Problem(
-                        "the face it moves, ${Names.ofFace(run.part, definition.face.value)}, is not there",
-                        remedy = "extend or cut a face the part has, or restore the feature that made this one",
-                    ),
-                )
-            }
-            if (abs(distance) <= tolerance.linear) {
-                return Computed(
-                    moving.keys.associateWith(bodies::getValue),
-                    emptyList(),
-                    FeatureOutcome.Done(modified = moving.keys.toList()),
-                )
-            }
-            // The face itself moves along its normal, the faces round it stretching or shrinking to meet it: nothing is
-            // added and nothing cut, every face keeping its name.
-            val results = moving.mapValues { (id, faces) ->
-                faces.fold(bodies.getValue(id)) { body, face ->
-                    when (val moved = Shells.moveFace(body, face.name, distance, tolerance)) {
-                        is Outcome.Done -> moved.value
-                        // As far as the faces round it allow: past that, the face named, and why the kernel stopped.
-                        is Outcome.Failed -> throw FeatureFailure(
-                            Problem(
-                                "${Names.ofFace(
-                                    run.part,
-                                    face.name.value,
-                                )} cannot move ${definition.distance} that way: ${moved.failure.said}",
-                                at = moved.failure.at,
-                                faces = listOf(face.name),
-                                remedy = "extend or cut it less far",
-                            ),
-                        )
-                    }
-                }
-            }
-            return Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList()))
         }
 
         /** Rounds or bevels the edges the feature names, those round the faces it names and those of its volumes. */
@@ -1716,13 +1672,6 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         return Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList()))
     }
 
-    /** The bodies among [bodies] with the flat face [definition] names turned about the edge it shares with another. */
-    private fun turned(definition: FaceTurnFeature, bodies: Map<BodyId, Body>, parameters: Map<String, Quantity>, part: Part): Computed {
-        val angle = measured(definition.angle, "angle", Dimension.ANGLE, parameters)
-        val results = part.turnedFaces(definition, angle, bodies, tolerance) { throw FeatureFailure(it) }
-        return Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList()))
-    }
-
     /** The bodies among [bodies] that [definition]'s faces lie on, those faces drafted. */
     private fun drafted(definition: DraftFeature, bodies: Map<BodyId, Body>, parameters: Map<String, Quantity>, offset: Vec3): Computed {
         val angle = measured(definition.angle, "angle", Dimension.ANGLE, parameters)
@@ -1800,6 +1749,8 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
                     when (segment) {
                         is Segment.LineTo -> listOf(segment.end)
                         is Segment.ArcTo -> listOf(segment.end) + round(segment.centre, segment.end.distanceTo(segment.centre))
+                        // A spline lies within its control points' hull.
+                        is Segment.CurveTo -> listOf(segment.end) + segment.curve.points.map { Vec2(it.x, it.y) }
                     }
                 }
             }
@@ -1967,6 +1918,9 @@ private class Outside(val bodies: Map<BodyId, Body>, val identities: Map<BodyId,
         val NONE = Outside(emptyMap(), emptyMap())
     }
 }
+
+/** [results], the bodies a feature changed in place, as what it computed. */
+private fun modified(results: Map<BodyId, Body>) = Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList()))
 
 /** What one feature does to the model, kept in the cache. */
 private class Computed(

@@ -3,6 +3,7 @@ package dittocad.model.evaluation
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -96,6 +97,17 @@ internal fun frozen(regions: List<Pair<Frame, Profile>>): ProfileDefinition.Froz
                 when (segment) {
                     is Segment.LineTo -> FrozenSegment.Line(into(from, segment.end))
                     is Segment.ArcTo -> FrozenSegment.Arc(into(from, segment.end), into(from, segment.centre), segment.counterclockwise)
+                    is Segment.CurveTo -> segment.curve.let { curve ->
+                        FrozenSegment.Curve(
+                            into(from, segment.end),
+                            curve.degree,
+                            curve.knots,
+                            curve.points.map {
+                                into(from, Vec2(it.x, it.y))
+                            },
+                            curve.weights,
+                        )
+                    }
                 }
             },
         )
@@ -121,6 +133,10 @@ internal fun ProfileDefinition.Frozen.profiles(): Pair<Frame, List<Profile>> {
                 when (segment) {
                     is FrozenSegment.Line -> Segment.LineTo(point(segment.to))
                     is FrozenSegment.Arc -> Segment.ArcTo(point(segment.to), point(segment.centre), segment.counterclockwise)
+                    is FrozenSegment.Curve -> Segment.CurveTo(
+                        point(segment.to),
+                        BSplineCurve(segment.degree, segment.knots, segment.points.map { Vec3(it[0], it[1], 0.0) }, segment.weights),
+                    )
                 }
             },
         )

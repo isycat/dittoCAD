@@ -55,8 +55,8 @@ class Picking(scene: Scene, previous: Picking? = null) {
 
     private fun nearestHit(ray: Ray, mesh: FaceMesh): Double {
         var nearest = Double.POSITIVE_INFINITY
-        work.add(mesh.triangles.size / PaintMesh.CORNERS)
-        for (t in mesh.triangles.indices step PaintMesh.CORNERS) {
+        work.add(mesh.triangles.size / CORNERS)
+        for (t in mesh.triangles.indices step CORNERS) {
             val (a, b, c) = Triple(mesh.triangles[t], mesh.triangles[t + 1], mesh.triangles[t + 2])
             val distance = hit(ray, mesh.positions[a], mesh.positions[b], mesh.positions[c])
             if (distance < nearest) nearest = distance
@@ -77,7 +77,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
         fun entry(ray: Ray, box: Aabb): Double {
             var near = ray.from
             var far = Double.POSITIVE_INFINITY
-            for (axis in 0 until PaintMesh.AXES) {
+            for (axis in 0 until AXES) {
                 val origin = ray.origin.axis(axis)
                 val direction = ray.direction.axis(axis)
                 val (low, high) = box.min.axis(axis) to box.max.axis(axis)
@@ -116,3 +116,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
         }
     }
 }
+
+/** Corners of a triangle, and axes of space. */
+private const val CORNERS = 3
+private const val AXES = 3

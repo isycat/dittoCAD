@@ -4,8 +4,11 @@ import dittocad.code.units.Dimension
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.topology.Edge
+import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.TurnAxis
+import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.levelFor
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
@@ -15,10 +18,9 @@ import kotlin.math.sign
 /**
  * Sets the distance [move] sets to [wanted] millimetres: moves its face along its normal by what that takes, as a drag
  * of the face's own handle would, through what already moves the face, its maker's size or a face move of it, else a
- * new face move. Nothing is cut or replaced, and the change is one undo step. False where nothing moves the face, or
- * the distance has no length to set from.
+ * new face move. Nothing is cut or replaced, and the change is one undo step. Where it cannot be set, why not.
  */
-internal fun Session.setSpan(move: SpanMove, wanted: Double, current: Double): Boolean {
+internal fun Session.setSpan(move: SpanMove, wanted: Double, current: Double): String? {
     val (maker, handles) = faceMoveHandles(this, move.face)
     val normal = move.face.face.normalAt(move.at)
     // How far the face goes out along its normal, and so how far each handle's length goes.
@@ -29,11 +31,11 @@ internal fun Session.setSpan(move: SpanMove, wanted: Double, current: Double): B
             normal dot radial
         } ?: (handle.direction dot normal).takeIf { abs(abs(it) - 1.0) <= ALONG }
         step?.let { handle to it }
-    }.minByOrNull { (handle, _) -> handle.at.distanceTo(move.at) } ?: return false
+    }.minByOrNull { (handle, _) -> handle.at.distanceTo(move.at) } ?: return NOTHING_MOVES
     val (handle, step) = reaching
-    val changes = handle.drag(handle.length + out * step) ?: return false
+    val changes = handle.drag(handle.length + out * step) ?: return "what sizes the face cannot take it that far"
     dragTo(maker, changes)
-    return true
+    return null
 }
 
 /**
@@ -49,7 +51,8 @@ internal fun Session.setTurn(still: FaceKey, turned: FaceKey, drawn: Annotation.
     val opens = sign((drawn.from cross drawn.to) dot along)
     val turn = (wanted - drawn.turn) * opens
     val values = evaluation.parameters.inScope
-    val (face, about) = FaceReference(turned.face.name.value) to FaceReference(still.face.name.value)
+    val face = FaceReference(turned.face.name.value)
+    val about = TurnAxis.Edge(EdgeReference(face, FaceReference(still.face.name.value)))
     val existing = part.features.firstOrNull { feature ->
         (feature.definition as? FaceTurnFeature)?.let { it.face == face && it.about == about } == true && !feature.suppressed
     }
@@ -89,7 +92,11 @@ internal fun relationSizes(session: Session): List<Pair<DrivenSize, (String) -> 
     val current = span.from.distanceTo(span.to)
     val size = DrivenSize(relation.kind.label, startingSize(current), span, measured = true, key = "$RELATION ${relation.kind.name}")
     size to { expression: String ->
-        lengthOf(expression, session.evaluation.parameters.inScope)?.let { session.setSpan(move, it, current) }
+        lengthOf(expression, session.evaluation.parameters.inScope)?.let { session.setSpan(move, it, current) }?.let { why ->
+            session.refuse(
+                Problem("${relation.kind.label} cannot be $expression: $why", at = listOf(move.at), faces = listOf(move.face.face.name)),
+            )
+        }
         Unit
     }
 }
@@ -108,7 +115,9 @@ private fun angleSize(session: Session, kind: RelationKind, drawn: Annotation.An
     )
     return size to { expression: String ->
         quantityOf(expression, session.evaluation.parameters.inScope, Dimension.ANGLE)?.let {
-            session.setTurn(still, turned, drawn, it.value)
+            if (!session.setTurn(still, turned, drawn, it.value)) {
+                session.refuse(Problem("${kind.label} cannot be $expression: the turn of the face there has no angle to add to"))
+            }
         }
         Unit
     }
@@ -135,6 +144,7 @@ internal fun drawnRelations(session: Session): List<Relation> {
 // A handle runs along a face's normal where their directions differ by less than this; relation sizes' keys start so.
 private const val ALONG = 1e-9
 private const val RELATION = "relation"
+private const val NOTHING_MOVES = "nothing that sizes the face moves it along this distance"
 
 // What a face turned by typing the angle it makes, or by its action, is named after.
 internal const val TURN_BASE = "Turn"

@@ -18,7 +18,6 @@ import dittocad.kernel.topology.facesOutwardAt
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.parameterArea
 import dittocad.numbers.Message
-import kotlin.math.abs
 
 /** A defect the structural check found, with where it is. */
 data class Finding(val said: Message, val at: Vec3? = null, val faces: List<FaceName> = emptyList()) {
@@ -31,24 +30,31 @@ data class Finding(val said: Message, val at: Vec3? = null, val faces: List<Face
 /** Structural and geometric checks every solid must pass. An empty list means the body is a valid closed solid. */
 object BodyCheck {
     /** What is wrong with [body]. What is checked of each face alone is [tasks]' work: a face's check shares nothing with another's. */
-    fun findings(body: Body, tolerance: Tolerance = Tolerance.DEFAULT, tasks: Tasks = Tasks.ONE_BY_ONE): List<Finding> {
+    fun findings(body: Body, tolerance: Tolerance = Tolerance.DEFAULT, tasks: Tasks = Tasks.ONE_BY_ONE): List<Finding> =
+        findings(body, tasks) { tolerance }
+
+    /**
+     * What is wrong with [body] at the resolution [worked] gives for it once each face's edges are gauged, as one that
+     * takes the solid's own [Body.fit] for a file's accuracy: the faces are handed to [tasks] once for both.
+     */
+    fun findings(body: Body, tasks: Tasks, worked: (Body) -> Tolerance): List<Finding> {
         if (body.isEmpty) return emptyList()
-        val alone = tasks.all(
-            body.faces.map { face ->
-                { Alone(geometry(face, tolerance), simpleBoundary(face), boundedArea(face, tolerance)) }
-            },
-        )
+        val alone = tasks.all(body.faces.map { face -> { Alone(face, face.strays, simpleBoundary(face), boundedArea(face)) } })
+        val tolerance = worked(body)
         return closedLoops(body) +
             edgeUses(body, tolerance) +
-            alone.flatMap { it.offEdges } +
+            alone.flatMap { offEdges(it.face, it.strays, tolerance) } +
             alone.mapNotNull { it.crossing } +
-            alone.mapNotNull { it.noArea } +
+            alone.mapNotNull { noArea(it.face, it.area, tolerance) } +
             euler(body) +
             orientation(body, tolerance)
     }
 
-    /** What one face's own check found: its edges off its surface, its boundary crossing itself, its boundary bounding no area. */
-    private class Alone(val offEdges: List<Finding>, val crossing: Finding?, val noArea: Finding?)
+    /**
+     * What one face's own check found: how far its edges stray from its surface, its boundary crossing itself, and the
+     * [area] its boundary bounds, if that is asked of it.
+     */
+    private class Alone(val face: Face, val strays: Map<Edge, Double>, val crossing: Finding?, val area: Double?)
 
     private fun closedLoops(body: Body): List<Finding> = body.faces.flatMap { face ->
         face.loops.flatMap { loop ->
@@ -74,19 +80,20 @@ object BodyCheck {
             when {
                 users.size != 2 -> Finding("an edge has ${users.size} uses", edge.midpoint, users.map { it.first })
                 directions[0] == directions[1] -> Finding("an edge is used twice in one direction", edge.midpoint, users.map { it.first })
-                edge.startVertex.position.distanceTo(edge.curve.point(edge.start)) > tolerance.linear ->
-                    Finding("an edge's start vertex is off its curve", edge.startVertex.position)
-
-                edge.endVertex.position.distanceTo(edge.curve.point(edge.end)) > tolerance.linear ->
-                    Finding("an edge's end vertex is off its curve", edge.endVertex.position)
+                edge.endGap > tolerance.linear -> {
+                    val atStart = edge.startVertex.position.distanceTo(edge.curve.point(edge.start)) > tolerance.linear
+                    Finding(
+                        "an edge's ${if (atStart) "start" else "end"} vertex is off its curve",
+                        (if (atStart) edge.startVertex else edge.endVertex).position,
+                    )
+                }
 
                 else -> null
             }
         }
     }
 
-    private fun geometry(face: Face, tolerance: Tolerance): List<Finding> = face.edges.mapNotNull { edge ->
-        val gap = abs(face.surface.signedDistance(edge.midpoint))
+    private fun offEdges(face: Face, strays: Map<Edge, Double>, tolerance: Tolerance): List<Finding> = strays.mapNotNull { (edge, gap) ->
         Finding(Message.say("an edge lies {} off ${face.name}", Message.Size.Length(gap)), edge.midpoint, listOf(face.name))
             .takeIf { gap > tolerance.linear }
     }
@@ -124,18 +131,18 @@ object BodyCheck {
      * B-spline's, the integral would cost more than all the rest of the check, and the area is read in the surface's
      * parameters from a few points of each edge. A searched surface that closes to a point is not asked.
      */
-    private fun boundedArea(face: Face, tolerance: Tolerance): Finding? {
-        val bounds = when {
-            !face.surface.isSearched -> face.boundedArea() >= -tolerance.linear * face.bounds.size.length
-            face.surface.closings().isNotEmpty() -> true
-            else -> outcomeOf { face.parameterArea() }.orNull()?.let { it >= 0.0 } ?: true
-        }
-        return Finding(
-            "the boundary of ${face.name} bounds no area: it runs the wrong way round the face, or the long way round its surface",
-            face.bounds.center,
-            listOf(face.name),
-        ).takeIf { !bounds }
+    private fun boundedArea(face: Face): Double? = when {
+        !face.surface.isSearched -> face.boundedArea()
+        face.surface.closings().isNotEmpty() -> null
+        else -> outcomeOf { face.parameterArea() }.orNull()
     }
+
+    /** A flat or rolled face's area may come out a little less than nothing where the face is a sliver; one read in parameters may not. */
+    private fun noArea(face: Face, area: Double?, tolerance: Tolerance): Finding? = Finding(
+        "the boundary of ${face.name} bounds no area: it runs the wrong way round the face, or the long way round its surface",
+        face.bounds.center,
+        listOf(face.name),
+    ).takeIf { area != null && area < if (face.surface.isSearched) 0.0 else -tolerance.linear * face.bounds.size.length }
 
     private class Piece(val ring: Int, val index: Int, val size: Int, val from: Vec2, val to: Vec2) {
         private fun neighbours(other: Piece): Boolean =

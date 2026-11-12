@@ -39,4 +39,6 @@ that lands out of order is fine: a reader accepts every version up to the newest
 | 50 | Display places per document: how many places after the point its lengths and angles show, 3 (the micrometre) to 6 (report 317; reserved as 46) | Sizes and see-through | landed |
 | 51 | Sketch curves that use a model edge: a curve held where an edge of the model lies, seen square to the sketch, following it as the model changes until unlinked (report 352) | Sketch outlines and offset | landed |
 | 52 | Code features read faces: a code feature's `inputs` bind the faces its script declares with `val wall by face()` to links, read where its plane lies as `wall.x`, `wall.y`, `wall.z` | Check features are modular enough | landed |
-| 53 | Equation curves in sketches: a curve a formula draws, y of x, x and y of t, or r of t, from its anchor, turned, its ends held where the formula puts them | Equation curve | reserved |
+| 53 | Equation curves in sketches: a curve a formula draws, y of x, x and y of t, or r of t, from its anchor, turned, its ends held where the formula puts them; a frozen outline's `curve` piece, a B-spline | Equation curve | reserved |
+| 54 | Faces turned about an edge they share with another face (`turn-face`) | Relations | landed |
+| 55 | Faces turned about any line: an edge, a round face's axis, a construction line, or X, Y or Z through a point; 54's turns read as about their shared edge | Relations | landed |

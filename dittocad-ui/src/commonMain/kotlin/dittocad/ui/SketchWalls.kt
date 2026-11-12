@@ -142,6 +142,9 @@ private sealed interface Piece {
 
     /** Round about [centre], [radius] out; [middle] the middle of an arc, null for a whole circle. */
     class Round(val centre: Vec2, val radius: Double, val middle: Vec2?) : Piece
+
+    /** Along a curve a formula draws: a wall no handle moves yet. */
+    data object Bend : Piece
 }
 
 /**
@@ -161,6 +164,7 @@ private fun piecesOf(loop: ProfileLoop, outer: Boolean): List<Piece> = when (loo
                     Piece.Straight(from, segment.end, if (outRight) right else right * -1.0)
                 }
                 is Segment.ArcTo -> Piece.Round(segment.centre, from.distanceTo(segment.centre), middleOf(from, segment))
+                is Segment.CurveTo -> Piece.Bend
             }
         }
     }

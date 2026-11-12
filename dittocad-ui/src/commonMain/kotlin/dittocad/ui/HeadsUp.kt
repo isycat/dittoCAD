@@ -21,8 +21,7 @@ const val HEADS_UP = "heads-up"
  * What an interaction under way has to say, large, at one fixed heads-up place at the top of the viewport, gone when
  * it ends (docs/interface-design.md, Principles): how far a held handle has moved its face, signed, with how it snaps
  * while a key changes that; or, while a handle waits for a target, the size the pointer would give it; or, after a
- * snap, whether to link what it moved to what it was snapped to; or why what was just made was not kept, until the
- * next pick.
+ * snap, whether to link what it moved to what it was snapped to. Why an edit was refused is a failure's to say.
  */
 @Composable
 fun HeadsUp(session: Session, modifier: Modifier) {
@@ -62,7 +61,6 @@ fun HeadsUp(session: Session, modifier: Modifier) {
             Readout(text, null, modifier)
         }
         session.linkOffer != null -> LinkQuestion(session, modifier)
-        view.refused != null -> view.refused?.let { Readout(it.message, it.remedy, modifier) }
     }
 }
 

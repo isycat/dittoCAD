@@ -79,7 +79,7 @@ class DatumPickingTest {
     @Test
     fun aPlaneInFrontOfTheModelIsPickedThereAndOneBehindItIsNot() = uiTest {
         val above = place(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "40 mm")))
-        setContent { App(Workspace(sample)) }
+        setContent { App(Workspace(sample, modelDrawing = testModelDrawing())) }
         // Over the plate's top, the plane above it is nearer the eye.
         clickAt(pixel(Vec3(20.0, 20.0, 20.0)))
         assertEquals(Selection.Feature(above), sample.view.selection, "the plane in front is picked")
@@ -95,7 +95,7 @@ class DatumPickingTest {
 
     @Test
     fun aPlaneIsDrawnInDepthHiddenWhereTheModelIsInFrontOfItAndWithNoEdges() = uiTest {
-        setContent { App(Workspace(sample)) }
+        setContent { App(Workspace(sample, modelDrawing = testModelDrawing())) }
         // On the plate's top, and in the open beside the plate, as the view draws them without a plane.
         val (top, beside) = pixel(Vec3(20.0, 20.0, 20.0)) to pixel(Vec3(55.0, -10.0, 10.0))
         val (topBefore, besideBefore) = colourAt(top) to colourAt(beside)
@@ -118,7 +118,7 @@ class DatumPickingTest {
         val ray = place(Datum.Line(dittocad.model.document.Axis.X, listOf("0 mm", "60 mm", "50 mm"), Direction.ALONG))
         // The volumes hidden, so nothing of theirs is nearer the pointer.
         sample.view.isolate(Showing(datums = sample.evaluation.datums.keys))
-        setContent { App(Workspace(sample)) }
+        setContent { App(Workspace(sample, modelDrawing = testModelDrawing())) }
         val dot = pixel(Vec3(35.0, 20.0, 45.0))
         val before = colourAt(dot)
         view().performMouseInput { moveTo(dot) }
@@ -136,7 +136,7 @@ class DatumPickingTest {
 
     @Test
     fun linesRaysAndPointsAreMadeFromTheMenuAtTheOriginOrFromWhatIsPicked() = uiTest {
-        setContent { App(Workspace(sample)) }
+        setContent { App(Workspace(sample, modelDrawing = testModelDrawing())) }
         // Nothing picked: at the origin.
         clickAt(pixel(Vec3(55.0, 20.0, 80.0)), MouseButton.Secondary)
         onNodeWithText("Add construction ray").performClick()

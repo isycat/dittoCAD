@@ -9,7 +9,7 @@ import dittocad.kernel.math.Vec3
  */
 class Sheet(val corners: List<Vec3>, val triangles: IntArray) {
     init {
-        require(triangles.size % PaintMesh.CORNERS == 0) { "three corners to a triangle" }
+        require(triangles.size % CORNERS == 0) { "three corners to a triangle" }
     }
 
     companion object {
@@ -24,3 +24,6 @@ class Sheet(val corners: List<Vec3>, val triangles: IntArray) {
         private val SQUARE_TRIANGLES = intArrayOf(0, 1, 2, 0, 2, 3)
     }
 }
+
+/** Corners of a triangle. */
+private const val CORNERS = 3

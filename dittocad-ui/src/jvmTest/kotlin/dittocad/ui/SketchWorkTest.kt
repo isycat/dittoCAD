@@ -177,6 +177,12 @@ class SketchWorkTest {
         val added = assertNotNull(part.view.sketch.added)
         assertTrue(added in solved().conflicting, "the new constraint conflicts: ${solved().conflicting}")
         assertEquals(before + 1, definition().constraints.size)
+        val conflict = part.failures().first()
+        assertEquals("This constraint over-constrains the sketch", conflict.what, "said as every failure is")
+        assertTrue(conflict.why.orEmpty().contains("30 mm"), "with what it cannot hold with: ${conflict.why}")
+        conflict.fixes.single { it.label == "Cancel" }.apply()
+        assertEquals(before, definition().constraints.size, "taken back by its fix")
+        assertEquals(emptyList(), part.failures())
     }
 
     @Test

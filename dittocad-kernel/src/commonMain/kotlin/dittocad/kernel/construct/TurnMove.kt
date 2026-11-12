@@ -15,8 +15,9 @@ import dittocad.kernel.topology.FaceName
 import kotlin.math.abs
 
 /**
- * The flat face [turned] turned by [angle] radians, right-handed about the line [hinge], which lies in it: the face
- * keeps the hinge where it is and leans about it, and every other face keeps its surface, meeting it anew.
+ * The flat face [turned] turned by [angle] radians, right-handed about the line [hinge], one of its edges or any line
+ * not square to it: the face's plane turns about the line as a rigid plane would, and every other face keeps its
+ * surface, meeting it anew.
  */
 internal class TurnMove(
     private val turned: FaceName,
@@ -26,8 +27,14 @@ internal class TurnMove(
 ) : SurfaceMove {
     private val turn = Transform.rotation(hinge.direction.normalized(), angle, hinge.origin)
 
-    // A turn moves a face along its normal by nothing at its hinge: corners start where they were.
-    override fun distanceOf(face: Face): Double = 0.0
+    // How far the turned face's middle goes along its normal, where the search for its corners starts.
+    override fun distanceOf(face: Face): Double {
+        if (face.name != turned) return 0.0
+        val plane = face.surface as? Plane ?: return 0.0
+        val corners = face.edges.map { it.startVertex.position }
+        val middle = corners.fold(Vec3.ZERO) { sum, corner -> sum + corner } / corners.size.coerceAtLeast(1).toDouble()
+        return Plane(plane.frame.transformed(turn)).let { -it.signedDistance(middle) / (it.frame.z dot plane.frame.z) }
+    }
 
     override fun surfaceOf(face: Face): Surface {
         if (face.name != turned) return face.surface
@@ -37,15 +44,12 @@ internal class TurnMove(
             faces = listOf(face.name),
             remedy = "turn a flat face",
         )
-        val along = hinge.direction.normalized()
-        if (abs(plane.signedDistance(hinge.origin)) > tolerance.linear ||
-            abs(along dot plane.frame.z) > tolerance.angular
-        ) {
+        if (abs(abs(hinge.direction.normalized() dot plane.frame.z) - 1.0) <= tolerance.angular) {
             fail(
                 FailureKind.INVALID_INPUT,
-                "the line a face turns about must lie in the face's plane",
+                "a line square to the face only spins it in its own plane",
                 faces = listOf(face.name),
-                remedy = "turn the face about one of its own straight edges",
+                remedy = "turn the face about an edge or a line along it",
             )
         }
         return Plane(plane.frame.transformed(turn))

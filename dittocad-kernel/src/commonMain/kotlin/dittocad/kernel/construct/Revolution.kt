@@ -127,6 +127,13 @@ internal class Revolution(
         val materialLeft = loop.isCounterclockwise == (index == 0)
         return loop.asPath().pieces.flatMapIndexed { at, (from, segment) ->
             val name = ExtrusionRoles.side(index, at)
+            if (segment is Segment.CurveTo) {
+                fail(
+                    FailureKind.INVALID_INPUT,
+                    "loop $index of the profile has a curved piece that is neither a line nor an arc",
+                    remedy = "only profiles of lines, circles and arcs revolve for now: extrude this one instead",
+                )
+            }
             val arc = segment as? Segment.ArcTo
             val whole = ProfilePiece(from, segment.end, arc?.centre, arc?.counterclockwise ?: true, name, materialLeft)
             whole.split(turning.splits(whole))

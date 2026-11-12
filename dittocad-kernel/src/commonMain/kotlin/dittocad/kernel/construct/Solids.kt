@@ -4,6 +4,8 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
@@ -138,6 +140,7 @@ private fun ProfileLoop.points(): List<Vec2> = when (this) {
         when (segment) {
             is Segment.LineTo -> listOf(segment.end)
             is Segment.ArcTo -> listOf(segment.end, segment.centre)
+            is Segment.CurveTo -> segment.places()
         }
     }
     is ProfileLoop.Round -> listOf(
@@ -159,6 +162,10 @@ private fun Profile.mapped(map: (Vec2) -> Vec2, mirrored: Boolean): Profile {
                 when (segment) {
                     is Segment.LineTo -> Segment.LineTo(map(segment.end))
                     is Segment.ArcTo -> Segment.ArcTo(map(segment.end), map(segment.centre), segment.counterclockwise != mirrored)
+                    is Segment.CurveTo -> Segment.CurveTo(
+                        map(segment.end),
+                        segment.curve.copy(points = segment.curve.points.map { map(Vec2(it.x, it.y)).let { p -> Vec3(p.x, p.y, 0.0) } }),
+                    )
                 }
             },
         )
@@ -248,7 +255,16 @@ private class Extrusion(val frame: Frame, val distance: Double, val prefix: Stri
                 Coedge(Edge(circle, begin + sweep, begin, end, start), false)
             }
         }
+
+        is Segment.CurveTo -> {
+            val curve = lifted(segment.curve, lift)
+            Coedge(Edge(curve, curve.from, curve.to, start, end), true)
+        }
     }
+
+    /** [curve], drawn in the profile's plane, in space: on the frame, moved by [lift]. */
+    private fun lifted(curve: BSplineCurve, lift: Vec3): BSplineCurve =
+        curve.copy(points = curve.points.map { point(Vec2(it.x, it.y)) + lift })
 
     private fun sideFace(segment: Segment, from: Vec2, loop: Loop, name: FaceName): Face = when (segment) {
         is Segment.LineTo -> {
@@ -259,6 +275,20 @@ private class Extrusion(val frame: Frame, val distance: Double, val prefix: Stri
         is Segment.ArcTo -> {
             val axisFrame = Frame(point(segment.centre), frame.x, frame.y)
             Face(Cylinder(axisFrame, from.distanceTo(segment.centre)), segment.counterclockwise, listOf(loop), name)
+        }
+
+        // Ruled up from the curve: along it in u, up the extrusion in v, so its normal, u across v, faces out of the loop.
+        is Segment.CurveTo -> {
+            val curve = lifted(segment.curve, Vec3.ZERO)
+            val wall = BSplineSurface(
+                curve.degree,
+                1,
+                curve.knots,
+                listOf(0.0, 0.0, 1.0, 1.0),
+                curve.points.map { listOf(it, it + up) },
+                curve.weights?.map { listOf(it, it) },
+            )
+            Face(wall, forward = true, listOf(loop), name)
         }
     }
 }

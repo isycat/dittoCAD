@@ -63,9 +63,6 @@ data class Camera(
     /** How far, in radians, the view looks off the axis nearest the way it looks. */
     val offAxis: Double get() = acos(facing.let { maxOf(abs(it.x), abs(it.y), abs(it.z)) }.coerceIn(-1.0, 1.0))
 
-    /** Where the view is seen from: the eye, or for a parallel view, afar the way the eye is. */
-    val viewer: Viewer get() = if (orthographic) Viewer.afar(facing) else Viewer.at(eye)
-
     val eye: Vec3 get() = target + facing * distance
 
     internal val forward: Vec3 get() = -facing

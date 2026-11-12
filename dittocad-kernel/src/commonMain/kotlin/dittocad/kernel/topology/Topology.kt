@@ -48,6 +48,11 @@ class Edge(val curve: Curve, val start: Double, val end: Double, val startVertex
         Aabb.of(listOf(startVertex.position, endVertex.position) + extremes.map(curve::point))
     }
 
+    /** How far the edge's vertices lie from its curve's own ends. */
+    internal val endGap: Double by cached {
+        maxOf(startVertex.position.distanceTo(curve.point(start)), endVertex.position.distanceTo(curve.point(end)))
+    }
+
     /** The parameters among [values], moved by whole periods, that lie strictly within this edge's span. */
     fun withinSpan(values: List<Double>): List<Double> {
         val period = curve.period ?: return values.filter { it > start && it < end }
@@ -120,6 +125,9 @@ class Face(val surface: Surface, val forward: Boolean, val loops: List<Loop>, va
     /** The boundary in the surface's parameters, by which a face on a surface no plane scans is located. */
     internal val rim: ParameterRim by cached { ParameterRim.of(this) }
 
+    /** How far each edge strays from the surface ([straysOf]). */
+    internal val strays: Map<Edge, Double> by cached { straysOf(this) }
+
     /** The outward unit normal at [p], a point on the face. */
     fun normalAt(p: Vec3): Vec3 {
         val natural = surface.normal(surface.parameters(p))
@@ -148,6 +156,14 @@ class Body(val faces: List<Face>, val motion: Motion? = null) {
     }
 
     val isEmpty: Boolean get() = faces.isEmpty()
+
+    /**
+     * How far the solid's edges stray from its faces, and its vertices from its edges, in millimetres. The kernel holds
+     * its own to the model's resolution; a file's lie as near as the system that wrote it put them.
+     */
+    val fit: Double by cached {
+        maxOf(faces.maxOfOrNull { face -> face.strays.values.maxOrNull() ?: 0.0 } ?: 0.0, edges.maxOfOrNull { it.endGap } ?: 0.0)
+    }
 
     /** The solid's volume, surface area and centroid, integrated once however often they are asked for. */
     val properties: MassProperties by cached { MassProperties.of(this) }

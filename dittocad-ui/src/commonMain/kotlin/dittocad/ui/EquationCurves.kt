@@ -85,7 +85,6 @@ fun EquationCurveSection(session: Session, feature: FeatureId, curve: EquationCu
     NumberField("Rotation", curve.rotation, expressionCheck(parameters, Dimension.ANGLE), { rotation ->
         edit { it.copy(rotation = rotation) }
     })
-    Caption("Bounds no region yet: a region's edges are lines, circles and arcs for now")
 }
 
 /** Where [curve]'s variable starts, as a quantity its formulas are checked at; zero of its kind where that has no value. */

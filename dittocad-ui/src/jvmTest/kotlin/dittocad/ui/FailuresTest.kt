@@ -31,8 +31,12 @@ class FailuresTest {
         assertEquals(2, sample.evaluation.bodies.size, "the plate and the block are evaluated as before")
         setContent { App(Workspace(sample)) }
         val markers = onAllNodesWithTag(FAILURE_MARKER)
-        markers.assertCountEquals(problem.at.size)
+        markers.assertCountEquals(1)
         markers[0].performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(Selection.Feature(FeatureId("F4")), sample.view.selection)
+        // Picked, its card opens by its marker, as in the inspector: what failed, why, and its fixes to click.
+        onAllNodesWithTag(FAILURE_CARD).assertCountEquals(2)
+        onAllNodesWithTag("Suppress round over")[0].performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(emptyList(), sample.evaluation.problems, "suppressed by its fix")
     }
 }

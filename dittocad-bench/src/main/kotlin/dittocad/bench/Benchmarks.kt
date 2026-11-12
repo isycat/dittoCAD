@@ -15,18 +15,13 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
-import dittocad.kernel.topology.transformed
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
 import dittocad.viewport.Camera
-import dittocad.viewport.DepthOrder
-import dittocad.viewport.Look
-import dittocad.viewport.Painter
 import dittocad.viewport.Rasterizer
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
@@ -91,9 +86,6 @@ private fun modelTimings(): List<Timing> {
         time("re-evaluate after changing the hole: the cut alone recomputes") { warm.evaluate(scenario(holes.next())) },
     )
 }
-
-/** How far, in radians, a view is turned between paints, so each paints afresh. */
-private const val TURN = 1e-3
 
 private const val BLOCK_SCRIPT = "val size by param(40.mm)\nvolume(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
 
@@ -267,42 +259,9 @@ private fun viewportTimings(): List<Timing> {
     val mesh = Tessellator(CHORD).mesh(drilled).orThrow()
     val scene = Scene(listOf(SceneBody("plate", drilled, mesh, Rgb(150, 160, 175))))
     val camera = Camera.framing(drilled.bounds)
-    // A grid of drilled plates, each its own body, for a scene of some size.
-    val grid = Scene(
-        List(GRID_PLATES * GRID_PLATES) { index ->
-            val at = Vec3((index % GRID_PLATES) * GRID_PITCH, (index / GRID_PLATES) * GRID_PITCH, 0.0)
-            val moved = drilled.transformed(Transform.translation(at))
-            SceneBody("plate$index", moved, Tessellator(CHORD).mesh(moved).orThrow(), Rgb(150, 160, 175))
-        },
-    )
-    val gridCamera = Camera.framing(grid.bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) })
-    val look = Look(emptyList(), Rgb(14, 15, 18), 1.1)
-    val order = DepthOrder.of(scene)
-    val gridOrder = DepthOrder.of(grid)
-    val painter = Painter(order)
-    val gridPainter = Painter(gridOrder)
-    // A painter gives the frame it painted last for the same view: each run turns the view a hair, so each paints.
-    var turns = 0
-    fun turned(camera: Camera) = camera.copy(yaw = camera.yaw + TURN * (++turns % 2))
     return listOf(
         time("render 1440 x 900 frame on the CPU", warmups = 3, runs = 10) {
             Rasterizer().render(scene, camera, FRAME_WIDTH, FRAME_HEIGHT)
-        },
-        time("order the drilled plate for painting (${order.triangleCount} triangles)") { DepthOrder.of(scene) },
-        time("paint a 1440 x 900 view of the drilled plate for the GPU", warmups = 20, runs = 200) {
-            painter.paint(turned(camera), FRAME_WIDTH, FRAME_HEIGHT, look)
-        },
-        time("order $GRID_PLATES x $GRID_PLATES drilled plates (${gridOrder.triangleCount} triangles)", warmups = 2, runs = 5) {
-            DepthOrder.of(grid)
-        },
-        // One plate meshed anew, as an edit leaves it: only its group is ordered again, the rest kept from before.
-        time("order $GRID_PLATES x $GRID_PLATES drilled plates again, one of them changed", warmups = 2, runs = 10) {
-            val first = grid.bodies.first()
-            val remeshed = SceneBody(first.id, first.body, Tessellator(CHORD).mesh(first.body).orThrow(), first.color)
-            DepthOrder.of(Scene(listOf(remeshed) + grid.bodies.drop(1)), previous = gridOrder)
-        },
-        time("paint a 1440 x 900 view of $GRID_PLATES x $GRID_PLATES drilled plates for the GPU", warmups = 10, runs = 50) {
-            gridPainter.paint(turned(gridCamera), FRAME_WIDTH, FRAME_HEIGHT, look)
         },
     )
 }
@@ -375,5 +334,3 @@ private const val GRID_CASES = 100
 private const val CHORD = 0.02
 private const val FRAME_WIDTH = 1440
 private const val FRAME_HEIGHT = 900
-private const val GRID_PLATES = 5
-private const val GRID_PITCH = 80.0

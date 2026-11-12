@@ -64,7 +64,11 @@ class FrameDriver<T : Any>(
             }
             val presented = present(state)
             synchronized(this) {
-                if (presented) presents++ else if (latest === state) latest = null
+                if (presented) {
+                    presents++
+                } else if (latest === state) {
+                    latest = null
+                }
             }
         }
     }

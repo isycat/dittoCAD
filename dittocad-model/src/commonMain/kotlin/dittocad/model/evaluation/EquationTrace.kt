@@ -7,7 +7,9 @@ import dittocad.code.evaluate
 import dittocad.code.parseMaths
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.EquationCurve
 import dittocad.model.document.EquationForm
 import kotlin.math.cos
@@ -15,9 +17,11 @@ import kotlin.math.sin
 
 /**
  * An [EquationCurve] evaluated: its points from its start to its end, each from its anchor in the sketch's plane, turned
- * as the curve is, as many as keep every chord within [DRAWN] of the curve. Its exact definition stays the formula.
+ * as the curve is, as many as keep every chord within [DRAWN] of the curve; and the [spline] through them that bounds
+ * its regions, a cubic matching the formula's point and direction at each, so much nearer it than the chords. Its exact
+ * definition stays the formula.
  */
-class EquationTrace(val points: List<Vec2>) {
+class EquationTrace(val points: List<Vec2>, val spline: BSplineCurve) {
     val start: Vec2 get() = points.first()
     val end: Vec2 get() = points.last()
 }
@@ -37,8 +41,38 @@ fun traceOf(curve: EquationCurve, parameters: Map<String, Quantity>): EquationTr
         val results = formulas.mapIndexed { index, formula -> result(formula, values, curve.form.formulas[index], what) }
         local(curve.form, value, results, what).turned(turn)
     }
-    return EquationTrace(sampled(from, to, at))
+    val samples = sampled(from, to, at)
+    return EquationTrace(samples.map { it.point }, splineThrough(samples, from, to, at))
 }
+
+/**
+ * The cubic spline through [samples], one piece between each two, with the direction [at] has at each: a Hermite cubic
+ * written as a B-spline, its parameter running from 0 at [from] to 1 at [to]. The directions are [at]'s differences
+ * a step a millionth of the range long, either side within a piece, inward at the range's ends where the formula may
+ * have no value beyond.
+ */
+private fun splineThrough(samples: List<Sample>, from: Double, to: Double, at: (Double) -> Vec2): BSplineCurve {
+    val range = to - from
+    val step = range * DIRECTION_STEP
+    val directions = samples.mapIndexed { index, sample ->
+        val v = sample.value
+        val perStep = when (index) {
+            0 -> (at(v) * -3.0 + at(v + step) * 4.0 - at(v + 2 * step)) * (1 / (2 * step))
+            samples.lastIndex -> (at(v) * 3.0 - at(v - step) * 4.0 + at(v - 2 * step)) * (1 / (2 * step))
+            else -> (at(v + step) - at(v - step)) * (1 / (2 * step))
+        }
+        perStep * range
+    }
+    val s = samples.map { (it.value - from) / range }.toMutableList().apply { this[lastIndex] = 1.0 }
+    val points = listOf(flat(samples.first().point)) + samples.indices.toList().zipWithNext().flatMap { (i, j) ->
+        val third = (s[j] - s[i]) / 3
+        listOf(samples[i].point + directions[i] * third, samples[j].point - directions[j] * third, samples[j].point).map(::flat)
+    }
+    val knots = listOf(0.0) + s.flatMap { listOf(it, it, it) } + 1.0
+    return BSplineCurve(CUBIC, knots, points)
+}
+
+private fun flat(point: Vec2) = Vec3(point.x, point.y, 0.0)
 
 /** The dimension of [form]'s variable: x is a length, a polar curve's t an angle, a parametric one's a number. */
 private fun variableDimension(form: EquationForm): Dimension = when (form) {
@@ -89,18 +123,18 @@ private class Sample(val value: Double, val point: Vec2)
  * The points [at] gives from [from] to [to]: evenly at first, then each span halved while its middle lies further than
  * [DRAWN] from its chord, down to [DEEPEST] halvings, so a sharp bend is followed as closely as a gentle one.
  */
-private fun sampled(from: Double, to: Double, at: (Double) -> Vec2): List<Vec2> {
+private fun sampled(from: Double, to: Double, at: (Double) -> Vec2): List<Sample> {
     val step = (to - from) / FIRST_SPANS
-    val samples = (0..FIRST_SPANS).map { from + step * it }.map { Sample(it, at(it)) }
-    return listOf(samples.first().point) + samples.zipWithNext().flatMap { (a, b) -> refined(a, b, at, DEEPEST) }
+    val samples = (0..FIRST_SPANS).map { if (it == FIRST_SPANS) to else from + step * it }.map { Sample(it, at(it)) }
+    return listOf(samples.first()) + samples.zipWithNext().flatMap { (a, b) -> refined(a, b, at, DEEPEST) }
 }
 
-/** The points after [a] up to [b], the span between halved where it bends away from its chord. */
-private fun refined(a: Sample, b: Sample, at: (Double) -> Vec2, depth: Int): List<Vec2> {
+/** The samples after [a] up to [b], the span between halved where it bends away from its chord. */
+private fun refined(a: Sample, b: Sample, at: (Double) -> Vec2, depth: Int): List<Sample> {
     val middle = (a.value + b.value) / 2
     val m = Sample(middle, at(middle))
     return if (depth == 0 || distanceToChord(m.point, a.point, b.point) <= DRAWN) {
-        listOf(b.point)
+        listOf(b)
     } else {
         refined(a, m, at, depth - 1) + refined(m, b, at, depth - 1)
     }
@@ -116,4 +150,8 @@ private fun distanceToChord(p: Vec2, a: Vec2, b: Vec2): Double {
 private const val DRAWN = 1e-3
 private const val FIRST_SPANS = 32
 private const val DEEPEST = 10
+private const val CUBIC = 3
+
+// The step a formula's direction is found over, as a share of the curve's range: its error near a millionth of it.
+private const val DIRECTION_STEP = 1e-6
 private const val RANGE_REMEDY = "give the curve a range its formulas have a value all along"

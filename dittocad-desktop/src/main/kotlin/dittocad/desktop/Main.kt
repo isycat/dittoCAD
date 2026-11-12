@@ -15,6 +15,7 @@ import com.isycat.compose.ui.TitleBarWindow
 import com.isycat.compose.ui.WindowsTitleBar
 import com.isycat.compose.ui.rememberTitleBarWindow
 import com.isycat.compose.ui.rememberWindowStateIn
+import dittocad.render.ReadbackImage
 import dittocad.ui.APP_NAME
 import dittocad.ui.App
 import dittocad.ui.DesktopFiles
@@ -30,7 +31,6 @@ import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
 import java.nio.file.Path
-import java.util.concurrent.Executors
 import javax.imageio.ImageIO
 
 /**
@@ -51,10 +51,8 @@ fun main(args: Array<String>) {
     var frame: java.awt.Window? = null
     val preferences = FilePreferences(kept.resolve("preferences.properties"))
     val engine = EngineThread()
-    // Scenes are ordered for painting on a thread of their own, so a pick that adds a tool to the scene never waits.
-    val ordering = EngineThread(engine = Executors.newSingleThreadExecutor { Thread(it, ORDERING).apply { isDaemon = true } })
     val drawing = if (launch.gpuSurface) surfaceDrawing() else gpuDrawing()
-    val workspace = Workspace(null, preferences, DesktopFiles { frame }, engine, ordering, WindowsFileOpeners.here(), drawing)
+    val workspace = Workspace(null, preferences, DesktopFiles { frame }, engine, WindowsFileOpeners.here(), drawing)
     launch.files.forEach { workspace.files?.request(FileRequest.OpenAt(File(it).absolutePath)) }
     card.step(OPENING_WINDOW)
     application {
@@ -92,7 +90,9 @@ private fun writeSnapshots(snapshot: Launch.Snapshot, files: List<String>) {
 
 /** A workspace with [files] opened, in order, the last in front; the start page alone when none is named. */
 fun openedWorkspace(files: List<String>): Workspace {
-    val workspace = Workspace(documentFiles = DesktopFiles { null })
+    // The model is drawn by the GPU as each frame of the picture is, on the calling thread.
+    val model = ReadbackImage()
+    val workspace = Workspace(documentFiles = DesktopFiles { null }, modelDrawing = { canvas, frame, _ -> model.draw(canvas, frame) })
     val parts = checkNotNull(workspace.files) { "The desktop opens files" }
     runBlocking { files.forEach { parts.perform(FileRequest.OpenAt(File(it).absolutePath)) } }
     parts.failure?.let { error(it) }
@@ -124,6 +124,3 @@ private object PictureWindow : TitleBarWindow {
 
     override fun close() = Unit
 }
-
-/** The name of the thread scenes are ordered for painting on. */
-private const val ORDERING = "dittoCAD ordering"

@@ -15,3 +15,12 @@ internal fun uiTest(block: suspend ComposeUiTest.() -> Unit) = runComposeUiTest(
 
 /** How long one interface test may take before it counts as hung. */
 internal val UI_TEST_TIME_LIMIT = 5.minutes
+
+/**
+ * The GPU's drawing of the model for a test that looks at the model's pixels: each frame drawn on the test's thread, so
+ * what is captured shows the model as it is. A viewport given no drawing draws nothing of the model.
+ */
+internal fun testModelDrawing(): ModelDrawing {
+    val gpu = dittocad.render.ReadbackImage()
+    return ModelDrawing { canvas, frame, _ -> gpu.draw(canvas, frame) }
+}

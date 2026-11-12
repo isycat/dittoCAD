@@ -9,12 +9,13 @@ import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
-/** A flat face turned about a line in it, as about one of its edges, the faces round it meeting it anew. */
+/** A flat face turned about one of its edges or any line not square to it, the faces round it meeting it anew. */
 class TurnFaceTest {
     private val angle = 10 * PI / 180
     private val top = FaceName("box.top")
@@ -41,9 +42,28 @@ class TurnFaceTest {
     }
 
     @Test
-    fun aHingeOffTheFaceOrARightAngleIsRefused() {
-        val off = Shells.turnFace(box(40.0, 30.0, 20.0), top, Line(Vec3(0.0, 0.0, 10.0), Vec3.X), angle)
-        assertIs<Outcome.Failed>(off, "a line below the top is not in it")
+    fun aLineAcrossItsMiddleTiltsTheTopKeepingTheVolume() {
+        val middle = Line(Vec3(0.0, 15.0, 20.0), Vec3.X)
+        val turned = Shells.turnFace(box(40.0, 30.0, 20.0), top, middle, angle).orThrow()
+        assertNear(40.0 * 30.0 * 20.0, checkedProperties(turned).volume, what = "as much rises at the back as falls at the front")
+    }
+
+    @Test
+    fun aLineOffTheFaceTurnsItsPlaneAboutThatLine() {
+        val below = Line(Vec3(0.0, 0.0, 10.0), Vec3.X)
+        val turned = Shells.turnFace(box(40.0, 30.0, 20.0), top, below, angle).orThrow()
+        val plane = turned.faces.single { it.name == top }.surface as Plane
+        assertEquals(cos(angle), abs(plane.frame.z dot Vec3.Z), 1e-12, "leaning by the angle")
+        // The top's front edge, 10 above the line, goes round it to where the turn takes it.
+        assertEquals(0.0, plane.signedDistance(Vec3(5.0, -10.0 * sin(angle), 10.0 + 10.0 * cos(angle))), 1e-9, "turned about the line")
+    }
+
+    @Test
+    fun aLineSquareToTheFaceOrARightAngleIsRefused() {
+        assertIs<Outcome.Failed>(
+            Shells.turnFace(box(40.0, 30.0, 20.0), top, Line(Vec3(5.0, 5.0, 0.0), Vec3.Z), angle),
+            "a spin in its plane",
+        )
         assertIs<Outcome.Failed>(Shells.turnFace(box(40.0, 30.0, 20.0), top, hinge, PI / 2))
     }
 }

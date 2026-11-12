@@ -1,8 +1,8 @@
 package dittocad.desktop
 
-import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.SwingPanel
 import dittocad.render.SurfaceView
 import dittocad.ui.ModelSurface
 import dittocad.viewport.ModelFrame

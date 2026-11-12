@@ -344,16 +344,43 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
     override fun transformed(transform: Transform) = BSplineCurve(degree, knots, points.map(transform::point), weights)
 
     /** Where the height along [axis] turns between two of a spread of parameters; a piece of degree 3 turns twice at most. */
-    override fun extremes(axis: Vec3): List<Double> {
+    override fun extremes(axis: Vec3): List<Double> = extremesKnown[axis] ?: extremesAlong(axis).also { extremesKnown += axis to it }
+
+    /** The extremes along each axis asked for yet: every scan across a flat face and each edge's box ask along the same few. */
+    private var extremesKnown: Map<Vec3, List<Double>> = emptyMap()
+
+    /**
+     * A piece whose control points only rise along the axis, or only fall, rises or falls all along: it turns nowhere and
+     * is not evaluated, and neither is one whose control points are level. Where one such piece ends and what follows
+     * goes the other way, the curve turns at the knot between. Only the other pieces are searched between their samples.
+     */
+    private fun extremesAlong(axis: Vec3): List<Double> {
+        val rises = HashMap<Int, Double>()
         val rise = { t: Double -> derivative(t) dot axis }
-        return basis.samples.zipWithNext().mapNotNull { (a, b) ->
-            val (ra, rb) = rise(a) to rise(b)
-            when {
-                ra == 0.0 -> a.takeIf { it > from }
-                (ra < 0.0) != (rb < 0.0) && rb != 0.0 -> monotoneRoot(rise, a, b)
-                else -> null
+        val riseAt = { sample: Int -> rises.getOrPut(sample) { rise(basis.samples[sample]) } }
+        val heights = points.takeIf { weights == null }?.map { it dot axis }
+        val trends = basis.pieces.map { span -> heights?.let { trend((span - degree until span).map { at -> it[at + 1] - it[at] }) } }
+        return basis.pieces.indices.flatMap { piece ->
+            val (first, next) = basis.endsOf(piece)
+            val trend = trends[piece] ?: return@flatMap (first until next).mapNotNull { at ->
+                val (ra, rb) = riseAt(at) to riseAt(at + 1)
+                when {
+                    ra == 0.0 -> basis.samples[at].takeIf { it > from }
+                    (ra < 0.0) != (rb < 0.0) && rb != 0.0 -> monotoneRoot(rise, basis.samples[at], basis.samples[at + 1], ra, rb)
+                    else -> null
+                }
             }
+            val after = if (piece == basis.pieces.lastIndex) 0.0 else trends[piece + 1] ?: riseAt(next)
+            listOfNotNull(basis.samples[next].takeIf { trend * after < 0.0 })
         }
+    }
+
+    /** Which way steps that are all [rises] go: 1.0 where every one rises, -1.0 where every one falls, 0.0 where all are level, else null. */
+    private fun trend(rises: List<Double>): Double? = when {
+        rises.all { it > 0.0 } -> 1.0
+        rises.all { it < 0.0 } -> -1.0
+        rises.all { it == 0.0 } -> 0.0
+        else -> null
     }
 
     override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other == this

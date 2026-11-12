@@ -11,6 +11,9 @@ import dittocad.viewport.Scene
 import kotlin.math.roundToInt
 
 private const val RGBA = 4
+
+/** Where a texel's alpha lies among its four bytes. */
+private const val ALPHA = 3
 private const val LEVELS = 255
 private const val FACES_PER_ROW = STATE_ROW / TEXELS_PER_FACE
 
@@ -69,7 +72,7 @@ internal class FaceStates {
         buffer[at] = red.toUByte()
         buffer[at + 1] = green.toUByte()
         buffer[at + 2] = blue.toUByte()
-        buffer[at + 3] = alpha.toUByte()
+        buffer[at + ALPHA] = alpha.toUByte()
     }
 
     fun release() = texture.release()

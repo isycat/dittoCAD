@@ -24,6 +24,7 @@ import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.transformed
@@ -33,8 +34,8 @@ import kotlin.math.tan
 
 /**
  * A solid read from a file, under its name, with what the structural check found wrong with it, if anything, and the
- * [accuracy] in millimetres its geometry was checked to: the file's own, or as far as the writer's B-spline edges
- * stray from their faces where that is within [StepImport.EDGE_FIT]. Its [colour] and its [faceColours] are those the
+ * [accuracy] in millimetres its geometry was checked to: the file's own, or as far as the writer's edges stray from
+ * their faces where that is within [StepImport.EDGE_FIT]. Its [colour] and its [faceColours] are those the
  * file styles it and its faces with, if any.
  */
 class ImportedSolid(
@@ -55,10 +56,10 @@ class ImportedSolid(
  */
 object StepImport {
     /**
-     * How far a writer's B-spline edge may stray from its faces and still be read as lying on them, in millimetres: a
-     * micron, the finest size dittoCAD keeps and shows. Writers fit an edge where two surfaces meet as a B-spline, mostly to well under this but often beyond the accuracy it states; an edge further off is named.
+     * How far a writer's edge may stray from its faces and still be read as lying on them, in millimetres
+     * ([LOOSEST_FIT]). Writers fit an edge where two surfaces meet as a B-spline, mostly to well under this but often beyond the accuracy it states; an edge further off is named.
      */
-    const val EDGE_FIT = 1e-3
+    const val EDGE_FIT = LOOSEST_FIT
 
     fun read(text: String, tolerance: Tolerance = Tolerance.DEFAULT, tasks: Tasks = Tasks.ONE_BY_ONE): List<ImportedSolid> =
         Reading(SplitFiles.take(text) ?: StepFile.parse(text), tolerance, tasks).solids()
@@ -125,9 +126,19 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
                 emptyList()
             }
             val body = Body(outer + voids)
+            // A solid's own accuracy is known once its faces' edges are gauged, which the check does on its way.
+            val worked = { read: Body ->
+                Tolerance(
+                    linear = maxOf(
+                        tolerance.linear,
+                        accuracy,
+                        read.fit.takeIf { it <= StepImport.EDGE_FIT } ?: 0.0,
+                    ),
+                )
+            }
             // A solid missing faces is open, and the check would only say so edge by edge: the faces not read say why.
-            val checkedTo = maxOf(tolerance.linear, accuracy, splineFit(body).takeIf { it <= StepImport.EDGE_FIT } ?: 0.0)
-            val findings = unread.remove(name)?.takeIf { it.isNotEmpty() } ?: BodyCheck.findings(body, Tolerance(linear = checkedTo), tasks)
+            val findings = unread.remove(name)?.takeIf { it.isNotEmpty() } ?: BodyCheck.findings(body, tasks, worked)
+            val checkedTo = worked(body).linear
             // Each place an assembly puts it, named by the uses that put it there; a solid of no assembly stands as it is.
             instances.of(solid).map { instance ->
                 val at = if (instance.placing == Transform.IDENTITY) body else body.transformed(instance.placing)
@@ -144,10 +155,6 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
     }
 
     /** How far the B-spline edges of [body] stray from their faces, at their middles, where the check measures. */
-    private fun splineFit(body: Body): Double = body.faces.maxOfOrNull { face ->
-        face.edges.filter { it.curve is BSplineCurve }.maxOfOrNull { abs(face.surface.signedDistance(it.midpoint)) } ?: 0.0
-    } ?: 0.0
-
     private val instances by lazy { Instances(file) { frame(it) } }
 
     /** Each solid, the context its units are in, and each place it stands, its placements read in those units. */

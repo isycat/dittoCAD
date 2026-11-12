@@ -39,8 +39,7 @@ private fun selectionActions(workspace: Workspace) = workspace.commands.filter {
  * The one action bar (owner report 169), only what fits what is being done: in a sketch, the sketch's tools; elsewhere,
  * what can be made in the part being edited, then the selection's actions where something is selected. It stands
  * where the panels keep it, at the bottom's middle at first, and its grip carries it to any corner or the top's middle,
- * as the view cube is carried. A sketch's question about a conflicting constraint stands beside it, towards the
- * viewport's middle.
+ * as the view cube is carried.
  */
 @Composable
 fun DockedActionBar(workspace: Workspace, session: Session) {
@@ -51,14 +50,11 @@ fun DockedActionBar(workspace: Workspace, session: Session) {
         atEdge?.let { workspace.panels.cubeAtEdge = !it }
     }
     val sketch = session.view.sketch.feature
-    val prompt = @Composable { if (sketch != null) ConflictPrompt(session, sketch) }
     Column(carrying.modifier.testTag(ACTION_BAR), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (!place.top) prompt()
         ActionBar(Modifier.height(ACTION_BAR_HEIGHT).testTag(if (sketch != null) SKETCH_BAR else CREATE_BAR)) {
             Grip(carrying.carry)
             if (sketch != null) SketchActions(workspace, session) else PartActions(workspace, session)
         }
-        if (place.top) prompt()
     }
 }
 

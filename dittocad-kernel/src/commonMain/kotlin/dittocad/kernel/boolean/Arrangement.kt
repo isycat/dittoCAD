@@ -1,6 +1,7 @@
 package dittocad.kernel.boolean
 
 import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.about
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.SurfaceIntersection
@@ -18,6 +19,7 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.extent
 import dittocad.kernel.topology.locate
@@ -47,6 +49,9 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
     /** The edges along which one solid's boundary cuts the other's faces. */
     val cutEdges: Set<Edge> = cuts.mapTo(HashSet()) { it.edge }
 
+    /** The cuts where a face of each solid passes through the other's, inside both: each parts both faces along it. */
+    private val through = cuts.groupBy({ it.edge }, { it.face }).filterValues { it.distinct().size > 1 }.keys
+
     /** A point where an edge is to be split, at parameter [at]. */
     private class Split(val edge: Edge, val vertex: Vertex, val at: Double)
 
@@ -57,6 +62,7 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
     fun split(face: Face): List<Face> {
         val boundary = face.loops.flatMap { loop -> loop.coedges.flatMap(::piecesOf) }
         val regions = RegionTracer(face.surface, face.forward, tolerance).trace(boundary, interiors[face].orEmpty())
+        requireParted(face, regions)
         if (regions.size == 1) return listOf(Face(face.surface, face.forward, regions.single(), face.name, face.origins))
         val named = regions.map { loops ->
             val bounding = loops.flatMap { loop -> loop.coedges.flatMap { cutters[face to it.edge].orEmpty() } }
@@ -66,6 +72,23 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
             Face(face.surface, face.forward, loops, FaceName("${face.name}~$bounding"), face.origins)
         }
         return disambiguated(named)
+    }
+
+    /**
+     * Each curve along which another face passes through [face] bounds one of its [regions]. One left out ends inside
+     * the face, where the cut of its neighbour was not found to carry it on: the face is not parted, and whatever was
+     * said of its sides would be said of both.
+     */
+    private fun requireParted(face: Face, regions: List<List<Loop>>) {
+        val bounding = regions.flatMap { loops -> loops.flatMap { loop -> loop.coedges.map(Coedge::edge) } }.toHashSet()
+        val loose = interiors[face].orEmpty().filter { it in through && it !in bounding }
+        if (loose.isEmpty()) return
+        fail(
+            FailureKind.OPEN_BOUNDARY,
+            "the cut across ${face.name} ends inside it",
+            at = loose.flatMap { listOf(it.startVertex.position, it.endVertex.position) },
+            faces = (listOf(face.name) + loose.flatMap { cutters[face to it].orEmpty() }).distinct(),
+        )
     }
 
     private fun piecesOf(coedge: Coedge): List<Coedge> {
@@ -127,7 +150,10 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
         val meeting = if (coincident(face, other, tolerance)) {
             SurfaceIntersection.Coincident
         } else {
-            intersect(face.surface, other.surface, tolerance, overlap(face.extent, other.extent))
+            // What cannot be found of the curve where two surfaces meet is said of the two faces on them.
+            overlap(face.extent, other.extent).let { shared ->
+                about(listOf(face.name, other.name), { shared.center }) { intersect(face.surface, other.surface, tolerance, shared) }
+            }
         }
         return when (meeting) {
             SurfaceIntersection.Coincident -> overlap(face, other) + overlap(other, face)

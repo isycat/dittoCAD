@@ -12,8 +12,10 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -152,6 +154,44 @@ class RimFilletTest {
             val top = 600.0 * 0.81 + 120.0 * 0.9 * corners + PI * corners * corners
             val shell = Shells.shell(whole, walls, setOf(FaceName("p.top")), "s").orThrow()
             assertNear(checkedProperties(whole).volume - hollow - top * walls, checkedProperties(shell).volume, what = "walls $walls")
+        }
+    }
+
+    /**
+     * A rim filleted by its uprights' radius at sizes from 0.2 to 4 mm, a tenth apart, on prisms with square, blunt
+     * and sharp corners, against the closed form: the rounded column, less the fillet's section along the straight
+     * runs, less round the corners, which turn a whole turn in all, a column of the radius as high as the radius but
+     * for its half ball. Each corner's cutter was a box's corner less a whole ball, and each straight fillet's ended on
+     * the plane through the one point where that ball touches the top: 9 to 23 of these 39 sizes were refused on each
+     * shape ("the radius is too large for these edges: the blend runs past 8 edges beside it"), 1.1 mm on the block
+     * among them. The rim is now cut by one cutter, the fillet's section carried once round it (blend `RimSweep`).
+     */
+    @Test
+    fun aRimFilletedByItsUprightsRadiusBuildsAtEverySize() {
+        val shapes = mapOf(
+            "block" to listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(40.0, 30.0), Vec2(0.0, 30.0)),
+            "hexagon" to (0 until 6).map { Vec2(20.0 * cos(it * PI / 3), 20.0 * sin(it * PI / 3)) },
+            "parallelogram" to listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(60.0, 30.0), Vec2(20.0, 30.0)),
+            "triangle" to listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(0.0, 30.0)),
+        )
+        shapes.forEach { (what, points) ->
+            val next = { i: Int -> points[(i + 1) % points.size] }
+            val turns = points.indices.map { i ->
+                val (one, two) = (next(i) - points[i]) to (next((i + 1) % points.size) - next(i))
+                atan2(one.x * two.y - one.y * two.x, one.x * two.x + one.y * two.y)
+            }
+            val outline = points.indices.sumOf { i -> points[i].x * next(i).y - next(i).x * points[i].y } / 2
+            val perimeter = points.indices.sumOf { i -> (next(i) - points[i]).length }
+            val body = Solids.extrude(Profile.polygon(points), Frame.WORLD, 20.0, "p").orThrow()
+            val uprights = body.edges.filter { it.curve is Line && it.startVertex.position.z != it.endVertex.position.z }
+            (2..40).map { it / 10.0 }.forEach { r ->
+                val column = Blends.fillet(body, uprights, r, "u").orThrow()
+                val rounded = Blends.fillet(column, column.faceNamed(FaceName("p.top"))!!.edges, r, "r").orThrow()
+                val level = outline - turns.sumOf { r * r * (tan(it / 2) - it / 2) }
+                val straight = perimeter - turns.sumOf { 2 * r * tan(it / 2) }
+                val expected = level * 20.0 - straight * r * r * (1 - PI / 4) - PI * r * r * r / 3
+                assertNear(expected, checkedProperties(rounded).volume, what = "$what by $r")
+            }
         }
     }
 }

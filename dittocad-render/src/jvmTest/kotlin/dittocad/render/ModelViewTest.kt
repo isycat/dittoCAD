@@ -8,13 +8,12 @@ import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import dittocad.viewport.Backdrop
 import dittocad.viewport.Camera
-import dittocad.viewport.DepthOrder
 import dittocad.viewport.Framing
 import dittocad.viewport.HiddenLayer
 import dittocad.viewport.Look
 import dittocad.viewport.Mark
 import dittocad.viewport.ModelFrame
-import dittocad.viewport.Painter
+import dittocad.viewport.Rasterizer
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
@@ -26,7 +25,6 @@ import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Surface
-import org.jetbrains.skia.VertexMode
 import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
@@ -56,15 +54,6 @@ private fun Image.pixels(): Pixels {
     return Pixels(width, height, argb)
 }
 
-/** The painter's frame as the viewport draws it today: its triangles, in order, through Skia. */
-internal fun painted(scene: Scene, camera: Camera, look: Look, width: Int, height: Int): Image {
-    val frame = Painter(DepthOrder.of(scene)).paint(camera, width, height, look)
-    val surface = Surface.makeRaster(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.PREMUL))
-    surface.canvas.clear(BACKGROUND.argb())
-    surface.canvas.drawVertices(VertexMode.TRIANGLES, frame.positions, frame.colors, null, null, BlendMode.DST, Paint())
-    return surface.makeImageSnapshot()
-}
-
 private fun writeImage(name: String, pixels: Pixels, over: Int = 0xff1e2024.toInt()) {
     val reports = File("build/reports/render").apply { mkdirs() }
     val image = BufferedImage(pixels.width, pixels.height, BufferedImage.TYPE_INT_RGB)
@@ -80,9 +69,6 @@ private fun onto(pixel: Int, under: Int): Int {
         rgb or (((pixel shr shift and 0xff) + (under shr shift and 0xff) * (255 - alpha) / 255).coerceAtMost(255) shl shift)
     }
 }
-
-/** How far apart, in 8-bit levels, the GPU's and the painter's colours of a pixel may be: where a line's side fades over a pixel. */
-private const val LINE_FADE_LEVELS = 10
 
 class ModelViewTest {
     private val plate: Body = Booleans.subtract(
@@ -101,64 +87,60 @@ class ModelViewTest {
     private val width = 480
     private val height = 320
 
-    private fun differences(name: String, look: Look): Pair<Int, Int> {
-        val gpu = ReadbackImage().imageOf(
-            ModelFrame(scene, emptyList(), look, Framing(camera, width, height), Backdrop(BACKGROUND, null), emptyList()),
-        ).pixels()
-        val reference = painted(scene, camera, look, width, height).pixels()
-        writeImage("$name-gpu", gpu)
-        writeImage("$name-painter", reference)
-        // Beside an edge or the model's outline the two draw the same line by different rules: within a pixel of
-        // where either image changes sharply, a difference is not counted.
-        fun sharp(p: Pixels, x: Int, y: Int) = (-1..1).any { dy ->
-            (-1..1).any { dx ->
-                val (u, v) = (x + dx).coerceIn(0, width - 1) to (y + dy).coerceIn(0, height - 1)
-                channelsApart(p[u, v], p[x, y]) > 24
-            }
-        }
-        var counted = 0
-        var differing = 0
-        val shown = IntArray(width * height)
-        for (y in 0 until height) {
-            for (x in 0 until width) {
-                // A line's fading sides are measured differently by the two, by up to a few levels; a face's shading is not.
-                val far = channelsApart(gpu[x, y], reference[x, y]) > LINE_FADE_LEVELS
-                val excused = sharp(gpu, x, y) || sharp(reference, x, y)
-                if (reference[x, y] ushr 24 != 0) counted++
-                if (far && !excused) differing++
-                shown[y * width + x] = when {
-                    !far -> 0xff000000.toInt() or (onto(gpu[x, y], 0xff1e2024.toInt()) shr 2 and 0x3f3f3f)
-                    excused -> 0xffffd000.toInt()
-                    else -> 0xffff2020.toInt()
-                }
-            }
-        }
-        writeImage("$name-difference", Pixels(width, height, shown))
-        return differing to counted
+    private fun drawn(name: String, look: Look): Pixels = ReadbackImage().imageOf(
+        ModelFrame(scene, emptyList(), look, Framing(camera, width, height), Backdrop(BACKGROUND, null), emptyList()),
+    ).pixels().also { writeImage(name, it) }
+
+    private val reference = Rasterizer().render(scene, camera, width, height)
+
+    /** The pixels a whole pixel inside one face, or inside the background, as the reference rasterizer has them. */
+    private fun inside(): List<Pair<Int, Int>> = (1 until height - 1).flatMap { y -> (1 until width - 1).map { x -> x to y } }
+        .filter { (x, y) -> (-1..1).all { dy -> (-1..1).all { dx -> reference.idAt(x + dx, y + dy) == reference.idAt(x, y) } } }
+
+    private val background = 0xff000000.toInt() or (BACKGROUND.red shl 16) or (BACKGROUND.green shl 8) or BACKGROUND.blue
+
+    /** The GPU covers the pixels the reference rasterizer's depth buffer covers, and leaves the background where it does. */
+    @Test
+    fun theGpuCoversWhatTheReferenceRasterizerCovers() {
+        val gpu = drawn("model-plain", Look(List(scene.faces.size + 1) { null }, edges, 1.5))
+        val compared = inside()
+        val covered = compared.count { (x, y) -> reference.idAt(x, y) != 0 }
+        assertTrue(covered > 15_000, "the model covers too little: $covered pixels")
+        val differing = compared.count { (x, y) -> (reference.idAt(x, y) != 0) != (gpu[x, y] != background) }
+        assertTrue(
+            differing * 1000 < compared.size,
+            "$differing of ${compared.size} pixels are covered where the reference is not, or not where it is",
+        )
     }
 
-    private fun channelsApart(a: Int, b: Int) = (0..3).maxOf { kotlin.math.abs((a shr 8 * it and 0xff) - (b shr 8 * it and 0xff)) }
-
-    /** The GPU draws faces and edges as the painter does, away from the edges and outlines themselves, which both draw a line on. */
+    /**
+     * A face marked, as hovering marks it, is drawn in another colour and no other opaque face is; a body seen through
+     * is drawn in another colour too, what is behind it showing.
+     */
     @Test
-    fun theGpuDrawsWhatThePainterDraws() {
-        val (differing, counted) = differences("model-plain", Look(List(scene.faces.size + 1) { null }, edges, 1.5))
-        assertTrue(counted > 20_000, "the model covers too little: $counted pixels")
-        assertTrue(differing * 1000 < counted, "$differing of $counted pixels differ from the painter's")
-    }
-
-    /** A face marked, as hovering marks it, and a body seen through, are drawn as the painter draws them. */
-    @Test
-    fun marksAndSeeThroughAreDrawnAsThePainterDraws() {
+    fun aMarkChangesItsFaceAloneAndASeenThroughBodyShowsWhatIsBehind() {
+        val byFace = inside().filter { (x, y) -> reference.idAt(x, y) != 0 }.groupBy { (x, y) -> reference.idAt(x, y) }
+        // The plate's face seen most is the one marked.
+        val lit = byFace.filterKeys { scene.faces[it - 1].body == "plate" }.maxBy { it.value.size }.key
         val marks = List(scene.faces.size + 1) { id ->
             when {
-                id == 1 -> Mark(Rgb(80, 140, 230), 0.4)
+                id == lit -> Mark(Rgb(80, 140, 230), 0.4)
                 id > 0 && scene.faces[id - 1].body == "block" -> Mark(Rgb(80, 140, 230), 0.0, 0.35)
                 else -> null
             }
         }
-        val (differing, counted) = differences("model-marked", Look(marks, edges, 1.5))
-        assertTrue(differing * 1000 < counted, "$differing of $counted pixels differ from the painter's")
+        val plain = drawn("model-plain", Look(List(scene.faces.size + 1) { null }, edges, 1.5))
+        val marked = drawn("model-marked", Look(marks, edges, 1.5))
+        fun changed(pixels: List<Pair<Int, Int>>) = pixels.count { (x, y) -> plain[x, y] != marked[x, y] }
+        byFace.forEach { (id, pixels) ->
+            val key = scene.faces[id - 1]
+            when {
+                id == lit -> assertEquals(pixels.size, changed(pixels), "every pixel of the marked face changes")
+                key.body == "block" -> assertEquals(pixels.size, changed(pixels), "every pixel of the body seen through changes")
+                else -> assertEquals(0, changed(pixels), "no pixel of ${key.face.name}, unmarked, changes")
+            }
+        }
+        assertTrue(byFace.keys.any { scene.faces[it - 1].body == "block" }, "the block is seen")
     }
 
     /**

@@ -17,6 +17,7 @@ import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.cut
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.exact.Predicates
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
@@ -32,13 +33,14 @@ import kotlin.math.abs
 import kotlin.math.atan2
 
 /**
- * Where a solved sketch's points and the radii of its circles and arcs are, in its plane, and the points each curve a
- * formula draws runs through, from its start to its end.
+ * Where a solved sketch's points and the radii of its circles and arcs are, in its plane, the points each curve a
+ * formula draws runs through, from its start to its end, and the spline through them that bounds its regions.
  */
 class SketchGeometry(
     val points: Map<SketchPointId, Vec2>,
     val radii: Map<SketchCurveId, Double>,
     val traces: Map<SketchCurveId, List<Vec2>> = emptyMap(),
+    val splines: Map<SketchCurveId, BSplineCurve> = emptyMap(),
 )
 
 /** How far a solved sketch is from fully defined: the ways it can still move, and the points and curves that can. */
@@ -94,8 +96,7 @@ class SketchSolve(
     val redundant: Set<Int>,
     val conflicting: Set<Int>,
 ) {
-    fun on(frame: Frame): SolvedSketch =
-        SolvedSketch(frame, geometry, freedom, redundant, conflicting, regionsOf(sketch, geometry.points, geometry.radii, frame))
+    fun on(frame: Frame): SolvedSketch = SolvedSketch(frame, geometry, freedom, redundant, conflicting, regionsOf(sketch, geometry, frame))
 }
 
 /**
@@ -125,11 +126,13 @@ fun solveSketch(sketch: SketchDefinition, parameters: Map<String, Quantity>, use
     val points = (listOf(SketchPointId.ORIGIN) + sketch.points.map { it.id }).zip(solution.points).toMap()
     val radii = setup.circular.keys.associateWith { solution.radii[setup.circular.getValue(it)] }
     val ownerOf = { relation: Int -> setup.owners[relation] }
-    val traces = setup.traces.mapValues { (id, trace) ->
-        val anchor = points.getValue((sketch.curves.first { it.id == id } as EquationCurve).anchor)
-        trace.points.map { anchor + it }
+    val anchors = setup.traces.mapValues { (id, _) -> points.getValue((sketch.curves.first { it.id == id } as EquationCurve).anchor) }
+    val traces = setup.traces.mapValues { (id, trace) -> trace.points.map { anchors.getValue(id) + it } }
+    val splines = setup.traces.mapValues { (id, trace) ->
+        val anchor = anchors.getValue(id).let { Vec3(it.x, it.y, 0.0) }
+        trace.spline.copy(points = trace.spline.points.map { anchor + it })
     }
-    val geometry = SketchGeometry(points, radii, traces)
+    val geometry = SketchGeometry(points, radii, traces, splines)
     // Constraints met only by drawing a line down to nothing, as level and upright on one line, cannot all hold.
     val collapsing = (solution as? SketchSolution.Solved)?.let { collapsingConstraints(sketch, points) }.orEmpty()
     return when {
@@ -464,12 +467,8 @@ private class Setup(
  * lie close. A region is named by the corners round its outside, or by its circle, which last through edits that move
  * them.
  */
-private fun regionsOf(
-    sketch: SketchDefinition,
-    points: Map<SketchPointId, Vec2>,
-    radii: Map<SketchCurveId, Double>,
-    frame: Frame,
-): Outcome<List<SketchRegion>> {
+private fun regionsOf(sketch: SketchDefinition, geometry: SketchGeometry, frame: Frame): Outcome<List<SketchRegion>> {
+    val (points, radii) = geometry.points to geometry.radii
     val ids = points.keys.toList()
     val joined = sketch.constraints.filterIsInstance<SketchConstraint.Coincident>()
         .fold(ids.associateWith { it }) { roots, joint ->
@@ -483,7 +482,7 @@ private fun regionsOf(
     val held = sketch.constraints.filterIsInstance<SketchConstraint.OnCurve>().groupBy({ it.curve }, { cornerOf(it.point) })
     // Construction curves guide the drawing and bound nothing.
     val pieces = sketch.curves.filterNot { it.construction }
-        .map { curve -> Split(curve, held[curve.id].orEmpty().distinct(), cornerOf, points, radii, places) }
+        .map { curve -> Split(curve, held[curve.id].orEmpty().distinct(), cornerOf, geometry, places) }
     // A circle with one corner on it is split there and across from there, at a corner of its own.
     val across = pieces.mapNotNull { it.across }
     val all = places + across
@@ -567,16 +566,17 @@ private class Split(
     private val curve: SketchCurve,
     on: List<Int>,
     private val cornerOf: (SketchPointId) -> Int,
-    private val points: Map<SketchPointId, Vec2>,
-    radii: Map<SketchCurveId, Double>,
+    private val geometry: SketchGeometry,
     places: List<Vec2>,
 ) {
+    private val points = geometry.points
+
     /** The curve's id, which the pieces it is drawn in come from. */
     val id: SketchCurveId get() = curve.id
 
     private val ends = curve.ends.map(cornerOf).toSet()
     private val inside = on.filterNot { it in ends }
-    private val radius = radii[curve.id]
+    private val radius = geometry.radii[curve.id]
 
     /** Where a circle with one corner on it is cut a second time: across from that corner. */
     val across: Vec2? = (curve as? SketchCurve.Circle)?.takeIf { inside.size == 1 }?.let { circle ->
@@ -608,8 +608,16 @@ private class Split(
                 (round + round.first()).zipWithNext { a, b -> Drawn.Arc(a, b, centre) }
             }
         }
-        // A region's edge is a line or an arc of the kernel's: a curve a formula draws bounds none until it has one of its own.
-        is EquationCurve -> emptyList()
+        // Along its spline, its ends exactly at its corners; the kernel cuts it where a corner held on it lies.
+        is EquationCurve -> {
+            val (from, to) = cornerOf(curve.start) to cornerOf(curve.end)
+            val spline = geometry.splines.getValue(curve.id)
+            val points = spline.points.toMutableList().apply {
+                this[0] = places[from].let { Vec3(it.x, it.y, 0.0) }
+                this[lastIndex] = places[to].let { Vec3(it.x, it.y, 0.0) }
+            }
+            listOf(Drawn.Curve(from, to, spline.copy(points = points)))
+        }
     }
 }
 

@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.math.Vec2
 import dittocad.model.evaluation.SketchRegion
 import dittocad.model.evaluation.SolvedSketch
@@ -26,6 +27,7 @@ fun loopPoints(loop: ProfileLoop): List<Vec2> = when (loop) {
         when (segment) {
             is Segment.LineTo -> listOf(from)
             is Segment.ArcTo -> arcSteps(from, to, segment)
+            is Segment.CurveTo -> curveSteps(segment.curve)
         }
     }
 }
@@ -42,6 +44,11 @@ private fun arcSteps(from: Vec2, to: Vec2, arc: Segment.ArcTo): List<Vec2> {
     val start = atan2(from.y - arc.centre.y, from.x - arc.centre.x)
     val turn = turnOf(from, to, arc)
     return (0 until STEPS).map { arc.centre + Vec2(cos(start + turn * it / STEPS), sin(start + turn * it / STEPS)) * radius }
+}
+
+/** Points along [curve] from its start, short of its end: [CURVE_STEPS] to each of its pieces. */
+private fun curveSteps(curve: BSplineCurve): List<Vec2> = curve.knots.distinct().zipWithNext().flatMap { (a, b) ->
+    (0 until CURVE_STEPS).map { curve.point(a + (b - a) * it / CURVE_STEPS).let { p -> Vec2(p.x, p.y) } }
 }
 
 /** Whether [at] lies inside the polygon [points], by the crossings of a ray to its right. */
@@ -64,6 +71,7 @@ private fun lengthOf(loop: ProfileLoop): Double = when (loop) {
         when (segment) {
             is Segment.LineTo -> from.distanceTo(segment.end)
             is Segment.ArcTo -> from.distanceTo(segment.centre) * kotlin.math.abs(turnOf(from, segment.end, segment))
+            is Segment.CurveTo -> (curveSteps(segment.curve) + segment.end).zipWithNext { a, b -> a.distanceTo(b) }.sum()
         }
     }.sum()
 }
@@ -80,3 +88,6 @@ fun measuresOf(regions: List<SketchRegion>): RegionMeasures = RegionMeasures(
 
 // How finely an arc or a circle is followed, to fill a region and to find the one under the pointer.
 private const val STEPS = 72
+
+// Points to each piece of a curve a formula draws, to fill and measure it by: its pieces are already short.
+private const val CURVE_STEPS = 4

@@ -15,13 +15,17 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
+import dittocad.kernel.topology.over
 import dittocad.kernel.topology.touches
 import dittocad.numbers.Message
 import kotlin.math.abs
 
 enum class BooleanKind { UNION, SUBTRACTION, INTERSECTION }
 
-/** Booleans of two solids. The target keeps its face names; faces the tool adds keep the tool's. */
+/**
+ * Booleans of two solids. The target keeps its face names; faces the tool adds keep the tool's. They are worked out at
+ * the tolerance given, or as coarsely as the solids' own edges lie on their faces ([over]).
+ */
 object Booleans {
     fun union(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT) = apply(BooleanKind.UNION, target, tool, tolerance)
 
@@ -32,11 +36,11 @@ object Booleans {
         apply(BooleanKind.INTERSECTION, target, tool, tolerance)
 
     fun apply(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
-        outcomeOf { BooleanOperation(kind, target, tool, tolerance).run() }
+        outcomeOf { BooleanOperation(kind, target, tool, tolerance.over(target, tool)).run() }
 
     /** The Boolean with every split face classified by a point of its own, to check that spreading changes nothing. */
     internal fun classifyingEachFace(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
-        outcomeOf { BooleanOperation(kind, target, tool, tolerance, spreading = false).run() }
+        outcomeOf { BooleanOperation(kind, target, tool, tolerance.over(target, tool), spreading = false).run() }
 }
 
 /** Where a split face of one operand lies relative to the other operand. */

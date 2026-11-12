@@ -171,24 +171,26 @@ private const val HESSIAN_REACH = 0.5
 /**
  * Solutions of `a cos t + b sin t + c = 0`. A tangency within rounding gives one root, at the extreme itself: the
  * arc cosine places it only to about the square root of the rounding error, further from the true point of touching
- * than the tolerance, and a second vertex there leaves a sliver of an edge.
+ * than the tolerance, and a second vertex there leaves a sliver of an edge. It is told by the level, not by the angle:
+ * the level `-c` lies within [HARMONIC_SLACK] of the amplitude, either side of it. Told by the angle, a circle of
+ * 1 mm that touched a plane 40 mm from the origin was given two roots 1.6e-7 apart, since the rounding of 40 is
+ * already more than an angle of 1e-7 allows.
  */
 private fun harmonicRoots(a: Double, b: Double, c: Double): List<Double> {
     val amplitude = hypot(a, b)
     if (amplitude == 0.0) return emptyList()
     val ratio = -c / amplitude
-    if (abs(ratio) > 1.0 + HARMONIC_SLACK) return emptyList()
     val phase = atan2(b, a)
-    val offset = acos(ratio.coerceIn(-1.0, 1.0))
     return when {
-        offset < TANGENT_ROOT -> listOf(phase)
-        offset > PI - TANGENT_ROOT -> listOf(phase + PI)
-        else -> listOf(phase - offset, phase + offset)
+        abs(ratio) > 1.0 + HARMONIC_SLACK -> emptyList()
+        ratio >= 1.0 - HARMONIC_SLACK -> listOf(phase)
+        ratio <= -1.0 + HARMONIC_SLACK -> listOf(phase + PI)
+        else -> acos(ratio).let { offset -> listOf(phase - offset, phase + offset) }
     }
 }
 
+/** How near the amplitude a level lies, as a share of it, to touch rather than cross: above the rounding of a model's sizes. */
 private const val HARMONIC_SLACK = 1e-12
-private const val TANGENT_ROOT = 1e-7
 
 private fun lineCylinderRoots(line: Line, cylinder: Cylinder, tolerance: Tolerance): List<Double> {
     val axis = cylinder.frame.z
@@ -288,13 +290,31 @@ private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surf
             else -> null
         }
     } + listOfNotNull(breaks.last().takeIf { abs(distance(it)) <= tolerance.linear })
-    return deduplicated(roots, curve, tolerance)
+    return deduplicated(roots, curve, tolerance, distance, end)
 }
 
-private fun deduplicated(roots: List<Double>, curve: Curve, tolerance: Tolerance): List<Double> =
+/**
+ * [roots] in order, each contact once. Two within the tolerance of each other are one. So are two a little further
+ * apart, up to [TOUCH_REACH] tolerances, between which the curve stays on the surface: a touch is found where the
+ * distance is least, by its values alone, and so only to about the square root of the rounding error, which for a
+ * circle of 1 mm is already more than the tolerance; found again at the span's [end], or at a knot, the same touch
+ * would stand twice, a sliver of an edge between. Of such a pair the one at the span's end is kept, where a corner is.
+ */
+private fun deduplicated(roots: List<Double>, curve: Curve, tolerance: Tolerance, distance: (Double) -> Double, end: Double): List<Double> =
     roots.sorted().fold(emptyList()) { kept, root ->
-        if (kept.isNotEmpty() && curve.point(kept.last()).distanceTo(curve.point(root)) <= tolerance.linear) kept else kept + root
+        val last = kept.lastOrNull()
+        val apart = last?.let { curve.point(it).distanceTo(curve.point(root)) }
+        when {
+            last == null || apart == null -> kept + root
+            apart <= tolerance.linear -> kept
+            apart <= tolerance.linear * TOUCH_REACH && abs(distance((last + root) / 2)) <= tolerance.linear ->
+                if (root == end) kept.dropLast(1) + root else kept
+            else -> kept + root
+        }
     }
+
+/** How far apart, in tolerances, two roots found for one touch may lie. */
+private const val TOUCH_REACH = 100.0
 
 private fun extreme(f: (Double) -> Double, from: Double, to: Double, maximum: Boolean): Double {
     var a = from

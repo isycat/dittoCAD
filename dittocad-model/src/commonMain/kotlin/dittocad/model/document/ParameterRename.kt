@@ -81,7 +81,10 @@ private class Rename(private val from: String, private val to: String, private v
         )
         is CodeFeature -> definition.copy(source = script(name, definition.source), origin = all(definition.origin))
         is FaceMoveFeature -> definition.copy(distance = maths(definition.distance))
-        is FaceTurnFeature -> definition.copy(angle = maths(definition.angle))
+        is FaceTurnFeature -> definition.copy(
+            angle = maths(definition.angle),
+            about = (definition.about as? TurnAxis.Principal)?.let { it.copy(origin = all(it.origin)) } ?: definition.about,
+        )
         is PatternFeature -> definition.copy(count = maths(definition.count), placement = placement(definition.placement))
         is MirrorFeature -> definition.copy(plane = plane(definition.plane))
         is RevolveFeature -> definition.copy(profile = profile(definition.profile), angle = maths(definition.angle))

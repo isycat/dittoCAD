@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.exact.Predicates
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -23,6 +24,9 @@ sealed interface Drawn {
     data class Arc(val from: Int, val to: Int, val centre: Vec2) : Drawn
 
     data class Circle(val centre: Vec2, val radius: Double) : Drawn
+
+    /** Along [curve], a B-spline in the drawing's plane, from corner [from] at its first parameter to corner [to] at its last. */
+    data class Curve(val from: Int, val to: Int, val curve: BSplineCurve) : Drawn
 }
 
 /**
@@ -107,12 +111,14 @@ private fun pieceOfDrawn(curve: Drawn, corners: List<Vec2>): Piece = when (curve
     is Drawn.Circle -> (curve.centre + Vec2(curve.radius, 0.0)).let {
         Piece.Turn(it, it, curve.centre, counterclockwise = true, full = true)
     }
+    is Drawn.Curve -> Piece.Bend(corners[curve.from], corners[curve.to], curve.curve)
 }
 
 private fun endsOfDrawn(curve: Drawn): Set<Int> = when (curve) {
     is Drawn.Line -> setOf(curve.from, curve.to)
     is Drawn.Arc -> setOf(curve.from, curve.to)
     is Drawn.Circle -> emptySet()
+    is Drawn.Curve -> setOf(curve.from, curve.to)
 }
 
 /** Every place [a] and [b] meet, ends included: straight spans' crossing, a span's end on the other, and any turn's meetings. */
@@ -155,7 +161,56 @@ private fun splitAt(curve: Drawn, cuts: Set<Int>, places: List<Vec2>): List<Draw
             val round = cuts.sortedBy { turnFrom(places[first], places[it], curve.centre) }
             (round + round.first()).zipWithNext { p, q -> Drawn.Arc(p, q, curve.centre) }
         }
+        is Drawn.Curve -> {
+            val at = cuts.associateWith { curve.curve.parameter(flat(places[it])) }
+            val along = cuts.sortedBy(at::getValue)
+            val ends = listOf(curve.from) + along + curve.to
+            val parameters = listOf(curve.curve.from) + along.map(at::getValue) + curve.curve.to
+            parameters.zipWithNext().mapIndexed { k, (s, t) ->
+                Drawn.Curve(ends[k], ends[k + 1], between(curve.curve, s, t, places[ends[k]], places[ends[k + 1]]))
+            }
+        }
     }
+}
+
+/** [curve] from [s] to [t], its ends put exactly at [start] and [end], where the cuts of a drawing are. */
+private fun between(curve: BSplineCurve, s: Double, t: Double, start: Vec2, end: Vec2): BSplineCurve {
+    val piece = splitAt(splitAt(curve, s).second, t).first
+    val points = piece.points.toMutableList().apply {
+        this[0] = flat(start)
+        this[lastIndex] = flat(end)
+    }
+    return BSplineCurve(piece.degree, piece.knots, points, piece.weights)
+}
+
+private fun flat(at: Vec2) = Vec3(at.x, at.y, 0.0)
+
+/**
+ * [curve] cut at [t] into the piece before and the piece after, each clamped: the knot [t] inserted until it is written
+ * as often as the degree (Boehm), the control points of each side those of the curve there. A cut at an end leaves the
+ * whole curve on that side.
+ */
+private fun splitAt(curve: BSplineCurve, t: Double): Pair<BSplineCurve, BSplineCurve> {
+    val p = curve.degree
+    if (t <= curve.from) return curve to curve
+    if (t >= curve.to) return curve to curve
+    val already = curve.knots.count { it == t }
+    val inserted = (already until p).fold(curve.knots to curve.points) { (knots, points), _ ->
+        val k = knots.indexOfLast { it <= t }
+        val next = (0..points.size).map { i ->
+            when {
+                i <= k - p -> points[i]
+                i <= k -> ((t - knots[i]) / (knots[i + p] - knots[i])).let { a -> points[i] * a + points[i - 1] * (1 - a) }
+                else -> points[i - 1]
+            }
+        }
+        (knots.take(k + 1) + t + knots.drop(k + 1)) to next
+    }
+    val (knots, points) = inserted
+    val cut = knots.indexOfFirst { it == t }
+    val before = BSplineCurve(p, knots.take(cut + p) + t, points.take(cut))
+    val after = BSplineCurve(p, listOf(t) + knots.drop(cut), points.drop(cut - 1))
+    return before to after
 }
 
 /** How far round counterclockwise from [start] [point] is, about [centre], from none up to a whole turn. */
@@ -170,11 +225,12 @@ private class Drawing(val faces: List<ProfileLoop>, val outline: ProfileLoop)
 private fun lifted(frame: Frame, at: Vec2): Vec3 = frame.toWorld(Vec3(at.x, at.y, 0.0))
 
 private fun requireFinite(corners: List<Vec2>, curves: List<Drawn>, frame: Frame) {
-    val centres = curves.mapNotNull {
+    val centres = curves.flatMap {
         when (it) {
-            is Drawn.Line -> null
-            is Drawn.Arc -> it.centre
-            is Drawn.Circle -> it.centre
+            is Drawn.Line -> emptyList()
+            is Drawn.Arc -> listOf(it.centre)
+            is Drawn.Circle -> listOf(it.centre)
+            is Drawn.Curve -> it.curve.points.map { point -> Vec2(point.x, point.y) }
         }
     }
     val radii = curves.filterIsInstance<Drawn.Circle>().map { it.radius }
@@ -201,6 +257,7 @@ private fun drawingsOf(corners: List<Vec2>, curves: List<Drawn>, frame: Frame, a
         when (curve) {
             is Drawn.Line -> curve.from to curve.to
             is Drawn.Arc -> curve.from to curve.to
+            is Drawn.Curve -> curve.from to curve.to
             is Drawn.Circle -> error("circles stand alone")
         }
     }
@@ -270,6 +327,11 @@ private fun departure(way: Way, curves: List<Drawn>, corners: List<Vec2>, corner
     val direction = when (val curve = curves[way.curve]) {
         is Drawn.Line -> corners[if (way.forward) curve.to else curve.from] - at
         is Drawn.Arc -> (at - curve.centre).let { radial -> if (way.forward) Vec2(-radial.y, radial.x) else Vec2(radial.y, -radial.x) }
+        is Drawn.Curve -> if (way.forward) {
+            curve.curve.derivative(curve.curve.from).let { Vec2(it.x, it.y) }
+        } else {
+            curve.curve.derivative(curve.curve.to).let { Vec2(-it.x, -it.y) }
+        }
         is Drawn.Circle -> error("circles stand alone")
     }
     return atan2(direction.y, direction.x)
@@ -278,6 +340,7 @@ private fun departure(way: Way, curves: List<Drawn>, corners: List<Vec2>, corner
 private fun pieceOf(curve: Drawn, forward: Boolean, corners: List<Vec2>): Segment = when (curve) {
     is Drawn.Line -> Segment.LineTo(corners[if (forward) curve.to else curve.from])
     is Drawn.Arc -> Segment.ArcTo(corners[if (forward) curve.to else curve.from], curve.centre, counterclockwise = forward)
+    is Drawn.Curve -> Segment.CurveTo(corners[if (forward) curve.to else curve.from], if (forward) curve.curve else curve.curve.reversed())
     is Drawn.Circle -> error("circles stand alone")
 }
 
@@ -303,6 +366,16 @@ private sealed interface Piece {
             return centre + Vec2(cos(middle), sin(middle)) * radius
         }
     }
+
+    /** Along [curve] from [from] to [to], and the chords that follow it within a hair, to find where it meets others. */
+    class Bend(val from: Vec2, val to: Vec2, val curve: BSplineCurve) : Piece {
+        val chords: List<Vec2> = curve.knots.distinct().zipWithNext().flatMap { (a, b) ->
+            (0 until CHORDS_PER_SPAN).map { k -> curve.point(a + (b - a) * k / CHORDS_PER_SPAN).let { Vec2(it.x, it.y) } }
+        } + to
+
+        /** The point of the curve nearest [point]. */
+        fun nearest(point: Vec2): Vec2 = curve.point(curve.parameter(flat(point))).let { Vec2(it.x, it.y) }
+    }
 }
 
 private fun piecesOf(loop: ProfileLoop): List<Piece> = when (loop) {
@@ -314,6 +387,7 @@ private fun piecesOf(loop: ProfileLoop): List<Piece> = when (loop) {
         when (segment) {
             is Segment.LineTo -> Piece.Straight(from, segment.end)
             is Segment.ArcTo -> Piece.Turn(from, segment.end, segment.centre, segment.counterclockwise, full = from == segment.end)
+            is Segment.CurveTo -> Piece.Bend(from, segment.end, segment.curve)
         }
     }
 }
@@ -324,29 +398,8 @@ private fun piecesOf(loop: ProfileLoop): List<Piece> = when (loop) {
  * drawing's size of both curves, until exact numbers decide them (plan §2).
  */
 private fun checkApart(corners: List<Vec2>, curves: List<Drawn>, frame: Frame) {
-    val pieces = curves.map { curve ->
-        when (curve) {
-            is Drawn.Line -> Piece.Straight(corners[curve.from], corners[curve.to])
-            is Drawn.Arc -> Piece.Turn(
-                corners[curve.from],
-                corners[curve.to],
-                curve.centre,
-                counterclockwise = true,
-                full =
-                curve.from == curve.to,
-            )
-            is Drawn.Circle -> (curve.centre + Vec2(curve.radius, 0.0)).let {
-                Piece.Turn(it, it, curve.centre, counterclockwise = true, full = true)
-            }
-        }
-    }
-    val ends = curves.map { curve ->
-        when (curve) {
-            is Drawn.Line -> setOf(curve.from, curve.to)
-            is Drawn.Arc -> setOf(curve.from, curve.to)
-            is Drawn.Circle -> emptySet()
-        }
-    }
+    val pieces = curves.map { pieceOfDrawn(it, corners) }
+    val ends = curves.map(::endsOfDrawn)
     val size = pieces.maxOfOrNull(::extent) ?: return
     pieces.forEachIndexed { i, a ->
         pieces.indices.drop(i + 1).forEach { j ->
@@ -365,6 +418,7 @@ private fun checkApart(corners: List<Vec2>, curves: List<Drawn>, frame: Frame) {
 private fun extent(piece: Piece): Double = when (piece) {
     is Piece.Straight -> maxOf(abs(piece.from.x), abs(piece.from.y), abs(piece.to.x), abs(piece.to.y), 1.0)
     is Piece.Turn -> maxOf(abs(piece.centre.x), abs(piece.centre.y), 1.0) + piece.radius
+    is Piece.Bend -> piece.curve.points.maxOf { maxOf(abs(it.x), abs(it.y)) }.coerceAtLeast(1.0)
 }
 
 /** Where [a] and [b] meet other than at a corner [adjacent] pieces share, or null where they do not. */
@@ -392,11 +446,13 @@ private fun meeting(a: Piece, b: Piece, adjacent: Boolean, margin: Double): Vec2
 private fun start(piece: Piece): Vec2 = when (piece) {
     is Piece.Straight -> piece.from
     is Piece.Turn -> piece.from
+    is Piece.Bend -> piece.from
 }
 
 private fun end(piece: Piece): Vec2 = when (piece) {
     is Piece.Straight -> piece.to
     is Piece.Turn -> piece.to
+    is Piece.Bend -> piece.to
 }
 
 /** Where two straight spans cross or overlap, decided exactly; spans next to each other may share their corner only. */
@@ -431,13 +487,80 @@ private fun overlap(a: Piece.Straight, b: Piece.Straight, adjacent: Boolean): Ve
     }
 }
 
-/** The points where the lines or circles under [a] and [b] meet. */
+/**
+ * The points where the lines or circles under [a] and [b] meet; where a bend takes part, where its chords meet the other,
+ * each then put on the bend's curve, and on the other's where that is a bend too.
+ */
 private fun candidates(a: Piece, b: Piece): List<Vec2> = when {
+    a is Piece.Bend -> chordsOf(a).flatMap { chord -> candidates(chord, b).filter { near(chord, it, CHORD_REACH) } }
+        .map { meetingNear(a, b, it) }
+    b is Piece.Bend -> candidates(b, a)
     a is Piece.Turn && b is Piece.Turn -> circleCircle(a.centre, a.radius, b.centre, b.radius)
     a is Piece.Turn && b is Piece.Straight -> lineCircle(b.from, b.to, a.centre, a.radius)
     a is Piece.Straight && b is Piece.Turn -> lineCircle(a.from, a.to, b.centre, b.radius)
+    a is Piece.Straight && b is Piece.Straight -> {
+        val direction = a.to - a.from
+        val other = b.to - b.from
+        val across = direction cross other
+        if (across == 0.0) emptyList() else listOf(a.from + direction * (((b.from - a.from) cross other) / across))
+    }
     else -> emptyList()
 }
+
+/**
+ * Where [bend] meets [other] near [guess], a chord's meeting: found by Newton's method along the bend, and along the
+ * other too where that is a bend, from the parameters nearest the guess, stopping where the two run parallel.
+ */
+private fun meetingNear(bend: Piece.Bend, other: Piece, guess: Vec2): Vec2 = when (other) {
+    is Piece.Bend -> bendsMeeting(bend.curve, other.curve, guess)
+    is Piece.Straight -> (other.to - other.from).let { way ->
+        val unit = way * (1 / sqrt(way dot way))
+        onto(bend.curve, guess) { point -> ((point - other.from) cross unit) to Vec2(unit.y, -unit.x) }
+    }
+    is Piece.Turn -> onto(bend.curve, guess) { point ->
+        val out = point - other.centre
+        val distance = sqrt(out dot out)
+        (distance - other.radius) to out * (1 / distance)
+    }
+}
+
+private fun pointOf(curve: BSplineCurve, t: Double) = curve.point(t).let { Vec2(it.x, it.y) }
+
+private fun alongOf(curve: BSplineCurve, t: Double) = curve.derivative(t).let { Vec2(it.x, it.y) }
+
+/** Where [a] and [b] meet near [guess], by Newton's method on both parameters; the guess where they run parallel. */
+private fun bendsMeeting(a: BSplineCurve, b: BSplineCurve, guess: Vec2): Vec2 {
+    var s = a.parameter(flat(guess))
+    var t = b.parameter(flat(guess))
+    var steps = NEWTON_STEPS
+    while (steps-- > 0) {
+        val gap = pointOf(a, s) - pointOf(b, t)
+        val (da, db) = alongOf(a, s) to alongOf(b, t) * -1.0
+        val det = da cross db
+        if (det == 0.0) break
+        s = (s - (gap cross db) / det).coerceIn(a.from, a.to)
+        t = (t - (da cross gap) / det).coerceIn(b.from, b.to)
+    }
+    return pointOf(a, s)
+}
+
+/**
+ * Where [curve] reaches the piece [off] measures near [guess]: [off] gives how far a point is off it, signed, and how that
+ * changes as the point moves; Newton's method along the curve.
+ */
+private fun onto(curve: BSplineCurve, guess: Vec2, off: (Vec2) -> Pair<Double, Vec2>): Vec2 {
+    var s = curve.parameter(flat(guess))
+    var steps = NEWTON_STEPS
+    while (steps-- > 0) {
+        val (value, gradient) = off(pointOf(curve, s))
+        val slope = gradient dot alongOf(curve, s)
+        if (slope == 0.0) break
+        s = (s - value / slope).coerceIn(curve.from, curve.to)
+    }
+    return pointOf(curve, s)
+}
+
+private fun chordsOf(bend: Piece.Bend): List<Piece.Straight> = bend.chords.zipWithNext { p, q -> Piece.Straight(p, q) }
 
 private fun near(piece: Piece, point: Vec2, margin: Double): Boolean = when (piece) {
     is Piece.Straight -> {
@@ -446,6 +569,7 @@ private fun near(piece: Piece, point: Vec2, margin: Double): Boolean = when (pie
         t >= -margin && t <= 1 + margin && (piece.from + direction * t).distanceTo(point) <= margin
     }
     is Piece.Turn -> abs(point.distanceTo(piece.centre) - piece.radius) <= margin && piece.reaches(point)
+    is Piece.Bend -> piece.nearest(point).distanceTo(point) <= margin
 }
 
 private fun lineCircle(from: Vec2, to: Vec2, centre: Vec2, radius: Double): List<Vec2> {
@@ -505,7 +629,9 @@ private fun contains(loop: ProfileLoop, point: Vec2): Boolean = when (loop) {
     is ProfileLoop.Round -> point.distanceTo(loop.centre) < loop.radius
     is ProfileLoop.Path -> {
         val pieces = piecesOf(loop)
-        val polygon = pieces.count { piece -> crossesRay(start(piece), end(piece), point) } % 2 == 1
+        // A bend is gone round by its chords, which lie within a hair of it.
+        val polygon = pieces.flatMap { piece -> if (piece is Piece.Bend) chordsOf(piece) else listOf(piece) }
+            .count { piece -> crossesRay(start(piece), end(piece), point) } % 2 == 1
         val bulges = pieces.filterIsInstance<Piece.Turn>().count { turn -> inBulge(turn, point) }
         polygon != (bulges % 2 == 1)
     }
@@ -526,5 +652,14 @@ private fun inBulge(turn: Piece.Turn, point: Vec2): Boolean {
     return side != 0 && side == bulgeSide && point.distanceTo(turn.centre) < turn.radius
 }
 
+// How many chords a bend is followed by in each span of its knots, to find where it meets other curves.
+private const val CHORDS_PER_SPAN = 16
+
+// How far past its ends, as a share of its length, a bend's chord is taken to reach: its neighbour's meeting is found by one of the two.
+private const val CHORD_REACH = 1e-6
+
 // How near, as a fraction of the drawing's size, a meeting point must be to both pieces to count where a turn takes part.
 private const val SIZE_MARGIN = 1e-9
+
+// Newton's method doubles its digits each step: a dozen settle any start a chord gives.
+private const val NEWTON_STEPS = 12

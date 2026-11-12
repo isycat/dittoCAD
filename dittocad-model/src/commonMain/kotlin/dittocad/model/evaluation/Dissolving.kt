@@ -22,6 +22,7 @@ import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SweepFeature
+import dittocad.model.document.TurnAxis
 
 /**
  * The part with [element] dissolved (owner report 248): what it held, its features and the elements in it, put in its
@@ -60,7 +61,9 @@ internal fun FeatureDefinition.movedBy(by: List<String>): FeatureDefinition = wh
     // A sweep stands where its sketches do.
     is SweepFeature -> this
     is ImportedFeature -> copy(origin = plus(origin, by))
-    is FaceMoveFeature, is FaceTurnFeature, is BlendFeature, is RevolveFeature -> this
+    // A turn about a line through a point moves with that point; about the model's geometry, it follows that.
+    is FaceTurnFeature -> (about as? TurnAxis.Principal)?.let { copy(about = it.copy(origin = plus(it.origin, by))) } ?: this
+    is FaceMoveFeature, is BlendFeature, is RevolveFeature -> this
 }
 
 private fun Datum.movedBy(by: List<String>): Datum = when (this) {

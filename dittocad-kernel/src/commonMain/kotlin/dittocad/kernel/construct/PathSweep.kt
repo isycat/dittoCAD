@@ -69,6 +69,13 @@ internal class PathSweep(
         }
         // Loops are normalised, so the material lies left of travel round each.
         return loop.asPath().pieces.flatMapIndexed { at, (from, segment) ->
+            if (segment is Segment.CurveTo) {
+                fail(
+                    FailureKind.INVALID_INPUT,
+                    "loop $index of the profile has a curved piece that is neither a line nor an arc",
+                    remedy = "only profiles of lines, circles and arcs sweep along a path for now: extrude this one instead",
+                )
+            }
             val arc = segment as? Segment.ArcTo
             val whole = ProfilePiece(from, segment.end, arc?.centre, arc?.counterclockwise ?: true, ExtrusionRoles.side(index, at), true)
             // Split where any leg needs it, so every leg carries the same pieces.

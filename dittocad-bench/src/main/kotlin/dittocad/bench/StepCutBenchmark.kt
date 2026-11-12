@@ -7,12 +7,15 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.over
 import java.io.File
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
@@ -35,6 +38,19 @@ private fun Face.kind(): String? = (surface as? BSplineSurface)?.let { surface -
     "${surface.degreeU} by ${surface.degreeV} $rational, closed $closes, $seams seams; $bounds"
 }
 
+/**
+ * The share of its B-spline surface's parameters [this] face reaches over, read from a few points of each edge: one
+ * for a face that is the whole of its surface, less for a piece cut out of a larger one.
+ */
+private fun Face.covers(): Double? = (surface as? BSplineSurface)?.let { surface ->
+    val at = edges.flatMap { it.samples(COVER_STEPS) }.map(surface::parameters)
+    (if (surface.periodU != null) 1.0 else share(at.map { it.x }, surface.spanU)) * share(at.map { it.y }, surface.spanV)
+}
+
+/** How much of [span] the values [along] it reach over. */
+private fun share(along: List<Double>, span: ClosedFloatingPointRange<Double>): Double =
+    (along.max() - along.min()) / (span.endInclusive - span.start)
+
 /** A box over all of [body] up to [share] of its way along [axis], a millimetre clear of it elsewhere. */
 private fun halfOver(body: Body, axis: Vec3, share: Double): Body {
     val clear = Vec3(CLEAR, CLEAR, CLEAR)
@@ -44,10 +60,38 @@ private fun halfOver(body: Body, axis: Vec3, share: Double): Body {
     return Solids.box(box, "half", Frame(body.bounds.min - clear, Vec3.X, Vec3.Y)).orThrow()
 }
 
-/** The volume of the solid a Boolean [made], checked, or what is wrong with it. */
-private fun volumeOf(made: Outcome<Body>): Pair<Double?, String> = when (made) {
-    is Outcome.Failed -> null to "failed: ${made.failure.message} (faces ${made.failure.faces.joinToString { it.value }})"
-    is Outcome.Done -> BodyCheck.findings(made.value).let { findings ->
+/** How [face] lies at [p]: its kind, the parameters of its surface's nearest point, how near those are to a knot, and how far off it is. */
+private fun lying(face: Face, p: Vec3): String {
+    val uv = face.surface.parameters(p)
+    val knots = (face.surface as? BSplineSurface)?.let { surface ->
+        val (toU, toV) = surface.knotsU.minOf { abs(it - uv.x) } to surface.knotsV.minOf { abs(it - uv.y) }
+        ", u ${surface.spanU} v ${surface.spanV}, %.2g and %.2g from a knot".format(toU, toV)
+    }.orEmpty()
+    val kind = face.kind() ?: face.surface::class.simpleName
+    return "${face.name.value} [$kind] at (%.6g, %.6g)$knots, %.2g mm off".format(uv.x, uv.y, face.surface.signedDistance(p))
+}
+
+/** Where a Boolean of [body] and [half] failed: the kind of failure, its first places, and how the first two faces it names lie at the first. */
+private fun whereOf(failure: Failure, body: Body, half: Body): String {
+    val faces = failure.faces.mapNotNull { body.faceNamed(it) ?: half.faceNamed(it) }.distinct().take(2)
+    val places = failure.at.take(PLACES)
+    val first = places.firstOrNull() ?: return "${failure.kind}"
+    val crossing = faces.takeIf {
+        it.size == 2
+    }?.let { (a, b) -> ", crossing sine %.3g".format((a.normalAt(first) cross b.normalAt(first)).length) }
+    val at = places.joinToString { "(%.4f, %.4f, %.4f)".format(it.x, it.y, it.z) }
+    return "${failure.kind} at $at: ${faces.joinToString("; ") { lying(it, first) }}${crossing.orEmpty()}"
+}
+
+/** The volume of the solid a Boolean of [body] and [half] [made], checked at the resolution it was [worked] at, or what is wrong with it. */
+private fun volumeOf(made: Outcome<Body>, worked: Tolerance, body: Body, half: Body): Pair<Double?, String> = when (made) {
+    is Outcome.Failed -> {
+        val where = runCatching {
+            whereOf(made.failure, body, half)
+        }.getOrElse { "${made.failure.kind}, its place not read: ${it.message}" }
+        null to "failed [$where]: ${made.failure.message} (faces ${made.failure.faces.joinToString { it.value }})"
+    }
+    is Outcome.Done -> BodyCheck.findings(made.value, worked).let { findings ->
         if (findings.isEmpty()) {
             MassProperties.of(made.value).volume to "valid"
         } else {
@@ -60,8 +104,9 @@ private fun volumeOf(made: Outcome<Body>): Pair<Double?, String> = when (made) {
 private fun cut(body: Body, axis: Vec3, share: Double, pool: ExecutorService, limitSeconds: Long): String? {
     val cutting = pool.submit<String?> {
         val half = halfOver(body, axis, share)
-        val (inside, saidInside) = volumeOf(Booleans.intersect(body, half))
-        val (outside, saidOutside) = volumeOf(Booleans.subtract(body, half))
+        val worked = Tolerance.DEFAULT.over(body, half)
+        val (inside, saidInside) = volumeOf(Booleans.intersect(body, half), worked, body, half)
+        val (outside, saidOutside) = volumeOf(Booleans.subtract(body, half), worked, body, half)
         val whole = MassProperties.of(body).volume
         when {
             inside == null -> "the part inside $saidInside"
@@ -82,34 +127,47 @@ private fun cut(body: Body, axis: Vec3, share: Double, pool: ExecutorService, li
 }
 
 /**
- * The B-spline faces of one STEP file counted by kind, and each solid that has one cut in two by a box, three ways:
+ * The B-spline faces of one STEP file counted by kind, with how much of their surfaces they cover, and each solid that has one cut in two by a box, three ways:
  * to [SHARE] of its way along each axis. Both parts of each cut must be sound solids whose volumes sum to the whole's.
- * [only], if not empty, names the solids to cut by their place in the file, from 1. A cut that takes longer than
+ * A cut that fails says where: the faces it names, how they lie there and at what angle they cross. Each solid is given
+ * with how far its edges lie off its faces, the accuracy it is cut at. [only], if not empty, names the solids to cut by
+ * their place in the file, from 1. A cut that takes longer than
  * [limitSeconds] is named and left running in the background.
  */
 internal fun stepCutReport(path: String, limitSeconds: Long, only: Set<Int>): String {
     val uses = StepSplit.of(fileText(File(path).readBytes()), File(path).nameWithoutExtension)
     val pool = Executors.newCachedThreadPool { runnable -> Thread(runnable).apply { isDaemon = true } }
     val kinds = HashMap<String, MutableList<Int>>()
+    val covered = HashMap<String, MutableList<Double>>()
     val rows = uses.groupBy { it.step }.entries.withIndex().filter { only.isEmpty() || it.index + 1 in only }.flatMap { (index, entry) ->
         StepImport.read(entry.key).filter { solid -> solid.body.faces.any { it.surface is BSplineSurface } }.flatMap { solid ->
-            solid.body.faces.mapNotNull { it.kind() }.forEach { kinds.getOrPut(it) { ArrayList() }.add(index + 1) }
+            solid.body.faces.forEach { face ->
+                val kind = face.kind() ?: return@forEach
+                kinds.getOrPut(kind) { ArrayList() }.add(index + 1)
+                face.covers()?.let { covered.getOrPut(kind) { ArrayList() }.add(it) }
+            }
             listOf("x" to Vec3.X, "y" to Vec3.Y, "z" to Vec3.Z).map { (named, axis) ->
                 val start = System.nanoTime()
                 val said = cut(solid.body, axis, SHARE, pool, limitSeconds)
                 val millis = (System.nanoTime() - start) / MILLION
-                val row = "| ${index + 1} | ${solid.name.replace('|', '/')} | $named | ${"%.0f".format(millis)} | ${said ?: "sound"} |"
+                val fit = "%.2g".format(solid.body.fit)
+                val row = "| ${index + 1} | ${solid.name.replace(
+                    '|',
+                    '/',
+                )} | $fit | $named | ${"%.0f".format(millis)} | ${said ?: "sound"} |"
                 row.also(System.err::println)
             }
         }
     }
     return (
-        listOf("| Faces | In solids | Kind |", "|---:|---|---|") +
+        listOf("| Faces | In solids | Least and middle share of the surface covered | Kind |", "|---:|---|---|---|") +
             kinds.entries.sortedByDescending { it.value.size }.map { (kind, solids) ->
-                "| ${solids.size} | ${solids.distinct().take(SOLIDS_SHOWN).joinToString(", ")} | $kind |"
+                val shares = covered[kind].orEmpty().sorted()
+                val share = shares.takeIf { it.isNotEmpty() }?.let { "%.2f, %.2f".format(it.first(), it[it.size / 2]) }.orEmpty()
+                "| ${solids.size} | ${solids.distinct().take(SOLIDS_SHOWN).joinToString(", ")} | $share | $kind |"
             } +
             listOf("", "${rows.count { it.endsWith("| sound |") }} of ${rows.size} cuts sound.", "") +
-            listOf("| Solid | Name | Cut along | ms | Result |", "|---:|---|---|---:|---|") + rows
+            listOf("| Solid | Name | Edges off faces, mm | Cut along | ms | Result |", "|---:|---|---:|---|---:|---|") + rows
         ).joinToString(System.lineSeparator(), postfix = System.lineSeparator())
 }
 
@@ -117,6 +175,8 @@ private const val CLOSES = 1e-7
 private const val CLEAR = 1.0
 private const val SHARE = 0.637
 private const val SUMS = 1e-6
-private const val SHOWN = 400
+private const val SHOWN = 900
+private const val PLACES = 2
+private const val COVER_STEPS = 8
 private const val SOLIDS_SHOWN = 8
 private const val MILLION = 1e6

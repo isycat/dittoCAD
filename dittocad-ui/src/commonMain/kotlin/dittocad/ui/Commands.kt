@@ -607,10 +607,10 @@ object Commands {
             forSelection = true,
             available = { it.onPart { session -> session.flatFacePicked() != null } },
         ) { it.session.cutWith(checkNotNull(it.session.flatFacePicked())) },
-        // A picked face moved along its normal, and a flat face turned about the edge it shares with the one picked first.
+        // A picked face moved along its normal, and a flat face turned about an edge or an axis picked with it.
         Command(
             PRESS_PULL,
-            "Press or pull",
+            "Move face",
             CREATE,
             Icons.Outlined.UnfoldMore,
             forSelection = true,
@@ -618,13 +618,13 @@ object Commands {
         ) { it.session.pressOrPull(checkNotNull(it.session.faceToMove())) },
         Command(
             TURN_FACE,
-            "Turn about the shared edge",
+            "Turn face",
             CREATE,
             Icons.Outlined.Rotate90DegreesCcw,
             forSelection = true,
-            available = { it.onPart { session -> session.view.sketch.feature == null && session.facesToTurn() != null } },
+            available = { it.onPart { session -> session.view.sketch.feature == null && session.turnPicked() != null } },
         ) { workspace ->
-            checkNotNull(workspace.session.facesToTurn()).let { (still, turned) -> workspace.session.turnFace(still, turned) }
+            checkNotNull(workspace.session.turnPicked()).let { (face, axis) -> workspace.session.turnFace(face, axis) }
         },
     ) + listOf(
         Triple(PATTERN, "Pattern", Icons.Outlined.ViewWeek) to Session::pattern,

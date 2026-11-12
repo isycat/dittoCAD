@@ -2,7 +2,6 @@ package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import dittocad.kernel.math.Vec3
@@ -15,18 +14,6 @@ import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.roundToInt
-
-/**
- * A grid on the XY plane round where the view's centre meets it, under the model: lines a round number of the unit
- * lengths are shown in apart, about [GRID_PIXELS] on the screen at the depth of the view's target, as [gridStep] has
- * it, every fifth stronger, fading out towards its edge, the X and Y axes in their colours.
- */
-fun DrawScope.drawGrid(camera: Camera, style: GridStyle) {
-    val (width, height) = size.width.roundToInt().coerceAtLeast(1) to size.height.roundToInt().coerceAtLeast(1)
-    val grid = gridOf(Framing(camera, width, height), style) ?: return
-    fun pixel(point: Vec3) = camera.project(point, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
-    grid.lines.forEach { segment(it, grid, ::pixel) }
-}
 
 /** A grid's lines about [apart] pixels apart and [lineWidth] wide, in [line], its X axis in [xAxis], its Y axis in [yAxis]. */
 data class GridStyle(val apart: Float, val lineWidth: Float, val line: Color, val xAxis: Color, val yAxis: Color)
@@ -90,17 +77,6 @@ internal fun gridStep(camera: Camera, width: Int, height: Int, apart: Float): Do
     return roundStep(apart / perMillimetre)
 }
 
-/** [line] of [grid] in pieces, each drawn where both its ends are in front of the eye, as faded as the grid is there. */
-private fun DrawScope.segment(line: GridLine, grid: GridLines, pixel: (Vec3) -> Offset?) {
-    val colour = Color(line.argb)
-    val places = (0..PIECES).map { line.from + (line.to - line.from) * (it.toDouble() / PIECES) }
-    places.zipWithNext().forEach { (a, b) ->
-        val (start, end) = pixel(a) to pixel(b)
-        val fade = grid.fadeAt((a + b) * HALF)
-        if (start != null && end != null && fade > 0f) drawLine(colour.copy(alpha = colour.alpha * fade), start, end, grid.width)
-    }
-}
-
 /** The round step, 1, 2 or 5 times a power of ten of the unit lengths are shown in, nearest above [millimetres]. */
 private fun roundStep(millimetres: Float): Double {
     val unit = Units.millimetresPerLength
@@ -119,7 +95,5 @@ private const val MAJOR_ALPHA = 0.32f
 internal val GRID_LINE = 1.dp
 
 // Each line is drawn in this many pieces, so one running behind the eye still shows where it is in front.
-private const val PIECES = 24
-private const val HALF = 0.5
 private const val GRAZING = 1e-9
 private const val MIN_STEP = 1e-6

@@ -125,7 +125,6 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
             LocalTypingPlace provides typingPlace,
             LocalHome provides home,
             LocalCodeTheme provides workspace.codeThemes.theme,
-            LocalOrdering provides workspace.ordering,
             LocalModelDrawing provides workspace.modelDrawing,
             LocalPopups provides workspace.popups,
         ) {

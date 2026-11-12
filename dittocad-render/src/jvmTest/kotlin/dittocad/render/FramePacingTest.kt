@@ -1,8 +1,8 @@
 package dittocad.render
 
+import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
-import dittocad.kernel.construct.Solids
 import dittocad.kernel.mesh.Tessellator
 import dittocad.viewport.Backdrop
 import dittocad.viewport.Camera

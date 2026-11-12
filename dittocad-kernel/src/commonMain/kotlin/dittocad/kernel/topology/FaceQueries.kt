@@ -115,6 +115,23 @@ internal val Face.extent: Aabb
         is BSplineSurface -> shape.box
     }
 
+/**
+ * How far each edge of [face] strays from its surface, in millimetres. On a B-spline surface it is the furthest of the
+ * points the edge is drawn through to find the face's rim, their parameters known already; elsewhere it is taken at
+ * the edge's middle, and at its quarters too where a file fitted its curve.
+ */
+internal fun straysOf(face: Face): Map<Edge, Double> = if (face.surface is BSplineSurface) {
+    face.rim.strays
+} else {
+    face.edges.associateWith { edge ->
+        val gauged = if (edge.curve is BSplineCurve) edge.samples(GAUGED_STEPS).drop(1).dropLast(1) else listOf(edge.midpoint)
+        gauged.maxOf { abs(face.surface.signedDistance(it)) }
+    }
+}
+
+/** Into how many steps a fitted edge is cut to gauge how far it strays from a face. */
+private const val GAUGED_STEPS = 4
+
 /** How many times the tolerance a point lies from a B-spline surface before it is no point of a face on it. */
 private const val OFF_SURFACE = 1000.0
 
@@ -190,12 +207,23 @@ private fun chordPoints(crossings: List<Double>, pointAt: (Double) -> Vec3): Lis
  * closed exactly: an edge starts at the parameters the edge before it ended at, and the last ends where the first
  * began, so a line through a vertex, as one along a seam the vertex lies on, is crossed there once and not twice or never.
  */
-internal class ParameterRim(private val surface: Surface, private val pieces: List<Piece>) {
+internal class ParameterRim(private val surface: Surface, private val pieces: List<Piece>, private val drawn: List<Drawn>) {
     /** A piece of an edge from [start] to [end] in parameters; the last of a loop on a surface that repeats ends [closing] its loop. */
     class Piece(val curve: Curve, val from: Double, val to: Double, val start: Vec2, val end: Vec2, val closing: LoopEnd? = null)
 
+    /** A [point] of [edge] the rim is drawn through, and the surface's parameters [at] the point of it nearest. */
+    class Drawn(val edge: Edge, val point: Vec3, val at: Vec2)
+
+    /** How far each edge strays from the surface, along its normal: the furthest of the points the edge is drawn through. */
+    val strays: Map<Edge, Double> by cached {
+        drawn.groupBy({ it.edge }, { abs((it.point - surface.point(it.at)) dot surface.normal(it.at)) }).mapValues { it.value.max() }
+    }
+
     /** Where a loop closes: at the u its [first] piece began at, whole [turns] of the surface on. */
     class LoopEnd(val first: Double, val turns: Int)
+
+    /** The area the boundary encloses in the surface's parameters, `-∮ v du` along its pieces as they are drawn. */
+    val area: Double get() = -pieces.sumOf { (it.start.y + it.end.y) * (it.end.x - it.start.x) / 2 }
 
     private val low = pieces.minOf { minOf(it.start.x, it.end.x) }
     private val high = pieces.maxOf { maxOf(it.start.x, it.end.x) }
@@ -240,15 +268,18 @@ internal class ParameterRim(private val surface: Surface, private val pieces: Li
     }
 
     companion object {
-        fun of(face: Face): ParameterRim = ParameterRim(face.surface, face.loops.flatMap { piecesOf(face, it) })
+        fun of(face: Face): ParameterRim = face.loops.map { piecesOf(face, it) }.let { loops ->
+            ParameterRim(face.surface, loops.flatMap { it.first }, loops.flatMap { it.second })
+        }
 
-        private fun piecesOf(face: Face, loop: Loop): List<Piece> {
+        private fun piecesOf(face: Face, loop: Loop): Pair<List<Piece>, List<Drawn>> {
             val samples = loop.coedges.flatMap { coedge ->
                 val steps = coedge.edge.curve.polylineSteps(coedge.startParameter, coedge.endParameter)
                 (0..steps).map { coedge to coedge.startParameter + (coedge.endParameter - coedge.startParameter) * it / steps }
             }
             val period = face.surface.periodU
-            val raw = samples.map { (coedge, t) -> face.surface.parameters(coedge.edge.curve.point(t)) }
+            val points = samples.map { (coedge, t) -> coedge.edge.curve.point(t) }
+            val raw = points.map(face.surface::parameters)
             // An edge's first sample is the vertex the edge before it ended at, and takes that one's parameters to the last bit.
             val placed = raw.indices.drop(1).runningFold(raw.first()) { previous, at ->
                 when {
@@ -258,7 +289,7 @@ internal class ParameterRim(private val surface: Surface, private val pieces: Li
                 }
             }
             val turns = period?.let { ((placed.last().x - placed.first().x) / it).roundToInt() }
-            return samples.indices.zipWithNext().filter { (a, b) -> samples[a].first === samples[b].first }.map { (a, b) ->
+            val pieces = samples.indices.zipWithNext().filter { (a, b) -> samples[a].first === samples[b].first }.map { (a, b) ->
                 val last = b == samples.lastIndex
                 Piece(
                     samples[a].first.edge.curve,
@@ -269,6 +300,7 @@ internal class ParameterRim(private val surface: Surface, private val pieces: Li
                     turns?.takeIf { last }?.let { LoopEnd(placed.first().x, it) },
                 )
             }
+            return pieces to samples.indices.map { Drawn(samples[it].first.edge, points[it], raw[it]) }
         }
     }
 }
@@ -291,10 +323,13 @@ private val LEVEL_ORDER = listOf(0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875, 0.
 /**
  * The area this face's loops bound in its surface's parameters, `-∮ v du` round each as it is drawn there, counted the
  * way the face looks: more than nothing for loops that keep the face on their left, contractible ones and a pair of
- * rings alike. It is read from a few points of each edge, at the cost of finding their parameters.
+ * rings alike. It is read from a few points of each edge, at the cost of finding their parameters: on a B-spline
+ * surface those its rim is drawn through, found once for both.
  */
-internal fun Face.parameterArea(): Double = (if (forward) 1.0 else -1.0) * loops.sumOf { loop ->
-    -loop.parameterPolyline(surface, forward).zipWithNext { a, b -> (a.y + b.y) * (b.x - a.x) / 2 }.sum()
+internal fun Face.parameterArea(): Double = (if (forward) 1.0 else -1.0) * if (surface is BSplineSurface) {
+    rim.area
+} else {
+    loops.sumOf { loop -> -loop.parameterPolyline(surface, forward).zipWithNext { a, b -> (a.y + b.y) * (b.x - a.x) / 2 }.sum() }
 }
 
 /**

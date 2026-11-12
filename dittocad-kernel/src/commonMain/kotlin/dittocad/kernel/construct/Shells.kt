@@ -46,8 +46,8 @@ object Shells {
         }
 
     /**
-     * [body] with its flat face [face] turned by [angle] radians, right-handed about [hinge], a line in the face, as
-     * about one of its straight edges: the faces round it stretch or shrink to meet it where it now lies, no face is
+     * [body] with its flat face [face] turned by [angle] radians, right-handed about [hinge], one of its straight edges
+     * or any line not square to it: the faces round it stretch or shrink to meet it where it now lies, no face is
      * added and none is cut, and every face keeps its name. A turn that would close a face up or change how the faces
      * meet is refused, saying so.
      */

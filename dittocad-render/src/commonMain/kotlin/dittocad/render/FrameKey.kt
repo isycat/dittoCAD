@@ -7,7 +7,7 @@ import dittocad.viewport.ModelFrame
  * What a frame is drawn for: the same scene, look and sheets, a grid that draws the same, equal hidden layers, camera,
  * size and background draw the same frame.
  */
-internal class FrameKey(frame: ModelFrame) {
+class FrameKey(frame: ModelFrame) {
     private val scene = frame.scene
     private val look = frame.look
     private val sheets = frame.sheets

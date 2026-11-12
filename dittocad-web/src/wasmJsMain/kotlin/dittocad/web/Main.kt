@@ -19,7 +19,9 @@ import org.w3c.dom.events.MouseEvent
 /** The browser app: the same interface as the desktop's, filling the page. */
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalWasmJsInterop::class)
 fun main() {
-    val workspace = Workspace(null, StoragePreferences(), BrowserDocumentFiles())
+    // The model is drawn by the GPU on a canvas of its own; a browser without WebGPU is told so where the model would be.
+    val surface = if (hasWebGpu() && NO_WEBGPU !in window.location.search) WebSurface() else NoWebGpu()
+    val workspace = Workspace(null, StoragePreferences(), BrowserDocumentFiles(), modelDrawing = surface)
     // Leaving the page asks first, as the browser does, when a part has changes not saved.
     window.addEventListener("beforeunload") { event -> if (workspace.documents.any(Session::dirty)) event.preventDefault() }
     // The mouse's back and forward buttons step through what was picked in the app; the page stays where it is.
@@ -52,6 +54,9 @@ private fun altLetter(key: KeyboardEvent): String? {
     val alone = key.altKey && !key.ctrlKey && !key.metaKey
     return name?.takeIf { alone }?.let { (if (key.shiftKey) "Shift+" else "") + "Alt+" + it }
 }
+
+/** The address's mark that has the page behave as in a browser without WebGPU, to see what such a browser shows. */
+private const val NO_WEBGPU = "no-webgpu"
 
 // The buttons the browser numbers 3 and 4: back and forward.
 private val SIDE_BUTTONS = 3..4

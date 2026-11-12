@@ -1,7 +1,13 @@
 package dittocad.ui
 
+import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
+import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.TurnAxis
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.pressingOrPulling
 import dittocad.viewport.FaceKey
@@ -21,14 +27,39 @@ internal fun Session.pressOrPull(face: FaceKey) {
     made(id)
 }
 
-/** The two flat faces picked, where they meet along a straight edge: the one to turn last, the one it turns about first. */
-internal fun Session.facesToTurn(): Pair<FaceKey, FaceKey>? =
-    (view.selection as? Selection.Faces)?.faces?.takeIf { faces -> faces.size == 2 && faces.none { toolOf(it.body) != null } }
-        ?.let { (still, turned) -> (still to turned).takeIf { hingeOf(still, turned) != null } }
+/**
+ * The flat face picked to turn and the line it turns about, where the picks name both: two flat faces that meet along a
+ * straight edge, the second turned about it; a flat face and a straight edge; or a flat face and a round face's axis.
+ */
+internal fun Session.turnPicked(): Pair<FaceKey, TurnAxis>? {
+    val picks = view.selection.picks
+    if (picks.vertices.isNotEmpty() || picks.faces.any { toolOf(it.body) != null }) return null
+    val (faces, edges) = picks.faces to picks.edges
+    return when {
+        faces.size == 2 && edges.isEmpty() -> faces.let { (first, second) -> turnOfFaces(first, second) }
+        faces.size == 1 && edges.size == 1 && flat(faces.single()) && edges.single().edge.curve is Line ->
+            edges.single().faces.map { FaceReference(it.value) }.sortedBy { it.value }.takeIf { it.size == 2 }
+                ?.let { (first, second) -> faces.single() to TurnAxis.Edge(EdgeReference(first, second)) }
+        else -> null
+    }
+}
 
-/** Turns [turned] about the edge it shares with [still], as a new turn with its angle open to type. */
-internal fun Session.turnFace(still: FaceKey, turned: FaceKey) =
-    add(TURN_BASE, FaceTurnFeature(FaceReference(turned.face.name.value), FaceReference(still.face.name.value), TURN_ANGLE))
+/** Of two picked faces, the flat one to turn and what it turns about: the edge they share, or the other's axis. */
+private fun turnOfFaces(first: FaceKey, second: FaceKey): Pair<FaceKey, TurnAxis>? = when {
+    hingeOf(first, second) != null -> second to TurnAxis.Edge(EdgeReference(referenceOf(second), referenceOf(first)))
+    flat(second) && round(first) -> second to TurnAxis.OfFace(referenceOf(first))
+    flat(first) && round(second) -> first to TurnAxis.OfFace(referenceOf(second))
+    else -> null
+}
+
+private fun flat(face: FaceKey) = face.face.surface is Plane
+
+private fun round(face: FaceKey) = face.face.surface is Cylinder || face.face.surface is Cone
+
+/** Turns [face] about [axis], as a new turn with its angle open to type. */
+internal fun Session.turnFace(face: FaceKey, axis: TurnAxis) = add(TURN_BASE, FaceTurnFeature(referenceOf(face), axis, TURN_ANGLE))
+
+private fun referenceOf(face: FaceKey) = FaceReference(face.face.name.value)
 
 // What a face is pressed or pulled, or turned, by when the action makes the move, before a value is typed.
 private const val PRESS_DISTANCE = "5 mm"

@@ -200,6 +200,20 @@ sealed interface FrozenSegment {
     @Serializable
     @SerialName("arc")
     data class Arc(override val to: List<Double>, val centre: List<Double>, val counterclockwise: Boolean) : FrozenSegment
+
+    /**
+     * Along a B-spline of [degree] over [knots], drawn towards its control [points] in the plane, rational with [weights]
+     * where it has them: an equation curve's edge, frozen as the spline that bounded it.
+     */
+    @Serializable
+    @SerialName("curve")
+    data class Curve(
+        override val to: List<Double>,
+        val degree: Int,
+        val knots: List<Double>,
+        val points: List<List<Double>>,
+        val weights: List<Double>? = null,
+    ) : FrozenSegment
 }
 
 /** Whether target bodies are found from the geometry or only those listed are used. */
@@ -738,8 +752,9 @@ data class Document(
         // its path a sweep is carried along, version 49 one script type for volumes, `Volume`, where `box(...)` and a
         // Boolean gave `Solid`, version 50 the places a document shows its sizes to, version 51 sketch curves held on an
         // edge of the model, which they follow until unlinked, version 52 code features that read faces, version 53
-        // equation curves in sketches, drawn by a formula from an anchor, and version 54 flat faces turned about an edge.
-        const val VERSION = 54
+        // equation curves in sketches, drawn by a formula from an anchor, version 54 flat faces turned about an edge, and
+        // version 55 faces turned about any line, an edge, a round face's axis, a construction line or X, Y or Z.
+        const val VERSION = 55
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

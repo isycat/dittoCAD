@@ -26,6 +26,25 @@ private val RAY_DIRECTIONS = listOf(
     Vec3(0.4139, -0.2977, -0.8603),
 ).map(Vec3::normalized)
 
+/**
+ * How far a solid's edges may stray from its faces and still be taken as lying on them, in millimetres: a micron, the
+ * finest size dittoCAD keeps and shows. A system that fits an edge where two surfaces meet keeps well within it.
+ */
+const val LOOSEST_FIT = 1e-3
+
+/** A gap is gauged at a few points of each edge: between them, and where an edge is cut, it may be this many times as wide. */
+private const val FIT_MARGIN = 2.0
+
+/**
+ * The resolution to work on [bodies] at: this one, or coarser where their own edges stray further from their faces, as
+ * a file's do, so that what the file took for one point is one point. A solid beyond [LOOSEST_FIT] is not loose but
+ * wrong: it is worked on as it is asked, and the check of the result says where.
+ */
+fun Tolerance.over(vararg bodies: Body): Tolerance {
+    val fit = bodies.maxOf { it.fit }
+    return if (fit * FIT_MARGIN > linear && fit <= LOOSEST_FIT) copy(linear = fit * FIT_MARGIN) else this
+}
+
 /** Whether [p] lies inside this solid, on its boundary or outside it. */
 fun Body.locate(p: Vec3, tolerance: Tolerance): Containment {
     if (isEmpty || !bounds.contains(p, tolerance.linear)) return Containment.OUTSIDE

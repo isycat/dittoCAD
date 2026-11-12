@@ -40,7 +40,9 @@ object DocumentFormat {
         // An add was called a join before version ADDS; no other kind was ever named "join".
         val named = if (written < ADDS) renamed(tree, "join", "add") as JsonObject else tree
         // A cut by a plane first named its construction plane alone; it names any plane now.
-        val read = planesReferenced(named) as JsonObject
+        val planed = planesReferenced(named) as JsonObject
+        // A turn of a face first named the face whose shared edge it turns about; it names the line now.
+        val read = if (written < TURN_AXES) turnsAboutEdges(planed) as JsonObject else planed
         val document = if (written < PARTS) {
             Document.of(json.decodeFromJsonElement(Part.serializer(), JsonObject(read - VERSION_KEY - FORMAT_KEY)))
         } else {
@@ -81,6 +83,18 @@ object DocumentFormat {
         else -> element
     }
 
+    /** [element] with every turn of a face that names a face to turn about naming the edge the two share. */
+    private fun turnsAboutEdges(element: JsonElement): JsonElement = when (element) {
+        is JsonObject -> if (element[KIND_KEY] == JsonPrimitive(TURN_FACE) && element[ABOUT] is JsonPrimitive) {
+            val edge = JsonObject(mapOf(FIRST to checkNotNull(element[FACE]), SECOND to checkNotNull(element[ABOUT])))
+            JsonObject(element + (ABOUT to JsonObject(mapOf(KIND_KEY to JsonPrimitive(EDGE), EDGE to edge))))
+        } else {
+            JsonObject(element.mapValues { (_, value) -> turnsAboutEdges(value) })
+        }
+        is JsonArray -> JsonArray(element.map(::turnsAboutEdges))
+        else -> element
+    }
+
     /** [definition] with every text it holds, the names of the faces and volumes it reads among them, made by [rewrite]. */
     fun rewritingNames(definition: FeatureDefinition, rewrite: (String) -> String): FeatureDefinition = json.decodeFromJsonElement(
         FeatureDefinition.serializer(),
@@ -116,7 +130,16 @@ object DocumentFormat {
     /** The version whose adds were no longer called joins. */
     private const val ADDS = 26
 
+    /** The version whose turns of a face name the line they turn about. */
+    private const val TURN_AXES = 55
+
     private const val KIND_KEY = "kind"
+    private const val TURN_FACE = "turn-face"
+    private const val ABOUT = "about"
+    private const val FACE = "face"
+    private const val EDGE = "edge"
+    private const val FIRST = "first"
+    private const val SECOND = "second"
     private const val PLANE_CUT = "plane-cut"
     private const val PLANE = "plane"
     private const val CONSTRUCTION = "construction"

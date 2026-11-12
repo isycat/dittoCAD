@@ -46,23 +46,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ui.listenForWheelNotches
 import com.isycat.compose.ui.wheelNotches
-import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Plane
-import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
-import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.FaceName
-import dittocad.kernel.topology.locate
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.Feature
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
-import dittocad.model.document.Operation
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.baseOf
@@ -73,23 +67,17 @@ import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.Backdrop
 import dittocad.viewport.Camera
-import dittocad.viewport.DepthOrder
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Framing
 import dittocad.viewport.Look
 import dittocad.viewport.Mark
 import dittocad.viewport.ModelFrame
-import dittocad.viewport.Painter
 import dittocad.viewport.Picking
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.annotate
 import dittocad.viewport.lockedAbout
-import org.jetbrains.skia.BlendMode
-import org.jetbrains.skia.Paint
-import org.jetbrains.skia.VertexMode
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.roundToInt
 
@@ -113,30 +101,10 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val datumReach = DatumReach.of(session)
         val planes = shownDatums(session).filterValues { it is DatumGeometry.Plane }
         val sheets = remember(planes, datumReach) { planes.values.map { datumReach.sheetOf(it as DatumGeometry.Plane) } }
-        // Ordered for painting where the platform orders scenes, off the UI thread: until the scene shown now is ordered,
-        // the last one ordered is painted, the frame never waiting longer than the ordering's patience.
-        // Where the GPU draws the model, nothing is ordered or painted here.
+        // The GPU draws the scene as it is shown: where the platform has none, nothing of the model is drawn.
         val gpu = LocalModelDrawing.current
-        val ordering = LocalOrdering.current
-        var ordered by remember { mutableStateOf<Ordered?>(null) }
-        if (gpu == null) {
-            remember(shown, sheets) {
-                // What is unchanged since the last scene ordered keeps the order it had.
-                val last = ordered?.order
-                ordering.run({
-                    val order = DepthOrder.of(shown, sheets, last)
-                    Ordered(shown, planes.keys.toList(), Painter(order), order)
-                }) {
-                    ordered = it
-                    session.view.painting = it.scene
-                }
-            }
-        } else {
-            // The GPU draws the scene as it is shown: nothing waits to be ordered.
-            SideEffect { session.view.painting = shown }
-        }
-        val painting = ordered.takeIf { gpu == null }
-        val painted = painting?.scene ?: shown
+        SideEffect { session.view.painting = shown }
+        val painted = shown
         // Each made from the last, so a change remakes only what it changed: a move, the moved body's alone.
         val lastPicks = remember { LastPicks() }
         val picking = remember(shown) { Picking(shown, lastPicks.picking).also { lastPicks.picking = it } }
@@ -161,10 +129,10 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         // While a sketch is open the part is its backdrop: faded, and out of the pointer's reach; so are the other parts
         // while one is edited.
         val reach = { face: FaceKey -> sketching == null && session.view.reaches(face) }
-        val failed = failedFaces(session.evaluation.problems)
+        val failed = session.failedFaces()
         val lineWidth = with(density) { EDGE_WIDTH.toPx().toDouble() }
         val pickedFeature = (session.view.selection as? Selection.Feature)?.id
-        val sheetColours = (if (gpu != null) planes.keys.toList() else painting?.planes.orEmpty()).map {
+        val sheetColours = planes.keys.map {
             sheetColour(it == pickedFeature || it == (hovered as? Pick.OnDatum)?.feature, colors)
         }
         val look = remember(painted, picked, whole, pointed, colors, editing, sketching, part, inPart, failed, lineWidth, sheetColours) {
@@ -193,8 +161,6 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             listenForWheelNotches()
             gestures.run(this)
         }
-        val vertices = remember { Paint() }
-        val hidden = hiddenDrawings(session, painted)
         val hiddenLayers = hiddenLayers(session)
         val background = colors.background.toRgb()
         // Painted from the camera as it is when the frame is drawn.
@@ -212,24 +178,13 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         // Counts the frames the GPU has made off the window's thread.
         var made by remember { mutableIntStateOf(0) }
         Canvas(Modifier.fillMaxSize().pointerHoverIcon(pointer).then(input).semantics { contentDescription = "model view" }) {
-            if (gpu != null) {
-                val (w, h) = size.width.roundToInt().coerceAtLeast(1) to size.height.roundToInt().coerceAtLeast(1)
-                val framing = Framing(session.view.camera, w, h)
-                val grid = if (session.view.grid) grids.of(framing, gridStyle) else null
-                val frame = ModelFrame(painted, sheets, look, framing, Backdrop(background, grid), hiddenLayers)
-                // Read here, so a frame made has the canvas draw again.
-                if (made >= 0) drawIntoCanvas { gpu.draw(it.skiaCanvas, frame) { made++ } }
-                return@Canvas
-            }
-            // The grid under the model, which covers it.
-            if (session.view.grid) drawGrid(session.view.camera, gridStyle)
-            painting?.painter?.paint(session.view.camera, size.width.roundToInt(), size.height.roundToInt(), look)?.let { frame ->
-                drawIntoCanvas {
-                    it.skiaCanvas.drawVertices(VertexMode.TRIANGLES, frame.positions, frame.colors, null, null, BlendMode.DST, vertices)
-                }
-                // What is selected, where something hides it.
-                hidden.forEach { it.draw(this, session.view.camera, frame) }
-            }
+            val drawing = gpu ?: return@Canvas
+            val (w, h) = size.width.roundToInt().coerceAtLeast(1) to size.height.roundToInt().coerceAtLeast(1)
+            val framing = Framing(session.view.camera, w, h)
+            val grid = if (session.view.grid) grids.of(framing, gridStyle) else null
+            val frame = ModelFrame(painted, sheets, look, framing, Backdrop(background, grid), hiddenLayers)
+            // Read here, so a frame made has the canvas draw again.
+            if (made >= 0) drawIntoCanvas { drawing.draw(it.skiaCanvas, frame) { made++ } }
         }
         if (sketching == null) PickedEdges(session, pickables, aim, hovered)
         SketchOverlay(session, camera, width, height)
@@ -292,7 +247,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             ReachOverlay(waiting, camera, width, height, aim.planesHalf)
         }
         session.view.through?.let { ThroughList(session, it) }
-        FailureMarkers(session, camera, width, height)
+        FailureOverlay(session, camera, width, height)
         // The handles over everything else: whatever is in front of one, the pointer finds the handle first.
         shownHandles?.let { (feature, handles) ->
             val actions = HandleActions(
@@ -1268,6 +1223,3 @@ private const val OUTSIDE = 10_000f
 
 /** The picking structures made for the scene last shown, for the next to take what is unchanged from. */
 private class LastPicks(var picking: Picking? = null, var pickables: Pickables? = null)
-
-/** A [scene] ordered for painting, with the construction planes [planes] painted as sheets in it, by its [painter]. */
-private class Ordered(val scene: Scene, val planes: List<FeatureId>, val painter: Painter, val order: DepthOrder)

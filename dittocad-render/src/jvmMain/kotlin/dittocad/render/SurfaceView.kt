@@ -21,6 +21,9 @@ class SurfaceView(private val canvas: Canvas) {
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "kool").apply { isDaemon = true } }
     private val window = SwingWindowSubsystem(providedCanvas = canvas, makeFocusable = false)
     private var view: ModelView? = null
+
+    /** The canvas's size when a frame was last drawn. */
+    private var sized: Pair<Int, Int>? = null
     private val driver = FrameDriver<ModelFrame>(thread::execute, { a, b -> FrameKey(a) == FrameKey(b) }, ::present)
 
     /** How many frames have been presented, and how many changes of what is shown were asked for. */
@@ -42,6 +45,13 @@ class SurfaceView(private val canvas: Canvas) {
         runBlocking {
             val model = view ?: start()
             model.show(frame)
+            // kool takes a new size with the frame after the one it first sees it in, as [Offscreen.render] allows for:
+            // that frame is drawn and not kept.
+            val size = canvas.width to canvas.height
+            if (size != sized) {
+                sized = size
+                window.renderFrame()
+            }
             window.renderFrame()
         }
         true

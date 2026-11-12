@@ -1,5 +1,6 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.math.Vec2
 import kotlin.math.abs
@@ -14,6 +15,12 @@ sealed interface Segment {
 
     /** A circular arc around [centre], turning counterclockwise when [counterclockwise]. */
     data class ArcTo(override val end: Vec2, val centre: Vec2, val counterclockwise: Boolean) : Segment
+
+    /**
+     * Along [curve], a B-spline in the profile's plane (its z nothing), from where the previous piece ended, at its first
+     * parameter, to [end], at its last.
+     */
+    data class CurveTo(override val end: Vec2, val curve: BSplineCurve) : Segment
 }
 
 /** A closed planar boundary in sketch coordinates. */
@@ -32,11 +39,15 @@ sealed interface ProfileLoop {
         override val isCounterclockwise: Boolean get() = signedArea() > 0.0
 
         override val isFinite: Boolean
-            get() = (listOf(start) + segments.flatMap { listOfNotNull(it.end, (it as? Segment.ArcTo)?.centre) }).all(Vec2::isFinite)
+            get() = (listOf(start) + segments.flatMap(Segment::places)).all(Vec2::isFinite)
 
         /** The enclosed area, positive counterclockwise, arcs included exactly. */
         fun signedArea(): Double = pieces.sumOf { (from, segment) ->
-            (from cross segment.end) / 2 + if (segment is Segment.ArcTo) arcBulge(from, segment) else 0.0
+            when (segment) {
+                is Segment.LineTo -> (from cross segment.end) / 2
+                is Segment.ArcTo -> (from cross segment.end) / 2 + arcBulge(from, segment)
+                is Segment.CurveTo -> sweptArea(segment.curve)
+            }
         }
 
         /** Each piece with the point it starts from. */
@@ -48,6 +59,7 @@ sealed interface ProfileLoop {
                 when (segment) {
                     is Segment.LineTo -> Segment.LineTo(from)
                     is Segment.ArcTo -> Segment.ArcTo(from, segment.centre, !segment.counterclockwise)
+                    is Segment.CurveTo -> Segment.CurveTo(from, segment.curve.reversed())
                 }
             },
         )
@@ -126,5 +138,43 @@ internal fun ProfileLoop.Path.hasDegeneratePiece(resolution: Double): Boolean = 
     when (segment) {
         is Segment.LineTo -> from.distanceTo(segment.end) <= resolution
         is Segment.ArcTo -> abs(from.distanceTo(segment.centre) - segment.end.distanceTo(segment.centre)) > resolution
+        is Segment.CurveTo -> segment.curve.points.zipWithNext().sumOf { (a, b) -> a.distanceTo(b) } <= resolution
     }
 }
+
+/** The points that place [this] piece: its end, and an arc's centre or a curve's control points. */
+internal fun Segment.places(): List<Vec2> = when (this) {
+    is Segment.LineTo -> listOf(end)
+    is Segment.ArcTo -> listOf(end, centre)
+    is Segment.CurveTo -> listOf(end) + curve.points.map { Vec2(it.x, it.y) }
+}
+
+/** [this] curve run the other way: the same points, its parameters turned end for end. */
+fun BSplineCurve.reversed(): BSplineCurve = BSplineCurve(
+    degree,
+    knots.reversed().map { knots.first() + knots.last() - it },
+    points.reversed(),
+    weights?.reversed(),
+)
+
+/**
+ * The area [curve] sweeps from the origin, signed counterclockwise positive: half the integral of x y' - y x' along it,
+ * exact for its polynomial pieces by Gauss-Legendre rules of enough points.
+ */
+private fun sweptArea(curve: BSplineCurve): Double = curve.knots.distinct().zipWithNext().sumOf { (a, b) ->
+    GAUSS.sumOf { (node, weight) ->
+        val t = (a + b) / 2 + (b - a) / 2 * node
+        val p = curve.point(t)
+        val d = curve.derivative(t)
+        weight * (p.x * d.y - p.y * d.x) / 2 * (b - a) / 2
+    }
+}
+
+// Five-point Gauss-Legendre nodes and weights on [-1, 1]: exact for polynomials up to degree 9, as x y' is for a quintic.
+private val GAUSS: List<Pair<Double, Double>> = listOf(
+    0.0 to 128.0 / 225,
+    -0.5384693101056831 to 0.4786286704993665,
+    0.5384693101056831 to 0.4786286704993665,
+    -0.9061798459386640 to 0.2369268850561891,
+    0.9061798459386640 to 0.2369268850561891,
+)

@@ -49,6 +49,7 @@ import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.DatumGeometry
+import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.baseOf
 import dittocad.model.evaluation.linkTo
@@ -278,10 +279,7 @@ object SketchCommands {
             val solved = part.evaluation.sketches[sketch] ?: return@Command
             val flipped = sketchOf(part, sketch)?.flippedOffset(solved, index)
             if (flipped == null) {
-                workspace.notices.notify(
-                    Tab.Part(part),
-                    Notice("The other side has no room: a circle or an arc there is smaller than the offset", failed = false),
-                )
+                part.refuse(Problem("the other side has no room: a circle or an arc there is smaller than the offset"))
                 return@Command
             }
             part.editSketch(sketch) { it.flippedOffset(solved, index) ?: it }

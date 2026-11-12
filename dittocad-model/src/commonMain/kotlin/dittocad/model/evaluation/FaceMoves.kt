@@ -1,5 +1,8 @@
 package dittocad.model.evaluation
 
+import dittocad.kernel.construct.Shells
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
@@ -10,6 +13,7 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import kotlin.math.abs
 
 /**
  * [face] moved by [distance], as a feature added to [element], or to the part when that is null: an extension where it
@@ -107,3 +111,46 @@ private const val CUT = "cut"
 
 // A length written as a number and its unit alone, negated as it stands.
 private val PLAIN = Regex("""[0-9.]+\s*[a-zA-Z]*""")
+
+/**
+ * The bodies among [bodies] with the face [definition] names moved [distance] along its normal, the faces round it
+ * stretching or shrinking to meet it: nothing added and nothing cut, every face keeping its name. A distance of nothing
+ * leaves them as they are, as a drag starts; a face not there, or one that cannot move so far, is [refuse]d, saying why.
+ */
+internal fun Part.movedFaces(
+    definition: FaceMoveFeature,
+    distance: Double,
+    bodies: Map<BodyId, Body>,
+    tolerance: Tolerance,
+    refuse: (Problem) -> Nothing,
+): Map<BodyId, Body> {
+    val name = FaceName(definition.face.value)
+    val moving = bodies.filterKeys { definition.body == null || it == definition.body }.mapValues { (_, body) ->
+        body.faces.filter { it.name == name || name in it.origins }
+    }.filterValues { it.isNotEmpty() }
+    if (moving.isEmpty()) {
+        refuse(
+            Problem(
+                "the face it moves, ${Names.ofFace(this, definition.face.value)}, is not there",
+                remedy = "extend or cut a face the part has, or restore the feature that made this one",
+            ),
+        )
+    }
+    if (abs(distance) <= tolerance.linear) return moving.mapValues { (id, _) -> bodies.getValue(id) }
+    return moving.mapValues { (id, faces) ->
+        faces.fold(bodies.getValue(id)) { body, face ->
+            when (val moved = Shells.moveFace(body, face.name, distance, tolerance)) {
+                is Outcome.Done -> moved.value
+                // As far as the faces round it allow: past that, the face named, and why the kernel stopped.
+                is Outcome.Failed -> refuse(
+                    Problem(
+                        "${Names.ofFace(this, face.name.value)} cannot move ${definition.distance} that way: ${moved.failure.said}",
+                        at = moved.failure.at,
+                        faces = listOf(face.name),
+                        remedy = "extend or cut it less far",
+                    ),
+                )
+            }
+        }
+    }
+}

@@ -22,6 +22,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -106,6 +107,49 @@ class BSplineWorkTest {
             }
             assertTrue(most <= SEARCH, "a point of $pieces pieces took $most evaluations")
         }
+    }
+
+    /**
+     * An edge's box is asked along three axes, and every scan across a flat face along one more. A piece whose control
+     * points only rise along an axis, or only fall, turns nowhere along it and is not evaluated, so a long edge that
+     * runs on along x costs its box nothing there; and what was found along an axis is kept for the next that asks.
+     */
+    @Test
+    fun aLongCurveIsSearchedForItsTurnsOnlyInThePiecesThatMayTurn() {
+        listOf(SHORT, LONG).forEach { pieces ->
+            val curve = longCurve(pieces)
+            val running = evaluations(curve) {
+                assertEquals(emptyList(), curve.extremes(Vec3.X), "it runs on along x")
+                assertEquals(emptyList(), curve.extremes(Vec3.Z), "it is level along z")
+            }
+            assertEquals(0L, running, "evaluations of $pieces pieces that only run on, or are level")
+            lateinit var turns: List<Double>
+            val swaying = evaluations(curve) { turns = curve.extremes(Vec3.Y) }
+            assertTrue(swaying <= TURNED * pieces, "the turns of $pieces pieces took $swaying evaluations")
+            val rises = (0..pieces * FINE).map { curve.derivative(it / FINE.toDouble()).y }
+            assertEquals(rises.zipWithNext().count { (a, b) -> (a < 0.0) != (b < 0.0) }, turns.size, "the turns of $pieces pieces")
+            turns.forEach { assertTrue(abs(curve.derivative(it).y) <= 1e-9, "the curve still rises ${curve.derivative(it).y} at $it") }
+            assertEquals(0L, evaluations(curve) { assertEquals(turns, curve.extremes(Vec3.Y)) }, "evaluations to find them again")
+        }
+    }
+
+    /** Where a piece that only rises ends at a knot written three times and the next only falls, the curve turns at the knot. */
+    @Test
+    fun aCurveThatTurnsAtACornerTurnsAtItsKnot() {
+        val heights = listOf(0.0, 1.0, 2.0, 3.0, 2.0, 1.0, 0.0)
+        val corner =
+            BSplineCurve(
+                3,
+                listOf(0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0),
+                heights.mapIndexed { i, y ->
+                    Vec3(i.toDouble(), y, 0.0)
+                },
+            )
+        val asked = evaluations(corner) {
+            assertEquals(listOf(1.0), corner.extremes(Vec3.Y), "where it turns along y")
+            assertEquals(emptyList(), corner.extremes(Vec3.X), "where it turns along x")
+        }
+        assertEquals(0L, asked, "evaluations of two pieces that only rise or fall")
     }
 
     /**
@@ -351,8 +395,17 @@ class BSplineWorkTest {
         /** Evaluations of the wall to each piece when measuring, at most: at each point of its edges' rules a search and a rule across. */
         const val MEASURED_ACROSS = 540L
 
-        /** Evaluations of the curves to each piece when checking, at most: a flat face's area by its rule, and the wall's boundary drawn point by point. */
-        const val CHECKED_ALONG = 125L
+        /**
+         * Evaluations of the curves to each piece when checking, at most: a flat face's area by its rule, the wall's
+         * boundary drawn point by point, and the scans across a flat face at the turns of its edge.
+         */
+        const val CHECKED_ALONG = 50L
+
+        /** Evaluations to each piece of a long curve when its turns along its sway are found, at most: few of its pieces turn. */
+        const val TURNED = 2L
+
+        /** As many points to a piece as a curve's turns are counted between, to check them. */
+        const val FINE = 16
 
         /** Evaluations of the wall to each piece when checking, at most: a search at each point its boundary is drawn through. */
         const val CHECKED_ACROSS = 28L

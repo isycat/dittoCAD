@@ -18,11 +18,12 @@ import java.util.regex.Pattern;
 
 /**
  * Drives a headless browser over the DevTools protocol from a script, one step per line: open URL, click X Y [MODS],
- * drag X0 Y0 X1 Y1, key NAME [MODS], type TEXT, gap MS, wait MS, shot FILE. Started by tools/browser-check.ps1.
+ * drag X0 Y0 X1 Y1, key NAME [MODS], type TEXT, gap MS, wait MS, shot FILE, eval EXPRESSION (its value printed), console (what the page logs from then on is printed). Started by tools/browser-check.ps1.
  */
 public class Drive {
     static WebSocket ws;
     static long gap = 0;
+    static volatile boolean console = false;
     static final AtomicInteger ids = new AtomicInteger();
     static final Map<Integer, CompletableFuture<String>> pending = new ConcurrentHashMap<>();
 
@@ -47,6 +48,7 @@ public class Drive {
                     String msg = buf.toString(); buf.setLength(0);
                     Matcher id = Pattern.compile("^\\{\"id\":(\\d+)").matcher(msg);
                     if (id.find()) { var f = pending.remove(Integer.parseInt(id.group(1))); if (f != null) f.complete(msg); }
+                    else if (console && (msg.contains("Runtime.consoleAPICalled") || msg.contains("Runtime.exceptionThrown") || msg.contains("Log.entryAdded"))) System.out.println("console " + msg.substring(0, Math.min(msg.length(), 1500)));
                 }
                 w.request(1);
                 return null;
@@ -60,6 +62,7 @@ public class Drive {
             switch (p[0]) {
                 case "open" -> send("Page.navigate", "{\"url\":\"" + rest + "\"}");
                 case "gap" -> gap = Long.parseLong(rest);
+                case "console" -> { console = true; send("Runtime.enable", "{}"); send("Log.enable", "{}"); }
                 case "wait" -> Thread.sleep(Long.parseLong(rest));
                 case "drag" -> {
                     String[] v = rest.split(" ");
@@ -93,6 +96,7 @@ public class Drive {
                     Matcher d = Pattern.compile("\"data\":\"([^\"]+)\"").matcher(r); d.find();
                     Files.write(Path.of(rest), Base64.getDecoder().decode(d.group(1)));
                 }
+                case "eval" -> System.out.println("eval " + rest + " -> " + send("Runtime.evaluate", "{\"expression\":" + q(rest) + ",\"returnByValue\":true,\"awaitPromise\":true}"));
                 default -> throw new IllegalArgumentException(line);
             }
         }

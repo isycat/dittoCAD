@@ -1,0 +1,121 @@
+package dittocad.model.evaluation
+
+import dittocad.kernel.construct.Shells
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.model.document.Axis
+import dittocad.model.document.BodyId
+import dittocad.model.document.FaceReference
+import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
+import dittocad.model.document.TurnAxis
+import kotlin.math.abs
+
+/**
+ * Turns faces of [part] as their turn features ask, about lines found on the bodies, among [datums] or, for a line
+ * along X, Y or Z, through its point, its coordinates as [length] reads them from [offset]; a turn that cannot be made
+ * is [refuse]d, saying why.
+ */
+internal class Turning(
+    private val part: Part,
+    private val datums: Map<FeatureId, DatumGeometry>,
+    private val offset: Vec3,
+    private val length: (String, String) -> Double,
+    private val refuse: (Problem) -> Nothing,
+) {
+    /**
+     * The bodies among [bodies] with the face [definition] names turned by [angle] radians about its line, on each body
+     * that has the face: its plane turns, the faces round it stretching or shrinking to meet it.
+     */
+    fun turned(definition: FaceTurnFeature, angle: Double, bodies: Map<BodyId, Body>, tolerance: Tolerance): Map<BodyId, Body> {
+        val name = FaceName(definition.face.value)
+        val turning = bodies.filterKeys { definition.body == null || it == definition.body }.mapNotNull { (id, body) ->
+            body.named(name)?.let { face -> id to (face to lineOf(definition, body, face)) }
+        }.toMap()
+        if (turning.isEmpty()) {
+            refuse(
+                Problem(
+                    "the face it turns, ${faceName(definition.face)}, is not there",
+                    remedy = "turn a face the part has, or restore the feature that made this one",
+                ),
+            )
+        }
+        if (abs(angle) <= tolerance.angular) return turning.mapValues { (id, _) -> bodies.getValue(id) }
+        return turning.mapValues { (id, turned) ->
+            val (face, line) = turned
+            when (val moved = Shells.turnFace(bodies.getValue(id), face.name, line, angle, tolerance)) {
+                is Outcome.Done -> moved.value
+                is Outcome.Failed -> refuse(
+                    Problem(
+                        "${faceName(definition.face)} cannot turn ${definition.angle}: ${moved.failure.said}",
+                        at = moved.failure.at,
+                        faces = listOf(face.name),
+                        remedy = "turn it by less",
+                    ),
+                )
+            }
+        }
+    }
+
+    /** The line [definition] turns [face] of [body] about, run the way it names. */
+    private fun lineOf(definition: FaceTurnFeature, body: Body, face: Face): Line = when (val about = definition.about) {
+        is TurnAxis.Edge -> edgeLine(about, body, face)
+        is TurnAxis.OfFace -> body.named(FaceName(about.face.value))?.surface.let { round ->
+            when (round) {
+                is Cylinder -> Line(round.frame.origin, round.frame.z)
+                is Cone -> Line(round.frame.origin, round.frame.z)
+                else -> refuse(
+                    Problem(
+                        "${faceName(about.face)} has no axis to turn about",
+                        faces = listOf(face.name),
+                        remedy = "turn the face about the axis of a cylinder or a cone",
+                    ),
+                )
+            }
+        }
+        is TurnAxis.Construction -> (datums[about.feature] as? DatumGeometry.Line)?.let { Line(it.origin, it.direction) } ?: refuse(
+            Problem(
+                "the construction line ${face.name.value} turns about is not there",
+                faces = listOf(face.name),
+                remedy = "turn it about a construction line the part has",
+            ),
+        )
+        is TurnAxis.Principal -> about.origin.zip(AXES) { expression, axis -> length(expression, "origin $axis") }
+            .let { (x, y, z) -> Line(offset + Vec3(x, y, z), unitAlong(about.axis)) }
+    }
+
+    /** The straight edge [about] names; one of [face]'s own run the way its loop runs it, so a positive turn goes out. */
+    private fun edgeLine(about: TurnAxis.Edge, body: Body, face: Face): Line {
+        val (first, second) = body.named(FaceName(about.edge.first.value)) to body.named(FaceName(about.edge.second.value))
+        val edge = first?.edges?.firstOrNull { edge -> edge.curve is Line && second?.edges?.contains(edge) == true } ?: refuse(
+            Problem(
+                "${faceName(about.edge.first)} and ${faceName(about.edge.second)} meet along no straight edge to turn about",
+                faces = listOf(face.name),
+                remedy = "turn the face about a straight edge the part has",
+            ),
+        )
+        val (start, end) = edge.startVertex.position to edge.endVertex.position
+        val forward = face.loops.flatMap { it.coedges }.firstOrNull { it.edge == edge }?.forward ?: true
+        return if (forward) Line(start, (end - start).normalized()) else Line(end, (start - end).normalized())
+    }
+
+    private fun faceName(face: FaceReference) = Names.ofFace(part, face.value)
+}
+
+private fun Body.named(name: FaceName): Face? = faces.firstOrNull { face -> face.name == name || name in face.origins }
+
+private fun unitAlong(axis: Axis): Vec3 = when (axis) {
+    Axis.X -> Vec3.X
+    Axis.Y -> Vec3.Y
+    Axis.Z -> Vec3.Z
+}
+
+private val AXES = listOf("x", "y", "z")

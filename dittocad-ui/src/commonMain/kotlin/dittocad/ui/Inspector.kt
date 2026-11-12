@@ -90,6 +90,7 @@ import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.SweepFeature
 import dittocad.model.document.TargetScope
+import dittocad.model.document.TurnAxis
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.Problem
@@ -178,7 +179,7 @@ private fun PartInspector(session: Session, part: PartId) {
     ParametersSection(session, ParameterScope.OfDocument)
     DecimalsRow(session)
     // A problem names a feature of its own part, which is selected only where that part is being edited.
-    Problems(session, session.resultOf(part).evaluation.problems, selectable = session.view.inPart && part == session.active)
+    Problems(session, session.resultOf(part), fixing = session.view.inPart && part == session.active)
 }
 
 /** The document as a whole: the parameters every part reads. */
@@ -189,29 +190,10 @@ private fun DocumentInspector(session: Session) {
 }
 
 @Composable
-private fun Problems(session: Session, problems: List<Problem>, selectable: Boolean = true) {
-    if (problems.isEmpty()) return
+private fun Problems(session: Session, result: Session.PartResult, fixing: Boolean) {
+    if (result.evaluation.problems.isEmpty()) return
     Heading("Problems")
-    problems.forEach { problem ->
-        ProblemCard(problem, onClick = problem.feature?.takeIf { selectable }?.let { { session.view.select(Selection.Feature(it)) } })
-    }
-}
-
-/** What failed, where and why, and what would fix it where that is known. */
-@Composable
-fun ProblemCard(problem: Problem, onClick: (() -> Unit)? = null) {
-    val colors = MaterialTheme.colorScheme
-    Column(
-        Modifier.fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .background(colors.errorContainer.copy(alpha = PROBLEM_ALPHA), MaterialTheme.shapes.small)
-            .then(if (onClick != null) Modifier.pointerTarget().clickable(onClick = onClick) else Modifier)
-            .padding(10.dp),
-    ) {
-        Text(Units.written(problem.said), style = MaterialTheme.typography.bodyMedium, color = colors.error)
-        problem.parameter?.let { Caption("in parameter $it") }
-        problem.fix?.let { Caption("Fix: ${Units.written(it)}", Modifier.padding(top = 4.dp)) }
-    }
+    result.evaluation.problems.forEach { FailureCard(session.failureOf(it, result.part, fixing), Modifier.padding(vertical = 4.dp)) }
 }
 
 /** An element: its name, where it is, what it is composed of, and the way into it. */
@@ -266,7 +248,7 @@ private fun FeatureInspector(session: Session, feature: Feature, named: Boolean 
         SuppressAction(feature.suppressed) { session.update(feature.id) { it.copy(suppressed = !feature.suppressed) } }
         DeleteButton { session.delete(feature.id) }
     }
-    (session.evaluation.outcomes[feature.id] as? FeatureOutcome.Failed)?.let { ProblemCard(it.problem) }
+    (session.evaluation.outcomes[feature.id] as? FeatureOutcome.Failed)?.let { FailureCard(session.failureOf(it.problem)) }
     if (feature.suppressed) Caption("Suppressed", Modifier.padding(vertical = 4.dp))
     when (val definition = feature.definition) {
         is ExtrudeFeature -> ExtrudeEditor(session, feature.id, definition)
@@ -598,7 +580,11 @@ private fun ImportedEditor(session: Session, feature: FeatureId, definition: Imp
     } else {
         (outcome as? FeatureOutcome.Done)?.let { ReadOnlyRow("Volumes", "${it.created.size}") }
     }
-    if (outcome !is FeatureOutcome.Failed) session.evaluation.problems.filter { it.feature == feature }.forEach { ProblemCard(it) }
+    if (outcome !is FeatureOutcome.Failed) {
+        session.evaluation.problems.filter {
+            it.feature == feature
+        }.forEach { FailureCard(session.failureOf(it)) }
+    }
 }
 
 /** A draft: its angle, the neutral plane it turns faces about, which way the pull runs, and how many faces it tilts. */
@@ -617,13 +603,36 @@ private fun DraftEditor(session: Session, feature: FeatureId, definition: DraftF
     ReadOnlyRow("Faces", "${definition.faces.size}")
 }
 
-/** A turned face: the face, the face it turns about the edge it shares with, and how far it turns. */
+/**
+ * A turned face: the face, the line it turns about, the edge or axis it was made about, X, Y or Z through a point, or
+ * a construction line of the part, and how far it turns.
+ */
 @Composable
 private fun FaceTurnEditor(session: Session, feature: FeatureId, definition: FaceTurnFeature) {
+    val set = { changed: FaceTurnFeature -> session.update(feature) { it.copy(definition = changed) } }
+    val scope = session.evaluation.parameters.inScope
     Caption(Names.ofFace(session.part, definition.face.value))
-    ReadOnlyRow("About", Names.ofFace(session.part, definition.about.value))
-    val angle = expressionCheck(session.evaluation.parameters.inScope, Dimension.ANGLE)
-    NumberField("Angle", definition.angle, angle, { set -> session.update(feature) { it.copy(definition = definition.copy(angle = set)) } })
+    val principal = Axis.entries.map { axis ->
+        (definition.about as? TurnAxis.Principal)?.takeIf { it.axis == axis } ?: TurnAxis.Principal(axis)
+    }
+    val lines = session.part.features.filter { (it.definition as? ConstructionFeature)?.datum is Datum.Line }
+        .map { TurnAxis.Construction(it.id) }
+    val axes = (listOf(definition.about) + principal + lines).distinct()
+    Choice("About", axes, definition.about, { turnAxisName(session, it) }) { set(definition.copy(about = it)) }
+    (definition.about as? TurnAxis.Principal)?.let { through ->
+        XyzField("Through", through.origin, expressionCheck(scope, Dimension.LENGTH)) { index, written ->
+            set(definition.copy(about = through.copy(origin = through.origin.mapIndexed { at, old -> if (at == index) written else old })))
+        }
+    }
+    NumberField("Angle", definition.angle, expressionCheck(scope, Dimension.ANGLE), { set(definition.copy(angle = it)) })
+}
+
+/** What [axis] is called in the inspector: the edge or the axis it was made about, X, Y or Z, or its construction line's name. */
+private fun turnAxisName(session: Session, axis: TurnAxis): String = when (axis) {
+    is TurnAxis.Edge -> "Edge"
+    is TurnAxis.OfFace -> "Axis of ${Names.ofFace(session.part, axis.face.value)}"
+    is TurnAxis.Principal -> axis.axis.name
+    is TurnAxis.Construction -> session.part.features.firstOrNull { it.id == axis.feature }?.name ?: axis.feature.value
 }
 
 /**
@@ -1174,5 +1183,4 @@ private val FACE_SIDES = listOf("Width", "Height")
 /** Marks the link from a picked face to what made it. */
 const val MADE_BY = "made-by"
 
-private const val PROBLEM_ALPHA = 0.35f
 private val CODE_HEIGHT = 220.dp

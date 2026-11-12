@@ -26,6 +26,7 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.TargetScope
+import dittocad.model.document.TurnAxis
 
 /** How a feature changes the model, which decides its place where dependencies leave a choice. */
 private enum class Effect { CREATES, ADDS, INTERSECTS, REMOVES, DRAFTS, BLENDS, SHELLS, COPIES, SPLITS }
@@ -95,7 +96,8 @@ internal fun Feature.dependencies(): Set<FeatureId> = scope?.include?.map {
     }.orEmpty() +
     (definition as? DraftFeature)?.faces?.flatMap(::featuresIn).orEmpty() +
     (definition as? FaceTurnFeature)?.let { turn ->
-        featuresIn(turn.face) + featuresIn(turn.about) + listOfNotNull(turn.body?.creator)
+        featuresIn(turn.face) + turn.about.faces.flatMap(::featuresIn) +
+            listOfNotNull(turn.body?.creator, (turn.about as? TurnAxis.Construction)?.feature)
     }.orEmpty() +
     // What a plane is made from comes first: a face's makers, or a construction plane where it takes a place.
     when (val plane = planeRead) {

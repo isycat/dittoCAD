@@ -1,14 +1,20 @@
 package dittocad.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PriorityHigh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -16,58 +22,213 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.isycat.compose.components.HoverTooltip
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
 import dittocad.model.evaluation.Problem
+import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Camera
 import kotlin.math.roundToInt
 
-/** Marks each place a feature failed, drawn where it failed. */
-const val FAILURE_MARKER = "failure-marker"
+/**
+ * One thing that went wrong, however it came about (a feature that failed, an edit refused, a sketch over-constrained):
+ * [what] failed, [why] where that is known, [faces] and points [at] where it is on the model, a [hint] of what may
+ * help where only words can say it, and [fixes] to click. Every failure is shown this one way (owner brief: failures
+ * explained in the viewport).
+ */
+data class Failure(
+    val what: String,
+    val why: String?,
+    val faces: Set<FaceName> = emptySet(),
+    val at: List<Vec3> = emptyList(),
+    val hint: String? = null,
+    val fixes: List<Fix> = emptyList(),
+    val feature: FeatureId? = null,
+    val pressing: Boolean = false,
+)
 
-/** The faces the part's failures name: those a failing operation was working on. */
-fun failedFaces(problems: List<Problem>): Set<FaceName> = problems.flatMap { it.faces }.toSet()
+/** A change that may mend a failure, by its [label], and what it does. */
+class Fix(val label: String, val apply: () -> Unit) {
+    override fun toString() = label
+}
 
 /**
- * A marker at each place a failure names, in the error colour, over the model: pointing at it says what failed and
- * how it may be fixed, and a click selects the feature that failed.
+ * Every failure of the part being edited, those that ask to be answered first: an edit just refused, a constraint just
+ * added that over-constrains its sketch; then each problem evaluating the part found.
+ */
+fun Session.failures(): List<Failure> =
+    listOfNotNull(view.refused?.let { refusedFailure(it) }, conflictFailure()) + evaluation.problems.map { failureOf(it) }
+
+/** The faces the part's failures name: those a failing operation was working on. */
+fun Session.failedFaces(): Set<FaceName> = failures().flatMap { it.faces }.toSet()
+
+/**
+ * [problem], one evaluating part [of] found, as a failure: the feature or parameter it is in, why, and, where [fixing],
+ * what may mend it in the part being edited.
+ */
+fun Session.failureOf(problem: Problem, of: Part = part, fixing: Boolean = true): Failure {
+    val feature = of.featureOrNull(problem.feature)
+    val what = when {
+        feature != null -> "${feature.name} failed"
+        problem.parameter != null -> "Parameter ${problem.parameter} has no value"
+        else -> "The part failed"
+    }
+    return Failure(
+        what,
+        Units.written(problem.said),
+        problem.faces.toSet(),
+        problem.at,
+        problem.fix?.let(Units::written),
+        if (fixing) fixesOf(problem) else emptyList(),
+        problem.feature,
+    )
+}
+
+/** What may mend [problem]: bring back what made the faces it reads, change its value, edit or suppress it, or undo. */
+private fun Session.fixesOf(problem: Problem): List<Fix> {
+    val feature = part.featureOrNull(problem.feature)
+    val parameter = problem.parameter?.let { name -> Fix("Edit $name") { goToParameter(name) } }
+    if (feature == null) return listOfNotNull(parameter, undoFix())
+    // A face it reads gone with the feature that made it suppressed comes back with that feature.
+    val makers = feature.definition.facesRead.map { makerOf(FaceName(it.value)) }.distinct()
+        .mapNotNull { part.featureOrNull(it) }.filter { it.suppressed }
+    val restore = makers.map { maker -> Fix("Apply ${maker.name} again") { update(maker.id) { it.copy(suppressed = false) } } }
+    val value = leadingSize(feature.definition)?.let { field ->
+        Fix("Change its ${field.label.lowercase()}") {
+            view.select(Selection.Feature(feature.id))
+            view.opening = Opening(feature.id, field)
+        }
+    }
+    val edit = Fix("Edit ${feature.name}") { view.select(Selection.Feature(feature.id)) }.takeIf { value == null }
+    val suppress = Fix("Suppress ${feature.name}") { update(feature.id) { it.copy(suppressed = true) } }
+    return restore + listOfNotNull(parameter, value, edit, suppress, undoFix())
+}
+
+private fun Session.undoFix(): Fix? = Fix("Undo") { undo() }.takeIf { canUndo }
+
+/** Refuses an edit the model cannot take: [problem] says why, until the next pick. */
+fun Session.refuse(problem: Problem) {
+    view.refused = problem
+}
+
+/** An edit the model refused and so was not kept: what it was, why, and where, said until the next pick. */
+private fun Session.refusedFailure(problem: Problem) = Failure(
+    "That was not done",
+    Units.written(problem.said),
+    problem.faces.toSet(),
+    problem.at,
+    problem.fix?.let(Units::written),
+    listOfNotNull(Fix("Dismiss") { view.refused = null }),
+    problem.feature,
+    pressing = true,
+)
+
+/** The constraint just added to the open sketch, where it over-constrains it: what it cannot hold with, and the ways out. */
+private fun Session.conflictFailure(): Failure? {
+    val feature = view.sketch.feature ?: return null
+    val sketch = sketchOf(this, feature) ?: return null
+    val solved = evaluation.sketches[feature] ?: return null
+    val added = view.sketch.added?.takeIf { it in solved.conflicting } ?: return null
+    val others = (solved.conflicting - added).sorted()
+    val names = SketchNames(sketch, solved)
+    val with = others.mapNotNull { index -> sketch.constraints.getOrNull(index)?.let { "${index + 1}. ${names.constraint(it)}" } }
+    val settle = { change: (Int) -> Boolean ->
+        editSketch(feature) { it.copy(constraints = it.constraints.filterIndexed { index, _ -> !change(index) }) }
+        view.sketch.added = null
+    }
+    return Failure(
+        "This constraint over-constrains the sketch",
+        "It cannot hold together with: ${with.joinToString("; ")}",
+        fixes = listOf(
+            Fix("Delete those") { settle { it in others } },
+            Fix("Keep the conflict") { view.sketch.added = null },
+            Fix("Cancel") { settle { it == added } },
+        ),
+        feature = feature,
+        pressing = true,
+    )
+}
+
+/** Marks each place a failure is drawn on the model, its card, and each of its fixes by its label. */
+const val FAILURE_MARKER = "failure-marker"
+const val FAILURE_CARD = "failure-card"
+
+/**
+ * Every failure on the model: its faces lit in the error colour (by the viewport), a marker where it is, at its points
+ * or among its faces, and the card of each that asks to be answered, or whose feature is picked, beside its marker; one
+ * with nowhere on the model has its card at the top of the viewport. A marker's click picks its feature.
  */
 @Composable
-fun FailureMarkers(session: Session, camera: Camera, width: Int, height: Int) {
-    val placed = session.evaluation.problems.flatMap { problem ->
-        problem.at.mapNotNull { point -> camera.project(point, width, height)?.pixel?.let { problem to it } }
-    }
-    if (placed.isEmpty()) return
+fun FailureOverlay(session: Session, camera: Camera, width: Int, height: Int) {
+    val failures = session.failures()
+    if (failures.isEmpty()) return
+    val picked = (session.view.selection as? Selection.Feature)?.id
+    val placed = failures.map { failure -> failure to anchorOf(session, failure)?.let { camera.project(it, width, height)?.pixel } }
+    val open = { failure: Failure -> failure.pressing || (failure.feature != null && failure.feature == picked) }
     Layout(
         content = {
-            placed.forEach { (problem, _) ->
-                HoverTooltip(tooltip = {
-                    Tip(Units.written(problem.said) + problem.fix?.let { ". Fix: ${Units.written(it)}" }.orEmpty())
-                }) {
-                    Surface(
-                        onClick = { problem.feature?.let { session.view.select(Selection.Feature(it)) } },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(MARKER).testTag(FAILURE_MARKER),
-                    ) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Outlined.PriorityHigh,
-                                Units.written(problem.said),
-                                Modifier.size(MARKER_ICON),
-                                tint = MaterialTheme.colorScheme.onError,
-                            )
-                        }
-                    }
-                }
+            placed.forEach { (failure, at) ->
+                if (at != null) Marker(session, failure)
+                if (at == null || open(failure)) FailureCard(failure)
             }
         },
     ) { measurables, constraints ->
-        val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val places = placed.flatMap { (failure, at) ->
+            listOfNotNull(at?.let { it to true }, (at to false).takeIf { at == null || open(failure) })
+        }
+        val placeables = measurables.map { it.measure(loose) }
         layout(constraints.maxWidth, constraints.maxHeight) {
-            placeables.zip(placed).forEach { (placeable, at) ->
-                val (x, y) = at.second.x to at.second.y
-                placeable.place(IntOffset((x - placeable.width / 2.0).roundToInt(), (y - placeable.height / 2.0).roundToInt()))
+            var top = CARD_TOP.roundToPx()
+            placeables.zip(places).forEach { (placeable, place) ->
+                val (at, marker) = place
+                when {
+                    marker && at != null -> placeable.place(
+                        IntOffset((at.x - placeable.width / 2.0).roundToInt(), (at.y - placeable.height / 2.0).roundToInt()),
+                    )
+                    at != null -> placeable.place(IntOffset((at.x + MARKER.roundToPx()).roundToInt(), at.y.roundToInt()))
+                    else -> {
+                        placeable.place((constraints.maxWidth - placeable.width) / 2, top)
+                        top += placeable.height + CARD_GAP.roundToPx()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Where on the model [failure] is: its first point, else the middle of the first of its faces the scene draws. */
+private fun anchorOf(session: Session, failure: Failure): Vec3? =
+    failure.at.firstOrNull() ?: session.view.shown.faces.firstOrNull { it.face.name in failure.faces }?.let(::faceMiddle)
+
+@Composable
+private fun Marker(session: Session, failure: Failure) = Surface(
+    onClick = { failure.feature?.let { session.view.select(Selection.Feature(it)) } },
+    shape = CircleShape,
+    color = MaterialTheme.colorScheme.error,
+    modifier = Modifier.size(MARKER).testTag(FAILURE_MARKER),
+) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Icon(Icons.Outlined.PriorityHigh, failure.what, Modifier.size(MARKER_ICON), tint = MaterialTheme.colorScheme.onError)
+    }
+}
+
+/** [failure] said: what failed, why where known, what may help, and its fixes as buttons. */
+@Composable
+fun FailureCard(failure: Failure, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    FloatingSurface(modifier.width(CARD_WIDTH).testTag(FAILURE_CARD)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(failure.what, style = MaterialTheme.typography.titleSmall, color = colors.error)
+            failure.why?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp)) }
+            failure.hint?.let { Caption("Try: $it", Modifier.padding(top = 4.dp)) }
+            if (failure.fixes.isNotEmpty()) {
+                FlowRow(Modifier.padding(top = 4.dp)) {
+                    failure.fixes.forEach { fix ->
+                        TextButton(onClick = fix.apply, modifier = Modifier.testTag(fix.label)) { Text(fix.label) }
+                    }
+                }
             }
         }
     }
@@ -75,3 +236,6 @@ fun FailureMarkers(session: Session, camera: Camera, width: Int, height: Int) {
 
 private val MARKER = 22.dp
 private val MARKER_ICON = 16.dp
+private val CARD_WIDTH = 340.dp
+private val CARD_TOP = 64.dp
+private val CARD_GAP = 8.dp

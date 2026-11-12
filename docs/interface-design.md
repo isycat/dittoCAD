@@ -259,6 +259,11 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
 - A failed element is marked in the panel and its involved faces and edges are highlighted in the viewport; the
   inspector says what failed, where, why, which input changed, and what would fix it (manifesto §6). Nothing blocks
   the model: the last good result stays drawn, faded.
+- Every failure goes one way, whatever its source (a feature that fails, an edit the model refuses, a constraint that
+  over-constrains its sketch, a reference whose face is gone): what failed, why as the model said it and never more,
+  its faces lit and a marker where it is, and fixes to click (change its value, bring back what made a face it reads,
+  suppress it, undo), in one card by its marker and in the inspector. One with nowhere on the model has its card at
+  the top of the viewport. An edit refused says so until the next pick.
 
 ## Code
 

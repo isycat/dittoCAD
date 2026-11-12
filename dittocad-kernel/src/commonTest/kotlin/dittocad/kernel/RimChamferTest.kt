@@ -77,6 +77,24 @@ class RimChamferTest {
     }
 
     /**
+     * The same over sizes from 0.2 to 4 mm on prisms with square, blunt and sharp corners. Each corner's cutter was a
+     * box's corner less a whole cone, the boxes' shared edge running along the cone's axis through its point: built so,
+     * of the 39 sizes a tenth apart 9 to 17 were refused on each shape ("the distance is too large for these edges:
+     * the blend runs past 8 edges beside it"), 0.7, 1.7 and 2.5 mm on the block among them. All 39 build now on each
+     * shape; a third of them are kept here, with those three.
+     */
+    @Test
+    fun aRimChamferedByItsUprightsRadiusBuildsAtEverySize() {
+        val parallelogram = listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(60.0, 30.0), Vec2(20.0, 30.0))
+        val sizes = (2..40 step 3).map { it / 10.0 } + listOf(0.7, 2.5)
+        mapOf("block" to block, "hexagon" to hexagon, "parallelogram" to parallelogram, "triangle" to triangle).forEach { (what, shape) ->
+            sizes.forEach { r ->
+                assertNear(expected(shape, r, r), checkedProperties(chamfered(prism(shape), r, r)).volume, 1e-9, "$what by $r")
+            }
+        }
+    }
+
+    /**
      * Such a block offset in, as a shell's hollow: each corner's cone sinks below the top, so the corner splits in two,
      * the two flat chamfers beside it now meeting each other down to the cone's apex. A convex body offset in by a and
      * then by b is the body offset in by a + b, which here goes through other corners and splits. Moved in past the

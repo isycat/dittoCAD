@@ -64,6 +64,9 @@ private const val HIDDEN = LAST - 1
 /** The corners of the square covering the whole image, in clip space, in order round it. */
 private val WHOLE_IMAGE = listOf(-1f to -1f, 1f to -1f, 1f to 1f, -1f to 1f)
 
+/** The middle of two places, as a share of their sum. */
+private const val HALF = 0.5
+
 /** Corners of a triangle. */
 private const val CORNERS = 3
 
@@ -327,7 +330,7 @@ private class BodyNode(val mesh: BodyMesh, private val states: FaceStates) : Nod
 
     /** Draws [body], whose mesh is this node's under [moved] (null: as it is). */
     fun place(body: SceneBody, moved: Transform?) {
-        centre = body.body.bounds.let { (it.min + it.max) * 0.5 }
+        centre = body.body.bounds.let { (it.min + it.max) * HALF }
         if (moved == motion) return
         motion = moved
         if (moved == null) {

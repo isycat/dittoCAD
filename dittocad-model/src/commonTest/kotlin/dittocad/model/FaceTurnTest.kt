@@ -3,17 +3,24 @@ package dittocad.model
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.geometry.Plane
+import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.TurnAxis
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.dependencies
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.tan
@@ -29,8 +36,9 @@ class FaceTurnTest {
     // A 40 x 30 x 20 block from the origin; its front, side0, runs along x at y = 0.
     private val block = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")).first
 
-    private fun turned(angle: String) =
-        block.adding("turn", FaceTurnFeature(FaceReference("F1.top"), FaceReference("F1.side0"), angle)).first
+    private fun turned(angle: String) = block.adding("turn", FaceTurnFeature(FaceReference("F1.top"), edgeWith("F1.side0"), angle)).first
+
+    private fun edgeWith(face: String) = TurnAxis.Edge(EdgeReference(FaceReference("F1.top"), FaceReference(face)))
 
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
@@ -61,9 +69,39 @@ class FaceTurnTest {
     @Test
     fun aFaceTurnedAboutOneItDoesNotMeetSaysSo() {
         val evaluation = Evaluator().evaluate(
-            block.adding("turn", FaceTurnFeature(FaceReference("F1.top"), FaceReference("F1.bottom"), "10 deg")).first,
+            block.adding("turn", FaceTurnFeature(FaceReference("F1.top"), edgeWith("F1.bottom"), "10 deg")).first,
         )
         val failed = assertIs<FeatureOutcome.Failed>(evaluation.outcomes.values.last())
-        assertTrue("shares no straight edge" in failed.problem.said.toString(), failed.problem.said.toString())
+        assertTrue("meet along no straight edge" in failed.problem.said.toString(), failed.problem.said.toString())
+    }
+
+    @Test
+    fun theTopTurnedAboutALineAcrossItsMiddleKeepsTheVolume() {
+        val across = TurnAxis.Principal(Axis.X, listOf("0 mm", "15 mm", "20 mm"))
+        val evaluation = evaluate(block.adding("turn", FaceTurnFeature(FaceReference("F1.top"), across, "10 deg")).first)
+        assertEquals(40.0 * 30.0 * 20.0, volume(evaluation), 1e-6, "as much rises at the back as falls at the front")
+    }
+
+    @Test
+    fun theTopTurnedAboutAConstructionLineAlongItsFrontEdgeIsTheEdgesTurn() {
+        val (withLine, line) = block.adding("front", ConstructionFeature(Datum.Line(Axis.X, listOf("0 mm", "0 mm", "20 mm"))))
+        val about = withLine.adding("turn", FaceTurnFeature(FaceReference("F1.top"), TurnAxis.Construction(line), "10 deg")).first
+        val edge = volume(evaluate(turned("10 deg")))
+        val other = volume(evaluate(turned("-10 deg")))
+        assertTrue(
+            abs(volume(evaluate(about)) - edge) <= 1e-6 || abs(volume(evaluate(about)) - other) <= 1e-6,
+            "one of the edge's two ways",
+        )
+        assertEquals(setOf(line, FeatureId("F1")), about.features.last().dependencies(), "after its line")
+    }
+
+    @Test
+    fun aTurnSavedAboutAFaceReadsAsAboutTheEdgeTheyShare() {
+        val saved = DocumentFormat.encode(Document.of(turned("10 deg"))).replace(
+            Regex("""("about": )\{[^}]*"second": ("[^"]*")\s*}\s*}"""),
+            "$1$2",
+        ).replace("\"version\": ${Document.VERSION}", "\"version\": 54")
+        assertTrue("\"about\": \"F1.side0\"" in saved, saved)
+        assertEquals(turned("10 deg").features.last().definition, DocumentFormat.decode(saved).parts.single().features.last().definition)
     }
 }

@@ -47,7 +47,7 @@ class StepOpenings {
  * part act on the part in front ([front]); the start page's tab is always first and cannot be closed, so the window
  * always shows something. The user's keys, panel places, recent files
  * and how views project are kept in [preferences]; parts are opened and saved through the platform's [documentFiles],
- * where it has them. Parts it opens are evaluated by [evaluations], and their scenes ordered for painting by [ordering].
+ * where it has them. Parts it opens are evaluated by [evaluations].
  * Where the platform can make the running dittoCAD open its files on a double click ([fileOpeners]), it offers to.
  * Where it has a GPU ([modelDrawing]), the GPU draws the model and nothing is ordered for painting.
  */
@@ -56,7 +56,6 @@ class Workspace(
     preferences: Preferences = RunPreferences(),
     documentFiles: DocumentFiles? = null,
     val evaluations: Evaluations = EvaluateNow,
-    val ordering: Evaluations = EvaluateNow,
     fileOpeners: FileOpeners? = null,
     val modelDrawing: ModelDrawing? = null,
 ) {
