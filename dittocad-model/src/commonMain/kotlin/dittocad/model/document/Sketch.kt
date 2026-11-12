@@ -178,7 +178,23 @@ sealed interface SketchConstraint {
     @Serializable
     @SerialName("angle")
     data class Angle(val a: SketchCurveId, val b: SketchCurveId, val value: String, val shownAt: ShownAt? = null) : SketchConstraint
+
+    /**
+     * [curve] held where [edge] of the model lies, seen square to the sketch: a line's ends at the edge's, a circle's or
+     * an arc's centre, radius and ends at its. It follows the edge as the model changes; taken away, the curve stays
+     * where it was, a curve like any other (report 352).
+     */
+    @Serializable
+    @SerialName("uses-edge")
+    data class UsesEdge(val curve: SketchCurveId, val edge: UsedEdge) : SketchConstraint
 }
+
+/**
+ * An edge of volume [body] by the two faces it lies between, each by the name its feature gave it; where those faces
+ * share several edges, the [piece]th of them, in the order of their middles along x, then y, then z.
+ */
+@Serializable
+data class UsedEdge(val body: BodyId, val edge: EdgeReference, val piece: Int = 0)
 
 /**
  * Where a sketch's size is shown, where it was dragged to: in the sketch's plane, [x] across and [y] up from the middle

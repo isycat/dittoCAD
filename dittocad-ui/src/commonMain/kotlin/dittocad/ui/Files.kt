@@ -79,6 +79,9 @@ interface DocumentFiles {
      * null when the user cancels or the platform has no way to ask.
      */
     suspend fun pickText(title: String, kind: String, extensions: List<String>): PickedText? = null
+
+    /** The file at the web address [url], to open as a part's file; fails with why where it cannot be fetched. */
+    suspend fun fetch(url: String): OpenedFile = throw FileFailure("dittoCAD here cannot open files from web addresses")
 }
 
 /** Files the platform can find again by their place, as the desktop's are: recent files, and saving where a part came from. */
@@ -97,6 +100,9 @@ sealed interface FileRequest {
     data object Open : FileRequest
 
     data class OpenRecent(val place: String) : FileRequest
+
+    /** The file at the web address [url], as a link to the app with `#load=` asks (see [LoadLink]). */
+    data class OpenFrom(val url: String) : FileRequest
 
     /** The file at [place], as the system names it to open when the user double-clicks it. */
     data class OpenAt(val place: String) : FileRequest
@@ -156,6 +162,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
                 FileRequest.Open -> files.pick()?.let { show(it) }
                 is FileRequest.OpenRecent -> openRecent(request.place)
                 is FileRequest.OpenAt -> openAt(request.place)
+                is FileRequest.OpenFrom -> show(files.fetch(request.url))
                 is FileRequest.Save -> if (save(request.session, request.ask, request.form, request.withDocument) &&
                     request.thenClose
                 ) {

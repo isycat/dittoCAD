@@ -5,6 +5,8 @@ import androidx.compose.ui.window.ComposeViewport
 import com.isycat.compose.web.focusCanvasOnPress
 import dittocad.ui.App
 import dittocad.ui.BrowserDocumentFiles
+import dittocad.ui.FileRequest
+import dittocad.ui.LoadLink
 import dittocad.ui.SampleModel
 import dittocad.ui.Session
 import dittocad.ui.StoragePreferences
@@ -36,6 +38,10 @@ fun main() {
             }
         }, true)
     }
+    // A link with #load=<url> opens the file at that address, as opening it from disk does; so does pasting one later.
+    fun loadFromHash() = LoadLink.urlOf(window.location.hash)?.let { workspace.files?.request(FileRequest.OpenFrom(it)) }
+    loadFromHash()
+    window.addEventListener("hashchange") { loadFromHash() }
     // A click that moves the page's focus onto the app, after typing in a field, counts as any other.
     focusCanvasOnPress()
     ComposeViewport(checkNotNull(document.body) { "The page has no body" }) { App(workspace) }

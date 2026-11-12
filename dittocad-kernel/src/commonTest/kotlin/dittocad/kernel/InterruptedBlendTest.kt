@@ -390,6 +390,46 @@ class InterruptedBlendTest {
     }
 
     /**
+     * Report 287's plate: a block 40 × 40 × 20 with a hole of radius 4 through it whose rim is 2 mm from the block's
+     * side, the rim's top and the side's top edge filleted 1 mm, at once and one after the other either way. The two
+     * fillets touch at the one point where each meets the top, which is left pinched there; each takes what it takes
+     * alone, the side's its section along the edge and the rim's its section turned round the hole (Pappus). Half a
+     * millimetre leaves a strip of the top between them, and a millimetre and a half runs them into each other.
+     */
+    @Test
+    fun filletsOfAHolesRimAndThePlatesEdgeThatTouchAtOnePointAreBothMade() {
+        val hole = cylinder(4.0, 30.0, Frame(Vec3(6.0, 20.0, -5.0), Vec3.X, Vec3.Y), "F2")
+        val plate = Booleans.subtract(box(40.0, 40.0, 20.0, name = "F1"), hole).orThrow()
+        val rimOf = { body: Body -> body.edges.filter { edge -> (edge.curve as? Circle)?.radius == 4.0 && edge.midpoint.z > 19.9 } }
+        val sideOf = { body: Body ->
+            body.edges.filter { edge -> listOf(edge.startVertex, edge.endVertex).all { it.position.x == 0.0 && it.position.z == 20.0 } }
+        }
+        val whole = 32000.0 - PI * 320.0
+        val rim = { r: Double -> 2 * PI * (r * r * (4.0 + r / 2) - PI * r * r / 4 * (4.0 + r - 4 * r / (3 * PI))) }
+        val side = { r: Double -> (1 - PI / 4) * r * r * 40.0 }
+        val made = { r: Double ->
+            val rimFirst = Blends.fillet(plate, rimOf(plate), r, "F3").orThrow()
+            val sideFirst = Blends.fillet(plate, sideOf(plate), r, "F3").orThrow()
+            listOf(
+                Blends.fillet(plate, rimOf(plate) + sideOf(plate), r, "F3").orThrow(),
+                Blends.fillet(rimFirst, sideOf(rimFirst), r, "F4").orThrow(),
+                Blends.fillet(sideFirst, rimOf(sideFirst), r, "F4").orThrow(),
+            )
+        }
+        listOf(0.5, 1.0).forEach { r ->
+            made(r).forEach { filleted ->
+                assertNear(whole - rim(r) - side(r), checkedProperties(filleted).volume, relative = 1e-9, what = "both filleted $r")
+                assertMeshAgrees(filleted)
+            }
+        }
+        made(1.5).forEach { filleted ->
+            val volume = checkedProperties(filleted).volume
+            assertTrue(volume > whole - rim(1.5) - side(1.5) && volume < whole - rim(1.0) - side(1.0), "both filleted 1.5 leave $volume")
+            assertMeshAgrees(filleted)
+        }
+    }
+
+    /**
      * A step 10 tall on half a block, a slot 6 wide cut across its foot, 5 into the block either side of the foot: the
      * foot, a concave edge, is in two pieces of 12. A blend of it wider than the slot is deep is added, its section
      * along each piece and ending square on the slot's walls: a triangle of 6 by 6 for a chamfer, the square less a
@@ -502,6 +542,65 @@ class InterruptedBlendTest {
         val steps = volumes.zipWithNext { larger, smaller -> larger - smaller }
         steps.zipWithNext { first, second -> second - first }.forEach { growth ->
             assertNear(8.0, growth, relative = 0.05, what = "the growth of what the fillets take")
+        }
+    }
+
+    /**
+     * The blunt bottom corner of a prism over a parallelogram, under a fillet of the top front edge, filleted by twice
+     * that fillet's radius and more. The corner's ball touches each face at one point, and the circles that bound its
+     * face touch the faces there too. Such a touching point was once placed a ten-millionth of a millimetre off, a
+     * second vertex beside the true one, and the cut failed with "the result would meet itself along 5 edges". Over
+     * three slants of the prism the cut makes the corner, and the solid the blend gives is the cut's.
+     */
+    @Test
+    fun aBluntCornersFilletsOfTwiceAnEarlierFilletsRadiusAreCut() {
+        val slants = listOf(10.0, 20.0, 40.0)
+        slants.forEach { slant ->
+            val base = listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(40.0 + slant, 30.0), Vec2(slant, 30.0))
+            val prism = Solids.extrude(Profile.polygon(base), Frame.WORLD, 20.0, "p").orThrow()
+            val front = prism.edges.filter { edge ->
+                listOf(edge.startVertex, edge.endVertex).all { it.position.y == 0.0 && it.position.z == 20.0 }
+            }
+            val once = Blends.fillet(prism, front, 2.0, "F2").orThrow()
+            val before = checkedProperties(once).volume
+            val corner = edgesAt(once, Vec3(40.0, 0.0, 0.0))
+            val taken = listOf(4.0, 5.0).map { radius ->
+                val cut = checkNotNull(SectionCut.of(once, corner, Section.Round(radius), "F3", Tolerance.DEFAULT)).result()
+                val volume = checkedProperties(cut).volume
+                assertMeshAgrees(cut)
+                val made = checkedProperties(Blends.fillet(once, corner, radius, "F3").orThrow()).volume
+                assertNear(volume, made, relative = 1e-9, what = "the corner of the prism slanted $slant filleted $radius")
+                before - volume
+            }
+            assertTrue(taken[0] > 0.0 && taken[1] > taken[0], "the larger fillets take more of the prism slanted $slant: $taken")
+        }
+    }
+
+    /**
+     * The sharp bottom corner of prisms over parallelograms of three slants, its three edges filleted. The corner's ball
+     * leaves a notch in each face beside it, one side of the notch level with the fillet's contact on that face. Asked
+     * whether a point of the contact lay in the face, the scan through it ran along that side: the side's ends were
+     * stored a rounding apart across the scan while its line lay wholly to one side, the crossing between them was
+     * lost, and the point was called outside. The face was then not cut along the contact, and the cut failed as "leaves
+     * nothing of the volume", "a shell is inside out" or "do not pair into closed shells". Each corner is now made,
+     * takes more the larger its radius, and is the solid the blend gives.
+     */
+    @Test
+    fun aSharpCornersThreeFilletsAreCutWhateverTheRadius() {
+        val radii = mapOf(10.0 to listOf(2.0, 3.0), 20.0 to listOf(2.5, 4.0), 40.0 to listOf(1.0, 2.0, 4.0))
+        radii.forEach { (slant, sizes) ->
+            val base = listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(40.0 + slant, 30.0), Vec2(slant, 30.0))
+            val prism = Solids.extrude(Profile.polygon(base), Frame.WORLD, 20.0, "p").orThrow()
+            val corner = edgesAt(prism, Vec3(0.0, 0.0, 0.0))
+            val taken = sizes.map { radius ->
+                val cut = checkNotNull(SectionCut.of(prism, corner, Section.Round(radius), "F3", Tolerance.DEFAULT)).result()
+                val volume = checkedProperties(cut).volume
+                assertMeshAgrees(cut)
+                val made = checkedProperties(Blends.fillet(prism, corner, radius, "F3").orThrow()).volume
+                assertNear(volume, made, relative = 1e-9, what = "the sharp corner of the prism slanted $slant filleted $radius")
+                24000.0 - volume
+            }
+            assertTrue(taken.first() > 0.0 && taken == taken.sorted(), "larger fillets take more of the prism slanted $slant: $taken")
         }
     }
 

@@ -132,4 +132,21 @@ class SurfacesTest {
         val circle = Circle(Frame(Vec3(1.0, 2.0, 3.0 + 3.0), Vec3.X, Vec3.Y), sqrt(7.0))
         assertEquals(0, curveSurfaceContact(circle, 0.0, 6.283185307179586, sphere, tolerance).parameters.size)
     }
+
+    /**
+     * A circle of radius 4 that touches a slanted plane: the one point of touching is the circle's point nearest the
+     * plane, placed far closer than the tolerance. Taken from an arc cosine it once lay 1.2e-7 mm along the circle.
+     */
+    @Test
+    fun aCircleTouchingAPlaneMeetsItAtItsNearestPoint() {
+        val normal = Vec3(3.0, -2.0, 0.0).normalized()
+        val plane = Plane(Frame.fromZ(Vec3(40.0, 0.0, 0.0), normal))
+        val centre = Vec3(40.0, 0.0, 4.0) + Vec3(2.0, 3.0, 0.0).normalized() * 2.5 - normal * 4.0
+        val touch = centre + normal * 4.0
+        assertNear(0.0, plane.signedDistance(touch), what = "the circle touches the plane")
+        val circle = Circle(Frame(centre, Vec3.X, Vec3.Y), 4.0)
+        val met = curveSurfaceContact(circle, 0.0, 6.283185307179586, plane, tolerance).parameters
+        assertEquals(1, met.size, "one point of touching")
+        assertTrue(circle.point(met.single()).distanceTo(touch) < 1e-12, "at the nearest point: ${circle.point(met.single())}")
+    }
 }

@@ -1,12 +1,13 @@
-# The landing check: lint and the tests of the modules this branch changed since origin/dev, and of every module that
-# depends on them, in minutes rather than the full check's half hour:
+# The landing check: lint and the JVM tests of the modules this branch changed since origin/dev, and of every module
+# that depends on them, in minutes rather than the full check's half hour. The browser's V8 tests and link run only
+# when the change touches browser code:
 #   powershell -File tools\check.ps1          what this branch changed (committed or not)
 #   powershell -File tools\check.ps1 -Full    everything: lint unitTests wasmTests, the desktop snapshot and the
 #                                             optimised site; the daily check, not a landing one
 #   add -DryRun to see what it would run, -Since <commit> to check what changed since that commit; a check that
 #   runs past -TimeoutMinutes (45; 90 with -Full) is stopped and counts as red
-# The browser app is linked in its development build, never optimised (wasm-opt), and only when it is affected; the
-# desktop snapshot runs only when the desktop app is. A change to the build itself (root scripts, gradle/, config/,
+# The browser app is linked in its development build, never optimised (wasm-opt), and only for browser changes; the
+# desktop snapshot runs whenever the desktop app is affected. A change to the build itself (root scripts, gradle/, config/,
 # the kotl or compose-lib submodules) checks every module. The slow tests listed in config\daily-tests.txt run only
 # with -Full. Runs at below-normal priority; log in build\check.log.
 # At most two checks run on the machine at once (-Slots): a third waits for a slot. A slot is an open file, which
@@ -16,6 +17,14 @@ $ErrorActionPreference = 'Stop'
 $root = (git rev-parse --show-toplevel).Trim() -replace '/', '\'
 Set-Location $root
 $log = Join-Path $root 'build\check.log'
+# The verdict tools\land.ps1 reads: 'green <commit>' only when this check passed for that commit; no file is red.
+$verdict = Join-Path $root 'build\check.verdict'
+Remove-Item $verdict -ErrorAction SilentlyContinue
+function Pass {
+    New-Item -ItemType Directory -Force (Split-Path $verdict) | Out-Null
+    Set-Content -Path $verdict -Encoding ascii -Value "green $((git rev-parse HEAD).Trim())"
+    exit 0
+}
 
 function Say($text) { Write-Host "check: $text" }
 
@@ -52,11 +61,23 @@ if ($Full) {
         } while ($grew)
         @($set)
     }
-    if ($affected.Count -eq 0) { Say 'no module changed: nothing to check'; exit 0 }
+    # The landing scripts have their own test: a red check must never push.
+    if ($changed | Where-Object { $_ -match '^tools/(land|land-test|landing-queue|check)\.ps1$' }) {
+        Say 'the landing scripts changed: tools\land-test.ps1'
+        if (-not $DryRun) {
+            & powershell -NoProfile -File (Join-Path $PSScriptRoot 'land-test.ps1')
+            if ($LASTEXITCODE -ne 0) { Say 'RED: land-test failed'; exit 1 }
+        }
+    }
+    if ($affected.Count -eq 0) { Say 'no module changed: nothing more to check'; Pass }
     $affected = $affected | Sort-Object
     Say "modules: $($affected -join ', ')"
-    $tasks = @($affected | ForEach-Object { ":$($_):moduleCheck" })
-    if ($affected -contains 'dittocad-web') { $tasks += ':dittocad-web:link' }
+    # The browser is secondary to development speed: its tests (V8) and link run only when the change touches browser
+    # code (a wasmJs source set, the web app or the STEP worker); the daily -Full check runs them every day regardless.
+    $web = @($changed | Where-Object { $_ -match '^(dittocad-web|dittocad-exchange-worker)/|/src/wasmJs' }).Count -gt 0
+    if ($web) { Say 'browser code changed: its V8 tests and link too' }
+    $tasks = @($affected | ForEach-Object { ":$($_):$(if ($web) { 'moduleCheck' } else { 'jvmCheck' })" })
+    if ($web -and $affected -contains 'dittocad-web') { $tasks += ':dittocad-web:link' }
     if ($affected -contains 'dittocad-desktop') { $tasks += ':dittocad-desktop:snapshot' }
     $tasks += 'slowestTests'
 }
@@ -88,7 +109,9 @@ $started = Get-Date
 # starts outlives it and keeps whatever handles it inherited, so waiting for a pipe or the whole tree to close hangs.
 $gradleArgs = "--console=plain --no-daemon --continue $(if (-not $Full) { '-PlandingCheck' }) $($tasks -join ' ')"
 # (Paths unquoted: cmd's /c drops the outer quotes of a quoted command. Checkouts live under paths without spaces.)
-$gradle = Start-Process cmd.exe -ArgumentList "/c start /belownormal /b /wait $root\gradlew.bat -p $root $gradleArgs" `
+# The inner cmd.exe /c matters: `start` runs a bare .bat in `cmd /K`, a shell that stays open after Gradle ends, so the
+# check waited out its time limit after every green build.
+$gradle = Start-Process cmd.exe -ArgumentList "/c start /belownormal /b /wait cmd.exe /c $root\gradlew.bat -p $root $gradleArgs" `
     -RedirectStandardOutput $log -RedirectStandardError "$log.err" -NoNewWindow -PassThru
 $limit = if ($Full) { 90 } else { $TimeoutMinutes }
 if (-not $gradle.WaitForExit($limit * 60 * 1000)) {
@@ -100,13 +123,13 @@ if (-not $gradle.WaitForExit($limit * 60 * 1000)) {
 Get-Content "$log.err" -ErrorAction SilentlyContinue | Add-Content $log
 Remove-Item "$log.err" -ErrorAction SilentlyContinue
 # gradlew's exit code doesn't survive start /wait: the log says how it went.
-$green = Select-String -Path $log -Pattern '^BUILD SUCCESSFUL' -Quiet
+$green = (Select-String -Path $log -Pattern '^BUILD SUCCESSFUL' -Quiet) -and -not (Select-String -Path $log -Pattern '^BUILD FAILED' -Quiet)
 Say ("{0} in {1:n1} min" -f $(if ($green) { 'green' } else { 'RED' }), ((Get-Date) - $started).TotalMinutes)
 if (-not $green) {
     Select-String -Path $log -Pattern 'What went wrong' -Context 0, 6 | ForEach-Object { Write-Host $_.ToString() }
     exit 1
 }
-exit 0
+Pass
 } finally {
     Remove-Item $holderPath -ErrorAction SilentlyContinue
     $slot.Dispose()

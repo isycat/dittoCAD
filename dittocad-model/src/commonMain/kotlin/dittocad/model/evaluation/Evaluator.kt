@@ -68,6 +68,7 @@ import dittocad.model.document.Placement
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
+import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchDirection
@@ -149,6 +150,9 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
     private val cache = HashMap<String, MutableList<Remembered<Computed>>>()
     private val elementResults = HashMap<String, Model>()
     private val sketchResults = HashMap<String, SketchComputed>()
+
+    // Sketches solved anew where the edges their curves use lie, by their key and those places.
+    private val usedSolves = HashMap<String, SketchSolve?>()
     private val instructions = InstructionCache(tolerance)
 
     /**
@@ -182,6 +186,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         val datumProblems = placedDatums.mapNotNull { (id, placed) -> placed.second?.copy(feature = id) }
         val run = Run(part, parameters, datums, sketchesOf(part, parameters, datums, placements), placements, superseded)
         run.links = links
+        run.usedSolves = usedSolves
         return try {
             evaluated(run, scope, scope.problems + placements.problems + datumProblems)
         } catch (expected: Superseded) {
@@ -212,12 +217,16 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         ledger.used += run.sketches.values.map { it.key }
         ledger.scope(null, run)
         // A sketch on a face is shown where its face ended up; one whose face is gone says so.
-        val placed = run.sketches.mapNotNull { (id, sketch) ->
-            sketch.solve?.let { solve -> run.frameOf(id, ledger.bodies)?.let { id to solve.on(it) } }
+        val placed = run.sketches.keys.mapNotNull { id ->
+            run.uses.solveOf(id, ledger.bodies)?.let { solve -> run.frameOf(id, ledger.bodies)?.let { id to solve.on(it) } }
         }.toMap()
         val faceless = faceless(run, placed.keys)
         ledger.outcomes.putAll(faceless.mapValues { FeatureOutcome.Failed(it.value) })
         ledger.problems += faceless.values
+        val edgeless = edgeless(run, placed, ledger.bodies)
+        ledger.outcomes.putAll(edgeless.mapValues { FeatureOutcome.Failed(it.value) })
+        ledger.problems += edgeless.values
+        ledger.used += run.uses.usedKeys
         val end = ledger.made()
         val reads = run.part.features.associate { it.id to referencedNames(it, run) }
         usedOfLate += end.used
@@ -266,6 +275,17 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         }.toMap()
     }
 
+    /**
+     * The problem of each sketch of [run], [placed] among [bodies], whose curves use edges that are not there or that its
+     * constraints cannot all hold on.
+     */
+    private fun edgeless(run: Run, placed: Map<FeatureId, SolvedSketch>, bodies: Map<BodyId, Body>): Map<FeatureId, Problem> =
+        placed.mapNotNull { (id, solved) ->
+            val used = run.uses.usedOf(id, bodies) ?: return@mapNotNull null
+            val problem = used.problems.firstOrNull() ?: solved.problem.takeIf { run.sketches[id]?.problem == null }
+            problem?.let { id to it.copy(feature = id) }
+        }.toMap()
+
     /** The problem of each sketch of [run] drawn on a face that is not there, or not flat: those not [placed]. */
     private fun faceless(run: Run, placed: Set<FeatureId>): Map<FeatureId, Problem> =
         run.sketches.filter { (id, sketch) -> sketch.solve != null && id !in placed }.mapValues { (id, _) ->
@@ -283,6 +303,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         cache.values.removeAll { it.isEmpty() }
         elementResults.keys.retainAll(keys)
         sketchResults.keys.retainAll(keys)
+        usedSolves.keys.retainAll(keys)
     }
 
     /** Raised before a feature applies when the evaluation's request has been superseded. */
@@ -300,6 +321,9 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         val placements: Placements,
         val superseded: () -> Boolean,
     ) {
+        /** Sketches solved anew where the edges their curves use lie, kept between evaluations. */
+        var usedSolves: MutableMap<String, SketchSolve?> = HashMap()
+
         /** What each feature reads through the links made by snapping that hold its numbers. */
         var links: Map<FeatureId, Set<FeatureId>> = emptyMap()
 
@@ -371,14 +395,57 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
                 ?: computed.parent?.takeIf { it !in seen }?.let { faceUnder(it, seen + sketch) }
         }
 
-        /** The faces [feature] reads by link, its sketch's face among them. */
-        fun linksRead(feature: Feature): List<FaceLink> = feature.faceLinks + sketchesOf(feature).mapNotNull { faceUnder(it)?.second }
+        /** The faces [feature] reads by link, its sketch's face among them, and the faces of the edges its sketches' curves use. */
+        fun linksRead(feature: Feature): List<FaceLink> =
+            feature.faceLinks + sketchesOf(feature).flatMap { sketch -> listOfNotNull(faceUnder(sketch)?.second) + uses.facesOf(sketch) }
+
+        /** What the sketches' curves read of the model's edges, and the sketches solved where those edges lie. */
+        val uses = EdgeUses()
+
+        /** The edges the curves of each sketch use: the faces they lie between, where they lie, and the sketch solved there. */
+        inner class EdgeUses {
+            /** The faces each edge the curves of [sketch] use lies between. */
+            fun facesOf(sketch: FeatureId): List<FaceLink> = drawnOf(sketch)?.constraints.orEmpty()
+                .filterIsInstance<SketchConstraint.UsesEdge>()
+                .flatMap { listOf(FaceLink(it.edge.body, it.edge.edge.first.value), FaceLink(it.edge.body, it.edge.edge.second.value)) }
+
+            /** The sketch [sketch] defines, as drawn. */
+            private fun drawnOf(sketch: FeatureId): SketchDefinition? =
+                (part.featureOrNull(sketch)?.definition as? FeatureDefinition.Sketch)?.sketch
+
+            /** The cache keys of the sketches solved anew where the edges they use lie. */
+            val usedKeys: MutableSet<String> = HashSet()
+
+            /** Where the edges the curves of [sketch] use lie among [bodies], in its plane; null where it uses none or has no plane. */
+            fun usedOf(sketch: FeatureId, bodies: Map<BodyId, Body>): UsedPlaces? {
+                val drawn = drawnOf(sketch)?.takeIf(::usesEdges) ?: return null
+                return frameOf(sketch, bodies)?.let { usedPlaces(drawn, it, bodies) }
+            }
+
+            /**
+             * [sketch] solved with its curves on the edges they use where those lie among [bodies]; as solved before any
+             * feature applied where it uses none. Null where it could not be set up.
+             */
+            fun solveOf(sketch: FeatureId, bodies: Map<BodyId, Body>): SketchSolve? {
+                val computed = sketches[sketch] ?: return null
+                val solve = computed.solve ?: return null
+                val used = usedOf(sketch, bodies)?.takeIf { it.places.isNotEmpty() } ?: return solve
+                val key = "${computed.key}|used ${used.places}"
+                consulted += key
+                usedKeys += key
+                return usedSolves.getOrPut(key) {
+                    drawnOf(sketch)?.let { runCatching { solveSketch(it, parameters, used.places) }.getOrNull() }
+                }
+            }
+        }
 
         /**
          * The feature that made the face sketch [feature] sweeps is drawn on, or the plane on a face it is drawn on, or the
          * face it runs up to, and what the places links made by snapping hold it to read: they apply first.
          */
         fun faceMakersOf(feature: Feature): List<FeatureId> {
+            val edgeMakers = sketchesOf(feature).flatMap(uses::facesOf).map { makerOf(FaceName(it.made)) }
+
             // The plane on a face a sketch, or the sketch it lies in, is drawn on.
             fun planeUnder(sketch: FeatureId, seen: Set<FeatureId>): FeatureId? = sketches[sketch]?.let { computed ->
                 computed.onLater ?: computed.parent?.takeIf { it !in seen }?.let { planeUnder(it, seen + sketch) }
@@ -388,12 +455,14 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             }
             return sketchesOf(feature)
                 .mapNotNull { sketch -> faceUnder(sketch)?.first?.let { makerOf(FaceName(it)) } ?: planeUnder(sketch, emptySet()) }
-                .ifEmpty { listOfNotNull(upTo) } + links[feature.id].orEmpty()
+                .ifEmpty { listOfNotNull(upTo) } + links[feature.id].orEmpty() + edgeMakers
         }
 
         /** The cache key of the sketches [feature] sweeps and of the planes they lie in, so a change to any recomputes the feature. */
         fun sketchKeyOf(feature: Feature, bodies: Map<BodyId, Body>): String? = sketchesOf(feature).takeIf { it.isNotEmpty() }
-            ?.joinToString { sketch -> "${sketches[sketch]?.key}@${frameOf(sketch, bodies)}" }
+            ?.joinToString { sketch ->
+                "${sketches[sketch]?.key}@${frameOf(sketch, bodies)}${uses.usedOf(sketch, bodies)?.places.orEmpty()}"
+            }
 
         /**
          * The path [along]'s curves make, as its sketch is solved and within [linear], run the other way where
@@ -402,7 +471,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         fun pathOf(along: PathReference, reversed: Boolean, bodies: Map<BodyId, Body>, linear: Double): Pair<SketchPath, Frame> {
             val sketch = along.sketch
             val drawn = (part.featureOrNull(sketch)?.definition as? FeatureDefinition.Sketch)?.sketch
-            val geometry = sketches[sketch]?.solve?.geometry
+            val geometry = uses.solveOf(sketch, bodies)?.geometry
             val frame = frameOf(sketch, bodies)
             if (drawn == null || geometry == null || frame == null) {
                 throw FeatureFailure(
@@ -1367,7 +1436,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             is RevolveAxis.Line -> {
                 val drawn = (run.part.featureOrNull(sketch)?.definition as? FeatureDefinition.Sketch)?.sketch
                 val line = drawn?.curves?.firstOrNull { it.id == axis.line } as? SketchCurve.Line
-                val points = run.sketches[sketch]?.solve?.geometry?.points
+                val points = run.uses.solveOf(sketch, linkable)?.geometry?.points
                 val start = line?.let { points?.get(it.start) }
                 val end = line?.let { points?.get(it.end) }
                 if (start == null || end == null || (end - start).length <= tolerance.linear) {
@@ -1507,7 +1576,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
     private fun regionsOf(sketch: FeatureId, run: Run, bodies: Map<BodyId, Body>): Pair<List<SketchRegion>, Frame> {
         val computed = run.sketches[sketch]
         val frame = run.frameOf(sketch, bodies)
-        val solved = computed?.solve?.takeIf { frame != null }?.on(checkNotNull(frame)) ?: throw FeatureFailure(
+        val solved = run.uses.solveOf(sketch, bodies)?.takeIf { frame != null }?.on(checkNotNull(frame)) ?: throw FeatureFailure(
             computed?.problem?.let {
                 Problem(
                     Message.of("${Names.quoted(run.part, "the sketch", sketch)} it sweeps could not be solved: ") + it.said,

@@ -45,23 +45,29 @@ internal interface SurfaceMove {
 
     fun distanceOf(face: Face): Double
 
+    /** Whether the move closes [face] up: takes a curved face's radius to nothing or past it. */
+    fun closesUp(face: Face): Boolean = false
+
     /** [edge]'s curve where its faces [a] and [b] meet smoothly, moved with them to run [start] to [end]. */
     fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve
 }
 
 /**
- * [body] with each face on the surface [move] gives it, its topology kept: each vertex where its faces' new surfaces
+ * [whole] with each face on the surface [move] gives it, its topology kept but for the faces the move closes up, which
+ * are taken out first: each vertex where its faces' new surfaces
  * meet, each edge where its two faces meet at an angle on where their new surfaces meet near it, and each edge where they
  * meet smoothly as [move] carries it, each spanned between its moved corners and running the way it ran. The faces are
- * named by [rename]. A move that would close a face up or turn it inside out is not built yet: a face vanishing and those
- * round it meeting anew is the next step.
+ * named by [rename]. A move that would close a flat face up or turn a face inside out is not built yet.
  */
 internal class Resurfacing(
-    private val body: Body,
+    whole: Body,
     private val move: SurfaceMove,
     private val tolerance: Tolerance,
     private val rename: (FaceName) -> FaceName = { it },
 ) {
+    /** The body without the faces the move closes up, the faces round each brought together ([Collapse]). */
+    private val body: Body = Collapse(whole, whole.faces.filter(move::closesUp).toSet()).result()
+
     private val facesOf: Map<Edge, List<Face>> =
         body.faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
 
@@ -76,6 +82,13 @@ internal class Resurfacing(
     private val edges: Map<Edge, Edge> = body.edges.associateWith(::moved)
 
     fun result(): Body {
+        if (body.isEmpty) {
+            fail(
+                FailureKind.INVALID_INPUT,
+                "the move closes every face up and leaves nothing of the volume",
+                remedy = "use a smaller distance",
+            )
+        }
         val moved = Body(
             body.faces.map { face ->
                 Face(

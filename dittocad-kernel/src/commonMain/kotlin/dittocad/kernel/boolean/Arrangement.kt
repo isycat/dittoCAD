@@ -8,6 +8,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.intersect
+import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -121,6 +122,7 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
     }
 
     private fun imprint(face: Face, other: Face): List<Cut> {
+        if (eitherSideOfAPlane(face, other)) return emptyList()
         val meeting = if (coincident(face, other, tolerance)) {
             SurfaceIntersection.Coincident
         } else {
@@ -139,6 +141,22 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
             is SurfaceIntersection.Curves -> (meeting.curves - meeting.touching.toSet()).flatMap {
                 section(it, face, other, meeting.crossings)
             }
+        }
+    }
+
+    /**
+     * Whether the two faces lie either side of a plane square to an axis, each reaching away from it, and so share no
+     * more than points of it: there each lies at its own farthest, on its boundary or touching the plane, so neither
+     * passes through the other and neither is cut. Their surfaces may meet beyond the faces all the same, and in no
+     * simple curve: two fillets that touch at one point lie on a cylinder and a torus that share a whole circle. Only
+     * faces whose boxes are their own, on surfaces met by formulas, are told apart so.
+     */
+    private fun eitherSideOfAPlane(face: Face, other: Face): Boolean {
+        if (face.surface.isSearched || other.surface.isSearched || coincident(face, other, tolerance)) return false
+        val (a, b) = face.extent to other.extent
+        return listOf<(Vec3) -> Double>(Vec3::x, Vec3::y, Vec3::z).any { along ->
+            val shared = minOf(along(a.max), along(b.max)) - maxOf(along(a.min), along(b.min))
+            shared <= tolerance.linear && along(a.max) - along(a.min) > tolerance.linear && along(b.max) - along(b.min) > tolerance.linear
         }
     }
 

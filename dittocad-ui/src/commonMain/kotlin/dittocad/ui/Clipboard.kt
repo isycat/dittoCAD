@@ -119,6 +119,7 @@ private fun renamed(
         is SketchConstraint.Radius -> constraint.copy(curve = c(constraint.curve))
         is SketchConstraint.Angle -> constraint.copy(a = c(constraint.a), b = c(constraint.b))
         is SketchConstraint.Offset -> constraint.copy(curve = c(constraint.curve), from = c(constraint.from))
+        is SketchConstraint.UsesEdge -> constraint.copy(curve = c(constraint.curve))
     }
 }
 

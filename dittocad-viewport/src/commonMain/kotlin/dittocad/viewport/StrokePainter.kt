@@ -1,6 +1,5 @@
 package dittocad.viewport
 
-import dittocad.kernel.math.Vec3
 import kotlin.math.max
 
 /**
@@ -20,18 +19,15 @@ internal class StrokePainter(private val view: View, private val look: Look) {
     private val negative = Rows(doubleArrayOf(0.0, -solid, -outer), doubleArrayOf(1.0, 1.0, 0.0))
 
     /**
-     * Paints [stroke] in [color], squared off at its start and end as [capsFrom] and [capsTo] say: the whole line, or where [side]
-     * is not zero, the half on the side of the plane it lies along that [side] points out of. That half lies wholly on the plane's side of the line the plane shows as, along that line,
-     * even for a piece of the stroke that runs towards the eye and shows as hardly more than a point.
+     * Paints [stroke], number [code] of its order, in [color], as [halves] says: squared off at its start and end where
+     * its caps are, the whole line, or where its side is not zero, the half on the side of the plane it lies along that
+     * the side points out of. That half lies wholly on the plane's side of the line the plane shows as, along that
+     * line, even for a piece of the stroke that runs towards the eye and shows as hardly more than a point.
      */
-    fun paint(
-        stroke: Stroke,
-        color: Int,
-        out: Out,
-        side: Vec3 = Vec3.ZERO,
-        capsFrom: Boolean = stroke.capsFrom,
-        capsTo: Boolean = stroke.capsTo,
-    ) {
+    fun paint(stroke: Stroke, color: Int, out: Out, halves: Halves, code: Int) {
+        val side = halves.side
+        val capsFrom = halves.capsFrom
+        val capsTo = halves.capsTo
         if (!ends(stroke)) return
         val dx = bx - ax
         val dy = by - ay
@@ -76,14 +72,17 @@ internal class StrokePainter(private val view: View, private val look: Look) {
             val far = rows.offsets[row + 1].toFloat()
             val nearColor = withAlpha(color, rows.opacity[row])
             val farColor = withAlpha(color, rows.opacity[row + 1])
+            val nearAlpha = rows.opacity[row].toFloat()
+            val farAlpha = rows.opacity[row + 1].toFloat()
+            val source = -1 - code
             // One band of the line, between two rows of corners, as two triangles.
-            out.corner(startX + acrossX * near, startY + acrossY * near, nearColor)
-            out.corner(startX + acrossX * far, startY + acrossY * far, farColor)
-            out.corner(endX + acrossX * far, endY + acrossY * far, farColor)
+            out.corner(startX + acrossX * near, startY + acrossY * near, nearColor, source, nearAlpha)
+            out.corner(startX + acrossX * far, startY + acrossY * far, farColor, source, farAlpha)
+            out.corner(endX + acrossX * far, endY + acrossY * far, farColor, source, farAlpha)
             out.triangle(0)
-            out.corner(startX + acrossX * near, startY + acrossY * near, nearColor)
-            out.corner(endX + acrossX * far, endY + acrossY * far, farColor)
-            out.corner(endX + acrossX * near, endY + acrossY * near, nearColor)
+            out.corner(startX + acrossX * near, startY + acrossY * near, nearColor, source, nearAlpha)
+            out.corner(endX + acrossX * far, endY + acrossY * far, farColor, source, farAlpha)
+            out.corner(endX + acrossX * near, endY + acrossY * near, nearColor, source, nearAlpha)
             out.triangle(0)
         }
     }

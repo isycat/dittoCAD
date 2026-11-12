@@ -442,8 +442,10 @@ private fun TreeRow(
     // A slow second click on the row already selected renames it in place, once no second click makes it a double.
     var wasSelected by remember { mutableStateOf(false) }
     var renameLater by remember { mutableStateOf<Job?>(null) }
-    // Shift or Ctrl held at the press adds the row to what is picked, or takes it out, as Shift does on the model.
-    var adding by remember { mutableStateOf(false) }
+    // Held at the press, Ctrl (Cmd on a Mac) adds the row to what is picked or takes it out, and Shift picks every row
+    // drawn from the anchor to it, as in any file list (report 349).
+    var toggling by remember { mutableStateOf(false) }
+    var ranging by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var origin by remember { mutableStateOf(Offset.Zero) }
     val menu = LocalRowMenu.current
@@ -477,7 +479,8 @@ private fun TreeRow(
                             } else {
                                 val at = event.changes.first().uptimeMillis
                                 again = lastPress?.let { at - it <= doubleClick } == true
-                                adding = event.keyboardModifiers.let { it.isShiftPressed || it.isCtrlPressed || it.isMetaPressed }
+                                toggling = event.keyboardModifiers.let { it.isCtrlPressed || it.isMetaPressed }
+                                ranging = event.keyboardModifiers.isShiftPressed
                                 lastPress = at
                                 wasSelected = session.view.selection == stands
                                 pressedAt = event.changes.first().position
@@ -520,8 +523,14 @@ private fun TreeRow(
             .pointerTarget()
             .clickable {
                 renameLater?.cancel()
+                val pickable = stands is Selection.Element || stands is Selection.Feature
+                if (!(ranging && pickable)) session.view.shownRows.anchor = stands
                 when {
-                    adding && (stands is Selection.Element || stands is Selection.Feature) -> {
+                    ranging && pickable -> {
+                        lastPress = null
+                        session.pickRowsTo(stands, keeping = toggling)
+                    }
+                    toggling && pickable -> {
                         lastPress = null
                         session.view.select(toggledRow(session.view.selection, stands))
                     }

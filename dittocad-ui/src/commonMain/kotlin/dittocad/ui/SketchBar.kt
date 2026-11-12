@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCut
+import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.FilterNone
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.LineStyle
@@ -64,17 +65,16 @@ fun RowScope.SketchActions(workspace: Workspace, session: Session) {
         }
     }
     Divider()
+    // Lit while waiting for what it needs; never greyed out for want of picks (report 351).
     ConstraintKind.entries.forEach { kind ->
-        val constraint = SketchCommands.constraintFor(kind, session, feature)
         val command = SketchCommands.constraintCommand(kind)
-        ToolButton(kind.icon, kind.title + keysOf(workspace, command), lit = false, enabled = constraint != null) {
-            constraint?.let { session.constrain(feature, it) }
-        }
+        ToolButton(kind.icon, kind.title + keysOf(workspace, command), lit = mode.arming == kind) { workspace.runCommand(command) }
     }
     ToolButton(Icons.Outlined.LineStyle, "Construction" + keysOf(workspace, SketchCommands.CONSTRUCTION), lit = mode.construction) {
         workspace.runCommand(SketchCommands.CONSTRUCTION)
     }
     listOf(
+        SketchCommands.USE_OUTLINE to Icons.Outlined.CropFree,
         SketchCommands.OFFSET to Icons.Outlined.FilterNone,
         SketchCommands.MIRROR to Icons.Outlined.Flip,
         SketchCommands.SPLIT to Icons.AutoMirrored.Outlined.CallSplit,
@@ -214,6 +214,32 @@ fun Session.constrain(feature: FeatureId, constraint: SketchConstraint) {
     editSketch(feature) { it.constrained(constraint) }
     view.sketch.added = index
     view.sketch.pick(null, adding = false)
+}
+
+/**
+ * Adds the constraint of [kind] that what is picked in sketch [feature] makes; where the picks make none, waits for
+ * what it needs, keeping the picks that are a start on it, or with [kind] already waiting stops waiting.
+ */
+fun Session.constrainOrArm(kind: ConstraintKind, feature: FeatureId) {
+    val mode = view.sketch
+    val made = SketchCommands.constraintFor(kind, this, feature)
+    val sketch = sketchOf(this, feature)
+    val solved = evaluation.sketches[feature]
+    when {
+        made != null -> constrain(feature, made)
+        mode.arming == kind -> mode.arm(null)
+        sketch != null && solved != null -> {
+            val kept = mode.picked.takeIf { kind.accepts(it, sketch, solved) }.orEmpty()
+            mode.arm(kind)
+            if (kept != mode.picked) mode.picked = kept
+        }
+    }
+}
+
+/** Adds the constraint the armed tool's picks in sketch [feature] make, if they make one. */
+fun Session.constrainArmed(feature: FeatureId) {
+    val kind = view.sketch.arming ?: return
+    SketchCommands.constraintFor(kind, this, feature)?.let { constrain(feature, it) }
 }
 
 private val DIVIDER = 28.dp

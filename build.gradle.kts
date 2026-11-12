@@ -147,6 +147,12 @@ subprojects {
         dependsOn(tasks.matching { it.name == "detekt" })
     }
     slowestTests { mustRunAfter(tasks.withType<AbstractTestTask>()) }
+    // What a landing checks of one module when no browser code changed (tools/check.ps1): lint and the JVM tests.
+    tasks.register("jvmCheck") {
+        group = "verification"
+        description = "Lints this module and runs its tests on the JVM."
+        dependsOn(tasks.matching { it.name in setOf("ktlintCheck", "detekt", "test", "jvmTest") })
+    }
     // What a landing checks of one module (tools/check.ps1): its lint and its tests, on the JVM and in V8.
     tasks.register("moduleCheck") {
         group = "verification"

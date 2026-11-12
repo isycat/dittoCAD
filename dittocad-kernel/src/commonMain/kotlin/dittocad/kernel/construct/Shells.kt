@@ -17,11 +17,12 @@ import kotlin.math.round
 object Shells {
     /**
      * [body] with every face moved [distance] along its outward normal, out for a positive distance and in for a
-     * negative one, its faces keeping their names. The offset keeps the body's topology: one that would close faces up
-     * or turn them inside out is not built yet.
+     * negative one, its faces keeping their names. A curved face whose radius the distance takes to nothing closes up:
+     * a fillet into the sharp edge it rounded, a hole filled, a pin gone. An offset that would close a flat face up or
+     * turn the body inside out is not built yet.
      */
     fun offset(body: Body, distance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
-        outcomeOf { Resurfacing(body, OffsetMove({ distance }, tolerance), tolerance).result() }
+        outcomeOf { Resurfacing(body, OffsetMove({ distance }, tolerance, closing = true), tolerance).result() }
 
     /**
      * [body] with its faces named [faces] drafted by [angle] radians for pulling from a mould along [neutral]'s normal:
@@ -89,7 +90,8 @@ object Shells {
     /**
      * [body] hollowed to walls [thickness] thick: what lies within [thickness] of its outside kept, the rest cut away,
      * and the faces named [open] taken off so the hollow opens there. The hollow's faces are named after [name] and the
-     * faces they lie behind.
+     * faces they lie behind. A fillet no larger than the walls are thick closes up in the hollow, whose faces meet
+     * there in a sharp edge.
      */
     fun shell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
         outcomeOf {
@@ -101,7 +103,7 @@ object Shells {
                 fail(FailureKind.INVALID_INPUT, "the faces ${missing.joinToString()} to open are not faces of the body")
             }
             // The faces to open move out as the rest move in, so the hollow reaches through them.
-            val move = OffsetMove({ face -> if (face.name in open) thickness else -thickness }, tolerance)
+            val move = OffsetMove({ face -> if (face.name in open) thickness else -thickness }, tolerance, closing = true)
             val hollow = Resurfacing(body, move, tolerance) {
                 FaceName("$name.${it.value}")
             }.result()

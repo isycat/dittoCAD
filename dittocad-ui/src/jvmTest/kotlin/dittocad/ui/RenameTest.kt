@@ -5,7 +5,10 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -105,6 +108,52 @@ class RenameTest {
         val names = session.parametersOf(ParameterScope.OfPart(session.active)).map { it.name }
         assertTrue("depth" in names && "thickness" !in names, "$names")
         assertTrue(session.part.features.none { "thickness" in it.definition.toString() }, "what read it follows")
+    }
+
+    @Test
+    fun aDoubleClickOnAParametersNameRenamesItInPlaceRefusingANameItCannotTake() = runComposeUiTest {
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
+        val session = checkNotNull(workspace.front)
+        setContent { App(workspace) }
+        session.view.select(Selection.Part(session.active))
+        waitForIdle()
+        val scope = ParameterScope.OfPart(session.active)
+        val before = session.document
+        onNodeWithTag("$PARAMETER_NAME:thickness").performMouseInput { doubleClick(center) }
+        waitForIdle()
+        onNodeWithTag(PARAMETER_RENAME).assertIsFocused()
+        // Escape puts the name back, changing nothing.
+        onNodeWithTag(PARAMETER_RENAME).performTextReplacement("depth")
+        onNodeWithTag(PARAMETER_RENAME).performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        onNodeWithTag(PARAMETER_RENAME).assertDoesNotExist()
+        assertEquals(before, session.document, "Escape renames nothing")
+        // A name already taken, and one that is no name, are refused with why; Enter takes neither.
+        onNodeWithTag("$PARAMETER_NAME:thickness").performMouseInput { doubleClick(center) }
+        waitForIdle()
+        onNodeWithTag(PARAMETER_RENAME).performTextReplacement("hole")
+        onNodeWithTag(PARAMETER_RENAME_PROBLEM).assertTextEquals("hole is already a parameter")
+        onNodeWithTag(PARAMETER_RENAME).performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        onNodeWithTag(PARAMETER_RENAME).assertIsFocused()
+        onNodeWithTag(PARAMETER_RENAME).performTextReplacement("2wide")
+        onNodeWithTag(PARAMETER_RENAME_PROBLEM).assertTextEquals("'2wide' is not a name: a letter or _, then letters, digits or _")
+        onNodeWithTag(PARAMETER_RENAME).performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        assertEquals(before, session.document, "a refused name renames nothing")
+        // A name it can take: Enter renames it, and every expression that read it reads the new name.
+        onNodeWithTag(PARAMETER_RENAME).performTextReplacement("depth")
+        onNodeWithTag(PARAMETER_RENAME_PROBLEM).assertDoesNotExist()
+        onNodeWithTag(PARAMETER_RENAME).performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        onNodeWithTag(PARAMETER_RENAME).assertDoesNotExist()
+        val names = session.parametersOf(scope).map { it.name }
+        assertTrue("depth" in names && "thickness" !in names, "$names")
+        val read = before.parts.single { it.id == session.active }.features.count { "thickness" in it.definition.toString() }
+        assertTrue(read > 0, "the sample reads thickness somewhere")
+        assertTrue(session.part.features.none { "thickness" in it.definition.toString() }, "what read it follows")
+        assertEquals(read, session.part.features.count { "depth" in it.definition.toString() })
+        onNodeWithTag("$PARAMETER_NAME:depth").assertExists()
     }
 
     private companion object {

@@ -1,6 +1,7 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
@@ -107,15 +108,64 @@ class ShellTest {
         )
     }
 
+    private fun uprights(body: Body) =
+        (0..3).flatMap { Blends.edgesBetween(body, FaceName("box.side$it"), FaceName("box.side${(it + 1) % 4}")) }
+
+    private fun rim(body: Body, end: String) = (0..3).flatMap { Blends.edgesBetween(body, FaceName("box.$end"), FaceName("box.side$it")) }
+
+    /**
+     * Report 347: a sketch extruded, its edges filleted, then shelled, whole or with a face taken off, was refused with
+     * "an offset that closes a curved face up ... is not built yet". A fillet no larger than the walls are thick closes
+     * up inside the hollow: its two faces meet there in a sharp edge, as they would had the edge never been rounded, so
+     * the hollow is the block's own, 3 in from every side, whatever was rounded outside: the upright edges, the top
+     * rim, or every edge with a ball at each corner; at a radius of 2 under walls of 3, and at 3, where it just closes.
+     */
     @Test
-    fun anOffsetThatClosesAFaceUpIsNotBuiltYet() {
-        val body = block()
-        val upright = (0..3).flatMap { Blends.edgesBetween(body, FaceName("box.side$it"), FaceName("box.side${(it + 1) % 4}")) }
-        val rounded: Body = Blends.fillet(body, upright, 2.0, "f").orThrow()
-        val vanishing = assertIs<Outcome.Failed>(Shells.shell(rounded, 3.0, emptySet(), "s"))
-        assertEquals(FailureKind.UNSUPPORTED_GEOMETRY, vanishing.failure.kind)
-        assertTrue("not built yet" in vanishing.failure.message, vanishing.failure.message)
+    fun aFilletNoLargerThanTheWallsCloseUpIntoTheHollowsSharpEdges() {
+        val block = block()
+        val rounded = { radius: Double ->
+            mapOf(
+                "the upright edges" to uprights(block),
+                "the top rim" to rim(block, "top"),
+                "every edge" to uprights(block) + rim(block, "top") + rim(block, "bottom"),
+            ).mapValues { (_, edges) -> Blends.fillet(block, edges, radius, "f").orThrow() }
+        }
+        listOf(2.0, 3.0).forEach { radius ->
+            rounded(radius).forEach { (what, body) ->
+                val outside = checkedProperties(body).volume
+                val closed = Shells.shell(body, 3.0, emptySet(), "s").orThrow()
+                assertNear(outside - 34.0 * 24.0 * 14.0, checkedProperties(closed).volume, what = "$what rounded $radius, shelled whole")
+                assertEquals(2, closed.shells.size, "the outside and the hollow's walls")
+                val walls = closed.faces.count { it.name.value.startsWith("s.") }
+                assertEquals(6, walls, "the hollow of $what rounded $radius has six flat walls")
+                val open = Shells.shell(body, 3.0, setOf(FaceName("box.bottom")), "s").orThrow()
+                assertNear(outside - 34.0 * 24.0 * 17.0, checkedProperties(open).volume, what = "$what rounded $radius, open below")
+            }
+        }
+    }
+
+    /**
+     * A pin of radius 2 standing 5 on the block is eaten by walls 3 thick: the hollow is the block's alone, and the pin
+     * stays solid. A hole of radius 2 through the block is filled by an offset of 3 outwards: the block grown, whole.
+     */
+    @Test
+    fun aPinThinnerThanTheWallsStaysSolidAndAHoleNarrowerThanAnOffsetIsFilled() {
+        val pin = cylinder(2.0, 5.0, Frame(Vec3(20.0, 15.0, 20.0), Vec3.X, Vec3.Y), "pin")
+        val pinned = Booleans.union(block(), pin).orThrow()
+        val shelled = Shells.shell(pinned, 3.0, emptySet(), "s").orThrow()
+        assertNear(24000.0 + PI * 4.0 * 5.0 - 34.0 * 24.0 * 14.0, checkedProperties(shelled).volume, what = "the pinned block shelled")
+        val drill = cylinder(2.0, 30.0, Frame(Vec3(20.0, 15.0, -5.0), Vec3.X, Vec3.Y), "hole")
+        val drilled = Booleans.subtract(block(), drill).orThrow()
+        assertNear(46.0 * 36.0 * 26.0, checkedProperties(Shells.offset(drilled, 3.0).orThrow()).volume, what = "the drilled block out by 3")
+    }
+
+    /** An offset inwards by more than half a block's height would turn it inside out; one that eats a whole rod leaves nothing. */
+    @Test
+    fun anOffsetThatTurnsABodyInsideOutOrLeavesNothingIsRefused() {
         val inverted = assertIs<Outcome.Failed>(Shells.offset(box(40.0, 30.0, 10.0), -6.0))
         assertTrue("not built yet" in inverted.failure.message, inverted.failure.message)
+        val eaten = assertIs<Outcome.Failed>(Shells.offset(cylinder(2.0, 30.0), -3.0))
+        assertEquals(FailureKind.INVALID_INPUT, eaten.failure.kind, eaten.failure.message)
+        assertTrue("leaves nothing" in eaten.failure.message, eaten.failure.message)
     }
 }

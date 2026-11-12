@@ -90,6 +90,9 @@ private fun modelTimings(): List<Timing> {
     )
 }
 
+/** How far, in radians, a view is turned between paints, so each paints afresh. */
+private const val TURN = 1e-3
+
 private const val BLOCK_SCRIPT = "val size by param(40.mm)\nvolume(\"block\", box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
 
 private const val COMB_SCRIPT = "val pitch by param(12.mm)\n" +
@@ -276,13 +279,16 @@ private fun viewportTimings(): List<Timing> {
     val gridOrder = DepthOrder.of(grid)
     val painter = Painter(order)
     val gridPainter = Painter(gridOrder)
+    // A painter gives the frame it painted last for the same view: each run turns the view a hair, so each paints.
+    var turns = 0
+    fun turned(camera: Camera) = camera.copy(yaw = camera.yaw + TURN * (++turns % 2))
     return listOf(
         time("render 1440 x 900 frame on the CPU", warmups = 3, runs = 10) {
             Rasterizer().render(scene, camera, FRAME_WIDTH, FRAME_HEIGHT)
         },
         time("order the drilled plate for painting (${order.triangleCount} triangles)") { DepthOrder.of(scene) },
         time("paint a 1440 x 900 view of the drilled plate for the GPU", warmups = 20, runs = 200) {
-            painter.paint(camera, FRAME_WIDTH, FRAME_HEIGHT, look)
+            painter.paint(turned(camera), FRAME_WIDTH, FRAME_HEIGHT, look)
         },
         time("order $GRID_PLATES x $GRID_PLATES drilled plates (${gridOrder.triangleCount} triangles)", warmups = 2, runs = 5) {
             DepthOrder.of(grid)
@@ -294,7 +300,7 @@ private fun viewportTimings(): List<Timing> {
             DepthOrder.of(Scene(listOf(remeshed) + grid.bodies.drop(1)), previous = gridOrder)
         },
         time("paint a 1440 x 900 view of $GRID_PLATES x $GRID_PLATES drilled plates for the GPU", warmups = 10, runs = 50) {
-            gridPainter.paint(gridCamera, FRAME_WIDTH, FRAME_HEIGHT, look)
+            gridPainter.paint(turned(gridCamera), FRAME_WIDTH, FRAME_HEIGHT, look)
         },
     )
 }

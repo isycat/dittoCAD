@@ -18,36 +18,54 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import kotlin.math.abs
-import kotlin.math.sqrt
 
-/** Each face moved along its outward normal by [distanceOf] it, onto its surface's offset. */
-internal class OffsetMove(private val distances: (Face) -> Double, private val tolerance: Tolerance) : SurfaceMove {
+/**
+ * Each face moved along its outward normal by [distanceOf] it, onto its surface's offset. Where every face moves as one,
+ * an offset or a shell's hollow, a curved face whose radius the move takes to nothing closes up and the faces round it
+ * meet ([closing]); a face moved alone does not, since the faces round it stay and would not meet where it was.
+ */
+internal class OffsetMove(
+    private val distances: (Face) -> Double,
+    private val tolerance: Tolerance,
+    private val closing: Boolean = false,
+) : SurfaceMove {
     override fun distanceOf(face: Face): Double = distances(face)
 
-    /** [face]'s surface moved by its distance along its outward normal, which is its natural normal or that turned round. */
-    override fun surfaceOf(face: Face): Surface {
+    /** The radius [face]'s surface has once moved, where it has one that the move takes towards nothing. */
+    private fun radiusOf(face: Face): Double? {
         val along = distances(face) * if (face.forward) 1.0 else -1.0
-        val radius = when (val surface = face.surface) {
-            is Plane -> null
+        return when (val surface = face.surface) {
             is Cylinder -> surface.radius + along
             is Sphere -> surface.radius + along
             is Torus -> surface.minor + along
             is Pipe -> surface.radius + along
-            is Cone -> surface.radius + along * sqrt(1.0 + surface.slope * surface.slope)
-            else -> fail(
+            else -> null
+        }
+    }
+
+    /** A curved face closes up where the move takes its radius to nothing or past it. */
+    override fun closesUp(face: Face): Boolean = closing && shut(face)
+
+    private fun shut(face: Face): Boolean = radiusOf(face)?.let { it <= tolerance.linear } ?: false
+
+    /** [face]'s surface moved by its distance along its outward normal, which is its natural normal or that turned round. */
+    override fun surfaceOf(face: Face): Surface {
+        val surface = face.surface
+        if (surface !is Plane && surface !is Cone && radiusOf(face) == null) {
+            fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
                 "offsetting a ${surface::class.simpleName} face (a chamfer across a curved edge, a set-back corner) is not built yet",
                 faces = listOf(face.name),
             )
         }
-        if (radius != null && face.surface !is Cone && radius <= tolerance.linear) {
+        if (shut(face)) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
-                "an offset that closes a curved face up, as one of radius no larger than the distance, is not built yet",
+                "a move of one face that closes a curved face up, as one of radius no larger than the distance, is not built yet",
                 faces = listOf(face.name),
             )
         }
-        return face.surface.offset(along)
+        return surface.offset(distances(face) * if (face.forward) 1.0 else -1.0)
     }
 
     /**

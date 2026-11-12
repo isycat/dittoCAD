@@ -80,7 +80,9 @@ class ScalingTest {
         val painter = Painter(DepthOrder.of(shown))
         val look = Look(List(shown.faces.size + 1) { null }, Rgb(0, 0, 0), LINE_WIDTH)
         val camera = framed(shown)
-        return { painter.paint(camera, SIZE.first, SIZE.second, look) }
+        // A painter gives the frame it painted last for the same view: each run turns the view a hair, so each paints.
+        var turns = 0
+        return { painter.paint(camera.copy(yaw = camera.yaw + TURN * (++turns % 2)), SIZE.first, SIZE.second, look) }
     }
 
     /** A camera that shows the whole of [shown], as the window does when a part opens, so each part is seen whole. */
@@ -139,6 +141,7 @@ class ScalingTest {
         const val ACROSS = 30
         const val SNAP = 8f
         const val LINE_WIDTH = 1.5
+        const val TURN = 1e-3
         val SIZE = 1600 to 1000
         const val WARMUPS = 5
         const val RUNS = 7

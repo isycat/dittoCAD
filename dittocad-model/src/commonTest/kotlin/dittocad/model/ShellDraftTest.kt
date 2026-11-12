@@ -65,6 +65,27 @@ class ShellDraftTest {
         )
     }
 
+    /**
+     * Report 347: a sketch extruded, its upright edges filleted 2 mm, then shelled 3 mm, whole or open at a face, was
+     * refused ("an offset that closes a curved face up ... is not built yet"). The fillets close up inside the hollow,
+     * whose corners are sharp: the block's own hollow under the rounded outside. The same at 3 mm, where they just close.
+     */
+    @Test
+    fun aShellThickerThanAFilletsRadiusHasAHollowWithSharpCorners() {
+        val (part, block) = block()
+        val upright = (0..3).map {
+            EdgeReference(FaceReference("${block.value}.side$it"), FaceReference("${block.value}.side${(it + 1) % 4}"))
+        }
+        listOf(2.0, 3.0).forEach { radius ->
+            val (rounded, _) = part.adding("round", FeatureDefinition.Blend(upright, "$radius mm"))
+            val outside = (40.0 * 30.0 - (4 - PI) * radius * radius) * 20.0
+            val (whole, _) = rounded.adding("shell", FeatureDefinition.Shell("3 mm", bodies = listOf(BodyId(block.value))))
+            assertNear(outside - 34.0 * 24.0 * 14.0, volumeOf(evaluate(whole), block), "rounded $radius, shelled whole")
+            val (open, _) = rounded.adding("shell", FeatureDefinition.Shell("3 mm", open = listOf(FaceReference("${block.value}.top"))))
+            assertNear(outside - 34.0 * 24.0 * 17.0, volumeOf(evaluate(open), block), "rounded $radius, open at the top")
+        }
+    }
+
     @Test
     fun aBlocksSidesDraftedNarrowItUpwards() {
         val (part, block) = block()

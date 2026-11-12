@@ -97,7 +97,7 @@ internal fun kindOf(constraint: SketchConstraint): ConstraintKind = when (constr
     is SketchConstraint.Tangent -> ConstraintKind.TANGENT
     is SketchConstraint.Coincident -> ConstraintKind.COINCIDENT
     is SketchConstraint.OnCurve -> ConstraintKind.ON_CURVE
-    is SketchConstraint.Fixed -> ConstraintKind.FIXED
+    is SketchConstraint.Fixed, is SketchConstraint.UsesEdge -> ConstraintKind.FIXED
     is SketchConstraint.Distance, is SketchConstraint.HorizontalDistance,
     is SketchConstraint.VerticalDistance, is SketchConstraint.Radius, is SketchConstraint.Angle, is SketchConstraint.Offset,
     -> ConstraintKind.DIMENSION

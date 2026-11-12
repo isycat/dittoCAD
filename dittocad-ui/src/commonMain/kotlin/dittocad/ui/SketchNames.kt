@@ -56,6 +56,7 @@ class SketchNames(private val sketch: SketchDefinition, private val solved: Solv
         is SketchConstraint.Radius -> "Radius ${constraint.value} of ${lower(curve(constraint.curve))}"
         is SketchConstraint.Offset -> "${curve(constraint.curve)} ${constraint.value} off ${lower(curve(constraint.from))}"
         is SketchConstraint.Angle -> "Angle ${constraint.value} from ${lower(curve(constraint.a))} to ${lower(curve(constraint.b))}"
+        is SketchConstraint.UsesEdge -> "${curve(constraint.curve)} on the model's edge"
     }
 
     private fun radius(id: SketchCurveId): String = solved?.geometry?.radii?.get(id)?.let { " R ${length(it)}" }.orEmpty()

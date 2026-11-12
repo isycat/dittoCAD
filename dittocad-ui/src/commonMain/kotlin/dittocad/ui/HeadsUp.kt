@@ -29,6 +29,7 @@ fun HeadsUp(session: Session, modifier: Modifier) {
     when {
         view.sketch.typed != null -> Readout(checkNotNull(view.sketch.typed), null, modifier)
         view.sketch.placing -> Readout(placingText(view.sketch.aimed, session::nameOf), null, modifier)
+        view.sketch.arming != null -> Readout(checkNotNull(view.sketch.arming).title, null, modifier)
         view.pickingCurves != null -> Readout(PICK_PATH, null, modifier)
         view.pickingFace != null -> {
             val text = when (session.part.featureOrNull(view.pickingFace)?.definition) {

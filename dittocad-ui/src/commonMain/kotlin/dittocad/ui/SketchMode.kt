@@ -98,6 +98,13 @@ class SketchMode(private val changed: () -> Unit = {}) {
     var tool: SketchTool by mutableStateOf(SketchTool.SELECT)
         private set
 
+    /**
+     * The constraint waiting for what it needs, picked with the selection tool, while one is: it is added as soon as the
+     * picks make it and waits again for the next, until another tool is taken or Escape.
+     */
+    var arming: ConstraintKind? by mutableStateOf(null)
+        private set
+
     /** Where the tool has been clicked for the curve it is drawing; empty between curves. */
     var placed: List<Placed> by mutableStateOf(emptyList())
     var pointer: Vec2? by mutableStateOf(null)
@@ -163,11 +170,18 @@ class SketchMode(private val changed: () -> Unit = {}) {
     /** Draws with [next] from here on, from its first click. */
     fun use(next: SketchTool) {
         tool = next
+        arming = null
         placed = emptyList()
         typed = null
         arcRadius = null
         hovered = null
         trimming = null
+    }
+
+    /** Waits for what a constraint of [kind] needs, picking with the selection tool; null stops waiting. */
+    fun arm(kind: ConstraintKind?) {
+        use(SketchTool.SELECT)
+        arming = kind
     }
 
     /** Picks [item], or with [adding] adds it to what is picked or takes it out; null picks nothing. */

@@ -39,6 +39,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -101,7 +102,9 @@ private fun ParameterRow(
             session.view.goingTo = null
         }
     }
-    Box(Modifier.hoverable(pointer).testTag("$PARAMETER_ROW:${parameter.name}")) {
+    // Why the name being typed over it cannot be taken, shown under the row while it is renamed.
+    var renameProblem by remember { mutableStateOf<String?>(null) }
+    Column(Modifier.hoverable(pointer).testTag("$PARAMETER_ROW:${parameter.name}")) {
         NumberField(
             parameter.name,
             parameter.expression,
@@ -113,7 +116,7 @@ private fun ParameterRow(
             ),
             { session.setParameter(scope, parameter.name, it) },
             Modifier.focusRequester(focus),
-            name = { place -> ParameterName(session, scope, parameter, place) },
+            name = { place -> ParameterName(session, scope, parameter, place) { renameProblem = it } },
             action = {
                 if (pointed && !isNumber(parameter.expression)) {
                     InFieldButton(Icons.Outlined.Calculate, "Resolve ${parameter.name}") { session.resolveParameter(scope, parameter.name) }
@@ -125,6 +128,14 @@ private fun ParameterRow(
                 }
             },
         )
+        renameProblem?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(start = LABEL_WIDTH, bottom = 3.dp).testTag(PARAMETER_RENAME_PROBLEM),
+            )
+        }
     }
 }
 
@@ -271,20 +282,38 @@ private fun isNumber(expression: String): Boolean = parseMaths(expression).value
 /**
  * A parameter's name, with its own menu on the right button, as everything named has (owner report 278): Rename, which
  * turns the name into a field holding it selected, checked as it is typed, taken by Enter or by leaving it, and put
- * back by Escape; Resolve, where its value is an expression; and Remove.
+ * back by Escape; Resolve, where its value is an expression; and Remove. A double click on the name renames it as
+ * Rename does (report 348). Why a typed name cannot be taken goes to [problem] as it is typed, null while it can.
  */
 @Composable
-private fun ParameterName(session: Session, scope: ParameterScope, parameter: Parameter, modifier: Modifier) {
+private fun ParameterName(session: Session, scope: ParameterScope, parameter: Parameter, modifier: Modifier, problem: (String?) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
-    if (renaming) return ParameterRenameField(session, scope, parameter.name, modifier) { renaming = false }
+    if (renaming) {
+        return ParameterRenameField(session, scope, parameter.name, modifier, problem) {
+            renaming = false
+            problem(null)
+        }
+    }
     val opens = Modifier.pointerInput(Unit) {
+        // When the last press of the main button came: a second soon after it makes a double click.
+        var lastPress: Long? = null
         awaitPointerEventScope {
             while (true) {
                 val event = awaitPointerEvent()
-                if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                if (event.type != PointerEventType.Press) continue
+                if (event.buttons.isSecondaryPressed) {
                     event.changes.forEach { it.consume() }
                     menu = true
+                } else if (event.buttons.isPrimaryPressed) {
+                    val at = event.changes.first().uptimeMillis
+                    if (lastPress?.let { at - it <= viewConfiguration.doubleTapTimeoutMillis } == true) {
+                        event.changes.forEach { it.consume() }
+                        lastPress = null
+                        renaming = true
+                    } else {
+                        lastPress = at
+                    }
                 }
             }
         }
@@ -317,32 +346,46 @@ private fun ParameterName(session: Session, scope: ParameterScope, parameter: Pa
 
 /** [from]'s name in a field, all of it selected, to rename the parameter to what is typed where that is a name it can take. */
 @Composable
-private fun ParameterRenameField(session: Session, scope: ParameterScope, from: String, modifier: Modifier, done: () -> Unit) {
+private fun ParameterRenameField(
+    session: Session,
+    scope: ParameterScope,
+    from: String,
+    modifier: Modifier,
+    shows: (String?) -> Unit,
+    done: () -> Unit,
+) {
     var value by remember { mutableStateOf(TextFieldValue(from, TextRange(0, from.length))) }
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val to = value.text.trim()
     val problem = if (to == from) null else session.parameterRenameProblem(scope, from, to)
-    fun take() {
-        if (to != from && problem == null) session.renameParameter(scope, from, to)
+    LaunchedEffect(problem) { shows(problem) }
+    // Once taken or put back, the field is done with: the focus it loses as it goes takes nothing (Escape renamed).
+    var over by remember { mutableStateOf(false) }
+    fun finish(taking: Boolean) {
+        if (over) return
+        over = true
+        if (taking && to != from && problem == null) session.renameParameter(scope, from, to)
         done()
     }
+    fun take() = finish(taking = true)
     val home = LocalHome.current
     Field(
         value,
         { value = it },
-        modifier.focusRequester(focus).valueKeys(home, take = { if (problem == null) take() }, putBack = done)
+        modifier.focusRequester(focus).valueKeys(home, take = { if (problem == null) take() }, putBack = { finish(taking = false) })
             .testTag(PARAMETER_RENAME)
             .onFocusChanged { state ->
                 // Leaving takes the name where it can be taken, and puts it back where it cannot.
-                if (focused && !state.isFocused) if (problem == null) take() else done()
+                if (focused && !state.isFocused) finish(taking = problem == null)
                 focused = state.isFocused
             },
         FieldLook(invalid = problem != null),
     )
 }
 
-/** Marks a parameter's name, with its menu, and the field it is renamed in. */
+/** Marks a parameter's name, with its menu, the field it is renamed in, and why what is typed there cannot be taken. */
 const val PARAMETER_NAME = "parameter-name"
 const val PARAMETER_RENAME = "parameter-rename"
+const val PARAMETER_RENAME_PROBLEM = "parameter-rename-problem"

@@ -247,6 +247,11 @@ object Commands {
             view.pickingCurves != null -> view.pickingCurves = null
             sketch.placing -> sketch.place(false)
             sketch.feature != null && sketch.placed.isNotEmpty() -> sketch.placed = emptyList()
+            // A constraint waiting for its picks stops waiting, and lets go of those it had.
+            sketch.feature != null && sketch.arming != null -> {
+                sketch.arm(null)
+                sketch.pick(null, adding = false)
+            }
             sketch.feature != null && sketch.picked.isNotEmpty() -> sketch.pick(null, adding = false)
             sketch.feature != null && sketch.tool != SketchTool.SELECT -> sketch.use(SketchTool.SELECT)
             sketch.feature != null -> sketch.open(null)
@@ -289,10 +294,10 @@ object Commands {
         },
         // The arrow keys step through the elements panel's rows as they are drawn (report 343).
         Command(ROW_UP, "Select the row above", EDIT, Icons.Outlined.KeyboardArrowUp, available = { it.steps(-1) }) {
-            it.session.view.select(checkNotNull(it.session.rowStep(-1)))
+            it.session.stepRow(-1)
         },
         Command(ROW_DOWN, "Select the row below", EDIT, Icons.Outlined.KeyboardArrowDown, available = { it.steps(1) }) {
-            it.session.view.select(checkNotNull(it.session.rowStep(1)))
+            it.session.stepRow(1)
         },
         // What is picked, copied and pasted at once, the clipboard left as it was (report 342).
         Command(

@@ -37,3 +37,4 @@ that lands out of order is fine: a reader accepts every version up to the newest
 | 48 | A sweep's portion: how much of its path's length a sweep is carried along, 1 the whole of it (report 275) | Kernel | landed |
 | 49 | One script type for volumes: what `box(...)`, a Boolean and a declared volume give is a `Volume`; scripts that wrote `Solid` are read with it rewritten (report 277; reserved as 47, which 48 overtook) | Sizes and see-through | landed |
 | 50 | Display places per document: how many places after the point its lengths and angles show, 3 (the micrometre) to 6 (report 317; reserved as 46) | Sizes and see-through | landed |
+| 51 | Sketch curves that use a model edge: a curve held where an edge of the model lies, seen square to the sketch, following it as the model changes until unlinked (report 352) | Sketch outlines and offset | landed |

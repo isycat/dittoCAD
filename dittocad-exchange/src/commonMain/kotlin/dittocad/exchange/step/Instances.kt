@@ -22,11 +22,15 @@ internal class Instances(private val file: StepFile, private val frame: (StepEnt
         }
     }.groupBy({ it.first }, { it.second })
 
-    /** Representations that are the same shape, as a relationship without a transformation says. */
-    private val same: Map<Int, List<Int>> = file.ofType("REPRESENTATION_RELATIONSHIP")
-        .filterNot { it.has("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION") }
+    /**
+     * Representations that are the same shape, as a relationship without a transformation says: a plain one, or a shape
+     * representation relationship, which some writers write simple, to say a product's shape is its solid's.
+     */
+    private val same: Map<Int, List<Int>> = file.entities.values
+        .filter { entity -> RELATIONSHIPS.any(entity::has) && !entity.has("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION") }
         .flatMap { relation ->
-            val (first, second) = relation.attributes("REPRESENTATION_RELATIONSHIP").let { it[REP_1].reference() to it[REP_2].reference() }
+            val attributes = relation.attributes(RELATIONSHIPS.first(relation::has))
+            val (first, second) = attributes[REP_1].reference() to attributes[REP_2].reference()
             listOf(first to second, second to first)
         }.groupBy({ it.first }, { it.second })
 
@@ -124,5 +128,8 @@ internal class Instances(private val file: StepFile, private val frame: (StepEnt
         const val ITEM_2 = 3
 
         const val MAX_DEPTH = 64
+
+        /** The relationships between representations, the plain one first: in a complex instance it holds the attributes. */
+        val RELATIONSHIPS = listOf("REPRESENTATION_RELATIONSHIP", "SHAPE_REPRESENTATION_RELATIONSHIP")
     }
 }

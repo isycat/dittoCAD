@@ -59,12 +59,22 @@ internal fun Edge.crossings(scan: Scan): List<Double> {
     }
     return (0 until parameters.lastIndex)
         .filter { (offsets[it] <= 0.0) != (offsets[it + 1] <= 0.0) }
-        .map { curve.point(rootOn(scan, parameters[it], parameters[it + 1])) }
+        .map { curve.point(rootOn(scan, parameters[it], parameters[it + 1], offsets[it], offsets[it + 1])) }
         .filter(scan::accepts)
         .map(scan::height)
 }
 
-private fun Edge.rootOn(scan: Scan, from: Double, to: Double): Double = monotoneRoot({ t -> scan.offset(curve.point(t)) }, from, to)
+/**
+ * Where the edge crosses [scan] between [from] and [to], whose ends lie [before] and [after] off the scan's plane, on
+ * opposite sides of it. An edge that runs along the scan may have its ends, as stored, a rounding apart across the plane
+ * while its curve's own points all lie to one side: there is no root to find on the curve then, and the crossing is
+ * where the straight run between the ends' offsets passes the plane.
+ */
+private fun Edge.rootOn(scan: Scan, from: Double, to: Double, before: Double, after: Double): Double {
+    val offset = { t: Double -> scan.offset(curve.point(t)) }
+    val crosses = (offset(from) <= 0.0) != (offset(to) <= 0.0)
+    return if (crosses) monotoneRoot(offset, from, to) else from + (to - from) * (before / (before - after))
+}
 
 /**
  * The face's box, given [rim], the box of its edges. A face on a plane, a cylinder, a cone or a ruled surface lies within

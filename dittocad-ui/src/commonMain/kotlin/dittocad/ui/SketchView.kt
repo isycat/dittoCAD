@@ -241,6 +241,7 @@ fun itemsOf(constraint: SketchConstraint): List<SketchItem> = when (constraint) 
     is SketchConstraint.Radius -> listOf(SketchItem.Curve(constraint.curve))
     is SketchConstraint.Angle -> listOf(SketchItem.Curve(constraint.a), SketchItem.Curve(constraint.b))
     is SketchConstraint.Offset -> listOf(SketchItem.Curve(constraint.curve), SketchItem.Curve(constraint.from))
+    is SketchConstraint.UsesEdge -> listOf(SketchItem.Curve(constraint.curve))
 }
 
 /**
@@ -416,13 +417,14 @@ class SketchPointer(
 
     fun hover(at: Offset) {
         mode.pointer = (pointAt(at)?.let { solved?.geometry?.points?.get(it) }) ?: onPlane(at)
-        mode.hovered = itemAt(at)
+        mode.hovered = mode.arming?.let { armedAt(it, at) } ?: itemAt(at).takeIf { mode.arming == null }
         mode.trimming = if (mode.tool == SketchTool.TRIM) trimAt(at) else null
         mode.snap = if (mode.tool.places) placedAt(at) else null
     }
 
     /** A click at [at]: it picks with the selection tool, and places the next point of the curve any other tool draws. */
     fun click(at: Offset, adding: Boolean) {
+        mode.arming?.let { return armedClick(it, at) }
         if (mode.tool == SketchTool.SELECT) return mode.pick(itemAt(at), adding)
         val placed = placedAt(at) ?: return
         val before = mode.placed
@@ -448,6 +450,29 @@ class SketchPointer(
     }
 
     /**
+     * What a constraint of [kind] waiting for its picks takes at [at]: the point there, else the curve, whichever with
+     * what is picked makes the constraint or a start on it; or one already picked, to let go of.
+     */
+    private fun armedAt(kind: ConstraintKind, at: Offset): SketchItem? {
+        val sketch = sketch ?: return null
+        val solved = solved ?: return null
+        return listOfNotNull(pointAt(at)?.let { SketchItem.Point(it) }, curveAt(at)?.let { SketchItem.Curve(it) })
+            .firstOrNull { it in mode.picked || kind.accepts(mode.picked + it, sketch, solved) }
+    }
+
+    /**
+     * A click at [at] while a constraint of [kind] waits: what it takes there is picked, or let go of, and the constraint
+     * is added once nothing more could be picked for it; a click on nothing it takes adds the one picked so far, as a
+     * line's length before a second line for an angle.
+     */
+    private fun armedClick(kind: ConstraintKind, at: Offset) {
+        val sketch = sketch ?: return
+        val item = armedAt(kind, at) ?: return session.constrainArmed(feature)
+        mode.pick(item, adding = true)
+        if (!kind.wantsMore(Picks(mode.picked, sketch))) session.constrainArmed(feature)
+    }
+
+    /**
      * A click at [at] with a tool that reshapes what is drawn: a fillet rounds the corner there where two lines meet, at
      * a radius that always fits, a dimension to set; a trim takes away the piece of the curve there.
      */
@@ -466,7 +491,8 @@ class SketchPointer(
     }
 
     /** Whether a drag from [at] draws a box to pick in: with the selection tool, from nothing of the sketch. */
-    fun boxesFrom(at: Offset): Boolean = mode.tool == SketchTool.SELECT && solved != null && pointAt(at) == null && curveAt(at) == null
+    fun boxesFrom(at: Offset): Boolean =
+        mode.tool == SketchTool.SELECT && mode.arming == null && solved != null && pointAt(at) == null && curveAt(at) == null
 
     /**
      * Picks what the box from [from] to [to] takes, [adding] it to what is picked: drawn rightwards, the points and
@@ -498,7 +524,7 @@ class SketchPointer(
 
     /** A double click at [at] with the selection tool: everything joined to what is there, curves and their points. */
     fun pickConnected(at: Offset) {
-        if (mode.tool != SketchTool.SELECT) return
+        if (mode.tool != SketchTool.SELECT || mode.arming != null) return
         val sketch = sketch ?: return
         val start = itemAt(at) ?: return
         mode.picked = connected(sketch, start)
@@ -536,7 +562,7 @@ class SketchPointer(
     fun grab(at: Offset): Boolean {
         val solved = solved ?: return false
         val sketch = sketch ?: return false
-        if (mode.tool != SketchTool.SELECT) return false
+        if (mode.tool != SketchTool.SELECT || mode.arming != null) return false
         val item = itemAt(at)
         val from = onPlane(at) ?: return false
         mode.dragged = radiusAt(item, from, sketch, solved) ?: pointsAt(item, from, sketch, solved) ?: return false

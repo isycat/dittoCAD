@@ -872,8 +872,9 @@ data class Document(
         // version 44 imports of one solid each, placed where their file puts them and moved by an origin of their own,
         // version 45 colours a feature gives its volumes and faces, chosen over a file's own, version 48 the portion of
         // its path a sweep is carried along, version 49 one script type for volumes, `Volume`, where `box(...)` and a
-        // Boolean gave `Solid`, and version 50 the places a document shows its sizes to.
-        const val VERSION = 50
+        // Boolean gave `Solid`, version 50 the places a document shows its sizes to, and version 51 sketch curves held on an
+        // edge of the model, which they follow until unlinked.
+        const val VERSION = 51
 
         /** The fewest places a length is shown to, in millimetres: the micrometre's. */
         const val DECIMALS = 3

@@ -714,7 +714,8 @@ private class ViewportGestures(private val session: Session, private val picture
             button == PointerButton.Secondary -> menuOn(pick, sketching = sketch != null, at)
             button != PointerButton.Primary -> Unit
             // Drawing, every click places a point, however quickly it follows the one before.
-            sketch != null && double && session.view.sketch.tool == SketchTool.SELECT -> sketch.pickConnected(at)
+            sketch != null && double && session.view.sketch.tool == SketchTool.SELECT && session.view.sketch.arming == null ->
+                sketch.pickConnected(at)
             sketch != null -> sketch.click(at, adding)
             // On an edge or a vertex, the face under the pointer says what it belongs to; a datum is its own.
             double -> actions.opens(pick.takeIf { it is Pick.OnDatum } ?: picture().faceAt(at)?.let(Pick::OnFace), selectedBefore)

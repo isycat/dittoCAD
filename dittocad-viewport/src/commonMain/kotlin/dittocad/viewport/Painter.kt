@@ -35,6 +35,10 @@ class Painter(private val order: DepthOrder) {
     private val depths = DoubleArray(mesh.cornerCount)
     private val shades = IntArray(mesh.cornerCount)
 
+    // Each corner lit, as the camera it was last lit for sees it: marks change it, the light only with the camera.
+    private val lit = IntArray(mesh.cornerCount)
+    private var litFor: Camera? = null
+
     // A frame's triangles as they are added, kept from frame to frame so a frame grows into what the last one needed.
     private val out = Out()
 
@@ -44,13 +48,25 @@ class Painter(private val order: DepthOrder) {
     // Each stroke's colour with the look last painted with: it changes with the look, never with the view.
     private var colored: Pair<Look, IntArray>? = null
 
+    // The last frame painted, with what it was painted for: asked again, it is given again; with only the look
+    // changed, as when the pointer lights another face, its corners are coloured again where they are.
+    private var last: Frame? = null
+
+    /**
+     * [order] as [camera] sees it in a [width] by [height] image, with [look]. Nothing is painted twice: the same view
+     * with the same look is the frame painted last, and the same view with another look that frame coloured anew.
+     */
     fun paint(camera: Camera, width: Int, height: Int, look: Look): Painted {
+        val before = last?.takeIf { it.isOf(camera, width, height) }
+        if (before != null) {
+            if (before.look === look) return before.painted
+            if (before.colours.recolourable) return recoloured(before, look).also { last = it }.painted
+        }
         val view = View(camera, width, height)
         project(view)
         shade(view, look)
         out.clear()
-        val colors = colored?.takeIf { it.first === look }?.second
-            ?: IntArray(order.strokes.size) { colorOf(order.strokes[it], look) }.also { colored = look to it }
+        val colors = strokeColours(look)
         val strokes = StrokePainter(view, look)
         val halves = Halves(order, camera, view, look.lineWidth)
         val viewer = camera.viewer
@@ -60,12 +76,41 @@ class Painter(private val order: DepthOrder) {
             } else {
                 val stroke = order.strokes[-1 - code]
                 if (stroke.shownFrom(viewer) && halves.shows(stroke)) {
-                    strokes.paint(stroke, colors[-1 - code], out, halves.side, halves.capsFrom, halves.capsTo)
+                    strokes.paint(stroke, colors[-1 - code], out, halves, -1 - code)
                 }
             }
         }
-        return out.painted()
+        val painted = out.painted()
+        last = Frame(camera, width to height, look, painted, Sources(out.sources(), out.alphas(), out.recolourable))
+        return painted
     }
+
+    /** [frame] with [look]: every corner where it was, coloured as [look] colours its face or its stroke. */
+    private fun recoloured(frame: Frame, look: Look): Frame {
+        shade(View(frame.camera, frame.size.first, frame.size.second), look)
+        val strokes = strokeColours(look)
+        val sources = frame.colours.sources
+        val colors = IntArray(sources.size) { index ->
+            val source = sources[index]
+            if (source >= 0) shades[source] else withAlpha(strokes[-1 - source], frame.colours.alphas[index].toDouble())
+        }
+        val painted = Painted(frame.painted.positions, colors, frame.painted.faces)
+        return Frame(frame.camera, frame.size, look, painted, frame.colours)
+    }
+
+    private fun strokeColours(look: Look): IntArray = colored?.takeIf { it.first === look }?.second
+        ?: IntArray(order.strokes.size) { colorOf(order.strokes[it], look) }.also { colored = look to it }
+
+    /** A frame painted, with what it was painted for: [camera], an image [size] wide and high, and [look]. */
+    private class Frame(val camera: Camera, val size: Pair<Int, Int>, val look: Look, val painted: Painted, val colours: Sources) {
+        fun isOf(camera: Camera, width: Int, height: Int) = this.camera == camera && size.first == width && size.second == height
+    }
+
+    /**
+     * Where each corner of a frame takes its colour from: a corner of the mesh, at or above zero, else a stroke, -1 -
+     * its index, as opaque as its alpha; [recolourable] unless a corner was cut at the near plane, mixed from two.
+     */
+    private class Sources(val sources: IntArray, val alphas: FloatArray, val recolourable: Boolean)
 
     private fun project(view: View) {
         for (corner in 0 until mesh.cornerCount) {
@@ -83,6 +128,8 @@ class Painter(private val order: DepthOrder) {
     }
 
     private fun shade(view: View, look: Look) {
+        val lighting = litFor != view.camera
+        litFor = view.camera
         for (corner in 0 until mesh.cornerCount) {
             val face = mesh.faceOf(corner)
             // A sheet is unlit, as see-through as its colour and its fade there say.
@@ -92,8 +139,12 @@ class Painter(private val order: DepthOrder) {
                 shades[corner] = withAlpha(colour, (colour ushr ALPHA_SHIFT) / MAX_CHANNEL.toDouble() * mesh.fades[corner])
                 continue
             }
-            val lit = view.lit(order.colors[face], mesh.normalAxis(corner, 0), mesh.normalAxis(corner, 1), mesh.normalAxis(corner, 2))
-            shades[corner] = look.marks.getOrNull(face)?.let { blend(lit, it) } ?: lit
+            if (lighting) {
+                val x = mesh.normalAxis(corner, 0)
+                val y = mesh.normalAxis(corner, 1)
+                lit[corner] = view.lit(order.colors[face], x, y, mesh.normalAxis(corner, 2))
+            }
+            shades[corner] = look.marks.getOrNull(face)?.let { blend(lit[corner], it) } ?: lit[corner]
         }
     }
 
@@ -105,9 +156,9 @@ class Painter(private val order: DepthOrder) {
         if (depths[a] > view.near && depths[b] > view.near && depths[c] > view.near) {
             // Wholly off one side of the image, it covers nothing there is to see.
             if (beyond(xs[a], xs[b], xs[c], view.width) || beyond(ys[a], ys[b], ys[c], view.height)) return
-            out.corner(xs[a], ys[a], shades[a])
-            out.corner(xs[b], ys[b], shades[b])
-            out.corner(xs[c], ys[c], shades[c])
+            out.corner(xs[a], ys[a], shades[a], a)
+            out.corner(xs[b], ys[b], shades[b], b)
+            out.corner(xs[c], ys[c], shades[c], c)
             out.triangle(face)
         } else {
             clipped(intArrayOf(a, b, c), view, out, face)
@@ -132,7 +183,7 @@ class Painter(private val order: DepthOrder) {
         for (index in 1 until kept.size - 1) {
             listOf(kept[0], kept[index], kept[index + 1]).forEach { (place, shade) ->
                 val (x, y) = view.pixel(place)
-                out.corner(x, y, shade)
+                out.corner(x, y, shade, Out.MIXED)
             }
             out.triangle(face)
         }
@@ -217,7 +268,7 @@ internal class Halves(private val order: DepthOrder, camera: Camera, view: View,
 }
 
 /** A camera's view of a [width] by [height] pixel image: its basis, lights and projection, worked out once a frame. */
-internal class View(camera: Camera, width: Int, height: Int) {
+internal class View(val camera: Camera, width: Int, height: Int) {
     val eye = camera.eye
     val forward = camera.forward
     val right = camera.right
@@ -298,10 +349,25 @@ internal class Out {
     private val colors = Ints(INITIAL_CORNERS)
     private val faces = Ints(INITIAL_CORNERS / PaintMesh.CORNERS)
 
-    fun corner(x: Float, y: Float, argb: Int) {
+    // Where each corner's colour comes from, and its alpha where that is a stroke's: so a new look recolours the frame.
+    private val sources = Ints(INITIAL_CORNERS)
+    private val alphas = Floats(INITIAL_CORNERS)
+
+    /** Whether every corner's colour comes from a corner of the mesh or a stroke, none mixed from two. */
+    var recolourable = true
+        private set
+
+    /**
+     * Adds a corner at ([x], [y]) in [argb], coloured from [source]: a corner of the mesh, at or above zero; a stroke,
+     * -1 - its index, at [alpha]; or [MIXED].
+     */
+    fun corner(x: Float, y: Float, argb: Int, source: Int, alpha: Float = 1f) {
         positions.add(x)
         positions.add(y)
         colors.add(argb)
+        sources.add(source)
+        alphas.add(alpha)
+        if (source == MIXED) recolourable = false
     }
 
     /** Ends the triangle of the last three corners, a triangle of face [face], 0 for an edge's. */
@@ -309,14 +375,23 @@ internal class Out {
 
     fun painted() = Painted(positions.toArray(), colors.toArray(), faces.toArray())
 
+    fun sources(): IntArray = sources.toArray()
+
+    fun alphas(): FloatArray = alphas.toArray()
+
     fun clear() {
         positions.clear()
         colors.clear()
         faces.clear()
+        sources.clear()
+        alphas.clear()
+        recolourable = true
     }
 
-    private companion object {
-        const val INITIAL_CORNERS = 4096
+    companion object {
+        /** A corner whose colour is mixed from two, as where a triangle is cut at the near plane. */
+        const val MIXED = Int.MIN_VALUE
+        private const val INITIAL_CORNERS = 4096
     }
 }
 

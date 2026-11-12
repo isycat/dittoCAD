@@ -52,6 +52,7 @@ fun constraintMarks(sketch: SketchDefinition, solved: SolvedSketch): List<Constr
             is SketchConstraint.Coincident -> ConstraintKind.COINCIDENT to listOf(points[constraint.a])
             is SketchConstraint.OnCurve -> ConstraintKind.ON_CURVE to listOf(points[constraint.point])
             is SketchConstraint.Fixed -> ConstraintKind.FIXED to listOf(points[constraint.point])
+            is SketchConstraint.UsesEdge -> ConstraintKind.FIXED to listOf(curveAt(constraint.curve))
             is SketchConstraint.Distance, is SketchConstraint.HorizontalDistance,
             is SketchConstraint.VerticalDistance, is SketchConstraint.Radius, is SketchConstraint.Angle, is SketchConstraint.Offset,
             -> return@flatMapIndexed emptyList()

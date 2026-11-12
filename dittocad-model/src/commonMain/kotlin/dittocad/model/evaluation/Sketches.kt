@@ -107,10 +107,12 @@ fun offsetOf(sketch: SketchDefinition, parameters: Map<String, Quantity>): Vec3 
 
 /**
  * Solves [sketch] with [parameters]' values: every size evaluated from its expression, every point solved from where it
- * is. Throws [SketchSetupFailure] when a size or a reference cannot be set up.
+ * is, and each curve that uses an edge of the model where [used], by the index of the constraint, says the edge lies;
+ * where it says nothing of one, held where it was drawn. Throws [SketchSetupFailure] when a size or a reference cannot be
+ * set up.
  */
-fun solveSketch(sketch: SketchDefinition, parameters: Map<String, Quantity>): SketchSolve {
-    val setup = Setup(sketch, parameters)
+fun solveSketch(sketch: SketchDefinition, parameters: Map<String, Quantity>, used: Map<Int, UsedPlace> = emptyMap()): SketchSolve {
+    val setup = Setup(sketch, parameters, used)
     val solution = SketchSolver().solve(setup.system())
     val points = (listOf(SketchPointId.ORIGIN) + sketch.points.map { it.id }).zip(solution.points).toMap()
     val radii = setup.circular.keys.associateWith { solution.radii[setup.circular.getValue(it)] }
@@ -176,6 +178,7 @@ private fun holds(constraint: SketchConstraint, line: SketchCurve.Line): Boolean
         is SketchConstraint.Tangent -> constraint.line == line.id
         is SketchConstraint.Offset -> line.id in setOf(constraint.curve, constraint.from)
         is SketchConstraint.Symmetric -> constraint.line == line.id
+        is SketchConstraint.UsesEdge -> constraint.curve == line.id
         is SketchConstraint.OnCurve -> constraint.curve == line.id
         is SketchConstraint.Coincident -> setOf(constraint.a, constraint.b) == ends
         is SketchConstraint.Distance -> setOf(constraint.a, constraint.b) == ends
@@ -219,7 +222,11 @@ private fun measure(expression: String, what: String, parameters: Map<String, Qu
     }
 
 /** A sketch turned into the solver's terms: points and radii by index, and each relation with the constraint it came from. */
-private class Setup(private val sketch: SketchDefinition, private val parameters: Map<String, Quantity>) {
+private class Setup(
+    private val sketch: SketchDefinition,
+    private val parameters: Map<String, Quantity>,
+    private val used: Map<Int, UsedPlace>,
+) {
     val pointIds: List<SketchPointId> = listOf(SketchPointId.ORIGIN) + sketch.points.map { it.id }
 
     /** Where the points are drawn, the origin first: where solving starts, and what a tangent's side is read from. */
@@ -232,6 +239,10 @@ private class Setup(private val sketch: SketchDefinition, private val parameters
         curve.id to
             index
     }
+
+    // The points the edges curves use already hold, so curves meeting at a corner of the model hold it once; filled as
+    // the relations are built, so declared before them.
+    private val heldOnEdges = HashSet<Int>()
 
     private val built: List<Pair<SketchRelation, Int?>> = arcEnds() + sketch.constraints.flatMapIndexed { index, constraint ->
         relationsOf(constraint, index).map { it to index }
@@ -338,6 +349,36 @@ private class Setup(private val sketch: SketchDefinition, private val parameters
             val (c, d) = line(constraint.b, index)
             val value = angle(constraint.value, "constraint #${index + 1}", parameters)
             listOf(SketchRelation.Angle(a, b, c, d, turnFor(drawn[a], drawn[b], drawn[c], drawn[d], value)))
+        }
+        is SketchConstraint.UsesEdge -> usesEdge(constraint, index)
+    }
+
+    /**
+     * A curve held on the edge it uses: a line's ends at the edge's, a circle's centre and radius at its, an arc's centre
+     * and ends at its; a point an earlier curve's edge already holds is not held twice. Where the edge's place is not
+     * known, or not of the curve's kind, it is held where it was drawn.
+     */
+    private fun usesEdge(constraint: SketchConstraint.UsesEdge, index: Int): List<SketchRelation> {
+        val place = used[index]
+        val pin = { point: Int, at: Vec2? -> SketchRelation.Pinned(point, at ?: drawn[point]).takeIf { heldOnEdges.add(point) } }
+        return when (val curve = curves[constraint.curve]) {
+            is SketchCurve.Line -> line(curve.id, index).let { (a, b) ->
+                val straight = place as? UsedPlace.Straight
+                listOfNotNull(pin(a, straight?.start), pin(b, straight?.end))
+            }
+            is SketchCurve.Circle -> round(curve.id, index).let { (centre, radius) ->
+                val round = (place as? UsedPlace.Round)?.takeIf { it.ends == null }
+                listOfNotNull(pin(centre, round?.centre), SketchRelation.Radius(radius, round?.radius ?: curve.radius))
+            }
+            is SketchCurve.Arc -> {
+                val round = (place as? UsedPlace.Round)?.takeIf { it.ends != null }
+                listOfNotNull(
+                    pin(point(curve.centre, index), round?.centre),
+                    pin(point(curve.start, index), round?.ends?.first),
+                    pin(point(curve.end, index), round?.ends?.second),
+                )
+            }
+            null -> missing(constraint.curve, index)
         }
     }
 

@@ -168,7 +168,11 @@ private fun certifiedRoots(
 private const val HALF_WAY = 0.5
 private const val HESSIAN_REACH = 0.5
 
-/** Solutions of `a cos t + b sin t + c = 0`; a tangency within rounding gives one root. */
+/**
+ * Solutions of `a cos t + b sin t + c = 0`. A tangency within rounding gives one root, at the extreme itself: the
+ * arc cosine places it only to about the square root of the rounding error, further from the true point of touching
+ * than the tolerance, and a second vertex there leaves a sliver of an edge.
+ */
 private fun harmonicRoots(a: Double, b: Double, c: Double): List<Double> {
     val amplitude = hypot(a, b)
     if (amplitude == 0.0) return emptyList()
@@ -176,10 +180,10 @@ private fun harmonicRoots(a: Double, b: Double, c: Double): List<Double> {
     if (abs(ratio) > 1.0 + HARMONIC_SLACK) return emptyList()
     val phase = atan2(b, a)
     val offset = acos(ratio.coerceIn(-1.0, 1.0))
-    return if (offset < TANGENT_ROOT || offset > PI - TANGENT_ROOT) {
-        listOf(phase + offset)
-    } else {
-        listOf(phase - offset, phase + offset)
+    return when {
+        offset < TANGENT_ROOT -> listOf(phase)
+        offset > PI - TANGENT_ROOT -> listOf(phase + PI)
+        else -> listOf(phase - offset, phase + offset)
     }
 }
 

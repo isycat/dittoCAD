@@ -239,14 +239,15 @@ internal class SectionCut private constructor(
 
     /**
      * The cutter for one circle's [pieces]: the section turned the whole way round the circle's axis. Every lump of the
-     * body it holds must be one a piece lies on; a ring that would also cut a part of the body no chosen edge lies on is
-     * not built yet.
+     * body it holds must be one a piece lies on, and the circle must leave the body wherever no piece runs along it; a
+     * ring that would also cut a part of the body no chosen edge lies on is not built yet. Such is an arc that runs on
+     * smoothly into straight edges: its circle goes on across the face beside them, and the ring would cut a groove there.
      */
     private fun roundCircle(body: Body, pieces: List<Wedge>): List<Body> {
         val wedge = pieces.first()
         val ring = ring(wedge)
         val (lumps, on) = lumpsOf(made(Booleans.intersect(body, ring, tolerance)), pieces)
-        if (on.flatten().distinct().size != lumps.size) {
+        if (on.flatten().distinct().size != lumps.size || meetsBodyElsewhere(body, pieces)) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
                 "a chamfer of part of a circular edge whose circle meets the body elsewhere too is not built yet",
@@ -255,6 +256,14 @@ internal class SectionCut private constructor(
             )
         }
         return listOf(ring)
+    }
+
+    /** Whether the circle of [pieces] lies in or on [body] at a point none of the pieces runs through. */
+    private fun meetsBodyElsewhere(body: Body, pieces: List<Wedge>): Boolean {
+        val circle = pieces.first().edge.curve as Circle
+        return (0 until CIRCLE_SAMPLES).map { circle.point(TWO_PI * it / CIRCLE_SAMPLES) }.any { point ->
+            pieces.none { it.edge.distanceTo(point) <= tolerance.linear } && body.locate(point, tolerance) != Containment.OUTSIDE
+        }
     }
 
     /**
@@ -353,6 +362,9 @@ internal class SectionCut private constructor(
         /** How far along a corner's other fillets, in their sizes, and at how many points, their lumps are looked for. */
         private const val CORNER_REACH = 4.0
         private const val CORNER_SAMPLES = 32
+
+        /** At how many points round a blended circle the body is looked for beyond the chosen edges. */
+        private const val CIRCLE_SAMPLES = 64
 
         /** How many ways of turning a corner's ball are tried. */
         private const val MAX_BALL_TURNS = 4
