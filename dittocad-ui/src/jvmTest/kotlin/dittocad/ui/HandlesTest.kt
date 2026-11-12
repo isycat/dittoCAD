@@ -13,7 +13,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performMultiModalInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
@@ -134,7 +133,7 @@ class HandlesTest {
     }
 
     @Test
-    fun holdingCtrlWhileAHandleWaitsShowsThePlanesAndAClickBringsTheFaceToOne() = runComposeUiTest {
+    fun holdingCtrlWhileAHandleWaitsShowsThePlanesAndAClickBringsTheFaceToOne() = uiTest {
         sample.view.select(Selection.Feature(plate))
         sample.view.camera = sample.view.camera.turnedTo(StandardView.FRONT.direction)
         setContent { App(Workspace(sample)) }
@@ -171,7 +170,7 @@ class HandlesTest {
     }
 
     @Test
-    fun draggingTheDistanceShowsItFromThePressAndIsOneEditThatUndoesAtOnce() = runComposeUiTest {
+    fun draggingTheDistanceShowsItFromThePressAndIsOneEditThatUndoesAtOnce() = uiTest {
         sample.view.select(Selection.Feature(hole))
         setContent { App(Workspace(sample)) }
         val grip = onNodeWithTag("$DRAG_HANDLE:$holeDepth")
@@ -193,7 +192,7 @@ class HandlesTest {
     }
 
     @Test
-    fun aDragBroughtBackToThePressIsExactlyWhereItBeganAndTheHeadsUpShowsTheChangeSigned() = runComposeUiTest {
+    fun aDragBroughtBackToThePressIsExactlyWhereItBeganAndTheHeadsUpShowsTheChangeSigned() = uiTest {
         sample.view.select(Selection.Feature(hole))
         setContent { App(Workspace(sample)) }
         val grip = onNodeWithTag("$DRAG_HANDLE:$holeDepth")
@@ -231,7 +230,7 @@ class HandlesTest {
     }
 
     @Test
-    fun aSecondDragMovesAsFarAsTheFirstForTheSameTravel() = runComposeUiTest {
+    fun aSecondDragMovesAsFarAsTheFirstForTheSameTravel() = uiTest {
         val workspace = Workspace(sample)
         // Parallel, so a millimetre is as many pixels wherever the face goes.
         sample.view.camera = sample.view.camera.copy(projection = dittocad.viewport.Projection.ORTHOGRAPHIC)
@@ -256,7 +255,7 @@ class HandlesTest {
     }
 
     @Test
-    fun aPressThatBarelyMovesChangesNothingAndPicksTheHandleForTheNextClick() = runComposeUiTest {
+    fun aPressThatBarelyMovesChangesNothingAndPicksTheHandleForTheNextClick() = uiTest {
         sample.view.select(Selection.Feature(hole))
         val workspace = Workspace(sample)
         setContent { App(workspace) }
@@ -282,7 +281,7 @@ class HandlesTest {
     }
 
     @Test
-    fun aFeatureShowsTheHandleOfEachSizeThatFacesTheViewer() = runComposeUiTest {
+    fun aFeatureShowsTheHandleOfEachSizeThatFacesTheViewer() = uiTest {
         sample.view.select(Selection.Feature(hole))
         setContent { App(Workspace(sample)) }
         // Seen from above, the cut's top, where it starts, faces the viewer; its bottom does not.
@@ -292,7 +291,7 @@ class HandlesTest {
     }
 
     @Test
-    fun aPressHeldStillAndLetGoChangesNothingAndPicksNothing() = runComposeUiTest {
+    fun aPressHeldStillAndLetGoChangesNothingAndPicksNothing() = uiTest {
         sample.view.select(Selection.Feature(hole))
         setContent { App(Workspace(sample)) }
         onNodeWithTag("$DRAG_HANDLE:$holeDepth").performMouseInput {
@@ -307,7 +306,7 @@ class HandlesTest {
     }
 
     @Test
-    fun aCodeVolumesFlatFaceHasAPressPullHandleAndNoHandleThatCannotDrag() = runComposeUiTest {
+    fun aCodeVolumesFlatFaceHasAPressPullHandleAndNoHandleThatCannotDrag() = uiTest {
         sample.view.select(sample.scene.faces.first { makerOf(it.face.name) == FeatureId("F2") && it.face.surface is Plane })
         setContent { App(Workspace(sample)) }
         waitForIdle()
@@ -332,7 +331,7 @@ class HandlesTest {
     }
 
     @Test
-    fun aSelectedFaceShowsItsOwnSizesToEditByAClick() = runComposeUiTest {
+    fun aSelectedFaceShowsItsOwnSizesToEditByAClick() = uiTest {
         sample.view.select(sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.top") })
         setContent { App(Workspace(sample)) }
         onNodeWithTag("$DRIVEN_SIZE:${SizeField.WIDTH.label}").assertExists()

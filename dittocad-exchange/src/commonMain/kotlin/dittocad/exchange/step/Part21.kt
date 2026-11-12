@@ -1,5 +1,6 @@
 package dittocad.exchange.step
 
+import dittocad.kernel.Tasks
 import dittocad.numbers.Message
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -94,32 +95,75 @@ class StepFile(val schemas: List<String>, val entities: Map<Int, StepEntity>, va
 
     @OptIn(ExperimentalAtomicApi::class)
     companion object {
-        /** Reads the text of a STEP file. */
-        fun parse(text: String): StepFile = Parser(text).file().also { parsed.fetchAndAdd(1) }
+        /** Reads the text of a STEP file, its instances in stretches that [tasks] reads side by side where the platform can. */
+        fun parse(text: String, tasks: Tasks = Tasks.ONE_BY_ONE): StepFile = Parser(text).file(tasks).also { parsed.fetchAndAdd(1) }
+
+        /** How many characters of a file one stretch of it holds, about: a few thousand instances. */
+        const val STRETCH = 1 shl 18
 
         /** How many files have been parsed: what a test of work not done again counts. */
-        internal val parsed = AtomicInt(0)
+        val parsed = AtomicInt(0)
     }
 }
 
-/** A reader of the exchange structure's text: comments skipped, instances parsed into their records. */
-private class Parser(private val text: String) {
-    private var at = 0
+/** The instances read from one stretch of a file's data section, and where the reading of it stopped. */
+private class Stretch(val instances: List<StepEntity>, val end: Int)
 
-    fun file(): StepFile {
+/** A reader of the exchange structure's text from [at] on: comments skipped, instances parsed into their records. */
+private class Parser(private val text: String, private var at: Int = 0) {
+    fun file(tasks: Tasks): StepFile {
         expectWord("ISO-10303-21")
         expect(';')
         val schemas = header()
         expectWord("DATA")
         expect(';')
-        val entities = LinkedHashMap<Int, StepEntity>()
+        skipSpace()
+        val stretches = stretches(tasks)
+        // The table is made at its full size: growing it instance by instance copies it over and over.
+        val room = stretches.sumOf { it.instances.size } * TABLE_ROOM_NUMERATOR / TABLE_ROOM_DENOMINATOR + 1
+        val table = stretches.fold(LinkedHashMap<Int, StepEntity>(room)) { table, stretch ->
+            stretch.instances.associateByTo(table) { it.id }
+        }
+        return StepFile(schemas, table, text)
+    }
+
+    /**
+     * The data section from the cursor to its end, in stretches. [tasks] reads one from each place an instance seems to
+     * begin, and a stretch is kept only where the one before it stopped at its start, so the instances are those a
+     * reading from end to end finds: where a stretch began inside an instance, what lies there is read again from where
+     * the one before stopped.
+     */
+    private fun stretches(tasks: Tasks): List<Stretch> {
+        val starts = generateSequence(at) { begun(it + StepFile.STRETCH) }.toList()
+        val read = tasks.all(starts.mapIndexed { index, from -> { runCatching { Parser(text, from).stretch(starts.after(index)) } } })
+        fun kept(start: Int): Stretch? = starts.binarySearch(start).takeUnless { text.startsWith(END, start) }?.let { found ->
+            if (found >= 0) read[found].getOrThrow() else Parser(text, start).stretch(starts.after(-found - 2))
+        }
+        return generateSequence(kept(at)) { kept(it.end) }.toList()
+    }
+
+    /** The start after the one at [index], or no bound past the last. */
+    private fun List<Int>.after(index: Int): Int = getOrElse(index + 1) { Int.MAX_VALUE }
+
+    /** The instances from the cursor up to [until], or to the end of the data section. */
+    private fun stretch(until: Int): Stretch {
+        val instances = ArrayList<StepEntity>()
         while (true) {
             skipSpace()
-            if (peekWord("ENDSEC")) break
-            val entity = instance()
-            entities[entity.id] = entity
+            if (at >= until || peekWord(END)) return Stretch(instances, at)
+            instances += instance()
         }
-        return StepFile(schemas, entities, text)
+    }
+
+    /** Where an instance seems to begin at the head of a line, at or after [from]: null where none does. */
+    private fun begun(from: Int): Int? =
+        generateSequence(text.indexOf(HEAD, from)) { text.indexOf(HEAD, it + 1) }.takeWhile { it >= 0 }.map { it + 1 }.firstOrNull(::heads)
+
+    /** Whether an instance's number and its `=` stand at [start], where a `#` is. */
+    private fun heads(start: Int): Boolean {
+        val digits = (start + 1 until text.length).firstOrNull { text[it] !in '0'..'9' } ?: return false
+        val mark = (digits until text.length).firstOrNull { text[it] != ' ' && text[it] != '\t' }
+        return digits > start + 1 && mark != null && text[mark] == '='
     }
 
     /** The header section; only FILE_SCHEMA's names are kept. */
@@ -129,8 +173,8 @@ private class Parser(private val text: String) {
         var schemas = emptyList<String>()
         while (true) {
             skipSpace()
-            if (peekWord("ENDSEC")) {
-                expectWord("ENDSEC")
+            if (peekWord(END)) {
+                expectWord(END)
                 expect(';')
                 return schemas
             }
@@ -147,25 +191,26 @@ private class Parser(private val text: String) {
     private fun instance(): StepEntity {
         val start = at
         expect('#')
-        val id = digits().toInt()
+        val id = natural()
         expect('=')
         skipSpace()
-        val records = LinkedHashMap<String, List<StepValue>>()
-        if (peek() == '(') {
-            at++
-            while (true) {
-                skipSpace()
-                if (peek() == ')') {
-                    at++
-                    break
-                }
-                records[keyword()] = parameters()
-            }
-        } else {
-            records[keyword()] = parameters()
-        }
+        val records = if (peek() == '(') complex() else mapOf(keyword() to parameters())
         expect(';')
         return StepEntity(id, records, start until at)
+    }
+
+    /** The partial records of a complex instance, between its brackets. */
+    private fun complex(): Map<String, List<StepValue>> {
+        at++
+        val records = LinkedHashMap<String, List<StepValue>>()
+        while (true) {
+            skipSpace()
+            if (peek() == ')') {
+                at++
+                return records
+            }
+            records[keyword()] = parameters()
+        }
     }
 
     private fun parameters(): List<StepValue> {
@@ -194,7 +239,7 @@ private class Parser(private val text: String) {
             c == '\'' -> StepValue.Text(string())
             c == '#' -> {
                 at++
-                StepValue.Reference(digits().toInt())
+                StepValue.Reference(natural())
             }
             c == '.' -> {
                 at++
@@ -216,10 +261,120 @@ private class Parser(private val text: String) {
         }
     }
 
-    private fun number(): StepValue {
+    private fun number(): StepValue = plainNumber() ?: writtenNumber()
+
+    /** How many digits of the number being read came once its first eighteen were taken, and whether any of those was not a zero. */
+    private var spilled = 0
+    private var cut = false
+
+    /**
+     * A number written as most are, digits, then a point and digits, then an exponent, read as it is scanned, with no
+     * text made of it where it is reckoned from its digits. Null, with nothing read, where it is written otherwise.
+     */
+    private fun plainNumber(): StepValue? {
+        val start = at
+        if (text[at] == '-' || text[at] == '+') at++
+        spilled = 0
+        cut = false
+        val wholeFrom = at
+        val whole = mantissaOnto(0)
+        val wholeTo = at
+        val pointed = wholeTo > wholeFrom && point()
+        val mantissa = if (pointed) mantissaOnto(whole) else whole
+        val scale = if (pointed) at - wholeTo - 1 else 0
+        val exponentFrom = at
+        val power = exponent()
+        val read = when {
+            wholeTo == wholeFrom || power == null || goesOn() -> null
+            pointed || at > exponentFrom -> real(start, mantissa, power - scale + spilled, bare = pointed && scale == 0)
+            else -> mantissa.takeIf { spilled == 0 }?.let { StepValue.Integer(signed(start, it)) }
+        }
+        if (read == null) at = start
+        return read
+    }
+
+    /** The digits at the cursor read as a whole number after those of [before], its first eighteen: the rest are counted as [spilled]. */
+    private fun mantissaOnto(before: Long): Long {
+        var value = before
+        while (at < text.length && text[at] in '0'..'9') {
+            if (value < MOST_DIGITS) {
+                value = value * TEN + (text[at] - '0')
+            } else {
+                spilled++
+                cut = cut || text[at] != '0'
+            }
+            at++
+        }
+        return value
+    }
+
+    /** Whether a point stands at the cursor, which then steps over it. */
+    private fun point(): Boolean = (at < text.length && text[at] == '.').also { if (it) at++ }
+
+    /** [size] with the sign written at [start]. */
+    private fun signed(start: Int, size: Long): Long = if (text[start] == '-') -size else size
+
+    /**
+     * The real written from [start] to the cursor, its digits [mantissa] times ten to the [power]: reckoned from those
+     * where it can be, or else read from its text, which a [bare] point at the end of its digits leaves to be mended.
+     */
+    private fun real(start: Int, mantissa: Long, power: Int, bare: Boolean): StepValue? {
+        val reckoned = reckoned(mantissa, power)
+        return when {
+            reckoned != null -> StepValue.Number(if (text[start] == '-') -reckoned else reckoned)
+            bare -> null
+            else -> StepValue.Number(text.substring(start, at).toDouble())
+        }
+    }
+
+    /**
+     * The double nearest [mantissa] times ten to the [power]. Where digits were [cut] from it the number lies between it
+     * and the next whole number, so where both round to one double, that is the nearest; where they differ, none is given.
+     */
+    private fun reckoned(mantissa: Long, power: Int): Double? = when {
+        cut -> Decimals.over(mantissa, -power)?.takeIf { it == Decimals.over(mantissa + 1, -power) }
+        else -> scaled(mantissa, power) ?: Decimals.over(mantissa, -power)
+    }
+
+    /** The digits at the cursor read as a whole number after those of [before]: -1 once they are too many to hold exactly. */
+    private fun digitsOnto(before: Long): Long {
+        var value = before
+        while (at < text.length && text[at] in '0'..'9') {
+            value = if (value < 0 || value >= MOST_DIGITS) -1 else value * TEN + (text[at] - '0')
+            at++
+        }
+        return value
+    }
+
+    /** The exponent written at the cursor, 0 where none is: null where an E is followed by no digits, or by too many. */
+    private fun exponent(): Int? {
+        if (at >= text.length || text[at].uppercaseChar() != 'E') return 0
+        at++
+        val negative = at < text.length && text[at] == '-'
+        if (negative || (at < text.length && text[at] == '+')) at++
+        val from = at
+        val value = digitsOnto(0)
+        return value.takeIf { at > from && it in 0..MOST_EXPONENT }?.toInt()?.let { if (negative) -it else it }
+    }
+
+    /** Whether the character at the cursor goes on the number before it. */
+    private fun goesOn(): Boolean = at < text.length && continuesNumber(text[at])
+
+    /**
+     * [mantissa] times ten to the [power], where a double holds both the mantissa and that power of ten exactly: their
+     * product or quotient, rounded once, is the double nearest the number written. Null for any other.
+     */
+    private fun scaled(mantissa: Long, power: Int): Double? = when {
+        mantissa !in 0..EXACT || power < -TENS.lastIndex || power > TENS.lastIndex -> null
+        power < 0 -> mantissa.toDouble() / TENS[-power]
+        else -> mantissa.toDouble() * TENS[power]
+    }
+
+    /** A number written any other way, read from its text. */
+    private fun writtenNumber(): StepValue {
         val start = at
         at++ // a sign or the first digit
-        while (peek()?.let(::continuesNumber) == true) at++
+        while (goesOn()) at++
         val written = text.substring(start, at)
         return if (written.any { it == '.' || it.uppercaseChar() == 'E' }) {
             // STEP lets a point end the digits, as 1. or 1.E-07; a zero after it reads the same everywhere.
@@ -239,6 +394,9 @@ private class Parser(private val text: String) {
     /** A string between apostrophes, a doubled apostrophe standing for one; the control directives left as written. */
     private fun string(): String {
         expect('\'')
+        // Most strings hold no apostrophe, and most of those nothing at all: they are cut from the text as they stand.
+        val end = text.indexOf('\'', at)
+        if (end >= 0 && text.getOrNull(end + 1) != '\'') return decoded(text.substring(at, end)).also { at = end + 1 }
         val out = StringBuilder()
         while (true) {
             val c = text.getOrNull(at++) ?: fail("a string runs to the end of the file")
@@ -293,11 +451,13 @@ private class Parser(private val text: String) {
         return text.substring(start, at).uppercase()
     }
 
-    private fun digits(): String {
+    /** An instance's number: the digits at the cursor. */
+    private fun natural(): Int {
         val start = at
-        while (peek()?.isDigit() == true) at++
+        val value = digitsOnto(0)
         if (start == at) fail("expected digits")
-        return text.substring(start, at)
+        return value.takeIf { it in 0..Int.MAX_VALUE }?.toInt()
+            ?: fail("#${text.substring(start, at)} is past the highest number an instance has")
     }
 
     private fun peek(): Char? = text.getOrNull(at)
@@ -319,9 +479,12 @@ private class Parser(private val text: String) {
     /** Skips white space and comments, `/* … */`. */
     private fun skipSpace() {
         while (at < text.length) {
+            val c = text[at]
             when {
-                text[at].isWhitespace() -> at++
-                text.startsWith("/*", at) -> at = text.indexOf("*/", at + 2).takeIf { it >= 0 }?.plus(2) ?: text.length
+                // No mark of ASCII is white space, and only the stroke opens a comment.
+                c in MARKS && c != '/' -> return
+                c.isWhitespace() -> at++
+                c == '/' && text.startsWith("/*", at) -> at = text.indexOf("*/", at + 2).takeIf { it >= 0 }?.plus(2) ?: text.length
                 else -> return
             }
         }
@@ -334,6 +497,33 @@ private class Parser(private val text: String) {
 
     private companion object {
         const val HEX = 16
+        const val TEN = 10L
+
+        /** What ends a section of the file. */
+        const val END = "ENDSEC"
+
+        /** A line's end and the mark an instance begins with. */
+        const val HEAD = "\n#"
+
+        /** A whole number below this takes one more digit and stays below ten to the eighteenth, which a Long holds. */
+        const val MOST_DIGITS = 100_000_000_000_000_000L
+
+        /** The most an exponent is read as on the way: a double's own run to a few hundred. */
+        const val MOST_EXPONENT = 9999L
+
+        /** Two to the fifty-third: every whole number up to it is a double. */
+        const val EXACT = 1L shl 53
+        const val EXACT_TENS = 23
+
+        /** The powers of ten that are doubles exactly, 1 to ten to the twenty-second: each ten times the one before, exactly. */
+        val TENS = DoubleArray(EXACT_TENS).also { tens -> tens.indices.forEach { tens[it] = if (it == 0) 1.0 else tens[it - 1] * TEN } }
+
+        /** The marks of ASCII, all but its controls and its space. */
+        val MARKS = '!'..'~'
+
+        /** A table of a load of three quarters has room for its entries at four thirds their number. */
+        const val TABLE_ROOM_NUMERATOR = 4
+        const val TABLE_ROOM_DENOMINATOR = 3
 
         /** What \S\ adds to the character after it. */
         const val LATIN_HIGH = 128

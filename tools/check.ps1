@@ -8,8 +8,8 @@
 #   runs past -TimeoutMinutes (45; 90 with -Full) is stopped and counts as red
 # The browser app is linked in its development build, never optimised (wasm-opt), and only for browser changes; the
 # desktop snapshot runs whenever the desktop app is affected. A change to the build itself (root scripts, gradle/,
-# config/, the kotl or compose-lib submodules) checks every module. The slow tests listed in config\daily-tests.txt run
-# only with -Full. Runs at below-normal priority; log in build\check.log; exits 0 only when green.
+# config/) checks every module; a moved submodule (compose-lib, kotl, kool) checks the modules that use it. The slow
+# tests listed in config\daily-tests.txt run only with -Full. Runs at low priority through the Gradle daemon; log in build\check.log; exits 0 only when green.
 param([switch]$Full, [switch]$DryRun, [string]$Since, [int]$TimeoutMinutes = 45)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'git-read.ps1')
@@ -34,12 +34,19 @@ if ($Full) {
     $ErrorActionPreference = 'Stop'
     $base = if ($Since) { $Since } else { (Read-Git merge-base HEAD origin/dev) }
     $changed = @(Read-GitList diff --name-only $base) + @(Read-GitList ls-files --others --exclude-standard)
-    $build = $changed | Where-Object { $_ -match '^(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/|config/|kotl$|compose-lib$)' }
+    $build = $changed | Where-Object { $_ -match '^(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/|config/)' }
     $affected = if ($build) {
         Say "the build itself changed ($(@($build)[0])...): checking every module"
         @($modules.Keys)
     } else {
-        $direct = @($changed | ForEach-Object { ($_ -split '/')[0] } | Where-Object { $modules.ContainsKey($_) } | Sort-Object -Unique)
+        # A submodule moved: the modules that use it directly (libs.compose.lib, libs.kotl..., kool-core), and their users.
+        $users = @{ 'compose-lib' = 'libs\.compose\.lib\b'; 'kotl' = 'libs\.kotl\.'; 'kool' = 'de\.fabmax\.kool:' }
+        $direct = @($changed | ForEach-Object {
+            $top = ($_ -split '/')[0]
+            if ($users.ContainsKey($top)) {
+                $modules.Keys | Where-Object { (Get-Content (Join-Path $root "$_\build.gradle.kts") -Raw) -match $users[$top] }
+            } elseif ($modules.ContainsKey($top)) { $top }
+        } | Sort-Object -Unique)
         # Everything that uses a changed module, however indirectly.
         $set = [System.Collections.Generic.HashSet[string]]::new([string[]]$direct)
         do {
@@ -71,11 +78,10 @@ Say "gradlew $($tasks -join ' '), log in $log"
 $started = Get-Date
 # Gradle writes straight into the log files and only Gradle's own process is waited for: a Kotlin compile daemon it
 # starts outlives it and keeps whatever handles it inherited, so waiting for a pipe or the whole tree to close hangs.
-$gradleArgs = "--console=plain --no-daemon --continue $(if (-not $Full) { '-PlandingCheck' }) $($tasks -join ' ')"
-# (Paths unquoted: cmd's /c drops the outer quotes of a quoted command. Checkouts live under paths without spaces.)
-# The inner cmd.exe /c matters: `start` runs a bare .bat in `cmd /K`, a shell that stays open after Gradle ends, so the
-# check waited out its time limit after every green build.
-$gradle = Start-Process cmd.exe -ArgumentList "/c start /belownormal /b /wait cmd.exe /c $root\gradlew.bat -p $root $gradleArgs" `
+$gradleArgs = "--console=plain --priority low --continue $(if (-not $Full) { '-PlandingCheck' }) $($tasks -join ' ')"
+# Through the warm Gradle daemon, at low priority: no JVM start or configuration on each round, and the machine's own
+# work comes first. (Paths unquoted: cmd's /c drops the outer quotes of a quoted command.)
+$gradle = Start-Process cmd.exe -ArgumentList "/c $root\gradlew.bat -p $root $gradleArgs" `
     -RedirectStandardOutput $log -RedirectStandardError "$log.err" -NoNewWindow -PassThru
 $limit = if ($Full) { 90 } else { $TimeoutMinutes }
 if (-not $gradle.WaitForExit($limit * 60 * 1000)) {
@@ -86,7 +92,7 @@ if (-not $gradle.WaitForExit($limit * 60 * 1000)) {
 }
 Get-Content "$log.err" -ErrorAction SilentlyContinue | Add-Content $log
 Remove-Item "$log.err" -ErrorAction SilentlyContinue
-# gradlew's exit code doesn't survive start /wait: the log says how it went.
+# The log says how it went.
 $green = (Select-String -Path $log -Pattern '^BUILD SUCCESSFUL' -Quiet) -and -not (Select-String -Path $log -Pattern '^BUILD FAILED' -Quiet)
 Say ("{0} in {1:n1} min" -f $(if ($green) { 'green' } else { 'RED' }), ((Get-Date) - $started).TotalMinutes)
 if (-not $green) {

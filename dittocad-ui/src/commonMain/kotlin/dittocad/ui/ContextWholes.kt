@@ -6,7 +6,6 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.PatternFeature
-import dittocad.model.document.targets
 import dittocad.model.evaluation.linkReads
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.wouldCycle

@@ -12,7 +12,6 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
@@ -95,7 +94,7 @@ class MoveHandleTest {
     }
 
     @Test
-    fun aSelectedVolumeShowsTheMoveHandleAndADragMovesItsOriginAsOneEdit() = runComposeUiTest {
+    fun aSelectedVolumeShowsTheMoveHandleAndADragMovesItsOriginAsOneEdit() = uiTest {
         sample.view.select(Selection.Feature(hole))
         setContent { App(Workspace(sample)) }
         onNodeWithTag("$DRAG_HANDLE:${HandleName.ORIGIN[1]}").assertExists()
@@ -115,7 +114,7 @@ class MoveHandleTest {
     }
 
     @Test
-    fun aClickOnAnArrowWaitsForATargetAndOpensItsCoordinateForTyping() = runComposeUiTest {
+    fun aClickOnAnArrowWaitsForATargetAndOpensItsCoordinateForTyping() = uiTest {
         sample.view.select(Selection.Feature(hole))
         setContent { App(Workspace(sample)) }
         onNodeWithTag("$DRAG_HANDLE:${HandleName.ORIGIN[1]}").performMouseInput { click(center) }

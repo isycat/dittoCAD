@@ -2,10 +2,8 @@ package dittocad.ui
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
-import androidx.compose.material.icons.outlined.ChangeHistory
 import androidx.compose.material.icons.outlined.Details
 import androidx.compose.material.icons.outlined.Draw
-import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.JoinInner
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.RoundedCorner
@@ -41,9 +39,9 @@ fun iconOf(feature: Feature): ImageVector = when (val definition = feature.defin
     is SketchFeature -> Icons.Outlined.Draw
     is ConstructionFeature -> iconOf(definition.datum)
     is FaceMoveFeature -> iconOf(if (definition.cuts) Operation.Cut() else Operation.Add())
-    is ShellFeature -> Icons.Outlined.Inventory2
+    is ShellFeature -> Glyphs.Shell
     is DraftFeature -> Icons.Outlined.Details
-    is BlendFeature -> if (definition.shape == BlendShape.CHAMFER) Icons.Outlined.ChangeHistory else Icons.Outlined.RoundedCorner
+    is BlendFeature -> if (definition.shape == BlendShape.CHAMFER) Glyphs.Chamfer else Icons.Outlined.RoundedCorner
     is ImportedFeature -> Icons.Outlined.ViewInAr
     else -> iconOf(definition.operation)
 }

@@ -92,6 +92,37 @@ sealed interface Solid {
         val flipped: Boolean = false,
     ) : Solid
 
+    /**
+     * The edges of [solid] rounded ([Rounding.FILLET]) or bevelled ([Rounding.CHAMFER]) by [size]: those round the
+     * faces [faces] picks, or every edge of the solid where it picks none. A pick is the tail of a face's name within
+     * the solid: `"top"`, `"box0.top"`. The blend's faces are named after [name].
+     */
+    data class Blended(
+        val name: String,
+        val solid: Solid,
+        val rounding: Rounding,
+        val size: Expression,
+        val faces: List<String> = emptyList(),
+    ) : Solid {
+        /** How the edges are blended, [word]; its size is its [sizeWord]. */
+        enum class Rounding(val word: String, val sizeWord: String) {
+            FILLET("fillet", "radius"),
+            CHAMFER("chamfer", "distance"),
+        }
+    }
+
+    /**
+     * [solid] hollowed to walls of [thickness], open at the faces [open] picks, or closed all round where it picks
+     * none. The hollow's faces are named after [name].
+     */
+    data class Shelled(val name: String, val solid: Solid, val thickness: Expression, val open: List<String> = emptyList()) : Solid
+
+    /**
+     * The faces of [solid] that [faces] picks, tilted [angle] about where each meets the XY plane through the origin,
+     * narrowing the solid above it. The drafted faces are named after [name].
+     */
+    data class Drafted(val name: String, val solid: Solid, val angle: Expression, val faces: List<String>) : Solid
+
     data class Union(val solids: List<Solid>) : Solid
 
     data class Subtraction(val target: Solid, val tools: List<Solid>) : Solid
@@ -108,6 +139,9 @@ val Solid.parts: List<Solid>
         is Solid.Pattern -> listOf(solid)
         is Solid.Mirrored -> listOf(solid)
         is Solid.CutByPlane -> listOf(solid)
+        is Solid.Blended -> listOf(solid)
+        is Solid.Shelled -> listOf(solid)
+        is Solid.Drafted -> listOf(solid)
         is Solid.Union -> solids
         is Solid.Subtraction -> listOf(target) + tools
         is Solid.Intersection -> solids
@@ -126,6 +160,9 @@ val Solid.expressions: List<Expression>
         }
         is Solid.Mirrored -> listOf(offset)
         is Solid.CutByPlane -> listOf(offset)
+        is Solid.Blended -> listOf(size)
+        is Solid.Shelled -> listOf(thickness)
+        is Solid.Drafted -> listOf(angle)
         is Solid.Union, is Solid.Subtraction, is Solid.Intersection -> emptyList()
     }
 

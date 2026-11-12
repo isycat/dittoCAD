@@ -1,10 +1,9 @@
 package dittocad.ui
 
-import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.unit.Density
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performMouseInput
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepPart
 import dittocad.exchange.step.StepSolid
@@ -16,6 +15,8 @@ import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
 import dittocad.model.evaluation.dissolving
 import dittocad.model.exchange.StepDocuments
+import dittocad.viewport.Picking
+import dittocad.viewport.Scene
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -72,23 +73,38 @@ class GroupCostTest {
         assertEquals(dissolved.scene.bodies.map { it.body.bounds }, group.scene.bodies.map { it.body.bounds })
     }
 
-    @OptIn(ExperimentalComposeUiApi::class)
     @Test
-    fun drawingHoveringAndUndoingComputeAndMeshNothing() {
+    fun movingOneVolumeReadsAndMeshesNothing() {
+        val session = Session(opened, "stand")
+        val one = session.part.features.last().id
+        val moved = costOf(session) { part ->
+            part.copy(
+                features = part.features.map {
+                    val imported = it.definition as ImportedFeature
+                    if (it.id != one) it else it.copy(definition = imported.copy(origin = listOf("0 mm", "7 mm", "0 mm")))
+                },
+            )
+        }
+        assertEquals(0 to 0, moved.first to moved.second, "no file read and no body meshed: the volume's mesh moves with it")
+    }
+
+    // On the test's own clock and thread: the viewport's wait for the pointer times out on the clock's frames, never on a
+    // timer of the machine's that races the pointer's events.
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun drawingHoveringAndUndoingComputeAndMeshNothing() = uiTest {
         val session = Session(opened, "stand")
         costOf(session) { part -> part.copy(elements = part.elements.map { it.copy(origin = listOf("5 mm", "0 mm", "0 mm")) }) }
         val before = Triple(session.filesRead, session.bodiesMeshed, session.featuresComputed)
-        val scene = ImageComposeScene(WIDTH, HEIGHT, Density(1f)) { App(Workspace(session)) }
-        try {
-            var nanos = 0L
-            repeat(FRAMES) {
-                scene.sendPointerEvent(PointerEventType.Move, Offset(WIDTH / 2f + it * STEP, HEIGHT / 2f))
-                nanos += FRAME_NANOS
-                scene.render(nanos)
-            }
-        } finally {
-            scene.close()
+        setContent { App(Workspace(session)) }
+        waitForIdle()
+        val view = onNodeWithContentDescription("model view")
+        val centre = view.fetchSemanticsNode().size.let { Offset(it.width / 2f, it.height / 2f) }
+        repeat(FRAMES) {
+            view.performMouseInput { moveTo(centre + Offset(it * STEP, 0f)) }
+            mainClock.advanceTimeByFrame()
         }
+        waitForIdle()
         assertEquals(before, Triple(session.filesRead, session.bodiesMeshed, session.featuresComputed), "frames and hovering")
         session.undo()
         session.redo()
@@ -96,10 +112,7 @@ class GroupCostTest {
     }
 
     private companion object {
-        const val WIDTH = 800
-        const val HEIGHT = 600
         const val FRAMES = 12
         const val STEP = 9f
-        const val FRAME_NANOS = 16_000_000L
     }
 }

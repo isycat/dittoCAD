@@ -67,6 +67,9 @@ internal class Triangulation(initial: List<Vec2>) {
     /** The points of triangle [index], counterclockwise, or null once an insertion has replaced it. */
     fun triangle(index: Int): IntArray? = if (alive(index)) corners.copyOfRange(index * VERTICES, index * VERTICES + VERTICES) else null
 
+    /** The live triangle holding [p], sought by a walk from triangle [near], or -1 where none holds it. */
+    fun holding(p: Vec2, near: Int = count - 1): Int = locate(p, near)
+
     /**
      * The index of the point, or -1 where no triangle holds it; points are inserted once. The search for the triangle
      * holding [p] walks from triangle [near], so a triangle at or beside [p] makes it immediate.
@@ -123,6 +126,12 @@ internal class Triangulation(initial: List<Vec2>) {
      * a piece of the boundary.
      */
     fun isConstrained(index: Int, side: Int): Boolean = held[index * VERTICES + side]
+
+    /** The point at corner [corner] of triangle [index]. */
+    fun corner(index: Int, corner: Int): Int = corners[index * VERTICES + corner]
+
+    /** The triangle across the side of triangle [index] from its corner [side] to the next, or a negative number where none is. */
+    fun across(index: Int, side: Int): Int = beyond[index * VERTICES + side]
 
     /** Makes the segment between points [a] and [b] an edge of the triangulation that later insertions keep. */
     fun constrain(a: Int, b: Int) {
@@ -449,7 +458,10 @@ internal class Triangulation(initial: List<Vec2>) {
             val scale = ((1 shl MORTON_BITS) - 1) / maxOf(side, Double.MIN_VALUE)
             val rounds = generateSequence(0 to 1) { (_, end) -> end to end * 2 }.takeWhile { it.first < shuffled.size }
             return rounds.flatMap { (start, end) ->
-                shuffled.subList(start, minOf(end, shuffled.size)).sortedBy { morton((it - origin) * scale) }
+                // Each point's place along the curve is worked out once, not at every comparison of the sort.
+                shuffled.subList(start, minOf(end, shuffled.size)).map {
+                    morton((it - origin) * scale) to it
+                }.sortedBy { it.first }.map { it.second }
             }.toList()
         }
 

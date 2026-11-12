@@ -6,7 +6,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
 import dittocad.model.document.ConstructionFeature
@@ -76,7 +75,7 @@ class DatumMoveTest {
     }
 
     @Test
-    fun theMoveHandlesOriginPointLiesInTheModelAsItsArrowsDo() = runComposeUiTest {
+    fun theMoveHandlesOriginPointLiesInTheModelAsItsArrowsDo() = uiTest {
         sample.view.select(Selection.Feature(FeatureId("F3")))
         setContent { App(Workspace(sample)) }
         val size = onNodeWithContentDescription("model view").fetchSemanticsNode().size
@@ -103,7 +102,7 @@ class DatumMoveTest {
     }
 
     @Test
-    fun aPlaneIsPickedNearItsEdgeToo() = runComposeUiTest {
+    fun aPlaneIsPickedNearItsEdgeToo() = uiTest {
         val deck = place(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "-30 mm")))
         sample.view.select(Selection.Empty)
         sample.view.isolate(Showing(datums = sample.evaluation.datums.keys))

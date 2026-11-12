@@ -3,7 +3,6 @@ package dittocad.ui
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
@@ -46,7 +45,7 @@ class RepeatCommandTest {
         assertTrue(abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
 
     @Test
-    fun aPickedVolumeIsPatternedAlongXApartAndPlacedRoundAnAxisInTheInspector() = runComposeUiTest {
+    fun aPickedVolumeIsPatternedAlongXApartAndPlacedRoundAnAxisInTheInspector() = uiTest {
         assertFalse(workspace.available(Commands.PATTERN), "not without a volume picked")
         session.view.select(Selection.Body(BodyId("F1")))
         assertTrue(workspace.runCommand(Commands.PATTERN))
@@ -74,7 +73,7 @@ class RepeatCommandTest {
     }
 
     @Test
-    fun aPatternIsPlacedAlongASketchedPathInTheInspector() = runComposeUiTest {
+    fun aPatternIsPlacedAlongASketchedPathInTheInspector() = uiTest {
         var path = SketchDefinition()
         val (start, end) = listOf(0.0 to 0.0, 0.0 to 40.0).map { (x, y) -> path.addingPoint(x, y).also { path = it.first }.second }
         val line = path.addingCurve { SketchCurve.Line(it, start, end) }.also { path = it.first }.second
@@ -134,7 +133,7 @@ class RepeatCommandTest {
     }
 
     @Test
-    fun aPickedVolumeIsMirroredInTheYzPlaneThenInAFacePickedForIt() = runComposeUiTest {
+    fun aPickedVolumeIsMirroredInTheYzPlaneThenInAFacePickedForIt() = uiTest {
         session.view.select(Selection.Feature(FeatureId("F1")))
         assertTrue(workspace.runCommand(Commands.MIRROR))
         val mirror = session.part.features.last()

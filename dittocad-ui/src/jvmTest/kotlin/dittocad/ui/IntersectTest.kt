@@ -6,7 +6,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BodyId
 import dittocad.model.document.CodeFeature
@@ -25,7 +24,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class IntersectTest {
     @Test
-    fun theThroughHoleMadeAnIntersectionLeavesEachBodyTheHalfOfTheCylinderInsideIt() = runComposeUiTest {
+    fun theThroughHoleMadeAnIntersectionLeavesEachBodyTheHalfOfTheCylinderInsideIt() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         setContent { App(Workspace(session)) }
         onAllNodesWithTag(VOLUME_ROW)[2].performClick()
@@ -44,7 +43,7 @@ class IntersectTest {
     }
 
     @Test
-    fun aCodeFeatureTakesTheSameMakesChoiceAsAnExtrusion() = runComposeUiTest {
+    fun aCodeFeatureTakesTheSameMakesChoiceAsAnExtrusion() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         setContent { App(Workspace(session)) }
         onAllNodesWithTag(VOLUME_ROW)[1].performClick()

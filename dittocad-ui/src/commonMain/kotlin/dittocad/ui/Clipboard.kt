@@ -69,29 +69,22 @@ fun Workspace.copyPicked(): Copied? {
         definition?.curves?.firstOrNull { it.id == item.id }
     }
     if (definition == null || solved == null || curves.isEmpty()) return null
-    val used = curves.flatMap(::pointsOf).toSet()
+    val used = curves.flatMap(SketchCurve::points).toSet()
     val points = used.mapNotNull { id -> solved.geometry.points[id]?.let { SketchPoint(id, it.x, it.y) } }
     val within = curves.map { SketchItem.Curve(it.id) }.toSet() + used.map { SketchItem.Point(it) }
     val constraints = definition.constraints.filter { constraint -> itemsOf(constraint).all { it in within } }
-    return CopiedSketchElements(points, curves.map { it.withRadius(solved.geometry.radii[it.id]) }, constraints)
-}
-
-private fun SketchCurve.withRadius(radius: Double?): SketchCurve = when {
-    radius == null -> this
-    this is SketchCurve.Circle -> copy(radius = radius)
-    this is SketchCurve.Arc -> copy(radius = radius)
-    else -> this
+    return CopiedSketchElements(
+        points,
+        curves.map { curve ->
+            solved.geometry.radii[curve.id]?.let(curve::withRadius) ?: curve
+        },
+        constraints,
+    )
 }
 
 /** [curve] as [id], running through the points [points] gives in place of its own. */
-private fun renamed(curve: SketchCurve, id: SketchCurveId, points: Map<SketchPointId, SketchPointId>): SketchCurve {
-    val point = { old: SketchPointId -> points[old] ?: old }
-    return when (curve) {
-        is SketchCurve.Line -> curve.copy(id = id, start = point(curve.start), end = point(curve.end))
-        is SketchCurve.Circle -> curve.copy(id = id, centre = point(curve.centre))
-        is SketchCurve.Arc -> curve.copy(id = id, centre = point(curve.centre), start = point(curve.start), end = point(curve.end))
-    }
-}
+private fun renamed(curve: SketchCurve, id: SketchCurveId, points: Map<SketchPointId, SketchPointId>): SketchCurve =
+    curve.through(id) { old -> points[old] ?: old }
 
 /** [constraint] on the points and curves [points] and [curves] give in place of its own. */
 private fun renamed(

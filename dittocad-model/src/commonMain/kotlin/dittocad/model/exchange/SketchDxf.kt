@@ -3,6 +3,7 @@ package dittocad.model.exchange
 import dittocad.exchange.dxf.Dxf
 import dittocad.exchange.dxf.DxfCurve
 import dittocad.kernel.math.Vec2
+import dittocad.model.document.EquationCurve
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
@@ -23,12 +24,18 @@ object SketchDxf {
         fun radius(curve: SketchCurve, drawn: Double) = geometry?.radii?.get(curve.id) ?: drawn
         return Dxf.write(
             name,
-            sketch.curves.map { curve ->
+            sketch.curves.flatMap { curve ->
                 when (curve) {
-                    is SketchCurve.Line -> DxfCurve.Line(at(curve.start), at(curve.end), curve.construction)
-                    is SketchCurve.Circle -> DxfCurve.Circle(at(curve.centre), radius(curve, curve.radius), curve.construction)
+                    is SketchCurve.Line -> listOf(DxfCurve.Line(at(curve.start), at(curve.end), curve.construction))
+                    is SketchCurve.Circle -> listOf(DxfCurve.Circle(at(curve.centre), radius(curve, curve.radius), curve.construction))
                     is SketchCurve.Arc ->
-                        DxfCurve.Arc(at(curve.centre), radius(curve, curve.radius), at(curve.start), at(curve.end), curve.construction)
+                        listOf(
+                            DxfCurve.Arc(at(curve.centre), radius(curve, curve.radius), at(curve.start), at(curve.end), curve.construction),
+                        )
+                    // DXF has no formula: the curve goes as the lines of its trace, each within a thousandth of a millimetre of it.
+                    is EquationCurve -> geometry?.traces?.get(curve.id).orEmpty().zipWithNext { a, b ->
+                        DxfCurve.Line(a, b, curve.construction)
+                    }
                 }
             },
         )

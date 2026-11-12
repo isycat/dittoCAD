@@ -1,5 +1,6 @@
 package dittocad.model.document
 
+import dittocad.code.Frontend
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -13,4 +14,11 @@ data class ExtrudeFeature(
     val origin: List<String> = listOf("0 mm", "0 mm", "0 mm"),
     override val operation: Operation = Operation.NewBody,
     val extent: Extent = Extent.Distance,
-) : FeatureDefinition
+) : FeatureDefinition {
+
+    override fun withOperation(operation: Operation): ExtrudeFeature = copy(operation = operation)
+
+    override fun namesRead(scripts: Frontend?): Set<String> = expressions.flatMap(::namesIn).toSet()
+
+    override val sketchesRead: List<FeatureId> get() = listOfNotNull((profile as? ProfileDefinition.Sketched)?.sketch)
+}

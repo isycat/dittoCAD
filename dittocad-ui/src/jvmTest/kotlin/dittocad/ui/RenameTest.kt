@@ -19,7 +19,6 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.ExtrudeFeature
@@ -61,7 +60,7 @@ class RenameTest {
     }
 
     @Test
-    fun renamingAVolumeInAFoldedElementOpensItsRowWithTheNameSelected() = runComposeUiTest {
+    fun renamingAVolumeInAFoldedElementOpensItsRowWithTheNameSelected() = uiTest {
         val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE))
         val session = checkNotNull(workspace.front)
         setContent { App(workspace) }
@@ -79,7 +78,7 @@ class RenameTest {
     }
 
     @Test
-    fun aValueTypedInTheInspectorIsTakenByAClickOnTheModel() = runComposeUiTest {
+    fun aValueTypedInTheInspectorIsTakenByAClickOnTheModel() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val session = checkNotNull(workspace.front)
         setContent { App(workspace) }
@@ -95,7 +94,7 @@ class RenameTest {
     }
 
     @Test
-    fun aParametersNameHasRenameOnItsMenuAndEverythingThatReadsItFollows() = runComposeUiTest {
+    fun aParametersNameHasRenameOnItsMenuAndEverythingThatReadsItFollows() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val session = checkNotNull(workspace.front)
         setContent { App(workspace) }
@@ -114,7 +113,7 @@ class RenameTest {
     }
 
     @Test
-    fun aDoubleClickOnAParametersNameRenamesItInPlaceRefusingANameItCannotTake() = runComposeUiTest {
+    fun aDoubleClickOnAParametersNameRenamesItInPlaceRefusingANameItCannotTake() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val session = checkNotNull(workspace.front)
         setContent { App(workspace) }

@@ -3,6 +3,7 @@ package dittocad.ui
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.viewport.Projection
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -39,14 +40,26 @@ class OpeningElsewhereTest {
         val session = Session(part, "block", evaluations = held)
         assertTrue(session.evaluating)
         assertTrue(session.scene.bodies.isEmpty(), "nothing shown until it is evaluated")
-        assertEquals("Making 1 feature", session.opening, "and says what it is doing, never silent")
+        assertEquals(Loading(meshed = 0, of = null), session.loading, "and shows it is under way, never silent")
         val unframed = session.view.camera
         held.deliver()
         assertFalse(session.evaluating)
-        assertEquals(null, session.opening)
+        assertEquals(null, session.loading)
         assertEquals(1, session.scene.bodies.size)
         assertNotEquals(unframed, session.view.camera, "framed on the model")
         assertEquals(Session(part, "block").view.camera, session.view.camera, "as one evaluated at once frames it")
+    }
+
+    @Test
+    fun theViewSettingsAppliedAsTheTabOpensStillLeaveItFramedOnTheModel() {
+        val held = Held()
+        val session = Session(part, "block", evaluations = held)
+        // As the window applies the user's view settings to a tab it opens.
+        session.view.camera = session.view.camera.copy(projection = Projection.ORTHOGRAPHIC, orthoWhenFaceOn = true)
+        held.deliver()
+        val framed = Session(part, "block").view.camera
+        assertEquals(framed.target to framed.distance, session.view.camera.target to session.view.camera.distance, "framed")
+        assertEquals(Projection.ORTHOGRAPHIC, session.view.camera.projection, "as the settings say")
     }
 
     @Test

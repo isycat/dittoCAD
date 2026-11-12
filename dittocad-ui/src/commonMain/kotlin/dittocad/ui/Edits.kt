@@ -31,10 +31,9 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SweepFeature
-import dittocad.model.document.targets
-import dittocad.model.document.withTargets
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.faceMoving
+import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.made
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.pressingOrPulling
@@ -152,17 +151,7 @@ private fun SketchDefinition.withNumber(target: Target, expression: String): Ske
             ?: evaluateExpression(expression, emptyMap()).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH }?.value
     }
     return when (target) {
-        is Target.SketchSize -> copy(
-            constraints = constraints.mapIndexed { index, c ->
-                if (index ==
-                    target.index
-                ) {
-                    resized(c, expression)
-                } else {
-                    c
-                }
-            },
-        )
+        is Target.SketchSize -> resizedAt(target.index, expression)
         is Target.SketchPoint -> millimetres?.let { at ->
             copy(
                 points = points.map {
@@ -179,12 +168,7 @@ private fun SketchDefinition.withNumber(target: Target, expression: String): Ske
         is Target.SketchRadius -> millimetres?.let { radius ->
             copy(
                 curves = curves.map { curve ->
-                    when {
-                        curve.id != target.curve -> curve
-                        curve is SketchCurve.Circle -> curve.copy(radius = radius)
-                        curve is SketchCurve.Arc -> curve.copy(radius = radius)
-                        else -> curve
-                    }
+                    if (curve.id == target.curve) curve.withRadius(radius) else curve
                 },
             )
         } ?: this
@@ -218,12 +202,21 @@ private const val SHELL_THICKNESS = "2 mm"
 private const val DRAFT_ANGLE = "3 deg"
 
 /** Removes [feature] from the part; its bodies go with it, and the selection lets go of what is gone. */
-fun Session.delete(feature: FeatureId) = change(part.copy(features = part.features.filterNot { it.id == feature }))
+fun Session.delete(feature: FeatureId) = change(part.deleting(feature))
 
-/** Adds a feature named after [base], numbered past those already named so, to the element being edited, and selects it. */
+/** This part without [feature]: what deleting it does, however it is asked for. */
+fun Part.deleting(feature: FeatureId): Part = copy(features = features.filterNot { it.id == feature })
+
+/**
+ * Adds a feature named after [base], numbered past those already named so, to the element being edited, and selects it.
+ * One that changes bodies where they stand is made at the level where it follows what already acts on them
+ * ([levelFor], owner report 374), and that level is opened where it is not the one being edited.
+ */
 fun Session.add(base: String, definition: FeatureDefinition) {
-    val (next, id) = part.adding(freeName(base, part.features.map { it.name }), definition, element = view.editing)
+    val level = part.levelFor(definition, view.editing, evaluation)
+    val (next, id) = part.adding(freeName(base, part.features.map { it.name }), definition, element = level)
     change(next)
+    if (level != view.editing) view.enter(level)
     made(id)
 }
 

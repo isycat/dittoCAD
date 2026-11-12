@@ -10,7 +10,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.CodeFeature
@@ -57,7 +56,7 @@ class CodeSizesTest {
     }
 
     @Test
-    fun aSizeOfACodeVolumesFaceIsEditedOnTheModelAndWritesTheScriptsNumber() = runComposeUiTest {
+    fun aSizeOfACodeVolumesFaceIsEditedOnTheModelAndWritesTheScriptsNumber() = uiTest {
         // The panels folded, so no size on the model stands under one whatever the window's size.
         Panel.entries.forEach { workspace.panels[it] = workspace.panels[it].copy(collapsed = true) }
         setContent { App(workspace) }
@@ -77,7 +76,7 @@ class CodeSizesTest {
     }
 
     @Test
-    fun aSelectedCodeVolumeShowsEachOfItsNumbersOnceToEdit() = runComposeUiTest {
+    fun aSelectedCodeVolumeShowsEachOfItsNumbersOnceToEdit() = uiTest {
         setContent { App(workspace) }
         sample.view.select(Selection.Feature(block))
         waitForIdle()

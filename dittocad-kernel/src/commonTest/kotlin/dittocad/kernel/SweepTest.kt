@@ -208,8 +208,10 @@ class SweepTest {
             val rho = radius - r + r * sin(phi)
             2 * acos(chord / rho) * rho * (r - r * cos(phi)) * r * cos(phi)
         }
-        assertNear(before - removed, checkedProperties(filleted).volume, what = "an arc's fillet ending on the chord's face")
-        assertTrue(abs(meshVolume(filleted) / (before - removed) - 1) < 2e-3, "mesh volume ${meshVolume(filleted)}")
+        val exact = checkedProperties(filleted)
+        assertNear(before - removed, exact.volume, what = "an arc's fillet ending on the chord's face")
+        // A mesh within the chord tolerance of every face encloses the volume to within that times the area.
+        assertTrue(abs(meshVolume(filleted) - (before - removed)) <= exact.area * DEFAULT_CHORD, "mesh volume ${meshVolume(filleted)}")
     }
 
     /**
@@ -608,5 +610,10 @@ class SweepTest {
         val moment = down * (legs.sumOf { it.second } + arcX) + m * (legs.sumOf { it.third } + arcY)
         val sign = if (area < 0.0) -1.0 else 1.0
         return speed * sign * (area - (kappa dot moment))
+    }
+
+    private companion object {
+        /** The chord tolerance a mesh is drawn to when none is asked for. */
+        const val DEFAULT_CHORD = 0.01
     }
 }

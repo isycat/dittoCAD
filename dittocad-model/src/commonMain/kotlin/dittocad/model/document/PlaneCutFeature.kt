@@ -1,5 +1,6 @@
 package dittocad.model.document
 
+import dittocad.code.Frontend
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -15,4 +16,11 @@ data class PlaneCutFeature(
     val plane: PlaneReference,
     val flipped: Boolean = false,
     override val operation: Operation.Cut = Operation.Cut(),
-) : FeatureDefinition
+) : FeatureDefinition {
+
+    // A cut by a plane only cuts: another operation leaves it as it is.
+    override fun withOperation(operation: Operation): PlaneCutFeature = (operation as? Operation.Cut)?.let { copy(operation = it) } ?: this
+
+    override fun namesRead(scripts: Frontend?): Set<String> =
+        (plane as? PlaneReference.Principal)?.origin?.flatMap(::namesIn).orEmpty().toSet()
+}

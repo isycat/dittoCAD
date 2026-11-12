@@ -9,7 +9,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -40,7 +39,7 @@ class TypedControlsTest {
     private fun Session.source(id: FeatureId) = (part.feature(id).definition as CodeFeature).source
 
     @Test
-    fun aTruthIsASwitchAnEnumAChoiceAndAWholeNumberTakesNoFraction() = runComposeUiTest {
+    fun aTruthIsASwitchAnEnumAChoiceAndAWholeNumberTakesNoFraction() = uiTest {
         val (session, id) = session()
         session.view.select(Selection.Feature(id))
         setContent { App(Workspace(session)) }

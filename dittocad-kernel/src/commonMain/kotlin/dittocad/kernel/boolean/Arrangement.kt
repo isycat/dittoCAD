@@ -6,6 +6,7 @@ import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.TouchingBranch
+import dittocad.kernel.geometry.closings
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.isSearched
@@ -174,7 +175,13 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
     private fun section(curve: Curve, face: Face, other: Face, crossings: List<Vec3>): List<Cut> {
         val shared = face.extent.intersection(other.extent)
         val near = (vertexSet(face) + vertexSet(other)).filter { shared.contains(it.position, tolerance.linear) }
-        val stops = (near + crossings.map(vertices::at)).distinct().flatMap { vertex -> stopsAt(curve, vertex) }.sortedBy { it.first }
+        // A curve through a point a surface closes to, as two lines of a cone through its apex, leaves a face holding it
+        // there with no edge to say so: it stops there too.
+        val closing = (face.surface.closings() + other.surface.closings()).map { it.point }
+            .filter { shared.contains(it, tolerance.linear) && curve.point(curve.parameter(it)).distanceTo(it) <= tolerance.linear }
+        val stops = (near + (crossings + closing).map(vertices::at)).distinct().flatMap { vertex ->
+            stopsAt(curve, vertex)
+        }.sortedBy { it.first }
         val period = curve.period
         val around = when {
             period == null -> stops

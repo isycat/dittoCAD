@@ -1,5 +1,6 @@
 package dittocad.model.document
 
+import dittocad.code.Frontend
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -16,4 +17,19 @@ data class PatternFeature(
     val count: String = "2",
     override val operation: Operation = Operation.NewBody,
     val body: BodyId? = null,
-) : FeatureDefinition
+) : FeatureDefinition {
+
+    override fun withOperation(operation: Operation): PatternFeature = copy(operation = operation)
+
+    override fun namesRead(scripts: Frontend?): Set<String> = namesIn(count) + when (placement) {
+        is Placement.Along -> namesIn(placement.spacing)
+        is Placement.Around -> namesIn(placement.angle) + placement.origin.flatMap(::namesIn)
+        is Placement.Path -> placement.distance?.let(::namesIn).orEmpty()
+    }
+
+    override val sketchesRead: List<FeatureId> get() = listOfNotNull((placement as? Placement.Path)?.sketch)
+
+    override val repeatedBody: BodyId? get() = body
+
+    override val repeated: FeatureId get() = source
+}

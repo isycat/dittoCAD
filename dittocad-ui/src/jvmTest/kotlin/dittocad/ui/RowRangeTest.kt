@@ -9,7 +9,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMultiModalInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
@@ -38,7 +37,7 @@ class RowRangeTest {
     }
 
     @Test
-    fun shiftPicksTheDrawnRangeFromTheAnchorAndCtrlTogglesOne() = runComposeUiTest {
+    fun shiftPicksTheDrawnRangeFromTheAnchorAndCtrlTogglesOne() = uiTest {
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
         setContent { App(Workspace(bracket)) }
         // Folded, the boss's disc and bore are not drawn, so not in the range.

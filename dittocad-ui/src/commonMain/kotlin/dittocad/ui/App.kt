@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Tune
@@ -33,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -124,6 +126,7 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
             LocalHome provides home,
             LocalCodeTheme provides workspace.codeThemes.theme,
             LocalOrdering provides workspace.ordering,
+            LocalModelDrawing provides workspace.modelDrawing,
             LocalPopups provides workspace.popups,
         ) {
             val keys = Modifier.onFocusChanged { held = it.hasFocus }.focusRequester(home).focusable()
@@ -141,6 +144,7 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
                             Tab.Settings -> SettingsPage(workspace, Modifier.weight(1f))
                         }
                     }
+                    OpeningBar(workspace, Modifier.align(Alignment.TopCenter))
                     // A part's tab shows its notice over its model, clear of what stands at its foot; the others here.
                     val shown = workspace.shown
                     if (shown !is Tab.Part) NoticeBanner(workspace, shown, Modifier.align(Alignment.BottomCenter).padding(NOTICE_MARGIN))
@@ -345,7 +349,7 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
 /**
  * Where editing is, at the top of the viewport, while an element is edited in place or one part of several is: the
  * document, the part, then each element down to the one being edited, a click on any going back to it, and a button
- * that goes back up one, as [keys] do.
+ * that goes back up one, as [keys] do; and while isolating, that only what was isolated shows, with a button that stops it.
  */
 @Composable
 private fun EditingPath(session: Session, keys: String?, modifier: Modifier) {
@@ -354,50 +358,75 @@ private fun EditingPath(session: Session, keys: String?, modifier: Modifier) {
     // A sketch open is the innermost edit context, the last step of the path, as an element or an operation is.
     val sketch = session.view.sketch.feature?.let { id -> session.part.featureOrNull(id) }
     val inside = editing != null || operation != null || sketch != null
-    if (!session.view.inPart || (!inside && session.document.parts.size < 2)) return
-    val part = session.part
-    val path = editing?.let { (listOf(it) + part.ancestors(it)).reversed() }.orEmpty()
+    val pathShown = session.view.inPart && (inside || session.document.parts.size > 1)
+    if (!pathShown && !session.view.isolated) return
     FloatingSurface(modifier.testTag(EDITING_PATH)) {
         Row(Modifier.padding(start = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Crumb(Icons.Outlined.Description, "Document", session.title, current = false) { session.view.enterPart(null) }
-            PathArrow()
-            Crumb(Icons.Outlined.ViewInAr, "Part", part.name, current = editing == null && operation == null && sketch == null) {
-                session.view.enter(null)
-            }
-            path.forEach { id ->
-                PathArrow()
-                Crumb(
-                    Icons.Outlined.Category,
-                    "Element",
-                    part.element(id).name,
-                    current =
-                    id == editing && operation == null && sketch == null,
-                ) { session.view.enter(id) }
-            }
-            operation?.let {
-                PathArrow()
-                Crumb(iconOf(it), kindOf(it), it.name, current = sketch == null) { session.view.sketch.open(null) }
-            }
-            sketch?.let {
-                PathArrow()
-                Crumb(iconOf(it), kindOf(it), it.name, current = true) {}
-            }
-            val parent = editing?.let { part.element(it).parent }
-            val up = when {
-                sketch != null -> operation?.name ?: editing?.let { part.element(it).name } ?: part.name
-                operation != null -> editing?.let { part.element(it).name } ?: part.name
-                editing == null -> session.title
-                parent == null -> part.name
-                else -> part.element(parent).name
-            }
-            PanelButton(Icons.Outlined.Close, "Back to $up" + keys?.let { " ($it)" }.orEmpty()) {
-                when {
-                    sketch != null -> session.view.sketch.open(null)
-                    operation != null -> session.view.enter(editing)
-                    editing == null -> session.view.enterPart(null)
-                    else -> session.view.enter(parent)
-                }
-            }
+            if (pathShown) Path(session, keys)
+            // While isolating, the path says so, with the way out beside it (report 362).
+            if (session.view.isolated) Isolation(session)
+        }
+    }
+}
+
+@Composable
+private fun Isolation(session: Session) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.testTag(ISOLATION).padding(start = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(Icons.Outlined.CenterFocusStrong, null, Modifier.size(PATH_ARROW), tint = colors.primary)
+        Text(ISOLATED, style = MaterialTheme.typography.labelLarge, color = colors.onSurface)
+        TextButton(onClick = session.view::stopIsolating, modifier = Modifier.pointerTarget()) { Text(STOP_ISOLATING) }
+    }
+}
+
+@Composable
+private fun Path(session: Session, keys: String?) {
+    val editing = session.view.editing
+    val operation = session.view.operation?.let { id -> session.part.featureOrNull(id) }
+    val sketch = session.view.sketch.feature?.let { id -> session.part.featureOrNull(id) }
+    val part = session.part
+    val path = editing?.let { (listOf(it) + part.ancestors(it)).reversed() }.orEmpty()
+    Crumb(Icons.Outlined.Description, "Document", session.title, current = false) { session.view.enterPart(null) }
+    PathArrow()
+    Crumb(Icons.Outlined.ViewInAr, "Part", part.name, current = editing == null && operation == null && sketch == null) {
+        session.view.enter(null)
+    }
+    path.forEach { id ->
+        PathArrow()
+        Crumb(
+            Icons.Outlined.Category,
+            "Element",
+            part.element(id).name,
+            current =
+            id == editing && operation == null && sketch == null,
+        ) { session.view.enter(id) }
+    }
+    operation?.let {
+        PathArrow()
+        Crumb(iconOf(it), kindOf(it), it.name, current = sketch == null) { session.view.sketch.open(null) }
+    }
+    sketch?.let {
+        PathArrow()
+        Crumb(iconOf(it), kindOf(it), it.name, current = true) {}
+    }
+    val parent = editing?.let { part.element(it).parent }
+    val up = when {
+        sketch != null -> operation?.name ?: editing?.let { part.element(it).name } ?: part.name
+        operation != null -> editing?.let { part.element(it).name } ?: part.name
+        editing == null -> session.title
+        parent == null -> part.name
+        else -> part.element(parent).name
+    }
+    PanelButton(Icons.Outlined.Close, "Back to $up" + keys?.let { " ($it)" }.orEmpty()) {
+        when {
+            sketch != null -> session.view.sketch.open(null)
+            operation != null -> session.view.enter(editing)
+            editing == null -> session.view.enterPart(null)
+            else -> session.view.enter(parent)
         }
     }
 }
@@ -427,6 +456,14 @@ fun inspectorShows(workspace: Workspace, session: Session): Boolean =
 
 /** Marks where editing in place is, at the top of the viewport. */
 const val EDITING_PATH = "editing-path"
+
+/** Marks what the path says while isolating, and its way out. */
+const val ISOLATION = "isolation"
+
+private const val ISOLATED = "Isolated"
+
+/** The way out of isolating, on the path. */
+const val STOP_ISOLATING = "Stop isolating"
 
 @Composable
 private fun ColumnScope.PanelFor(panel: Panel, workspace: Workspace, session: Session) {
@@ -615,10 +652,11 @@ const val CONFIRMATION = "confirmation"
 private fun Palette(workspace: Workspace) {
     val (forSelection, rest) = workspace.commands.partition { it.forSelection && it.available(workspace) }
     val items = (forSelection + rest).map { command ->
+        val look = command.lookIn(workspace)
         PaletteItem(
-            command.title,
+            look.title,
             detail = command.category,
-            icon = command.icon,
+            icon = look.icon,
             shortcut = workspace.keymap.keysFor(command.id),
             enabled = command.available(workspace),
         ) { workspace.runCommand(command.id) }

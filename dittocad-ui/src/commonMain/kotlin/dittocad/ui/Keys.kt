@@ -13,8 +13,8 @@ import androidx.compose.ui.input.key.key
  */
 fun keyName(key: Key): String? = NAMES[key]
 
-/** Runs the command [keys] are bound to, if one is and it is available; returns whether one ran. */
-fun Workspace.runKeys(keys: String): Boolean = keymap.commandFor(keys)?.let(::runCommand) ?: false
+/** Runs the command [keys] are bound to where the scopes on now are, if one is and it is available; returns whether one ran. */
+fun Workspace.runKeys(keys: String): Boolean = keymap.commandFor(keys, keyScopes())?.let(::runCommand) ?: false
 
 /** A key press as the keymap writes it: modifiers, then the key's name, as `Ctrl+Space`; null for a key with no name. */
 fun keysOf(event: KeyEvent): String? = keyName(event.key)?.let { name ->

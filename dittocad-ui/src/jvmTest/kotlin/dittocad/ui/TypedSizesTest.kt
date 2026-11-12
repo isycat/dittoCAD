@@ -6,7 +6,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureDefinition
@@ -122,7 +121,7 @@ class TypedSizesTest {
     }
 
     @Test
-    fun theKeysTypeTheSizeAndEnterPlacesIt() = runComposeUiTest {
+    fun theKeysTypeTheSizeAndEnterPlacesIt() = uiTest {
         started("L", Vec2(50.0, 10.0))
         setContent { App(workspace) }
         waitForIdle()

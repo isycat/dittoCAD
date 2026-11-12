@@ -1,0 +1,115 @@
+package dittocad.kernel.construct
+
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Vertex
+
+/**
+ * [body] with each of [corners], a corner of four faces whose moved surfaces no longer meet at one point, split in two
+ * with a new edge between two faces across it that did not meet there. A cone's apex on a flat face, with flat faces
+ * either side along two of its lines, is such a corner: moved in, the cone's apex sinks below the flat face, which then
+ * meets the cone round a small circle, and the faces either side end on that circle where they touch the cone.
+ *
+ * Round the corner the faces go A, B, C, D. Split across A and C, it becomes a corner of A, B and C and one of C, D and
+ * A, the edges between B and its neighbours going to the first and those between D and its neighbours to the second,
+ * with a new edge on A and C between them; across B and D the same way round. [placed] says where three faces now
+ * meet, null where they do not, and whether the fourth face's surface keeps that point; the split is one whose two new
+ * corners are both placed, the one whose corners are kept where both are. A fourth face's surface may lie beyond the
+ * face itself, as a cone's apex does above a flat face it has sunk below, so a corner it does not keep may still stand.
+ * The new corners stand where they now lie, and the new edge runs between them, which is all a [Resurfacing] asks
+ * before it places them on the moved surfaces again.
+ */
+internal class CornerSplits(
+    private val body: Body,
+    private val corners: Collection<Vertex>,
+    private val placed: (List<Face>, Face) -> Pair<Vec3, Boolean>?,
+) {
+    private val facesOf: Map<Edge, List<Face>> = facesOfEdges(body)
+
+    private val facesAt: Map<Vertex, List<Face>> = facesAtVertices(body)
+
+    /** Where an edge's end goes: keyed by the edge and the vertex it ended at. */
+    private val endsAt = HashMap<Pair<Edge, Vertex>, Vertex>()
+
+    /** The new edges' uses, by the coedge each comes after in its loop. */
+    private val after = HashMap<Coedge, Coedge>()
+
+    fun result(): Body {
+        corners.forEach(::split)
+        val made = HashMap<Edge, Edge>()
+        val rebuilt = { edge: Edge ->
+            made.getOrPut(edge) {
+                val start = endsAt[edge to edge.startVertex] ?: edge.startVertex
+                val end = endsAt[edge to edge.endVertex] ?: edge.endVertex
+                if (start === edge.startVertex && end === edge.endVertex) edge else Edge(edge.curve, edge.start, edge.end, start, end)
+            }
+        }
+        return Body(
+            body.faces.map { face ->
+                val loops = face.loops.map { loop ->
+                    Loop(loop.coedges.flatMap { listOfNotNull(Coedge(rebuilt(it.edge), it.forward), after[it]) })
+                }
+                Face(face.surface, face.forward, loops, face.name, face.origins)
+            },
+        )
+    }
+
+    private fun split(corner: Vertex) {
+        val round = round(corner)
+        val splits = listOf(0, 1).mapNotNull { i ->
+            val (a, b, c, d) = listOf(i, i + 1, i + 2, i + 3).map { round[it % round.size] }
+            val one = placed(listOf(a, b, c), d)
+            val other = placed(listOf(c, d, a), b)
+            if (one == null || other == null || one.first.distanceTo(other.first) == 0.0) null else Triple(listOf(a, b, c, d), one, other)
+        }
+        // Where both ways meet, the way whose corners the fourth faces keep.
+        val (across, kept, alsoKept) = splits.maxByOrNull { (_, one, other) -> if (one.second && other.second) 1 else 0 } ?: refuse(corner)
+        val (first, second) = kept.first to alsoKept.first
+        val (a, b, c, d) = across
+        val (one, other) = Vertex(first) to Vertex(second)
+        // Each edge at the corner lies between two faces next to each other round it: those beside B go to the first
+        // new corner, those beside D to the second.
+        edgesAt(corner).forEach { edge -> endsAt[edge to corner] = if (b in facesOf.getValue(edge)) one else other }
+        val chord = second - first
+        val made = Edge(Line(first, chord.normalized()), 0.0, chord.length, one, other)
+        listOf(a, c).forEach { face ->
+            val loop = face.loops.single { loop -> loop.coedges.any { it.endVertex === corner } }.coedges
+            val coming = loop.first { it.endVertex === corner }
+            // Coming in beside D it arrives at the second corner, and the new edge takes it on to the first.
+            val fromSecond = d in facesOf.getValue(coming.edge)
+            after[coming] = Coedge(made, !fromSecond)
+        }
+    }
+
+    /** The faces round [corner] in order, each sharing an edge at it with the next. */
+    private fun round(corner: Vertex): List<Face> {
+        val faces = facesAt.getValue(corner)
+        val edges = edgesAt(corner)
+        if (faces.size != SPLIT || edges.size != SPLIT) refuse(corner)
+        return generateSequence(faces.first() to edges.first { faces.first() in facesOf.getValue(it) }) { (face, edge) ->
+            val next = facesOf.getValue(edge).single { it !== face }
+            next to edges.single { it !== edge && next in facesOf.getValue(it) }
+        }.take(SPLIT).map { it.first }.toList().also { if (it.distinct().size != SPLIT) refuse(corner) }
+    }
+
+    private fun edgesAt(corner: Vertex): List<Edge> = body.edges.filter { it.startVertex === corner || it.endVertex === corner }
+
+    private fun refuse(corner: Vertex): Nothing = fail(
+        FailureKind.UNSUPPORTED_GEOMETRY,
+        "a corner whose faces' offsets no longer meet at one point could not be split in two",
+        listOf(corner.position),
+        facesAt.getValue(corner).map { it.name },
+    )
+
+    companion object {
+        /** The faces at a corner that splits. */
+        const val SPLIT = 4
+    }
+}

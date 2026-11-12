@@ -19,8 +19,34 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
-/** What one solid's reading or meshing took: the processor's time on its thread, and the [Work] asked of its B-splines. */
-private class Taken(val said: String, val cpuMillis: Double, val work: Work)
+/**
+ * What one solid's reading or meshing took: the processor's time on its thread, the [Work] asked of its B-splines, and
+ * the edges [asked] most of.
+ */
+private class Taken(val said: String, val cpuMillis: Double, val work: Work, val asked: List<Asked> = emptyList())
+
+/**
+ * A B-spline edge and the evaluations asked of its curve to each of its pieces, with what it is and the faces it lies
+ * between, and [whole] the edge and those faces' surfaces as they are, to build again elsewhere.
+ */
+private class Asked(val perPiece: Double, val said: String, val whole: String)
+
+/** The [SHOWN_EDGES] B-spline edges of [this] solid, named [solid], asked the most evaluations to a piece. */
+private fun Body.askedMost(solid: String): List<Asked> = edges.mapNotNull { edge -> (edge.curve as? BSplineCurve)?.let { edge to it } }
+    .map { (edge, curve) -> Triple(edge, curve, curve.knots.distinct().size - 1) }
+    .sortedByDescending { (_, curve, pieces) -> curve.evaluations.toDouble() / pieces }
+    .take(SHOWN_EDGES)
+    .map { (edge, curve, pieces) ->
+        val on = faces.filter { edge in it.edges }
+        val between = on.joinToString(" and ") { "${it.surface::class.simpleName} ${it.name.value}" }
+        val kind = "degree ${curve.degree}, rational ${curve.weights != null}"
+        Asked(
+            curve.evaluations.toDouble() / pieces,
+            "| ${solid.replace('|', '/')} | ${curve.evaluations} | $pieces | $kind | $between |",
+            "from ${edge.start} to ${edge.end} along $curve" +
+                on.joinToString("") { "; on ${it.surface} within ${it.bounds}, forward ${it.forward}" },
+        )
+    }
 
 /** Evaluations of a solid's B-spline curves and of its B-spline surfaces: the same on every machine, however busy. */
 private class Work(val curves: Long, val surfaces: Long) {
@@ -64,9 +90,10 @@ private fun Taken?.columns(): String = this?.let { "${"%.0f".format(it.cpuMillis
 internal fun stepReport(path: String, limitSeconds: Long): String {
     val text = fileText(File(path).readBytes())
     val title = File(path).nameWithoutExtension
-    val parse = once("parse") { StepFile.parse(text) }
+    lateinit var file: StepFile
+    val parse = once("parse") { file = StepFile.parse(text) }
     lateinit var uses: List<SolidUse>
-    val split = once("split") { uses = StepSplit.of(text, title) }
+    val split = once("split") { uses = StepSplit.of(file, title) }
     val solids = uses.groupBy { it.step }
     val pool = Executors.newCachedThreadPool { runnable -> Thread(runnable).apply { isDaemon = true } }
     var abandoned = 0
@@ -81,7 +108,14 @@ internal fun stepReport(path: String, limitSeconds: Long): String {
                     "colour ${solid.colour?.hex ?: "none"}, ${solid.faceColours.size} faces coloured, " +
                     "${solid.findings.size} findings $first"
             }
-            Taken(said, cpu, solids.fold(Work.NONE) { sum, solid -> sum + solid.body.work() })
+            Taken(
+                said,
+                cpu,
+                solids.fold(Work.NONE) { sum, solid ->
+                    sum + solid.body.work()
+                },
+                solids.flatMap { it.body.askedMost(it.name) },
+            )
         }
         val taken = try {
             read.get(limitSeconds, TimeUnit.SECONDS)
@@ -94,7 +128,8 @@ internal fun stepReport(path: String, limitSeconds: Long): String {
         val said = taken?.said ?: "over $limitSeconds s, left running"
         val millis = (System.nanoTime() - start) / NANOS
         System.err.println("solid ${index + 1}/${solids.size} ${usesOfIt.first().name}: ${"%.0f".format(millis)} ms, $said")
-        "| ${usesOfIt.first().name.replace('|', '/')} | ${usesOfIt.size} | ${"%.0f".format(millis)} | ${taken.columns()} | $said |"
+        "| ${usesOfIt.first().name.replace('|', '/')} | ${usesOfIt.size} | ${"%.0f".format(millis)} | ${taken.columns()} | $said |" to
+            taken?.asked.orEmpty()
     }
     return buildString {
         appendLine("# $title")
@@ -106,11 +141,24 @@ internal fun stepReport(path: String, limitSeconds: Long): String {
         appendLine()
         appendLine("| Solid | Uses | Read ms | Processor ms | Curve evaluations | Surface evaluations | Result |")
         appendLine("|---|---:|---:|---:|---:|---:|---|")
-        rows.forEach(::appendLine)
+        rows.forEach { appendLine(it.first) }
+        appendLine()
+        append(askedMost(rows.flatMap { it.second }))
     }
 }
 
-/** The report the arguments ask for of one STEP file, read or meshed solid by solid; null where they ask for neither. */
+/** The table of the B-spline edges among [asked] that were asked the most evaluations to a piece. */
+private fun askedMost(asked: List<Asked>): String = (
+    listOf(
+        "The B-spline edges asked the most evaluations to a piece:",
+        "",
+        "| Solid | Evaluations | Pieces | Curve | Between |",
+        "|---|---:|---:|---|---|",
+    ) + asked.sortedByDescending { it.perPiece }.take(SHOWN_EDGES * SHOWN_EDGES).map { it.said } +
+        listOf("", "The first of them, whole:", "") + asked.sortedByDescending { it.perPiece }.take(SHOWN_WHOLE).map { it.whole }
+    ).joinToString(System.lineSeparator(), postfix = System.lineSeparator())
+
+/** The report the arguments ask for of one STEP file, read or meshed solid by solid or opened whole; null where they ask for none. */
 internal fun stepReportFor(args: Array<String>): String? = when (args.getOrNull(1)) {
     "step" -> stepReport(args[2], args.getOrNull(3)?.toLong() ?: DEFAULT_STEP_LIMIT)
     "stepMesh" -> {
@@ -118,6 +166,7 @@ internal fun stepReportFor(args: Array<String>): String? = when (args.getOrNull(
         val report = if (args.getOrNull(ONLY + 1) == "faces") ::stepFaceReport else ::stepMeshReport
         report(args[2], args[3].toLong(), args[CHORD].toDouble(), only)
     }
+    "stepOpen" -> stepOpenReport(args[2], args[3].toDouble())
     else -> null
 }
 
@@ -212,6 +261,8 @@ private fun described(face: Face): String {
     return "$own; box ${face.bounds.size}; loops: $edges"
 }
 
+private const val SHOWN_EDGES = 4
+private const val SHOWN_WHOLE = 6
 private const val MANY_TRIANGLES = 5000
 private const val SLOW_FACE = 300.0
 private const val CORNERS = 3

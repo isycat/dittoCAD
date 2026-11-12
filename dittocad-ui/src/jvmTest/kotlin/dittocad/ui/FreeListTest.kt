@@ -10,7 +10,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -38,7 +37,7 @@ class FreeListTest {
     }
 
     @Test
-    fun theFreeCountOpensAListToLightAndPickFrom() = runComposeUiTest {
+    fun theFreeCountOpensAListToLightAndPickFrom() = uiTest {
         part.newSketch()
         workspace.runKeys("L")
         pointer().click(pixel(10.0, 10.0), adding = false)

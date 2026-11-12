@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.BodyMesh
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureDefinition
@@ -16,7 +17,6 @@ import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.SketchDefinition
-import dittocad.model.document.targets
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.makerOf
@@ -28,7 +28,7 @@ import dittocad.viewport.SceneBody
 /**
  * How [session]'s document is looked at and what in it is picked: whether a part is being edited, and the element of it
  * edited in place, the camera, the selection, the bodies hidden, what the pointer is on in a panel and a view to turn
- * to. None of it is part of the document, so none of it is undone.
+ * to. None of it is part of the document; what is hidden is undone with it, so no hide, show or isolate loses anything.
  */
 class PartView(internal val session: Session) {
     /** The rows the elements panel shows, where they stand, for the arrow keys to step through. */
@@ -55,19 +55,30 @@ class PartView(internal val session: Session) {
     var painting: Scene? by mutableStateOf(null)
         internal set
 
+    /** How many times the pointer's place has been looked up under it, hovering: once a frame at most, however fast it reports. */
+    internal var hoverPicks = 0
+
+    /** How many steps handle drags have taken, each an edit: once a frame at most, however fast the pointer reports. */
+    internal var handleSteps = 0
+
     /** The camera as the view opened, before the model was evaluated. */
     internal val openedOn = camera
 
     var selection: Selection by mutableStateOf(Selection.Empty)
         private set
 
+    /** What the user has hidden, and what showed before isolating; each change is a step undo takes back. */
+    var hiding: Hiding by mutableStateOf(Hiding())
+        internal set
+
     /** Bodies the user has hidden; kept through edits, dropped when their body is gone. */
-    var hidden: Set<BodyId> by mutableStateOf(emptySet())
-        private set
+    val hidden: Set<BodyId> get() = hiding.bodies
 
     /** Construction geometry the user has hidden, by the feature that places it; dropped when the feature is gone. */
-    var hiddenDatums: Set<FeatureId> by mutableStateOf(emptySet())
-        private set
+    val hiddenDatums: Set<FeatureId> get() = hiding.datums
+
+    /** Whether only what was isolated shows, until isolating stops. */
+    val isolated: Boolean get() = hiding.beforeIsolating != null
 
     /**
      * The operation whose tool volume is drawn: the one being edited in its context, else a cut, join or intersection
@@ -180,6 +191,9 @@ class PartView(internal val session: Session) {
      * reflect in it.
      */
     var pickingFace: FeatureId? by mutableStateOf(null)
+
+    /** Of a code feature waiting for a face, the face input the face picked binds. */
+    var pickingInput: String? by mutableStateOf(null)
 
     /** A field waiting for curves picked in the view, any sketch's: a sweep's or a pattern's path. */
     var pickingCurves: CurvePicking? by mutableStateOf(null)
@@ -373,31 +387,46 @@ class PartView(internal val session: Session) {
 
     /** Hides or shows all [shown] holds. */
     fun setHidden(shown: Showing, hide: Boolean) {
-        hidden = if (hide) hidden + shown.bodies else hidden - shown.bodies
-        hiddenDatums = if (hide) hiddenDatums + shown.datums else hiddenDatums - shown.datums
+        session.hiding = if (hide) {
+            hiding.copy(bodies = hidden + shown.bodies, datums = hiddenDatums + shown.datums)
+        } else {
+            hiding.copy(bodies = hidden - shown.bodies, datums = hiddenDatums - shown.datums)
+        }
         if (hide) selection = selection.without(shown)
     }
 
-    /** Shows only what [shown] holds, hiding every other body and construction geometry. */
+    /**
+     * Shows only what [shown] holds, hiding every other body and construction geometry, until isolating stops; isolating
+     * what is isolated already stops it.
+     */
     fun isolate(shown: Showing) {
-        hidden = drawing.every.map { BodyId(it.id) }.filterNot { it in shown.bodies }.toSet()
-        hiddenDatums = session.evaluation.datums.keys.filterNot { it in shown.datums }.toSet()
-        selection = selection.without(Showing(hidden, hiddenDatums))
+        if (isIsolated(shown)) return stopIsolating()
+        val others = othersThan(shown)
+        session.hiding = Hiding(others.bodies, others.datums, hiding.beforeIsolating ?: hiding)
+        selection = selection.without(others)
     }
 
     /** Whether anything is hidden. */
     val hidesAny: Boolean get() = hidden.isNotEmpty() || hiddenDatums.isNotEmpty()
 
     fun showAll() {
-        hidden = emptySet()
-        hiddenDatums = emptySet()
+        session.hiding = Hiding()
     }
 
     /** Every body there is to draw, hidden or not, by each feature that made one of its faces. */
     internal val bodiesByMaker: Map<FeatureId, Set<BodyId>> by derivedStateOf {
-        drawing.every.flatMap { body -> body.mesh.faces.map { makerOf(it.face.name) to BodyId(body.id) } }
+        val bodies = drawing.every
+        // Each body's makers read from its faces once for each mesh, so a change reads only the bodies it changed.
+        val makers = bodies.associate { body ->
+            body.mesh to (makersOf[body.mesh] ?: body.mesh.faces.mapTo(HashSet()) { makerOf(it.face.name) })
+        }
+        makersOf = makers
+        bodies.flatMap { body -> makers.getValue(body.mesh).map { it to BodyId(body.id) } }
             .groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }
     }
+
+    // The makers of each body's faces, by its mesh, as the last drawing had them.
+    private var makersOf: Map<BodyMesh, Set<FeatureId>> = emptyMap()
 
     /** The bodies [picked] touches: those of the picked faces, the picked body, or those a picked feature made or changed. */
     fun bodiesOf(picked: Selection): Set<BodyId> = highlightedFaces(session, picked).map { BodyId(it.body) }.toSet()
@@ -409,8 +438,7 @@ class PartView(internal val session: Session) {
         if (sketch.feature?.let { open -> session.part.features.none { it.id == open } } == true) sketch.open(null)
         val scene = shown
         val bodies = drawing.every.map { BodyId(it.id) }.toSet()
-        hidden = hidden.filter { it in bodies }.toSet()
-        hiddenDatums = hiddenDatums.filter { it in session.evaluation.datums }.toSet()
+        hiding = hiding.within(bodies, session.evaluation.datums.keys)
         selection = when (val picked = selection) {
             is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed ->
                 foundAgain(picked, scene) { Pickables(scene) }
@@ -509,7 +537,14 @@ fun Session.hasContext(feature: FeatureId): Boolean = evaluation.featureBodies[f
 // Between a part's id and its body's in the ids of the bodies of parts not being edited.
 private const val PART_MARK = ":"
 
-/** Frames the model, its first evaluation come, unless the camera has moved since the view opened. */
+/**
+ * Frames the model, its first evaluation come, unless the view has been turned, moved or zoomed since it opened; how it
+ * projects, as the settings applied when the tab opened say, is kept.
+ */
 internal fun PartView.framedOnce() {
-    if (camera == openedOn) camera = framing(session.scene)
+    val untouched = camera.target == openedOn.target && camera.distance == openedOn.distance &&
+        camera.yaw == openedOn.yaw && camera.pitch == openedOn.pitch
+    // The part's own scene, not what is drawn: a session made while the window composes must read nothing the window
+    // writes later, or the window would make it anew each time.
+    if (untouched) camera = framing(session.scene).keepingSettingsOf(camera)
 }

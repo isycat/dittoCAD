@@ -33,7 +33,7 @@ fun Part.splittingSketch(sketch: FeatureId, curves: Set<SketchCurveId>): Pair<Pa
     val from = feature(sketch)
     val drawn = requireNotNull(sketchIn(from)) { "$sketch is not a sketch" }
     val (moving, staying) = drawn.curves.partition { it.id in curves }
-    val used = { kept: List<SketchCurve> -> kept.flatMap(::pointsOf).toSet() }
+    val used = { kept: List<SketchCurve> -> kept.flatMap(SketchCurve::points).toSet() }
     val (movingPoints, stayingPoints) = used(moving) to used(staying)
     val child = SketchDefinition(
         points = drawn.points.filter { it.id in movingPoints },
@@ -139,13 +139,6 @@ private fun Part.ancestorsOf(sketch: FeatureId): List<FeatureId> = generateSeque
 private fun sketchIn(feature: Feature): SketchDefinition? = (feature.definition as? SketchFeature)?.sketch
 
 private fun sameAxes(a: Frame, b: Frame): Boolean = a.x.distanceTo(b.x) <= SAME_AXES && a.z.distanceTo(b.z) <= SAME_AXES
-
-/** The points [curve] is drawn through. */
-private fun pointsOf(curve: SketchCurve): List<SketchPointId> = when (curve) {
-    is SketchCurve.Line -> listOf(curve.start, curve.end)
-    is SketchCurve.Circle -> listOf(curve.centre)
-    is SketchCurve.Arc -> listOf(curve.centre, curve.start, curve.end)
-}
 
 /** Whether [constraint] refers only to [points], the sketch's origin and [curves]. */
 private fun refersOnlyTo(constraint: SketchConstraint, points: Set<SketchPointId>, curves: Set<SketchCurveId>): Boolean {

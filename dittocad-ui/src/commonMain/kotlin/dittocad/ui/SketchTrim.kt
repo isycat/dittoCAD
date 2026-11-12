@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import dittocad.kernel.math.Vec2
+import dittocad.model.document.EquationCurve
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
@@ -68,6 +69,8 @@ fun SketchDefinition.trimmed(solved: SolvedSketch, piece: TrimPiece): SketchDefi
         is SketchCurve.Line -> withTo.lines(curve, fromPoint, toPoint)
         is SketchCurve.Arc -> withTo.arcs(curve.centre, curve.radius, listOf(curve.start to fromPoint, toPoint to curve.end))
         is SketchCurve.Circle -> withTo.arcs(curve.centre, curve.radius, listOf(toPoint to fromPoint))
+        // A curve a formula draws has no shape to trim yet: Shape.of has none for it, so it never comes here.
+        is EquationCurve -> return this
     }
     val kept = left.copy(curves = left.curves.filterNot { it.id == curve.id })
     val carried = Carried(curve.id, pieces, shape, piece, solved)
@@ -190,7 +193,7 @@ private fun onPiece(place: Double, shape: Shape, piece: TrimPiece, pieces: List<
 
 /** The sketch without the points no curve uses any more, and the constraints on them. */
 private fun SketchDefinition.withoutUnused(): SketchDefinition {
-    val used = curves.flatMap(::pointsOf).toSet()
+    val used = curves.flatMap(SketchCurve::points).toSet()
     return without(points.filter { it.id !in used }.map { SketchItem.Point(it.id) })
 }
 
@@ -203,7 +206,7 @@ private fun crossings(sketch: SketchDefinition, solved: SolvedSketch, curve: Ske
 
 /** Where the points of [sketch] that lie on [shape], the curve [curve], other than its own ends, are along it. */
 private fun pointsOn(sketch: SketchDefinition, solved: SolvedSketch, curve: SketchCurveId, shape: Shape): List<Cut> {
-    val own = sketch.curves.firstOrNull { it.id == curve }?.let(::pointsOf).orEmpty().toSet()
+    val own = sketch.curves.firstOrNull { it.id == curve }?.points.orEmpty().toSet()
     return solved.geometry.points.filter { (id, point) -> id !in own && shape.near(point) }
         .map { (id, point) -> Cut(shape.placeOf(point), point, null, id) }
 }
@@ -309,6 +312,7 @@ private sealed interface Shape {
                     val sweep = ((to - from) % TURN + TURN) % TURN
                     Turning(centre, solved.geometry.radii[curve.id] ?: curve.radius, from, if (sweep == 0.0) TURN else sweep)
                 }
+                is EquationCurve -> null
             }
         }
     }

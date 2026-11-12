@@ -7,7 +7,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec2
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
@@ -71,7 +70,7 @@ class SketchHierarchyTest {
     }
 
     @Test
-    fun anExtrusionsLinkToItsSketchIsCutAndPutBackFromItsInspector() = runComposeUiTest {
+    fun anExtrusionsLinkToItsSketchIsCutAndPutBackFromItsInspector() = uiTest {
         val sketch = circleSketch()
         part.sweepSketch(sketch, Sweep.EXTRUDE)
         val extrusion = part.part.features.last().id

@@ -5,7 +5,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
@@ -102,6 +101,20 @@ class ConstructionPicksTest {
     }
 
     @Test
+    fun aPointGoesAtTheMiddleOfPickedCornersOrFaces() {
+        val corners = plate.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinctBy { it.position }
+        val (a, b) = corners.take(2)
+        sample.view.select(Selection.Vertices(listOf(a, b).map { VertexKey("F1", it, emptySet()) }))
+        assertTrue(Commands.POINT_AT_CENTRE in offered())
+        assertTrue(workspace.runCommand(Commands.POINT_AT_CENTRE))
+        val (id, point) = added()
+        assertIs<Datum.Point>(point)
+        assertEquals(0.0, (sample.evaluation.datums[id] as DatumGeometry.Point).at.distanceTo((a.position + b.position) / 2.0), 1e-4)
+        sample.view.select(Selection.Vertices(listOf(VertexKey("F1", a, emptySet()))))
+        assertFalse(Commands.POINT_AT_CENTRE in offered(), "one corner is the point itself")
+    }
+
+    @Test
     fun aLineAlongAnEdgeThatRunsAlongAnAxis() {
         val alongX = plate.edges.first { edge ->
             edge.curve is Line && (edge.endVertex.position - edge.startVertex.position).let { abs(it.y) + abs(it.z) == 0.0 }
@@ -135,7 +148,7 @@ class ConstructionPicksTest {
     }
 
     @Test
-    fun anExtrusionRunsUpToTheFaceClickedWhileItWaits() = runComposeUiTest {
+    fun anExtrusionRunsUpToTheFaceClickedWhileItWaits() = uiTest {
         // A pin beside the plate, run up to the plate's top.
         sample.add("pin", ExtrudeFeature(ProfileDefinition.Circle("4 mm"), "5 mm", origin = listOf("35 mm", "60 mm", "0 mm")))
         val pin = sample.part.features.last().id

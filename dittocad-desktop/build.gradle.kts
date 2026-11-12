@@ -20,12 +20,14 @@ plugins {
 val appMain = "dittocad.desktop.MainKt"
 
 kotlin {
-    jvmToolchain(21)
+    jvmToolchain(libs.versions.jdk.get().toInt())
 }
 
 dependencies {
     // The interface, the same on every platform; this module is its window, its exe and its startup on the desktop.
     implementation(project(":dittocad-ui"))
+    // The model drawn by the GPU, through kool on WebGPU.
+    implementation(project(":dittocad-render"))
     implementation(libs.kotlinx.coroutines.swing)
     // The registry, to tell whether this dittoCAD opens its files on a double click; compose-lib writes it with the same.
     implementation(libs.jna.platform)
@@ -78,7 +80,14 @@ val snapshot by tasks.registering(JavaExec::class) {
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set(appMain)
     val folder = layout.buildDirectory.dir("snapshots").get().asFile
-    args("--snapshot", folder.resolve("app.png").path, "--select-hole", "--card", folder.resolve("card.png").path)
+    args(
+        "--snapshot",
+        folder.resolve("app.png").path,
+        "--select-hole",
+        "--card",
+        folder.resolve("card.png").path,
+        rootProject.layout.projectDirectory.file("samples/sample-model.dittocad").asFile.path,
+    )
     systemProperty("java.awt.headless", "true")
     outputs.dir(folder)
     outputs.upToDateWhen { false }
@@ -145,13 +154,70 @@ val fatJar by tasks.registering(MergeJars::class) {
     }
 }
 
+// The Java the exe runs on, made with jlink from the build's own JDK and shipped beside it, so nothing is installed. Its
+// modules are those jdeps finds the app's jar using (java.base, java.desktop, java.logging) and jdk.unsupported, which
+// the native libraries (Skia, LWJGL, kool) reach by reflection; user scripts run in kotl, on java.base alone. Its folder
+// is named for the JDK's version: it is made again only when that changes, never under a running app.
+val jdk = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(libs.versions.jdk.get().toInt())) }
+val runtimeFolder = jdk.map { "runtime/${it.metadata.javaRuntimeVersion}" }
+val bundledRuntime by tasks.registering(Exec::class) {
+    description = "Makes the Java runtime the exe ships with, from the build's JDK"
+    val modules = "java.base,java.desktop,java.logging,jdk.unsupported"
+    val target = layout.buildDirectory.dir(runtimeFolder.map { "launch4j/$it" })
+    inputs.property("modules", modules)
+    inputs.property("jdk", jdk.map { it.metadata.javaRuntimeVersion })
+    outputs.dir(target)
+    executable = jdk.get().metadata.installationPath.file("bin/jlink").asFile.path
+    argumentProviders += CommandLineArgumentProvider {
+        listOf(
+            "--add-modules", modules, "--strip-debug", "--no-man-pages", "--no-header-files", "--compress", "zip-9",
+            "--output", target.get().asFile.path,
+        )
+    }
+    // jlink writes only into a folder that does not exist yet.
+    doFirst { target.get().asFile.deleteRecursively() }
+    // wgpu's native library goes in its bin, where the runtime's java.library.path finds it: nothing is extracted at start.
+    val wgpu = rootProject.layout.buildDirectory.dir("native/wgpu")
+    dependsOn(rootProject.tasks.named("wgpuLibrary"))
+    inputs.dir(wgpu)
+    doLast { wgpu.get().asFile.listFiles()?.forEach { it.copyTo(target.get().asFile.resolve("bin/${it.name}"), overwrite = true) } }
+}
+
+// `gradlew :dittocad-desktop:runtimeCheck`: a user's script runs on the shipped runtime, and the app's jar holds the whole
+// Kotlin standard library (BundledRuntimeCheck).
+val runtimeCheck by tasks.registering(Exec::class) {
+    description = "Runs a Kotlin script on the runtime the exe ships with and checks the app's jar's standard library"
+    group = "verification"
+    dependsOn(bundledRuntime, fatJar, tasks.named("testClasses"))
+    val runtime = layout.buildDirectory.dir(runtimeFolder.map { "launch4j/$it" })
+    val app = fatJar.flatMap { it.archiveFile }
+    val checks = sourceSets.test.map { it.output.classesDirs }
+    val stdlib = configurations.runtimeClasspath.map { jars -> jars.single { Regex("kotlin-stdlib-[0-9.]+[.]jar").matches(it.name) } }
+    inputs.files(app, checks)
+    // Set once the runtime is made: it may not exist when the build is configured.
+    doFirst {
+        val bin = runtime.get().dir("bin").asFile
+        (this as Exec).executable = listOf("java.exe", "java").map(bin::resolve).first { it.isFile }.path
+    }
+    argumentProviders += CommandLineArgumentProvider {
+        val classpath = (listOf(app.get().asFile) + checks.get().files).joinToString(File.pathSeparator)
+        listOf("-cp", classpath, "dittocad.desktop.BundledRuntimeCheckKt", app.get().asFile.path, stdlib.get().path)
+    }
+}
+tasks.named("check") { dependsOn(runtimeCheck) }
+
 // `gradlew :dittocad-desktop:createExe`: Launch4j wraps the merged jar into build/launch4j/dittoCAD.exe, as for cardSTUDIO.
 tasks.withType<DefaultLaunch4jTask> {
-    dependsOn(fatJar, appIcons)
+    dependsOn(fatJar, appIcons, bundledRuntime)
     setJarTask(fatJar.get())
     icon = iconFolder.get().file("dittoCAD.ico").asFile.absolutePath
     outfile = "${rootProject.name}.exe"
     mainClassName = appMain
+    // The runtime beside the exe; no other Java is looked for, and an older one could not load the app's classes.
+    bundledJrePath = runtimeFolder
+    jreMinVersion = libs.versions.jdk.get()
+    // kool, Skia and wgpu call native code: allowed, rather than warned about at every start.
+    jvmOptions = setOf("--enable-native-access=ALL-UNNAMED")
     productName = rootProject.name
     fileDescription = rootProject.name
     // The jar stays beside the exe, in lib, under its build's own name: the exe only starts it, and a running app never
@@ -164,8 +230,12 @@ tasks.withType<DefaultLaunch4jTask> {
     // Earlier builds' folders go once no running app holds their jar; one still in use stays until it is let go.
     val lib = layout.buildDirectory.dir("launch4j/lib")
     val current = buildStamp
+    // So are runtimes for a JDK the build no longer uses.
+    val runtimes = layout.buildDirectory.dir("launch4j/runtime")
+    val runtime = runtimeFolder.map { it.substringAfter('/') }
     doLast {
         val keep = current.get()
         lib.get().asFile.listFiles { file -> file.name != keep }?.forEach { it.deleteRecursively() }
+        runtimes.get().asFile.listFiles { file -> file.name != runtime.get() }?.forEach { it.deleteRecursively() }
     }
 }

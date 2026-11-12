@@ -1,5 +1,8 @@
 package dittocad.model.document
 
+import dittocad.code.Frontend
+import dittocad.code.parseMaths
+import dittocad.code.readNames
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
@@ -361,7 +364,69 @@ sealed interface Extent {
 sealed interface FeatureDefinition {
     /** What the feature does with the volume it makes; null for one that makes none. */
     val operation: Operation? get() = null
+
+    /** The bodies the feature acts on: an operation's targets, or a cutting plane's; null for a feature that acts on none. */
+    val targets: TargetScope? get() = operation?.targets
+
+    /** The definition with [operation] in place of its own; a sketch, a press-pull or a blend, which take none, stay as they are. */
+    fun withOperation(operation: Operation): FeatureDefinition = this
+
+    /** The definition acting on [scope]: an operation's targets, or a cutting plane's; one that acts on none stays as it is. */
+    fun withTargets(scope: TargetScope): FeatureDefinition = operation?.let { withOperation(it.withTargets(scope)) } ?: this
+
+    /** Parameter names the feature's expressions read; a code feature's source is read by [scripts]. */
+    fun namesRead(scripts: Frontend?): Set<String>
+
+    /** The sketches the feature sweeps or runs along. */
+    val sketchesRead: List<FeatureId> get() = emptyList()
+
+    /** The faces the feature moves where they stand: a press-pull's face, a draft's faces. */
+    val facesMoved: List<FaceReference> get() = emptyList()
+
+    /**
+     * The faces the feature reads as the features made before it leave them: a blend's edges' faces, a shell's open
+     * faces, the faces a draft tilts. It applies after each earlier feature that could change their bodies, unless
+     * that one builds on it (owner reports 367, 374), as a feature extruding a linked face does.
+     */
+    val facesRead: List<FaceReference> get() = emptyList()
+
+    /**
+     * The bodies the feature changes whole as the features made before it leave them: those a blend rounds every edge
+     * of, those a shell hollows closed all round. It applies after each earlier feature that could change them, as
+     * with [facesRead] (owner report 374).
+     */
+    val bodiesRead: List<BodyId> get() = emptyList()
+
+    /** The faces the feature reads by link, found anew each evaluation: a code feature's bound inputs. */
+    val faceLinksRead: List<FaceLink> get() = emptyList()
+
+    /** The body a pattern or a mirror repeats whole, as the other features leave it; null where it repeats a feature's volume. */
+    val repeatedBody: BodyId? get() = null
+
+    /** The feature whose volume a pattern or a mirror repeats; null for any other. */
+    val repeated: FeatureId? get() = null
+
+    /**
+     * The definition with [reference] taken away: itself where it does not read the reference, and null where taking
+     * it away leaves the feature nothing to act on, so the feature itself goes (owner report 364).
+     */
+    fun without(reference: FeatureReference): FeatureDefinition? = this
 }
+
+/** A reference a feature reads that a user can take away, picked on the model (owner report 364). */
+sealed interface FeatureReference {
+    /** A face, as a shell opens through or a draft tilts. */
+    data class Face(val face: FaceReference) : FeatureReference
+
+    /** An edge, as a blend rounds. */
+    data class Edge(val edge: EdgeReference) : FeatureReference
+
+    /** A whole body, as a blend or a shell takes every edge or face of. */
+    data class Body(val body: BodyId) : FeatureReference
+}
+
+/** The parameter names expression [expression] reads. */
+internal fun namesIn(expression: String): Set<String> = parseMaths(expression).valueOrNull()?.readNames().orEmpty()
 
 /** Which pieces a cutting plane goes on with: those behind it, against its normal, those in front of it, or both. */
 @Serializable
@@ -384,32 +449,6 @@ enum class Keep {
  */
 @Serializable
 data class Cutting(val keep: Keep = Keep.BOTH, val separate: Boolean = true, val targets: TargetScope = TargetScope())
-
-/** The definition with [operation] in place of its own; a sketch, a press-pull or a blend, which take none, stay as they are. */
-fun FeatureDefinition.withOperation(operation: Operation): FeatureDefinition = when (this) {
-    is ExtrudeFeature -> copy(operation = operation)
-    is CodeFeature -> copy(operation = operation)
-    is RevolveFeature -> copy(operation = operation)
-    is SweepFeature -> copy(operation = operation)
-    is PatternFeature -> copy(operation = operation)
-    is MirrorFeature -> copy(operation = operation)
-    // A cut by a plane only cuts: another operation leaves it as it is.
-    is PlaneCutFeature -> (operation as? Operation.Cut)?.let { copy(operation = it) } ?: this
-    is SketchFeature, is FaceMoveFeature, is BlendFeature, is ConstructionFeature,
-    is ShellFeature, is DraftFeature, is ImportedFeature,
-    -> this
-}
-
-/** The bodies the feature acts on: an operation's targets, or a cutting plane's; null for a feature that acts on none. */
-val FeatureDefinition.targets: TargetScope?
-    get() = operation?.targets ?: (this as? ConstructionFeature)?.cutting?.targets
-
-/** The definition acting on [scope]: an operation's targets, or a cutting plane's; one that acts on none stays as it is. */
-fun FeatureDefinition.withTargets(scope: TargetScope): FeatureDefinition = when {
-    operation != null -> withOperation(checkNotNull(operation).withTargets(scope))
-    this is ConstructionFeature && cutting != null -> copy(cutting = cutting.copy(targets = scope))
-    else -> this
-}
 
 /** A plane a feature reads: the plane a mirror reflects in, or a cut by a plane cuts with. */
 @Serializable
@@ -435,22 +474,6 @@ sealed interface PlaneReference {
     @SerialName("fixed")
     data class Fixed(val plane: FixedPlane) : PlaneReference
 }
-
-/** The body a pattern or a mirror repeats whole, as the other features leave it; null where it repeats a feature's volume. */
-val FeatureDefinition.repeatedBody: BodyId?
-    get() = when (this) {
-        is PatternFeature -> body
-        is MirrorFeature -> body
-        else -> null
-    }
-
-/** The feature whose volume a pattern or a mirror repeats; null for any other. */
-val FeatureDefinition.repeated: FeatureId?
-    get() = when (this) {
-        is PatternFeature -> source
-        is MirrorFeature -> source
-        else -> null
-    }
 
 /** How a pattern places its copies, each one more step on from the last. */
 @Serializable
@@ -592,16 +615,24 @@ data class Part(
 
     fun element(id: ElementId): Element = elements.first { it.id == id }
 
-    /** Adds a feature with a new id to [element], or to the part when that is null; returns the part and the id. */
-    fun adding(name: String, definition: FeatureDefinition, priority: Int = 0, element: ElementId? = null): Pair<Part, FeatureId> {
+    /**
+     * Adds a feature with a new id to [element], or to the part when that is null; returns the part and the id. Without
+     * a [priority] it takes the last place there ([lastPriority]), so it applies after what is already there wherever
+     * dependencies leave a choice (owner report 374).
+     */
+    fun adding(name: String, definition: FeatureDefinition, priority: Int? = null, element: ElementId? = null): Pair<Part, FeatureId> {
         val id = FeatureId("F$nextFeature")
-        return copy(features = features + Feature(id, name, definition, priority, element = element), nextFeature = nextFeature + 1) to id
+        val feature = Feature(id, name, definition, priority ?: lastPriority(element), element = element)
+        return copy(features = features + feature, nextFeature = nextFeature + 1) to id
     }
 
-    /** Adds an empty element with a new id to [parent], or to the part when that is null; returns the part and the id. */
+    /**
+     * Adds an empty element with a new id to [parent], or to the part when that is null, at the last place there;
+     * returns the part and the id.
+     */
     fun addingElement(name: String, parent: ElementId? = null): Pair<Part, ElementId> {
         val id = ElementId("E$nextElement")
-        return copy(elements = elements + Element(id, name, parent), nextElement = nextElement + 1) to id
+        return copy(elements = elements + Element(id, name, parent, lastPriority(parent)), nextElement = nextElement + 1) to id
     }
 
     /** [element] and every element inside it, however deep. */
@@ -621,6 +652,15 @@ data class Part(
     /** The part with its own parameter [name] set to [expression], added when it has none of that name. */
     fun withParameter(name: String, expression: String): Part = copy(parameters = parameters.setting(name, expression))
 }
+
+/**
+ * The priority of the last place at level [scope] of the part, its own level when null: the highest among its features
+ * and elements, which are all 0 until rows are put in order and each row's place in the list after that. A feature or
+ * element made there takes it, so it comes after what is already there rather than before all of it.
+ */
+private fun Part.lastPriority(scope: ElementId?): Int =
+    (features.filter { it.element == scope }.map { it.priority } + elements.filter { it.parent == scope }.map { it.priority })
+        .maxOrNull() ?: 0
 
 /**
  * A document: an assembly of [parts], each evaluated on its own, and the [parameters] every part's expressions can read.
@@ -696,9 +736,10 @@ data class Document(
         // version 44 imports of one solid each, placed where their file puts them and moved by an origin of their own,
         // version 45 colours a feature gives its volumes and faces, chosen over a file's own, version 48 the portion of
         // its path a sweep is carried along, version 49 one script type for volumes, `Volume`, where `box(...)` and a
-        // Boolean gave `Solid`, version 50 the places a document shows its sizes to, and version 51 sketch curves held on an
-        // edge of the model, which they follow until unlinked.
-        const val VERSION = 51
+        // Boolean gave `Solid`, version 50 the places a document shows its sizes to, version 51 sketch curves held on an
+        // edge of the model, which they follow until unlinked, version 52 code features that read faces, and version 53
+        // equation curves in sketches, drawn by a formula from an anchor.
+        const val VERSION = 53
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

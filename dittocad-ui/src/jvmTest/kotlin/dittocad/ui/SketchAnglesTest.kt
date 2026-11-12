@@ -11,7 +11,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.code.units.Dimension
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureDefinition
@@ -92,7 +91,7 @@ class SketchAnglesTest {
     }
 
     @Test
-    fun theAngleIsEditedOnTheSketchAndTheLinesTurnToIt() = runComposeUiTest {
+    fun theAngleIsEditedOnTheSketchAndTheLinesTurnToIt() = uiTest {
         twoLinesPicked()
         assertTrue(workspace.runCommand(SketchCommands.constraintCommand(ConstraintKind.DIMENSION)))
         val angle = shown().map { it.shown }.single { it.annotation is Annotation.Angle }

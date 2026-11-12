@@ -21,6 +21,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.EquationCurve
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
@@ -30,8 +31,15 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 
-/** Where a solved sketch's points and the radii of its circles and arcs are, in its plane. */
-class SketchGeometry(val points: Map<SketchPointId, Vec2>, val radii: Map<SketchCurveId, Double>)
+/**
+ * Where a solved sketch's points and the radii of its circles and arcs are, in its plane, and the points each curve a
+ * formula draws runs through, from its start to its end.
+ */
+class SketchGeometry(
+    val points: Map<SketchPointId, Vec2>,
+    val radii: Map<SketchCurveId, Double>,
+    val traces: Map<SketchCurveId, List<Vec2>> = emptyMap(),
+)
 
 /** How far a solved sketch is from fully defined: the ways it can still move, and the points and curves that can. */
 class SketchFreedom(val count: Int, val points: Set<SketchPointId>, val curves: Set<SketchCurveId>)
@@ -117,7 +125,11 @@ fun solveSketch(sketch: SketchDefinition, parameters: Map<String, Quantity>, use
     val points = (listOf(SketchPointId.ORIGIN) + sketch.points.map { it.id }).zip(solution.points).toMap()
     val radii = setup.circular.keys.associateWith { solution.radii[setup.circular.getValue(it)] }
     val ownerOf = { relation: Int -> setup.owners[relation] }
-    val geometry = SketchGeometry(points, radii)
+    val traces = setup.traces.mapValues { (id, trace) ->
+        val anchor = points.getValue((sketch.curves.first { it.id == id } as EquationCurve).anchor)
+        trace.points.map { anchor + it }
+    }
+    val geometry = SketchGeometry(points, radii, traces)
     // Constraints met only by drawing a line down to nothing, as level and upright on one line, cannot all hold.
     val collapsing = (solution as? SketchSolution.Solved)?.let { collapsingConstraints(sketch, points) }.orEmpty()
     return when {
@@ -192,7 +204,7 @@ private fun holds(constraint: SketchConstraint, line: SketchCurve.Line): Boolean
 fun namesIn(sketch: SketchDefinition): Set<String> =
     ((if (sketch.face == null && sketch.on == null) sketch.origin else emptyList()) + sketch.constraints.mapNotNull(::valueOf))
         .flatMap(::namesIn)
-        .toSet()
+        .toSet() + sketch.curves.flatMap(SketchCurve::namesRead)
 
 private fun valueOf(constraint: SketchConstraint): String? = when (constraint) {
     is SketchConstraint.Distance -> constraint.value
@@ -229,37 +241,46 @@ private class Setup(
 ) {
     val pointIds: List<SketchPointId> = listOf(SketchPointId.ORIGIN) + sketch.points.map { it.id }
 
-    /** Where the points are drawn, the origin first: where solving starts, and what a tangent's side is read from. */
-    private val drawn: List<Vec2> = listOf(Vec2(0.0, 0.0)) + sketch.points.map { Vec2(it.x, it.y) }
+    /** Each curve a formula draws, evaluated. */
+    val traces: Map<SketchCurveId, EquationTrace> =
+        sketch.curves.filterIsInstance<EquationCurve>().associate { it.id to traceOf(it, parameters) }
+
+    /**
+     * Where the points are drawn, the origin first: where solving starts, and what a tangent's side is read from. The
+     * ends of a curve a formula draws start where its formula puts them from its anchor, so a formula changed moves its
+     * ends and leaves its anchor where it is.
+     */
+    private val drawn: List<Vec2> = run {
+        val placed = sketch.points.associate { it.id to Vec2(it.x, it.y) } + (SketchPointId.ORIGIN to Vec2(0.0, 0.0))
+        val ends = sketch.curves.filterIsInstance<EquationCurve>().flatMap { curve ->
+            val anchor = placed[curve.anchor] ?: return@flatMap emptyList()
+            val trace = traces.getValue(curve.id)
+            listOf(curve.start to anchor + trace.start, curve.end to anchor + trace.end)
+        }.toMap()
+        listOf(Vec2(0.0, 0.0)) + sketch.points.map { ends[it.id] ?: Vec2(it.x, it.y) }
+    }
     private val pointIndex = pointIds.withIndex().associate { (index, id) -> id to index }
     private val curves = sketch.curves.associateBy { it.id }
 
     /** The circles and arcs, by the index of their radius. */
-    val circular: Map<SketchCurveId, Int> = sketch.curves.filter { it !is SketchCurve.Line }.withIndex().associate { (index, curve) ->
-        curve.id to
-            index
-    }
+    val circular: Map<SketchCurveId, Int> =
+        sketch.curves.filterIsInstance<SketchCurve.Round>().withIndex().associate { (index, curve) -> curve.id to index }
 
     // The points the edges curves use already hold, so curves meeting at a corner of the model hold it once; filled as
     // the relations are built, so declared before them.
     private val heldOnEdges = HashSet<Int>()
 
-    private val built: List<Pair<SketchRelation, Int?>> = arcEnds() + sketch.constraints.flatMapIndexed { index, constraint ->
-        relationsOf(constraint, index).map { it to index }
-    }
+    private val built: List<Pair<SketchRelation, Int?>> =
+        arcEnds() + equationEnds() + sketch.constraints.flatMapIndexed { index, constraint ->
+            relationsOf(constraint, index).map { it to index }
+        }
 
     /** The constraint each relation came from, by relation index: null for an arc's own. */
     val owners: List<Int?> = built.map { it.second }
 
     fun system() = SketchSystem(
         drawn,
-        sketch.curves.filter { it !is SketchCurve.Line }.map { curve ->
-            when (curve) {
-                is SketchCurve.Circle -> curve.radius
-                is SketchCurve.Arc -> curve.radius
-                is SketchCurve.Line -> error("a line has no radius")
-            }
-        },
+        sketch.curves.filterIsInstance<SketchCurve.Round>().map(SketchCurve.Round::radius),
         setOf(0),
         built.map { it.first },
     )
@@ -271,6 +292,18 @@ private class Setup(
             SketchRelation.OnCircle(point(arc.start, null), point(arc.centre, null), radius) to null,
             SketchRelation.OnCircle(point(arc.end, null), point(arc.centre, null), radius) to null,
         )
+    }
+
+    /** Each curve a formula draws keeps its ends where the formula puts them from its anchor. */
+    private fun equationEnds(): List<Pair<SketchRelation, Int?>> = sketch.curves.filterIsInstance<EquationCurve>().flatMap { curve ->
+        val trace = traces.getValue(curve.id)
+        val anchor = point(curve.anchor, null)
+        listOf(curve.start to trace.start, curve.end to trace.end).flatMap { (end, at) ->
+            listOf(
+                SketchRelation.HorizontalDistance(anchor, point(end, null), at.x) to null,
+                SketchRelation.VerticalDistance(anchor, point(end, null), at.y) to null,
+            )
+        }
     }
 
     private fun point(id: SketchPointId, constraint: Int?): Int = pointIndex[id] ?: throw SketchSetupFailure(
@@ -285,10 +318,9 @@ private class Setup(
 
     /** A circle's or an arc's centre point and radius index. */
     private fun round(id: SketchCurveId, constraint: Int): Pair<Int, Int> = when (val curve = curves[id]) {
-        is SketchCurve.Circle -> point(curve.centre, constraint) to circular.getValue(id)
-        is SketchCurve.Arc -> point(curve.centre, constraint) to circular.getValue(id)
-        is SketchCurve.Line -> throw SketchSetupFailure(Problem("constraint #${constraint + 1} wants $id to be a circle or an arc"))
+        is SketchCurve.Round -> point(curve.centre, constraint) to circular.getValue(id)
         null -> missing(id, constraint)
+        else -> throw SketchSetupFailure(Problem("constraint #${constraint + 1} wants $id to be a circle or an arc"))
     }
 
     private fun missing(id: SketchCurveId, constraint: Int): Nothing =
@@ -378,6 +410,11 @@ private class Setup(
                     pin(point(curve.end, index), round?.ends?.second),
                 )
             }
+            is EquationCurve -> throw SketchSetupFailure(
+                Problem(
+                    "constraint #${index + 1} holds ${curve.id}, a curve a formula draws, to an edge: only a line, a circle or an arc can be",
+                ),
+            )
             null -> missing(constraint.curve, index)
         }
     }
@@ -394,10 +431,7 @@ private class Setup(
             else -> {
                 val outer = curves[constraint.curve]
                 val inner = curves[constraint.from]
-                val drawnRadius = { curve: SketchCurve? ->
-                    (curve as? SketchCurve.Circle)?.radius ?: (curve as? SketchCurve.Arc)?.radius
-                        ?: 0.0
-                }
+                val drawnRadius = { curve: SketchCurve? -> (curve as? SketchCurve.Round)?.radius ?: 0.0 }
                 SketchRelation.OffsetRadius(
                     round(constraint.curve, index).second,
                     round(constraint.from, index).second,
@@ -510,7 +544,7 @@ private class RegionNames(
     }.orEmpty()
 
     private fun arcName(arc: Segment.ArcTo, radius: Double): String? = sketch.curves.firstOrNull { curve ->
-        curve !is SketchCurve.Line && roundCentre(curve)?.let(points::get) == arc.centre &&
+        curve.centre?.let(points::get) == arc.centre &&
             radii[curve.id]?.let { abs(it - radius) <= radius * SAME_RADIUS } == true
     }?.let { it.id.value + if (arc.counterclockwise) "+" else "-" }
 
@@ -540,11 +574,7 @@ private class Split(
     /** The curve's id, which the pieces it is drawn in come from. */
     val id: SketchCurveId get() = curve.id
 
-    private val ends = when (curve) {
-        is SketchCurve.Line -> setOf(cornerOf(curve.start), cornerOf(curve.end))
-        is SketchCurve.Arc -> setOf(cornerOf(curve.start), cornerOf(curve.end))
-        is SketchCurve.Circle -> emptySet()
-    }
+    private val ends = curve.ends.map(cornerOf).toSet()
     private val inside = on.filterNot { it in ends }
     private val radius = radii[curve.id]
 
@@ -578,6 +608,8 @@ private class Split(
                 (round + round.first()).zipWithNext { a, b -> Drawn.Arc(a, b, centre) }
             }
         }
+        // A region's edge is a line or an arc of the kernel's: a curve a formula draws bounds none until it has one of its own.
+        is EquationCurve -> emptyList()
     }
 }
 
@@ -585,13 +617,6 @@ private class Split(
 private fun turnFrom(start: Vec2, point: Vec2, centre: Vec2): Double {
     val turn = atan2(point.y - centre.y, point.x - centre.x) - atan2(start.y - centre.y, start.x - centre.x)
     return (turn + 2 * PI) % (2 * PI)
-}
-
-/** A circle's or an arc's centre; a line has none. */
-private fun roundCentre(curve: SketchCurve): SketchPointId? = when (curve) {
-    is SketchCurve.Circle -> curve.centre
-    is SketchCurve.Arc -> curve.centre
-    is SketchCurve.Line -> null
 }
 
 // What joins the corners in a region's name; what joins the two curves in a crossing's, and its ordinal.

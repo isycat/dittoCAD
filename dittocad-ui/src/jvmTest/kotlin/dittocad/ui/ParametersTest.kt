@@ -12,7 +12,6 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Parameter
@@ -26,7 +25,7 @@ class ParametersTest {
     private val session = Session(SampleModel.document(), SampleModel.TITLE).also { it.view.select(Selection.Part(it.active)) }
 
     @Test
-    fun plusOpensANameAndAValueAndABareNumberIsAMillimetreLength() = runComposeUiTest {
+    fun plusOpensANameAndAValueAndABareNumberIsAMillimetreLength() = uiTest {
         setContent { App(Workspace(session)) }
         onNodeWithTag(NEW_PARAMETER_NAME).assertDoesNotExist()
         onNodeWithContentDescription("Add parameter").performClick()
@@ -44,7 +43,7 @@ class ParametersTest {
     }
 
     @Test
-    fun theUnitChipMakesABareNumberAnAngleOrAPlainNumber() = runComposeUiTest {
+    fun theUnitChipMakesABareNumberAnAngleOrAPlainNumber() = uiTest {
         setContent { App(Workspace(session)) }
         onNodeWithContentDescription("Add parameter").performClick()
         onNodeWithTag(NEW_PARAMETER_NAME).performTextInput("tilt")
@@ -62,7 +61,7 @@ class ParametersTest {
     }
 
     @Test
-    fun aNameTakesOnlyWhatANameMayHoldAndOneAlreadyTakenIsRefused() = runComposeUiTest {
+    fun aNameTakesOnlyWhatANameMayHoldAndOneAlreadyTakenIsRefused() = uiTest {
         setContent { App(Workspace(session)) }
         val before = session.part.parameters
         onNodeWithContentDescription("Add parameter").performClick()
@@ -80,7 +79,7 @@ class ParametersTest {
     }
 
     @Test
-    fun aNewRowLeftWithNothingInItGoesAway() = runComposeUiTest {
+    fun aNewRowLeftWithNothingInItGoesAway() = uiTest {
         setContent { App(Workspace(session)) }
         onNodeWithContentDescription("Add parameter").performClick()
         onNodeWithTag(NEW_PARAMETER_NAME).assertIsFocused()
@@ -90,7 +89,7 @@ class ParametersTest {
     }
 
     @Test
-    fun aParameterIsEditedInItsRowKeepsItsDimensionAndIsRemovedFromTheButtonUnderThePointer() = runComposeUiTest {
+    fun aParameterIsEditedInItsRowKeepsItsDimensionAndIsRemovedFromTheButtonUnderThePointer() = uiTest {
         setContent { App(Workspace(session)) }
         onNodeWithTag("$NUMBER_FIELD:thickness").performTextReplacement("25")
         onNodeWithTag("$NUMBER_FIELD:thickness").performKeyInput { pressKey(Key.Enter) }
@@ -104,7 +103,7 @@ class ParametersTest {
     }
 
     @Test
-    fun aParameterIsResolvedToTheNumberItIsExactlyFromTheButtonUnderThePointer() = runComposeUiTest {
+    fun aParameterIsResolvedToTheNumberItIsExactlyFromTheButtonUnderThePointer() = uiTest {
         session.setParameter("third", "1 in / 3")
         setContent { App(Workspace(session)) }
         onNodeWithText("= 8.4667 mm").assertExists()
@@ -120,7 +119,7 @@ class ParametersTest {
     }
 
     @Test
-    fun ctrlEnterOnAParametersNameInAValueGoesToThatParameter() = runComposeUiTest {
+    fun ctrlEnterOnAParametersNameInAValueGoesToThatParameter() = uiTest {
         session.view.select(Selection.Feature(dittocad.model.document.FeatureId("F3")))
         setContent { App(Workspace(session)) }
         onNodeWithTag("$NUMBER_FIELD:Radius").performClick()
@@ -131,7 +130,7 @@ class ParametersTest {
     }
 
     @Test
-    fun focusingAValueSelectsItButItsUnit() = runComposeUiTest {
+    fun focusingAValueSelectsItButItsUnit() = uiTest {
         assertEquals(androidx.compose.ui.text.TextRange(0, 2), valueRange("18 mm"))
         assertEquals(androidx.compose.ui.text.TextRange(0, 13), valueRange("thickness + 2 mm"))
         assertEquals(androidx.compose.ui.text.TextRange(0, 4), valueRange("hole"))
@@ -147,7 +146,7 @@ class ParametersTest {
     }
 
     @Test
-    fun aParametersNameSelectedInAValueOffersAGoButtonToIt() = runComposeUiTest {
+    fun aParametersNameSelectedInAValueOffersAGoButtonToIt() = uiTest {
         session.view.select(Selection.Feature(dittocad.model.document.FeatureId("F3")))
         setContent { App(Workspace(session)) }
         onNodeWithTag("$NUMBER_FIELD:Radius").performClick()
@@ -160,7 +159,7 @@ class ParametersTest {
     }
 
     @Test
-    fun aFoldedPointIsThreeFieldsEditedInPlaceWithoutTheUnit() = runComposeUiTest {
+    fun aFoldedPointIsThreeFieldsEditedInPlaceWithoutTheUnit() = uiTest {
         assertEquals("70", bare("70 mm"))
         assertEquals("thickness", bare("thickness"))
         session.view.select(Selection.Feature(dittocad.model.document.FeatureId("F3")))

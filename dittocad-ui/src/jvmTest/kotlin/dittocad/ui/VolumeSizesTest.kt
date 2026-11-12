@@ -10,7 +10,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
 import dittocad.model.document.DraftFeature
@@ -192,7 +191,7 @@ class VolumeSizesTest {
     }
 
     @Test
-    fun aRevolvesAngleIsEditedOnTheModel() = runComposeUiTest {
+    fun aRevolvesAngleIsEditedOnTheModel() = uiTest {
         val quarter = turned("90 deg")
         setContent { App(Workspace(quarter)) }
         quarter.view.select(Selection.Feature(swept))
@@ -204,7 +203,7 @@ class VolumeSizesTest {
     }
 
     @Test
-    fun aSketchedExtrusionsDistanceIsEditedOnTheModel() = runComposeUiTest {
+    fun aSketchedExtrusionsDistanceIsEditedOnTheModel() = uiTest {
         setContent { App(Workspace(session)) }
         session.view.select(Selection.Feature(swept))
         onNodeWithTag("$DRIVEN_SIZE:${SizeField.DISTANCE.label}").performClick()

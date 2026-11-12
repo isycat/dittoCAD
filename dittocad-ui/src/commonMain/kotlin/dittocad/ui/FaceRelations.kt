@@ -1,0 +1,266 @@
+package dittocad.ui
+
+import dittocad.kernel.check.areaMoments
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
+import dittocad.kernel.math.Vec3
+import dittocad.numbers.Notation
+import dittocad.viewport.Annotation
+import dittocad.viewport.FaceKey
+import dittocad.viewport.Nearest
+import dittocad.viewport.Scene
+import dittocad.viewport.nearestOf
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.asin
+
+/** How two picked faces' surfaces stand to each other, where they stand in one of these ways. */
+enum class Arrangement(val word: String) {
+    COPLANAR("Coplanar"),
+    PARALLEL("Parallel"),
+    PERPENDICULAR("Perpendicular"),
+    COAXIAL("Coaxial"),
+    CONCENTRIC("Concentric"),
+}
+
+/** What a relation between picked faces measures, most telling first: the order they are listed and drawn in. */
+enum class RelationKind(val label: String) {
+    ARRANGEMENT("Relation"),
+    MIN_DISTANCE("Min distance"),
+    ANGLE("Angle"),
+    BETWEEN_PLANES("Between planes"),
+    BETWEEN_AXES("Between axes"),
+    AXIS_TO_PLANE("Axis to plane"),
+    BETWEEN_CENTRES("Between centres"),
+}
+
+/** One thing that relates picked faces: its value written out, and, where it is drawn on the model, how. */
+data class Relation(val kind: RelationKind, val text: String, val drawn: Annotation? = null)
+
+/**
+ * What relates faces [a] and [b], most telling first, written in [notation]: how their surfaces stand (parallel,
+ * coaxial and so on); the least distance between the faces themselves, from [nearest]; the angle between their planes
+ * or axes; and the distance between their planes, axes or centres, where those are parallel or apart. A distance the
+ * least distance already gives is left out, and so is the least distance where one of those gives it.
+ */
+fun relationsOf(a: FaceKey, b: FaceKey, nearest: Nearest?, notation: Notation): List<Relation> {
+    val surfaces = surfacesOf(a, b, notation)
+    val apart = surfaces.firstOrNull { it.kind in DISTANCES }?.drawn as? Annotation.Span
+    val least = nearest?.let { found ->
+        val text = if (found.exact) {
+            notation.length(
+                found.distance,
+            )
+        } else {
+            "${notation.length(found.distance)} ± ${notation.length(Session.CHORD_TOLERANCE)}"
+        }
+        Relation(
+            RelationKind.MIN_DISTANCE,
+            text,
+            Annotation.Span(found.from, found.to, null, text).takeIf {
+                found.distance >
+                    Tolerance.DEFAULT.linear
+            },
+        )
+    }
+    // Parallel planes facing each other: the least distance is the distance between them, drawn once.
+    val repeated =
+        least != null && apart != null && nearest.exact &&
+            abs(nearest.distance - apart.from.distanceTo(apart.to)) <= Tolerance.DEFAULT.linear
+    return (surfaces + listOfNotNull(least.takeIf { !repeated })).sortedBy { it.kind.ordinal }
+}
+
+/** The relations [relationsOf] gives for two picked faces, measured on [scene]'s display meshes and exact geometry. */
+fun relationsOf(scene: Scene, faces: List<FaceKey>, notation: Notation): List<Relation> {
+    val (a, b) = faces.takeIf { it.size == 2 } ?: return emptyList()
+    return relationsOf(a, b, LastNearest.of(scene, a, b), notation)
+}
+
+/**
+ * The least distance last found, for the inspector and the viewport to share as the view redraws: one entry, for the
+ * pair of faces on the scene last asked about, replaced by the next. Read and written on the interface thread alone.
+ */
+private object LastNearest {
+    private var last: Pair<Triple<Scene, FaceKey, FaceKey>, Nearest?>? = null
+
+    fun of(scene: Scene, a: FaceKey, b: FaceKey): Nearest? {
+        val key = Triple(scene, a, b)
+        last?.takeIf { it.first == key }?.let { return it.second }
+        val found = scene.meshOf(a)?.let { one -> scene.meshOf(b)?.let { other -> nearestOf(one, other, Session.CHORD_TOLERANCE) } }
+        last = key to found
+        return found
+    }
+}
+
+/**
+ * How many relations stand on the model at once: the most telling, so that what relates two faces reads at a glance
+ * (owner report 372).
+ */
+const val DRAWN_RELATIONS = 2
+
+/** What the surfaces of [a] and [b] say of each other, from their planes, axes and centres alone. */
+private fun surfacesOf(a: FaceKey, b: FaceKey, notation: Notation): List<Relation> {
+    val (one, other) = a.face.surface to b.face.surface
+    val (axis, otherAxis) = axisOf(one) to axisOf(other)
+    return when {
+        one is Plane && other is Plane -> planes(a, b, one, other, notation)
+        axis != null && otherAxis != null -> axes(axis, otherAxis, notation)
+        one is Plane && otherAxis != null -> axisAndPlane(otherAxis, one, notation)
+        other is Plane && axis != null -> axisAndPlane(axis, other, notation)
+        else -> centresOf(one, other, notation)
+    }
+}
+
+/** Two planes: coplanar, or parallel and the distance between them; else the angle between the faces, square or not. */
+private fun planes(a: FaceKey, b: FaceKey, one: Plane, other: Plane, notation: Notation): List<Relation> {
+    val drawn = planesRelation(one, faceMiddle(a), other, faceMiddle(b), notation)
+    if (drawn is Annotation.Span) {
+        val apart = drawn.from.distanceTo(drawn.to)
+        return if (apart <= Tolerance.DEFAULT.linear) {
+            listOf(Relation(RelationKind.ARRANGEMENT, Arrangement.COPLANAR.word))
+        } else {
+            listOf(Relation(RelationKind.ARRANGEMENT, Arrangement.PARALLEL.word), Relation(RelationKind.BETWEEN_PLANES, drawn.text, drawn))
+        }
+    }
+    val square = abs(one.frame.z dot other.frame.z) <= Tolerance.DEFAULT.angular
+    return listOfNotNull(
+        Relation(RelationKind.ARRANGEMENT, Arrangement.PERPENDICULAR.word).takeIf { square },
+        drawn?.let { Relation(RelationKind.ANGLE, it.text, it) },
+    )
+}
+
+/** A surface's axis, where it turns about one: a point on it and its unit direction. */
+private data class Axis(val origin: Vec3, val direction: Vec3) {
+    fun foot(point: Vec3): Vec3 = origin + direction * ((point - origin) dot direction)
+}
+
+private fun axisOf(surface: Surface): Axis? = when (surface) {
+    is Cylinder -> Axis(surface.frame.origin, surface.frame.z)
+    is Cone -> Axis(surface.frame.origin, surface.frame.z)
+    is Torus -> Axis(surface.frame.origin, surface.frame.z)
+    else -> null
+}
+
+/**
+ * Two axes: one line, coaxial; parallel, and the distance between them; else the angle between them, square or not,
+ * and where they pass each other without meeting, the least distance between them.
+ */
+private fun axes(one: Axis, other: Axis, notation: Notation): List<Relation> {
+    val across = one.direction cross other.direction
+    if (across.length <= Tolerance.DEFAULT.angular) {
+        val foot = one.foot(other.origin)
+        return if (foot.distanceTo(other.origin) <= Tolerance.DEFAULT.linear) {
+            listOf(Relation(RelationKind.ARRANGEMENT, Arrangement.COAXIAL.word))
+        } else {
+            val text = notation.length(foot.distanceTo(other.origin))
+            listOf(
+                Relation(RelationKind.ARRANGEMENT, Arrangement.PARALLEL.word),
+                Relation(RelationKind.BETWEEN_AXES, text, Annotation.Span(foot, other.origin, null, text)),
+            )
+        }
+    }
+    val angle = acos(abs(one.direction dot other.direction).coerceIn(0.0, 1.0))
+    val skew = abs((other.origin - one.origin) dot across.normalized())
+    return listOfNotNull(
+        Relation(RelationKind.ARRANGEMENT, Arrangement.PERPENDICULAR.word).takeIf {
+            abs(one.direction dot other.direction) <=
+                Tolerance.DEFAULT.angular
+        },
+        Relation(RelationKind.ANGLE, notation.angle(angle)),
+        Relation(RelationKind.BETWEEN_AXES, notation.length(skew)).takeIf { skew > Tolerance.DEFAULT.linear },
+    )
+}
+
+/** An axis and a plane: parallel, and the distance from the axis to the plane; square to it; or the angle between them. */
+private fun axisAndPlane(axis: Axis, plane: Plane, notation: Notation): List<Relation> {
+    val along = abs(axis.direction dot plane.frame.z)
+    return when {
+        along <= Tolerance.DEFAULT.angular -> {
+            val apart = plane.signedDistance(axis.origin)
+            val text = notation.length(abs(apart))
+            listOf(
+                Relation(RelationKind.ARRANGEMENT, Arrangement.PARALLEL.word),
+                Relation(RelationKind.AXIS_TO_PLANE, text, Annotation.Span(axis.origin, axis.origin - plane.frame.z * apart, null, text)),
+            )
+        }
+        (axis.direction cross plane.frame.z).length <= Tolerance.DEFAULT.angular -> listOf(
+            Relation(RelationKind.ARRANGEMENT, Arrangement.PERPENDICULAR.word),
+        )
+        else -> listOf(Relation(RelationKind.ANGLE, notation.angle(asin(along.coerceIn(0.0, 1.0)))))
+    }
+}
+
+/** Two surfaces about centres, as spheres: concentric, or the distance between their centres. */
+private fun centresOf(one: Surface, other: Surface, notation: Notation): List<Relation> {
+    val (centre, otherCentre) = (centreOf(one) ?: return emptyList()) to (centreOf(other) ?: return emptyList())
+    val apart = centre.distanceTo(otherCentre)
+    if (apart <= Tolerance.DEFAULT.linear) return listOf(Relation(RelationKind.ARRANGEMENT, Arrangement.CONCENTRIC.word))
+    val text = notation.length(apart)
+    return listOf(Relation(RelationKind.BETWEEN_CENTRES, text, Annotation.Span(centre, otherCentre, null, text)))
+}
+
+private fun centreOf(surface: Surface): Vec3? = when (surface) {
+    is Sphere -> surface.frame.origin
+    is Torus -> surface.frame.origin
+    else -> null
+}
+
+private val DISTANCES =
+    setOf(RelationKind.BETWEEN_PLANES, RelationKind.BETWEEN_AXES, RelationKind.AXIS_TO_PLANE, RelationKind.BETWEEN_CENTRES)
+
+/**
+ * How every one of three or more picked faces stands to the first, where all stand alike: all coplanar, all parallel,
+ * all coaxial and so on; null where they differ or stand in none of those ways.
+ */
+fun sharedArrangement(faces: List<FaceKey>, notation: Notation): Arrangement? {
+    val first = faces.firstOrNull() ?: return null
+    val each = faces.drop(1).map { other ->
+        surfacesOf(first, other, notation).firstOrNull { it.kind == RelationKind.ARRANGEMENT }?.text
+    }
+    return each.distinct().singleOrNull()?.let { word -> Arrangement.entries.firstOrNull { it.word == word } }
+}
+
+/** The centroid of [faces] taken together: of their area, each face's exact. Null where they bound no area. */
+fun centroidOf(faces: List<FaceKey>): Vec3? {
+    val (area, moment) = faces.map { it.face.areaMoments() }
+        .fold(0.0 to Vec3.ZERO) { (area, moment), (own, ownMoment) -> area + own to moment + ownMoment }
+    return (moment / area).takeIf { area > Tolerance.DEFAULT.linear * Tolerance.DEFAULT.linear }
+}
+
+/** A round face's centre and the unit direction of its axis, or a flat round face's normal; a sphere has none. */
+data class Round(val centre: Vec3, val axis: Vec3?)
+
+/**
+ * Where [face] is round, its centre and axis: a cylinder's or cone's on its axis, level with the middle of its area; a
+ * sphere's or torus's own; a flat face bounded by circles of one centre, theirs. Null for any other face.
+ */
+fun roundOf(face: FaceKey): Round? = when (val surface = face.face.surface) {
+    is Cylinder, is Cone -> axisOf(surface)?.let { axis -> centroidOf(listOf(face))?.let { Round(axis.foot(it), axis.direction) } }
+    is Sphere -> Round(surface.frame.origin, null)
+    is Torus -> Round(surface.frame.origin, surface.frame.z)
+    is Plane -> face.face.edges.map { it.curve }.takeIf { curves -> curves.isNotEmpty() && curves.all { it is Circle } }
+        ?.map {
+            (it as Circle).frame.origin
+        }?.takeIf { centres -> centres.all { it.distanceTo(centres.first()) <= Tolerance.DEFAULT.linear } }
+        ?.let { Round(it.first(), surface.frame.z) }
+    else -> null
+}
+
+/** [point] written as its three coordinates in [notation]. */
+fun pointText(point: Vec3, notation: Notation): String = listOf(point.x, point.y, point.z).joinToString(", ") { notation.length(it) }
+
+/**
+ * Which way [direction] runs, as the angle it makes with each of the model's axes, X, Y and Z, written in [notation]:
+ * a line's angles, either way along it, so none is more than a right angle.
+ */
+fun axisAnglesText(direction: Vec3, notation: Notation): String {
+    val unit = direction.normalized()
+    return listOf("X" to unit.x, "Y" to unit.y, "Z" to unit.z)
+        .joinToString("  ") { (axis, along) -> "$axis ${notation.angle(acos(abs(along).coerceIn(0.0, 1.0)))}" }
+}

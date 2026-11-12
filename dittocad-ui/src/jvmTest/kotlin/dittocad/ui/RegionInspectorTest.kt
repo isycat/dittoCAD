@@ -6,7 +6,6 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
@@ -52,7 +51,7 @@ class RegionInspectorTest {
     }
 
     @Test
-    fun aPickedRegionShowsWhatItMeasuresAndSweepsAlone() = runComposeUiTest {
+    fun aPickedRegionShowsWhatItMeasuresAndSweepsAlone() = uiTest {
         plate()
         val regions = regionsOf(part.evaluation.sketches.getValue(sketch))
         val holed = regions.single { it.profile.holes.isNotEmpty() }

@@ -13,7 +13,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -40,7 +39,7 @@ class PlacementTest {
     }
 
     @Test
-    fun theViewCubeIsCarriedToACornerOrAnEdgesMiddleStandsThereAndIsKeptAndAClickStillTurnsTheView() = runComposeUiTest {
+    fun theViewCubeIsCarriedToACornerOrAnEdgesMiddleStandsThereAndIsKeptAndAClickStillTurnsTheView() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
         setContent { App(workspace) }
@@ -65,7 +64,7 @@ class PlacementTest {
     }
 
     @Test
-    fun oneActionBarHoldsWhatFitsAtTheBottomsMiddleAndIsCarriedByItsGripAndKept() = runComposeUiTest {
+    fun oneActionBarHoldsWhatFitsAtTheBottomsMiddleAndIsCarriedByItsGripAndKept() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
         setContent { App(workspace) }
@@ -95,7 +94,7 @@ class PlacementTest {
     }
 
     @Test
-    fun theViewCubeAndTheActionBarAtOnePlaceStackInTheOrderTheyAreLetGoInAndItIsKept() = runComposeUiTest {
+    fun theViewCubeAndTheActionBarAtOnePlaceStackInTheOrderTheyAreLetGoInAndItIsKept() = uiTest {
         val workspace = workspace()
         workspace.panels.cube = Anchor.BOTTOM_CENTRE
         setContent { App(workspace) }
@@ -115,7 +114,7 @@ class PlacementTest {
     }
 
     @Test
-    fun aDockedPanelGoesWhereThePointerDropsItTheTopIncluded() = runComposeUiTest {
+    fun aDockedPanelGoesWhereThePointerDropsItTheTopIncluded() = uiTest {
         preferences["panel.elements"] = "left,collapsed,272"
         preferences["panel.inspector"] = "left,open,320"
         val workspace = workspace()
@@ -132,7 +131,7 @@ class PlacementTest {
     }
 
     @Test
-    fun whereAPanelWouldDockShowsOnlyBelowTheViewCubeAndTheActionBarAtThatEdge() = runComposeUiTest {
+    fun whereAPanelWouldDockShowsOnlyBelowTheViewCubeAndTheActionBarAtThatEdge() = uiTest {
         val workspace = workspace()
         workspace.panels.bar = Anchor.TOP_RIGHT
         setContent { App(workspace) }
@@ -158,7 +157,7 @@ class PlacementTest {
     }
 
     @Test
-    fun theViewMenuShowsTheSelectionThroughObjectsOrNotAndKeepsTheChoice() = runComposeUiTest {
+    fun theViewMenuShowsTheSelectionThroughObjectsOrNotAndKeepsTheChoice() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
         setContent { App(workspace) }

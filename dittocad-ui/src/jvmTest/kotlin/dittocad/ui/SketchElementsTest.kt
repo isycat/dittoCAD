@@ -5,7 +5,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import dittocad.kernel.math.Vec2
 import dittocad.model.document.FeatureId
@@ -18,7 +17,7 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalTestApi::class)
 class SketchElementsTest {
     @Test
-    fun anOpenSketchListsItsCurvesAndConstraintsAndAClickPicksOne() = runComposeUiTest {
+    fun anOpenSketchListsItsCurvesAndConstraintsAndAClickPicksOne() = uiTest {
         val session = Session(Part(), "bracket")
         session.newSketch()
         val sketch = FeatureId("F1")

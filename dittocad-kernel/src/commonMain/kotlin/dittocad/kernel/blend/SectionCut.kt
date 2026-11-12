@@ -29,6 +29,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.renamed
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -75,7 +76,9 @@ internal class SectionCut private constructor(
     private val tolerance: Tolerance,
 ) {
     /** The wedges along one line, or round one circle, between the same two surfaces: pieces of one edge, blended as one. */
-    private val runs: List<List<Wedge>> = wedges.filterNot { it.concave || isBallArc(it) }.fold(emptyList()) { groups, wedge ->
+    private val runs: List<List<Wedge>> = wedges.filterNot {
+        it.concave || isBallArc(it) || isConeArc(it)
+    }.fold(emptyList()) { groups, wedge ->
         val at = groups.indexOfFirst { sameRun(it.first(), wedge) }
         if (at < 0) groups + listOf(listOf(wedge)) else groups.mapIndexed { index, group -> if (index == at) group + wedge else group }
     }
@@ -128,9 +131,79 @@ internal class SectionCut private constructor(
         return ballCutter(centre, reach, towards, normals, blendName(arc))
     }
 
+    /**
+     * Whether [wedge] is a chamfer round an arc where a flat face meets a rounded upright square to its axis, running on
+     * at each end into a straight edge chamfered with it, by no more than the upright's radius. Its face is a piece of
+     * one cone about the upright's axis, which holds its apex where the distance is the radius: there the chamfer's
+     * edge on the flat face has closed to the arc's centre.
+     */
+    private fun isConeArc(wedge: Wedge): Boolean {
+        val circle = wedge.edge.curve as? Circle ?: return false
+        return radius == null && !wedge.concave && flatOf(wedge) != null && wedge.size <= circle.radius + tolerance.linear &&
+            runsOnBothWays(wedge)
+    }
+
+    /** The flat face beside [wedge]'s arc, square to its circle's axis. */
+    private fun flatOf(wedge: Wedge): Face? {
+        val circle = wedge.edge.curve as? Circle ?: return null
+        return listOf(wedge.first, wedge.second).firstOrNull { face ->
+            face.surface is Plane && (outwardNormal(face) cross circle.frame.z).length <= tolerance.angular
+        }
+    }
+
+    /**
+     * What the chamfer round [arc] cuts away: within the arc's part of the turn, near where its contact on the upright
+     * lies and above, all that lies outside the cone through its two contacts. The cone is the line through the contacts
+     * turned round the upright's axis, from where it meets the axis down past the region; it turns from the side away
+     * from the arc, so the face cut from it holds no seam.
+     */
+    private fun coneCutter(arc: Wedge): Body {
+        val circle = arc.edge.curve as Circle
+        val flat = checkNotNull(flatOf(arc))
+        val up = outwardNormal(flat)
+        val centre = circle.frame.origin
+        val (onFlat, onSide) = if (arc.first === flat) arc.onFirst to arc.onSecond else arc.onSecond to arc.onFirst
+        val out = { p: Vec3 -> (p - centre).let { (it - up * (it dot up)).length } }
+        val height = { p: Vec3 -> (p - centre) dot up }
+        // The cone rises this much for each millimetre in towards the axis.
+        val rise = (height(onFlat) - height(onSide)) / (out(onSide) - out(onFlat))
+        val apex = height(onFlat) + out(onFlat) * rise
+        val reach = out(onSide) + (height(onFlat) - height(onSide))
+        val bottom = height(onSide) - reach
+        val profile = Profile(
+            ProfileLoop.Path(
+                Vec2(0.0, apex),
+                listOf(
+                    Segment.LineTo(Vec2(0.0, bottom)),
+                    Segment.LineTo(Vec2((apex - bottom) / rise, bottom)),
+                    Segment.LineTo(Vec2(0.0, apex)),
+                ),
+            ),
+        )
+        val middle = circle.point((arc.edge.start + arc.edge.end) / 2) - centre
+        val away = -(middle - up * (middle dot up)).normalized()
+        val corner = blendName(arc)
+        val cone = made(Solids.revolve(profile, Frame(centre, away, up), UPRIGHT, TWO_PI, corner.value, tolerance)).renamed { corner }
+        if (arc.edge.end - arc.edge.start >= PI - tolerance.angular) {
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "a chamfer round an arc of half a turn or more between straight edges is not built yet",
+                listOf(arc.edge.midpoint),
+                listOf(arc.first.name, arc.second.name),
+            )
+        }
+        val ends = listOf(arc.edge.start to 1.0, arc.edge.end to -1.0)
+        val towards = listOf(up) + ends.map { (at, into) -> circle.derivative(at).normalized() * into }
+        // The region starts below the contact, by as much as the contacts are apart in height: there the cone is wider
+        // than the upright and holds all of it, so the cone does not meet the region's floor where it meets the upright.
+        val floor = centre + up * (height(onSide) - (height(onFlat) - height(onSide)))
+        return made(Booleans.subtract(beyond(floor, reach, towards, corner), cone, tolerance))
+    }
+
     fun result(): Body {
         val balled = corners.entries.fold(body) { cut, (vertex, three) -> cut.less(cornerCutter(vertex, three)) }
-        val cornered = wedges.filter(::isBallArc).fold(balled) { cut, arc -> cut.less(arcCutter(arc)) }
+        val arced = wedges.filter(::isBallArc).fold(balled) { cut, arc -> cut.less(arcCutter(arc)) }
+        val cornered = wedges.filter(::isConeArc).fold(arced) { cut, arc -> cut.less(coneCutter(arc)) }
         val less = runs.fold(cornered) { cut, pieces -> cutters(cut, pieces).fold(cut) { left, cutter -> left.less(cutter) } }
         // A concave edge's blend is added: its section, between the edge and the blend's line or arc, along the edge.
         val filled = wedges.filter { it.concave }.fold(less) { filled, wedge -> made(Booleans.union(filled, fill(wedge), tolerance)) }
@@ -179,13 +252,7 @@ internal class SectionCut private constructor(
      */
     private fun ballCutter(centre: Vec3, reach: Double, towards: List<Vec3>, normals: List<Vec3>, corner: FaceName): Body {
         val size = checkNotNull(radius)
-        val past = towards.mapIndexed { index, toward ->
-            val frame = Frame.fromZ(centre, toward)
-            val origin = centre - (frame.x + frame.y) * (2 * reach)
-            val box = Vec3(4 * reach, 4 * reach, 2 * reach)
-            made(Solids.box(box, "${corner.value}.past$index", Frame(origin, frame.x, frame.y), tolerance))
-        }
-        val beyond = past.reduce { held, box -> made(Booleans.intersect(held, box, tolerance)) }
+        val beyond = beyond(centre, reach, towards, corner)
         val (a, b, c) = normals
         val middle = (a + b + c).normalized()
         val half = Profile(
@@ -205,6 +272,14 @@ internal class SectionCut private constructor(
         val tried = cutters.take(MAX_BALL_TURNS).toList()
         return tried.firstNotNullOfOrNull { (it as? Outcome.Done)?.value } ?: made(tried.first())
     }
+
+    /** The region past the planes through [centre] square to each of [towards], the way each points, out to twice [reach]. */
+    private fun beyond(centre: Vec3, reach: Double, towards: List<Vec3>, corner: FaceName): Body = towards.mapIndexed { index, toward ->
+        val frame = Frame.fromZ(centre, toward)
+        val origin = centre - (frame.x + frame.y) * (2 * reach)
+        val box = Vec3(4 * reach, 4 * reach, 2 * reach)
+        made(Solids.box(box, "${corner.value}.past$index", Frame(origin, frame.x, frame.y), tolerance))
+    }.reduce { held, box -> made(Booleans.intersect(held, box, tolerance)) }
 
     private fun <T> made(outcome: Outcome<T>): T = when (outcome) {
         is Outcome.Done -> outcome.value
@@ -252,6 +327,23 @@ internal class SectionCut private constructor(
         val direction = (wedge.edge.curve as Line).direction
         val along = { p: Vec3 -> (p - wedge.start) dot direction }
         val (low, high) = body.bounds.corners.map(along).let { it.min() - wedge.size to it.max() + wedge.size }
+        // A piece that runs on into an arc blended with it is looked at no further than there: beyond, its line passes
+        // through what the arc's fillet leaves, which is not its to cut.
+        val endsOf = { piece: Wedge -> listOf(piece.edge.startVertex, piece.edge.endVertex) }
+        val (stopped, free) = pieces.partition { piece -> endsOf(piece).any { turnsInto(piece, it) } }
+        val alone = stopped.flatMap { piece ->
+            val ends = listOf(piece.edge.startVertex, piece.edge.endVertex).sortedBy { along(it.position) }
+            val (first, last) = ends.map { end -> along(end.position).takeIf { turnsInto(piece, end) } }
+            swept(body, listOf(piece), first ?: low, last ?: high)
+        }
+        return alone + if (free.isEmpty()) emptyList() else swept(body, free, low, high)
+    }
+
+    /** The cutters for [pieces] of one line, the body looked at from [low] to [high] along it. */
+    private fun swept(body: Body, pieces: List<Wedge>, low: Double, high: Double): List<Body> {
+        val wedge = pieces.first()
+        val direction = (wedge.edge.curve as Line).direction
+        val along = { p: Vec3 -> (p - wedge.start) dot direction }
         val (lumps, on) = lumpsOf(made(Booleans.intersect(body, prism(wedge, direction, low, high), tolerance)), pieces)
         val spans = lumps.map { lump -> lump.bounds.corners.map(along).let { it.min() to it.max() } }
         // A lump another of a corner's fillets runs through is that fillet's to cut, and may lie beside this one's.
@@ -260,7 +352,7 @@ internal class SectionCut private constructor(
             on.none { index in it } && beside.any { lumps[index].bounds.contains(it, tolerance.linear) }
         }
         val order = spans.indices.filterNot { it in others }.sortedBy { spans[it].first }
-        return on.flatten().distinct().map { index ->
+        val reaches = pieces.indices.flatMap { piece -> on[piece].map { pieces[piece] to it } }.map { (piece, index) ->
             val (from, to) = spans[index]
             val place = order.indexOf(index)
             val before = order.getOrNull(place - 1)?.let { (from - spans[it].second) / 2 } ?: wedge.size
@@ -273,8 +365,56 @@ internal class SectionCut private constructor(
                     listOf(wedge.first.name, wedge.second.name),
                 )
             }
-            prism(wedge, direction, from - minOf(before, wedge.size), to + minOf(after, wedge.size))
+            // Where the edge runs on into an arc blended with it, the arc's own cutter takes over at the edge's end.
+            val ends = listOf(piece.edge.startVertex, piece.edge.endVertex).sortedBy { along(it.position) }
+            val (first, last) = ends.map { end -> along(end.position).takeIf { turnsInto(piece, end) } }
+            (first ?: (from - minOf(before, wedge.size))) to (last ?: (to + minOf(after, wedge.size)))
         }
+        return reaches.distinct().map { (from, to) -> prism(wedge, direction, from, to) }
+    }
+
+    /**
+     * Whether straight [piece] runs on smoothly at [end] into an arc blended with it, whose own cutter takes over there:
+     * its part of the section's turn, or its ball's corner, which ends on the plane square to the edge at that end.
+     */
+    private fun turnsInto(piece: Wedge, end: Vertex): Boolean = wedges.any { arc -> arc !== piece && joins(arc, piece, end) }
+
+    /** Whether [arc], round a circle, and straight [line] meet at [end] and run on smoothly into each other. */
+    private fun joins(arc: Wedge, line: Wedge, end: Vertex): Boolean {
+        val circle = arc.edge.curve as? Circle ?: return false
+        val straight = line.edge.curve as? Line ?: return false
+        val meets = listOf(arc.edge.startVertex, arc.edge.endVertex).any { it === end } &&
+            listOf(line.edge.startVertex, line.edge.endVertex).any { it === end }
+        val tangent = circle.derivative(circle.parameter(end.position)).normalized()
+        return meets && !arc.concave && !arc.edge.isClosed && (tangent cross straight.direction).length <= JOINED
+    }
+
+    /** Whether each end of [arc] runs on smoothly into a straight edge blended with it. */
+    private fun runsOnBothWays(arc: Wedge): Boolean = listOf(arc.edge.startVertex, arc.edge.endVertex).all { end ->
+        wedges.any { line -> line !== arc && joins(arc, line, end) }
+    }
+
+    /**
+     * The part of space between the planes through [arc]'s ends and its circle's axis, on the arc's side: where its
+     * section, turned round the axis, is its own and not that of the edges it runs on into. Under half a turn only.
+     */
+    private fun sector(arc: Wedge, reach: Double): Body {
+        val circle = arc.edge.curve as Circle
+        if (arc.edge.end - arc.edge.start >= PI - tolerance.angular) {
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "a blend round an arc of half a turn or more between straight edges is not built yet",
+                listOf(arc.edge.midpoint),
+                listOf(arc.first.name, arc.second.name),
+            )
+        }
+        val sides = listOf(arc.edge.start to 1.0, arc.edge.end to -1.0).mapIndexed { index, (at, into) ->
+            val frame = Frame.fromZ(circle.point(at), circle.derivative(at).normalized() * into)
+            val origin = frame.origin - (frame.x + frame.y) * reach
+            val box = Vec3(2 * reach, 2 * reach, reach)
+            made(Solids.box(box, "${blendName(arc).value}.end$index", Frame(origin, frame.x, frame.y), tolerance))
+        }
+        return made(Booleans.intersect(sides.first(), sides.last(), tolerance))
     }
 
     /**
@@ -293,7 +433,9 @@ internal class SectionCut private constructor(
         }
 
     /**
-     * The cutter for one circle's [pieces]: the section turned the whole way round the circle's axis. Every lump of the
+     * The cutters for one circle's [pieces]. Arcs that run on at both ends into straight edges blended with them each
+     * take the section turned through their own part of the turn. Else the section turned the whole way round the
+     * circle's axis: every lump of the
      * body it holds must be one a piece lies on, and the circle must leave the body wherever no piece runs along it; a
      * ring that would also cut a part of the body no chosen edge lies on is not built yet. Such is an arc that runs on
      * smoothly into straight edges: its circle goes on across the face beside them, and the ring would cut a groove there.
@@ -301,6 +443,11 @@ internal class SectionCut private constructor(
     private fun roundCircle(body: Body, pieces: List<Wedge>): List<Body> {
         val wedge = pieces.first()
         val ring = ring(wedge)
+        // Arcs between straight edges blended with them: each takes its section round its own part of the turn.
+        if (pieces.all(::runsOnBothWays)) {
+            val reach = ring.bounds.size.length
+            return pieces.map { arc -> made(Booleans.intersect(ring, sector(arc, reach), tolerance)) }
+        }
         val (lumps, on) = lumpsOf(made(Booleans.intersect(body, ring, tolerance)), pieces)
         if (on.flatten().distinct().size != lumps.size || meetsBodyElsewhere(body, pieces)) {
             fail(
@@ -420,6 +567,9 @@ internal class SectionCut private constructor(
 
         /** Into how many steps an edge is cut to find the lumps it lies on. */
         private const val EDGE_SAMPLES = 16
+
+        /** How near, as a sine, an arc's tangent and a line's direction are where one runs on smoothly into the other. */
+        private const val JOINED = 1e-6
 
         /** At how many points round a blended circle the body is looked for beyond the chosen edges. */
         private const val CIRCLE_SAMPLES = 64

@@ -3,6 +3,7 @@ package dittocad.model
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BlendFeature
+import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
@@ -54,19 +55,34 @@ class ShellDraftTest {
     }
 
     @Test
-    fun aShellHollowsWhatABlendRoundedEvenWhenMadeBeforeTheBlend() {
+    fun aBlendMadeAfterAShellRoundsTheHollowedBody() {
+        // The blend acts on what its maker was looking at, the hollowed box, so the cavity corners stay square (367).
         val (part, block) = block()
         val (shelled, _) = part.adding("shell", ShellFeature("2 mm", open = listOf(FaceReference("${block.value}.top"))))
-        val upright = (0..3).map {
-            EdgeReference(FaceReference("${block.value}.side$it"), FaceReference("${block.value}.side${(it + 1) % 4}"))
-        }
-        val (rounded, _) = shelled.adding("round", BlendFeature(upright, "5 mm"))
+        val (rounded, _) = shelled.adding("round", BlendFeature(upright(block), "1.5 mm", BlendShape.CHAMFER))
+        assertNear(
+            40.0 * 30.0 * 20.0 - 36.0 * 26.0 * 18.0 - 4 * (1.5 * 1.5 / 2) * 20.0,
+            volumeOf(evaluate(rounded), block),
+            "the hollowed box chamfered outside",
+        )
+    }
+
+    @Test
+    fun aBlendMovedBeforeTheShellByPriorityHasTheWallsFollowItsRounding() {
+        val (part, block) = block()
+        val (shelled, _) = part.adding("shell", ShellFeature("2 mm", open = listOf(FaceReference("${block.value}.top"))), priority = 1)
+        // Made after the shell it would take the last place, after it (report 374): the lower priority is given.
+        val (rounded, _) = shelled.adding("round", BlendFeature(upright(block), "5 mm"), priority = 0)
         val area = { w: Double, l: Double, r: Double -> w * l - (4 - PI) * r * r }
         assertNear(
             area(40.0, 30.0, 5.0) * 20.0 - area(36.0, 26.0, 3.0) * 18.0,
             volumeOf(evaluate(rounded), block),
             "the walls round the rounded corners",
         )
+    }
+
+    private fun upright(block: FeatureId) = (0..3).map {
+        EdgeReference(FaceReference("${block.value}.side$it"), FaceReference("${block.value}.side${(it + 1) % 4}"))
     }
 
     /**

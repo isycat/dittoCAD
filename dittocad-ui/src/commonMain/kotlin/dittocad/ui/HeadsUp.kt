@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import dittocad.model.document.CodeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.PlaneCutFeature
@@ -28,9 +29,7 @@ fun HeadsUp(session: Session, modifier: Modifier) {
     val view = session.view
     val dragging = view.dragging
     val reaching = view.reaching
-    val opening = session.opening ?: arranging(session)
     when {
-        opening != null -> Readout(opening, "Opening ${session.title}", modifier)
         view.sketch.typed != null -> Readout(checkNotNull(view.sketch.typed), null, modifier)
         view.sketch.placing -> Readout(placingText(view.sketch.aimed, session::nameOf), null, modifier)
         view.sketch.arming != null -> Readout(checkNotNull(view.sketch.arming).title, null, modifier)
@@ -39,6 +38,7 @@ fun HeadsUp(session: Session, modifier: Modifier) {
             val text = when (session.part.featureOrNull(view.pickingFace)?.definition) {
                 is MirrorFeature -> MIRROR_IN_FACE
                 is PlaneCutFeature -> CUT_WITH_FACE
+                is CodeFeature -> "A flat face for '${view.pickingInput}'"
                 else -> UP_TO_FACE
             }
             Readout(text, null, modifier)
@@ -65,23 +65,6 @@ fun HeadsUp(session: Session, modifier: Modifier) {
         view.refused != null -> view.refused?.let { Readout(it.message, it.remedy, modifier) }
     }
 }
-
-/**
- * While a document just opened has nothing painted yet, its volumes made and meshed, what the viewport does before it
- * shows them: orders their triangles for painting. Null once anything is painted, so an edit says nothing.
- */
-private fun arranging(session: Session): String? {
-    val shown = session.view.shown
-    if (session.view.painting?.bodies?.isNotEmpty() == true || shown.bodies.isEmpty()) return null
-    val triangles = shown.bodies.sumOf { body -> body.mesh.faces.sumOf { it.triangles.size / TRIANGLE } }
-    return "Arranging ${grouped(triangles)} triangles for drawing"
-}
-
-/** [count] with its thousands set apart by thin spaces, as 290 000. */
-private fun grouped(count: Int): String = count.toString().reversed().chunked(THOUSAND).joinToString("\u2009").reversed()
-
-private const val TRIANGLE = 3
-private const val THOUSAND = 3
 
 /** Marks the question a snap asks, and each of its answers by its label. */
 const val LINK_QUESTION = "link-question"

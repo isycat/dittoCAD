@@ -125,6 +125,7 @@ private class Rename(private val from: String, private val to: String, private v
 
     private fun sketch(sketch: SketchDefinition): SketchDefinition = sketch.copy(
         origin = all(sketch.origin),
+        curves = sketch.curves.map { curve -> curve.renamed(from, to) ?: curve.also { unreadable += "curve ${it.id}" } },
         constraints = sketch.constraints.map(::constraint),
     )
 

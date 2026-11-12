@@ -6,7 +6,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
@@ -68,7 +67,7 @@ class ContextPicksTest {
     private fun Session.blend(id: FeatureId) = part.feature(id).definition as BlendFeature
 
     @Test
-    fun aBlendsEdgesArePickedInItsContextAndItsRoundStandsForTheEdge() = runComposeUiTest {
+    fun aBlendsEdgesArePickedInItsContextAndItsRoundStandsForTheEdge() = uiTest {
         val (part, round) = Part().adding("block", block).first.adding(
             "round",
             BlendFeature(
@@ -91,7 +90,7 @@ class ContextPicksTest {
     }
 
     @Test
-    fun aBlendsFacesArePickedInItsContextLikeItsEdges() = runComposeUiTest {
+    fun aBlendsFacesArePickedInItsContextLikeItsEdges() = uiTest {
         val (part, round) = Part().adding("block", block).first.adding(
             "round",
             BlendFeature(
@@ -111,7 +110,7 @@ class ContextPicksTest {
     }
 
     @Test
-    fun anOperationsTargetsArePickedInItsContext() = runComposeUiTest {
+    fun anOperationsTargetsArePickedInItsContext() = uiTest {
         val (blocks, _) = Part().adding("a", block).first.adding("b", block.copy(origin = listOf("60 mm", "0 mm", "0 mm")))
         val (part, cut) = blocks.adding(
             "cut",
@@ -135,7 +134,7 @@ class ContextPicksTest {
     }
 
     @Test
-    fun aPathsCurvesArePickedInItsContext() = runComposeUiTest {
+    fun aPathsCurvesArePickedInItsContext() = uiTest {
         val (withProfile, profile) = Part().adding(
             "profile",
             SketchFeature(
@@ -163,7 +162,7 @@ class ContextPicksTest {
     }
 
     @Test
-    fun aProfilesRegionsArePickedInItsContext() = runComposeUiTest {
+    fun aProfilesRegionsArePickedInItsContext() = uiTest {
         val two = lines(listOf(0.0 to 0.0, 10.0 to 0.0, 10.0 to 10.0, 0.0 to 10.0), closed = true).let { first ->
             val second = lines(listOf(30.0 to 0.0, 40.0 to 0.0, 40.0 to 10.0, 30.0 to 10.0), closed = true, from = first.nextId)
             first.copy(points = first.points + second.points, curves = first.curves + second.curves, nextId = second.nextId)

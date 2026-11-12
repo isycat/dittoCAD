@@ -20,7 +20,6 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
-import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -56,7 +55,7 @@ class ScriptEditorTest {
     private val start = "val size by param(40.mm)\nvolume(\"b\", box("
 
     @Test
-    fun theCodeStartsAtTheTopAndWhatIsTypedIsSuggested() = runComposeUiTest {
+    fun theCodeStartsAtTheTopAndWhatIsTypedIsSuggested() = uiTest {
         var value by mutableStateOf(TextFieldValue(start, TextRange(start.length)))
         setContent {
             DittoTheme {
@@ -84,7 +83,7 @@ class ScriptEditorTest {
     }
 
     @Test
-    fun codeTypedAndNotRunIsKeptWhileTheSelectionMovesAway() = runComposeUiTest {
+    fun codeTypedAndNotRunIsKeptWhileTheSelectionMovesAway() = uiTest {
         val source = "val size by param(40.mm)\nvolume(\"b\", box(size, size, size))\n"
         val (part, id) = dittocad.model.document.Part().adding("b", dittocad.model.document.CodeFeature(source))
         val session = Session(part, "code")
@@ -103,7 +102,7 @@ class ScriptEditorTest {
     }
 
     @Test
-    fun ctrlBGoesToADeclarationAndShiftF6RenamesItWithEveryUse() = runComposeUiTest {
+    fun ctrlBGoesToADeclarationAndShiftF6RenamesItWithEveryUse() = uiTest {
         val code = "val size by param(40.mm)\nvolume(\"b\", box(size, w, size))\n"
         val use = code.indexOf("box(size") + "box(".length + 1
         var value by mutableStateOf(TextFieldValue(code, TextRange(use)))
@@ -144,7 +143,7 @@ class ScriptEditorTest {
     }
 
     @Test
-    fun theKeysEditAsAnIdesDoAndEachEditUndoes() = runComposeUiTest {
+    fun theKeysEditAsAnIdesDoAndEachEditUndoes() = uiTest {
         var value by mutableStateOf(TextFieldValue("if (a) ", TextRange(7)))
         setContent {
             DittoTheme {
@@ -194,7 +193,7 @@ class ScriptEditorTest {
     }
 
     @Test
-    fun altJAddsACaretAtEachNextPlaceAndTypingGoesInAtEvery() = runComposeUiTest {
+    fun altJAddsACaretAtEachNextPlaceAndTypingGoesInAtEvery() = uiTest {
         var value by mutableStateOf(TextFieldValue("val a = a + ab", TextRange(4)))
         setContent {
             DittoTheme {
@@ -226,7 +225,7 @@ class ScriptEditorTest {
 
     /** A browser gives Alt and a letter to no key handler: the page hands them on, and the editor with the keyboard takes its own. */
     @Test
-    fun altJHandedOnByThePageSelectsAsTheKeyDoes() = runComposeUiTest {
+    fun altJHandedOnByThePageSelectsAsTheKeyDoes() = uiTest {
         var value by mutableStateOf(TextFieldValue("val a = a", TextRange(4)))
         setContent {
             DittoTheme {
@@ -243,7 +242,7 @@ class ScriptEditorTest {
     }
 
     @Test
-    fun cuttingWithSeveralCaretsTakesEachAndPastesAPieceAtEach() = runComposeUiTest {
+    fun cuttingWithSeveralCaretsTakesEachAndPastesAPieceAtEach() = uiTest {
         var value by mutableStateOf(TextFieldValue("val ab = ab", TextRange(4)))
         setContent {
             DittoTheme {

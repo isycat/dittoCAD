@@ -5,6 +5,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
+import dittocad.model.document.CodeFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.Extent
@@ -70,6 +71,18 @@ internal object ConstructionPicks {
     /** The plane the selection of [session] places: on a flat face, through three points, else the XY plane. */
     fun planeFrom(session: Session): Datum = session.pickedFace()?.let(::planeOn) ?: planeThrough(session.pickedPoints()) ?: Datum.Plane()
 
+    /**
+     * The middle of what [session] has picked, where it has one: two corners' midpoint, more corners' average, one round
+     * face's centre, faces' centroid. Null for anything else, as a single corner, which [pointAt] places.
+     */
+    fun centreOf(session: Session): Vec3? = when (val picked = session.view.selection) {
+        is Selection.Vertices -> picked.vertices.map { it.vertex.position }.takeIf { it.size > 1 }?.let { points ->
+            points.fold(Vec3.ZERO, Vec3::plus) / points.size.toDouble()
+        }
+        is Selection.Faces -> picked.faces.singleOrNull()?.let(::roundOf)?.centre ?: centroidOf(picked.faces)
+        else -> null
+    }
+
     /** The point the selection of [session] places: at a corner picked, else the origin. */
     fun pointFrom(session: Session): Datum = session.pickedPoints().singleOrNull()?.let(::pointAt) ?: Datum.Point()
 
@@ -112,6 +125,15 @@ fun Session.facePicked(feature: FeatureId, face: FaceKey) {
             is ExtrudeFeature -> current.copy(definition = definition.copy(extent = Extent.UpToFace(link)))
             is MirrorFeature -> current.copy(definition = definition.copy(plane = PlaneReference.Face(link)))
             is PlaneCutFeature -> current.copy(definition = definition.copy(plane = PlaneReference.Face(link)))
+            is CodeFeature -> view.pickingInput?.let { input ->
+                current.copy(
+                    definition = definition.copy(
+                        inputs =
+                        definition.inputs + (input to link),
+                    ),
+                )
+            }
+                ?: current
             else -> current
         }
     }

@@ -43,7 +43,7 @@ fun sketchSizesShown(sketch: SketchDefinition, solved: SolvedSketch, parameters:
         SketchSize(
             size,
             on = measuredOn(sketch.constraints[index], sketch, solved),
-            set = { definition, expression -> changed(definition) { resized(it, expression) } },
+            set = { definition, expression -> definition.resizedAt(index, expression) },
             place = middle?.let { from ->
                 { definition, at -> changed(definition) { shownAt(it, ShownAt(at.x - from.x, at.y - from.y)) } }
             },
@@ -173,7 +173,7 @@ private fun measuredLength(line: SketchCurve.Line, sketch: SketchDefinition, sol
 private fun measuredRadius(curve: SketchCurve, sketch: SketchDefinition, solved: SolvedSketch): SketchSize? {
     if (curve is SketchCurve.Line) return null
     val radius = solved.geometry.radii[curve.id] ?: return null
-    val centre = centreOf(curve)?.let(solved.geometry.points::get) ?: return null
+    val centre = curve.centre?.let(solved.geometry.points::get) ?: return null
     val at = sketch.measuredAt.firstOrNull { it.curve == curve.id }?.to
     val annotation = radiusOf(curve, solved, "R ${Units.onModel.length(radius)}", at) ?: return null
     val label = "Radius of the ${if (curve is SketchCurve.Circle) "circle" else "arc"}"
@@ -230,7 +230,7 @@ private fun linesBetween(line: SketchCurve.Line, from: SketchCurve.Line, points:
 
 /** From the circle or arc [from] out to [curve] round the same centre, up and to the right of it. */
 private fun roundsBetween(curve: SketchCurve, from: SketchCurve, solved: SolvedSketch): Pair<Vec2, Vec2>? {
-    val centre = centreOf(curve)?.let(solved.geometry.points::get)
+    val centre = curve.centre?.let(solved.geometry.points::get)
     val outer = solved.geometry.radii[curve.id]
     val inner = solved.geometry.radii[from.id]
     if (centre == null || outer == null || inner == null) return null
@@ -245,7 +245,7 @@ private fun roundsBetween(curve: SketchCurve, from: SketchCurve, solved: SolvedS
 fun sizeMiddle(constraint: SketchConstraint, sketch: SketchDefinition, solved: SolvedSketch): Vec2? =
     measuredBetween(constraint, sketch, solved)?.let { (a, b) -> (a + b) * MIDDLE }
         ?: (constraint as? SketchConstraint.Radius)?.let { radius -> sketch.curves.firstOrNull { it.id == radius.curve } }
-            ?.let(::centreOf)?.let(solved.geometry.points::get)
+            ?.centre?.let(solved.geometry.points::get)
         ?: (constraint as? SketchConstraint.Angle)?.let { angleVertex(it, sketch, solved) }
 
 /** Where a sizing constraint's size was dragged to, or null. */
@@ -270,12 +270,6 @@ fun shownAt(constraint: SketchConstraint, at: ShownAt): SketchConstraint = when 
     else -> constraint
 }
 
-internal fun centreOf(curve: SketchCurve): SketchPointId? = when (curve) {
-    is SketchCurve.Circle -> curve.centre
-    is SketchCurve.Arc -> curve.centre
-    is SketchCurve.Line -> null
-}
-
 /**
  * A size the curve being drawn has so far, from [from] to [to] in the sketch's plane, reading [text]: a [radius] from
  * its centre, or a length, set off towards [away] where that is given.
@@ -292,7 +286,7 @@ fun liveSizes(mode: SketchMode): List<LiveSize> {
     fun length(a: Vec2, b: Vec2, away: Vec2? = null) = LiveSize(a, b, Units.onModel.length(a.distanceTo(b)), away = away)
     fun radius(centre: Vec2, rim: Vec2) = LiveSize(centre, rim, "R ${Units.onModel.length(centre.distanceTo(rim))}", radius = true)
     return when (mode.tool) {
-        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET -> emptyList()
+        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET, SketchTool.OFFSET -> emptyList()
         SketchTool.LINE -> listOfNotNull(placed.lastOrNull()?.let { length(it, pointer) })
         // Each side set off away from the rectangle, outside the shape it measures.
         SketchTool.RECTANGLE -> placed.firstOrNull()?.let { corner ->

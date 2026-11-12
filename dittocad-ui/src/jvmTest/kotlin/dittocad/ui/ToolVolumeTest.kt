@@ -6,7 +6,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.model.document.FeatureId
@@ -62,7 +61,7 @@ class ToolVolumeTest {
     }
 
     @Test
-    fun aToolFaceIsPickedLikeAnyAndItsCutsSizesAreEditedThere() = runComposeUiTest {
+    fun aToolFaceIsPickedLikeAnyAndItsCutsSizesAreEditedThere() = uiTest {
         sample.view.select(Selection.Feature(hole))
         val wall = toolFace(round = true)
         assertTrue(sample.view.reaches(wall))

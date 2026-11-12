@@ -120,6 +120,22 @@ class PredicatesAgainstBigDecimalTest {
         }
     }
 
+    /**
+     * Three points near one another and far from the origin, all but in line: the exact test takes the cross product of
+     * their differences, which lose nothing, where it took six products of the points as they stand.
+     */
+    @Test
+    fun orient2dMatchesExactArithmeticOnPointsNearOneAnother() {
+        val random = Random(19)
+        repeat(20_000) {
+            val corner = Vec2(random.nextDouble(100.0, 1000.0), random.nextDouble(-1000.0, -100.0))
+            val (a, b) = corner to corner + Vec2(random.nextDouble(0.001, 0.5), random.nextDouble(0.001, 0.5))
+            val c = a + (b - a) * random.nextDouble()
+            val nudged = Vec2(c.x + Math.ulp(c.x) * random.nextInt(-2, 3), c.y + Math.ulp(c.y) * random.nextInt(-2, 3))
+            assertEquals(orient2dReference(a, b, nudged), Predicates.orient2d(a, b, nudged), "$a $b $nudged")
+        }
+    }
+
     @Test
     fun theFloatFilterAloneWouldGetTheseWrong() {
         val a = Vec2(0.5, 0.5)

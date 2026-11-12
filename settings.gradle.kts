@@ -60,6 +60,16 @@ includeBuild("kotl") {
     }
 }
 
+// kool, the engine the viewport's GPU renderer draws with, is a submodule built with this build, pinned at a commit of
+// the owner's fork (branch dittocad: headless rendering on WebGPU): its coordinates resolve to the checkout.
+check(file("kool/settings.gradle.kts").isFile) { "kool isn't checked out: run `git submodule update --init`" }
+includeBuild("kool") {
+    dependencySubstitution {
+        substitute(module("de.fabmax.kool:kool-core")).using(project(":kool-core"))
+        substitute(module("de.fabmax.kool:kool-backend-wgpu4k")).using(project(":kool-backend-wgpu4k"))
+    }
+}
+
 include(":dittocad-numbers")
 include(":dittocad-kernel")
 include(":dittocad-exchange")
@@ -73,3 +83,5 @@ include(":dittocad-ui")
 include(":dittocad-desktop")
 include(":dittocad-web")
 include(":dittocad-bench")
+include(":dittocad-render")
+

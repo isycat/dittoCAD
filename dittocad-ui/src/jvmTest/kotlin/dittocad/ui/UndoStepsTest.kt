@@ -5,7 +5,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.v2.runComposeUiTest
 import com.isycat.compose.ui.TitleBarTags
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
@@ -65,7 +64,7 @@ class UndoStepsTest {
     }
 
     @Test
-    fun theTitleBarsUndoNamesItsStepAndItsListGoesBackSeveral() = runComposeUiTest {
+    fun theTitleBarsUndoNamesItsStepAndItsListGoesBackSeveral() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val session = checkNotNull(workspace.front)
         val start = session.document

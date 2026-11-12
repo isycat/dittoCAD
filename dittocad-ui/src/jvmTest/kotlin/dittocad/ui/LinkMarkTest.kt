@@ -3,7 +3,6 @@ package dittocad.ui
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Part
@@ -19,7 +18,7 @@ import kotlin.test.Test
 @OptIn(ExperimentalTestApi::class)
 class LinkMarkTest {
     @Test
-    fun aLinkedFeaturesRowShowsTheLinkMark() = runComposeUiTest {
+    fun aLinkedFeaturesRowShowsTheLinkMark() = uiTest {
         val (withSketch, sketch) = Part().adding("profile", SketchFeature(SketchDefinition()))
         val part = withSketch
             .adding("swept", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "10 mm")).first

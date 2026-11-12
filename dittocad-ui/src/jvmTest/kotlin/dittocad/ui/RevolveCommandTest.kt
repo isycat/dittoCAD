@@ -6,7 +6,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -45,7 +44,7 @@ class RevolveCommandTest {
     private fun revolve() = (session.part.features.last().definition as RevolveFeature)
 
     @Test
-    fun theLinePickedInTheSketchIsTheAxisAndTheAngleIsSetInTheInspector() = runComposeUiTest {
+    fun theLinePickedInTheSketchIsTheAxisAndTheAngleIsSetInTheInspector() = uiTest {
         session.view.sketch.open(sketch)
         session.view.sketch.pick(SketchItem.Curve(sides[3]), adding = false)
         workspace.runCommand(SketchCommands.REVOLVE)

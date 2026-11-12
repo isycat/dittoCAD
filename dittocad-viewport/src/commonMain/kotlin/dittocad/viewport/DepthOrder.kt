@@ -1,5 +1,6 @@
 package dittocad.viewport
 
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 
 /**
@@ -41,6 +42,24 @@ class DepthOrder internal constructor(
 
     /** Which sheet face id [face] is, from 0, or -1 for a body's face. */
     internal fun sheetOf(face: Int): Int = if (face >= firstSheet) face - firstSheet else -1
+
+    /**
+     * The order of this scene moved by the rigid [transform]: every triangle, stroke and plane moved, the tree as it
+     * was. A partition is about where things are from one another, which a rigid motion keeps; so a group of bodies
+     * moved together keeps its order, and is never partitioned again (the Wabeco group, 290k triangles).
+     */
+    internal fun moved(transform: Transform): DepthOrder {
+        // Planes shared by triangles and the tree's nodes stay shared, each moved once.
+        val planesMoved = HashMap<PlaneOf, PlaneOf>()
+        val move = { plane: PlaneOf ->
+            planesMoved.getOrPut(plane) {
+                val normal = transform.direction(plane.normal)
+                PlaneOf(normal, plane.offset + (normal dot transform.translation))
+            }
+        }
+        val movedTree = Tree(tree.planes.map { it?.let(move) }, tree.front, tree.back, tree.starts, tree.ends, tree.items)
+        return DepthOrder(PaintMesh.moved(mesh, transform, move), strokes.map { it.moved(transform) }, colors, movedTree, size, firstSheet)
+    }
 
     companion object {
         /**

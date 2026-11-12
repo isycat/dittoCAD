@@ -7,8 +7,12 @@ import dittocad.viewport.Scene
 
 /** Frames everything shown, keeping how the view projects. */
 fun PartView.frameAll() {
-    camera = framing(shown).copy(projection = camera.projection)
+    camera = framing(shown).keepingSettingsOf(camera)
 }
+
+/** This camera, projecting and coming face-on as [settings] does, as the user's view settings set it. */
+internal fun Camera.keepingSettingsOf(settings: Camera) =
+    copy(projection = settings.projection, orthoWhenFaceOn = settings.orthoWhenFaceOn, faceOnWithin = settings.faceOnWithin)
 
 /** Frames the selection's faces, edges or vertices, keeping the direction the view looks from; a point, at the same distance. */
 fun PartView.frameSelection() {

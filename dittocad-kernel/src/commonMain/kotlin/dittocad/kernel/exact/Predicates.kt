@@ -78,14 +78,28 @@ object Predicates {
         0
     }
 
-    private fun exactOrient2d(a: Vec2, b: Vec2, c: Vec2): Int = (
-        Expansion.product(a.x, b.y) -
-            Expansion.product(a.x, c.y) -
-            Expansion.product(c.x, b.y) -
-            Expansion.product(a.y, b.x) +
-            Expansion.product(a.y, c.x) +
-            Expansion.product(c.y, b.x)
-        ).sign
+    /**
+     * The orientation's sign, exactly. Where each point's difference from [c] is a double with nothing lost, as it is
+     * for points near one another, the cross product of the two differences is taken, a third of the six products of
+     * the points as they stand.
+     */
+    private fun exactOrient2d(a: Vec2, b: Vec2, c: Vec2): Int {
+        val ac = a - c
+        val bc = b - c
+        if (differsExactly(a, c, ac) && differsExactly(b, c, bc)) return cross(ac, bc).sign
+        return (
+            Expansion.product(a.x, b.y) -
+                Expansion.product(a.x, c.y) -
+                Expansion.product(c.x, b.y) -
+                Expansion.product(a.y, b.x) +
+                Expansion.product(a.y, c.x) +
+                Expansion.product(c.y, b.x)
+            ).sign
+    }
+
+    /** Whether [difference], `p - d` as doubles give it, is that difference with nothing lost. */
+    private fun differsExactly(p: Vec2, d: Vec2, difference: Vec2): Boolean =
+        differenceError(p.x, d.x, difference.x) == 0.0 && differenceError(p.y, d.y, difference.y) == 0.0
 
     private fun determinant3(a: Vec3, b: Vec3, c: Vec3): Expansion = (Expansion.product(b.y, c.z) - Expansion.product(c.y, b.z)) *
         a.x +
@@ -116,10 +130,7 @@ object Predicates {
         val ad = a - d
         val bd = b - d
         val cd = c - d
-        val exactly = listOf(a to ad, b to bd, c to cd).all { (p, difference) ->
-            differenceError(p.x, d.x, difference.x) == 0.0 && differenceError(p.y, d.y, difference.y) == 0.0
-        }
-        if (!exactly) {
+        if (!(differsExactly(a, d, ad) && differsExactly(b, d, bd) && differsExactly(c, d, cd))) {
             return (liftedDeterminant(a, b, c) - liftedDeterminant(a, b, d) + liftedDeterminant(a, c, d) - liftedDeterminant(b, c, d)).sign
         }
         return (lifted(ad) * cross(bd, cd) + lifted(bd) * cross(cd, ad) + lifted(cd) * cross(ad, bd)).sign

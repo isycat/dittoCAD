@@ -5,7 +5,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.viewport.Camera
 import kotlin.math.PI
@@ -97,7 +96,7 @@ class ViewCubeTest {
     }
 
     @Test
-    fun theArrowsShowWhileThePointerIsOverTheCubeAndTurnTheView() = runComposeUiTest {
+    fun theArrowsShowWhileThePointerIsOverTheCubeAndTurnTheView() = uiTest {
         val asked = mutableListOf<Int>()
         val turned = mutableListOf<CubeView>()
         setContent { ViewCube(top, { turned += it }, { asked += it }) }

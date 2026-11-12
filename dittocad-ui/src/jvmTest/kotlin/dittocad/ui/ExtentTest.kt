@@ -4,7 +4,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
@@ -22,7 +21,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class ExtentTest {
     @Test
-    fun theThroughHoleRunWithoutEndDownwardCutsWhatItsDistanceCut() = runComposeUiTest {
+    fun theThroughHoleRunWithoutEndDownwardCutsWhatItsDistanceCut() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         val before = session.evaluation.bodies.mapValues { MassProperties.of(it.value).volume }
         setContent { App(Workspace(session)) }
@@ -40,7 +39,7 @@ class ExtentTest {
     }
 
     @Test
-    fun aConstructionPlaneAddedFromItsCommandIsWhatTheHoleCanRunUpTo() = runComposeUiTest {
+    fun aConstructionPlaneAddedFromItsCommandIsWhatTheHoleCanRunUpTo() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         val workspace = Workspace(session)
         setContent { App(workspace) }

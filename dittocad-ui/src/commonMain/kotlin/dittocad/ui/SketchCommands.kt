@@ -32,11 +32,14 @@ import androidx.compose.material.icons.outlined.RoundedCorner
 import androidx.compose.material.icons.outlined.SaveAs
 import androidx.compose.material.icons.outlined.SquareFoot
 import androidx.compose.material.icons.outlined.Straighten
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.ui.graphics.vector.ImageVector
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Vec2
 import dittocad.model.document.BodyId
+import dittocad.model.document.EquationCurve
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -66,6 +69,7 @@ object SketchCommands {
     const val FINISH = "sketch.finish"
     const val MIRROR = "sketch.mirror"
     const val OFFSET = "sketch.offset"
+    const val FLIP_OFFSET = "sketch.flip-offset"
     const val USE_OUTLINE = "sketch.use-outline"
     const val UNLINK_CURVES = "sketch.unlink-curves"
     const val CONSTRUCTION = "sketch.construction"
@@ -73,6 +77,7 @@ object SketchCommands {
     const val SPLIT_BY_REGION = "sketch.split-by-region"
     const val IMPORT_DXF = "sketch.import-dxf"
     const val EXPORT_DXF = "sketch.export-dxf"
+    const val EQUATION_CURVE = "sketch.equation-curve"
 
     /** The command that draws with [tool]. */
     fun toolCommand(tool: SketchTool) = "sketch.tool.${tool.name.lowercase()}"
@@ -86,6 +91,9 @@ object SketchCommands {
     private const val SKETCH = "Sketch"
     private const val CREATE = "Create"
 
+    /** The commands that act only in an open sketch: their keys act there, unless a scheme says otherwise (report 366). */
+    val IN_SKETCH: Set<String> by lazy { ALL.filter { it.category == SKETCH }.map { it.id }.toSet() }
+
     /** The sketch open in the part in front, with the part. */
     private fun Workspace.openSketch(): Pair<Session, FeatureId>? = front?.let { session ->
         session.view.sketch.feature?.let { session to it }
@@ -95,12 +103,8 @@ object SketchCommands {
     private fun Workspace.offsetPicked(): List<dittocad.model.document.SketchCurve>? = openSketch()?.let { (part, sketch) ->
         sketchOf(part, sketch)?.let { definition ->
             part.view.sketch.picked.filterIsInstance<SketchItem.Curve>().mapNotNull { item ->
-                definition.curves.firstOrNull {
-                    it.id ==
-                        item.id
-                }
-            }
-                .takeIf { it.isNotEmpty() }
+                definition.curves.firstOrNull { it.id == item.id }
+            }.filterNot { it is EquationCurve }.takeIf { it.isNotEmpty() }
         }
     }
 
@@ -123,6 +127,19 @@ object SketchCommands {
         part.view.sketch.picked.filterIsInstance<SketchItem.Curve>().map {
             it.id
         }.filter { it in linked }.toSet().takeIf { it.isNotEmpty() }
+    }
+
+    /** The offset picked in the open sketch, as its dimension or by one of its copies, by its index. */
+    private fun Workspace.offsetToFlip(): Int? = openSketch()?.let { (part, sketch) ->
+        val definition = sketchOf(part, sketch) ?: return@let null
+        part.view.sketch.picked.firstNotNullOfOrNull { item ->
+            when (item) {
+                is SketchItem.Constraint -> item.index.takeIf { definition.constraints.getOrNull(it) is SketchConstraint.Offset }
+                is SketchItem.Curve -> definition.constraints.indexOfFirst { it is SketchConstraint.Offset && it.curve == item.id }
+                    .takeIf { it >= 0 }
+                else -> null
+            }
+        }
     }
 
     /** The curves picked in the open sketch to split into a sketch of their own: some of its curves, not all. */
@@ -231,14 +248,43 @@ object SketchCommands {
                 }
             }
         },
-        // The curves picked drawn again alongside, outward, held that far off them.
+        // A curve a formula draws, its anchor on the sketch's origin, picked so the inspector opens on its formula.
+        Command(EQUATION_CURVE, "Equation curve", SKETCH, EQUATION_ICON, available = { it.openSketch() != null }) { workspace ->
+            val (part, sketch) = checkNotNull(workspace.openSketch())
+            part.editSketch(sketch) { it.withEquationCurve(Vec2(0.0, 0.0)).first }
+            // A curve added is the sketch's last.
+            sketchOf(part, sketch)?.curves?.lastOrNull()?.let { part.view.sketch.picked = listOf(SketchItem.Curve(it.id)) }
+        },
+        // The curves picked drawn again alongside, outward, held that far off them by one size; with none picked, the
+        // offset tool, which offsets the chain or loop clicked.
         Command(OFFSET, "Offset", SKETCH, Icons.Outlined.FilterNone, forSelection = true, available = {
-            it.offsetPicked() != null
+            it.openSketch() != null
         }) { workspace ->
             val (part, sketch) = checkNotNull(workspace.openSketch())
-            val curves = checkNotNull(workspace.offsetPicked())
+            val mode = part.view.sketch
+            val curves =
+                workspace.offsetPicked()
+                    ?: return@Command mode.use(if (mode.tool == SketchTool.OFFSET) SketchTool.SELECT else SketchTool.OFFSET)
             val solved = part.evaluation.sketches[sketch] ?: return@Command
-            part.editSketch(sketch) { it.offset(solved, curves) }
+            part.editSketch(sketch) { it.offset(solved, curves) ?: it }
+            mode.pick(null, adding = false)
+        },
+        // The offset picked, or the one a picked copy belongs to, drawn on the other side of what it copies.
+        Command(FLIP_OFFSET, "Flip the offset's side", SKETCH, Icons.Outlined.SwapHoriz, forSelection = true, available = {
+            it.offsetToFlip() != null
+        }) { workspace ->
+            val (part, sketch) = checkNotNull(workspace.openSketch())
+            val index = checkNotNull(workspace.offsetToFlip())
+            val solved = part.evaluation.sketches[sketch] ?: return@Command
+            val flipped = sketchOf(part, sketch)?.flippedOffset(solved, index)
+            if (flipped == null) {
+                workspace.notices.notify(
+                    Tab.Part(part),
+                    Notice("The other side has no room: a circle or an arc there is smaller than the offset", failed = false),
+                )
+                return@Command
+            }
+            part.editSketch(sketch) { it.flippedOffset(solved, index) ?: it }
             part.view.sketch.pick(null, adding = false)
         },
         // A curve on each edge round the face the sketch lies on, held there as the model changes (report 352).
@@ -286,7 +332,7 @@ object SketchCommands {
         Command(FINISH, "Finish the sketch", SKETCH, Icons.Outlined.Check, available = { it.openSketch() != null }) {
             checkNotNull(it.front).view.sketch.open(null)
         },
-    ) + SketchTool.entries.map { tool ->
+    ) + SketchTool.entries.filter { it.listed }.map { tool ->
         Command(toolCommand(tool), tool.title, SKETCH, toolIcon(tool), available = { it.openSketch() != null }) {
             checkNotNull(it.front).view.sketch.use(tool)
         }
@@ -306,6 +352,7 @@ object SketchCommands {
         SketchTool.ARC -> Icons.Outlined.Looks
         SketchTool.TRIM -> Icons.AutoMirrored.Outlined.Backspace
         SketchTool.FILLET -> Icons.Outlined.RoundedCorner
+        SketchTool.OFFSET -> Icons.Outlined.FilterNone
     }
 
     /** The flat face picked on its own, by the name its feature gave it, for a new sketch to be drawn on. */

@@ -1,6 +1,5 @@
 package dittocad.model.exchange
 
-import dittocad.exchange.Tasks
 import dittocad.exchange.step.Embedded
 import dittocad.exchange.step.EmbeddedDocument
 import dittocad.exchange.step.StepException
@@ -10,6 +9,7 @@ import dittocad.exchange.step.StepPart
 import dittocad.exchange.step.StepSolid
 import dittocad.exchange.step.StepSplit
 import dittocad.exchange.step.numbers
+import dittocad.kernel.Tasks
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
@@ -57,10 +57,10 @@ object StepDocuments {
      * The document a STEP file read as [file] holds: the one embedded in it while its geometry is unchanged, or else a
      * new document of one part importing its solids, saying why an embedded document was set aside. Where not
      * [asDocument], the solids are imported whatever the file carries, as the user may ask of a .step that carries one.
-     * Each solid's own file is written by [tasks], side by side where the platform can.
+     * The file is read and each solid's own file written by [tasks], side by side where the platform can.
      */
     fun read(text: String, file: String, asDocument: Boolean = true, tasks: Tasks = Tasks.ONE_BY_ONE): OpenedStep {
-        val parsed = StepFile.parse(text)
+        val parsed = StepFile.parse(text, tasks)
         val notice = when (val embedded = EmbeddedDocument.read(parsed)) {
             is Embedded.Current -> if (asDocument) return OpenedStep(DocumentFormat.decode(embedded.document), embedded = true) else null
             Embedded.Changed ->
@@ -71,7 +71,7 @@ object StepDocuments {
         val name = file.substringBeforeLast('.')
         // Each solid where the file puts it, a volume of its own named as the file names it; several are held together in
         // an element named after the file, which dissolves into them as any element does.
-        val uses = StepSplit.of(text, name, tasks)
+        val uses = StepSplit.of(parsed, name, tasks)
         val (holding, element) = if (uses.size > 1) Part(name = name).addingElement(name) else Part(name = name) to null
         val part = uses.fold(holding) { part, use ->
             part.adding(use.name, ImportedFeature(file, use.step, use.placing.numbers()), element = element).first

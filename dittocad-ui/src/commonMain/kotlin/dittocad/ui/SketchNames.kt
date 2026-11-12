@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.model.document.EquationCurve
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
@@ -23,6 +24,7 @@ class SketchNames(private val sketch: SketchDefinition, private val solved: Solv
                     points[curve.start]?.let { a -> points[curve.end]?.let { b -> " ${length(a.distanceTo(b))}" } }.orEmpty()
             is SketchCurve.Circle -> "Circle" + radius(id)
             is SketchCurve.Arc -> "Arc" + radius(id)
+            is EquationCurve -> equationName(curve)
         }
         // A construction curve is named as one: "Construction line 30 mm".
         return if (curve.construction) "Construction " + named.replaceFirstChar(Char::lowercase) else named

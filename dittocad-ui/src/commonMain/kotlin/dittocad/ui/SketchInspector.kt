@@ -24,6 +24,7 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
+import dittocad.model.document.EquationCurve
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchConstraint
@@ -46,6 +47,10 @@ fun SketchEditor(session: Session, feature: FeatureId, sketch: SketchDefinition)
     val open = session.view.sketch.feature == feature
     val regions = session.view.sketch.picked.filterIsInstance<SketchItem.Region>().map { it.name }.takeIf { open }.orEmpty()
     if (solved != null && regions.isNotEmpty()) RegionsSection(session, feature, solved, regions)
+    val equation = session.view.sketch.picked.singleOrNull()?.takeIf { open }?.let { picked ->
+        sketch.curves.firstOrNull { SketchItem.Curve(it.id) == picked } as? EquationCurve
+    }
+    if (equation != null) EquationCurveSection(session, feature, equation)
     Heading("Sketch")
     Caption(
         when {

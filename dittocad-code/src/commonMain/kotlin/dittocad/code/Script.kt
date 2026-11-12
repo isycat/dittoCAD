@@ -27,8 +27,46 @@ data class DeclaredParameter(val name: String, val value: Expression, val span: 
 /** A body a script adds to the model, made by [solid]; [span] is its declaration in the source. */
 data class DeclaredBody(val name: String, val solid: Solid, val span: Span)
 
+/** A face a script reads, declared as `val wall by face()`; [span] is its declaration in the source. */
+data class DeclaredInput(val name: String, val span: Span)
+
+/**
+ * What a face a script reads is when it runs: a point of its plane, each coordinate a length; its unit [normal],
+ * pointing out of the body; and its [area].
+ */
+data class FaceValue(
+    val x: Quantity,
+    val y: Quantity,
+    val z: Quantity,
+    val normal: FaceNormal = FaceNormal(0.0, 0.0, 1.0),
+    val area: Quantity = Quantity(0.0, Dimension.AREA),
+) {
+    /** The coordinate named [axis]: x, y or z. */
+    fun at(axis: String): Quantity = when (axis) {
+        "x" -> x
+        "y" -> y
+        "z" -> z
+        else -> error("a face has no coordinate $axis")
+    }
+}
+
+/** The unit normal of a face a script reads, pointing out of its body; each component a plain number. */
+data class FaceNormal(val x: Double, val y: Double, val z: Double) {
+    /** The component named [axis]: x, y or z. */
+    fun at(axis: String): Double = when (axis) {
+        "x" -> x
+        "y" -> y
+        "z" -> z
+        else -> error("a normal has no component $axis")
+    }
+}
+
 /** What a script declares, in source order: the model's own structures, as the window would make them. */
-data class Declarations(val parameters: List<DeclaredParameter> = emptyList(), val bodies: List<DeclaredBody> = emptyList())
+data class Declarations(
+    val parameters: List<DeclaredParameter> = emptyList(),
+    val bodies: List<DeclaredBody> = emptyList(),
+    val inputs: List<DeclaredInput> = emptyList(),
+)
 
 /** A script's run: what it declares, and every literal of its source as a control. */
 data class Script(val declarations: Declarations, val controls: List<Control>)
@@ -158,11 +196,17 @@ fun Script.controlDriving(primitive: String, size: Size): Control? {
  * as source, and helps edit it ([Assist]); evaluation, caching, identities and dual editing never depend on the language.
  */
 interface Frontend : Assist {
-    /** Runs [source], which may read the model's [parameters]: what it declares and its controls, or why it stopped. */
-    fun run(source: String, parameters: Map<String, Quantity>): Checked<Script>
+    /**
+     * Runs [source], which may read the model's [parameters] and the [faces] bound to the inputs it declares: what it
+     * declares and its controls, or why it stopped.
+     */
+    fun run(source: String, parameters: Map<String, Quantity>, faces: Map<String, FaceValue> = emptyMap()): Checked<Script>
 
     /** The names [source] reads that it does not declare: the model parameters it depends on. Empty when it does not read. */
     fun readNames(source: String): Set<String>
+
+    /** The face inputs [source] declares, in order, whether or not a face is bound to each yet: what the inspector offers to pick. */
+    fun inputNames(source: String): List<String> = emptyList()
 
     /**
      * [source] with control [id] set to [value], written as typed: a number for a measure or a number, an entry for a

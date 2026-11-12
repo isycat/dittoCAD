@@ -2,6 +2,7 @@ package dittocad.viewport
 
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.FaceMesh
 import kotlin.math.abs
 import kotlin.math.max
@@ -11,15 +12,21 @@ import kotlin.math.min
  * Finds the face under the pointer: the nearest place a ray meets the display meshes, which is the face the viewport
  * shows there. A ray tests only the faces whose bounding boxes it passes through.
  */
-class Picking(scene: Scene) {
+class Picking(scene: Scene, previous: Picking? = null) {
     /** The mesh corners bounded, and the boxes and triangles rays were tested against. */
     val work = Work()
 
-    private val faces: List<Triple<FaceKey, FaceMesh, Aabb>> = scene.bodies.flatMap { body ->
-        body.mesh.faces.filter { it.positions.isNotEmpty() }.map { face ->
-            work.add(face.positions.size)
-            Triple(FaceKey(body.id, face.face), face, boundsOf(face.positions))
-        }
+    // Each body's faces bounded, taken from [previous] where the body is drawn there with the same mesh: a change to one
+    // body, as a move, bounds only that body's faces again.
+    private val byBody: Map<String, Pair<BodyMesh, List<Triple<FaceKey, FaceMesh, Aabb>>>> = scene.bodies.associate { body ->
+        body.id to (previous?.byBody?.get(body.id)?.takeIf { it.first === body.mesh } ?: (body.mesh to facesOf(body)))
+    }
+
+    private val faces: List<Triple<FaceKey, FaceMesh, Aabb>> = scene.bodies.flatMap { byBody.getValue(it.id).second }
+
+    private fun facesOf(body: SceneBody) = body.mesh.faces.filter { it.positions.isNotEmpty() }.map { face ->
+        work.add(face.positions.size)
+        Triple(FaceKey(body.id, face.face), face, boundsOf(face.positions))
     }
 
     /** The face [ray] meets first, or null where it meets none. */

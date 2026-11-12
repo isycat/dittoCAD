@@ -5,7 +5,6 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.FeatureDefinition
@@ -39,7 +38,7 @@ class PlacedMoveHandleTest {
     private fun millimetres(written: String) = written.removeSuffix(" mm").toDouble()
 
     @Test
-    fun aCodeVolumeStandsAtItsOriginAndItsMoveHandleMovesItAsOneEdit() = runComposeUiTest {
+    fun aCodeVolumeStandsAtItsOriginAndItsMoveHandleMovesItAsOneEdit() = uiTest {
         val before = boundsOf(block)
         val handles = sample.scriptHandlesOf(block)
         sample.view.select(Selection.Feature(block))
@@ -57,7 +56,7 @@ class PlacedMoveHandleTest {
     }
 
     @Test
-    fun anElementsMoveHandleMovesAllItHolds() = runComposeUiTest {
+    fun anElementsMoveHandleMovesAllItHolds() = uiTest {
         sample.makeElementOf(block)
         val element = (sample.view.selection as Selection.Element).id
         val before = boundsOf(block)
@@ -79,7 +78,7 @@ class PlacedMoveHandleTest {
     }
 
     @Test
-    fun aPartsMoveHandleMovesItAmongTheDocumentsParts() = runComposeUiTest {
+    fun aPartsMoveHandleMovesItAmongTheDocumentsParts() = uiTest {
         val before = boundsOf(block)
         sample.view.select(Selection.Part(sample.active))
         setContent { App(Workspace(sample)) }

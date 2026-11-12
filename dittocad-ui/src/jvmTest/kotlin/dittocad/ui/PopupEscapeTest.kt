@@ -6,7 +6,6 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import com.isycat.compose.components.COMMAND_PALETTE_FIELD
 import kotlin.test.Test
 import kotlin.test.assertFalse
@@ -15,7 +14,7 @@ import kotlin.test.assertFalse
 @OptIn(ExperimentalTestApi::class)
 class PopupEscapeTest {
     @Test
-    fun escapeOnTheWindowClosesTheCommandsPaletteAndThenTheQuestionUnderIt() = runComposeUiTest {
+    fun escapeOnTheWindowClosesTheCommandsPaletteAndThenTheQuestionUnderIt() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         setContent { App(workspace) }
         workspace.quitting = true

@@ -4,7 +4,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -141,7 +140,7 @@ class SelectionStepsTest {
     }
 
     @Test
-    fun theMouseSideButtonsStepAnywhereInTheWindow() = runComposeUiTest {
+    fun theMouseSideButtonsStepAnywhereInTheWindow() = uiTest {
         val (a, b) = faces.take(2)
         setContent { App(workspace) }
         sample.view.select(a)

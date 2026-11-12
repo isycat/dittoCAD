@@ -10,7 +10,6 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
@@ -87,7 +86,7 @@ class HandleOverPicksTest {
     private fun handleFoot(session: Session): Vec3? = handlesShown(session)?.second?.firstOrNull { !it.free }?.at
 
     @Test
-    fun aHandleLeavesTheModelUnderItItsDoubleClickAndItsContextsPicks() = runComposeUiTest {
+    fun aHandleLeavesTheModelUnderItItsDoubleClickAndItsContextsPicks() = uiTest {
         var content by mutableStateOf<Session?>(null)
         setContent { content?.let { App(Workspace(it)) } }
         for (kind in kinds) {

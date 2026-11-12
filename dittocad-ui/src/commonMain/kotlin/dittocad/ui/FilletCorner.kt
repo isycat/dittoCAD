@@ -19,7 +19,7 @@ import kotlin.math.tan
 class FilletCorner(val corner: SketchPointId, val first: SketchCurve.Line, val second: SketchCurve.Line) {
     companion object {
         fun at(sketch: SketchDefinition, solved: SolvedSketch, corner: SketchPointId): FilletCorner? {
-            val meeting = sketch.curves.filter { corner in pointsOf(it) }
+            val meeting = sketch.curves.filter { corner in it.points }
             val lines = meeting.filterIsInstance<SketchCurve.Line>().takeIf { it.size == 2 && meeting.size == 2 } ?: return null
             val (first, second) = lines
             val places = listOf(corner, first.far(corner), second.far(corner)).mapNotNull(solved.geometry.points::get)
@@ -70,7 +70,7 @@ fun SketchDefinition.filleted(solved: SolvedSketch, fillet: FilletCorner, radius
         .constrained(SketchConstraint.Tangent(fillet.first.id, arc))
         .constrained(SketchConstraint.Tangent(fillet.second.id, arc))
         .constrained(SketchConstraint.Radius(arc, written))
-    val used = rounded.curves.flatMap(::pointsOf).toSet()
+    val used = rounded.curves.flatMap(SketchCurve::points).toSet()
     return if (fillet.corner in used) rounded else rounded.without(listOf(SketchItem.Point(fillet.corner)))
 }
 

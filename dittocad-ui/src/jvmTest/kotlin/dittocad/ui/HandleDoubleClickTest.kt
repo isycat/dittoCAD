@@ -6,7 +6,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -31,17 +30,20 @@ class HandleDoubleClickTest {
     }
 
     @Test
-    fun aHandleTheFirstClickBringsUnderThePointerLeavesTheSecondToTheDoubleClick() = runComposeUiTest {
+    fun aHandleTheFirstClickBringsUnderThePointerLeavesTheSecondToTheDoubleClick() = uiTest {
         setContent { App(Workspace(sample)) }
         sample.view.select(top)
         waitForIdle()
         val at = onTopArrow(NEAR_FOOT)
         sample.view.select(Selection.Empty)
         waitForIdle()
+        // The second click comes as a hand gives it, within the double click's time, whatever the panels draw meanwhile.
+        mainClock.autoAdvance = false
         view().performMouseInput { click(at) }
-        waitForIdle()
+        mainClock.advanceTimeBy(CLICK_GAP)
         assertEquals(Selection.Faces(listOf(top)), sample.view.selection, "the first click picks the face, its handle under the pointer")
         view().performMouseInput { click(at) }
+        mainClock.autoAdvance = true
         waitForIdle()
         assertNull(sample.view.reaching, "the handle took nothing")
         assertEquals(Selection.Feature(plate), sample.view.selection, "the double click selects the plate whole")
@@ -49,5 +51,6 @@ class HandleDoubleClickTest {
 
     private companion object {
         const val NEAR_FOOT = 0.2f
+        const val CLICK_GAP = 120L
     }
 }

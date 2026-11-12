@@ -56,7 +56,7 @@ fun Part.isIn(feature: FeatureId, element: ElementId?): Boolean =
     element == null || featureOrNull(feature)?.element?.let { it in within(element) } == true
 
 /** Whether the viewport lets [face] be picked while [element] is edited: it was made inside the element. */
-fun Part.reaches(face: FaceKey, element: ElementId?): Boolean = isIn(makerOf(face.face.name), element)
+fun Part.reaches(face: FaceKey, element: ElementId?): Boolean = element == null || isIn(makerOf(face.face.name), element)
 
 /**
  * The element of [scope] that [feature] is inside, however deep: what opening it from [scope] opens. Null when

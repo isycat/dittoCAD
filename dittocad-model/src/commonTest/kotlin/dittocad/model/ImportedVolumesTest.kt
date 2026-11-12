@@ -1,9 +1,11 @@
 package dittocad.model
 
 import dittocad.exchange.step.StepExport
+import dittocad.exchange.step.StepFile
 import dittocad.exchange.step.StepImport
 import dittocad.exchange.step.StepPart
 import dittocad.exchange.step.StepSolid
+import dittocad.kernel.Tasks
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
@@ -16,6 +18,7 @@ import dittocad.model.document.Part
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.dissolving
 import dittocad.model.exchange.StepDocuments
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -75,6 +78,36 @@ class ImportedVolumesTest {
         assertTrue(dissolved.features.all { it.element == null }, "plain volumes of the part")
         val bounds = { of: Part -> Evaluator().evaluate(of).bodies.mapValues { it.value.bounds } }
         assertEquals(bounds(moved), bounds(dissolved))
+    }
+
+    /**
+     * The files a part holds are handed to the evaluator's tasks together, once, and the faces of each solid read from
+     * them together, to be checked: where the platform has threads they are read and checked side by side, and the part
+     * is the same as read one after another.
+     */
+    @Test
+    fun aPartsFilesAreHandedToTheEvaluatorsTasksTogether() {
+        val handed = mutableListOf<Int>()
+        val counting = object : Tasks {
+            override fun <T> all(work: List<() -> T>): List<T> = work.map { it() }.also { handed += work.size }
+        }
+        val evaluator = Evaluator(tasks = counting)
+        val bounds = evaluator.evaluate(part).bodies.mapValues { it.value.bounds }
+        evaluator.evaluate(part.copy(elements = part.elements.map { it.copy(origin = listOf("5 mm", "0 mm", "0 mm")) }))
+        val expected = listOf(base.faces.size, block.faces.size, 2)
+        assertEquals(expected, handed, "each solid's faces, then the base and the block together, and nothing when the element moves")
+        assertEquals(2, evaluator.filesRead)
+        assertEquals(Evaluator().evaluate(part).bodies.mapValues { it.value.bounds }, bounds)
+    }
+
+    /** Opening a file parses it once: its document is looked for, its solids taken apart and each read from that one reading. */
+    @OptIn(ExperimentalAtomicApi::class)
+    @Test
+    fun aFileIsParsedOnceToOpenItAndReadItsSolids() {
+        val before = StepFile.parsed.load()
+        val read = StepDocuments.read(text, "stand.step").document.parts.single()
+        assertEquals(2, Evaluator().also { it.evaluate(read) }.filesRead)
+        assertEquals(1, StepFile.parsed.load() - before, "the whole file, once")
     }
 
     @Test

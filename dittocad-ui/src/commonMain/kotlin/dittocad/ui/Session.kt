@@ -52,7 +52,7 @@ class Session(document: Document, title: String, place: String? = null, private 
 
     /** The language the document's code features are written in. */
     val scripts = KotlinScripts()
-    private val evaluator = Evaluator(scripts = scripts)
+    private val evaluator = Evaluator(scripts = scripts, tasks = SideBySide)
 
     /** Bodies meshed, and features computed, over the session's life: what an edit, or no edit, costs, counted. */
     internal var bodiesMeshed = 0
@@ -141,33 +141,35 @@ class Session(document: Document, title: String, place: String? = null, private 
         val start = gestureStart ?: return
         gestureStart = null
         if (document != start) {
-            past = (past + start).takeLast(HISTORY)
+            past = (past + Step(start, view.hiding)).takeLast(HISTORY)
             future = emptyList()
         }
     }
 
     val view = PartView(this)
 
-    private var past: List<Document> by mutableStateOf(emptyList())
-    private var future: List<Document> by mutableStateOf(emptyList())
+    private var past: List<Step> by mutableStateOf(emptyList())
+    private var future: List<Step> by mutableStateOf(emptyList())
+
+    // Where undo goes back to: the document, and what was hidden in it.
+    private val here: Step get() = Step(document, view.hiding)
 
     /**
-     * What opening the document is doing, while its first evaluation runs: reading and making its volumes, then meshing
-     * them, counted; null once it is shown. A large file says so at once, never a silent window.
+     * How far opening the document has come while its first evaluation runs, its volumes made and then meshed, counted;
+     * null once it is shown. A large file shows it is under way at once, never a silent window.
      */
-    var opening: String? by mutableStateOf(null)
+    var loading: Loading? by mutableStateOf(null)
         private set
 
     init {
         val asked = ++revision
         evaluating = true
-        val volumes = opened.parts.sumOf { part -> part.features.count { !it.suppressed } }
-        opening = "Making $volumes ${if (volumes == 1) "feature" else "features"}"
+        loading = Loading(meshed = 0, of = null)
         evaluations.run({ evaluate(opened, previous = null) }) { result ->
             if (asked != revision) return@run
             evaluated = result
             evaluating = false
-            opening = null
+            loading = null
             view.framedOnce()
         }
     }
@@ -187,22 +189,38 @@ class Session(document: Document, title: String, place: String? = null, private 
     val canUndo: Boolean get() = past.isNotEmpty()
     val canRedo: Boolean get() = future.isNotEmpty()
 
-    /** What undoing would undo, the next first, each in a few words; as many as a list of them shows. */
+    /**
+     * What undoing would undo, the next first, each in a few words; as many as a list of them shows. Worked out once for
+     * each history, however often the window draws them.
+     */
     val undoSteps: List<String>
-        get() = past.indices.reversed().take(STEPS_LISTED).map { at -> changeBetween(past[at], past.getOrNull(at + 1) ?: document) }
+        get() = worded().first
 
     /** What redoing would redo, the next first, each in a few words; as many as a list of them shows. */
     val redoSteps: List<String>
-        get() = future.indices.reversed().take(STEPS_LISTED).map { at -> changeBetween(future.getOrNull(at + 1) ?: document, future[at]) }
+        get() = worded().second
+
+    // The words worked out last, with the history they were worked out for.
+    private var wordedFor: History? = null
+    private var words: Pair<List<String>, List<String>> = emptyList<String>() to emptyList()
+
+    private fun worded(): Pair<List<String>, List<String>> {
+        val (before, after, now) = Triple(past, future, here)
+        if (wordedFor?.isFor(before, after, now) == true) return words
+        words = before.indices.reversed().take(STEPS_LISTED).map { at -> before[at].changeTo(before.getOrNull(at + 1) ?: now) } to
+            after.indices.reversed().take(STEPS_LISTED).map { at -> (after.getOrNull(at + 1) ?: now).changeTo(after[at]) }
+        wordedFor = History(before, after, now)
+        return words
+    }
 
     /** Undoes the last [steps] edits, as many as there are at most. */
     fun undo(steps: Int = 1) {
         linkOffer = null
         val count = steps.coerceAtMost(past.size).takeIf { it > 0 } ?: return
         val back = past.takeLast(count)
-        future = (future + document + back.drop(1).reversed()).takeLast(HISTORY)
+        future = (future + here + back.drop(1).reversed()).takeLast(HISTORY)
         past = past.dropLast(count)
-        show(back.first())
+        go(back.first())
     }
 
     /** Redoes the next [steps] edits undone, as many as there are at most. */
@@ -210,10 +228,28 @@ class Session(document: Document, title: String, place: String? = null, private 
         linkOffer = null
         val count = steps.coerceAtMost(future.size).takeIf { it > 0 } ?: return
         val ahead = future.takeLast(count).reversed()
-        past = (past + document + ahead.dropLast(1)).takeLast(HISTORY)
+        past = (past + here + ahead.dropLast(1)).takeLast(HISTORY)
         future = future.dropLast(count)
-        show(ahead.last())
+        go(ahead.last())
     }
+
+    // What was hidden first, so the evaluation of the document lets go of what it no longer has.
+    private fun go(step: Step) {
+        view.hiding = step.hiding
+        if (step.document != document) show(step.document)
+    }
+
+    /** What the view hides: each change a step undo takes back, as an edit of the document is. */
+    internal var hiding: Hiding
+        get() = view.hiding
+        set(next) {
+            if (next == view.hiding) return
+            made = null
+            making = null
+            past = (past + here).takeLast(HISTORY)
+            future = emptyList()
+            view.hiding = next
+        }
 
     /** Makes [next] the document, as one edit that can be undone. */
     fun changeDocument(next: Document) = edit(next)
@@ -293,7 +329,7 @@ class Session(document: Document, title: String, place: String? = null, private 
         past = past.dropLast(1)
         view.select(just.from)
         view.refused = problem
-        show(before)
+        show(before.document)
         return true
     }
 
@@ -314,7 +350,7 @@ class Session(document: Document, title: String, place: String? = null, private 
         made = null
         making = null
         if (gestureStart == null && !valuing) {
-            past = (past + document).takeLast(HISTORY)
+            past = (past + here).takeLast(HISTORY)
             future = emptyList()
         }
         show(next)
@@ -326,11 +362,15 @@ class Session(document: Document, title: String, place: String? = null, private 
         val asked = ++revision
         val before = evaluated
         evaluating = true
-        evaluations.run({ evaluate(next, before) }) { result ->
-            if (asked != revision) return@run
+        // While a drag goes on, the window waits for no evaluation: each frame's step is evaluated apart, its result
+        // shown when it comes.
+        val running: (() -> Evaluated, (Evaluated) -> Unit) -> Unit =
+            if (gestureStart == null) evaluations::run else evaluations::runApart
+        running({ evaluate(next, before) }) { result ->
+            if (asked != revision) return@running
             evaluated = result
             evaluating = false
-            if (refusedMaking()) return@run
+            if (refusedMaking()) return@running
             view.follow()
             // What links made by snapping hold moves to where their places are now, as one with the edit that moved
             // them; bounded, so links that chase each other stop.
@@ -359,7 +399,7 @@ class Session(document: Document, title: String, place: String? = null, private 
      */
     private fun meshOf(body: Body, feature: FeatureId? = null): Pair<BodyMesh, List<Problem>> {
         // A mesher of its own: bodies are meshed at once on several threads, and a mesher keeps what it works on.
-        val tessellator = Tessellator(CHORD_TOLERANCE)
+        val tessellator = Tessellator(CHORD_TOLERANCE, tasks = SideBySide)
         return when (val whole = tessellator.mesh(body)) {
             is Outcome.Done -> whole.value to emptyList()
             is Outcome.Failed -> {
@@ -407,9 +447,11 @@ class Session(document: Document, title: String, place: String? = null, private 
         val count = sourcesWanted.size + plain.size
         val done = AtomicInt(0)
         // While the document opens, each volume meshed is counted where the user sees it.
-        val counted = { if (opening != null) opening = "Meshing ${done.addAndFetch(1)} of $count volumes" }
-        if (opening != null && count > 0) opening = "Meshing 0 of $count volumes"
-        val meshedSources = inParallel(sourcesWanted) { source -> (source to Tessellator(CHORD_TOLERANCE).mesh(source)).also { counted() } }
+        val counted = { if (loading != null) loading = Loading(done.addAndFetch(1), count) }
+        if (loading != null && count > 0) loading = Loading(0, count)
+        val meshedSources = inParallel(sourcesWanted) { source ->
+            (source to Tessellator(CHORD_TOLERANCE, tasks = SideBySide).mesh(source)).also { counted() }
+        }
         val meshedPlain = inParallel(plain) { (id, body) -> (body to meshOf(body, id.creator)).also { counted() } }.toMap()
         bodiesMeshed += sourcesWanted.size + plain.size
         val sources = HashMap<Body, BodyMesh>()
@@ -466,6 +508,20 @@ class Session(document: Document, title: String, place: String? = null, private 
      */
     internal class Meshes(val byBody: Map<Body, Pair<BodyMesh, List<Problem>>>, val sources: Map<Body, BodyMesh>)
 
+    /** A state undo and redo go to: [document], and what was [hiding] in it. */
+    private class Step(val document: Document, val hiding: Hiding) {
+        fun sameAs(other: Step): Boolean = document === other.document && hiding == other.hiding
+
+        fun changeTo(next: Step): String =
+            if (next.document == document) hidingChange(hiding, next.hiding) else changeBetween(document, next.document)
+    }
+
+    /** The steps undo and redo would take from [now]: as they were, the very same lists and document. */
+    private class History(val past: List<Step>, val future: List<Step>, val now: Step) {
+        fun isFor(past: List<Step>, future: List<Step>, now: Step): Boolean =
+            this.past === past && this.future === future && this.now.sameAs(now)
+    }
+
     /** Every part's result, and how long the run that made them took. */
     private class Evaluated(val parts: Map<PartId, PartResult>, val time: Duration)
 
@@ -499,3 +555,9 @@ const val PART_NAME = "Part"
 
 /** Code typed over a code volume's [source] and not run: it holds while the volume's code is still that [source]. */
 data class CodeDraft(val source: String, val value: TextFieldValue)
+
+/** How far a document's loading has come: [meshed] volumes of [of], null while they are still being made. */
+data class Loading(val meshed: Int, val of: Int?) {
+    /** The share done, 0 to 1, or null while there is nothing yet to count. */
+    val share: Float? get() = of?.takeIf { it > 0 }?.let { meshed.toFloat() / it }
+}

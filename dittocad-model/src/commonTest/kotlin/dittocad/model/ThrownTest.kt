@@ -5,6 +5,7 @@ import dittocad.code.CodeToken
 import dittocad.code.ControlId
 import dittocad.code.ControlValue
 import dittocad.code.Declarations
+import dittocad.code.FaceValue
 import dittocad.code.Frontend
 import dittocad.code.Script
 import dittocad.code.Span
@@ -30,7 +31,7 @@ import kotlin.test.assertTrue
 class ThrownTest {
     /** A script language whose every run throws [thrown], as a fault in a feature's computation would. */
     private class Throwing(private val thrown: () -> Exception) : Frontend {
-        override fun run(source: String, parameters: Map<String, Quantity>): Checked<Script> = throw thrown()
+        override fun run(source: String, parameters: Map<String, Quantity>, faces: Map<String, FaceValue>): Checked<Script> = throw thrown()
 
         override fun readNames(source: String): Set<String> = emptySet()
 

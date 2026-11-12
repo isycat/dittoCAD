@@ -30,6 +30,8 @@ the distinction matters, never the everyday word.
 - **profile**, **region**: a closed area a sketch's curves bound, the thing extruded, revolved or swept. "Region" is
   one such area; "profile" is what an operation takes (one or more regions).
 - **path**: the curves a sweep or a pattern follows.
+- **equation curve**: a sketch curve a formula draws, y of x, x and y of t, or r of t, from its anchor. Listed as
+  "Curve y = ...". Never "spline", "function curve" or "equation-driven curve".
 - **construction geometry**: planes, lines, rays and points that place things and add nothing to any volume. Drawn
   yellow. Never "datum", "reference geometry" in anything a user reads.
 - **plane**: a flat, unbounded construction surface; a principal plane is XY, XZ or YZ. A **cutting plane** is a plane

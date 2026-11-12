@@ -8,7 +8,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performMultiModalInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
@@ -123,7 +122,7 @@ class MixedPicksTest {
     }
 
     @Test
-    fun aFaceAndAVertexPickedOnTheModelShowTheDistanceInTheInspector() = runComposeUiTest {
+    fun aFaceAndAVertexPickedOnTheModelShowTheDistanceInTheInspector() = uiTest {
         setContent { App(Workspace(sample)) }
         val model = onNodeWithContentDescription("model view")
         fun at(camera: Camera, point: Vec3, width: Int, height: Int) =

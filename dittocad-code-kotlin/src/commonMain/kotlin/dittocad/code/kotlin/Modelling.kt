@@ -24,9 +24,12 @@ import dittocad.code.ControlValue
 import dittocad.code.Decimal
 import dittocad.code.Declarations
 import dittocad.code.DeclaredBody
+import dittocad.code.DeclaredInput
 import dittocad.code.DeclaredParameter
 import dittocad.code.Evaluated
 import dittocad.code.Expression
+import dittocad.code.FaceNormal
+import dittocad.code.FaceValue
 import dittocad.code.MathFunction
 import dittocad.code.Operator
 import dittocad.code.ParameterRole
@@ -43,6 +46,12 @@ import dittocad.code.units.Unit
 
 /** A length, an angle, an area or a volume in a script: the expression that defines it, exactly, and its value now. */
 internal data class Measure(val expression: Expression, val quantity: Quantity)
+
+/** The face input [name] with where its face lies: its coordinates read as `name.x`, resolved each evaluation. */
+internal data class BoundFace(val name: String, val value: FaceValue)
+
+/** The unit normal of the face input it came from, [name] naming it for exactness: `wall.normal`. */
+internal data class BoundDirection(val name: String, val value: FaceNormal)
 
 /** Why a script's use of the modelling API cannot go on, and where the call is written. */
 internal class ScriptFailure(val reason: String, val position: SourcePosition) : RuntimeException(reason)
@@ -82,6 +91,15 @@ internal enum class ScriptType(val written: String, val dimension: Dimension? = 
 
     /** How a pattern places each copy from the last: `along(X, 15.mm)`, `around(Z, 360.deg)`. */
     PLACEMENT("Placement"),
+
+    /** A face of the model a script reads, declared `val wall by face()` and bound in the inspector. */
+    FACE("Face"),
+
+    /** What `face()` gives: a face to declare by delegation, `val wall by face()`. */
+    FACE_DECLARATION("FaceDeclaration"),
+
+    /** The unit normal of a face a script reads, `wall.normal`; its `x`, `y` and `z` are plain numbers. */
+    DIRECTION("Direction"),
     ;
 
     val clazz = ProvidedClassDefinition(
@@ -111,13 +129,15 @@ internal class ScriptRun(
     private val source: ScriptSource,
     private val model: Map<String, Quantity>,
     private val at: (Int) -> Int = { it },
+    private val faces: Map<String, FaceValue> = emptyMap(),
 ) {
     private val parameters = ArrayList<DeclaredParameter>()
     private val bodies = ArrayList<DeclaredBody>()
+    private val inputs = ArrayList<DeclaredInput>()
     private val roles = HashMap<ControlId, String>()
 
     fun result() = Script(
-        Declarations(withRolesByName(parameters), bodies.toList()),
+        Declarations(withRolesByName(parameters), bodies.toList(), inputs.toList()),
         source.controls.map { control -> roles[control.id]?.let { control.copy(label = "${control.label} $it") } ?: control },
     )
 
@@ -201,6 +221,18 @@ internal class ScriptRun(
         return Measure(Expression.Name(name), value.quantity)
     }
 
+    /** Declares the face input [name] and gives where its face lies, bound outside the script. */
+    fun declareInput(name: String, interpreter: Interpreter): BoundFace {
+        checkName(name, interpreter)
+        if (inputs.any { it.name == name }) throw ScriptFailure("'$name' is declared twice", interpreter.providedCallPosition)
+        inputs += DeclaredInput(name, source.spanAt(at(interpreter.providedCallPosition.index)))
+        val value = faces[name] ?: throw ScriptFailure(
+            "no face is picked for '$name': pick one on the model in the inspector",
+            interpreter.providedCallPosition,
+        )
+        return BoundFace(name, value)
+    }
+
     fun declareBody(name: String, solid: Solid, interpreter: Interpreter) {
         checkName(name, interpreter)
         val span = source.declaration(Declarer.VOLUME, name)?.span ?: source.spanAt(at(interpreter.providedCallPosition.index))
@@ -240,6 +272,16 @@ private fun renamed(solid: Solid, body: String, first: Int): Pair<Solid, Int> = 
     }
     is Solid.CutByPlane -> renamed(solid.solid, body, first).let { (inner, next) ->
         solid.copy(name = "$body.cut$next", solid = inner) to next + 1
+    }
+    is Solid.Blended -> renamed(solid.solid, body, first).let { (inner, next) ->
+        val kind = if (solid.rounding == Solid.Blended.Rounding.FILLET) "fillet" else "chamfer"
+        solid.copy(name = "$body.$kind$next", solid = inner) to next + 1
+    }
+    is Solid.Shelled -> renamed(solid.solid, body, first).let { (inner, next) ->
+        solid.copy(name = "$body.shell$next", solid = inner) to next + 1
+    }
+    is Solid.Drafted -> renamed(solid.solid, body, first).let { (inner, next) ->
+        solid.copy(name = "$body.draft$next", solid = inner) to next + 1
     }
     is Solid.Union -> renamedAll(solid.solids, body, first).let { (all, next) -> Solid.Union(all) to next }
     is Solid.Intersection -> renamedAll(solid.solids, body, first).let { (all, next) -> Solid.Intersection(all) to next }
@@ -321,6 +363,47 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
 
     override val classes = ScriptType.entries.map { it.clazz }
 
+    private val faceCoordinates: List<ExtensionProperty> = listOf("x", "y", "z").map { axis ->
+        ExtensionProperty(declaredName = axis, receiver = ScriptType.FACE.written, type = ScriptType.LENGTH.written, getter = {
+                interpreter,
+                subject,
+                _,
+            ->
+            val face = (subject as KotlinValueHolder<*>).value as BoundFace
+            wrap(ScriptType.LENGTH, Measure(Expression.Name("${face.name}.$axis"), face.value.at(axis)), interpreter)
+        })
+    }
+
+    /** `wall.area` and `wall.normal` of a face, and the normal's components, each exact under the face's name. */
+    private val faceData: List<ExtensionProperty> = listOf(
+        ExtensionProperty(declaredName = "area", receiver = ScriptType.FACE.written, type = ScriptType.AREA.written, getter = {
+                interpreter,
+                subject,
+                _,
+            ->
+            val face = (subject as KotlinValueHolder<*>).value as BoundFace
+            wrap(ScriptType.AREA, Measure(Expression.Name("${face.name}.area"), face.value.area), interpreter)
+        }),
+        ExtensionProperty(declaredName = "normal", receiver = ScriptType.FACE.written, type = ScriptType.DIRECTION.written, getter = {
+                interpreter,
+                subject,
+                _,
+            ->
+            val face = (subject as KotlinValueHolder<*>).value as BoundFace
+            val bound = BoundDirection("${face.name}.normal", face.value.normal)
+            DelegatedValue(bound, ScriptType.DIRECTION.clazz, symbolTable = interpreter.symbolTable())
+        }),
+    ) + listOf("x", "y", "z").map { axis ->
+        ExtensionProperty(declaredName = axis, receiver = ScriptType.DIRECTION.written, type = "Double", getter = {
+                interpreter,
+                subject,
+                _,
+            ->
+            val direction = (subject as KotlinValueHolder<*>).value as BoundDirection
+            DoubleValue(direction.value.at(axis), interpreter.symbolTable(), definition = Expression.Name("${direction.name}.$axis"))
+        })
+    }
+
     override val properties: List<ExtensionProperty> = Unit.entries.flatMap { unit ->
         NUMBER_TYPES.map { receiver ->
             val type = checkNotNull(ScriptType.of(unit.dimension)) { "${unit.symbol} measures neither a length nor an angle" }
@@ -332,7 +415,7 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
                 wrap(type, run.measure(subject, unit, interpreter), interpreter)
             })
         }
-    }
+    } + faceCoordinates + faceData
 
     override val globalProperties: List<GlobalProperty> = maths.constants +
         Axis.entries.map { axis ->
@@ -453,6 +536,39 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
         )
     }
 
+    /** The kernel's operations on a solid a script made: its edges blended, the solid hollowed, its faces tilted. */
+    private fun kernelOperations(): List<CustomFunctionDefinition> {
+        val (l, a, s) = ScriptType.entries.map { it.written }
+        return listOf(
+            member(s, "fillet", s, listOf("radius" to l, "around" to "String"), vararg = true) { i, subject, args ->
+                blended(Solid.Blended.Rounding.FILLET, subject, args, i)
+            },
+            member(s, "chamfer", s, listOf("distance" to l, "around" to "String"), vararg = true) { i, subject, args ->
+                blended(Solid.Blended.Rounding.CHAMFER, subject, args, i)
+            },
+            member(s, "shell", s, listOf("thickness" to l, "open" to "String"), vararg = true) { i, subject, args ->
+                val thickness = measure(args[0]).also { run.role(it, "shell.thickness") }
+                solid(Solid.Shelled("", solidOf(subject), thickness.expression, picks(args[1])), i)
+            },
+            member(s, "draft", s, listOf("angle" to a, "faces" to "String"), vararg = true) { i, subject, args ->
+                val angle = measure(args[0]).also { run.role(it, "draft.angle") }
+                val faces = picks(args[1])
+                if (faces.isEmpty()) throw ScriptFailure("draft names no face: name the faces to tilt", i.providedCallPosition)
+                solid(Solid.Drafted("", solidOf(subject), angle.expression, faces), i)
+            },
+        )
+    }
+
+    /** The edges of a solid rounded or bevelled, `block.fillet(2.mm, "top")`: round the named faces, or every edge. */
+    private fun blended(rounding: Solid.Blended.Rounding, subject: RuntimeValue, args: List<RuntimeValue>, i: Interpreter): RuntimeValue {
+        val size = measure(args[0]).also { run.role(it, "${rounding.word}.${rounding.sizeWord}") }
+        return solid(Solid.Blended("", solidOf(subject), rounding, size.expression, picks(args[1])), i)
+    }
+
+    /** The faces a call picks by name, its trailing `vararg` strings. */
+    private fun picks(list: RuntimeValue): List<String> =
+        ((list as KotlinValueHolder<*>).value as List<*>).map { (it as StringValue).value }
+
     /**
      * A solid and its copies, `solid.pattern(4, along(X, 15.mm))` or `pattern(6, around(Z, 360.deg).at(...))`, and a solid
      * reflected, `solid.mirror(YZ)` or `mirror(YZ, 20.mm)`.
@@ -541,7 +657,25 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
         global(written, ScriptType.LENGTH_PARAMETER.written, listOf("value" to ScriptType.LENGTH.written)) { i, args ->
             parameterOf(ScriptType.LENGTH_PARAMETER, Pending(measure(args[0]), role), i)
         }
-    } + volumes()
+    } + kernelOperations() + faces() + volumes()
+
+    /**
+     * `val wall by face()` declares the face input `wall`, bound to a face of the model outside the script, and reads
+     * where it lies as `wall.x`, `wall.y` and `wall.z`.
+     */
+    private fun faces(): List<CustomFunctionDefinition> = listOf(
+        global(Declarer.FACE.written, ScriptType.FACE_DECLARATION.written, emptyList()) { i, _ ->
+            DelegatedValue(Unit, ScriptType.FACE_DECLARATION.clazz, symbolTable = i.symbolTable())
+        },
+        operator(ScriptType.FACE_DECLARATION.written, "provideDelegate", ScriptType.FACE.written, "Any?", "KProperty<*>") { i, _, args ->
+            @Suppress("UNCHECKED_CAST")
+            val name = (args[1] as KotlinValueHolder<String>).value
+            DelegatedValue(run.declareInput(name, i), ScriptType.FACE.clazz, symbolTable = i.symbolTable())
+        },
+        operator(ScriptType.FACE.written, "getValue", ScriptType.FACE.written, "Any?", "KProperty<*>") { _, subject, _ ->
+            checkNotNull(subject)
+        },
+    )
 
     /**
      * `val block by volume(box(...))` declares the volume `block`: `volume` gives the volume, and a volume delegated to

@@ -13,13 +13,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.JoinInner
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.ViewInAr
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,6 +49,7 @@ import dittocad.code.units.Dimension
 import dittocad.exchange.step.Colour
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.model.document.Axis
 import dittocad.model.document.BlendFeature
@@ -84,7 +89,6 @@ import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.SweepFeature
 import dittocad.model.document.TargetScope
-import dittocad.model.document.withOperation
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.Problem
@@ -215,6 +219,14 @@ private fun ElementInspector(session: Session, element: Element) {
     val part = session.part
     NameField(element.name) { session.renameElement(element.id, it) }
     Caption(element.parent?.let { "In ${part.element(it).name}" } ?: "In the part", Modifier.padding(top = 2.dp))
+    InspectorButtons {
+        EditAction { session.view.enter(element.id) }
+        if (session.hasLinks(element.id)) {
+            InspectorAction(UNLINK_TITLE, Icons.Outlined.LinkOff, enabled = session.canUnlink(element.id)) { session.unlink(element.id) }
+        }
+        if (session.canRelink(element.id)) InspectorAction(RELINK_TITLE, Icons.Outlined.Link) { session.relink(element.id) }
+        DeleteButton { session.deleteElement(element.id) }
+    }
     // Where all it holds stands, from where what holds it stands.
     XyzField("Origin", element.origin, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)) { index, written ->
         session.dragTo(null, listOf(Change(Target.ElementOrigin(element.id, index), written)))
@@ -228,14 +240,6 @@ private fun ElementInspector(session: Session, element: Element) {
     }
     features.forEach { feature ->
         ContentRow(feature.name, kindOf(feature)) { session.view.select(Selection.Feature(feature.id)) }
-    }
-    InspectorButtons {
-        Button(onClick = { session.view.enter(element.id) }) { Text("Edit") }
-        if (session.hasLinks(element.id)) {
-            OutlinedButton(onClick = { session.unlink(element.id) }, enabled = session.canUnlink(element.id)) { Text("Unlink") }
-        }
-        if (session.canRelink(element.id)) OutlinedButton(onClick = { session.relink(element.id) }) { Text("Link again") }
-        OutlinedButton(onClick = { session.deleteElement(element.id) }) { Text("Delete") }
     }
 }
 
@@ -254,6 +258,13 @@ private fun ContentRow(name: String, kind: String, onClick: () -> Unit) {
 @Composable
 private fun FeatureInspector(session: Session, feature: Feature, named: Boolean = true) {
     if (named) NameField(feature.name) { session.update(feature.id) { current -> current.copy(name = it) } }
+    // What can be done to it, small and under its name, before what defines it (report 373).
+    InspectorButtons {
+        // Into the feature's own edit context, as a double click on it goes (report 359).
+        opening(session, Selection.Feature(feature.id))?.let { open -> EditAction(open) }
+        SuppressAction(feature.suppressed) { session.update(feature.id) { it.copy(suppressed = !feature.suppressed) } }
+        DeleteButton { session.delete(feature.id) }
+    }
     (session.evaluation.outcomes[feature.id] as? FeatureOutcome.Failed)?.let { ProblemCard(it.problem) }
     if (feature.suppressed) Caption("Suppressed", Modifier.padding(vertical = 4.dp))
     when (val definition = feature.definition) {
@@ -287,12 +298,6 @@ private fun FeatureInspector(session: Session, feature: Feature, named: Boolean 
     }
     VolumeColourRow(session, feature)
     LinksSection(session, feature.id)
-    InspectorButtons {
-        OutlinedButton(onClick = { session.update(feature.id) { it.copy(suppressed = !feature.suppressed) } }) {
-            Text(if (feature.suppressed) "Apply" else "Suppress")
-        }
-        OutlinedButton(onClick = { session.delete(feature.id) }) { Text("Delete") }
-    }
 }
 
 /**
@@ -945,6 +950,7 @@ private fun CodeEditor(session: Session, feature: FeatureId, definition: CodeFea
         session.dragTo(feature, listOf(Change(Target.Origin(index), written)))
     }
     Targets(session, feature, definition.operation.targets)
+    FaceInputs(session, feature, definition)
     ControlsSection(session, feature)
     Heading("Code")
     ScriptEditor(
@@ -960,6 +966,31 @@ private fun CodeEditor(session: Session, feature: FeatureId, definition: CodeFea
     Button(onClick = run, enabled = text.text != source, modifier = Modifier.padding(vertical = 8.dp)) { Text("Run") }
 }
 
+/**
+ * The faces [feature]'s code reads, each input it declares a slot: the face bound to it, or none yet, and a face picked
+ * on the model to bind it to, linked as an extrusion from a face is, so the code follows the face.
+ */
+@Composable
+private fun FaceInputs(session: Session, feature: FeatureId, definition: CodeFeature) {
+    val inputs = session.scripts.inputNames(definition.source)
+    if (inputs.isEmpty()) return
+    Heading("Faces")
+    inputs.forEach { input ->
+        val picking = session.view.pickingFace == feature && session.view.pickingInput == input
+        Row(Modifier.fillMaxWidth().testTag("$FACE_INPUT:$input"), verticalAlignment = Alignment.CenterVertically) {
+            Text(input, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
+            Caption(definition.inputs[input]?.let(session::describe) ?: "No face is picked", Modifier.weight(1f))
+            TextButton(onClick = {
+                session.view.pickingInput = input.takeIf { !picking }
+                session.view.pickingFace = feature.takeIf { !picking }
+            }) { Text(if (picking) "Picking a face" else "Pick a face") }
+        }
+    }
+}
+
+/** Marks a code feature's slot for each face input, followed by the input's name. */
+const val FACE_INPUT = "face-input"
+
 /** The controls [feature]'s code offers, each a value to set as what it holds is set. */
 @Composable
 private fun ControlsSection(session: Session, feature: FeatureId) {
@@ -974,6 +1005,14 @@ private fun BodyInspector(session: Session, body: BodyId) {
     val composition = compositionOf(session.part, session.evaluation).firstOrNull { it.body == body } ?: return
     val hidden = body in session.view.hidden
     Caption(if (hidden) "Hidden" else "Shown", Modifier.padding(top = 6.dp))
+    InspectorButtons {
+        if (hidden) {
+            InspectorAction(SHOW_TITLE, Icons.Outlined.Visibility) { session.view.setHidden(Showing(setOf(body)), false) }
+        } else {
+            InspectorAction(HIDE_TITLE, Icons.Outlined.VisibilityOff) { session.view.setHidden(Showing(setOf(body)), true) }
+        }
+        InspectorAction(ISOLATE_TITLE, Icons.Outlined.CenterFocusStrong) { session.view.isolate(Showing(setOf(body))) }
+    }
     Heading("Made of")
     composition.volumes.forEach { volume ->
         val feature = session.part.featureOrNull(volume.feature) ?: return@forEach
@@ -990,10 +1029,6 @@ private fun BodyInspector(session: Session, body: BodyId) {
             Caption(kindOf(feature))
         }
     }
-    InspectorButtons {
-        OutlinedButton(onClick = { session.view.setHidden(Showing(setOf(body)), !hidden) }) { Text(if (hidden) "Show" else "Hide") }
-        OutlinedButton(onClick = { session.view.isolate(Showing(setOf(body))) }) { Text("Isolate") }
-    }
     session.part.featureOrNull(body.creator)?.let { VolumeColourRow(session, it) }
 }
 
@@ -1007,40 +1042,42 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
             Modifier.padding(top = 6.dp),
         )
         Heading("Measures")
-        selection.faces.takeIf { it.size == 2 }?.let { relation(it[0], it[1], Units.shown) }?.let { related ->
-            ReadOnlyRow(if (related is Annotation.Angle) "Angle" else "Distance", related.text)
+        val shown = session.view.shown
+        remember(shown, selection.faces) {
+            relationsOf(shown, selection.faces, Units.shown)
+        }.forEach { ReadOnlyRow(it.kind.label, it.text) }
+        // Three or more: how they all stand, where alike, and where their middle is.
+        if (selection.faces.size > 2) {
+            remember(selection.faces) { sharedArrangement(selection.faces, Units.shown) }?.let {
+                ReadOnlyRow(RelationKind.ARRANGEMENT.label, "All ${it.word.lowercase()}")
+            }
         }
+        remember(selection.faces) { centroidOf(selection.faces) }?.let { ReadOnlyRow(CENTROID, pointText(it, Units.shown)) }
         ReadOnlyRow("Total area", Units.shown.area(areaOf(selection.faces)))
         ReadOnlyRow("Outline", Units.shown.length(outlineOf(selection.faces)))
         return
     }
     val maker = featureOf(selection)?.let { id -> session.part.featureOrNull(id) } ?: return
     val face = selection.faces.singleOrNull() ?: return
-    // A code volume is the exception: its face shows all of it, its type, targets, controls and code.
-    if (maker.definition is CodeFeature) {
-        FeatureInspector(session, maker, named = false)
-    } else {
-        val fields = session.faceSizeFields(face)
-        if (fields.isNotEmpty()) Heading("Size")
-        var side = 0
-        fields.forEach { (own, driven) ->
-            val label = when {
-                // A blend's size is its radius or its distance, as the blend's own inspector calls it.
-                driven != null && maker.definition is BlendFeature -> driven.label
-                own is Annotation.Radius -> "Radius"
-                own is Annotation.Span && own.away == null -> "Diameter"
-                // A curved face's other size runs along it: a cylinder's height.
-                face.face.surface !is Plane -> "Height"
-                else -> FACE_SIDES.getOrElse(side++) { "Size" }
-            }
-            if (driven != null) {
-                NumberField(label, driven.expression, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH), {
-                    session.setDrivenSize(maker.id, driven, it)
-                })
-            } else {
-                ReadOnlyRow(label, own.text)
-            }
+    // The feature that made the face, whole and to edit, as though it were selected itself (report 358).
+    FeatureInspector(session, maker, named = false)
+    // Then what the face measures, to read: a number of the feature that drives one of its sizes is edited above.
+    Heading("Face")
+    var side = 0
+    session.faceSizeFields(face).filter { (_, driven) -> driven == null }.forEach { (own, _) ->
+        val label = when {
+            own is Annotation.Radius -> "Radius"
+            own is Annotation.Span && own.away == null -> "Diameter"
+            // A curved face's other size runs along it: a cylinder's height.
+            face.face.surface !is Plane -> "Height"
+            else -> FACE_SIDES.getOrElse(side++) { "Size" }
         }
+        ReadOnlyRow(label, own.text)
+    }
+    // A round face: where its centre is and which way its axis runs, against the model's axes.
+    remember(face) { roundOf(face) }?.let { round ->
+        ReadOnlyRow(CENTRE, pointText(round.centre, Units.shown))
+        round.axis?.let { ReadOnlyRow(if (face.face.surface is Plane) NORMAL else AXIS, axisAnglesText(it, Units.shown)) }
     }
     FaceColourRow(session, face)
     // Any face's area and perimeter, to read: too rarely wanted to stand on the model.
@@ -1080,10 +1117,27 @@ private fun VerticesInspector(selection: Selection.Vertices) {
             ReadOnlyRow("Y", units.length(at.y))
             ReadOnlyRow("Z", units.length(at.z))
         }
-        2 -> selection.vertices.map { it.vertex.position }.let { (a, b) -> ReadOnlyRow("Distance", units.length(a.distanceTo(b))) }
-        else -> Caption("${selection.vertices.size} vertices", Modifier.padding(top = 6.dp))
+        else -> {
+            val points = selection.vertices.map { it.vertex.position }
+            if (points.size == 2) ReadOnlyRow("Distance", units.length(points[0].distanceTo(points[1])))
+            val middle = points.fold(Vec3.ZERO, Vec3::plus) / points.size.toDouble()
+            ReadOnlyRow(if (points.size == 2) MIDPOINT else CENTROID, pointText(middle, units))
+            // Three fix a plane, where they are not on one line: which way it faces.
+            ConstructionPicks.planeThrough(points)?.let {
+                val (a, b, c) = points
+                ReadOnlyRow(PLANE_NORMAL, axisAnglesText((b - a) cross (c - a), units))
+            }
+        }
     }
 }
+
+// What the inspector calls the middles and directions it reads off picks.
+private const val CENTROID = "Centroid"
+private const val MIDPOINT = "Midpoint"
+private const val CENTRE = "Centre"
+private const val AXIS = "Axis"
+private const val NORMAL = "Normal"
+private const val PLANE_NORMAL = "Plane normal"
 
 /** Picks of several kinds: for two, the angle between them where they have one, and the distance between them where it is one. */
 @Composable

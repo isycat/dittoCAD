@@ -6,7 +6,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
@@ -41,7 +40,7 @@ class BlendCommandTest {
     }
 
     @Test
-    fun pickedEdgesAreFilletedFromTheSelectionsActionsAndTheRadiusIsEditedInTheInspector() = runComposeUiTest {
+    fun pickedEdgesAreFilletedFromTheSelectionsActionsAndTheRadiusIsEditedInTheInspector() = uiTest {
         assertFalse(workspace.available(Commands.FILLET), "not without edges picked")
         pickTopEdge()
         assertTrue(workspace.runCommand(Commands.FILLET))

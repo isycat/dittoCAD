@@ -19,6 +19,7 @@ import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.parameterPolyline
 import dittocad.kernel.topology.signedArea
+import dittocad.kernel.topology.windings
 import kotlin.math.abs
 
 /** Where two lines in one plane cross, in closed form. */
@@ -110,7 +111,12 @@ internal fun closedLoop(edges: List<Edge>, surface: Surface, forward: Boolean): 
         fail(FailureKind.INVALID_RESULT, "a blend face's boundary does not close", listOf(coedges.last().endVertex.position))
     }
     val loop = Loop(coedges)
-    return if ((loop.parameterPolyline(surface).signedArea() > 0.0) == forward) loop else loop.reversed()
+    // A loop through a point the surface closes to, as a cone's apex, runs along the closing the way that keeps the
+    // face on its left: drawn the wrong way round it winds round the surface instead of closing on itself.
+    val drawn = { way: Loop -> way.parameterPolyline(surface, forward) }
+    val fits = { way: Loop -> drawn(way).let { (it.signedArea() > 0.0) == forward && it.windings(surface.periodU) == 0 } }
+    return listOf(loop, loop.reversed()).firstOrNull(fits)
+        ?: if ((loop.parameterPolyline(surface).signedArea() > 0.0) == forward) loop else loop.reversed()
 }
 
 internal fun lineOf(edge: Edge): Line = edge.curve as Line

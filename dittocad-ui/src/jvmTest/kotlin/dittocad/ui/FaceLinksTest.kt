@@ -11,7 +11,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
@@ -113,7 +112,7 @@ class FaceLinksTest {
     }
 
     @Test
-    fun aFaceClickedInTheViewIsExtrudedFromTheActionBarTheRightButtonsMenuOrE() = runComposeUiTest {
+    fun aFaceClickedInTheViewIsExtrudedFromTheActionBarTheRightButtonsMenuOrE() = uiTest {
         setContent { App(workspace) }
         val model = onNodeWithContentDescription("model view")
         fun pickTop(button: MouseButton = MouseButton.Primary) {

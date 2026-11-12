@@ -133,12 +133,6 @@ fun Session.editSketch(feature: FeatureId, change: (SketchDefinition) -> SketchD
     current.copy(definition = SketchFeature(change(settled)))
 }
 
-private fun SketchCurve.withRadius(radius: Double): SketchCurve = when (this) {
-    is SketchCurve.Circle -> copy(radius = radius)
-    is SketchCurve.Arc -> copy(radius = radius)
-    is SketchCurve.Line -> this
-}
-
 /**
  * The sketch without [items] and what depends on them: a curve's constraints go with it, a point takes the curves
  * drawn through it, and points no remaining curve uses go too, with their constraints; a constraint picked goes alone.
@@ -152,9 +146,9 @@ private fun SketchDefinition.withoutDrawn(items: List<SketchItem>): SketchDefini
     val gonePoints = items.filterIsInstance<SketchItem.Point>().map { it.id }.toSet()
     val goneCurves =
         items.filterIsInstance<SketchItem.Curve>().map { it.id }.toSet() +
-            curves.filter { curve -> pointsOf(curve).any { it in gonePoints } }.map { it.id }
+            curves.filter { curve -> curve.points.any { it in gonePoints } }.map { it.id }
     val keptCurves = curves.filterNot { it.id in goneCurves }
-    val used = keptCurves.flatMap(::pointsOf).toSet()
+    val used = keptCurves.flatMap(SketchCurve::points).toSet()
     val keptPoints = points.filter { it.id in used }
     val known = keptPoints.map { it.id }.toSet() + SketchPointId.ORIGIN
     return copy(
@@ -163,13 +157,6 @@ private fun SketchDefinition.withoutDrawn(items: List<SketchItem>): SketchDefini
         measuredAt = measuredAt.filter { at -> keptCurves.any { it.id == at.curve } },
         constraints = constraints.filter { constraint -> refersOnlyTo(constraint, known, keptCurves.map { it.id }.toSet()) },
     )
-}
-
-/** The points [curve] is drawn through. */
-fun pointsOf(curve: SketchCurve): List<SketchPointId> = when (curve) {
-    is SketchCurve.Line -> listOf(curve.start, curve.end)
-    is SketchCurve.Circle -> listOf(curve.centre)
-    is SketchCurve.Arc -> listOf(curve.centre, curve.start, curve.end)
 }
 
 private fun refersOnlyTo(constraint: SketchConstraint, points: Set<SketchPointId>, curves: Set<SketchCurveId>): Boolean =
@@ -206,14 +193,15 @@ fun connected(sketch: SketchDefinition, start: SketchItem): List<SketchItem> {
     fun same(id: SketchPointId): Set<SketchPointId> = joins.filter { it.a == id || it.b == id }.flatMap { listOf(it.a, it.b) }.toSet() + id
     val seeds = when (start) {
         is SketchItem.Point -> same(start.id)
-        is SketchItem.Curve -> sketch.curves.firstOrNull { it.id == start.id }?.let(::pointsOf).orEmpty().flatMap(::same).toSet()
+        is SketchItem.Curve -> sketch.curves.firstOrNull { it.id == start.id }?.points.orEmpty().flatMap(::same).toSet()
         is SketchItem.Constraint, is SketchItem.Region -> return listOf(start)
     }
     val points = generateSequence(seeds) { reached ->
         val next =
-            sketch.curves.filter { curve -> pointsOf(curve).any { it in reached } }.flatMap(::pointsOf).flatMap(::same).toSet() + reached
+            sketch.curves.filter { curve -> curve.points.any { it in reached } }.flatMap(SketchCurve::points).flatMap(::same).toSet() +
+                reached
         next.takeIf { it.size > reached.size }
     }.last()
-    val curves = sketch.curves.filter { curve -> pointsOf(curve).any { it in points } }
+    val curves = sketch.curves.filter { curve -> curve.points.any { it in points } }
     return curves.map { SketchItem.Curve(it.id) } + (points - SketchPointId.ORIGIN).map { SketchItem.Point(it) }
 }

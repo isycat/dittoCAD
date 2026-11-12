@@ -22,11 +22,11 @@ import dittocad.ui.DittoColorScheme
 import dittocad.ui.EngineThread
 import dittocad.ui.FilePreferences
 import dittocad.ui.FileRequest
-import dittocad.ui.SampleModel
 import dittocad.ui.Session
 import dittocad.ui.Workspace
 import dittocad.ui.handleKey
 import dittocad.ui.selectHoleWall
+import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
 import java.nio.file.Path
@@ -34,24 +34,16 @@ import java.util.concurrent.Executors
 import javax.imageio.ImageIO
 
 /**
- * Opens the app in a window, its title bar the app's own on Windows, with the opening card showing what it is doing
- * until the window has drawn, and any file named after it, as a double click on one names it. With `--snapshot <png> [--select-hole] [--palette] [--card <png>]` it instead renders
- * the window's content, and the opening card's face, off-screen to images and exits, so they can be checked without a
- * screen.
+ * Opens the app in a window on the start page, its title bar the app's own on Windows, with the opening card showing
+ * what it is doing until the window has drawn, and opens each file named after it, as a double click on one names it.
+ * With `--snapshot <png> [--select-hole] [--palette] [--card <png>]` it instead opens the files named, renders the
+ * window's content, and the opening card's face, off-screen to images and exits, so they can be checked without a
+ * screen ([Launch]).
  */
 fun main(args: Array<String>) {
-    val snapshot = args.indexOf("--snapshot").takeIf { it >= 0 }?.let { args[it + 1] }
-    if (snapshot != null) {
-        val sample = Session(SampleModel.document(), SampleModel.TITLE)
-        val workspace = Workspace(sample)
-        if ("--select-hole" in args) selectHoleWall(sample)
-        workspace.paletteOpen = "--palette" in args
-        writeSnapshot(workspace, File(snapshot))
-        args.indexOf("--card").takeIf { it >= 0 }?.let { File(args[it + 1]) }?.let { file ->
-            check(ImageIO.write(dittoCard().image(cardIcon(), OPENING_MODEL, 0f), "png", file)) { "No PNG writer" }
-        }
-        return
-    }
+    val launch = Launch.of(args)
+    launch.gpuCheck?.let { gpuCheck(it, launch.files) }
+    launch.snapshot?.let { return writeSnapshots(it, launch.files) }
     val kept = Path.of(System.getProperty("user.home"), ".dittocad")
     val timings = kept.resolve("opening-timings")
     val card = OpeningCard.show(dittoCard(), cardIcon(), OPENING_STEPS, timings)
@@ -61,9 +53,8 @@ fun main(args: Array<String>) {
     val engine = EngineThread()
     // Scenes are ordered for painting on a thread of their own, so a pick that adds a tool to the scene never waits.
     val ordering = EngineThread(engine = Executors.newSingleThreadExecutor { Thread(it, ORDERING).apply { isDaemon = true } })
-    val first = Session(SampleModel.document(), SampleModel.TITLE, evaluations = engine)
-    val workspace = Workspace(first, preferences, DesktopFiles { frame }, engine, ordering, WindowsFileOpeners.here())
-    args.filterNot { it.startsWith("--") }.forEach { workspace.files?.request(FileRequest.OpenAt(File(it).absolutePath)) }
+    val workspace = Workspace(null, preferences, DesktopFiles { frame }, engine, ordering, WindowsFileOpeners.here(), gpuDrawing())
+    launch.files.forEach { workspace.files?.request(FileRequest.OpenAt(File(it).absolutePath)) }
     card.step(OPENING_WINDOW)
     application {
         // Where the window was left last time, or centred the first time.
@@ -85,6 +76,26 @@ fun main(args: Array<String>) {
             App(workspace, titleBar, icon, quit = ::exitApplication)
         }
     }
+}
+
+/** Opens [files] in a workspace of their own, the last in front, and draws what [snapshot] asks for. */
+private fun writeSnapshots(snapshot: Launch.Snapshot, files: List<String>) {
+    val workspace = openedWorkspace(files)
+    if (snapshot.selectHole) selectHoleWall(checkNotNull(workspace.front) { "--select-hole needs a file to open" })
+    workspace.paletteOpen = snapshot.palette
+    writeSnapshot(workspace, File(snapshot.picture))
+    snapshot.card?.let { card ->
+        check(ImageIO.write(dittoCard().image(cardIcon(), OPENING_WORKSPACE, 0f), "png", File(card))) { "No PNG writer" }
+    }
+}
+
+/** A workspace with [files] opened, in order, the last in front; the start page alone when none is named. */
+fun openedWorkspace(files: List<String>): Workspace {
+    val workspace = Workspace(documentFiles = DesktopFiles { null })
+    val parts = checkNotNull(workspace.files) { "The desktop opens files" }
+    runBlocking { files.forEach { parts.perform(FileRequest.OpenAt(File(it).absolutePath)) } }
+    parts.failure?.let { error(it) }
+    return workspace
 }
 
 /** Renders the app's content off-screen at [width] by [height] pixels into a PNG file. */

@@ -5,7 +5,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -25,7 +24,7 @@ class PanelClearanceTest {
         .fetchSemanticsNodes().map { it.boundsInRoot }
 
     @Test
-    fun aSizeNeverStandsUnderAPanel() = runComposeUiTest {
+    fun aSizeNeverStandsUnderAPanel() = uiTest {
         sample.view.select(Selection.Feature(FeatureId("F1")))
         setContent { App(Workspace(sample)) }
         val framed = sample.view.camera

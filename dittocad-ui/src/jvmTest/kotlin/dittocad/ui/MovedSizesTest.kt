@@ -4,7 +4,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.FeatureId
 import dittocad.viewport.Annotation
 import dittocad.viewport.Picking
@@ -46,7 +45,7 @@ class MovedSizesTest {
     }
 
     @Test
-    fun aSizesTextIsDraggedOnTheModel() = runComposeUiTest {
+    fun aSizesTextIsDraggedOnTheModel() = uiTest {
         val workspace = Workspace(sample)
         setContent { App(workspace) }
         sample.view.select(Selection.Feature(plate))

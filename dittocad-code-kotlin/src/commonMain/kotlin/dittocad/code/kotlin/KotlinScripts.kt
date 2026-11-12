@@ -25,6 +25,7 @@ import dittocad.code.ControlValue
 import dittocad.code.Declaration
 import dittocad.code.Declarations
 import dittocad.code.Diagnostic
+import dittocad.code.FaceValue
 import dittocad.code.Frontend
 import dittocad.code.Script
 import dittocad.code.Span
@@ -78,12 +79,13 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
     internal var librariesSetUp: Int = 0
         private set
 
-    override fun run(source: String, parameters: Map<String, Quantity>): Checked<Script> = when (val read = ScriptSource.read(source)) {
-        is Checked.Rejected -> read
-        is Checked.Accepted -> run(read.value, parameters)
-    }
+    override fun run(source: String, parameters: Map<String, Quantity>, faces: Map<String, FaceValue>): Checked<Script> =
+        when (val read = ScriptSource.read(source)) {
+            is Checked.Rejected -> read
+            is Checked.Accepted -> run(read.value, parameters, faces)
+        }
 
-    private fun run(source: ScriptSource, parameters: Map<String, Quantity>): Checked<Script> {
+    private fun run(source: ScriptSource, parameters: Map<String, Quantity>, faces: Map<String, FaceValue>): Checked<Script> {
         val model = parameters.filterKeys { it in source.identifiers }
             .mapNotNull { (name, value) -> ModelKind.of(value)?.let { name to it } }
             .toMap()
@@ -92,7 +94,7 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
             ?: compile(source, model).also { put(it.key(model), it) }
         return when (cached) {
             is Compilation.Failed -> cached.diagnostic
-            is Compilation.Compiled -> run(cached, source, parameters)
+            is Compilation.Compiled -> run(cached, source, parameters, faces)
         }
     }
 
@@ -121,10 +123,15 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
         }
     }
 
-    private fun run(compiled: Compilation.Compiled, source: ScriptSource, parameters: Map<String, Quantity>): Checked<Script> {
+    private fun run(
+        compiled: Compilation.Compiled,
+        source: ScriptSource,
+        parameters: Map<String, Quantity>,
+        faces: Map<String, FaceValue>,
+    ): Checked<Script> {
         val same = compiled.source.text == source.text
         val at: (Int) -> Int = { index -> if (same) index else compiled.source.offsetIn(source, index) }
-        val run = ScriptRun(source, parameters, at)
+        val run = ScriptRun(source, parameters, at, faces)
         check(slot.current == null) { "a script started while another was running: KotlinScripts runs one at a time" }
         slot.current = run
         fun rejected(message: String, index: Int?) = rejected(source, message, index?.let(at))
@@ -148,6 +155,9 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
     }
 
     override fun readNames(source: String): Set<String> = ScriptSource.read(source).valueOrNull()?.identifiers.orEmpty()
+
+    override fun inputNames(source: String): List<String> =
+        ScriptSource.read(source).valueOrNull()?.declarations.orEmpty().filter { it.declarer == Declarer.FACE }.map { it.name }
 
     override fun withControl(source: String, id: ControlId, value: ControlValue): Checked<String> {
         val read = when (val checked = ScriptSource.read(source)) {

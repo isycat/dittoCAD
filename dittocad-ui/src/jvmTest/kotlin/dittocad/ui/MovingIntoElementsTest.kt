@@ -12,7 +12,6 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
@@ -56,7 +55,7 @@ class MovingIntoElementsTest {
     }
 
     @Test
-    fun aVolumesRowCarriedOntoAnElementsRowGoesIntoItAndOntoThePartsRowBackOut() = runComposeUiTest {
+    fun aVolumesRowCarriedOntoAnElementsRowGoesIntoItAndOntoThePartsRowBackOut() = uiTest {
         setContent { App(workspace) }
         val slotsRow = onNode(hasTestTag(VOLUME_ROW) and hasText("slots", substring = true))
         carry(slotsRow, onNode(hasTestTag(ELEMENT_ROW) and hasText("boss", substring = true)))
@@ -68,7 +67,7 @@ class MovingIntoElementsTest {
     }
 
     @Test
-    fun aRowLetGoWhereNothingTakesItStaysAndAShortPullIsAClick() = runComposeUiTest {
+    fun aRowLetGoWhereNothingTakesItStaysAndAShortPullIsAClick() = uiTest {
         setContent { App(workspace) }
         val before = bracket.part
         val slotsRow = onNode(hasTestTag(VOLUME_ROW) and hasText("slots", substring = true))
@@ -86,7 +85,7 @@ class MovingIntoElementsTest {
     }
 
     @Test
-    fun whatIsInAnElementStandsRightOfItAndWhatComesAfterItLinesUpWithIt() = runComposeUiTest {
+    fun whatIsInAnElementStandsRightOfItAndWhatComesAfterItLinesUpWithIt() = uiTest {
         setContent { App(workspace) }
         onNodeWithContentDescription("Unfold").performClick()
         fun left(text: String) = onAllNodesWithText(text, useUnmergedTree = true).onFirst().fetchSemanticsNode().boundsInRoot.left
@@ -97,7 +96,7 @@ class MovingIntoElementsTest {
     }
 
     @Test
-    fun noRowMovesWhenTheListGainsAnElementOrAnElementComesToHoldSomething() = runComposeUiTest {
+    fun noRowMovesWhenTheListGainsAnElementOrAnElementComesToHoldSomething() = uiTest {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
         setContent { App(Workspace(sample)) }
         fun left(tag: String, text: String) =

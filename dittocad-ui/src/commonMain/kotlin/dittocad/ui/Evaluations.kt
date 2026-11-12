@@ -9,6 +9,12 @@ import androidx.compose.runtime.staticCompositionLocalOf
 interface Evaluations {
     /** Runs [work] and hands its result to [done] on the UI thread, unless a later run supersedes it first. */
     fun <T : Any> run(work: () -> T, done: (T) -> Unit)
+
+    /**
+     * Runs [work] as [run] does, but the UI thread waits for none of it, however soon it might come: what a drag asks
+     * for, frame after frame, while the drag goes on.
+     */
+    fun <T : Any> runApart(work: () -> T, done: (T) -> Unit) = run(work, done)
 }
 
 /**

@@ -7,7 +7,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
@@ -84,7 +83,7 @@ class OperationContextTest {
     }
 
     @Test
-    fun thePathNamesTheCut() = runComposeUiTest {
+    fun thePathNamesTheCut() = uiTest {
         setContent { App(workspace) }
         bracket.view.enter(boss, bore)
         waitForIdle()
@@ -96,7 +95,7 @@ class OperationContextTest {
     }
 
     @Test
-    fun aDoubleClickOnACutsRowOpensItsContextEvenWhenTheFirstClickKeepsTheAppBusy() = runComposeUiTest {
+    fun aDoubleClickOnACutsRowOpensItsContextEvenWhenTheFirstClickKeepsTheAppBusy() = uiTest {
         setContent { App(workspace) }
         val row = onNode(hasTestTag(VOLUME_ROW) and hasText("slots", substring = true))
         // The clock moves only by the frames asked for, so the clicks' own times stay as close as a user made them.
@@ -116,7 +115,7 @@ class OperationContextTest {
     }
 
     @Test
-    fun aDoubleClickOnAnExtrusionsRowOpensItsContextAsACutsDoes() = runComposeUiTest {
+    fun aDoubleClickOnAnExtrusionsRowOpensItsContextAsACutsDoes() = uiTest {
         setContent { App(workspace) }
         val row = onNode(hasTestTag(VOLUME_ROW) and hasText("plate", substring = true))
         row.performMouseInput { doubleClick() }

@@ -9,6 +9,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.EquationCurve
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
@@ -68,7 +69,7 @@ private class StraightWall(override val curve: SketchCurve.Line, val out: Vec2, 
 /** A round wall from a circle or an arc, its handle at [at] on the arc, or on a whole circle's seen side. */
 private class RoundWall(override val curve: SketchCurve, val at: Vec2?) : Wall {
     override fun placed(geometry: SketchGeometry, seen: Vec2): PlacedWall {
-        val centre = geometry.points.getValue(checkNotNull(centreOf(curve)))
+        val centre = geometry.points.getValue(checkNotNull(curve.centre))
         val radius = geometry.radii.getValue(curve.id)
         val on = at ?: (centre + seen * radius)
         return PlacedWall(curve, on, unit(on - centre), centre)
@@ -81,12 +82,13 @@ private class PlacedWall(val curve: SketchCurve, val at: Vec2, val out: Vec2, va
         is SketchCurve.Line -> "Line"
         is SketchCurve.Circle -> "Circle"
         is SketchCurve.Arc -> "Arc"
+        is EquationCurve -> "Curve"
     }
 
     /** How far the wall stands out as [geometry] solves the sketch, measured where it stands now. */
     fun standing(geometry: SketchGeometry): Double? = when (val curve = curve) {
         is SketchCurve.Line -> geometry.points[curve.start]?.let { a -> geometry.points[curve.end]?.let { b -> ((a + b) * HALF) dot out } }
-        else -> centreOf(curve)?.let(geometry.points::get)?.let { c -> geometry.radii[curve.id]?.let { r -> (c dot out) + r } }
+        else -> curve.centre?.let(geometry.points::get)?.let { c -> geometry.radii[curve.id]?.let { r -> (c dot out) + r } }
     }
 
     fun handle(name: String, frame: Frame, halfway: Vec3, moves: WallMove): Handle {
@@ -121,7 +123,7 @@ private fun wallsOf(sketch: SketchDefinition, solved: SolvedSketch, regions: Lis
                 out?.let { StraightWall(curve, it, on.maxBy { p -> p.from.distanceTo(p.to) }.let { p -> (p.from + p.to) * HALF }) }
             }
             else -> {
-                val centre = centreOf(curve)?.let(points::get) ?: return@mapNotNull null
+                val centre = curve.centre?.let(points::get) ?: return@mapNotNull null
                 val radius = radii[curve.id] ?: return@mapNotNull null
                 val on = pieces.filterIsInstance<Piece.Round>().filter { sameCircle(it, centre, radius) }
                 when {
@@ -255,12 +257,7 @@ private fun settled(sketch: SketchDefinition, geometry: SketchGeometry): SketchD
     points = sketch.points.map { point -> geometry.points[point.id]?.let { point.copy(x = it.x, y = it.y) } ?: point },
     curves = sketch.curves.map { curve ->
         val radius = geometry.radii[curve.id]
-        when {
-            radius == null -> curve
-            curve is SketchCurve.Circle -> curve.copy(radius = radius)
-            curve is SketchCurve.Arc -> curve.copy(radius = radius)
-            else -> curve
-        }
+        radius?.let(curve::withRadius) ?: curve
     },
 )
 
@@ -328,12 +325,7 @@ private fun freeKnob(sketch: SketchedProfile, base: SketchDefinition, solved: So
         else -> solved.geometry.radii[curve.id]?.takeIf { curve.id in solved.freedom.curves }?.let { radius ->
             val nudged = base.copy(
                 curves = base.curves.map { c ->
-                    when {
-                        c.id != curve.id -> c
-                        c is SketchCurve.Circle -> c.copy(radius = radius + NUDGE)
-                        c is SketchCurve.Arc -> c.copy(radius = radius + NUDGE)
-                        else -> c
-                    }
+                    if (c.id == curve.id) c.withRadius(radius + NUDGE) else c
                 },
             )
             Knob(

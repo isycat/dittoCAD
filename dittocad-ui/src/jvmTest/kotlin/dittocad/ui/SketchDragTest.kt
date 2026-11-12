@@ -4,7 +4,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureId
@@ -32,7 +31,7 @@ class SketchDragTest {
     private fun radius() = part.evaluation.sketches.getValue(sketch).geometry.radii.values.single()
 
     @Test
-    fun aDragOnACirclesEdgeChangesItsRadiusAndNeverTheView() = runComposeUiTest {
+    fun aDragOnACirclesEdgeChangesItsRadiusAndNeverTheView() = uiTest {
         opened()
         setContent { App(Workspace(part)) }
         waitForIdle()
@@ -53,7 +52,7 @@ class SketchDragTest {
     }
 
     @Test
-    fun aDragOnACurveThatCannotMoveLeavesTheViewWhereItIs() = runComposeUiTest {
+    fun aDragOnACurveThatCannotMoveLeavesTheViewWhereItIs() = uiTest {
         opened()
         val circle = sketchOf(part, sketch)!!.curves.single()
         part.editSketch(sketch) { it.constrained(SketchConstraint.Radius(circle.id, "20 mm")) }

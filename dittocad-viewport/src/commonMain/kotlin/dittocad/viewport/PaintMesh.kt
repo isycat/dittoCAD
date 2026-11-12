@@ -1,5 +1,6 @@
 package dittocad.viewport
 
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 
 /** A plane as its unit [normal] and its [offset] along it from the origin; a point's distance is positive in front. */
@@ -74,6 +75,23 @@ internal class PaintMesh {
         const val AXES = 3
         const val CORNERS = 3
 
+        /** [mesh] moved by the rigid [transform], each triangle on its plane as [moved] moves it. */
+        fun moved(mesh: PaintMesh, transform: Transform, moved: (PlaneOf) -> PlaneOf): PaintMesh = PaintMesh().also { into ->
+            for (corner in 0 until mesh.cornerCount) {
+                val place = transform.point(mesh.place(corner))
+                val normal = transform.direction(mesh.normal(corner))
+                into.places.add(place.x)
+                into.places.add(place.y)
+                into.places.add(place.z)
+                into.normals.add(normal.x)
+                into.normals.add(normal.y)
+                into.normals.add(normal.z)
+                into.faces.add(mesh.faces[corner])
+            }
+            for (index in 0 until mesh.corners.size) into.corners.add(mesh.corners[index])
+            mesh.planes.mapTo(into.planes, moved)
+        }
+
         /**
          * Appends [other]'s corners and triangles to [into], each corner's face id as [faceOf] gives it; returns the
          * index the first of its triangles has there.
@@ -132,6 +150,17 @@ internal class Stroke(
     fun ending(node: Int, atFrom: Boolean): Stroke = marked(Along.ending(node, atFrom))
 
     private fun marked(code: Int) = Stroke(from, to, capsFrom, capsTo, faces, turning, along + code)
+
+    /** This stroke moved by the rigid [transform]. */
+    fun moved(transform: Transform) = Stroke(
+        transform.point(from),
+        transform.point(to),
+        capsFrom,
+        capsTo,
+        faces,
+        turning?.let { (a, b) -> transform.direction(a) to transform.direction(b) },
+        along,
+    )
 }
 
 /**

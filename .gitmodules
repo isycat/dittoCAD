@@ -5,3 +5,7 @@
 	path = kotl
 	url = https://github.com/isycat/kotl.git
 	branch = dev
+[submodule "kool"]
+	path = kool
+	url = https://github.com/isycat/kool.git
+	branch = dittocad

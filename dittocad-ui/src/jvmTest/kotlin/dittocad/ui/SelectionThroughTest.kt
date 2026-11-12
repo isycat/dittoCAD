@@ -8,7 +8,6 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
@@ -48,13 +47,13 @@ class SelectionThroughTest {
     }
 
     @Test
-    fun aVolumeSelectedWholeIsNeverStripedWhereItIsSeen() = runComposeUiTest {
+    fun aVolumeSelectedWholeIsNeverStripedWhereItIsSeen() = uiTest {
         val changed = changedBySeeingThrough(Selection.Feature(FeatureId(BLOCK)))
         assertTrue(changed < BEHIND_THE_HOLE, "the block is striped only where the hole's far wall hides it: $changed pixels changed")
     }
 
     @Test
-    fun aCylinderAddedSelectedWholeIsNotStripedUnderItsOwnSeeThroughTool() = runComposeUiTest {
+    fun aCylinderAddedSelectedWholeIsNotStripedUnderItsOwnSeeThroughTool() = uiTest {
         val (part, boss) = sample.part.adding(
             "boss",
             ExtrudeFeature(
@@ -74,7 +73,7 @@ class SelectionThroughTest {
     }
 
     @Test
-    fun aFaceTurnedAwayIsStripedWhereItIsHidden() = runComposeUiTest {
+    fun aFaceTurnedAwayIsStripedWhereItIsHidden() = uiTest {
         val underside = sample.view.shown.bodies.first { it.id == PLATE }.mesh.faces.first { face -> face.normals.all { it.z < DOWN } }
         val bottom = FaceKey(PLATE, underside.face)
         val changed = changedBySeeingThrough(Selection.Faces(listOf(bottom)))

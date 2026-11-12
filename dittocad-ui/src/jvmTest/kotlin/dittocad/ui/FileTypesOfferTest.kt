@@ -4,7 +4,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.Part
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -102,7 +101,7 @@ class FileTypesOfferTest {
     }
 
     @Test
-    fun theBarAsksUnderTheTitleBarAndItsButtonTakesThem() = runComposeUiTest {
+    fun theBarAsksUnderTheTitleBarAndItsButtonTakesThem() = uiTest {
         val system = System()
         val workspace = Workspace(Session(Part(), "plate"), fileOpeners = system)
         setContent { App(workspace) }

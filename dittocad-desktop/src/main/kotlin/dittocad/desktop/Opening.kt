@@ -11,9 +11,9 @@ import java.awt.image.BufferedImage
 import javax.imageio.ImageIO
 
 /** What dittoCAD does between starting and its window drawing, in order: the opening card's steps. */
-const val OPENING_MODEL = "Opening the sample model"
+const val OPENING_WORKSPACE = "Preparing the workspace"
 const val OPENING_WINDOW = "Opening the window"
-val OPENING_STEPS = listOf(OPENING_MODEL, OPENING_WINDOW)
+val OPENING_STEPS = listOf(OPENING_WORKSPACE, OPENING_WINDOW)
 
 /**
  * The face of dittoCAD's opening card, drawn by compose-lib as the owner's apps draw theirs, laid out as ella's mockup:

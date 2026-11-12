@@ -53,3 +53,42 @@ fun PartView.holds(picked: Selection): Set<BodyId> = when (picked) {
     is Selection.Part -> drawing.bodiesOf(picked.id)
     is Selection.Rows -> picked.rows.flatMapTo(HashSet()) { holds(it) }
 }
+
+/**
+ * What the user has hidden: [bodies], construction geometry by the [datums] placing it, and while isolating, what was
+ * hidden before, to go back to.
+ */
+data class Hiding(val bodies: Set<BodyId> = emptySet(), val datums: Set<FeatureId> = emptySet(), val beforeIsolating: Hiding? = null) {
+    /** What of this is still there among [bodies] and [datums]. */
+    fun within(bodies: Set<BodyId>, datums: Set<FeatureId>): Hiding = Hiding(
+        this.bodies.filterTo(HashSet()) {
+            it in bodies
+        },
+        this.datums.filterTo(HashSet()) { it in datums },
+        beforeIsolating?.within(bodies, datums),
+    )
+}
+
+/** What changing what is hidden from [before] to [after] does, in a few words, as undo names it. */
+fun hidingChange(before: Hiding, after: Hiding): String = when {
+    before.beforeIsolating == null && after.beforeIsolating != null -> "Isolate"
+    before.beforeIsolating != null && after == before.beforeIsolating -> STOP_ISOLATING
+    after.bodies.isEmpty() && after.datums.isEmpty() -> "Show all"
+    after.bodies.containsAll(before.bodies) && after.datums.containsAll(before.datums) -> "Hide"
+    before.bodies.containsAll(after.bodies) && before.datums.containsAll(after.datums) -> "Show"
+    else -> "Isolate"
+}
+
+/** Whether [shown] is what is isolated now, all else hidden; nothing, where nothing is isolated. */
+fun PartView.isIsolated(shown: Showing): Boolean = isolated && othersThan(shown).let { it.bodies == hidden && it.datums == hiddenDatums }
+
+/** Every body and construction geometry [shown] does not hold. */
+internal fun PartView.othersThan(shown: Showing) = Showing(
+    drawing.every.map { BodyId(it.id) }.filterNot { it in shown.bodies }.toSet(),
+    session.evaluation.datums.keys.filterNot { it in shown.datums }.toSet(),
+)
+
+/** Shows again what isolating hid, and hides again what was hidden before it. */
+fun PartView.stopIsolating() {
+    hiding.beforeIsolating?.let { session.hiding = it }
+}

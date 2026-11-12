@@ -7,6 +7,11 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** How two surfaces meet. */
@@ -91,17 +96,16 @@ private fun withPlane(plane: Plane, other: Surface, tolerance: Tolerance, region
     is Plane -> planePlane(plane, other, tolerance)
     is Cylinder -> planeCylinder(plane, other, tolerance)
     is Sphere -> planeSphere(plane, other, tolerance)
-    is Torus -> if (square(
-            plane,
-            other.frame.z,
-            tolerance,
-        )
-    ) {
-        planeTorus(plane, other, tolerance)
-    } else {
-        traced(plane, other, tolerance, region)
+    is Torus -> when {
+        square(plane, other.frame.z, tolerance) -> planeTorus(plane, other, tolerance)
+        holdsAxis(plane, other.frame, tolerance) -> torusAcross(plane, other)
+        else -> traced(plane, other, tolerance, region)
     }
-    is Cone -> if (square(plane, other.frame.z, tolerance)) planeCone(plane, other, tolerance) else traced(plane, other, tolerance, region)
+    is Cone -> when {
+        square(plane, other.frame.z, tolerance) -> planeCone(plane, other, tolerance)
+        throughApex(plane, other, tolerance) -> apexLines(plane, other, tolerance)
+        else -> traced(plane, other, tolerance, region)
+    }
     is Pipe, is Ruled, is SetbackPatch, is BSplineSurface -> traced(plane, other, tolerance, region)
 }
 
@@ -260,6 +264,48 @@ private fun parallelCylinderLines(a: Cylinder, b: Cylinder, across: Vec3, tolera
     val half = sqrt(squared)
     val sideways = axis cross toward
     return listOf(Line(foot + sideways * half, axis), Line(foot - sideways * half, axis))
+}
+
+/** Whether [plane] holds the z axis of [frame], a surface of revolution's. */
+private fun holdsAxis(plane: Plane, frame: Frame, tolerance: Tolerance): Boolean =
+    abs(plane.frame.z dot frame.z) <= tolerance.angular && abs(plane.signedDistance(frame.origin)) <= tolerance.linear
+
+/** Whether [plane] passes through [cone]'s apex. */
+private fun throughApex(plane: Plane, cone: Cone, tolerance: Tolerance): Boolean =
+    cone.closings().any { abs(plane.signedDistance(it.point)) <= tolerance.linear }
+
+/**
+ * A plane through a cone's apex cuts it in none, one or two of its lines, which meet at the apex: exact, where a traced
+ * curve cannot pass the apex. A line of the cone runs from the apex along `z + slope·(x cos u + y sin u)`, which lies in
+ * the plane where `n·z + slope·(n·x cos u + n·y sin u)` is nothing. A plane that holds the axis cuts two lines either
+ * side of it; one that only touches the cone along a line, as a flat chamfer beside a cone's, touches along that line.
+ */
+private fun apexLines(plane: Plane, cone: Cone, tolerance: Tolerance): SurfaceIntersection {
+    val apex = cone.closings().single().point
+    val normal = plane.frame.z
+    val (x, y, z) = Triple(normal dot cone.frame.x, normal dot cone.frame.y, normal dot cone.frame.z)
+    val across = hypot(x, y)
+    val cosine = -z / (cone.slope * across)
+    val line = { u: Double ->
+        Line(apex, (cone.frame.z + (cone.frame.x * cos(u) + cone.frame.y * sin(u)) * cone.slope).normalized())
+    }
+    val facing = atan2(y, x)
+    return when {
+        abs(cosine) > 1.0 + tolerance.angular -> NO_CURVES
+        abs(cosine) >= 1.0 - tolerance.angular -> touchingAlong(line(facing + acos(cosine.coerceIn(-1.0, 1.0))))
+        else -> SurfaceIntersection.Curves(listOf(1.0, -1.0).map { line(facing + it * acos(cosine)) })
+    }
+}
+
+/**
+ * A plane that holds a torus's axis cuts it in its tube's own circles, one either side of the axis: exact, where a
+ * traced curve lies a ten-millionth of a millimetre off the circle an edge there already runs on.
+ */
+private fun torusAcross(plane: Plane, torus: Torus): SurfaceIntersection {
+    val out = (torus.frame.z cross plane.frame.z).normalized()
+    return SurfaceIntersection.Curves(
+        listOf(out, -out).map { side -> Circle(Frame(torus.frame.origin + side * torus.major, side, torus.frame.z), torus.minor) },
+    )
 }
 
 /** A plane square to a torus's axis cuts it in up to two circles, one where it touches. */

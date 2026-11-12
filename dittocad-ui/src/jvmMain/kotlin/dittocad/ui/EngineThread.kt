@@ -24,15 +24,19 @@ class EngineThread(
 ) : Evaluations {
     private val latest = AtomicLong()
 
-    override fun <T : Any> run(work: () -> T, done: (T) -> Unit) {
+    override fun <T : Any> run(work: () -> T, done: (T) -> Unit) = start(work, done, apart = false)
+
+    override fun <T : Any> runApart(work: () -> T, done: (T) -> Unit) = start(work, done, apart = true)
+
+    private fun <T : Any> start(work: () -> T, done: (T) -> Unit, apart: Boolean) {
         val ticket = latest.incrementAndGet()
         val result = CompletableFuture.supplyAsync({ if (latest.get() == ticket) work() else null }, engine)
         try {
-            result.get(patience.inWholeMicroseconds, TimeUnit.MICROSECONDS)
+            if (!apart) result.get(patience.inWholeMicroseconds, TimeUnit.MICROSECONDS)
         } catch (_: TimeoutException) {
             // Slower than a frame: handed over when it comes, below.
         }
-        if (result.isDone) {
+        if (!apart && result.isDone) {
             result.join()?.let(done)
             return
         }

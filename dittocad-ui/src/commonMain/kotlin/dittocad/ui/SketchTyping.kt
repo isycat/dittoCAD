@@ -104,7 +104,7 @@ private class Typed(
             mode.placed = listOf(from, Placed.Free(at(first.second)))
             mode.arcRadius = first.first
         }
-        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET -> Unit
+        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET, SketchTool.OFFSET -> Unit
     }
 
     private fun line() {

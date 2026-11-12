@@ -29,7 +29,7 @@ fun SketchDefinition.mirrored(solved: SolvedSketch, mirror: Mirror): SketchDefin
     val along = (b - a).let { it * (1 / sqrt(it dot it)) }
     val size = sqrt((b - a) dot (b - a))
     fun across(p: Vec2): Vec2 = (p - a).let { d -> a + along * (2 * (d dot along)) - d }
-    val used = mirror.curves.flatMap(::pointsOf).distinct()
+    val used = mirror.curves.flatMap(SketchCurve::points).distinct()
     val (withPoints, twins) = used.fold(this to emptyMap<SketchPointId, SketchPointId>()) { (sketch, made), id ->
         val at = points[id] ?: return@fold sketch to made
         val mirrored = across(at)
@@ -42,20 +42,7 @@ fun SketchDefinition.mirrored(solved: SolvedSketch, mirror: Mirror): SketchDefin
         }
     }
     return mirror.curves.fold(withPoints) { sketch, curve ->
-        val copy = { id: dittocad.model.document.SketchCurveId ->
-            when (curve) {
-                is SketchCurve.Line -> SketchCurve.Line(id, twins.getValue(curve.start), twins.getValue(curve.end))
-                is SketchCurve.Circle -> SketchCurve.Circle(id, twins.getValue(curve.centre), curve.radius)
-                is SketchCurve.Arc -> SketchCurve.Arc(
-                    id,
-                    twins.getValue(curve.centre),
-                    twins.getValue(curve.end),
-                    twins.getValue(curve.start),
-                    curve.radius,
-                )
-            }
-        }
-        sketch.addingCurve(copy).let { (next, id) ->
+        sketch.addingCurve { id -> curve.mirrored(id, twins::getValue).asConstruction(false) }.let { (next, id) ->
             if (curve is SketchCurve.Line) next else next.constrained(SketchConstraint.Equal(curve.id, id))
         }
     }

@@ -1,5 +1,6 @@
 package dittocad.model.document
 
+import dittocad.code.Frontend
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -9,4 +10,12 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 @SerialName("construction")
-data class ConstructionFeature(val datum: Datum, val cutting: Cutting? = null) : FeatureDefinition
+data class ConstructionFeature(val datum: Datum, val cutting: Cutting? = null) : FeatureDefinition {
+
+    override val targets: TargetScope? get() = cutting?.targets
+
+    override fun withTargets(scope: TargetScope): ConstructionFeature =
+        if (cutting != null) copy(cutting = cutting.copy(targets = scope)) else this
+
+    override fun namesRead(scripts: Frontend?): Set<String> = datum.origin.flatMap(::namesIn).toSet()
+}

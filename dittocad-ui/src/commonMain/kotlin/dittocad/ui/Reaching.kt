@@ -52,8 +52,17 @@ class Reach(
 class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: Pair<Int, Int>, val snap: Float) {
     // Each body's corners and the pieces of its edges as drawn, by the body's id in the scene: the scene's, made once
     // for it however often the camera moves.
-    private val vertexOf = scene.corners
-    private val segmentOf = scene.segments
+    private val vertexOf by lazy { scene.corners }
+    private val segmentOf by lazy { scene.segments }
+
+    // Where this aim draws them, so the pointer asks after only those drawn near it: made once, when first asked.
+    private val screen by lazy {
+        ScreenIndex(this, vertexOf.map { it.second }, segmentOf.map { listOf(it.second.first, it.second.second) })
+    }
+
+    private fun cornersNear(pixel: Offset) = screen.verticesNear(pixel, snap).map { vertexOf[it] }
+
+    private fun segmentsNear(pixel: Offset) = screen.edgesNear(pixel, snap).map { segmentOf[it] }
 
     /** How far out from the origin the planes through it reach, as they are drawn. */
     val planesHalf: Double by lazy { originPlanesHalf(scene) }
@@ -68,8 +77,8 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
         if (planes) return planeReachAt(handle, pixel)
         val ray = camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), size.first, size.second)
         val hit = picking.hitAt(ray)?.let { (_, distance) -> ray.origin + ray.direction * distance }
-        val vertex = vertexOf.mapNotNull { near(it.second, pixel) }.filter { visible(it.first) }.minByOrNull { it.second }
-        val edge = segmentOf.mapNotNull { (_, ends) -> closestToRay(ends.first, ends.second, ray.origin, ray.direction) }
+        val vertex = cornersNear(pixel).mapNotNull { near(it.second, pixel) }.filter { visible(it.first) }.minByOrNull { it.second }
+        val edge = segmentsNear(pixel).mapNotNull { (_, ends) -> closestToRay(ends.first, ends.second, ray.origin, ray.direction) }
             .mapNotNull { near(it, pixel) }.filter { visible(it.first) }.minByOrNull { it.second }
         val (point, on) = when {
             vertex != null -> vertex.first to Snapped.VERTEX
@@ -86,9 +95,9 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
      */
     fun snapAt(pixel: Offset, keep: (String) -> Boolean): Pair<Vec3, Snapped>? {
         val ray = camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), size.first, size.second)
-        val vertex = vertexOf.filter { keep(it.first) }.mapNotNull { near(it.second, pixel) }.filter { visible(it.first) }
+        val vertex = cornersNear(pixel).filter { keep(it.first) }.mapNotNull { near(it.second, pixel) }.filter { visible(it.first) }
             .minByOrNull { it.second }
-        val edge = segmentOf.filter {
+        val edge = segmentsNear(pixel).filter {
             keep(it.first)
         }.mapNotNull { (_, ends) -> closestToRay(ends.first, ends.second, ray.origin, ray.direction) }
             .mapNotNull { near(it, pixel) }.filter { visible(it.first) }.minByOrNull { it.second }

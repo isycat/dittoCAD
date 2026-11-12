@@ -5,7 +5,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -16,7 +15,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class DuplicateTest {
     @Test
-    fun ctrlDDuplicatesAnElementWithAllItHoldsAsOneUndoStep() = runComposeUiTest {
+    fun ctrlDDuplicatesAnElementWithAllItHoldsAsOneUndoStep() = uiTest {
         val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE))
         val bracket = checkNotNull(workspace.front)
         setContent { App(workspace) }

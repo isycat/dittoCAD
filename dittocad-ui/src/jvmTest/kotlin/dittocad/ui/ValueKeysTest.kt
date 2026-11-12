@@ -18,7 +18,6 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextRange
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
@@ -40,7 +39,7 @@ class ValueKeysTest {
     private fun distance() = (sample.part.feature(plate).definition as ExtrudeFeature).distance
 
     @Test
-    fun aNumberFieldInTheInspectorTakesOnEnterAndPutsBackOnEscape() = runComposeUiTest {
+    fun aNumberFieldInTheInspectorTakesOnEnterAndPutsBackOnEscape() = uiTest {
         sample.view.select(Selection.Part(sample.active))
         setContent { App(Workspace(sample)) }
         val field = onNodeWithTag("$NUMBER_FIELD:thickness")
@@ -56,7 +55,7 @@ class ValueKeysTest {
     }
 
     @Test
-    fun enterKeepsTheFieldsKeyboardAndItsCaretWhereItWas() = runComposeUiTest {
+    fun enterKeepsTheFieldsKeyboardAndItsCaretWhereItWas() = uiTest {
         sample.view.select(Selection.Part(sample.active))
         setContent { App(Workspace(sample)) }
         val field = onNodeWithTag("$NUMBER_FIELD:thickness")
@@ -73,7 +72,7 @@ class ValueKeysTest {
     }
 
     @Test
-    fun theSizeEditorOnTheModelTakesOnEnterAndClosesWithNothingTakenOnEscape() = runComposeUiTest {
+    fun theSizeEditorOnTheModelTakesOnEnterAndClosesWithNothingTakenOnEscape() = uiTest {
         setContent { App(Workspace(sample)) }
         sample.view.select(Selection.Feature(plate))
         val before = sample.part
@@ -93,7 +92,7 @@ class ValueKeysTest {
     }
 
     @Test
-    fun aNameFieldTakesOnEnterAndPutsBackOnEscape() = runComposeUiTest {
+    fun aNameFieldTakesOnEnterAndPutsBackOnEscape() = uiTest {
         setContent { App(Workspace(sample)) }
         sample.view.select(Selection.Feature(plate))
         waitForIdle()
@@ -108,7 +107,7 @@ class ValueKeysTest {
     }
 
     @Test
-    fun aNewParametersRowAddsOnEnterAndIsGivenUpOnEscape() = runComposeUiTest {
+    fun aNewParametersRowAddsOnEnterAndIsGivenUpOnEscape() = uiTest {
         sample.view.select(Selection.Part(sample.active))
         setContent { App(Workspace(sample)) }
         val before = sample.part.parameters
@@ -121,7 +120,7 @@ class ValueKeysTest {
     }
 
     @Test
-    fun aFoldedPointsValueTakesOnEnterAndPutsBackOnEscape() = runComposeUiTest {
+    fun aFoldedPointsValueTakesOnEnterAndPutsBackOnEscape() = uiTest {
         val hole = FeatureId("F3")
         sample.view.select(Selection.Feature(hole))
         setContent { App(Workspace(sample)) }
@@ -139,7 +138,7 @@ class ValueKeysTest {
     }
 
     @Test
-    fun aRowRenamedInPlaceTakesOnEnterAndKeepsItsNameOnEscape() = runComposeUiTest {
+    fun aRowRenamedInPlaceTakesOnEnterAndKeepsItsNameOnEscape() = uiTest {
         val workspace = Workspace(sample)
         setContent { App(workspace) }
         sample.view.select(Selection.Feature(plate))

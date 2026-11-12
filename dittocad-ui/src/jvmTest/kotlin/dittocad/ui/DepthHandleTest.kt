@@ -1,7 +1,6 @@
 package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
@@ -64,7 +63,7 @@ class DepthHandleTest {
     }
 
     @Test
-    fun theDepthHandleAndTheInspectorSetTheSameDepth() = runComposeUiTest {
+    fun theDepthHandleAndTheInspectorSetTheSameDepth() = uiTest {
         val made = extruded()
         setContent { App(Workspace(session)) }
         val depth = handlesShown(session)!!.second.first { sizeLabelOf(it) == SizeField.DISTANCE.label }

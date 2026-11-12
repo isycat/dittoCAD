@@ -13,7 +13,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextRange
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.topology.FaceName
@@ -97,7 +96,7 @@ class LeadingValueTest {
     }
 
     @Test
-    fun aFilletOpensItsRadiusOnTheModelSelectedTypingReplacesItAndOneUndoTakesBoth() = runComposeUiTest {
+    fun aFilletOpensItsRadiusOnTheModelSelectedTypingReplacesItAndOneUndoTakesBoth() = uiTest {
         Panel.entries.forEach { workspace.panels[it] = workspace.panels[it].copy(collapsed = true) }
         setContent { App(workspace) }
         val before = session.document
@@ -114,7 +113,7 @@ class LeadingValueTest {
     }
 
     @Test
-    fun whereTheModelDoesNotShowItTheInspectorOpensIt() = runComposeUiTest {
+    fun whereTheModelDoesNotShowItTheInspectorOpensIt() = uiTest {
         setContent { App(workspace) }
         val before = session.document
         session.shell(emptyList(), listOf(BodyId("F1")))

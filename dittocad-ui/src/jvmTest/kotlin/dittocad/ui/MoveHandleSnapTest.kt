@@ -7,7 +7,6 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
@@ -66,7 +65,7 @@ class MoveHandleSnapTest {
     }
 
     @Test
-    fun anArrowReachesACornerInLineWithTheOrigin() = runComposeUiTest {
+    fun anArrowReachesACornerInLineWithTheOrigin() = uiTest {
         // The plate's top front corner at x = 0, where the hole's X arrow would bring its origin to nothing.
         bringXTo(Vec3(0.0, 0.0, 20.0))
         assertEquals(0.0, millimetres(originOf()[0]), "to x = 0: ${originOf()}")
@@ -75,7 +74,7 @@ class MoveHandleSnapTest {
     }
 
     @Test
-    fun anArrowReachesACornerOnTheOtherSideOfTheOrigin() = runComposeUiTest {
+    fun anArrowReachesACornerOnTheOtherSideOfTheOrigin() = uiTest {
         sample.add(
             "left",
             ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm", origin = listOf("-40 mm", "60 mm", "0 mm")),
@@ -86,7 +85,7 @@ class MoveHandleSnapTest {
     }
 
     @Test
-    fun theOriginPointDraggedOntoACornerGoesThereInAllThreeAxesAsOneEdit() = runComposeUiTest {
+    fun theOriginPointDraggedOntoACornerGoesThereInAllThreeAxesAsOneEdit() = uiTest {
         sample.view.select(Selection.Feature(hole))
         setContent { App(Workspace(sample)) }
         onNodeWithTag("$DRAG_HANDLE:${HandleName.ORIGIN_POINT}").assertExists()
@@ -104,7 +103,7 @@ class MoveHandleSnapTest {
     }
 
     @Test
-    fun aClickOnTheOriginPointThenOnACornerBringsItThere() = runComposeUiTest {
+    fun aClickOnTheOriginPointThenOnACornerBringsItThere() = uiTest {
         sample.view.select(Selection.Feature(hole))
         setContent { App(Workspace(sample)) }
         onNodeWithTag("$DRAG_HANDLE:${HandleName.ORIGIN_POINT}").performMouseInput { click(center) }

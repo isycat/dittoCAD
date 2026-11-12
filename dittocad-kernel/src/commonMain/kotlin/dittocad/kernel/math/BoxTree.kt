@@ -88,16 +88,19 @@ class BoxTree(private val boxes: List<Aabb>) {
     fun nearest(point: Vec3, distance: (Int) -> Double): Int? {
         var best = -1
         var bestDistance = Double.POSITIVE_INFINITY
+        fun offer(i: Int) {
+            // A box farther than the nearest found yet is not asked its distance: asking may cost far more than a box.
+            if (gap(boxes[i], point) > bestDistance * (1 + ROUNDING)) return
+            val d = distance(i)
+            if (d < bestDistance || (d == bestDistance && i < best)) {
+                best = i
+                bestDistance = d
+            }
+        }
         fun visit(node: Node) {
             if (gap(node.box, point) > bestDistance * (1 + ROUNDING)) return
             when (node) {
-                is Leaf -> node.indices.forEach { i ->
-                    val d = distance(i)
-                    if (d < bestDistance || (d == bestDistance && i < best)) {
-                        best = i
-                        bestDistance = d
-                    }
-                }
+                is Leaf -> node.indices.forEach(::offer)
                 is Split -> if (gap(node.low.box, point) <= gap(node.high.box, point)) {
                     visit(node.low)
                     visit(node.high)

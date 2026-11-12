@@ -33,7 +33,6 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -58,7 +57,7 @@ class WindowContentTest {
         onAllNodesWithTag(tag).fetchSemanticsNodes().map { node -> node.config[SemanticsProperties.Text].joinToString(" ") { it.text } }
 
     @Test
-    fun theElementsPanelShowsWhatThePartIsComposedOfAndOpensAnElementInPlace() = runComposeUiTest {
+    fun theElementsPanelShowsWhatThePartIsComposedOfAndOpensAnElementInPlace() = uiTest {
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
         setContent { App(Workspace(bracket)) }
         assertEquals(listOf("boss"), texts(ELEMENT_ROW))
@@ -75,7 +74,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun eachLevelOfTheEditingPathIsMarkedAsWhatItIsSoRepeatedNamesReadApart() = runComposeUiTest {
+    fun eachLevelOfTheEditingPathIsMarkedAsWhatItIsSoRepeatedNamesReadApart() = uiTest {
         // The document titled as its element is named, as an imported part's levels often are (owner report 302).
         val bracket = Session(BracketModel.document(), "boss")
         setContent { App(Workspace(bracket)) }
@@ -90,7 +89,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun thePartsNameIsShownOnceOnItsTabAndThePanelsAreTitledByWhatTheyShow() = runComposeUiTest {
+    fun thePartsNameIsShownOnceOnItsTabAndThePanelsAreTitledByWhatTheyShow() = uiTest {
         val workspace = workspace()
         workspace.front!!.let { it.view.select(Selection.Part(it.active)) }
         setContent { App(workspace) }
@@ -100,7 +99,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun aPanelTooShortForWhatItHoldsShowsThatThereIsMoreBelowAndScrollsToIt() = runComposeUiTest {
+    fun aPanelTooShortForWhatItHoldsShowsThatThereIsMoreBelowAndScrollsToIt() = uiTest {
         val workspace = workspace()
         val many = (1..30).fold(workspace.front!!.part) { part, n -> part.withParameter("length$n", "$n mm") }
         workspace.front!!.change(many)
@@ -113,14 +112,14 @@ class WindowContentTest {
     }
 
     @Test
-    fun theStatusLineSaysTheEvaluationTime() = runComposeUiTest {
+    fun theStatusLineSaysTheEvaluationTime() = uiTest {
         setContent { App(workspace()) }
         onNodeWithTag(STATUS_LINE).assertExists()
         onNodeWithText("Evaluated in", substring = true).assertExists()
     }
 
     @Test
-    fun theStatusEndsBeforeTheActionBarHoweverWideTheBarGrowsInANarrowWindow() = runComposeUiTest {
+    fun theStatusEndsBeforeTheActionBarHoweverWideTheBarGrowsInANarrowWindow() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
         setContent { Box(Modifier.size(NARROW_WIDTH, NARROW_HEIGHT)) { App(workspace) } }
@@ -133,7 +132,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun selectingAVolumeShowsItsDefinitionAndWhyEachBodyIsATarget() = runComposeUiTest {
+    fun selectingAVolumeShowsItsDefinitionAndWhyEachBodyIsATarget() = uiTest {
         val workspace = workspace()
         setContent { App(workspace) }
         onAllNodesWithTag(VOLUME_ROW)[2].performClick()
@@ -144,7 +143,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun theNumberFieldChecksAsItIsTypedAndTakesTheDefinitionOnlyOnEnter() = runComposeUiTest {
+    fun theNumberFieldChecksAsItIsTypedAndTakesTheDefinitionOnlyOnEnter() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
         setContent { App(workspace) }
@@ -173,7 +172,7 @@ class WindowContentTest {
         ((session.part.feature(FeatureId("F3")).definition as ExtrudeFeature).profile as ProfileDefinition.Circle)
 
     @Test
-    fun keysBoundWithoutAModifierLeaveTypingAlone() = runComposeUiTest {
+    fun keysBoundWithoutAModifierLeaveTypingAlone() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
         setContent { App(workspace) }
@@ -188,7 +187,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun aPanelsTitleBarFoldsItOnAClickAndCarriesItOnADragToFloatOrDockAndWhereItIsIsKept() = runComposeUiTest {
+    fun aPanelsTitleBarFoldsItOnAClickAndCarriesItOnADragToFloatOrDockAndWhereItIsIsKept() = uiTest {
         val preferences = RunPreferences()
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
         setContent { App(workspace) }
@@ -246,7 +245,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun anEmptyPartOffersWhatToStartWithUntilDismissedOrStarted() = runComposeUiTest {
+    fun anEmptyPartOffersWhatToStartWithUntilDismissedOrStarted() = uiTest {
         val workspace = workspace()
         setContent { App(workspace) }
         onNodeWithTag(START_LIST).assertDoesNotExist()
@@ -264,7 +263,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun aPressHeldStillListsEveryFaceUnderItToPickOneThroughTheOthers() = runComposeUiTest {
+    fun aPressHeldStillListsEveryFaceUnderItToPickOneThroughTheOthers() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
         setContent { App(workspace) }
@@ -291,7 +290,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun aPressHeldStillOnAnEdgeListsItsEdgeAndVerticesAndFacesEachNamedApart() = runComposeUiTest {
+    fun aPressHeldStillOnAnEdgeListsItsEdgeAndVerticesAndFacesEachNamedApart() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
         setContent { App(workspace) }
@@ -327,7 +326,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun aPickedFaceNamesWhatMadeItAsALinkThatSelectsItAndRenamesNothing() = runComposeUiTest {
+    fun aPickedFaceNamesWhatMadeItAsALinkThatSelectsItAndRenamesNothing() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
         session.view.select(session.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.top") })
@@ -339,7 +338,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun anInfiniteExtentAndAnAddingTypeNeverClash() = runComposeUiTest {
+    fun anInfiniteExtentAndAnAddingTypeNeverClash() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
         val plate = dittocad.model.document.FeatureId("F1")
@@ -353,7 +352,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun theEyeAtTheStatusLinesEndChoosesHowViewsProjectAndKeepsTheChoice() = runComposeUiTest {
+    fun theEyeAtTheStatusLinesEndChoosesHowViewsProjectAndKeepsTheChoice() = uiTest {
         val preferences = RunPreferences()
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
         val session = checkNotNull(workspace.front)
@@ -398,7 +397,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun theTitleBarSearchOpensThePaletteWithItsFieldFocusedAndEscapeClosesIt() = runComposeUiTest {
+    fun theTitleBarSearchOpensThePaletteWithItsFieldFocusedAndEscapeClosesIt() = uiTest {
         val workspace = workspace()
         setContent { App(workspace) }
         onNodeWithText("Commands").performClick()
@@ -414,7 +413,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun aCommandRunFromThePaletteActsOnThePartInFront() = runComposeUiTest {
+    fun aCommandRunFromThePaletteActsOnThePartInFront() = uiTest {
         val workspace = workspace()
         setContent { App(workspace) }
         workspace.paletteOpen = true
@@ -426,7 +425,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun theStartCardIsGoneWhileANewSketchStartedFromItWaitsForItsPlane() = runComposeUiTest {
+    fun theStartCardIsGoneWhileANewSketchStartedFromItWaitsForItsPlane() = uiTest {
         val workspace = workspace()
         setContent { App(workspace) }
         workspace.newDocument()
@@ -442,7 +441,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun aNewTabShowsThePinnedStartPageAndANewPartOpensBesideIt() = runComposeUiTest {
+    fun aNewTabShowsThePinnedStartPageAndANewPartOpensBesideIt() = uiTest {
         val workspace = workspace()
         setContent { App(workspace) }
         onNodeWithContentDescription("New tab (Ctrl+T)").performClick()
@@ -454,7 +453,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun theStartPagesTabIsItsIconAloneAndHasNoCloseButton() = runComposeUiTest {
+    fun theStartPagesTabIsItsIconAloneAndHasNoCloseButton() = uiTest {
         val workspace = workspace()
         setContent { App(workspace) }
         workspace.openStart()
@@ -468,7 +467,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun keysAreReboundByPressingThemAndAClashIsShownBeforeItIsMade() = runComposeUiTest {
+    fun keysAreReboundByPressingThemAndAClashIsShownBeforeItIsMade() = uiTest {
         val workspace = workspace()
         setContent { App(workspace) }
         workspace.openSettings()
@@ -503,7 +502,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun closingAPartWithChangesAsksWhatBecomesOfThemFirst() = runComposeUiTest {
+    fun closingAPartWithChangesAsksWhatBecomesOfThemFirst() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
         setContent { App(workspace) }
@@ -520,7 +519,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun thePaletteFindsThePartsFeaturesAndLeavesAnElementToSelectOneOutsideIt() = runComposeUiTest {
+    fun thePaletteFindsThePartsFeaturesAndLeavesAnElementToSelectOneOutsideIt() = uiTest {
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
         val workspace = Workspace(bracket)
         setContent { App(workspace) }
@@ -534,7 +533,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun keysReachTheKeymapBeforeAnythingIsFocusedAndAfterAFieldIsLeft() = runComposeUiTest {
+    fun keysReachTheKeymapBeforeAnythingIsFocusedAndAfterAFieldIsLeft() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
         setContent { App(workspace) }
@@ -555,7 +554,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun keysReachTheKeymapAfterThePaletteClosesAndARowIsClicked() = runComposeUiTest {
+    fun keysReachTheKeymapAfterThePaletteClosesAndARowIsClicked() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
         setContent { App(workspace) }
@@ -587,7 +586,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun theMenuListsTheCommandsWithTheirKeys() = runComposeUiTest {
+    fun theMenuListsTheCommandsWithTheirKeys() = uiTest {
         setContent { App(workspace()) }
         onNodeWithContentDescription("Menu").performClick()
         onNodeWithText("New document").assertExists()

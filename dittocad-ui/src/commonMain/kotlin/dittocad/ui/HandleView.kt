@@ -220,8 +220,20 @@ private suspend fun AwaitPointerEventScope.hold(
 ): Pair<Boolean, Long> {
     var moving = false
     var letGo = down.uptimeMillis
+    // Each step is an edit of the document: one a frame at most, the pointer's latest place winning, whatever its rate.
+    val perFrame = PerFrame()
     while (true) {
-        val event = awaitPointerEvent(PointerEventPass.Initial)
+        val due = perFrame.dueIn(letGo)
+        val event = if (due == null) {
+            awaitPointerEvent(PointerEventPass.Initial)
+        } else {
+            withTimeoutOrNull(due) { awaitPointerEvent(PointerEventPass.Initial) }
+        }
+        if (event == null) {
+            letGo += checkNotNull(due)
+            perFrame.flush(letGo)
+            continue
+        }
         val change = event.changes.firstOrNull { it.id == down.id }?.also { it.consume() }
         letGo = change?.uptimeMillis ?: letGo
         if (change == null || !change.pressed) break
@@ -229,8 +241,12 @@ private suspend fun AwaitPointerEventScope.hold(
             moving = true
             session.beginGesture()
         }
-        if (moving) step(event, change.position)
+        val at = change.position
+        if (moving) perFrame.offer(letGo) { step(event, at) }
     }
+    // Where the pointer last was before letting go is where the drag ends up.
+    perFrame.flush(letGo)
+    session.view.handleSteps += perFrame.done
     session.view.dragging = null
     if (moving) session.endGesture()
     return moving to letGo

@@ -21,7 +21,6 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
@@ -55,7 +54,7 @@ class ElementOrderTest {
     }
 
     @Test
-    fun aVolumeDraggedAboveAnotherAppliesBeforeItAndUndoNamesTheReorder() = runComposeUiTest {
+    fun aVolumeDraggedAboveAnotherAppliesBeforeItAndUndoNamesTheReorder() = uiTest {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
         setContent { App(Workspace(sample)) }
         val names = { sample.listed(null).map { item -> sample.part.features.single { it.id == (item as Selection.Feature).id }.name } }
@@ -72,7 +71,7 @@ class ElementOrderTest {
     }
 
     @Test
-    fun aVolumeDraggedOutOfAnElementBetweenTheRowsAfterItGoesToThatLevelAndTheEmptiedElementStays() = runComposeUiTest {
+    fun aVolumeDraggedOutOfAnElementBetweenTheRowsAfterItGoesToThatLevelAndTheEmptiedElementStays() = uiTest {
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
         setContent { App(Workspace(bracket)) }
         onNodeWithContentDescription("Unfold").performClick()
@@ -88,7 +87,7 @@ class ElementOrderTest {
     }
 
     @Test
-    fun anElementHasAPriorityAsAVolumeDoesSetByDraggingItsRowAndNoInspectorFieldShowsIt() = runComposeUiTest {
+    fun anElementHasAPriorityAsAVolumeDoesSetByDraggingItsRowAndNoInspectorFieldShowsIt() = uiTest {
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
         setContent { App(Workspace(bracket)) }
         assertEquals(Selection.Element(boss), bracket.listed(null).first(), "taken in first, as ever")
@@ -107,7 +106,7 @@ class ElementOrderTest {
     }
 
     @Test
-    fun aNewElementIsNumberedFoldedSelectedAndNamedInPlace() = runComposeUiTest {
+    fun aNewElementIsNumberedFoldedSelectedAndNamedInPlace() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val sample = checkNotNull(workspace.front)
         setContent { App(workspace) }
@@ -127,7 +126,7 @@ class ElementOrderTest {
     }
 
     @Test
-    fun f2OrASlowSecondClickRenamesARowInPlaceAndEscapeKeepsTheName() = runComposeUiTest {
+    fun f2OrASlowSecondClickRenamesARowInPlaceAndEscapeKeepsTheName() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val sample = checkNotNull(workspace.front)
         setContent { App(workspace) }
@@ -151,7 +150,7 @@ class ElementOrderTest {
     }
 
     @Test
-    fun aNameFieldSelectsWhatItHoldsWhenFocusedSoTypingReplacesIt() = runComposeUiTest {
+    fun aNameFieldSelectsWhatItHoldsWhenFocusedSoTypingReplacesIt() = uiTest {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
         setContent { App(Workspace(sample)) }
         sample.view.select(Selection.Feature(FeatureId("F1")))
@@ -165,7 +164,7 @@ class ElementOrderTest {
     }
 
     @Test
-    fun replacingANameInTheFieldStillWorks() = runComposeUiTest {
+    fun replacingANameInTheFieldStillWorks() = uiTest {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
         setContent { App(Workspace(sample)) }
         sample.view.select(Selection.Feature(FeatureId("F2")))
@@ -177,7 +176,7 @@ class ElementOrderTest {
     }
 
     @Test
-    fun everyRowHasItsHideButtonFromTheMomentItIsMadeAndTheHideKeyLeavesTheSelectionAlike() = runComposeUiTest {
+    fun everyRowHasItsHideButtonFromTheMomentItIsMadeAndTheHideKeyLeavesTheSelectionAlike() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val sample = checkNotNull(workspace.front)
         setContent { App(workspace) }

@@ -4,7 +4,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithContentDescription
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.BodyId
 import dittocad.model.document.Direction
 import dittocad.model.document.ElementId
@@ -56,7 +55,7 @@ class VisibilityTest {
     }
 
     @Test
-    fun everyRowThatCanHoldSomethingHasItsButtonFromTheStart() = runComposeUiTest {
+    fun everyRowThatCanHoldSomethingHasItsButtonFromTheStart() = uiTest {
         val slot = ExtrudeFeature(
             ProfileDefinition.Rectangle("10 mm", "40 mm"),
             "5 mm",

@@ -9,7 +9,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMultiModalInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
@@ -32,7 +31,7 @@ class GroupCommandsTest {
     private fun bounds(session: Session) = session.evaluation.bodies.mapValues { it.value.bounds }
 
     @Test
-    fun rowsPickedWithCtrlGroupIntoANewElementAsOneUndo() = runComposeUiTest {
+    fun rowsPickedWithCtrlGroupIntoANewElementAsOneUndo() = uiTest {
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
         val workspace = Workspace(bracket)
         setContent { App(workspace) }

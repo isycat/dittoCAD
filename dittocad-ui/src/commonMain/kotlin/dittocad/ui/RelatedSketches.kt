@@ -1,9 +1,9 @@
 package dittocad.ui
 
-import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Link
 import dittocad.model.document.Part
+import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPointId
@@ -28,10 +28,10 @@ internal fun relatedSketches(session: Session, sketch: FeatureId): List<FeatureI
  */
 fun Part.keepingTorn(sketch: FeatureId, curves: Set<SketchCurveId>, evaluation: Evaluation): Part {
     val drawn = (featureOrNull(sketch)?.definition as? SketchFeature)?.sketch ?: return this
-    val going = curves.map { it.value }.toSet() + drawn.curves.filter { it.id in curves }.flatMap(::pointsOf).map { it.value }
+    val going = curves.map { it.value }.toSet() + drawn.curves.filter { it.id in curves }.flatMap(SketchCurve::points).map { it.value }
     val staying = drawn.curves.filterNot {
         it.id in curves
-    }.flatMap { listOf(it.id.value) + pointsOf(it).map(SketchPointId::value) }.toSet()
+    }.flatMap { listOf(it.id.value) + it.points.map(SketchPointId::value) }.toSet()
     val torn = { name: String ->
         val ids = REGION_ID.findAll(name).map { it.value }.filter { it != SketchPointId.ORIGIN.value }.toSet()
         ids.any { it in going && it !in staying } && ids.any { it in staying && it !in going }

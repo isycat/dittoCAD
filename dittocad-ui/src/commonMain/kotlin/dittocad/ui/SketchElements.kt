@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dittocad.model.document.EquationCurve
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
@@ -51,6 +52,7 @@ fun SketchElementRows(session: Session, sketch: FeatureId, indent: Dp) {
             is SketchCurve.Line -> SketchCommands.toolIcon(SketchTool.LINE)
             is SketchCurve.Circle -> SketchCommands.toolIcon(SketchTool.CIRCLE)
             is SketchCurve.Arc -> SketchCommands.toolIcon(SketchTool.ARC)
+            is EquationCurve -> EQUATION_ICON
         }
         ElementLine(SketchItem.Curve(curve.id), icon, names.curve(curve.id), conflict = false)
     }

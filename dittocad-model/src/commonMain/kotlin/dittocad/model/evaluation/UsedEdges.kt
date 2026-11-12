@@ -11,6 +11,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
+import dittocad.model.document.EquationCurve
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceReference
 import dittocad.model.document.SketchConstraint
@@ -88,6 +89,7 @@ private fun fits(curve: SketchCurve, place: UsedPlace): Boolean = when (curve) {
     is SketchCurve.Line -> place is UsedPlace.Straight
     is SketchCurve.Circle -> place is UsedPlace.Round && place.ends == null
     is SketchCurve.Arc -> place is UsedPlace.Round && place.ends != null
+    is EquationCurve -> false
 }
 
 /** Why the edge constraint #[index] holds [curve] to cannot hold it, found at [place]; null where it can. */
@@ -176,13 +178,7 @@ fun SketchDefinition.using(edges: List<Pair<UsedEdge, Edge>>, frame: Frame): Usi
 fun SketchDefinition.unlinking(curves: Set<SketchCurveId>, geometry: SketchGeometry): SketchDefinition {
     val freed = constraints.filter { it is SketchConstraint.UsesEdge && it.curve in curves }
     if (freed.isEmpty()) return this
-    val ids = this.curves.filter { it.id in curves }.flatMap { curve ->
-        when (curve) {
-            is SketchCurve.Line -> listOf(curve.start, curve.end)
-            is SketchCurve.Circle -> listOf(curve.centre)
-            is SketchCurve.Arc -> listOf(curve.centre, curve.start, curve.end)
-        }
-    }.toSet()
+    val ids = this.curves.filter { it.id in curves }.flatMap(SketchCurve::points).toSet()
     return copy(
         points = points.map { point ->
             geometry.points[point.id]?.takeIf { point.id in ids }?.let { point.copy(x = it.x, y = it.y) }
@@ -190,12 +186,7 @@ fun SketchDefinition.unlinking(curves: Set<SketchCurveId>, geometry: SketchGeome
         },
         curves = this.curves.map { curve ->
             val radius = geometry.radii[curve.id]?.takeIf { curve.id in curves }
-            when {
-                radius == null -> curve
-                curve is SketchCurve.Circle -> curve.copy(radius = radius)
-                curve is SketchCurve.Arc -> curve.copy(radius = radius)
-                else -> curve
-            }
+            radius?.let(curve::withRadius) ?: curve
         },
         constraints = constraints - freed.toSet(),
     )

@@ -10,7 +10,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -29,7 +28,7 @@ class SizeUndoTest {
         onNode(hasTestTag("$NUMBER_FIELD:$label") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))
 
     @Test
-    fun aSizeTypedOnTheModelAndEnteredIsUndoneByOneUndo() = runComposeUiTest {
+    fun aSizeTypedOnTheModelAndEnteredIsUndoneByOneUndo() = uiTest {
         setContent { App(Workspace(sample)) }
         sample.view.select(Selection.Feature(FeatureId("F1")))
         val before = distance()

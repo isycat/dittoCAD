@@ -1,6 +1,6 @@
 package dittocad.ui
 
-import dittocad.exchange.Tasks
+import dittocad.kernel.Tasks
 
 /** Work that shares nothing, run side by side on the JVM's common pool, each result in the order the work was given. */
 object ParallelTasks : Tasks {

@@ -6,7 +6,6 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
 
@@ -14,7 +13,7 @@ import kotlin.test.Test
 @OptIn(ExperimentalTestApi::class)
 class TooltipTest {
     @Test
-    fun anOperationsPillIsNamedWithThePointerAtItsCornerFarFromItsIcon() = runComposeUiTest {
+    fun anOperationsPillIsNamedWithThePointerAtItsCornerFarFromItsIcon() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         setContent { App(Workspace(session)) }
         session.view.select(Selection.Feature(FeatureId("F3")))

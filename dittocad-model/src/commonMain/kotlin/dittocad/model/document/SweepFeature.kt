@@ -1,5 +1,6 @@
 package dittocad.model.document
 
+import dittocad.code.Frontend
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -17,4 +18,12 @@ data class SweepFeature(
     val path: PathReference,
     override val operation: Operation = Operation.NewBody,
     val portion: String = "1",
-) : FeatureDefinition
+) : FeatureDefinition {
+
+    override fun withOperation(operation: Operation): SweepFeature = copy(operation = operation)
+
+    override fun namesRead(scripts: Frontend?): Set<String> = namesIn(portion)
+
+    override val sketchesRead: List<FeatureId>
+        get() = listOfNotNull((profile as? ProfileDefinition.Sketched)?.sketch, path.sketch)
+}

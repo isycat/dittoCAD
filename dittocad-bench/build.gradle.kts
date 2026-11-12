@@ -4,7 +4,7 @@ plugins {
 }
 
 kotlin {
-    jvmToolchain(21)
+    jvmToolchain(libs.versions.jdk.get().toInt())
 }
 
 dependencies {
@@ -92,6 +92,26 @@ val stepBench by tasks.registering(JavaExec::class) {
     val file = providers.gradleProperty("step")
     val limit = providers.gradleProperty("stepLimit").orElse("120")
     argumentProviders.add(CommandLineArgumentProvider { listOf(output.path, "step", file.get(), limit.get()) })
+    jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
+    maxHeapSize = "4g"
+    outputs.file(output)
+    outputs.upToDateWhen { false }
+}
+
+/**
+ * Times opening one STEP file whole, as the app opens it, its pieces side by side and one after another:
+ * `gradlew :dittocad-bench:stepOpenBench -Pstep=<file> [-PstepChord=<mm>]`.
+ * The file is only read. Results go to build/bench/step-open.md.
+ */
+val stepOpenBench by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Times opening a STEP file whole, side by side and one after another, and writes build/bench/step-open.md."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dittocad.bench.BenchmarksKt")
+    val output = layout.buildDirectory.file("bench/step-open.md").get().asFile
+    val file = providers.gradleProperty("step")
+    val chord = providers.gradleProperty("stepChord").orElse("0.02")
+    argumentProviders.add(CommandLineArgumentProvider { listOf(output.path, "stepOpen", file.get(), chord.get()) })
     jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
     maxHeapSize = "4g"
     outputs.file(output)

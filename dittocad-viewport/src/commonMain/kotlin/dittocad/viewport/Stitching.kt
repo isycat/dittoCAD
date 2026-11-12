@@ -1,7 +1,9 @@
 package dittocad.viewport
 
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.BodyMesh
 import kotlin.math.abs
 
 /**
@@ -14,7 +16,38 @@ internal class Piece(val bodies: List<SceneBody>, val order: DepthOrder) {
         others.indices.all {
             others[it].mesh === bodies[it].mesh && others[it].color == bodies[it].color && others[it].faceColors == bodies[it].faceColors
         }
+
+    /**
+     * This group as [others], where they are these bodies all moved by one rigid motion, as a group moved whole is, in
+     * the same colours: its order moved with them, nothing partitioned again. Null where they are not.
+     */
+    fun movedTo(others: List<SceneBody>): Piece? {
+        if (others.size != bodies.size) return null
+        val motions = others.indices.map { index ->
+            val (was, now) = bodies[index] to others[index]
+            if (was.color == now.color && was.faceColors == now.faceColors) motionBetween(was.mesh, now.mesh) else null
+        }
+        val common = motions.firstOrNull()?.takeIf { first -> motions.all { it != null && first.near(it) } }
+        return common?.let { Piece(others, order.moved(it)) }
+    }
 }
+
+/** The rigid motion that takes [from] to [to] where both are one mesh moved; null where they are not. */
+private fun motionBetween(from: BodyMesh, to: BodyMesh): Transform? {
+    val source = from.motion?.source ?: from
+    if ((to.motion?.source ?: to) !== source) return null
+    val there = to.motion?.transform ?: Transform.IDENTITY
+    return from.motion?.transform?.let { there after it.inverse() } ?: there
+}
+
+/** Whether [other] moves every point as this does, to far below anything drawn. */
+private fun Transform.near(other: Transform): Boolean =
+    listOf(row0 to other.row0, row1 to other.row1, row2 to other.row2).all { (a, b) -> a.distanceTo(b) <= SAME_TURN } &&
+        translation.distanceTo(other.translation) <= SAME_MOVE * maxOf(1.0, translation.length)
+
+// How near two motions' rows and moves must be to be one motion, worked out along different bodies' placings.
+private const val SAME_TURN = 1e-9
+private const val SAME_MOVE = 1e-9
 
 /**
  * Orders [scene] by keeping its bodies apart: planes square to the axes that no body crosses divide them into groups,
@@ -98,7 +131,8 @@ internal class Stitching(private val scene: Scene, private val kept: List<Piece>
 
     /** [bodies] as one group, its order kept from before where they are unchanged, under a node of its own. */
     private fun piece(bodies: List<SceneBody>): Int {
-        val piece = kept.firstOrNull { it.isOf(bodies) } ?: Piece(bodies, Partition(Scene(bodies)).build())
+        val piece = kept.firstOrNull { it.isOf(bodies) } ?: kept.firstNotNullOfOrNull { it.movedTo(bodies) }
+            ?: Piece(bodies, Partition(Scene(bodies)).build())
         pieces += piece
         // Its face ids, from its own to the scene's.
         val ids = IntArray(piece.order.colors.size)

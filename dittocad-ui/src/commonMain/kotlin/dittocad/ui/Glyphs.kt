@@ -1,0 +1,35 @@
+package dittocad.ui
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.unit.dp
+
+/**
+ * The app's own icons where Material has none to say it (report 368), drawn as Material's outlined icons are, on its
+ * 24-unit grid, and tinted as they are.
+ */
+object Glyphs {
+    /**
+     * A chamfer: Material's rounded corner, the fillet's icon, its corner cut flat; the dotted sides the corner's faces
+     * as there.
+     */
+    val Chamfer: ImageVector = glyph(
+        "Chamfer",
+        "M19 19h2v2h-2v-2zm0-2h2v-2h-2v2zM3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm0-4h2V3H3v2zm4 0h2V3H7v2zm8 16h2v-2h-2v2z" +
+            "m-4 0h2v-2h-2v2zm4 0h2v-2h-2v2zm-8 0h2v-2H7v2zm-4 0h2v-2H3v2zM11 3h4l6 6v4h-2V9.83L14.17 5H11V3z",
+    )
+
+    /** A shell: a volume cut through, hollowed to a wall all round; its opening, the face taken away, dotted as the fillet's faces are. */
+    val Shell: ImageVector = glyph(
+        "Shell",
+        "M3 3h2v16h14V3h2v18H3V3zm4 0h2v2H7V3zm4 0h2v2h-2V3zm4 0h2v2h-2V3z",
+    )
+
+    private fun glyph(name: String, path: String): ImageVector =
+        ImageVector.Builder(name, SIZE.dp, SIZE.dp, SIZE, SIZE).addPath(addPathNodes(path), fill = SolidColor(Color.Black)).build()
+
+    // Material's grid, units and size alike.
+    private const val SIZE = 24f
+}

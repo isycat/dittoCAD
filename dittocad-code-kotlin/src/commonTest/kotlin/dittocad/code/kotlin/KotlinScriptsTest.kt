@@ -441,6 +441,25 @@ class KotlinScriptsTest {
     }
 
     @Test
+    fun aSolidIsBlendedShelledAndDraftedAndReadsBackAsWritten() {
+        val source = "val cup by volume(cylinder(10.mm, 20.mm).chamfer(1.mm, \"top\").shell(2.mm, \"top\"))\n" +
+            "val boss by volume(box(10.mm, 10.mm, 8.mm).draft(3.deg, \"side0\", \"side2\").fillet(2.mm))\n"
+        val script = accepted(scripts.run(source, emptyMap()))
+        val (cup, boss) = script.declarations.bodies.map { it.solid }
+        val shelled = assertIs<Solid.Shelled>(cup)
+        assertEquals(listOf("top"), shelled.open)
+        assertEquals("cup.shell2", shelled.name)
+        val chamfered = assertIs<Solid.Blended>(shelled.solid)
+        assertEquals(Solid.Blended.Rounding.CHAMFER, chamfered.rounding)
+        val filleted = assertIs<Solid.Blended>(boss)
+        assertEquals(emptyList(), filleted.faces, "a fillet with no pick rounds every edge")
+        assertEquals("boss.fillet2", filleted.name)
+        val drafted = assertIs<Solid.Drafted>(filleted.solid)
+        assertEquals(listOf("side0", "side2"), drafted.faces)
+        assertEquals(source, scripts.write(script.declarations), "it reads back as written")
+    }
+
+    @Test
     fun aProfileIsRevolvedAboutTheYAxisAndReadsBackAsWritten() {
         val source = "val ring by volume(revolve(rectangle(10.mm, 30.mm).at(10.mm, 0.mm), 270.deg))\n"
         val script = accepted(scripts.run(source, emptyMap()))

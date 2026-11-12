@@ -11,6 +11,7 @@ class RemovedScheme internal constructor(
     internal val number: Int,
     val name: String,
     internal val bindings: Map<String, String>,
+    internal val scopes: Map<String, String>,
     internal val chosen: Boolean,
 )
 
@@ -23,7 +24,8 @@ data class KeyScheme(val name: String, val shipped: Boolean)
  * only where they differ from Standard, so a key Standard gains later reaches every one that left that command as it
  * was. A shipped scheme is never changed: a change to it goes to a copy ([copy]). Kept in [preferences]: the user's
  * schemes one a line under `keys.schemes`, each as its number and name; each binding of scheme N under `keys.N.<id>`,
- * empty for a command left without keys; the chosen scheme's number under `keys.scheme`.
+ * empty for a command left without keys, and where it acts under `keys.N.scope.<id>` where that is not its own
+ * ([KeyScope], report 366); the chosen scheme's number under `keys.scheme`.
  */
 class Keymap(private val preferences: Preferences = RunPreferences()) {
     private class Saved(val number: Int, val name: String)
@@ -31,6 +33,7 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
     private val saved = mutableStateListOf<Saved>()
     private var chosen by mutableStateOf<Saved?>(null)
     private val bindings = mutableStateMapOf<String, String>()
+    private val scopes = mutableStateMapOf<String, Set<KeyScope>>()
     private val nextNumber get() = (saved.maxOfOrNull { it.number } ?: 0) + 1
 
     init {
@@ -52,7 +55,11 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
 
     fun keysFor(command: String): String? = bindings[command]
 
-    fun commandFor(keys: String): String? = bindings.entries.firstOrNull { it.value == keys }?.key
+    /** Every command's keys, by command id. */
+    val bound: Map<String, String> get() = bindings
+
+    /** Where commands' keys act, by command id, for those a scheme sets apart from the command's own ([scopesOf]). */
+    val scoped: Map<String, Set<KeyScope>> get() = scopes
 
     /** Binds keys by the scheme named [name]. */
     fun choose(name: String) {
@@ -65,7 +72,10 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
     fun copy(name: String) {
         check(nameProblem(name) == null) { "$name cannot name a scheme" }
         val copy = Saved(nextNumber, name.trim())
-        Commands.STANDARD.forEach { command -> preferences[key(copy, command.id)] = differenceOf(command.id) }
+        Commands.STANDARD.forEach { command ->
+            preferences[key(copy, command.id)] = differenceOf(command.id)
+            preferences[scopeKey(copy, command.id)] = scopeDifferenceOf(command.id)
+        }
         saved += copy
         keepNames()
         choose(copy.name)
@@ -88,12 +98,16 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
     fun remove(name: String): RemovedScheme? {
         val scheme = saved.firstOrNull { it.name == name } ?: return null
         val kept = Commands.STANDARD.mapNotNull { command -> preferences[key(scheme, command.id)]?.let { command.id to it } }.toMap()
+        val keptScopes = Commands.STANDARD.mapNotNull { command ->
+            preferences[scopeKey(scheme, command.id)]?.let { command.id to it }
+        }.toMap()
         val wasChosen = chosen == scheme
         kept.keys.forEach { command -> preferences[key(scheme, command)] = null }
+        keptScopes.keys.forEach { command -> preferences[scopeKey(scheme, command)] = null }
         saved -= scheme
         keepNames()
         if (wasChosen) choose(STANDARD)
-        return RemovedScheme(scheme.number, scheme.name, kept, wasChosen)
+        return RemovedScheme(scheme.number, scheme.name, kept, keptScopes, wasChosen)
     }
 
     /** Puts a scheme [removed] back as it was, chosen if it was; under its name with a mark where that has been taken since. */
@@ -102,17 +116,27 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
         val number = removed.number.takeIf { taken -> saved.none { it.number == taken } } ?: nextNumber
         val scheme = Saved(number, name)
         removed.bindings.forEach { (command, keys) -> preferences[key(scheme, command)] = keys }
+        removed.scopes.forEach { (command, written) -> preferences[scopeKey(scheme, command)] = written }
         saved += scheme
         keepNames()
         if (removed.chosen) choose(name)
     }
 
-    /** Binds [keys] to [command], taking them from any command that had them; only in a scheme of the user's. */
+    /** Binds [keys] to [command], taking them from any command that had them where it acts; only in a scheme of the user's. */
     fun bind(command: String, keys: String) {
         editable()
-        commandFor(keys)?.takeIf { it != command }?.let { unbind(it) }
+        holderOf(keys, scopesOf(command), command)?.let { unbind(it) }
         bindings[command] = keys
         keep(command)
+    }
+
+    /** Makes [command]'s keys act in [chosen], at least one, taking them from any command that had them there. */
+    fun scope(command: String, chosen: Set<KeyScope>) {
+        require(chosen.isNotEmpty()) { "keys act somewhere" }
+        editable()
+        scopes[command] = chosen
+        bindings[command]?.let { keys -> holderOf(keys, chosen, command)?.let { unbind(it) } }
+        preferences[scopeKey(editing(), command)] = scopeDifferenceOf(command)
     }
 
     fun unbind(command: String) {
@@ -121,13 +145,16 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
         keep(command)
     }
 
-    fun isDefault(command: String): Boolean = bindings[command] == DEFAULTS[command]
+    fun isDefault(command: String): Boolean = bindings[command] == DEFAULTS[command] && scopesOf(command) == defaultScopesOf(command)
 
     private fun editable() = check(chosen != null) { "$STANDARD is shipped and kept as it is: changes go to a copy" }
+
+    private fun editing(): Saved = checkNotNull(chosen)
 
     private fun load() {
         bindings.clear()
         bindings.putAll(DEFAULTS)
+        scopes.clear()
         val scheme = chosen ?: return
         Commands.STANDARD.forEach { command ->
             when (val keys = preferences[key(scheme, command.id)]) {
@@ -135,11 +162,16 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
                 "" -> bindings.remove(command.id)
                 else -> bindings[command.id] = keys
             }
+            preferences[scopeKey(scheme, command.id)]?.let(KeyScope::read)?.let { scopes[command.id] = it }
         }
     }
 
-    /** What the chosen scheme keeps for [command]: nothing where it is Standard's, empty for no keys. */
-    private fun differenceOf(command: String): String? = if (isDefault(command)) null else bindings[command].orEmpty()
+    /** What the chosen scheme keeps for [command]'s keys: nothing where they are Standard's, empty for no keys. */
+    private fun differenceOf(command: String): String? = if (bindings[command] == DEFAULTS[command]) null else bindings[command].orEmpty()
+
+    /** What the chosen scheme keeps for where [command]'s keys act: nothing where it is the command's own. */
+    private fun scopeDifferenceOf(command: String): String? =
+        scopesOf(command).takeIf { it != defaultScopesOf(command) }?.let(KeyScope::written)
 
     private fun keep(command: String) {
         preferences[key(chosen ?: return, command)] = differenceOf(command)
@@ -150,6 +182,8 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
     }
 
     private fun key(scheme: Saved, command: String) = "keys.${scheme.number}.$command"
+
+    private fun scopeKey(scheme: Saved, command: String) = "keys.${scheme.number}.scope.$command"
 
     /** Keys changed before there were schemes, kept under `keys.<id>`, become the user's scheme [CARRIED], chosen. */
     private fun carryOver() {
@@ -235,8 +269,18 @@ fun Keymap.nameProblem(name: String, renaming: String? = null): String? {
     }
 }
 
-/** Puts [command]'s keys back to Standard's, taking them from any command that had them since. */
+/** Puts [command]'s keys back to Standard's, where the command acts, taking them from any command that had them since. */
 fun Keymap.reset(command: String) {
+    scope(command, defaultScopesOf(command))
     val keys = Keymap.DEFAULTS[command]
     if (keys == null) unbind(command) else bind(command, keys)
+}
+
+/** Where [command]'s keys act unless a scheme says otherwise: a sketch's own commands in a sketch, any other everywhere. */
+fun defaultScopesOf(command: String): Set<KeyScope> = if (command in
+    SketchCommands.IN_SKETCH
+) {
+    setOf(KeyScope.SKETCH)
+} else {
+    setOf(KeyScope.ALL)
 }

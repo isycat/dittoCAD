@@ -1,5 +1,6 @@
 package dittocad.model.document
 
+import dittocad.code.Frontend
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -10,4 +11,17 @@ import kotlinx.serialization.Serializable
 @Serializable
 @SerialName("shell")
 data class ShellFeature(val thickness: String, val open: List<FaceReference> = emptyList(), val bodies: List<BodyId> = emptyList()) :
-    FeatureDefinition
+    FeatureDefinition {
+
+    override fun namesRead(scripts: Frontend?): Set<String> = namesIn(thickness)
+
+    override fun without(reference: FeatureReference): ShellFeature? = when (reference) {
+        is FeatureReference.Face -> copy(open = open - reference.face)
+        is FeatureReference.Body -> copy(bodies = bodies - reference.body)
+        is FeatureReference.Edge -> this
+    }.takeIf { it.open.isNotEmpty() || it.bodies.isNotEmpty() }
+
+    override val facesRead: List<FaceReference> get() = open
+
+    override val bodiesRead: List<BodyId> get() = bodies
+}

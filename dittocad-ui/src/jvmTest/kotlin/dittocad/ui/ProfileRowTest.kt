@@ -7,7 +7,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Part
@@ -24,7 +23,7 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalTestApi::class)
 class ProfileRowTest {
     @Test
-    fun theProfileRowNamesTheSketchAsALinkThatOpensIt() = runComposeUiTest {
+    fun theProfileRowNamesTheSketchAsALinkThatOpensIt() = uiTest {
         val (withSketch, sketch) = Part().adding("outline", SketchFeature(SketchDefinition()))
         val (part, extrusion) = withSketch.adding("swept", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "10 mm"))
         val session = Session(part, "profile")

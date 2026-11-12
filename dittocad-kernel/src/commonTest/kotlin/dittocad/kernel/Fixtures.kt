@@ -2,6 +2,7 @@ package dittocad.kernel
 
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.check.boundedArea
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
@@ -33,11 +34,17 @@ fun assertNear(expected: Vec3, actual: Vec3, absolute: Double = 1e-7, what: Stri
     assertTrue(expected.distanceTo(actual) <= absolute, "$what expected $expected, got $actual")
 }
 
-/** Asserts the body is a valid closed solid that reflects exactly, and returns its mass properties. */
+/**
+ * Asserts the body is a valid closed solid that reflects exactly, and returns its mass properties. The area each face
+ * bounds, which the check reads by its surface's own formula, sums to the solid's area, which rules across each face give.
+ */
 fun checkedProperties(body: Body): MassProperties {
     val findings = BodyCheck.findings(body)
     if (findings.isNotEmpty()) fail("invalid body: ${findings.joinToString("; ")}")
-    return MassProperties.of(body).also { if (!body.isEmpty) assertReflectsExactly(body, it) }
+    return MassProperties.of(body).also {
+        if (!body.isEmpty) assertReflectsExactly(body, it)
+        assertNear(it.area, body.faces.sumOf { face -> face.boundedArea() }, 1e-9, "the areas the faces bound:")
+    }
 }
 
 /** A slanted plane to reflect bodies in, square to no axis, so no symmetry of a body hides a wrong reflection. */

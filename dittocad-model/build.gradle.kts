@@ -6,7 +6,7 @@ plugins {
 }
 
 kotlin {
-    jvmToolchain(21)
+    jvmToolchain(libs.versions.jdk.get().toInt())
     jvm()
 
     @OptIn(ExperimentalWasmDsl::class)
@@ -24,6 +24,7 @@ kotlin {
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
+            implementation(project(":dittocad-code-kotlin"))
         }
     }
 }

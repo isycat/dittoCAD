@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Closing
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.ConicalSpiral
 import dittocad.kernel.geometry.ContactCurve
@@ -29,6 +30,7 @@ import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TorusSection
 import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.chords
+import dittocad.kernel.geometry.ends
 import dittocad.kernel.geometry.monotoneRoot
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
@@ -78,15 +80,18 @@ private fun Edge.rootOn(scan: Scan, from: Double, to: Double, before: Double, af
 
 /**
  * The face's box, given [rim], the box of its edges. A face on a plane, a cylinder, a cone or a ruled surface lies within
- * its edges' box, since a straight line of the surface through any of its points leaves it at its boundary both ways. A
- * face on a sphere or a torus can swell beyond its edges, to where the surface turns back along an axis: each such
+ * its edges' box, since a straight line of the surface through any of its points leaves it at its boundary both ways,
+ * but for a cone's apex, where its lines end: a face that holds the apex with no edge there has it added. A face on a
+ * sphere or a torus can swell beyond its edges, to where the surface turns back along an axis: each such
  * point the face holds is added. Where a torus turns back along a whole circle, the circle crosses the face's edges,
  * which then hold its height, or lies in the face with every one of its points, so one point of it serves. A pipe's
  * face and a set-back corner's swell too, by how much is not worked out: theirs is their edges' box, and [extent] holds
  * them whole.
  */
 internal fun Face.boxFrom(rim: Aabb): Aabb = when (val shape = surface) {
-    is Plane, is Cylinder, is Cone, is Ruled, is Pipe, is SetbackPatch -> rim
+    is Plane, is Cylinder, is Ruled, is Pipe, is SetbackPatch -> rim
+    // A cone's lines all end at its apex, which a face may hold with no edge there.
+    is Cone -> swollen(rim, shape.ends().map { it.point })
     // It may swell beyond its edges anywhere, and lies within its control points' hull.
     is BSplineSurface -> shape.box
     is Sphere -> swollen(rim, AXES.flatMap { listOf(shape.frame.origin + it * shape.radius, shape.frame.origin - it * shape.radius) })
@@ -140,8 +145,13 @@ fun Face.locate(p: Vec3, tolerance: Tolerance): Containment {
     }
     val scan = surface.scan(surface.scanLevel(uv))
     val height = scan.height(p)
-    val above = edges.filterNot { scan.clears(it.bounds, tolerance.linear) }.sumOf { edge -> edge.crossings(scan).count { it > height } }
-    return if (above % 2 == 1) Containment.INSIDE else Containment.OUTSIDE
+    // A cone's scan is one of its lines, which ends at its apex: the edges are counted the way it runs on without end.
+    val apex = (surface as? Cone)?.ends()?.singleOrNull()?.let { scan.height(it.point) }
+    val up = apex == null || apex < height
+    val beyond = edges.filterNot { scan.clears(it.bounds, tolerance.linear) }.sumOf { edge ->
+        edge.crossings(scan).count { if (up) it > height else it < height }
+    }
+    return if (beyond % 2 == 1) Containment.INSIDE else Containment.OUTSIDE
 }
 
 /**
@@ -154,7 +164,11 @@ internal fun Face.interiorPoints(): List<Vec3> {
     val (low, high) = scanRange()
     return LEVEL_ORDER.flatMap { fraction ->
         val scan = surface.scan(low + (high - low) * fraction)
-        chordPoints(edges.flatMap { it.crossings(scan) }, scan::pointAt)
+        val crossings = edges.flatMap { it.crossings(scan) }
+        // A scan that crosses the boundary an odd number of times runs out of the face at a point the surface closes
+        // to, as a cone's apex the face holds.
+        val closed = surface.ends().map { scan.height(it.point) }.takeIf { crossings.size % 2 == 1 }.orEmpty()
+        chordPoints(crossings + closed.take(1), scan::pointAt)
     }.sortedByDescending { it.first }.map { it.second }
 }
 
@@ -229,7 +243,7 @@ internal class ParameterRim(private val surface: Surface, private val pieces: Li
 private val CHORD_SHARES = listOf(0.5, 1.0 / 3.0, 2.0 / 3.0)
 
 private fun Face.scanRange(): Pair<Double, Double> {
-    val polylines = loops.map { loop -> loop.parameterPolyline(surface) }
+    val polylines = loops.map { loop -> loop.parameterPolyline(surface, forward) }
     val levels = polylines.flatMap { line -> line.map { surface.scanLevel(it) } }
     val low = levels.min()
     val high = levels.max()
@@ -246,29 +260,65 @@ private val LEVEL_ORDER = listOf(0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875, 0.
  * rings alike. It is read from a few points of each edge, at the cost of finding their parameters.
  */
 internal fun Face.parameterArea(): Double = (if (forward) 1.0 else -1.0) * loops.sumOf { loop ->
-    -loop.parameterPolyline(surface).zipWithNext { a, b -> (a.y + b.y) * (b.x - a.x) / 2 }.sum()
+    -loop.parameterPolyline(surface, forward).zipWithNext { a, b -> (a.y + b.y) * (b.x - a.x) / 2 }.sum()
 }
 
-/** The loop as points in surface parameters, with u running continuously where it is periodic. */
-internal fun Loop.parameterPolyline(surface: Surface): List<Vec2> {
-    val samples = coedges.flatMap { coedge ->
-        val span = coedge.endParameter - coedge.startParameter
-        val steps = coedge.edge.curve.polylineSteps(coedge.startParameter, coedge.endParameter)
-        if (steps > MAX_POLYLINE_STEPS) {
-            fail(
-                FailureKind.LIMIT_EXCEEDED,
-                "an edge along a ${coedge.edge.curve::class.simpleName} would be drawn in $steps pieces, more than $MAX_POLYLINE_STEPS",
-                listOf(coedge.edge.midpoint),
-            )
-        }
-        (0 until steps).map { surface.parameters(coedge.edge.curve.point(coedge.startParameter + span * it / steps)) }
+/**
+ * The loop as points in surface parameters, with u running continuously where it is periodic. At a point the surface
+ * closes to, as a cone's apex, every u is the same point: the loop runs along the closing's level from the u it arrives
+ * by to the u it leaves by, each taken just off the point, the way that keeps the face on its left, [forward] as the
+ * face is. So a loop that holds the apex between two of its edges goes the long way round and winds once.
+ */
+internal fun Loop.parameterPolyline(surface: Surface, forward: Boolean = true): List<Vec2> {
+    val closings = surface.ends()
+    val off = { coedge: Coedge, fromStart: Boolean ->
+        val step = (coedge.endParameter - coedge.startParameter) * OFF_CLOSING
+        val at = if (fromStart) coedge.startParameter + step else coedge.endParameter - step
+        surface.parameters(coedge.edge.curve.point(at)).x
+    }
+    val samples = coedges.flatMapIndexed { index, coedge ->
+        val closing = closings.firstOrNull { it.point.distanceTo(coedge.startVertex.position) <= Tolerance.DEFAULT.linear }
+        val around = closing?.let { along(surface, it, off(coedges[(index - 1).mod(coedges.size)], false), off(coedge, true), forward) }
+        around.orEmpty() + alongEdge(coedge, surface).drop(if (closing == null) 0 else 1)
     }
     val period = surface.periodU ?: return samples + samples.first()
-    val closing = surface.parameters(coedges.first().startVertex.position)
+    val closing = samples.first()
     return (samples.drop(1) + closing).runningFold(samples.first()) { previous, uv ->
         Vec2(wrapped(uv.x, previous.x - period / 2.0, period), uv.y)
     }
 }
+
+/**
+ * The way along [closing]'s level from [from] to [to] in u, in steps short enough to unwrap: the face lies on the
+ * left, so along the highest v of the surface the way runs back in u, and along its lowest on in u, for a face that
+ * faces the way the surface does.
+ */
+private fun along(surface: Surface, closing: Closing, from: Double, to: Double, forward: Boolean): List<Vec2> {
+    val period = surface.periodU ?: return listOf(Vec2(from, closing.level), Vec2(to, closing.level))
+    val onward = closing.highest != forward
+    val span = if (onward) wrapped(to - from, 0.0, period) else -wrapped(from - to, 0.0, period)
+    return (0..CLOSING_STEPS).map { Vec2(from + span * it / CLOSING_STEPS, closing.level) }
+}
+
+/** [coedge] drawn in [surface]'s parameters from its start, its end left to the next. */
+private fun alongEdge(coedge: Coedge, surface: Surface): List<Vec2> {
+    val span = coedge.endParameter - coedge.startParameter
+    val steps = coedge.edge.curve.polylineSteps(coedge.startParameter, coedge.endParameter)
+    if (steps > MAX_POLYLINE_STEPS) {
+        fail(
+            FailureKind.LIMIT_EXCEEDED,
+            "an edge along a ${coedge.edge.curve::class.simpleName} would be drawn in $steps pieces, more than $MAX_POLYLINE_STEPS",
+            listOf(coedge.edge.midpoint),
+        )
+    }
+    return (0 until steps).map { surface.parameters(coedge.edge.curve.point(coedge.startParameter + span * it / steps)) }
+}
+
+/** How far along an edge, as a share of it, its u is taken where it leaves or reaches a closing point. */
+private const val OFF_CLOSING = 1e-6
+
+/** Into how many steps a loop's way along a closing's level is cut, each short enough to unwrap. */
+private const val CLOSING_STEPS = 8
 
 private fun Curve.polylineSteps(from: Double, to: Double): Int = polylineSteps(to - from, from, to)
 

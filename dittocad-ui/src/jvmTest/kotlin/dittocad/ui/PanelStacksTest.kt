@@ -6,7 +6,6 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
@@ -30,7 +29,7 @@ class PanelStacksTest {
     }
 
     @Test
-    fun aPanelCarriedToAnEdgesLowerHalfDocksInTheStackAtItsBottom() = runComposeUiTest {
+    fun aPanelCarriedToAnEdgesLowerHalfDocksInTheStackAtItsBottom() = uiTest {
         val preferences = RunPreferences()
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
         setContent { App(workspace) }
@@ -59,7 +58,7 @@ class PanelStacksTest {
     }
 
     @Test
-    fun theInspectorShowsForWhatIsSelectedAndWithNothingOnlyWhereTheSettingsKeepIt() = runComposeUiTest {
+    fun theInspectorShowsForWhatIsSelectedAndWithNothingOnlyWhereTheSettingsKeepIt() = uiTest {
         val preferences = RunPreferences()
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
         val session = checkNotNull(workspace.front)

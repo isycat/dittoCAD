@@ -1,0 +1,17 @@
+package dittocad.ui
+
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.v2.runComposeUiTest
+import kotlin.time.Duration.Companion.minutes
+
+/**
+ * Every interface test's run: Compose's own, with a time limit that a busy machine doesn't break. Compose gives a test
+ * 60 s; alone the slowest take a few seconds, but beside several checks at once one took 53 s and another ran out. A
+ * test that hangs still fails, after [UI_TEST_TIME_LIMIT], and the build's per-test limit still names any that are slow.
+ */
+@OptIn(ExperimentalTestApi::class)
+internal fun uiTest(block: suspend ComposeUiTest.() -> Unit) = runComposeUiTest(testTimeout = UI_TEST_TIME_LIMIT, block = block)
+
+/** How long one interface test may take before it counts as hung. */
+internal val UI_TEST_TIME_LIMIT = 5.minutes

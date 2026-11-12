@@ -1,5 +1,6 @@
 package dittocad.exchange.step
 
+import dittocad.kernel.Tasks
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.Finding
 import dittocad.kernel.geometry.BSplineCurve
@@ -59,14 +60,15 @@ object StepImport {
      */
     const val EDGE_FIT = 1e-3
 
-    fun read(text: String, tolerance: Tolerance = Tolerance.DEFAULT): List<ImportedSolid> =
-        Reading(SplitFiles.take(text) ?: StepFile.parse(text), tolerance).solids()
+    fun read(text: String, tolerance: Tolerance = Tolerance.DEFAULT, tasks: Tasks = Tasks.ONE_BY_ONE): List<ImportedSolid> =
+        Reading(SplitFiles.take(text) ?: StepFile.parse(text), tolerance, tasks).solids()
 }
 
 /** Each solid of [file], with its representation context, and every place the file's assemblies put it. */
-internal fun usesOf(file: StepFile): List<Triple<StepEntity, StepEntity, List<Instance>>> = Reading(file, Tolerance.DEFAULT).uses()
+internal fun usesOf(file: StepFile): List<Triple<StepEntity, StepEntity, List<Instance>>> =
+    Reading(file, Tolerance.DEFAULT, Tasks.ONE_BY_ONE).uses()
 
-private class Reading(private val file: StepFile, private val tolerance: Tolerance) {
+private class Reading(private val file: StepFile, private val tolerance: Tolerance, private val tasks: Tasks) {
     /** The context of the representation each geometric item is in, by the item's id: where its units are. */
     private val contexts: Map<Int, StepEntity> = file.ofTypes(file.types.filter { it.endsWith("REPRESENTATION") }).flatMap { entity ->
         entity.records.filterKeys {
@@ -125,7 +127,7 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
             val body = Body(outer + voids)
             // A solid missing faces is open, and the check would only say so edge by edge: the faces not read say why.
             val checkedTo = maxOf(tolerance.linear, accuracy, splineFit(body).takeIf { it <= StepImport.EDGE_FIT } ?: 0.0)
-            val findings = unread.remove(name)?.takeIf { it.isNotEmpty() } ?: BodyCheck.findings(body, Tolerance(linear = checkedTo))
+            val findings = unread.remove(name)?.takeIf { it.isNotEmpty() } ?: BodyCheck.findings(body, Tolerance(linear = checkedTo), tasks)
             // Each place an assembly puts it, named by the uses that put it there; a solid of no assembly stands as it is.
             instances.of(solid).map { instance ->
                 val at = if (instance.placing == Transform.IDENTITY) body else body.transformed(instance.placing)

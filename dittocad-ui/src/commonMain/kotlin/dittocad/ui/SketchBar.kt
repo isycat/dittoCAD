@@ -59,7 +59,7 @@ const val CONFLICT_PROMPT = "conflict-prompt"
 fun RowScope.SketchActions(workspace: Workspace, session: Session) {
     val mode = session.view.sketch
     val feature = mode.feature ?: return
-    SketchTool.entries.forEach { tool ->
+    SketchTool.entries.filter { it.listed }.forEach { tool ->
         ToolButton(SketchCommands.toolIcon(tool), tool.title + keysOf(workspace, SketchCommands.toolCommand(tool)), mode.tool == tool) {
             mode.use(tool)
         }
@@ -83,7 +83,7 @@ fun RowScope.SketchActions(workspace: Workspace, session: Session) {
         ToolButton(
             icon,
             command?.title.orEmpty() + keysOf(workspace, id),
-            lit = false,
+            lit = id == SketchCommands.OFFSET && mode.tool == SketchTool.OFFSET,
             enabled =
             command?.available?.invoke(workspace) == true,
         ) {

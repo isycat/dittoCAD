@@ -13,7 +13,8 @@ import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.CenterFocusStrong
-import androidx.compose.material.icons.outlined.ChangeHistory
+import androidx.compose.material.icons.outlined.CenterFocusWeak
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentCut
@@ -29,7 +30,6 @@ import androidx.compose.material.icons.outlined.FileCopy
 import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -64,7 +64,9 @@ import dittocad.model.document.ProfileDefinition
 /**
  * A user-visible action with a stable id, its menu ([category]) and its icon. The command palette, the menu, the
  * selection's actions and key bindings all run the same commands, so each action exists once. [forSelection] marks the
- * actions offered beside a selection.
+ * actions offered beside a selection. One that does one thing or its opposite by what it acts on, as hide and show, is
+ * named and drawn by what it does now through [looks]; its [title] and [icon] name it where nothing is acted on, as
+ * among the keys.
  */
 class Command(
     val id: String,
@@ -73,8 +75,21 @@ class Command(
     val icon: ImageVector? = null,
     val forSelection: Boolean = false,
     val available: (Workspace) -> Boolean = { true },
+    val looks: (Workspace) -> Look? = { null },
     val run: (Workspace) -> Unit,
 )
+
+/** What suppressing a feature is called: it stays defined, and the model is made as if it were not there. */
+const val SUPPRESS = "Suppress"
+
+/** What undoing a suppression is called: the feature acts on the model again. */
+const val APPLY = "Apply"
+
+/** What a command is called and drawn as. */
+data class Look(val title: String, val icon: ImageVector?)
+
+/** What [command] is called and drawn as in [workspace] now: what it would do, where that depends on what it acts on. */
+fun Command.lookIn(workspace: Workspace): Look = looks(workspace) ?: Look(title, icon)
 
 /** Whether command [id] can run now. */
 fun Workspace.available(id: String): Boolean = commands.firstOrNull { it.id == id }?.available?.invoke(this) ?: false
@@ -135,6 +150,7 @@ object Commands {
     const val ADD_RAY = "create.ray"
     const val ADD_POINT = "create.point"
     const val POINT_AT_CORNER = "create.point-at-corner"
+    const val POINT_AT_CENTRE = "create.point-at-centre"
     const val PLANE_ON_FACE = "create.plane-on-face"
     const val PLANE_THROUGH_POINTS = "create.plane-through-points"
     const val LINE_ALONG_EDGE = "create.line-along-edge"
@@ -259,6 +275,7 @@ object Commands {
             sketch.feature != null -> sketch.open(null)
             // What is open is selected as it opens: that selection alone, Escape goes out of it.
             view.selection != Selection.Empty && view.selection != view.opened() -> view.select(Selection.Empty)
+            view.isolated -> view.stopIsolating()
             view.operation != null -> view.enter(editing)
             editing != null -> view.enter(session.part.element(editing).parent)
             view.inPart -> view.enterPart(null)
@@ -272,7 +289,7 @@ object Commands {
         Command(NEW_DOCUMENT, "New document", FILE, Icons.Outlined.Add) { it.newDocument() },
         Command(ADD_PART, "Add part", PART, Icons.Outlined.ViewInAr, available = { it.hasPart() }) { it.session.addPart() },
         Command(CLOSE_TAB, "Close tab", FILE, Icons.Outlined.Close) { it.requestClose(it.shown) },
-        Command(OPEN, "Open…", FILE, Icons.Outlined.FolderOpen, available = { it.files?.opening == null && it.files != null }) {
+        Command(OPEN, "Open…", FILE, Icons.Outlined.FolderOpen, available = { it.files?.opening == false }) {
             checkNotNull(it.files).request(FileRequest.Open)
         },
         Command(SAVE, "Save", FILE, Icons.Outlined.Save, available = { it.files != null && it.hasPart() }) {
@@ -318,7 +335,7 @@ object Commands {
         },
         Command(
             DELETE,
-            "Delete",
+            DELETE_TITLE,
             EDIT,
             Icons.Outlined.Delete,
             forSelection = true,
@@ -354,11 +371,15 @@ object Commands {
         },
         Command(
             SUPPRESS_FEATURE,
-            "Suppress or apply element",
+            SUPPRESS,
             EDIT,
             Icons.Outlined.Block,
             forSelection = true,
             available = { it.onPart { session -> session.selectedFeature() != null } },
+            looks = { workspace ->
+                workspace.front?.let { session -> session.selectedFeature()?.let(session.part::featureOrNull) }
+                    ?.let { if (it.suppressed) Look(APPLY, Icons.Outlined.CheckCircle) else Look(SUPPRESS, Icons.Outlined.Block) }
+            },
         ) { it.session.update(checkNotNull(it.session.selectedFeature())) { feature -> feature.copy(suppressed = !feature.suppressed) } },
         Command(FRAME_ALL, "Frame all", VIEW, Icons.Outlined.FitScreen, available = { it.hasPart() }) { it.session.view.frameAll() },
         Command(
@@ -400,12 +421,13 @@ object Commands {
         ) { it.session.view.select(Selection.Empty) },
         Command(
             BACK,
-            "Back: stop drawing, clear the selection, finish the sketch, then leave the operation, the element, then the part",
+            "Back: stop drawing, finish the sketch, clear the selection, stop isolating, then leave the operation, the element, then the part",
             SELECTION,
             Icons.AutoMirrored.Outlined.ArrowBack,
             available = {
                 it.hasPart { session ->
                     session.view.selection != Selection.Empty || session.view.editing != null || session.view.inPart ||
+                        session.view.isolated ||
                         session.view.sketch.feature != null || session.view.reaching != null || session.view.sketch.placing ||
                         session.view.pickingFace != null
                 }
@@ -453,7 +475,7 @@ object Commands {
         ) { it.session.ungroup() },
         Command(
             UNLINK,
-            "Unlink",
+            UNLINK_TITLE,
             ELEMENT,
             Icons.Outlined.LinkOff,
             forSelection = true,
@@ -467,7 +489,7 @@ object Commands {
         },
         Command(
             RELINK,
-            "Link again",
+            RELINK_TITLE,
             ELEMENT,
             Icons.Outlined.Link,
             forSelection = true,
@@ -481,20 +503,31 @@ object Commands {
         },
         Command(
             HIDE,
-            "Hide or show",
+            HIDE_TITLE,
             SELECTION,
             Icons.Outlined.VisibilityOff,
             forSelection = true,
             available = { it.onPart { session -> !session.selectedShown().isEmpty() } },
+            looks = { workspace ->
+                workspace.front?.takeIf { it.view.isHidden(it.selectedShown()) }?.let { Look(SHOW_TITLE, Icons.Outlined.Visibility) }
+            },
         ) { it.session.view.toggleHidden(it.session.selectedShown()) },
         Command(
             ISOLATE,
-            "Isolate",
+            ISOLATE_TITLE,
             SELECTION,
             Icons.Outlined.CenterFocusStrong,
             forSelection = true,
-            available = { it.onPart { session -> !session.selectedShown().isEmpty() } },
-        ) { it.session.view.isolate(it.session.selectedShown()) },
+            available = { it.onPart { session -> session.view.isolated || !session.selectedShown().isEmpty() } },
+            looks = { workspace ->
+                workspace.front?.takeIf { session ->
+                    session.selectedShown().let { it.isEmpty() || session.view.isIsolated(it) } && session.view.isolated
+                }?.let { Look(STOP_ISOLATING, Icons.Outlined.CenterFocusWeak) }
+            },
+        ) { workspace ->
+            val shown = workspace.session.selectedShown()
+            if (shown.isEmpty()) workspace.session.view.stopIsolating() else workspace.session.view.isolate(shown)
+        },
         Command(
             SELECT_FEATURE,
             "Select the element that made it",
@@ -507,7 +540,7 @@ object Commands {
         ) { it.session.view.select(Selection.Feature(checkNotNull(featureOf(it.session.view.selection)))) },
     ) + listOf(
         Triple(FILLET, BlendShape.FILLET, Icons.Outlined.RoundedCorner),
-        Triple(CHAMFER, BlendShape.CHAMFER, Icons.Outlined.ChangeHistory),
+        Triple(CHAMFER, BlendShape.CHAMFER, Glyphs.Chamfer),
     ).map { (id, shape, icon) ->
         Command(
             id,
@@ -523,7 +556,7 @@ object Commands {
             SHELL,
             "Shell",
             CREATE,
-            Icons.Outlined.Inventory2,
+            Glyphs.Shell,
             forSelection = true,
             available = { it.onPart { session -> session.pickedFaces().isNotEmpty() || session.pickedBodies().isNotEmpty() } },
         ) { it.session.shell(it.session.pickedFaces(), it.session.pickedBodies()) },
@@ -610,6 +643,9 @@ object Commands {
         },
         placing(POINT_AT_CORNER, "Construction point here", iconOf(Datum.Point()), "point") { part ->
             part.pickedPoints().singleOrNull()?.let(ConstructionPicks::pointAt)
+        },
+        placing(POINT_AT_CENTRE, "Construction point at the centre", iconOf(Datum.Point()), "point") { part ->
+            ConstructionPicks.centreOf(part)?.let(ConstructionPicks::pointAt)
         },
     ) + StandardView.entries.map { view ->
         Command(viewCommand(view), "${view.title} view", VIEW, Icons.Outlined._3dRotation, available = { it.hasPart() }) {

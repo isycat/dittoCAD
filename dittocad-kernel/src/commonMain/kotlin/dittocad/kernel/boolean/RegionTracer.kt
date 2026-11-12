@@ -6,6 +6,7 @@ import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.ends
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -116,7 +117,7 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
     private fun group(loops: List<Loop>): List<List<Loop>> {
         val sign = if (forward) 1 else -1
         val traced = loops.map { loop ->
-            val polyline = loop.parameterPolyline(surface)
+            val polyline = loop.parameterPolyline(surface, forward)
             val low = Vec2(polyline.minOf { it.x }, polyline.minOf { it.y })
             val high = Vec2(polyline.maxOf { it.x }, polyline.maxOf { it.y })
             Traced(loop, polyline.windings(surface.periodU) * sign, parameterArea(polyline) * sign, low, high)
@@ -138,11 +139,22 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         return regions.mapIndexed { index, region -> (region + homes[index].orEmpty()).map(Traced::loop) }
     }
 
-    /** Rings around a periodic surface, paired from the bottom: each lower boundary with the upper one above it. */
+    /**
+     * Rings around a periodic surface, paired from the bottom: each lower boundary with the upper one above it. Where
+     * the surface closes to a point, as a cone at its apex, a band may run to that point and have no ring there: the
+     * lowest ring, if it is an upper one, has its band end at a closing below it, and the highest, if a lower one, at a
+     * closing above it.
+     */
     private fun pairRings(rings: List<Traced>): List<List<Traced>> {
         if (rings.isEmpty()) return emptyList()
         // One edge used from both sides gives two rings at one height: the band below ends before the band above starts.
-        val ordered = rings.sortedWith(compareBy(heights(), { it.windings }))
+        val height = heights()
+        val sorted = rings.sortedWith(compareBy(height, { it.windings }))
+        val closings = surface.ends().map { surface.scan(0.0).height(it.point) }
+        val openBelow = sorted.first().windings < 0 && closings.any { it < height(sorted.first()) }
+        val openAbove = sorted.last().windings > 0 && closings.any { it > height(sorted.last()) }
+        val single = listOfNotNull(sorted.first().takeIf { openBelow }, sorted.last().takeIf { openAbove }).distinct()
+        val ordered = sorted - single.toSet()
         if (ordered.size % 2 != 0) {
             fail(
                 FailureKind.OPEN_BOUNDARY,
@@ -159,6 +171,12 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
                 )
             }
             listOf(lower, upper)
+        } + single.map { ring ->
+            // Its band runs on to the closing: its parameter box does too, so the holes in the band are looked for there.
+            val levels = surface.ends().map { it.level }
+            val low = Vec2(ring.low.x, minOf(ring.low.y, levels.min()))
+            val high = Vec2(ring.high.x, maxOf(ring.high.y, levels.max()))
+            listOf(Traced(ring.loop, ring.windings, ring.area, low, high))
         }
     }
 

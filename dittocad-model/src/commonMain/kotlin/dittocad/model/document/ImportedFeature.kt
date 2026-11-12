@@ -1,5 +1,6 @@
 package dittocad.model.document
 
+import dittocad.code.Frontend
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -21,4 +22,6 @@ data class ImportedFeature(
 ) : FeatureDefinition {
     override fun toString(): String =
         "Imported(file=$file, step=${step.length} characters #${step.hashCode()}, placing=$placing, origin=$origin)"
+
+    override fun namesRead(scripts: Frontend?): Set<String> = origin.flatMap(::namesIn).toSet()
 }

@@ -152,27 +152,15 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     val failure: String? get() = workspace.notices.of(workspace.shown)?.takeIf { it.failed }?.text
 
     /**
-     * What opening a file is doing before its tab opens, stage by stage, told in the tab in front; null while no file is
-     * being opened. While one is, asking to open another does nothing: a slow file is never opened twice.
+     * Whether a file is being opened, from the moment it is asked for until its tab opens. While one is, asking to open
+     * another does nothing: a slow file is never opened twice.
      */
-    var opening: String? by mutableStateOf(null)
+    var opening: Boolean by mutableStateOf(false)
         private set
 
     fun request(request: FileRequest) {
-        if (opening != null && request.opens) return
+        if (opening && request.opens) return
         requests.trySend(request)
-    }
-
-    /** Says [stage] of opening a file in the tab in front, until the next stage, or until [stage] is null. */
-    private fun opening(stage: String?) {
-        val told = opening
-        opening = stage
-        val now = workspace.notices.of(workspace.shown)
-        if (stage != null) {
-            workspace.notices.notify(workspace.shown, Notice(stage, failed = false))
-        } else if (now != null && now.text == told && !now.failed) {
-            workspace.notices.dismiss(workspace.shown)
-        }
     }
 
     /** Does what is requested, in order, for as long as the window that calls it shows. */
@@ -184,11 +172,13 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         try {
             performing(request)
         } finally {
-            if (opening != null) opening(null)
+            opening = false
         }
     }
 
     private suspend fun performing(request: FileRequest) {
+        // Opening shows it is under way from the moment it is asked for.
+        if (request.opens) opening = true
         try {
             when (request) {
                 FileRequest.Open -> files.pick()?.let { show(it) }
@@ -221,7 +211,6 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     private suspend fun openAt(place: String) {
         val placed = files as? PlacedFiles ?: return
         workspace.documents.firstOrNull { it.place == place }?.let { open -> return workspace.show(Tab.Part(open)) }
-        opening("Reading ${place.substringAfterLast('/').substringAfterLast('\\')}")
         show(placed.read(place))
     }
 
@@ -313,7 +302,6 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
             }
             FileForm.STL, FileForm.THREE_MF -> throw FileFailure("${file.name} is a mesh, which dittoCAD writes for printing")
             FileForm.STEP, FileForm.STEPX -> {
-                opening("Finding the solids in ${file.name}")
                 var opened = readStep(file)
                 // A .step that carries a document, as one renamed from .stepx to publish it, opens as either (report 299).
                 if (file.form == FileForm.STEP && opened.embedded) {
@@ -325,8 +313,8 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
                 opened.document to file.place?.takeIf { opened.embedded }
             }
         }
-        // The new tab tells how its making and meshing go from here.
-        opening(null)
+        // The new tab shows how its making and meshing go from here.
+        opening = false
         val session = Session(document, file.name, place, workspace.evaluations)
         // A document of several parts opens as a whole; one of a single part opens in that part.
         if (session.document.parts.size > 1) session.view.enterPart(null)

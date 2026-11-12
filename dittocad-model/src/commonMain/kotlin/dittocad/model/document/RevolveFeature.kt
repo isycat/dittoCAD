@@ -1,5 +1,6 @@
 package dittocad.model.document
 
+import dittocad.code.Frontend
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -15,4 +16,11 @@ data class RevolveFeature(
     val axis: RevolveAxis = RevolveAxis.OfSketch(SketchDirection.Y),
     val angle: String = "360 deg",
     override val operation: Operation = Operation.NewBody,
-) : FeatureDefinition
+) : FeatureDefinition {
+
+    override fun withOperation(operation: Operation): RevolveFeature = copy(operation = operation)
+
+    override fun namesRead(scripts: Frontend?): Set<String> = namesIn(angle)
+
+    override val sketchesRead: List<FeatureId> get() = listOfNotNull((profile as? ProfileDefinition.Sketched)?.sketch)
+}

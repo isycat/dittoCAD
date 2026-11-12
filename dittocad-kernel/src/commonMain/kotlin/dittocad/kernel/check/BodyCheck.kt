@@ -1,5 +1,6 @@
 package dittocad.kernel.check
 
+import dittocad.kernel.Tasks
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.exact.Predicates
 import dittocad.kernel.geometry.Line
@@ -29,16 +30,25 @@ data class Finding(val said: Message, val at: Vec3? = null, val faces: List<Face
 
 /** Structural and geometric checks every solid must pass. An empty list means the body is a valid closed solid. */
 object BodyCheck {
-    fun findings(body: Body, tolerance: Tolerance = Tolerance.DEFAULT): List<Finding> {
+    /** What is wrong with [body]. What is checked of each face alone is [tasks]' work: a face's check shares nothing with another's. */
+    fun findings(body: Body, tolerance: Tolerance = Tolerance.DEFAULT, tasks: Tasks = Tasks.ONE_BY_ONE): List<Finding> {
         if (body.isEmpty) return emptyList()
+        val alone = tasks.all(
+            body.faces.map { face ->
+                { Alone(geometry(face, tolerance), simpleBoundary(face), boundedArea(face, tolerance)) }
+            },
+        )
         return closedLoops(body) +
             edgeUses(body, tolerance) +
-            geometry(body, tolerance) +
-            simpleBoundaries(body) +
-            boundedAreas(body, tolerance) +
+            alone.flatMap { it.offEdges } +
+            alone.mapNotNull { it.crossing } +
+            alone.mapNotNull { it.noArea } +
             euler(body) +
             orientation(body, tolerance)
     }
+
+    /** What one face's own check found: its edges off its surface, its boundary crossing itself, its boundary bounding no area. */
+    private class Alone(val offEdges: List<Finding>, val crossing: Finding?, val noArea: Finding?)
 
     private fun closedLoops(body: Body): List<Finding> = body.faces.flatMap { face ->
         face.loops.flatMap { loop ->
@@ -75,12 +85,10 @@ object BodyCheck {
         }
     }
 
-    private fun geometry(body: Body, tolerance: Tolerance): List<Finding> = body.faces.flatMap { face ->
-        face.edges.mapNotNull { edge ->
-            val gap = abs(face.surface.signedDistance(edge.midpoint))
-            Finding(Message.say("an edge lies {} off ${face.name}", Message.Size.Length(gap)), edge.midpoint, listOf(face.name))
-                .takeIf { gap > tolerance.linear }
-        }
+    private fun geometry(face: Face, tolerance: Tolerance): List<Finding> = face.edges.mapNotNull { edge ->
+        val gap = abs(face.surface.signedDistance(edge.midpoint))
+        Finding(Message.say("an edge lies {} off ${face.name}", Message.Size.Length(gap)), edge.midpoint, listOf(face.name))
+            .takeIf { gap > tolerance.linear }
     }
 
     /**
@@ -88,8 +96,8 @@ object BodyCheck {
      * neighbours in one loop pass through each other. A face whose boundary does bounds no region, however well its
      * edges are used: a contact line run through a notch makes one. Curved edges are not tested here.
      */
-    private fun simpleBoundaries(body: Body): List<Finding> = body.faces.mapNotNull { face ->
-        val plane = face.surface as? Plane ?: return@mapNotNull null
+    private fun simpleBoundary(face: Face): Finding? {
+        val plane = face.surface as? Plane ?: return null
         val pieces = face.loops.flatMapIndexed { ring, loop ->
             loop.coedges.mapIndexedNotNull { index, use ->
                 Piece(ring, index, loop.coedges.size, plane.parameters(use.startVertex.position), plane.parameters(use.endVertex.position))
@@ -103,24 +111,26 @@ object BodyCheck {
                 minOf(it.from.x, it.to.x) <= reach
             }.firstOrNull { first.crosses(it) }?.let { first }
         }
-        crossing?.let { Finding("the boundary of ${face.name} crosses itself", plane.point((it.from + it.to) * HALF), listOf(face.name)) }
+        return crossing?.let {
+            Finding("the boundary of ${face.name} crosses itself", plane.point((it.from + it.to) * HALF), listOf(face.name))
+        }
     }
 
     /**
-     * Every face's loops bound an area on its surface. A boundary that runs the wrong way round its face, or the long
+     * A face's loops bound an area on its surface. A boundary that runs the wrong way round its face, or the long
      * way round a surface that closes on itself, bounds what is left of the surface instead, and its area comes out
      * less than nothing: every edge of such a face can be used rightly and lie on it, and the solid's volume still be
      * wrong. Where the surface is a formula the area is integrated; where its points are found by a search, as a
      * B-spline's, the integral would cost more than all the rest of the check, and the area is read in the surface's
      * parameters from a few points of each edge. A searched surface that closes to a point is not asked.
      */
-    private fun boundedAreas(body: Body, tolerance: Tolerance): List<Finding> = body.faces.mapNotNull { face ->
+    private fun boundedArea(face: Face, tolerance: Tolerance): Finding? {
         val bounds = when {
             !face.surface.isSearched -> face.boundedArea() >= -tolerance.linear * face.bounds.size.length
             face.surface.closings().isNotEmpty() -> true
             else -> outcomeOf { face.parameterArea() }.orNull()?.let { it >= 0.0 } ?: true
         }
-        Finding(
+        return Finding(
             "the boundary of ${face.name} bounds no area: it runs the wrong way round the face, or the long way round its surface",
             face.bounds.center,
             listOf(face.name),

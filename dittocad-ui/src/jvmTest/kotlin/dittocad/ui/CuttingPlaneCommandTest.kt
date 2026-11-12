@@ -7,7 +7,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
@@ -60,7 +59,7 @@ class CuttingPlaneCommandTest {
     }
 
     @Test
-    fun aPickedPlaneBecomesACuttingPlaneItselfAndItsPiecesAreListedAfterIt() = runComposeUiTest {
+    fun aPickedPlaneBecomesACuttingPlaneItselfAndItsPiecesAreListedAfterIt() = uiTest {
         val session = blockAndPlane()
         val workspace = Workspace(session)
         assertFalse(workspace.available(Commands.CUTTING_PLANE), "not without a plane picked")
@@ -90,7 +89,7 @@ class CuttingPlaneCommandTest {
     }
 
     @Test
-    fun aPieceEditedOnItsOwnIsListedUnderItsPiece() = runComposeUiTest {
+    fun aPieceEditedOnItsOwnIsListedUnderItsPiece() = uiTest {
         val session = blockAndPlane()
         session.view.select(Selection.Feature(plane))
         Workspace(session).runCommand(Commands.CUTTING_PLANE)
@@ -105,7 +104,7 @@ class CuttingPlaneCommandTest {
     }
 
     @Test
-    fun theRowOfASideThatCameApartSelectsAllItsPiecesAndHidesThemTogether() = runComposeUiTest {
+    fun theRowOfASideThatCameApartSelectsAllItsPiecesAndHidesThemTogether() = uiTest {
         // A base with a post at each end, the plane z = 8 across the posts: two tops come off in front of it.
         val base = ExtrudeFeature(ProfileDefinition.Rectangle("30 mm", "10 mm"), "5 mm")
         fun post(x: String) = ExtrudeFeature(
@@ -146,7 +145,7 @@ class CuttingPlaneCommandTest {
     }
 
     @Test
-    fun anyVolumeCutInTwoGoesOnAsOnePerPieceWhenItsPiecesAreSeparate() = runComposeUiTest {
+    fun anyVolumeCutInTwoGoesOnAsOnePerPieceWhenItsPiecesAreSeparate() = uiTest {
         val bar = ExtrudeFeature(ProfileDefinition.Rectangle("30 mm", "10 mm"), "10 mm")
         val slot = ExtrudeFeature(
             ProfileDefinition.Rectangle("10 mm", "30 mm"),

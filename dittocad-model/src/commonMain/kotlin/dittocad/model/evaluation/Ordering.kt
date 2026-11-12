@@ -25,15 +25,12 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.TargetScope
-import dittocad.model.document.repeated
-import dittocad.model.document.repeatedBody
-import dittocad.model.document.targets
 
 /** How a feature changes the model, which decides its place where dependencies leave a choice. */
 private enum class Effect { CREATES, ADDS, INTERSECTS, REMOVES, DRAFTS, BLENDS, SHELLS, COPIES, SPLITS }
 
-// A draft tilts walls before blends round their edges, and a shell hollows what blends and the rest made; a copy of a
-// whole body comes after even that.
+// Where neither dependencies nor the order they were made in says (featureNeeds): a draft tilts walls before blends
+// round their edges, and a shell hollows what blends and the rest made; a copy of a whole body comes after even that.
 // A sketch makes nothing and is solved before any feature applies; it never takes a place among them. A press-pull
 // moves a face where the features it depends on left it, with what adds material, before cuts take any away. A blend
 // rounds the edges the rest left, after all of those. A pattern or a mirror of a whole body copies it as every other
@@ -72,14 +69,6 @@ internal val Feature.planeOn: FaceLink? get() = ((definition as? ConstructionFea
 /** The face a feature reads as the features made before it leave it: a linked extrusion's, a plane on a face's. */
 internal val Feature.faceRead: FaceLink? get() = link ?: planeOn
 
-/** The faces a feature moves where they stand: a press-pull's face, a draft's faces. */
-private val Feature.facesMoved: List<FaceReference>
-    get() = when (val definition = definition) {
-        is FaceMoveFeature -> listOf(definition.face)
-        is DraftFeature -> definition.faces
-        else -> emptyList()
-    }
-
 /** The face an extrusion's profile is linked to, if it is. */
 internal val Feature.link: FaceLink? get() = ((definition as? ExtrudeFeature)?.profile as? ProfileDefinition.Face)?.link
 
@@ -96,6 +85,7 @@ internal fun Feature.dependencies(): Set<FeatureId> = scope?.include?.map {
             blend.bodies.map { it.creator }
     }.orEmpty() +
     faceRead?.let { featuresIn(FaceReference(it.made)) + it.body.creator }.orEmpty() +
+    definition.faceLinksRead.flatMap { featuresIn(FaceReference(it.made)) + it.body.creator } +
     listOfNotNull(definition.repeated, ((definition as? ExtrudeFeature)?.extent as? Extent.UpTo)?.plane) +
     // An edit of one piece of a split comes after the plane that made it.
     listOfNotNull((definition as? FaceMoveFeature)?.body?.creator) +
@@ -133,7 +123,7 @@ internal val Feature.faceLinks: List<FaceLink>
         link,
         ((definition as? ExtrudeFeature)?.extent as? Extent.UpToFace)?.link,
         (planeRead as? PlaneReference.Face)?.link,
-    )
+    ) + definition.faceLinksRead
 
 /**
  * The order the steps of scope [element] of [part] go in, and its features caught in a dependency cycle. Dependencies
@@ -203,18 +193,21 @@ internal fun scopeOrder(part: Part, element: ElementId?, alsoNeeds: (Feature) ->
 /**
  * What placed the faces each feature reads, which it comes after whatever their priorities (owner reports 314, 315): an
  * edge lies where its two faces do, and a face where its moves leave it. Every face move or draft of a face it blends
- * round, opens or reads by link, or of any face of a volume it blends or hollows whole; a draft comes after the face
- * moves of its faces, and a face move reads none. So a chamfer of an extended face's edge comes after the extension
- * however either was added or listed, and the same elements give the same shape.
+ * round or reads by link, or of any face of a volume it blends whole; a shell comes after the face moves of every
+ * face of the volumes it hollows, a draft after those of its faces, and a face move reads none. So a chamfer of an
+ * extended face's edge comes after the extension, and a shell's walls keep their thickness round a face pulled out,
+ * however either was added or listed, and the same elements give the same shape. A shell and a draft of the same
+ * volume go by which was made first, as a shell and a blend do ([featureNeeds], owner report 374): walls of one
+ * thickness tilted with the draft before the shell, or the outside alone tilted after it.
  */
 private fun placers(active: List<Feature>): (Feature) -> List<FeatureId> {
-    val placing = active.flatMap { feature -> feature.facesMoved.map { feature to it } }
+    val placing = active.flatMap { feature -> feature.definition.facesMoved.map { feature to it } }
     if (placing.isEmpty()) return { emptyList() }
     fun of(faces: List<Pair<Feature, FaceReference>>, face: String) =
         faces.filter { baseOf(FaceName(it.second.value)) == baseOf(FaceName(face)) }.map { it.first.id }
     val moves = placing.filter { it.first.definition is FaceMoveFeature }
     fun ofFace(face: String) = of(placing, face)
-    fun ofBody(body: BodyId) = placing.filter { (feature, face) ->
+    fun ofBody(faces: List<Pair<Feature, FaceReference>>, body: BodyId) = faces.filter { (feature, face) ->
         body.creator in featuresIn(face) || (feature.definition as? FaceMoveFeature)?.body == body
     }.map { it.first.id }
     return { feature ->
@@ -223,17 +216,21 @@ private fun placers(active: List<Feature>): (Feature) -> List<FeatureId> {
             is DraftFeature -> definition.faces.flatMap { of(moves, it.value) }
             is BlendFeature ->
                 definition.edges.flatMap { ofFace(it.first.value) + ofFace(it.second.value) } +
-                    definition.faces.flatMap { ofFace(it.value) } + definition.bodies.flatMap(::ofBody)
-            is ShellFeature -> definition.open.flatMap { ofFace(it.value) } + definition.bodies.flatMap(::ofBody)
+                    definition.faces.flatMap { ofFace(it.value) } + definition.bodies.flatMap { ofBody(placing, it) }
+            // Its walls lie within every outside face of the volumes it hollows, those it opens through or names.
+            is ShellFeature ->
+                (definition.bodies + definition.open.flatMap(::featuresIn).map { BodyId.of(it) }).distinct().flatMap { ofBody(moves, it) }
             else -> emptyList()
         } + feature.faceLinks.flatMap { ofFace(it.made) }
     }
 }
 
 /**
- * What each of [active] needs before it: its dependencies, and for a feature extruding a linked face, the features made
- * before it that could change the face's body, those of its body's scope and the scopes around that, that add, cut,
- * intersect, move or blend, less any that build on it.
+ * What each of [active] needs before it: its dependencies, and for a feature that reads faces or bodies as the features
+ * made before it leave them (one extruding a linked face, a blend, a shell, a draft), the features made before it that
+ * could change those bodies, those of their scopes and the scopes around them, that add, cut, intersect, move, draft,
+ * blend or hollow, less any that build on it. So a blend, shell or draft picked on the model as it stands applies to
+ * what was picked on (owner reports 367, 374); only a lower priority, the user's own say, puts it before one of them.
  */
 private fun featureNeeds(part: Part, active: List<Feature>, alsoNeeds: (Feature) -> List<FeatureId>): Map<FeatureId, Set<FeatureId>> {
     val ids = active.map { it.id }.toSet()
@@ -241,28 +238,43 @@ private fun featureNeeds(part: Part, active: List<Feature>, alsoNeeds: (Feature)
     val base = active.associate { feature ->
         feature.id to (feature.dependencies() + alsoNeeds(feature) + placing(feature)).filter { it in ids && it != feature.id }.toSet()
     }
-    val linked = active.filter { it.faceRead != null }
+    val linked = active.filter { it.faceRead != null || it.definition.facesRead.isNotEmpty() || it.definition.bodiesRead.isNotEmpty() }
     if (linked.isEmpty()) return base
     val neededBy = base.entries.flatMap { (id, needed) -> needed.map { it to id } }.groupBy({ it.first }, { it.second })
     val made = active.withIndex().associate { (index, feature) -> feature.id to index }
     val byId = active.associateBy { it.id }
+    val buildingOn = HashMap<ElementId, Set<FeatureId>>()
+    // An element is made on its own and then taken in: a feature within it cannot follow one outside it that builds on
+    // what the element holds, as a shell at the part's level of a body the element makes. The element comes first.
+    val takenInFirst = { feature: Feature, other: Feature ->
+        val around = feature.element?.let { listOf(it) + part.ancestors(it) }.orEmpty()
+        val at = around.indexOf(other.element)
+        // The element of the other's level that holds the feature: taken in there as one step.
+        val step = if (other.element == null) around.lastOrNull() else around.getOrNull(at - 1)
+        step != null && other.id in buildingOn.getOrPut(step) {
+            val inside = part.within(step)
+            reachable(active.filter { it.element in inside }.map { it.id }) { neededBy[it].orEmpty() }
+        }
+    }
     return base + linked.associate { feature ->
-        val link = checkNotNull(feature.faceRead)
-        val bodyScope = byId[link.body.creator]?.element
-        val reaching = (listOfNotNull(bodyScope) + bodyScope?.let(part::ancestors).orEmpty()).toSet<ElementId?>() + null
-        val buildsOnIt = reachable(feature.id) { neededBy[it].orEmpty() }
+        val creators = listOfNotNull(feature.faceRead?.body?.creator) + feature.definition.facesRead.flatMap(::featuresIn) +
+            feature.definition.bodiesRead.map { it.creator }
+        val bodyScopes = creators.mapNotNull { byId[it]?.element }
+        val reaching = (bodyScopes + bodyScopes.flatMap(part::ancestors)).toSet<ElementId?>() + null
+        val buildsOnIt = reachable(listOf(feature.id)) { neededBy[it].orEmpty() }
+        // Priority stays the user's say: a blend moved before the shell by priority is not held after it.
         val earlier = active.filter {
             made.getValue(it.id) < made.getValue(feature.id) && it.effect != Effect.CREATES && it.element in reaching &&
-                it.id !in buildsOnIt
+                it.id !in buildsOnIt && (feature.faceRead != null || it.priority <= feature.priority) && !takenInFirst(feature, it)
         }
         feature.id to base.getValue(feature.id) + earlier.map { it.id }
     }
 }
 
-/** The features reachable from [start] by [next], [start] among them. */
-private fun reachable(start: FeatureId, next: (FeatureId) -> List<FeatureId>): Set<FeatureId> {
-    val seen = hashSetOf(start)
-    val pending = ArrayDeque(listOf(start))
+/** The features reachable from any of [start] by [next], [start] among them. */
+private fun reachable(start: List<FeatureId>, next: (FeatureId) -> List<FeatureId>): Set<FeatureId> {
+    val seen = start.toHashSet()
+    val pending = ArrayDeque(start)
     while (pending.isNotEmpty()) next(pending.removeLast()).filter(seen::add).forEach(pending::addLast)
     return seen
 }

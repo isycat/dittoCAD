@@ -8,7 +8,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Anchor
@@ -108,7 +107,7 @@ class SnapLinkTest {
     }
 
     @Test
-    fun anArrowSnappedToACornerAsksAndAlwaysKeepsItThereAndInTheSettings() = runComposeUiTest {
+    fun anArrowSnappedToACornerAsksAndAlwaysKeepsItThereAndInTheSettings() = uiTest {
         sample.view.select(Selection.Feature(hole))
         val workspace = Workspace(sample)
         setContent { App(workspace) }
@@ -138,7 +137,7 @@ class SnapLinkTest {
     }
 
     @Test
-    fun theOriginPointDraggedOntoACornerLinksAtOnceWhenAlwaysIsChosen() = runComposeUiTest {
+    fun theOriginPointDraggedOntoACornerLinksAtOnceWhenAlwaysIsChosen() = uiTest {
         sample.view.select(Selection.Feature(hole))
         val workspace = Workspace(sample)
         workspace.modelling.choose(SnapLinking.ALWAYS)

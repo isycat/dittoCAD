@@ -7,7 +7,6 @@ import dittocad.ui.App
 import dittocad.ui.BrowserDocumentFiles
 import dittocad.ui.FileRequest
 import dittocad.ui.LoadLink
-import dittocad.ui.SampleModel
 import dittocad.ui.Session
 import dittocad.ui.StoragePreferences
 import dittocad.ui.UndeliveredKeys
@@ -20,7 +19,7 @@ import org.w3c.dom.events.MouseEvent
 /** The browser app: the same interface as the desktop's, filling the page. */
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalWasmJsInterop::class)
 fun main() {
-    val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), StoragePreferences(), BrowserDocumentFiles())
+    val workspace = Workspace(null, StoragePreferences(), BrowserDocumentFiles())
     // Leaving the page asks first, as the browser does, when a part has changes not saved.
     window.addEventListener("beforeunload") { event -> if (workspace.documents.any(Session::dirty)) event.preventDefault() }
     // The mouse's back and forward buttons step through what was picked in the app; the page stays where it is.

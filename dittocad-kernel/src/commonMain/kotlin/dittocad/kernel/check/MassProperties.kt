@@ -2,13 +2,18 @@ package dittocad.kernel.check
 
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.NormalFoot
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.closedSideSweep
 import dittocad.kernel.geometry.closings
@@ -22,6 +27,8 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** Volume, surface area and centroid of a solid, integrated over its exact faces. */
 data class MassProperties(val volume: Double, val area: Double, val centroid: Vec3) {
@@ -34,7 +41,7 @@ data class MassProperties(val volume: Double, val area: Double, val centroid: Ve
          * integrate them exactly there.
          */
         fun of(body: Body): MassProperties {
-            val total = body.faces.fold(Integrals.ZERO) { sum, face -> sum + face.boundaryIntegral() }
+            val total = body.faces.fold(Integrals.ZERO) { sum, face -> sum + face.boundaryIntegral(areaAlone = false) }
             val centroid = if (total.volume == 0.0) Vec3.ZERO else total.moment / total.volume
             return MassProperties(-total.volume, -total.area, centroid)
         }
@@ -46,18 +53,35 @@ data class MassProperties(val volume: Double, val area: Double, val centroid: Ve
  * boundary runs the wrong way round it, or once round a surface that closes on itself with no second ring to bound a
  * band with, comes out less than nothing.
  */
-internal fun Face.boundedArea(): Double = -boundaryIntegral().area
+internal fun Face.boundedArea(): Double = -boundaryIntegral(areaAlone = true).area
 
-/** The integrals one point, piece or face contributes: volume, area and the first moment `∫ p dV`. */
-private data class Integrals(val volume: Double, val area: Double, val moment: Vec3) {
-    operator fun plus(other: Integrals) = Integrals(volume + other.volume, area + other.area, moment + other.moment)
+/** The area of [this] face: what its loops bound on its surface. */
+fun Face.area(): Double = boundedArea()
 
-    operator fun times(factor: Double) = Integrals(volume * factor, area * factor, moment * factor)
+/**
+ * The area and the first moment of area `∫ p dA` of [this] face, by the integral its solid's are the sum of: their
+ * quotient is the face's centroid, and over several faces the sums' quotient is theirs.
+ */
+fun Face.areaMoments(): Pair<Double, Vec3> = boundaryIntegral(areaAlone = false).let { -it.area to -it.surfaceMoment }
 
-    /** Whether each integral differs from [other]'s by no more than [by] allows it: every part of the moment by `by.moment.x`. */
-    fun within(other: Integrals, by: Integrals): Boolean = abs(volume - other.volume) <= by.volume &&
-        abs(area - other.area) <= by.area &&
-        (moment - other.moment).largestComponent <= by.moment.x
+/** The integrals one point, piece or face contributes: volume, area, the first moment `∫ p dV` and `∫ p dA`. */
+private data class Integrals(val volume: Double, val area: Double, val moment: Vec3, val surfaceMoment: Vec3 = Vec3.ZERO) {
+    operator fun plus(other: Integrals) =
+        Integrals(volume + other.volume, area + other.area, moment + other.moment, surfaceMoment + other.surfaceMoment)
+
+    operator fun minus(other: Integrals) =
+        Integrals(volume - other.volume, area - other.area, moment - other.moment, surfaceMoment - other.surfaceMoment)
+
+    operator fun times(factor: Double) = Integrals(volume * factor, area * factor, moment * factor, surfaceMoment * factor)
+
+    /** Each integral's size, whichever way it counts. */
+    val sizes: Integrals get() = Integrals(abs(volume), abs(area), Vec3(abs(moment.x), abs(moment.y), abs(moment.z)))
+
+    /** Whether each integral differs from [other]'s by no more than [by] allows it. */
+    fun within(other: Integrals, by: Integrals): Boolean = (this - other).sizes.let {
+        it.volume <= by.volume && it.area <= by.area && it.moment.x <= by.moment.x && it.moment.y <= by.moment.y &&
+            it.moment.z <= by.moment.z
+    }
 
     companion object {
         val ZERO = Integrals(0.0, 0.0, Vec3.ZERO)
@@ -69,10 +93,12 @@ private fun Face.integrands(uv: Vec2): Integrals {
     val (du, dv) = surface.derivatives(uv)
     val element = du cross dv
     val p = surface.point(uv)
+    val area = if (forward) element.length else -element.length
     return Integrals(
         volume = (p dot element) / SPACE_DIMENSIONS,
-        area = if (forward) element.length else -element.length,
+        area = area,
         moment = Vec3(p.x * p.x * element.x, p.y * p.y * element.y, p.z * p.z * element.z) / 2.0,
+        surfaceMoment = p * area,
     )
 }
 
@@ -80,14 +106,44 @@ private fun Face.integrands(uv: Vec2): Integrals {
  * `∮ H(u, v) du` around every loop, with `H(u, v) = ∫ g(u, s) ds` from a fixed `s` to `v`, in the loops' stored
  * direction. The fixed `s` is where the surface closes to its one such point, if it has one, and 0 otherwise: a face
  * with a corner there has no edge along that side of its parameters, and H is nothing along it. A sphere closes to two
- * points: the side at a pole a loop passes through is integrated with the loop's edges ([closedSides]).
+ * points: the side at a pole a loop passes through is integrated with the loop's edges ([closedSides]). With
+ * [areaAlone] the volume and the moment are left out, and `H` is the surface's own formula where it has one.
  */
-private fun Face.boundaryIntegral(): Integrals = loops.fold(Integrals.ZERO) { sum, loop ->
-    loop.coedges.fold(sum) { inLoop, coedge -> inLoop + coedgeIntegral(coedge) } + closedSides(loop)
+private fun Face.boundaryIntegral(areaAlone: Boolean): Integrals = loops.fold(Integrals.ZERO) { sum, loop ->
+    loop.coedges.fold(sum) { inLoop, coedge -> inLoop + coedgeIntegral(coedge, areaAlone) } + closedSides(loop)
 }
 
-/** The v from which `H` is integrated. */
-private fun Face.baseLevel(): Double = surface.closings().singleOrNull()?.level ?: (surface as? BSplineSurface)?.spanV?.start ?: 0.0
+/**
+ * The area of the surface between the levels [base] and [uv]'s own, to each unit of u at [uv], less than nothing below
+ * [base]: what the rules across a surface sum to, where a formula gives it. Null for a surface with none, and for a
+ * torus narrower than its tube, which passes through itself.
+ */
+private fun Surface.areaAcross(base: Double, uv: Vec2): Double? = when (this) {
+    is Plane -> uv.y - base
+    is Cylinder -> radius * (uv.y - base)
+    is Cone -> sqrt(1.0 + slope * slope) * (widthsTo(uv.y) - widthsTo(base))
+    is Sphere -> radius * radius * (sin(uv.y) - sin(base))
+    is Torus -> (minor * (major * (uv.y - base) + minor * (sin(uv.y) - sin(base)))).takeIf { major >= minor }
+    else -> null
+}
+
+/** A cone's widths about its axis summed along it up to [level], counted as widths on either side of its apex. */
+private fun Cone.widthsTo(level: Double): Double = (radius + slope * level).let { width ->
+    if (slope == 0.0) abs(width) * level else width * abs(width) / (2.0 * slope)
+}
+
+/**
+ * The v from which `H` is integrated. On a surface that closes nowhere and runs straight along v it is the v of the
+ * face's first vertex: `H` is then no larger than the face, however far from it the surface is framed.
+ */
+private fun Face.baseLevel(): Double {
+    val closings = surface.closings()
+    val own = edges.firstOrNull()?.takeIf { closings.isEmpty() && surface.linearInV }
+    return own?.let { surface.parameters(it.startVertex.position).y }
+        ?: closings.singleOrNull()?.level
+        ?: (surface as? BSplineSurface)?.spanV?.start
+        ?: 0.0
+}
 
 /**
  * `∫ H du` along each side of the parameters where the surface closes to a point that [loop] passes through, other than
@@ -129,11 +185,10 @@ private fun Face.pieces(coedge: Coedge): List<Double> {
 /** The way [coedge] travels at parameter [t] of its curve. */
 private fun travel(coedge: Coedge, t: Double): Vec3 = coedge.edge.curve.derivative(t).let { if (coedge.forward) it else -it }
 
-private fun Face.coedgeIntegral(coedge: Coedge): Integrals {
+private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean): Integrals {
     val curve = coedge.edge.curve
     val from = coedge.startParameter
     val to = coedge.endParameter
-    val across = if (surface.linearInV) TWO_POINT else EIGHT_POINT
     val patch = surface as? BSplineSurface
     if (patch != null && acrossU(patch)) return patchAcrossU(patch, curve, from, to)
     val base = baseLevel()
@@ -143,16 +198,23 @@ private fun Face.coedgeIntegral(coedge: Coedge): Integrals {
             val tangent = curve.derivative(t)
             val uv = surface.parameters(curve.point(t))
             val du = surface.uRate(uv, tangent)
+            val area = if (areaAlone && du != 0.0) surface.areaAcross(base, uv) else null
             when {
                 du == 0.0 -> Integrals.ZERO
-                surface.linearInV -> gauss(base, uv.y, across) { v -> integrands(Vec2(uv.x, v)) } * du
-                // Each of its pieces along v is a polynomial, or a quotient of two: the rule runs over each in turn.
-                patch != null -> (listOf(base) + patch.breaksV.filter { it > base && it < uv.y } + uv.y).zipWithNext()
-                    .fold(Integrals.ZERO) { sum, (low, high) -> sum + gauss(low, high, across) { v -> integrands(Vec2(uv.x, v)) } } * du
-                else -> acrossFrom(base, uv.y, across) { v -> integrands(Vec2(uv.x, v)) } * du
+                area != null -> Integrals(0.0, (if (forward) area else -area) * du, Vec3.ZERO)
+                else -> across(base, uv, patch) * du
             }
         }
     }
+}
+
+/** `H` at [uv] from [base], by a rule across the surface. */
+private fun Face.across(base: Double, uv: Vec2, patch: BSplineSurface?): Integrals = when {
+    surface.linearInV -> gauss(base, uv.y, TWO_POINT) { v -> integrands(Vec2(uv.x, v)) }
+    // Each of its pieces along v is a polynomial, or a quotient of two: the rule runs over each in turn.
+    patch != null -> (listOf(base) + patch.breaksV.filter { it > base && it < uv.y } + uv.y).zipWithNext()
+        .fold(Integrals.ZERO) { sum, (low, high) -> sum + gauss(low, high, EIGHT_POINT) { v -> integrands(Vec2(uv.x, v)) } }
+    else -> acrossFrom(base, uv.y, EIGHT_POINT) { v -> integrands(Vec2(uv.x, v)) }
 }
 
 /**
@@ -257,19 +319,31 @@ private fun Face.along(curve: Curve, a: Double, b: Double, f: (Double) -> Integr
 private fun Face.agreed(): Integrals {
     val area = bounds.size.let { it dot it }
     val reach = maxOf(bounds.min.length, bounds.max.length)
-    return Integrals(area * reach, area, Vec3.X * (area * reach * reach)) * AGREED
+    return Integrals(area * reach, area, Vec3(1.0, 1.0, 1.0) * (area * reach * reach)) * AGREED
 }
 
 /**
  * The integral of [f] from [a] to [b] by the 16-point rule, taken when the 8-point rule gives the same to within
- * [agreed]: the two only agree where the rule has converged. Where they differ, as across a place where [f] is not
- * smooth or along a piece that winds far round its surface, each half is integrated so, to [halvings] deep.
+ * [agreed], or to within [AGREED] of the sizes of what the rule summed: the two only agree where the rule has
+ * converged, and no nearer than its own sums are rounded, which are far larger than the face where the surface's
+ * parameters are counted from far off. Where they differ, as across a place where [f] is not smooth or along a piece
+ * that winds far round its surface, each half is integrated so, to [halvings] deep.
  */
 private fun settled(a: Double, b: Double, halvings: Int, agreed: Integrals, f: (Double) -> Integrals): Integrals {
-    val fine = gauss(a, b, SIXTEEN_POINT, f)
-    if (halvings == 0 || gauss(a, b, EIGHT_POINT, f).within(fine, agreed)) return fine
+    val (fine, sizes) = sized(a, b, SIXTEEN_POINT, f)
+    if (halvings == 0 || gauss(a, b, EIGHT_POINT, f).within(fine, agreed + sizes * AGREED)) return fine
     val middle = (a + b) * 0.5
     return settled(a, middle, halvings - 1, agreed, f) + settled(middle, b, halvings - 1, agreed, f)
+}
+
+/** The integral of [f] from [a] to [b] by [rule], and the same of the sizes of what [f] gives: how large the sums were. */
+private fun sized(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: (Double) -> Integrals): Pair<Integrals, Integrals> {
+    val half = (b - a) * 0.5
+    val mid = (a + b) * 0.5
+    return rule.fold(Integrals.ZERO to Integrals.ZERO) { (sum, sizes), (x, w) ->
+        val (above, below) = f(mid + half * x) to f(mid - half * x)
+        (sum + (above + below) * w) to (sizes + (above.sizes + below.sizes) * w)
+    }.let { (sum, sizes) -> sum * half to sizes * abs(half) }
 }
 
 /** Two rules this near, as a share of what a face could add, have converged: rounding alone leaves them a thousandth of this apart. */

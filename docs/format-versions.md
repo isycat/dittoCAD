@@ -38,3 +38,5 @@ that lands out of order is fine: a reader accepts every version up to the newest
 | 49 | One script type for volumes: what `box(...)`, a Boolean and a declared volume give is a `Volume`; scripts that wrote `Solid` are read with it rewritten (report 277; reserved as 47, which 48 overtook) | Sizes and see-through | landed |
 | 50 | Display places per document: how many places after the point its lengths and angles show, 3 (the micrometre) to 6 (report 317; reserved as 46) | Sizes and see-through | landed |
 | 51 | Sketch curves that use a model edge: a curve held where an edge of the model lies, seen square to the sketch, following it as the model changes until unlinked (report 352) | Sketch outlines and offset | landed |
+| 52 | Code features read faces: a code feature's `inputs` bind the faces its script declares with `val wall by face()` to links, read where its plane lies as `wall.x`, `wall.y`, `wall.z` | Check features are modular enough | landed |
+| 53 | Equation curves in sketches: a curve a formula draws, y of x, x and y of t, or r of t, from its anchor, turned, its ends held where the formula puts them | Equation curve | reserved |

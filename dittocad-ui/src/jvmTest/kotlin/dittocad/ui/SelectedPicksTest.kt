@@ -7,7 +7,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performMultiModalInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
@@ -54,7 +53,7 @@ class SelectedPicksTest {
     }
 
     @Test
-    fun aSelectedBlendTakesAFaceOrAnEdgeWithShift() = runComposeUiTest {
+    fun aSelectedBlendTakesAFaceOrAnEdgeWithShift() = uiTest {
         val edge = EdgeReference(FaceReference("F1.bottom"), FaceReference("F1.side0"))
         val chamfer = BlendFeature(listOf(edge), "2 mm", BlendShape.CHAMFER)
         val (part, round) = Part().adding("block", block).first.adding("round", chamfer)
@@ -70,7 +69,7 @@ class SelectedPicksTest {
     }
 
     @Test
-    fun anEdgeAlongARoundStandsForWhatTheRoundBlends() = runComposeUiTest {
+    fun anEdgeAlongARoundStandsForWhatTheRoundBlends() = uiTest {
         val fillet = BlendFeature(emptyList(), "2 mm", BlendShape.FILLET, faces = listOf(FaceReference("F1.top")))
         val (part, round) = Part().adding("block", block).first.adding("round", fillet)
         val session = Session(part, "round edge")
@@ -83,7 +82,7 @@ class SelectedPicksTest {
     }
 
     @Test
-    fun aSelectedShellTakesAnOpeningWithShift() = runComposeUiTest {
+    fun aSelectedShellTakesAnOpeningWithShift() = uiTest {
         val hollow = ShellFeature("2 mm", listOf(FaceReference("F1.top")))
         val (part, shell) = Part().adding("block", block).first.adding("shell", hollow)
         val session = Session(part, "shell")

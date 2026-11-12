@@ -1,0 +1,44 @@
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+
+plugins {
+    alias(libs.plugins.kotlin.multiplatform)
+}
+
+kotlin {
+    jvmToolchain(libs.versions.jdk.get().toInt())
+    jvm()
+
+    @OptIn(ExperimentalWasmDsl::class)
+    wasmJs {
+        d8()
+    }
+
+    sourceSets {
+        commonMain.dependencies {
+            api(project(":dittocad-viewport"))
+            implementation("de.fabmax.kool:kool-core:0.20.0-SNAPSHOT")
+        }
+        jvmMain.dependencies {
+            // WebGPU on the desktop, through wgpu: D3D12, Vulkan or Metal underneath.
+            implementation("de.fabmax.kool:kool-backend-wgpu4k:0.20.0-SNAPSHOT")
+            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:${libs.versions.kotlinx.coroutines.get()}")
+            // Skia, as the app draws with it: frames read back are shown as its images.
+            api("org.jetbrains.skiko:skiko-awt:${libs.versions.skiko.get()}")
+        }
+        jvmTest.dependencies {
+            runtimeOnly(libs.skiko.windows)
+            implementation(kotlin("test"))
+            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:${libs.versions.kotlinx.coroutines.get()}")
+        }
+    }
+}
+
+tasks.named<Test>("jvmTest") {
+    systemProperty("java.awt.headless", "true")
+    // kool extracts its native libraries here rather than the machine's temp folder.
+    systemProperty("org.lwjgl.system.SharedLibraryExtractPath", layout.buildDirectory.dir("native").get().asFile.path)
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    // wgpu's native library, extracted once for every test JVM (the root build's wgpuLibrary).
+    dependsOn(rootProject.tasks.named("wgpuLibrary"))
+    systemProperty("java.library.path", rootProject.layout.buildDirectory.dir("native/wgpu").get().asFile.path)
+}

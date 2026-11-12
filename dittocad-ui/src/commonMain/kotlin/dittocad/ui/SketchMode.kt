@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.EquationCurve
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchCurve
@@ -22,7 +23,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /** What draws in a sketch being edited: picking, or one of the curves. */
-enum class SketchTool(val title: String, val places: Boolean = false) {
+enum class SketchTool(val title: String, val places: Boolean = false, val listed: Boolean = true) {
     SELECT("Select"),
     LINE("Line", places = true),
     RECTANGLE("Rectangle", places = true),
@@ -30,6 +31,9 @@ enum class SketchTool(val title: String, val places: Boolean = false) {
     ARC("Arc", places = true),
     TRIM("Trim"),
     FILLET("Fillet"),
+
+    /** Offsets the chain or loop of curves clicked; its button is the Offset command's, which offsets what is picked. */
+    OFFSET("Offset", listed = false),
 }
 
 /** A point or a curve of a sketch, as picked or under the pointer. */
@@ -227,6 +231,7 @@ fun curvePoints(curve: SketchCurve, solved: SolvedSketch): List<Vec2> {
             points[curve.end],
             solved.geometry.radii[curve.id] ?: curve.radius,
         )
+        is EquationCurve -> solved.geometry.traces[curve.id].orEmpty()
     }
 }
 

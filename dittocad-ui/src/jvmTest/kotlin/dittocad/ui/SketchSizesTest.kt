@@ -14,7 +14,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureDefinition
@@ -72,7 +71,7 @@ class SketchSizesTest {
     }
 
     @Test
-    fun aLineWithNoDimensionShowsWhatItMeasuresAndAClickMakesThatADimension() = runComposeUiTest {
+    fun aLineWithNoDimensionShowsWhatItMeasuresAndAClickMakesThatADimension() = uiTest {
         part.newSketch()
         workspace.runKeys("L")
         pointer().click(pixel(0.0, 0.0), adding = false)
@@ -91,7 +90,7 @@ class SketchSizesTest {
     }
 
     @Test
-    fun aMeasuredSizeOpensAtAMouseClickOnItsText() = runComposeUiTest {
+    fun aMeasuredSizeOpensAtAMouseClickOnItsText() = uiTest {
         part.newSketch()
         workspace.runKeys("L")
         pointer().click(pixel(0.0, 0.0), adding = false)
@@ -105,7 +104,7 @@ class SketchSizesTest {
     }
 
     @Test
-    fun eachOfARectanglesMeasuredSizesOpensAtAMouseClickAndBecomesItsOwnDimension() = runComposeUiTest {
+    fun eachOfARectanglesMeasuredSizesOpensAtAMouseClickAndBecomesItsOwnDimension() = uiTest {
         part.newSketch()
         workspace.runKeys("R")
         pointer().click(pixel(0.0, 0.0), adding = false)
@@ -151,21 +150,21 @@ class SketchSizesTest {
     }
 
     @Test
-    fun aDimensionsRightButtonPicksItAndItsMenuDeletesIt() = runComposeUiTest {
+    fun aDimensionsRightButtonPicksItAndItsMenuDeletesIt() = uiTest {
         dimensionedLine()
         setContent { App(workspace) }
         waitForIdle()
         onNodeWithTag("$DRIVEN_SIZE:Size 1").performMouseInput { click(center, MouseButton.Secondary) }
         waitForIdle()
         assertEquals(listOf<SketchItem>(SketchItem.Constraint(0)), part.view.sketch.picked, "the right button picks the dimension")
-        // The menu's Delete, opened over the panels, beside the sketch inspector's own.
-        onAllNodesWithText("Delete").assertCountEquals(2).onLast().performClick()
+        // The menu's Delete, opened over the panels; the inspector's own is its icon.
+        onAllNodesWithText("Delete").assertCountEquals(1).onLast().performClick()
         waitForIdle()
         assertTrue(definition().constraints.none { it is SketchConstraint.Distance }, "the menu's Delete takes it out")
     }
 
     @Test
-    fun aDimensionClickedIsPickedAndDeleteTakesItOutWithItsValueOpen() = runComposeUiTest {
+    fun aDimensionClickedIsPickedAndDeleteTakesItOutWithItsValueOpen() = uiTest {
         dimensionedLine()
         setContent { App(workspace) }
         waitForIdle()

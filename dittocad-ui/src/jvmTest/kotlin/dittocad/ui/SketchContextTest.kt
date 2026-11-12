@@ -5,7 +5,6 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.Part
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -14,7 +13,7 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalTestApi::class)
 class SketchContextTest {
     @Test
-    fun anOpenSketchIsTheLastStepOfTheEditingPathAndItsPartsStepLeavesIt() = runComposeUiTest {
+    fun anOpenSketchIsTheLastStepOfTheEditingPathAndItsPartsStepLeavesIt() = uiTest {
         val part = Session(Part(), "bracket")
         part.newSketch()
         val name = part.part.features.single().name

@@ -17,6 +17,7 @@ here is [`AGENTS.md`](AGENTS.md).
 | `dittocad-model` | Documents, parameters, features, evaluation order, target inference, caching, JSON format |
 | `dittocad-constraints` | Assembly relations, the placement solver, freedoms, conflicts, dragging |
 | `dittocad-viewport` | Camera, the CPU reference renderer, picking, the selection's sizes drawn on the model |
+| `dittocad-render` | The model drawn on the GPU with kool (WebGPU, through wgpu on the desktop): faces, edges, sheets, the grid and hidden faces, meshes uploaded once per body, highlights as per-face state; read back into the window on the desktop |
 | `dittocad-ui` | The interface, the same on every platform: compose-lib's title bar and palette, the theme, the panes, the viewport |
 | `dittocad-desktop` | The desktop app around it: the window, the opening card, the icons, the exe |
 | `dittocad-web` | The browser app around it: the page, served as the Kotlin compiler writes it |
@@ -28,7 +29,7 @@ Wasm in V8, Chrome's JavaScript engine, on its own. The same interface runs on t
 
 ## Building
 
-JDK 21 and checkouts of the `compose-lib` and `kotl` submodules (`git submodule update --init`); the Gradle wrapper fetches
+JDK 25 and checkouts of the `compose-lib`, `kotl` and `kool` submodules (`git submodule update --init`); the Gradle wrapper fetches
 everything else, V8 and Binaryen into `build/tools`. Nothing in the build uses Node, npm, Yarn or a bundler: the
 browser loads the compiler's own ES modules and Wasm, with Skia and js-joda beside them, all from Maven.
 
@@ -39,10 +40,20 @@ browser loads the compiler's own ES modules and Wasm, with Skia and js-joda besi
 ./gradlew ktlintFormat                 fix formatting
 ./gradlew :dittocad-desktop:run        the app in a window
 ./gradlew :dittocad-desktop:snapshot   the window and the opening card, drawn off-screen into build/snapshots
-./gradlew :dittocad-desktop:createExe  build/launch4j/dittoCAD.exe: one file, runs on an installed Java 21+
+./gradlew :dittocad-desktop:createExe  build/launch4j/dittoCAD.exe, with lib and the Java runtime it ships with beside it
 ./gradlew :dittocad-web:site           the browser app, built into dittocad-web/build/site
 ./gradlew :dittocad-web:serve          that site at http://localhost:8080, through the JDK's own file server
 ./gradlew :dittocad-bench:bench        timings, written to dittocad-bench/build/bench/results.md
+```
+
+Fast rounds while working, with the Gradle daemon (not `--no-daemon`): the first build in a fresh daemon takes 15 to
+50 s to start and configure; after that, configuration comes from its cache and lint and test workers stay warm.
+
+```
+./gradlew lint                                   every module, after a one-file change: about 3 to 7 s
+./gradlew :dittocad-ui:ktlintCheck :dittocad-ui:detekt    one module's lint: about 2 to 5 s
+./gradlew :dittocad-ui:jvmCheck                  one module's lint and JVM tests
+powershell -File tools\check.ps1                 the modules this branch changed and those that use them
 ```
 
 ## Hosting

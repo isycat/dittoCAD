@@ -7,7 +7,6 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
 import dittocad.model.document.BlendFeature
@@ -60,7 +59,7 @@ class ContextWholesTest {
     }
 
     @Test
-    fun aDoubleClickInABlendsContextTakesTheWholeVolumeInOneChange() = runComposeUiTest {
+    fun aDoubleClickInABlendsContextTakesTheWholeVolumeInOneChange() = uiTest {
         val edge = EdgeReference(FaceReference("F1.bottom"), FaceReference("F1.side0"))
         val chamfer = BlendFeature(listOf(edge), "2 mm", BlendShape.CHAMFER)
         val (part, round) = Part().adding("block", block).first.adding("round", chamfer)
@@ -79,7 +78,7 @@ class ContextWholesTest {
     }
 
     @Test
-    fun aDoubleClickInAPathsContextTakesEveryCurveJoinedToTheOneThere() = runComposeUiTest {
+    fun aDoubleClickInAPathsContextTakesEveryCurveJoinedToTheOneThere() = uiTest {
         val square = listOf(-2.0 to -2.0, 2.0 to -2.0, 2.0 to 2.0, -2.0 to 2.0)
         val upright = lines(square, closed = true).copy(plane = SketchPlane.XZ)
         val (withProfile, profile) = Part().adding("profile", SketchFeature(upright))
@@ -95,7 +94,7 @@ class ContextWholesTest {
     }
 
     @Test
-    fun aPatternsSourceIsPickedInItsContext() = runComposeUiTest {
+    fun aPatternsSourceIsPickedInItsContext() = uiTest {
         val (blocks, _) = Part().adding("a", block).first.adding("b", block.copy(origin = listOf("60 mm", "0 mm", "0 mm")))
         val (part, pattern) = blocks.adding(
             "pattern",

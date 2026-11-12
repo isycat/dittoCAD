@@ -203,8 +203,8 @@ internal class SketchPath private constructor(private val pieces: List<Piece>, v
                 if (sweep <= 0.0) sweep += FULL
                 Run(start, end, Round(centre, radius, from, sweep)) { Round(centre, radius, from + sweep, -sweep) }
             }
-            // A circle meets nothing: it is a path only on its own.
-            is SketchCurve.Circle -> null
+            // A circle meets nothing: it is a path only on its own. A curve a formula draws is not swept along yet.
+            else -> null
         }
 
         private const val FULL = 2 * kotlin.math.PI

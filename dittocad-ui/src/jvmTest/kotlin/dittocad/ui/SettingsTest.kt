@@ -10,7 +10,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,7 +19,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class SettingsTest {
     @Test
-    fun settingsHaveARailOfSectionsGeneralFirstThenKeybindings() = runComposeUiTest {
+    fun settingsHaveARailOfSectionsGeneralFirstThenKeybindings() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         workspace.openSettings()
         setContent { App(workspace) }
@@ -35,7 +34,7 @@ class SettingsTest {
     }
 
     @Test
-    fun settingsTurnTheOrthoLockOnAndSayHowFarOffFaceOnItLocksAndKeepBoth() = runComposeUiTest {
+    fun settingsTurnTheOrthoLockOnAndSayHowFarOffFaceOnItLocksAndKeepBoth() = uiTest {
         val preferences = RunPreferences()
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
         val session = checkNotNull(workspace.front)

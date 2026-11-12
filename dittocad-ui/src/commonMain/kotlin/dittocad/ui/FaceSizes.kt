@@ -2,6 +2,8 @@ package dittocad.ui
 
 import dittocad.code.ControlValue
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
@@ -24,15 +26,16 @@ import kotlin.math.abs
 enum class FaceSizes { OVERALL, EVERY_EDGE }
 
 /**
- * A flat face's main sizes, measured on its own edges, never a size of what it came from. Its straight edges are
- * grouped by the way they run and its arcs by their circle; each group counts for as much of the outline as it takes,
- * a straight group by its longest edge, a circle by its arcs' length. The two groups that count for most are its main
- * sizes, however much shorter the second is: usually its two ways across, one where it is round. A straight one is
- * drawn on its longest edge, set off outwards in the face's plane, where [over] ranks its line best, then higher on
- * the screen, [up]. Null for a face that is not flat.
+ * A face's main sizes, measured on its own edges, never a size of what it came from. Its straight edges are grouped by
+ * the way they run and its arcs by their circle; each group counts for as much of the outline as it takes, a straight
+ * group by its longest edge, a circle by its arcs' length. The two groups that count for most are its main sizes,
+ * however much shorter the second is: a flat face's two ways across, one where it is round; a cylinder's radius and
+ * height; a cone's two radii (owner report 372). A straight one is drawn on its longest edge, set off outwards in a
+ * flat face's plane or off a curved face, where [over] ranks its line best, then higher on the screen, [up]. Null for
+ * a face with no edges, as a whole sphere.
  */
 fun mainSizes(key: FaceKey, over: (Vec3) -> Over, up: Vec3, notation: Notation): List<Annotation>? =
-    mainGroups(key, notation)?.map { best(it.options, over, up, emptySet()) }
+    mainGroups(key, notation).takeIf { it.isNotEmpty() }?.map { best(it.options, over, up, emptySet()) }
 
 /**
  * Several picked faces' main sizes: each face's, but one for each size two of them share by an edge, which is then
@@ -41,7 +44,7 @@ fun mainSizes(key: FaceKey, over: (Vec3) -> Over, up: Vec3, notation: Notation):
 fun mainSizesOf(faces: List<FaceKey>, over: (Vec3) -> Over, up: Vec3, notation: Notation): List<Annotation> {
     val shared = faces.flatMap { it.face.edges.distinct() }.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
     val merged = mutableListOf<MainSize>()
-    faces.flatMap { mainGroups(it, notation).orEmpty() }.forEach { group ->
+    faces.flatMap { mainGroups(it, notation) }.forEach { group ->
         val same = merged.indexOfFirst { kept -> kept.options.any { (edge, _) -> edge != null && group.options.any { it.first === edge } } }
         if (same < 0) merged += group else merged[same] = MainSize(merged[same].counts, merged[same].options + group.options)
     }
@@ -51,10 +54,10 @@ fun mainSizesOf(faces: List<FaceKey>, over: (Vec3) -> Over, up: Vec3, notation: 
 /** One of a face's main sizes: how much of its outline it counts for, and each edge it can be drawn on with its size there. */
 private class MainSize(val counts: Double, val options: List<Pair<Edge?, Annotation>>)
 
-/** [key]'s main sizes, before each is given its place; null for a face that is not flat. */
-private fun mainGroups(key: FaceKey, notation: Notation): List<MainSize>? {
+/** [key]'s main sizes, before each is given its place. */
+private fun mainGroups(key: FaceKey, notation: Notation): List<MainSize> {
     val face = key.face
-    val plane = face.surface as? Plane ?: return null
+    val plane = face.surface as? Plane
     val straight = face.edges.filter { it.curve is Line }.groupBy { edge ->
         val along = (edge.endVertex.position - edge.startVertex.position).normalized()
         face.edges.filter { it.curve is Line }.map { (it.endVertex.position - it.startVertex.position).normalized() }
@@ -65,14 +68,15 @@ private fun mainGroups(key: FaceKey, notation: Notation): List<MainSize>? {
             edge to Annotation.Span(
                 edge.startVertex.position,
                 edge.endVertex.position,
-                outward(face, plane, edge),
+                plane?.let { outward(face, it, edge) } ?: face.normalAt(edge.midpoint),
                 notation.length(longest),
-                normal = face.normalAt(edge.midpoint),
+                normal = face.normalAt(edge.midpoint).takeIf { plane != null },
             )
         }
         MainSize(longest, options)
     }
-    val round = face.edges.filter { it.curve is Circle }.groupBy { (it.curve as Circle).let { c -> c.frame.origin.rounded() to c.radius } }
+    // Arcs of one size about one axis are one size: a cylinder's two rims, a flat face's arcs of one circle.
+    val round = face.edges.filter { it.curve is Circle }.groupBy { (it.curve as Circle).let { c -> axisKey(c) to c.radius } }
         .values.map { arcs ->
             val circle = arcs.first().curve as Circle
             val sweep = arcs.sumOf { if (it.isClosed) 2 * PI else it.end - it.start }
@@ -89,7 +93,30 @@ private fun mainGroups(key: FaceKey, notation: Notation): List<MainSize>? {
             }
             MainSize(circle.radius * sweep, listOf(null to size))
         }
-    return (straight + round).sortedByDescending { it.counts }.take(MOST)
+    return (straight + round + listOfNotNull(heightOf(face, straight.isEmpty(), notation))).sortedByDescending { it.counts }.take(MOST)
+}
+
+/**
+ * How far along its axis a round face runs, between its lowest and highest rims, where no straight edge already gives
+ * it ([unmeasured]): a cylinder's height, or a cone's, with no seam. Drawn from a rim's middle along the axis, set off
+ * out of the face.
+ */
+private fun heightOf(face: Face, unmeasured: Boolean, notation: Notation): MainSize? {
+    val axis = when (val surface = face.surface) {
+        is Cylinder -> surface.frame
+        is Cone -> surface.frame
+        else -> null
+    }?.takeIf { unmeasured } ?: return null
+    val rims = face.edges.filter { it.curve is Circle }.ifEmpty { return null }
+    val level = { edge: Edge -> ((edge.curve as Circle).frame.origin - axis.origin) dot axis.z }
+    val (low, high) = rims.minBy(level) to rims.maxBy(level)
+    val height = level(high) - level(low)
+    if (height <= Tolerance.DEFAULT.linear) return null
+    val from = low.midpoint
+    return MainSize(
+        height,
+        listOf(null to Annotation.Span(from, from + axis.z * height, face.normalAt(from), notation.length(height))),
+    )
 }
 
 /**
@@ -113,6 +140,13 @@ private fun outward(face: Face, plane: Plane, edge: Edge): Vec3 {
     val across = ((edge.endVertex.position - edge.startVertex.position) cross plane.frame.z).normalized()
     val probe = edge.midpoint + across * (chordOf(edge) * PROBE)
     return if (face.locate(probe, Tolerance.DEFAULT) == Containment.OUTSIDE) across else -across
+}
+
+/** [circle]'s axis as a key: its direction, the same either way along it, and where it passes the plane square to it through the origin. */
+private fun axisKey(circle: Circle): Pair<Vec3, Vec3> {
+    val z = circle.frame.z.let { if ((listOf(it.x, it.y, it.z).firstOrNull { part -> abs(part) > KEY } ?: 0.0) < 0) -it else it }
+    val origin = circle.frame.origin
+    return z.rounded() to (origin - z * (origin dot z)).rounded()
 }
 
 private fun chordOf(edge: Edge) = edge.startVertex.position.distanceTo(edge.endVertex.position)
@@ -180,7 +214,8 @@ fun Session.faceSizeFields(face: FaceKey): List<Pair<Annotation, DrivenSize?>> {
         )
     }.orEmpty()
     // A curved face's sizes are those of its feature that lie on it: a cylinder's radius and height.
-    val own = mainSizes(face, { Over.AIR }, view.camera.up, Units.shown) ?: return driven.map { it.annotation to it }
+    val own = (face.face.surface as? Plane)?.let { mainSizes(face, { Over.AIR }, view.camera.up, Units.shown) }
+        ?: return driven.map { it.annotation to it }
     // A blend's face: the blend's size, then the face's own sizes it does not stand for.
     if (feature?.definition is BlendFeature) {
         return driven.map { it.annotation to it } +

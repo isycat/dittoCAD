@@ -6,7 +6,6 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.exchange.step.Embedded
 import dittocad.exchange.step.EmbeddedDocument
 import dittocad.exchange.step.StepFile
@@ -48,7 +47,7 @@ class ExportDialogTest {
     }
 
     @Test
-    fun theDialogWritesTheFormChosenAndOffersDxfOnlyWithASketch() = runComposeUiTest {
+    fun theDialogWritesTheFormChosenAndOffersDxfOnlyWithASketch() = uiTest {
         setContent { App(workspace) }
         assertTrue(workspace.runCommand(Commands.EXPORT))
         waitForIdle()
@@ -72,7 +71,7 @@ class ExportDialogTest {
      * .step carries the document as a .stepx does (report 300).
      */
     @Test
-    fun aStepExportCarriesTheDocumentOnlyWhenAsked() = runComposeUiTest {
+    fun aStepExportCarriesTheDocumentOnlyWhenAsked() = uiTest {
         setContent { App(workspace) }
         assertTrue(workspace.runCommand(Commands.EXPORT))
         waitForIdle()

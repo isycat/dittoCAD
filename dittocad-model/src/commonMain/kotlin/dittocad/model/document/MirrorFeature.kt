@@ -1,5 +1,6 @@
 package dittocad.model.document
 
+import dittocad.code.Frontend
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -15,4 +16,14 @@ data class MirrorFeature(
     val plane: PlaneReference = PlaneReference.Principal(),
     override val operation: Operation = Operation.NewBody,
     val body: BodyId? = null,
-) : FeatureDefinition
+) : FeatureDefinition {
+
+    override fun withOperation(operation: Operation): MirrorFeature = copy(operation = operation)
+
+    override fun namesRead(scripts: Frontend?): Set<String> =
+        (plane as? PlaneReference.Principal)?.origin?.flatMap(::namesIn).orEmpty().toSet()
+
+    override val repeatedBody: BodyId? get() = body
+
+    override val repeated: FeatureId get() = source
+}

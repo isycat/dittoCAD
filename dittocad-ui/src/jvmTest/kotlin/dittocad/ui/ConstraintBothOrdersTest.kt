@@ -8,7 +8,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -197,7 +196,7 @@ class ConstraintBothOrdersTest {
     }
 
     @Test
-    fun theBarsButtonWithNothingPickedIsOfferedAndWaitsLitWithItsNameHeadsUp() = runComposeUiTest {
+    fun theBarsButtonWithNothingPickedIsOfferedAndWaitsLitWithItsNameHeadsUp() = uiTest {
         val drawing = Drawing()
         setContent { App(drawing.workspace) }
         onNodeWithContentDescription("Parallel").assertIsEnabled().performClick()

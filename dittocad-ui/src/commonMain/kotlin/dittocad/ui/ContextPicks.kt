@@ -11,8 +11,6 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.TargetMode
-import dittocad.model.document.targets
-import dittocad.model.document.withTargets
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
 

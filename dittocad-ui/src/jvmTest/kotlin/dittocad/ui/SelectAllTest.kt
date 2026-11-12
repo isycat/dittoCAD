@@ -5,7 +5,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.SketchCurve
@@ -18,7 +17,7 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalTestApi::class)
 class SelectAllTest {
     @Test
-    fun ctrlAOnThePartPicksEveryRowAtTheLevelEdited() = runComposeUiTest {
+    fun ctrlAOnThePartPicksEveryRowAtTheLevelEdited() = uiTest {
         val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE))
         val bracket = checkNotNull(workspace.front)
         setContent { App(workspace) }

@@ -75,27 +75,33 @@ private fun argumentOf(expression: Expression): String =
         kotlinOf(expression)
     }
 
+/** A revolution as a script writes it: `revolve(rectangle(...).at(...), angle)`. */
+private fun revolutionOf(solid: Solid.Revolution): String {
+    val profile = when (val shape = solid.profile) {
+        is Profile.Rectangle -> "rectangle(${kotlinOf(shape.width)}, ${kotlinOf(shape.height)})"
+        is Profile.Circle -> "circle(${kotlinOf(shape.radius)})"
+    }
+    val placed = if (solid.x == Expression.ZERO_LENGTH && solid.y == Expression.ZERO_LENGTH) {
+        profile
+    } else {
+        "$profile.at(${kotlinOf(solid.x)}, ${kotlinOf(solid.y)})"
+    }
+    return "revolve($placed, ${kotlinOf(solid.angle)})"
+}
+
+/** An extrusion as a script writes it: `box(...)` or `cylinder(...)`, moved to its origin. */
+private fun extrusionOf(solid: Solid.Extrusion): String {
+    require(solid.plane == Plane.XY) { "Kotlin scripts make extrusions on the XY plane, not ${solid.plane}" }
+    val primitive = when (val profile = solid.profile) {
+        is Profile.Rectangle -> "box(${kotlinOf(profile.width)}, ${kotlinOf(profile.height)}, ${kotlinOf(solid.distance)})"
+        is Profile.Circle -> "cylinder(${kotlinOf(profile.radius)}, ${kotlinOf(solid.distance)})"
+    }
+    return if (solid.origin == Point.ORIGIN) primitive else "$primitive.move(${solid.origin.coordinates.joinToString { kotlinOf(it) }})"
+}
+
 internal fun kotlinOf(solid: Solid): String = when (solid) {
-    is Solid.Revolution -> {
-        val profile = when (val shape = solid.profile) {
-            is Profile.Rectangle -> "rectangle(${kotlinOf(shape.width)}, ${kotlinOf(shape.height)})"
-            is Profile.Circle -> "circle(${kotlinOf(shape.radius)})"
-        }
-        val placed = if (solid.x == Expression.ZERO_LENGTH && solid.y == Expression.ZERO_LENGTH) {
-            profile
-        } else {
-            "$profile.at(${kotlinOf(solid.x)}, ${kotlinOf(solid.y)})"
-        }
-        "revolve($placed, ${kotlinOf(solid.angle)})"
-    }
-    is Solid.Extrusion -> {
-        require(solid.plane == Plane.XY) { "Kotlin scripts make extrusions on the XY plane, not ${solid.plane}" }
-        val primitive = when (val profile = solid.profile) {
-            is Profile.Rectangle -> "box(${kotlinOf(profile.width)}, ${kotlinOf(profile.height)}, ${kotlinOf(solid.distance)})"
-            is Profile.Circle -> "cylinder(${kotlinOf(profile.radius)}, ${kotlinOf(solid.distance)})"
-        }
-        if (solid.origin == Point.ORIGIN) primitive else "$primitive.move(${solid.origin.coordinates.joinToString { kotlinOf(it) }})"
-    }
+    is Solid.Revolution -> revolutionOf(solid)
+    is Solid.Extrusion -> extrusionOf(solid)
     is Solid.Moved -> "${kotlinOf(solid.solid)}.move(${solid.offset.coordinates.joinToString { kotlinOf(it) }})"
     is Solid.Rotated -> {
         require(solid.axis == Axis.Z) { "Kotlin scripts rotate about the Z axis, not ${solid.axis}" }
@@ -110,6 +116,16 @@ internal fun kotlinOf(solid: Solid): String = when (solid) {
         val offset = if (solid.offset == Expression.ZERO_LENGTH) "" else ", ${kotlinOf(solid.offset)}"
         "${kotlinOf(solid.solid)}.cut(${if (solid.flipped) "-" else ""}${solid.plane.name}$offset)"
     }
+    is Solid.Blended -> {
+        val call = if (solid.rounding == Solid.Blended.Rounding.FILLET) "fillet" else "chamfer"
+        "${kotlinOf(solid.solid)}.$call(${(listOf(kotlinOf(solid.size)) + solid.faces.map { "\"$it\"" }).joinToString()})"
+    }
+    is Solid.Shelled -> "${kotlinOf(solid.solid)}.shell(${(
+        listOf(kotlinOf(solid.thickness)) + solid.open.map {
+            "\"$it\""
+        }
+        ).joinToString()})"
+    is Solid.Drafted -> "${kotlinOf(solid.solid)}.draft(${(listOf(kotlinOf(solid.angle)) + solid.faces.map { "\"$it\"" }).joinToString()})"
     is Solid.Union -> "union(${solid.solids.joinToString { kotlinOf(it) }})"
     is Solid.Subtraction -> "cut(${(listOf(solid.target) + solid.tools).joinToString { kotlinOf(it) }})"
     is Solid.Intersection -> "intersect(${solid.solids.joinToString { kotlinOf(it) }})"

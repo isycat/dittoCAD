@@ -72,9 +72,44 @@ val testTimeLimitSeconds = 60.0 *
 val detektSources = listOf("commonMain", "commonTest", "jvmMain", "jvmTest", "wasmJsMain", "wasmJsTest", "main", "test")
     .map { "src/$it/kotlin" }
 
+// wgpu's native library, as kool's WebGPU backend loads it: wgpu4k extracts it into the first folder on
+// java.library.path (the JDK's own bin) as it loads, so test JVMs running side by side would write the file another is
+// loading. It is extracted once here, under the name wgpu4k looks for, and the test JVMs and the exe's runtime find it.
+val wgpuNative: Configuration by configurations.creating
+dependencies { wgpuNative("io.ygdrasil:wgpu4k-native-jvm:${libs.versions.wgpu4k.native.get()}") }
+// Gradle's own archive reader, which a task may keep where the configuration is cached; the script's zipTree may not.
+interface Archives {
+    @get:javax.inject.Inject
+    val reader: ArchiveOperations
+}
+val archiveReader = objects.newInstance<Archives>().reader
+val wgpuLibrary by tasks.registering(Sync::class) {
+    description = "Extracts wgpu's native library for this machine, as wgpu4k names it"
+    val archives = archiveReader
+    val name = "WGPU-${libs.versions.wgpu.library.get()}"
+    val os = System.getProperty("os.name").lowercase()
+    val (folder, file) = when {
+        "windows" in os -> "win32-x86-64" to "$name.dll"
+        "mac" in os -> "darwin-${if (System.getProperty("os.arch") == "aarch64") "aarch64" else "x86-64"}" to "lib$name.dylib"
+        else -> "linux-${if (System.getProperty("os.arch") == "aarch64") "aarch64" else "x86-64"}" to "lib$name.so"
+    }
+    from(wgpuNative.elements.map { jars -> jars.map { archives.zipTree(it) } }) {
+        include("$folder/*")
+        eachFile { path = file }
+        includeEmptyDirs = false
+    }
+    into(layout.buildDirectory.dir("native/wgpu"))
+}
+
 subprojects {
     apply(plugin = "org.jlleitschuh.gradle.ktlint")
     apply(plugin = "io.gitlab.arturbosch.detekt")
+
+    // kool-core brings LWJGL's Vulkan bindings, memory allocator and shader compiler for its Vulkan backend, which
+    // dittoCAD does not use (the model is drawn on WebGPU): none of them is compiled against, tested with or shipped.
+    configurations.configureEach {
+        listOf("lwjgl-vulkan", "lwjgl-vma", "lwjgl-shaderc").forEach { exclude(group = "org.lwjgl", module = it) }
+    }
 
     configure<KtlintExtension> {
         version.set(rootProject.libs.versions.ktlint)
@@ -94,7 +129,8 @@ subprojects {
             }
         }
     }
-    tasks.withType<Detekt>().configureEach { jvmTarget = "21" }
+    // detekt 1.23 reads class files no newer than JVM 22, the newest its Kotlin compiler knows; the code is compiled for 25.
+    tasks.withType<Detekt>().configureEach { jvmTarget = "22" }
 
     tasks.withType<Test>().configureEach {
         useJUnitPlatform()

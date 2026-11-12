@@ -154,7 +154,7 @@ private fun DrawScope.preview(mode: SketchMode, screen: (Vec2) -> Offset?, colou
     val placed = mode.placed.map { it.at }
     val width = STROKE.toPx()
     when (mode.tool) {
-        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET -> Unit
+        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET, SketchTool.OFFSET -> Unit
         SketchTool.LINE -> placed.lastOrNull()?.let { drawLineOrNothing(screen(it), screen(pointer), colour, width, dashed = true) }
         SketchTool.RECTANGLE -> placed.firstOrNull()?.let { corner ->
             polyline(
@@ -212,7 +212,7 @@ private fun DrawScope.polyline(points: List<Offset>, colour: Color, width: Float
 
 /** Whether [curve] can still move: any point it is drawn through, or its radius, is free. */
 internal fun curveIsFree(curve: SketchCurve, solved: SolvedSketch): Boolean =
-    pointsOf(curve).any { it in solved.freedom.points } || curve.id in solved.freedom.curves
+    curve.points.any { it in solved.freedom.points } || curve.id in solved.freedom.curves
 
 /** The points and curves the constraints that cannot all hold refer to. */
 private fun conflictingItems(sketch: SketchDefinition, solved: SolvedSketch): Set<SketchItem> =
@@ -251,7 +251,7 @@ fun itemsOf(constraint: SketchConstraint): List<SketchItem> = when (constraint) 
  */
 fun sketchSizes(sketch: SketchDefinition, solved: SolvedSketch, parameters: Map<String, Quantity>): List<Pair<Int, DrivenSize>> =
     sketch.constraints.mapIndexedNotNull { index, constraint ->
-        val expression = sizeOf(constraint) ?: return@mapIndexedNotNull null
+        val expression = sizeOf(constraint)?.takeIf { shownOnce(sketch, index) } ?: return@mapIndexedNotNull null
         // A radius reads "R", as the radius it measures does before it is a dimension.
         val text = labelOf(expression, parameters).let { if (constraint is SketchConstraint.Radius) "R $it" else it }
         val dimension = if (constraint is SketchConstraint.Angle) Dimension.ANGLE else Dimension.LENGTH
@@ -311,7 +311,7 @@ internal fun middleOf(solved: SolvedSketch): Vec2 {
  * right, off the level and upright sizes that meet at a centre.
  */
 internal fun radiusOf(curve: SketchCurve, solved: SolvedSketch, text: String, shownAt: ShownAt? = null): Annotation? {
-    val centre = centreOf(curve)?.let(solved.geometry.points::get) ?: return null
+    val centre = curve.centre?.let(solved.geometry.points::get) ?: return null
     val radius = solved.geometry.radii[curve.id] ?: return null
     val toward = shownAt?.let { Vec2(it.x, it.y) }?.takeIf { it.x != 0.0 || it.y != 0.0 } ?: Vec2(1.0, 1.0)
     val rim = centre + toward * (radius / sqrt(toward.x * toward.x + toward.y * toward.y))
@@ -425,11 +425,11 @@ class SketchPointer(
     /** A click at [at]: it picks with the selection tool, and places the next point of the curve any other tool draws. */
     fun click(at: Offset, adding: Boolean) {
         mode.arming?.let { return armedClick(it, at) }
-        if (mode.tool == SketchTool.SELECT) return mode.pick(itemAt(at), adding)
+        if (mode.tool == SketchTool.SELECT || mode.tool == SketchTool.OFFSET) return pickOrOffset(at, adding)
         val placed = placedAt(at) ?: return
         val before = mode.placed
         when (mode.tool) {
-            SketchTool.SELECT -> Unit
+            SketchTool.SELECT, SketchTool.OFFSET -> Unit
             SketchTool.LINE -> line(before.lastOrNull(), placed)
             SketchTool.RECTANGLE -> if (before.isEmpty()) {
                 mode.placed = listOf(placed)
@@ -522,6 +522,20 @@ class SketchPointer(
         return onPlane(at)?.let { trimPiece(sketch, solved, curve, it) }
     }
 
+    /** A click at [at] with the selection tool, which picks, or the offset tool. */
+    private fun pickOrOffset(at: Offset, adding: Boolean) {
+        if (mode.tool == SketchTool.OFFSET) offsetAt(at) else mode.pick(itemAt(at), adding)
+    }
+
+    /** A click at [at] with the offset tool: the chain or loop of curves joined to the curve there drawn again alongside. */
+    private fun offsetAt(at: Offset) {
+        val solved = solved ?: return
+        val sketch = sketch ?: return
+        val curve = curveAt(at) ?: return
+        val chain = connected(sketch, SketchItem.Curve(curve)).filterIsInstance<SketchItem.Curve>().map { it.id }.toSet()
+        draw { drawn -> drawn.offset(solved, drawn.curves.filter { it.id in chain }) ?: drawn }
+    }
+
     /** A double click at [at] with the selection tool: everything joined to what is there, curves and their points. */
     fun pickConnected(at: Offset) {
         if (mode.tool != SketchTool.SELECT || mode.arming != null) return
@@ -573,8 +587,8 @@ class SketchPointer(
     /** A drag of the radius of the circle or arc [item], from [from], where that can still change. */
     private fun radiusAt(item: SketchItem?, from: Vec2, sketch: SketchDefinition, solved: SolvedSketch): SketchDrag? {
         val round = (item as? SketchItem.Curve)?.let { picked -> sketch.curves.firstOrNull { it.id == picked.id } }
-            ?.takeIf { it !is SketchCurve.Line && it.id in solved.freedom.curves }
-        return round?.let(::centreOf)?.let(solved.geometry.points::get)?.let {
+            ?.takeIf { it is SketchCurve.Round && it.id in solved.freedom.curves }
+        return round?.centre?.let(solved.geometry.points::get)?.let {
             SketchDrag(from, emptyMap(), SketchCurveRadius(round.id, it))
         }
     }
@@ -583,7 +597,7 @@ class SketchPointer(
     private fun pointsAt(item: SketchItem?, from: Vec2, sketch: SketchDefinition, solved: SolvedSketch): SketchDrag? {
         val moved = when (item) {
             is SketchItem.Point -> listOf(item.id)
-            is SketchItem.Curve -> sketch.curves.firstOrNull { it.id == item.id }?.let(::pointsOf).orEmpty()
+            is SketchItem.Curve -> sketch.curves.firstOrNull { it.id == item.id }?.points.orEmpty()
             else -> emptyList()
         }.filter { it != SketchPointId.ORIGIN }
         if (moved.none { it in solved.freedom.points }) return null
@@ -599,12 +613,7 @@ class SketchPointer(
             session.editSketch(feature) { sketch ->
                 sketch.copy(
                     curves = sketch.curves.map { curve ->
-                        when {
-                            curve.id != round.curve -> curve
-                            curve is SketchCurve.Circle -> curve.copy(radius = radius)
-                            curve is SketchCurve.Arc -> curve.copy(radius = radius)
-                            else -> curve
-                        }
+                        if (curve.id == round.curve) curve.withRadius(radius) else curve
                     },
                 )
             }

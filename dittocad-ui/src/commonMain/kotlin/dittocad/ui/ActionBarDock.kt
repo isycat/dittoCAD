@@ -80,8 +80,9 @@ private fun RowScope.PartActions(workspace: Workspace, session: Session) {
     }
     Row(Modifier.testTag(SELECTION_ACTIONS), verticalAlignment = Alignment.CenterVertically) {
         actions.forEach { command ->
-            val icon = checkNotNull(command.icon) { "${command.id} is offered by the selection without an icon" }
-            ToolButton(icon, command.title + keysOf(workspace, command.id), lit = false) { workspace.runCommand(command.id) }
+            val look = command.lookIn(workspace)
+            val icon = checkNotNull(look.icon) { "${command.id} is offered by the selection without an icon" }
+            ToolButton(icon, look.title + keysOf(workspace, command.id), lit = false) { workspace.runCommand(command.id) }
         }
     }
 }

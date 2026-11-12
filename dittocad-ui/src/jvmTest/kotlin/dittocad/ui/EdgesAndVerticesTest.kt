@@ -8,7 +8,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performMultiModalInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
@@ -146,7 +145,7 @@ class EdgesAndVerticesTest {
     }
 
     @Test
-    fun anEdgeClickedOnTheModelIsPickedAndShiftAddsAnotherForTheAngle() = runComposeUiTest {
+    fun anEdgeClickedOnTheModelIsPickedAndShiftAddsAnotherForTheAngle() = uiTest {
         setContent { App(Workspace(sample)) }
         val model = onNodeWithContentDescription("model view")
         fun at(camera: Camera, point: Vec3, width: Int, height: Int) =

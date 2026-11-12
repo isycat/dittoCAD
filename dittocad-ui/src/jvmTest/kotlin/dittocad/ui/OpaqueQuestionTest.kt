@@ -5,7 +5,6 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.v2.runComposeUiTest
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -14,7 +13,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class OpaqueQuestionTest {
     @Test
-    fun theQuitQuestionIsDrawnInItsOwnOpaqueColour() = runComposeUiTest {
+    fun theQuitQuestionIsDrawnInItsOwnOpaqueColour() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         setContent { App(workspace) }
         workspace.quitting = true

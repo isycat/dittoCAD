@@ -63,7 +63,8 @@ const val KEY_ROW = "key-row"
 const val KEY_RECORDER = "key-recorder"
 
 /** Keys pressed for [command] that another command, [holder], already has. */
-private data class Conflict(val command: String, val keys: String, val holder: String)
+// [keys] of [holder] that [command] would take, by [use].
+private class Conflict(val command: String, val keys: String, val holder: String, val use: () -> Unit)
 
 /** The settings' pages, each a tab on the rail at the settings' left. */
 enum class SettingsSection(val title: String, val icon: ImageVector) {
@@ -190,8 +191,20 @@ private fun KeySettings(workspace: Workspace) {
     fun pressed(command: String, keys: String) {
         recording = null
         change {
-            val holder = keymap.commandFor(keys)
-            if (holder == null || holder == command) keymap.bind(command, keys) else conflict = Conflict(command, keys, holder)
+            val holder = keymap.holderOf(keys, keymap.scopesOf(command), command)
+            if (holder == null) keymap.bind(command, keys) else conflict = Conflict(command, keys, holder) { keymap.bind(command, keys) }
+        }
+    }
+
+    // Keys made to act where another command's same keys act ask first, as keys pressed do.
+    fun scoped(command: String, scopes: Set<KeyScope>) {
+        change {
+            val holder = keymap.keysFor(command)?.let { keys -> keymap.holderOf(keys, scopes, command)?.let { keys to it } }
+            if (holder == null) {
+                keymap.scope(command, scopes)
+            } else {
+                conflict = Conflict(command, holder.first, holder.second) { keymap.scope(command, scopes) }
+            }
         }
     }
     SettingsColumn {
@@ -249,11 +262,12 @@ private fun KeySettings(workspace: Workspace) {
                     },
                     onPressed = { pressed(command.id, it) },
                     onCancel = { if (recording == command.id) recording = null },
+                    onScope = { scoped(command.id, it) },
                     change = ::change,
                 )
                 conflict?.takeIf { it.command == command.id }?.let { clash ->
                     ConflictRow(workspace, clash, onUse = {
-                        change { keymap.bind(clash.command, clash.keys) }
+                        change(clash.use)
                         conflict = null
                     }, onCancel = { conflict = null })
                 }
@@ -314,16 +328,27 @@ private fun KeyRow(
     onRecord: () -> Unit,
     onPressed: (String) -> Unit,
     onCancel: () -> Unit,
+    onScope: (Set<KeyScope>) -> Unit,
     change: (() -> Unit) -> Unit,
 ) {
     val keymap = workspace.keymap
     val keys = keymap.keysFor(command.id)
+    val scopes = keymap.scopesOf(command.id)
     Row(Modifier.fillMaxWidth().height(ROW_HEIGHT).testTag(KEY_ROW), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(ICON_COLUMN)) {
             command.icon?.let { Icon(it, null, Modifier.size(ICON), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         Text(command.title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         Caption(command.category, Modifier.width(CATEGORY_COLUMN))
+        // Where the keys act, any of the scopes, at least one (report 366).
+        Row(Modifier.width(SCOPES_COLUMN).testTag(KEY_SCOPES)) {
+            KeyScope.entries.forEach { scope ->
+                val on = scope in scopes
+                PanelButton(scope.icon, scope.title, enabled = !on || scopes.size > 1, selected = on) {
+                    onScope(if (on) scopes - scope else scopes + scope)
+                }
+            }
+        }
         Box(Modifier.width(KEYS_COLUMN)) {
             if (recording) Recorder(onPressed, onCancel) else KeysChip(keys ?: "None", muted = keys == null, onClick = onRecord)
         }
@@ -515,6 +540,10 @@ private val ICON_COLUMN = 32.dp
 private val CATEGORY_COLUMN = 90.dp
 private val KEYS_COLUMN = 150.dp
 private val ACTIONS_COLUMN = 64.dp
+private val SCOPES_COLUMN = 72.dp
+
+/** Marks each key row's scopes, where its keys act. */
+const val KEY_SCOPES = "key-scopes"
 
 /** Marks the setting that has code volumes offer their top-level vals as controls. */
 const val OFFER_VALUES = "offer-values"

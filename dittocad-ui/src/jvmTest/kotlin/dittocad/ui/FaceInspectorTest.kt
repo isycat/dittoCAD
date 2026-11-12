@@ -1,0 +1,77 @@
+package dittocad.ui
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import dittocad.kernel.blend.Blends
+import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BodyId
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
+import dittocad.viewport.EdgeKey
+import dittocad.viewport.FaceKey
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * A face picked shows the feature that made it, whole and to edit, its own measures after (report 358); a feature's
+ * inspector has Edit, and Delete as an icon (report 359).
+ */
+@OptIn(ExperimentalTestApi::class)
+class FaceInspectorTest {
+    private val session = Session(
+        Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first,
+        "block",
+    )
+    private val workspace = Workspace(session)
+
+    private fun filleted(): FaceKey {
+        val faces = setOf(FaceName("F1.top"), FaceName("F1.side0"))
+        val edge = Blends.edgesBetween(session.evaluation.bodies.getValue(BodyId("F1")), FaceName("F1.top"), FaceName("F1.side0")).single()
+        session.view.select(Selection.Edges(listOf(EdgeKey("F1", edge, faces))))
+        assertTrue(workspace.runCommand(Commands.FILLET))
+        val round = session.evaluation.bodies.getValue(BodyId("F1")).faces.first { it.name.value.startsWith("F2[") }
+        return FaceKey("F1", round)
+    }
+
+    @Test
+    fun aFilletsFaceShowsTheFilletToEditThenItsOwnMeasures() = uiTest {
+        val round = filleted()
+        val fillet = session.part.features.last()
+        session.view.select(Selection.Faces(listOf(round)))
+        setContent { DittoTheme { InspectorContent(session) } }
+        assertEquals(1, onAllNodes(hasTestTag("$NUMBER_FIELD:Radius")).fetchSemanticsNodes().size, "the fillet's radius, once")
+        listOf("Shape", "Pieces", "Face", "Area", "Perimeter", "Edit", SUPPRESS).forEach {
+            assertTrue(onAllNodes(hasText(it)).fetchSemanticsNodes().isNotEmpty(), "$it shown")
+        }
+        onNode(hasText("Edit")).performClick()
+        waitForIdle()
+        assertEquals(fillet.id, session.view.operation, "Edit goes into the fillet's own context")
+    }
+
+    @Test
+    fun anExtrusionsFaceShowsTheExtrusion() = uiTest {
+        val top = session.evaluation.bodies.getValue(BodyId("F1")).faces.single { it.name == FaceName("F1.top") }
+        session.view.select(Selection.Faces(listOf(FaceKey("F1", top))))
+        setContent { DittoTheme { InspectorContent(session) } }
+        listOf("Width", "Height", "Distance").forEach {
+            assertEquals(1, onAllNodes(hasTestTag("$NUMBER_FIELD:$it")).fetchSemanticsNodes().size, "the extrusion's $it, once")
+        }
+    }
+
+    @Test
+    fun deleteIsAnIconThatDeletesTheFeature() = uiTest {
+        filleted()
+        val fillet = session.part.features.last()
+        session.view.select(Selection.Feature(fillet.id))
+        setContent { DittoTheme { InspectorContent(session) } }
+        assertTrue(onAllNodes(hasText(DELETE_TITLE)).fetchSemanticsNodes().isEmpty(), "no worded Delete button")
+        onNodeWithTag(DELETE_TITLE).performClick()
+        waitForIdle()
+        assertTrue(session.part.features.none { it.id == fillet.id }, "the fillet deleted")
+    }
+}

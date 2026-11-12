@@ -1,14 +1,19 @@
 package dittocad.kernel
 
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.boundedArea
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
@@ -16,6 +21,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import kotlin.math.PI
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -102,6 +108,26 @@ class BSplineWorkTest {
         }
     }
 
+    /**
+     * The first search of a long wall starts from the spread of points of the few pieces near the point asked for,
+     * however many pieces the wall has: a file's solid asks a few points of each of its walls, and each wall spread
+     * all its thousands of points to answer.
+     */
+    @Test
+    fun aPointOfALongWallIsFoundFromThePiecesNearIt() {
+        listOf(SHORT, LONG).forEach { pieces ->
+            val (low, high) = longCurve(pieces) to longCurve(pieces, HEIGHT)
+            val wall = BSplineSurface(1, 3, listOf(0.0, 0.0, 1.0, 1.0), low.knots, listOf(low.points, high.points))
+            val uv = Vec2(0.5, pieces / 2 + 0.3)
+            val p = wall.point(uv)
+            val before = wall.evaluations
+            val found = wall.parameters(p)
+            val asked = wall.evaluations - before
+            assertNear(p, wall.point(found), 1e-9, "the point found")
+            assertTrue(asked <= NEAR_PIECES, "the first search of a wall of $pieces pieces took $asked evaluations")
+        }
+    }
+
     /** A dome of whole numbers, [DOME] pieces each way, that bends about once in eight of its lengths. */
     private fun dome(): BSplineSurface = (0 until DOME + 3).let { along ->
         val net = along.map { i -> along.map { j -> Vec3(i * 2.0, j * 2.0, -((i - 3) * (i - 3) + (j - 3) * (j - 3)) / 4.0) } }
@@ -121,9 +147,9 @@ class BSplineWorkTest {
                     (DOME.toDouble() / SEARCHES_ACROSS)
             }
         }
-        // The first search spreads the surface's points to start from, once.
-        dome.parameters(Vec3.ZERO)
         listOf(0.0, OFF, -OFF).forEach { off ->
+            // The first search near each piece spreads that piece's points to start from, once.
+            feet.forEach { dome.parameters(dome.point(it) + dome.normal(it) * off) }
             val most = feet.maxOf { uv ->
                 val foot = dome.point(uv)
                 val p = foot + dome.normal(uv) * off
@@ -138,19 +164,26 @@ class BSplineWorkTest {
     }
 
     /**
-     * Dividing an edge for its mesh asks after the curve at each of its finer cuts and halfway between them, once: a cut
-     * ends one piece and starts the next, and the wider cuts the chords are counted over are among the finer ones.
+     * Dividing an edge for its mesh asks after the curve at each of its spread of parameters and halfway between them,
+     * once, to count its chords. Placing them asks again only where a gap of that spread holds more than one chord, at
+     * its finer cuts and halfway between those: an edge of fewer chords than gaps is placed from what counted them.
      */
     @Test
     fun aLongEdgeIsDividedInOneEvaluationToEachCutAndMiddle() {
-        // More chords where a piece is longer or bends more, a few to each piece of this curve.
-        val chords = { chord: Double, bend: Double -> sqrt(chord * bend * 40.0) }
+        // More chords where a piece is longer or bends more: a few to each gap of this curve, then fewer than one.
+        val (many, few) = { chord: Double, bend: Double -> sqrt(chord * bend * 40.0) } to
+            { chord: Double, bend: Double -> sqrt(chord * bend * 4.0) }
         listOf(SHORT, LONG).forEach { pieces ->
             val curve = longCurve(pieces)
-            val counted = evaluations(curve) { assertTrue(curve.divisions(curve.from, curve.to, chords) > pieces, "chords counted") }
-            assertTrue(counted <= COUNTED * pieces + 1, "counting the chords of $pieces pieces took $counted evaluations")
-            val divided = evaluations(curve) { assertTrue(curve.division(curve.from, curve.to, chords).size > pieces, "chords made") }
-            assertTrue(divided <= DIVIDED * pieces + 1, "dividing $pieces pieces took $divided evaluations")
+            listOf(many to PLACED, few to 0L).forEach { (chords, placing) ->
+                val before = curve.evaluations
+                val measured = curve.Chords(curve.from, curve.to, chords)
+                val counted = curve.evaluations - before
+                assertTrue(measured.count > pieces, "chords counted")
+                assertTrue(counted <= COUNTED * pieces + 1, "counting the chords of $pieces pieces took $counted evaluations")
+                val placed = evaluations(curve) { assertEquals(measured.count.toInt() + 1, measured.division().size, "chords made") }
+                assertTrue(placed <= placing * pieces, "placing the chords of $pieces pieces took $placed evaluations")
+            }
         }
     }
 
@@ -202,6 +235,74 @@ class BSplineWorkTest {
         }
     }
 
+    /**
+     * Meshing the same solid costs each piece a few evaluations as well: its edges are measured once for the count of
+     * their chords and for their places, and its wall, straight up the prism, at the two ends of each of its lines.
+     */
+    @Test
+    fun aSolidWithALongWallIsMeshedInAFewEvaluationsToEachPiece() {
+        listOf(SHORT, LONG).forEach { pieces ->
+            val body = longWallPrism(pieces)
+            val (curves, surfaces) = evaluations(body) { Tessellator(MESH_CHORD).mesh(body).orThrow() }
+            assertTrue(curves <= MESHED_ALONG * pieces, "the edges of $pieces pieces took $curves evaluations")
+            assertTrue(surfaces <= MESHED_ACROSS * pieces, "the wall of $pieces pieces took $surfaces evaluations")
+        }
+    }
+
+    /**
+     * A quarter of the wall of [surface], a cylinder or a cone about the z axis, from its circle of [RADIUS] on the xy
+     * plane up to a cut [CUT] above it that rises by [slant] along x, where the wall is [top] from the axis: the cut's
+     * edge is one rational cubic, as a file writes an arc.
+     */
+    private fun cutWall(surface: Surface, slant: Double, top: Double): Pair<Face, BSplineCurve> {
+        val weight = sqrt(0.5)
+        val lifted = { x: Double, y: Double -> Vec3(x, y, CUT + slant * x) }
+        val (start, corner, end) = Triple(lifted(top, 0.0), lifted(top, top), lifted(0.0, top))
+        val inner = listOf(start + corner * (2 * weight), corner * (2 * weight) + end).map { it / (1 + 2 * weight) }
+        val shared = (1 + 2 * weight) / 3
+        val cut = BSplineCurve(3, cubicKnots(1), listOf(start, inner[0], inner[1], end), listOf(1.0, shared, shared, 1.0))
+        val (high, low) = listOf(start, end).map(::Vertex) to listOf(Vec3(RADIUS, 0.0, 0.0), Vec3(0.0, RADIUS, 0.0)).map(::Vertex)
+        val foot = Edge(Circle(Frame(Vec3.ZERO, Vec3.X, Vec3.Y), RADIUS), 0.0, PI / 2, low[0], low[1])
+        val posts = low.zip(high) { from, to ->
+            (to.position - from.position).let { Edge(Line(from.position, it.normalized()), 0.0, it.length, from, to) }
+        }
+        val top = Edge(cut, cut.from, cut.to, high[0], high[1])
+        return face("wall", surface, Coedge(foot, true), Coedge(posts[1], true), Coedge(top, false), Coedge(posts[0], false)) to cut
+    }
+
+    /** The evaluations the area of a cut wall asks of its cut's edge, the area being [area]. */
+    private fun measured(wall: Pair<Face, BSplineCurve>, area: Double, what: String): Long {
+        wall.first.bounds
+        return evaluations(wall.second) { assertNear(area, wall.first.boundedArea(), 1e-9, what) }
+    }
+
+    /**
+     * A file frames a cylinder wherever the program that wrote it did, half a kilometre down its axis from the face on
+     * it in the wabeco file. Measured from a level of its own, a face costs the same wherever its surface is framed:
+     * its cut's one piece the two rules, and the two again over each half of so long an arc.
+     */
+    @Test
+    fun aFaceOfACylinderFramedFarOffIsMeasuredAsOneFramedAtItsFoot() {
+        listOf(0.0, FAR).forEach { far ->
+            val cylinder = Cylinder(Frame(Vec3(0.0, 0.0, -far), Vec3.X, Vec3.Y), RADIUS)
+            val asked = measured(cutWall(cylinder, SLANT, RADIUS), RADIUS * (SLANT * RADIUS + CUT * PI / 2), "the wall framed $far off")
+            assertTrue(asked <= HALVED_ONCE, "the cut of a wall framed $far off took $asked evaluations")
+        }
+    }
+
+    /**
+     * A cone is measured from its apex, which a face on a cone that barely narrows is far from: what is integrated
+     * along its edges is then far larger than the face, and rounded no nearer than its own size. Two rules that agree
+     * to that have converged, where the edge was halved to the last, each half for both rules.
+     */
+    @Test
+    fun aFaceFarFromItsConesApexIsMeasuredUntilItsRulesAgreeToTheirRounding() {
+        val wide = RADIUS + TAPER * CUT
+        val area = PI / 4 * (RADIUS + wide) * CUT * sqrt(1 + TAPER * TAPER)
+        val asked = measured(cutWall(Cone(Frame(Vec3.ZERO, Vec3.X, Vec3.Y), RADIUS, TAPER), 0.0, wide), area, "the tapered wall")
+        assertTrue(asked <= HALVED_TWICE, "the cut of a tapered wall took $asked evaluations")
+    }
+
     private companion object {
         const val SHORT = 97
         const val LONG = 388
@@ -209,6 +310,9 @@ class BSplineWorkTest {
 
         /** As many evaluations as a search takes at most: its steps from the nearest of the spread to the point, and one to weigh what it found. */
         const val SEARCH = 6L
+
+        /** Evaluations of a wall's first search at most: the spread of twenty points of each of four pieces near, and the search. */
+        const val NEAR_PIECES = 90L
 
         const val DOME = 4
         const val SEARCHES_ACROSS = 20
@@ -225,8 +329,17 @@ class BSplineWorkTest {
         /** Evaluations to each piece when its chords are counted: at its four cuts and halfway between them. */
         const val COUNTED = 8L
 
-        /** Evaluations to each piece when it is divided: at its sixteen finer cuts and halfway between them. */
-        const val DIVIDED = 32L
+        /** The tolerance a solid is meshed to. */
+        const val MESH_CHORD = 0.02
+
+        /** Evaluations of its two long edges to each piece of a wall when it is meshed: those that count their chords, and their ends. */
+        const val MESHED_ALONG = 18L
+
+        /** Evaluations of a wall to each of its pieces when it is meshed. */
+        const val MESHED_ACROSS = 24L
+
+        /** Evaluations more to each piece when its chords are placed: at the finer cuts within its four and halfway between them. */
+        const val PLACED = 24L
 
         /**
          * Evaluations of the curves to each piece when measuring, at most: one for the point and tangent at each point of
@@ -243,5 +356,23 @@ class BSplineWorkTest {
 
         /** Evaluations of the wall to each piece when checking, at most: a search at each point its boundary is drawn through. */
         const val CHECKED_ACROSS = 28L
+
+        const val RADIUS = 2.0
+
+        /** How high a cut wall stands, and how much higher with each unit along x where its cut slants. */
+        const val CUT = 3.0
+        const val SLANT = 0.25
+
+        /** How far down its axis a cylinder is framed. */
+        const val FAR = 500000.0
+
+        /** How much wider a cone grows with each unit along its axis: its apex is half a million units off. */
+        const val TAPER = 1.0 / (1 shl 18)
+
+        /** Evaluations of a piece at most where its two rules, of 8 points and of 16, agree on each of its halves, and its two ends. */
+        const val HALVED_ONCE = 74L
+
+        /** Evaluations of a piece at most where its two rules agree on each of its quarters, its two ends, and a search for the apex along it. */
+        const val HALVED_TWICE = 176L
     }
 }

@@ -11,7 +11,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -92,7 +91,7 @@ class CurvePickingTest {
     }
 
     @Test
-    fun anySketchsCurvesArePickedInTheViewForTheSweepsPath() = runComposeUiTest {
+    fun anySketchsCurvesArePickedInTheViewForTheSweepsPath() = uiTest {
         session.view.select(Selection.Feature(sweep))
         setContent { App(Workspace(session)) }
         waitForIdle()

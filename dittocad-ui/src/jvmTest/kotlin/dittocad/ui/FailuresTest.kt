@@ -5,7 +5,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
@@ -19,7 +18,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class FailuresTest {
     @Test
-    fun aFailureIsMarkedWhereItHappenedAndAClickSelectsTheFeature() = runComposeUiTest {
+    fun aFailureIsMarkedWhereItHappenedAndAClickSelectsTheFeature() = uiTest {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
         // Fillets larger than the plate is thick, meeting at a corner, run past the edges beside their own.
         val edges = listOf("F1.side0", "F1.side3").map { EdgeReference(FaceReference(it), FaceReference("F1.top")) }

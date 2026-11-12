@@ -1,5 +1,6 @@
 package dittocad.model.document
 
+import dittocad.code.Frontend
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -16,4 +17,16 @@ data class DraftFeature(
     val plane: SketchPlane = SketchPlane.XY,
     val origin: List<String> = listOf("0 mm", "0 mm", "0 mm"),
     val flipped: Boolean = false,
-) : FeatureDefinition
+) : FeatureDefinition {
+
+    override fun namesRead(scripts: Frontend?): Set<String> = namesIn(angle) + origin.flatMap(::namesIn)
+
+    override val facesMoved: List<FaceReference> get() = faces
+
+    override val facesRead: List<FaceReference> get() = faces
+
+    override fun without(reference: FeatureReference): DraftFeature? = when (reference) {
+        is FeatureReference.Face -> copy(faces = faces - reference.face).takeIf { it.faces.isNotEmpty() }
+        else -> this
+    }
+}

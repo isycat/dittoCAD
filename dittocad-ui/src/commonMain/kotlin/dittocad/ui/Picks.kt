@@ -7,6 +7,7 @@ import dittocad.model.evaluation.baseOf
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Scene
+import dittocad.viewport.SceneBody
 import dittocad.viewport.VertexKey
 import dittocad.viewport.Work
 
@@ -26,32 +27,48 @@ sealed interface Pick {
  * The edges and vertices of [scene] that can be picked: each edge with the points it is drawn through and the faces it
  * bounds, and each vertex with the faces that meet at it.
  */
-class Pickables(scene: Scene) {
+class Pickables(scene: Scene, previous: Pickables? = null) {
     /** An edge as it is drawn, through [points], and the [faces] it bounds. */
     class Drawn(val key: EdgeKey, val points: List<Vec3>, val faces: List<FaceKey>)
+
+    /** One body's edges and vertices, kept for the next scene while the body is drawn as it was. */
+    private class BodyPicks(val body: SceneBody, val edges: List<Drawn>, val vertices: Map<VertexKey, List<FaceKey>>) {
+        val byEdge: Map<EdgeKey, Drawn> by lazy { edges.associateBy { it.key } }
+    }
 
     /** The edges, faces and vertices indexed, and the vertices, pieces of edges and candidates weighed for a pick. */
     val work = Work()
 
-    val edges: List<Drawn> = scene.bodies.flatMap { body ->
+    // Each body's, taken from [previous] where the body is drawn there as here: a change to one body, as a move,
+    // finds only that body's edges and vertices again, however many there are.
+    private val byBody: List<BodyPicks> = scene.bodies.map { body ->
+        previous?.kept?.get(body.id)?.takeIf { it.body.mesh === body.mesh && it.body.body === body.body } ?: picksOf(body)
+    }
+    private val kept: Map<String, BodyPicks> = byBody.associateBy { it.body.id }
+
+    val edges: List<Drawn> = byBody.flatMap { it.edges }
+
+    /** Every vertex, with the faces that meet at it. */
+    val vertices: Map<VertexKey, List<FaceKey>> by lazy {
+        byBody.fold(LinkedHashMap()) { all, body -> all.apply { putAll(body.vertices) } }
+    }
+
+    private fun picksOf(body: SceneBody): BodyPicks {
         // Each edge's faces, found once a body: by each face's own edges, not by every face asked per edge.
         val facesOf = body.body.faces.flatMap { face -> face.edges.map { it to face } }.also { work.add(it.size) }
             .groupBy({ it.first }, { it.second })
         work.add(body.mesh.edges.size)
-        body.mesh.edges.map { line ->
+        val edges = body.mesh.edges.map { line ->
             val faces = facesOf[line.edge].orEmpty().map { FaceKey(body.id, it) }
             Drawn(EdgeKey(body.id, line.edge, faces.map { it.face.name }.toSet()), line.points, faces)
         }
-    }
-
-    private val byEdge: Map<EdgeKey, Drawn> = edges.associateBy { it.key }
-
-    /** Every vertex, with the faces that meet at it. */
-    val vertices: Map<VertexKey, List<FaceKey>> = edges.also { work.add(it.size) }.flatMap { drawn ->
-        listOf(drawn.key.edge.startVertex, drawn.key.edge.endVertex).map { (drawn.key.body to it) to drawn.faces }
-    }.groupBy({ it.first }, { it.second }).entries.associate { (at, faces) ->
-        val all = faces.flatten().distinct()
-        VertexKey(at.first, at.second, all.map { it.face.name }.toSet()) to all
+        val vertices = edges.also { work.add(it.size) }.flatMap { drawn ->
+            listOf(drawn.key.edge.startVertex, drawn.key.edge.endVertex).map { it to drawn.faces }
+        }.groupBy({ it.first }, { it.second }).entries.associate { (at, faces) ->
+            val all = faces.flatten().distinct()
+            VertexKey(body.id, at, all.map { it.face.name }.toSet()) to all
+        }
+        return BodyPicks(body, edges, vertices)
     }
 
     // Edges and vertices by their body and the names of their faces: how an edit finds them again.
@@ -59,10 +76,10 @@ class Pickables(scene: Scene) {
     internal val verticesByFaces by lazy { vertices.keys.also { work.add(it.size) }.groupBy { it.body to it.faces } }
 
     /** [key] as it is drawn, or null where it is not in the scene. */
-    fun drawn(key: EdgeKey): Drawn? = byEdge[key]
+    fun drawn(key: EdgeKey): Drawn? = kept[key.body]?.byEdge?.get(key)
 
     /** The faces [edge] bounds. */
-    fun facesOf(edge: EdgeKey): List<FaceKey> = byEdge[edge]?.faces.orEmpty()
+    fun facesOf(edge: EdgeKey): List<FaceKey> = drawn(edge)?.faces.orEmpty()
 
     /**
      * What is at [pixel] for [aim]: the vertex nearest it within [vertexReach] pixels, else the edge nearest it within
@@ -73,10 +90,19 @@ class Pickables(scene: Scene) {
             ?: edgesNear(pixel, aim, reach, edgeReach).firstOrNull()?.let(Pick::OnEdge)
             ?: aim.picking.faceAt(aim.rayAt(pixel))?.takeIf(reach)?.let(Pick::OnFace)
 
+    // The vertices in order, and where the aim last asked after draws them and the edges: made once a camera.
+    // Each body's in turn, never merged into one map: a scene of thousands of corners hashes none of them to be made.
+    private val vertexList by lazy { byBody.flatMap { it.vertices.entries } }
+    private var screen: ScreenIndex? = null
+
+    private fun screenOf(aim: Aim): ScreenIndex = screen?.takeIf { it.aim === aim }
+        ?: ScreenIndex(aim, vertexList.map { it.key.vertex.position }, edges.map { it.points }).also { screen = it }
+
     /** The vertices seen within [vertexReach] pixels of [pixel], on a face [reach] lets the pointer reach, nearest first. */
     fun verticesNear(pixel: Offset, aim: Aim, reach: (FaceKey) -> Boolean, vertexReach: Float): List<VertexKey> =
-        vertices.also { work.add(it.size) }.filter { (_, faces) -> faces.any(reach) }.keys
-            .mapNotNull { key -> aim.pixelsFrom(key.vertex.position, pixel)?.takeIf { it <= vertexReach }?.let { key to it } }
+        screenOf(aim).verticesNear(pixel, vertexReach).also { work.add(it.size) }.map { vertexList[it] }
+            .filter { (_, faces) -> faces.any(reach) }
+            .mapNotNull { (key, _) -> aim.pixelsFrom(key.vertex.position, pixel)?.takeIf { it <= vertexReach }?.let { key to it } }
             .filter { aim.visible(it.first.vertex.position) }
             .sortedBy { it.second }
             .map { it.first }
@@ -84,7 +110,7 @@ class Pickables(scene: Scene) {
     /** The edges seen within [edgeReach] pixels of [pixel], bounding a face [reach] lets the pointer reach, nearest first. */
     fun edgesNear(pixel: Offset, aim: Aim, reach: (FaceKey) -> Boolean, edgeReach: Float): List<EdgeKey> {
         val ray = aim.rayAt(pixel)
-        return edges.filter { it.faces.any(reach) }.mapNotNull { drawn ->
+        return screenOf(aim).edgesNear(pixel, edgeReach).map { edges[it] }.filter { it.faces.any(reach) }.mapNotNull { drawn ->
             work.add(drawn.points.size)
             drawn.points.zipWithNext().mapNotNull { (a, b) -> closestToRay(a, b, ray.origin, ray.direction) }
                 .mapNotNull { point -> aim.pixelsFrom(point, pixel)?.takeIf { it <= edgeReach }?.let { point to it } }

@@ -5,7 +5,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ScrollWheel
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import kotlin.math.exp
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -17,7 +16,7 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalTestApi::class)
 class WheelZoomTest {
     @Test
-    fun aNotchZoomsTheViewOneStep() = runComposeUiTest {
+    fun aNotchZoomsTheViewOneStep() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         setContent { App(Workspace(session)) }
         val before = session.view.camera.distance

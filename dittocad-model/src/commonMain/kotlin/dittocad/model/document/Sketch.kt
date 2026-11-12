@@ -42,18 +42,50 @@ data class SketchPoint(val id: SketchPointId, val x: Double, val y: Double)
 
 /**
  * A curve of a sketch, by the points it is drawn through. A [construction] curve guides the drawing, constrained and
- * constraining as any other, but bounds no region and is drawn dashed.
+ * constraining as any other, but bounds no region and is drawn dashed. What every curve answers, whatever its kind, is
+ * asked of it here, so code that handles curves in general never names a kind.
  */
 @Serializable
 sealed interface SketchCurve {
     val id: SketchCurveId
     val construction: Boolean
 
+    /** The points the curve is drawn through, each once. */
+    val points: List<SketchPointId>
+
+    /** Where the curve starts and where it ends; a closed curve has neither. */
+    val ends: List<SketchPointId>
+
+    /** The point the curve runs round, where it runs round one. */
+    val centre: SketchPointId? get() = null
+
     /** [this] curve made a construction curve, or a curve that bounds regions again. */
-    fun asConstruction(construction: Boolean): SketchCurve = when (this) {
-        is Line -> copy(construction = construction)
-        is Circle -> copy(construction = construction)
-        is Arc -> copy(construction = construction)
+    fun asConstruction(construction: Boolean): SketchCurve
+
+    /** The same curve as [id], drawn through the points [point] gives for its own. */
+    fun through(id: SketchCurveId = this.id, point: (SketchPointId) -> SketchPointId): SketchCurve
+
+    /** The same curve seen in a mirror, through the points [point] gives for its own: its turning reversed. */
+    fun mirrored(id: SketchCurveId, point: (SketchPointId) -> SketchPointId): SketchCurve = through(id, point)
+
+    /** Parameter names the curve's own expressions read; a curve drawn through its points alone reads none. */
+    val namesRead: Set<String> get() = emptySet()
+
+    /**
+     * The curve with every expression that reads parameter [from] reading [to]; null where [to] would be hidden from
+     * it, as by a variable of its own of that name.
+     */
+    fun renamed(from: String, to: String): SketchCurve? = this
+
+    /** The same curve at [radius], where it has one; a curve without a radius stays as it is. */
+    fun withRadius(radius: Double): SketchCurve = this
+
+    /** A circle or an arc: a curve round [centre] at [radius], where it was last placed or solved. */
+    sealed interface Round : SketchCurve {
+        override val centre: SketchPointId
+        val radius: Double
+
+        override fun withRadius(radius: Double): Round
     }
 
     @Serializable
@@ -63,29 +95,60 @@ sealed interface SketchCurve {
         val start: SketchPointId,
         val end: SketchPointId,
         override val construction: Boolean = false,
-    ) : SketchCurve
+    ) : SketchCurve {
+        override val points: List<SketchPointId> get() = listOf(start, end)
+        override val ends: List<SketchPointId> get() = listOf(start, end)
+
+        override fun asConstruction(construction: Boolean) = copy(construction = construction)
+
+        override fun through(id: SketchCurveId, point: (SketchPointId) -> SketchPointId) =
+            copy(id = id, start = point(start), end = point(end))
+    }
 
     /** A circle around [centre]; [radius] is where it was last placed or solved, as a point's place is. */
     @Serializable
     @SerialName("circle")
     data class Circle(
         override val id: SketchCurveId,
-        val centre: SketchPointId,
-        val radius: Double,
+        override val centre: SketchPointId,
+        override val radius: Double,
         override val construction: Boolean = false,
-    ) : SketchCurve
+    ) : Round {
+        override val points: List<SketchPointId> get() = listOf(centre)
+        override val ends: List<SketchPointId> get() = emptyList()
+
+        override fun asConstruction(construction: Boolean) = copy(construction = construction)
+
+        override fun through(id: SketchCurveId, point: (SketchPointId) -> SketchPointId) = copy(id = id, centre = point(centre))
+
+        override fun withRadius(radius: Double) = copy(radius = radius)
+    }
 
     /** An arc around [centre], counterclockwise from [start] to [end], both on the circle of [radius]. */
     @Serializable
     @SerialName("arc")
     data class Arc(
         override val id: SketchCurveId,
-        val centre: SketchPointId,
+        override val centre: SketchPointId,
         val start: SketchPointId,
         val end: SketchPointId,
-        val radius: Double,
+        override val radius: Double,
         override val construction: Boolean = false,
-    ) : SketchCurve
+    ) : Round {
+        override val points: List<SketchPointId> get() = listOf(centre, start, end)
+        override val ends: List<SketchPointId> get() = listOf(start, end)
+
+        override fun asConstruction(construction: Boolean) = copy(construction = construction)
+
+        override fun through(id: SketchCurveId, point: (SketchPointId) -> SketchPointId) =
+            copy(id = id, centre = point(centre), start = point(start), end = point(end))
+
+        // Counterclockwise from start to end, seen in a mirror, runs from the mirrored end to the mirrored start.
+        override fun mirrored(id: SketchCurveId, point: (SketchPointId) -> SketchPointId) =
+            copy(id = id, centre = point(centre), start = point(end), end = point(start))
+
+        override fun withRadius(radius: Double) = copy(radius = radius)
+    }
 }
 
 /** A constraint on a sketch: a geometric relation, or a size given as an expression and stored as written. */

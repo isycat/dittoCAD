@@ -1,6 +1,7 @@
 package dittocad.code.kotlin
 
 import dittocad.code.Checked
+import dittocad.code.FaceValue
 import dittocad.code.Frontend
 import dittocad.code.Script
 import dittocad.code.units.Quantity
@@ -24,8 +25,8 @@ class CodeAtScaleTest {
         var runs = 0
         var reads = 0
 
-        override fun run(source: String, parameters: Map<String, Quantity>): Checked<Script> =
-            scripts.run(source, parameters).also { runs++ }
+        override fun run(source: String, parameters: Map<String, Quantity>, faces: Map<String, FaceValue>): Checked<Script> =
+            scripts.run(source, parameters, faces).also { runs++ }
 
         override fun readNames(source: String): Set<String> = scripts.readNames(source).also { reads++ }
     }

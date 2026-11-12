@@ -11,7 +11,9 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -25,6 +27,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.skiaCanvas
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -68,19 +71,20 @@ import dittocad.model.evaluation.faceMoving
 import dittocad.model.evaluation.makerOf
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
+import dittocad.viewport.Backdrop
 import dittocad.viewport.Camera
 import dittocad.viewport.DepthOrder
 import dittocad.viewport.FaceKey
+import dittocad.viewport.Framing
 import dittocad.viewport.Look
 import dittocad.viewport.Mark
+import dittocad.viewport.ModelFrame
 import dittocad.viewport.Painter
 import dittocad.viewport.Picking
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.annotate
-import dittocad.viewport.clearance
 import dittocad.viewport.lockedAbout
-import dittocad.viewport.meshClearance
 import org.jetbrains.skia.BlendMode
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.VertexMode
@@ -111,23 +115,32 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val sheets = remember(planes, datumReach) { planes.values.map { datumReach.sheetOf(it as DatumGeometry.Plane) } }
         // Ordered for painting where the platform orders scenes, off the UI thread: until the scene shown now is ordered,
         // the last one ordered is painted, the frame never waiting longer than the ordering's patience.
+        // Where the GPU draws the model, nothing is ordered or painted here.
+        val gpu = LocalModelDrawing.current
         val ordering = LocalOrdering.current
         var ordered by remember { mutableStateOf<Ordered?>(null) }
-        remember(shown, sheets) {
-            // What is unchanged since the last scene ordered keeps the order it had.
-            val last = ordered?.order
-            ordering.run({
-                val order = DepthOrder.of(shown, sheets, last)
-                Ordered(shown, planes.keys.toList(), Painter(order), order)
-            }) {
-                ordered = it
-                session.view.painting = it.scene
+        if (gpu == null) {
+            remember(shown, sheets) {
+                // What is unchanged since the last scene ordered keeps the order it had.
+                val last = ordered?.order
+                ordering.run({
+                    val order = DepthOrder.of(shown, sheets, last)
+                    Ordered(shown, planes.keys.toList(), Painter(order), order)
+                }) {
+                    ordered = it
+                    session.view.painting = it.scene
+                }
             }
+        } else {
+            // The GPU draws the scene as it is shown: nothing waits to be ordered.
+            SideEffect { session.view.painting = shown }
         }
-        val painting = ordered
+        val painting = ordered.takeIf { gpu == null }
         val painted = painting?.scene ?: shown
-        val picking = remember(shown) { Picking(shown) }
-        val pickables = remember(shown) { Pickables(shown) }
+        // Each made from the last, so a change remakes only what it changed: a move, the moved body's alone.
+        val lastPicks = remember { LastPicks() }
+        val picking = remember(shown) { Picking(shown, lastPicks.picking).also { lastPicks.picking = it } }
+        val pickables = remember(shown) { Pickables(shown, lastPicks.pickables).also { lastPicks.pickables = it } }
         var pointerOn by remember { mutableStateOf<Pick?>(null) }
         // What the list under a held press points at is lit as the pointer on the model lights it.
         val hovered = session.view.through?.pointed ?: pointerOn
@@ -151,7 +164,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val failed = failedFaces(session.evaluation.problems)
         val lineWidth = with(density) { EDGE_WIDTH.toPx().toDouble() }
         val pickedFeature = (session.view.selection as? Selection.Feature)?.id
-        val sheetColours = painting?.planes.orEmpty().map {
+        val sheetColours = (if (gpu != null) planes.keys.toList() else painting?.planes.orEmpty()).map {
             sheetColour(it == pickedFeature || it == (hovered as? Pick.OnDatum)?.feature, colors)
         }
         val look = remember(painted, picked, whole, pointed, colors, editing, sketching, part, inPart, failed, lineWidth, sheetColours) {
@@ -182,13 +195,32 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         }
         val vertices = remember { Paint() }
         val hidden = hiddenDrawings(session, painted)
+        val hiddenLayers = hiddenLayers(session)
+        val background = colors.background.toRgb()
         // Painted from the camera as it is when the frame is drawn.
-        val gridColours =
-            Triple(colors.onSurfaceVariant, Color(0xFFE5534B).copy(alpha = AXIS_ALPHA), Color(0xFF57AB5A).copy(alpha = AXIS_ALPHA))
+        val gridStyle = GridStyle(
+            with(density) { GRID_PIXELS.toPx() },
+            with(density) { GRID_LINE.toPx() },
+            colors.onSurfaceVariant,
+            Color(0xFFE5534B).copy(alpha = AXIS_ALPHA),
+            Color(0xFF57AB5A).copy(alpha = AXIS_ALPHA),
+        )
+        val grids = remember { Grids() }
         val pointer = if (session.view.overHandle != null) PointerIcon.Hand else pointerOf(session)
+        // Counts the frames the GPU has made off the window's thread.
+        var made by remember { mutableIntStateOf(0) }
         Canvas(Modifier.fillMaxSize().pointerHoverIcon(pointer).then(input).semantics { contentDescription = "model view" }) {
+            if (gpu != null) {
+                val (w, h) = size.width.roundToInt().coerceAtLeast(1) to size.height.roundToInt().coerceAtLeast(1)
+                val framing = Framing(session.view.camera, w, h)
+                val grid = if (session.view.grid) grids.of(framing, gridStyle) else null
+                val frame = ModelFrame(painted, sheets, look, framing, Backdrop(background, grid), hiddenLayers)
+                // Read here, so a frame made has the canvas draw again.
+                if (made >= 0) drawIntoCanvas { gpu.draw(it.skiaCanvas, frame) { made++ } }
+                return@Canvas
+            }
             // The grid under the model, which covers it.
-            if (session.view.grid) drawGrid(session.view.camera, gridColours.first, gridColours.second, gridColours.third)
+            if (session.view.grid) drawGrid(session.view.camera, gridStyle)
             painting?.painter?.paint(session.view.camera, size.width.roundToInt(), size.height.roundToInt(), look)?.let { frame ->
                 drawIntoCanvas {
                     it.skiaCanvas.drawVertices(VertexMode.TRIANGLES, frame.positions, frame.colors, null, null, BlendMode.DST, vertices)
@@ -491,19 +523,14 @@ private class ViewportGestures(private val session: Session, private val picture
     // How far apart in time and place two clicks make a double click, as the pointer's own configuration says.
     private var configuration: ViewConfiguration? = null
 
+    // What a move of the pointer asks for, hovering or dragging, done at most once a frame whatever its event rate.
+    private val perFrame = PerFrame()
+
     @OptIn(ExperimentalComposeUiApi::class)
     suspend fun run(scope: PointerInputScope) = scope.awaitPointerEventScope {
         configuration = viewConfiguration
         while (true) {
-            // A primary press held still lists everything under it once it has been held as long as a long press.
-            val waiting = held == PointerButton.Primary && !dragging && !draggingPoint && !heldStill && actions.sketch() == null
-            val left = (pressedAt + viewConfiguration.longPressTimeoutMillis - lastAt).coerceAtLeast(1L)
-            val event = if (waiting) withTimeoutOrNull(left) { awaitPointerEvent() } else awaitPointerEvent()
-            if (event == null) {
-                heldStill = true
-                session.listThrough(picture(), start)
-                continue
-            }
+            val event = next() ?: continue
             val change = event.changes.first()
             lastAt = change.uptimeMillis
             val at = change.position
@@ -514,18 +541,42 @@ private class ViewportGestures(private val session: Session, private val picture
                     pressed(buttonOf(event), at)
                 }
                 // Coming onto the model from over a panel is a move onto it; one a handle took is over the handle.
-                PointerEventType.Move, PointerEventType.Enter -> moved(at, viewConfiguration.touchSlop, size.height, change.isConsumed)
+                PointerEventType.Move, PointerEventType.Enter ->
+                    moved(at, viewConfiguration.touchSlop, size.height, change.isConsumed, change.uptimeMillis)
                 PointerEventType.Release -> held?.takeIf { event.button == null || it == event.button }?.let { button ->
+                    // Where the pointer last was before letting go is where the drag ends up.
+                    perFrame.flush(change.uptimeMillis)
                     released(button, at, event.keyboardModifiers.isShiftPressed, change.uptimeMillis, viewConfiguration)
                 }
                 // A notch zooms as far on every platform: the browser reports pixels, the desktop notches.
                 PointerEventType.Scroll -> zoom(event.wheelNotches(), at, size.width, size.height)
                 PointerEventType.Exit -> {
+                    perFrame.drop()
                     actions.hover(null)
                     session.view.pointer = null
                 }
             }
         }
+    }
+
+    /**
+     * The pointer's next event; null where, waiting for it, the work a move asked for fell due and was done, or a primary
+     * press held still as long as a long press listed everything under it.
+     */
+    private suspend fun AwaitPointerEventScope.next(): PointerEvent? {
+        val waiting = held == PointerButton.Primary && !dragging && !draggingPoint && !heldStill && actions.sketch() == null
+        val left = (pressedAt + viewConfiguration.longPressTimeoutMillis - lastAt).coerceAtLeast(1L).takeIf { waiting }
+        val due = perFrame.dueIn(lastAt)
+        val wait = listOfNotNull(left, due).minOrNull() ?: return awaitPointerEvent()
+        withTimeoutOrNull(wait) { awaitPointerEvent() }?.let { return it }
+        lastAt += wait
+        if (wait == due) {
+            perFrame.flush(lastAt)
+        } else {
+            heldStill = true
+            session.listThrough(picture(), start)
+        }
+        return null
     }
 
     // Which button was pressed, from the buttons held where the event does not say, as the browser's may not.
@@ -555,25 +606,42 @@ private class ViewportGestures(private val session: Session, private val picture
         orbiting = null
     }
 
-    private fun moved(at: Offset, slop: Float, height: Int, onHandle: Boolean) {
+    /**
+     * The pointer moved to [at], at the pointer's time [time]: what it is over found, or what it drags moved, at most once a
+     * frame, the latest place winning, so the pointer's event rate costs nothing.
+     */
+    private fun moved(at: Offset, slop: Float, height: Int, onHandle: Boolean, time: Long) {
         session.view.pointer = at
         val button = held
         if (button == null && onHandle) {
             // Over a handle, the model under it is not what the pointer is on.
+            perFrame.drop()
             actions.hover(null)
             return
         }
         if (button == null) {
-            session.view.reaching?.let {
-                it.pointer = at
-                it.toward = picture().reachAt(it.handle, at, it.planes)
-            }
-            if (!hoverWaiting(at)) actions.sketch()?.hover(at) ?: actions.hover(picture().pickAt(at))
+            perFrame.offer(time) { hovered(at) }
             return
         }
         if (!dragging && (at - start).getDistance() > slop) dragging = true
-        if (dragging) dragOn(button, at, height)
-        last = at
+        if (dragging) {
+            perFrame.offer(time) {
+                dragOn(button, at, height)
+                last = at
+            }
+        } else {
+            last = at
+        }
+    }
+
+    /** What the pointer at [at], no button held, is over: lit, or where a waiting handle would go. */
+    private fun hovered(at: Offset) {
+        session.view.hoverPicks++
+        session.view.reaching?.let {
+            it.pointer = at
+            it.toward = picture().reachAt(it.handle, at, it.planes)
+        }
+        if (!hoverWaiting(at)) actions.sketch()?.hover(at) ?: actions.hover(picture().pickAt(at))
     }
 
     /**
@@ -1067,7 +1135,7 @@ internal fun overOf(session: Session, aim: Aim): (Vec3) -> Over {
 /**
  * What the selection shows besides the sizes a feature drives: one face's sizes, overall or edge by edge as the view
  * is set, placed by what [over] says they would be drawn over, only its area where [driven] sizes of its feature stand
- * for its edges; or the distance or angle between two faces, or the clearance between two bodies; or what picked
+ * for its edges; or what relates two faces, most telling first, as the least distance between them; or what picked
  * edges or vertices measure; or what lies between two picks of different kinds.
  */
 internal fun annotationsOf(
@@ -1101,21 +1169,18 @@ private fun facesShow(session: Session, faces: List<FaceKey>, driven: List<Drive
                 }
             }
         }
-        // Each face's own main sizes, with what relates the two.
-        // Their main sizes, one for each size two of them share by an edge; and for two, what relates them.
         0 -> emptyList()
-        2 -> mainSizesOf(faces, over, session.view.camera.up, Units.onModel) +
-            listOfNotNull(relation(faces[0], faces[1]) ?: clearanceOf(session, faces))
-        else -> mainSizesOf(faces, over, session.view.camera.up, Units.onModel)
+        // What relates the two, most telling first, then as many of their main sizes as leave the whole readable.
+        2 -> {
+            val related = relationsOf(session.view.shown, faces, Units.onModel).mapNotNull { it.drawn }.take(DRAWN_RELATIONS)
+            mainSizesOf(faces, over, session.view.camera.up, Units.onModel).take(MOST_SIZES - related.size) + related
+        }
+        // Their main sizes, one for each size two of them share by an edge.
+        else -> mainSizesOf(faces, over, session.view.camera.up, Units.onModel).take(MOST_SIZES)
     }
 
-/** The clearance between the bodies of two [faces] on different bodies; null where they are on one. */
-private fun clearanceOf(session: Session, faces: List<FaceKey>): Annotation? {
-    val bodies = faces.map { key -> checkNotNull(session.scene.body(key.body)) }.distinct()
-    if (bodies.size != 2) return null
-    val (distance, from, to) = meshClearance(bodies[0].mesh, bodies[1].mesh)
-    return clearance(distance, from, to, Session.CHORD_TOLERANCE, Units.onModel)
-}
+// At most this many sizes stand on several picked faces at once (owner report 372).
+private const val MOST_SIZES = 4
 
 /**
  * What relates two flat faces: the distance between their planes where they are parallel, from the middle of [a]
@@ -1198,6 +1263,9 @@ private const val FAILED = 0.55
 
 // How far past the viewport's edges what stands outside it reaches, as sizes see it.
 private const val OUTSIDE = 10_000f
+
+/** The picking structures made for the scene last shown, for the next to take what is unchanged from. */
+private class LastPicks(var picking: Picking? = null, var pickables: Pickables? = null)
 
 /** A [scene] ordered for painting, with the construction planes [planes] painted as sheets in it, by its [painter]. */
 private class Ordered(val scene: Scene, val planes: List<FeatureId>, val painter: Painter, val order: DepthOrder)

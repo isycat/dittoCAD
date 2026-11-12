@@ -13,7 +13,6 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.FaceReference
@@ -41,7 +40,7 @@ class VectorFieldsTest {
     private fun definitionOf(id: FeatureId) = session.part.feature(id).definition
 
     @Test
-    fun aDraftsNeutralPointIsOneRowOfThree() = runComposeUiTest {
+    fun aDraftsNeutralPointIsOneRowOfThree() = uiTest {
         val draft = added(DraftFeature(listOf(FaceReference("F1.side0"))))
         session.view.select(Selection.Feature(draft))
         setContent { App(Workspace(session)) }
@@ -52,7 +51,7 @@ class VectorFieldsTest {
     }
 
     @Test
-    fun aPatternsCentreIsOneRowOfThree() = runComposeUiTest {
+    fun aPatternsCentreIsOneRowOfThree() = uiTest {
         val pattern = added(PatternFeature(plate, Placement.Around()))
         session.view.select(Selection.Feature(pattern))
         setContent { App(Workspace(session)) }
@@ -63,7 +62,7 @@ class VectorFieldsTest {
     }
 
     @Test
-    fun aSketchsOriginIsOneRowOfThree() = runComposeUiTest {
+    fun aSketchsOriginIsOneRowOfThree() = uiTest {
         val sketch = added(SketchFeature(dittocad.model.document.SketchDefinition()))
         session.view.select(Selection.Feature(sketch))
         setContent { App(Workspace(session)) }
@@ -74,7 +73,7 @@ class VectorFieldsTest {
     }
 
     @Test
-    fun ctrlEnterOnAParametersNameInAFoldedValueGoesToIt() = runComposeUiTest {
+    fun ctrlEnterOnAParametersNameInAFoldedValueGoesToIt() = uiTest {
         val pattern = added(PatternFeature(plate, Placement.Around(origin = listOf("hole", "0 mm", "0 mm"))))
         session.view.select(Selection.Feature(pattern))
         setContent { App(Workspace(session)) }
@@ -86,7 +85,7 @@ class VectorFieldsTest {
     }
 
     @Test
-    fun withCtrlHeldAParametersNameUnderThePointerInAFoldedValueLightsUp() = runComposeUiTest {
+    fun withCtrlHeldAParametersNameUnderThePointerInAFoldedValueLightsUp() = uiTest {
         val pattern = added(PatternFeature(plate, Placement.Around(origin = listOf("hole", "0 mm", "0 mm"))))
         session.view.select(Selection.Feature(pattern))
         setContent { App(Workspace(session)) }

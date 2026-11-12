@@ -5,7 +5,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.ElementId
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -14,7 +13,7 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalTestApi::class)
 class RowStepsTest {
     @Test
-    fun downAndUpStepThroughTheRowsAsTheyStandAndStopAtTheEnds() = runComposeUiTest {
+    fun downAndUpStepThroughTheRowsAsTheyStandAndStopAtTheEnds() = uiTest {
         val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE))
         val bracket = checkNotNull(workspace.front)
         setContent { App(workspace) }

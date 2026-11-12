@@ -11,7 +11,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -24,7 +23,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class TabFieldsTest {
     @Test
-    fun tabAndShiftTabMoveBetweenTheInspectorsFields() = runComposeUiTest {
+    fun tabAndShiftTabMoveBetweenTheInspectorsFields() = uiTest {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
         sample.view.select(Selection.Part(sample.active))
         setContent { App(Workspace(sample)) }

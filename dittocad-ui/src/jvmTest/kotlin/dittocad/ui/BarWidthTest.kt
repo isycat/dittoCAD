@@ -7,7 +7,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -16,7 +15,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class BarWidthTest {
     @Test
-    fun aSketchsBarInANarrowWindowKeepsToItAndScrollsToWhatIsBeyond() = runComposeUiTest {
+    fun aSketchsBarInANarrowWindowKeepsToItAndScrollsToWhatIsBeyond() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val session = checkNotNull(workspace.front)
         setContent { Box(Modifier.size(NARROW.dp, TALL.dp)) { App(workspace) } }

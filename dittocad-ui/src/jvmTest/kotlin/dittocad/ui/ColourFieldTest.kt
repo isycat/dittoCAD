@@ -5,7 +5,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.exchange.step.Colour
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepSolid
@@ -36,7 +35,7 @@ class ColourFieldTest {
     private fun drawn(): Rgb = session.scene.body(body.value)!!.color
 
     @Test
-    fun aVolumesColourIsChosenOverItsFilesAndTakenBack() = runComposeUiTest {
+    fun aVolumesColourIsChosenOverItsFilesAndTakenBack() = uiTest {
         assertEquals(Rgb(200, 30, 40), drawn(), "drawn in the file's colour")
         session.view.select(Selection.Body(body))
         setContent { App(workspace) }

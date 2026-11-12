@@ -16,7 +16,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
@@ -78,7 +77,7 @@ class DatumPickingTest {
     private fun distance(a: Color, b: Color) = abs(a.red - b.red) + abs(a.green - b.green) + abs(a.blue - b.blue)
 
     @Test
-    fun aPlaneInFrontOfTheModelIsPickedThereAndOneBehindItIsNot() = runComposeUiTest {
+    fun aPlaneInFrontOfTheModelIsPickedThereAndOneBehindItIsNot() = uiTest {
         val above = place(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "40 mm")))
         setContent { App(Workspace(sample)) }
         // Over the plate's top, the plane above it is nearer the eye.
@@ -95,7 +94,7 @@ class DatumPickingTest {
     }
 
     @Test
-    fun aPlaneIsDrawnInDepthHiddenWhereTheModelIsInFrontOfItAndWithNoEdges() = runComposeUiTest {
+    fun aPlaneIsDrawnInDepthHiddenWhereTheModelIsInFrontOfItAndWithNoEdges() = uiTest {
         setContent { App(Workspace(sample)) }
         // On the plate's top, and in the open beside the plate, as the view draws them without a plane.
         val (top, beside) = pixel(Vec3(20.0, 20.0, 20.0)) to pixel(Vec3(55.0, -10.0, 10.0))
@@ -114,7 +113,7 @@ class DatumPickingTest {
     }
 
     @Test
-    fun aLineRayOrPointIsPickedWithAClickAndLitUnderThePointer() = runComposeUiTest {
+    fun aLineRayOrPointIsPickedWithAClickAndLitUnderThePointer() = uiTest {
         val mark = place(Datum.Point(listOf("35 mm", "20 mm", "45 mm")))
         val ray = place(Datum.Line(dittocad.model.document.Axis.X, listOf("0 mm", "60 mm", "50 mm"), Direction.ALONG))
         // The volumes hidden, so nothing of theirs is nearer the pointer.
@@ -136,7 +135,7 @@ class DatumPickingTest {
     }
 
     @Test
-    fun linesRaysAndPointsAreMadeFromTheMenuAtTheOriginOrFromWhatIsPicked() = runComposeUiTest {
+    fun linesRaysAndPointsAreMadeFromTheMenuAtTheOriginOrFromWhatIsPicked() = uiTest {
         setContent { App(Workspace(sample)) }
         // Nothing picked: at the origin.
         clickAt(pixel(Vec3(55.0, 20.0, 80.0)), MouseButton.Secondary)

@@ -15,7 +15,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.code.units.Quantity
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.PartId
@@ -42,7 +41,7 @@ class PartsTest {
     }
 
     @Test
-    fun aNewDocumentStartsInItsOnePartWhichTheElementsPanelLists() = runComposeUiTest {
+    fun aNewDocumentStartsInItsOnePartWhichTheElementsPanelLists() = uiTest {
         val workspace = sample()
         workspace.newDocument()
         val session = checkNotNull(workspace.front)
@@ -57,7 +56,7 @@ class PartsTest {
     }
 
     @Test
-    fun anAddedPartOpensEmptyWithItsStartListAndTheOtherPartsAreOutOfReach() = runComposeUiTest {
+    fun anAddedPartOpensEmptyWithItsStartListAndTheOtherPartsAreOutOfReach() = uiTest {
         val workspace = sample()
         val session = checkNotNull(workspace.front)
         setContent { App(workspace) }
@@ -80,7 +79,7 @@ class PartsTest {
     }
 
     @Test
-    fun aPartIsSelectedWholeInThePanelAndOnTheModelAndShowsItsOwnInspector() = runComposeUiTest {
+    fun aPartIsSelectedWholeInThePanelAndOnTheModelAndShowsItsOwnInspector() = uiTest {
         val workspace = sample()
         val session = checkNotNull(workspace.front)
         setContent { App(workspace) }

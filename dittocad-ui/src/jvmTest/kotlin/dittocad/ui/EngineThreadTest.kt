@@ -42,6 +42,16 @@ class EngineThreadTest {
     }
 
     @Test
+    fun aDragsStepNeverHoldsTheUiThreadEvenWhenItsResultIsReadyAtOnce() {
+        val atOnce = EngineThread(deliver = handed::addLast, patience = Duration.ZERO, engine = Executor(Runnable::run))
+        var shown: Int? = null
+        atOnce.runApart({ 42 }) { shown = it }
+        assertNull(shown, "handed over, not waited for")
+        runHanded()
+        assertEquals(42, shown)
+    }
+
+    @Test
     fun aSlowResultLeavesTheUiThreadFreeAndIsHandedOverWhenItComes() {
         var shown: Int? = null
         engine.run({ 7 }) { shown = it }

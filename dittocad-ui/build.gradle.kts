@@ -7,7 +7,7 @@ plugins {
 }
 
 kotlin {
-    jvmToolchain(21)
+    jvmToolchain(libs.versions.jdk.get().toInt())
     jvm()
 
     @OptIn(ExperimentalWasmDsl::class)
@@ -28,6 +28,8 @@ kotlin {
         }
         jvmTest.dependencies {
             implementation(kotlin("test"))
+            // The GPU's drawing of the model, as the desktop app gives the viewport.
+            implementation(project(":dittocad-render"))
             implementation(libs.compose.ui.test)
             implementation(libs.kotlinx.coroutines.swing)
             runtimeOnly(libs.skiko.windows)
@@ -42,5 +44,11 @@ kotlin {
 // The interface's tests are the build's slowest on the JVM (about 450 s of test time): four forks rather than two.
 tasks.named<Test>("jvmTest") {
     systemProperty("java.awt.headless", "true")
+    // kool, which draws the model on the GPU in some tests, extracts its native libraries here rather than the machine's temp folder.
+    systemProperty("org.lwjgl.system.SharedLibraryExtractPath", layout.buildDirectory.dir("native").get().asFile.path)
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    // wgpu's native library, extracted once for every test JVM (the root build's wgpuLibrary).
+    dependsOn(rootProject.tasks.named("wgpuLibrary"))
+    systemProperty("java.library.path", rootProject.layout.buildDirectory.dir("native/wgpu").get().asFile.path)
     maxParallelForks = 4
 }

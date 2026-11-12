@@ -3,6 +3,7 @@ package dittocad.ui
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.math.Vec2
+import dittocad.model.document.EquationCurve
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
@@ -39,6 +40,7 @@ internal fun measuredOn(constraint: SketchConstraint, sketch: SketchDefinition, 
 internal fun pointsOn(curve: SketchCurve, solved: SolvedSketch): List<Vec2> {
     val points = solved.geometry.points
     val (from, to, centre) = when (curve) {
+        is EquationCurve -> return solved.geometry.traces[curve.id]?.let { listOf(it.first(), it[it.size / 2], it.last()) }.orEmpty()
         is SketchCurve.Line -> Triple(points[curve.start], points[curve.end], null)
         is SketchCurve.Circle -> Triple(null, null, points[curve.centre])
         is SketchCurve.Arc -> Triple(points[curve.start], points[curve.end], points[curve.centre])

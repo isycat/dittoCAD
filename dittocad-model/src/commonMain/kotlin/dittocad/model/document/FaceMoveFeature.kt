@@ -1,5 +1,6 @@
 package dittocad.model.document
 
+import dittocad.code.Frontend
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -13,4 +14,12 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 @SerialName("press-pull")
-data class FaceMoveFeature(val face: FaceReference, val distance: String, val body: BodyId? = null) : FeatureDefinition
+data class FaceMoveFeature(val face: FaceReference, val distance: String, val body: BodyId? = null) : FeatureDefinition {
+
+    override fun namesRead(scripts: Frontend?): Set<String> = namesIn(distance)
+
+    override val facesMoved: List<FaceReference> get() = listOf(face)
+
+    override fun without(reference: FeatureReference): FaceMoveFeature? =
+        this.takeIf { (reference as? FeatureReference.Face)?.face != face }
+}

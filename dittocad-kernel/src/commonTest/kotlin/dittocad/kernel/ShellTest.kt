@@ -16,7 +16,9 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.sqrt
+import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -260,6 +262,125 @@ class ShellTest {
             assertNear(outside - hollow - through, checkedProperties(open).volume, what = "$what, walls of $walls, open below")
             val thick = Shells.shell(rounded, 6.0, emptySet(), "s").orThrow()
             assertNear(outside - 28.0 * 18.0 * 8.0, checkedProperties(thick).volume, what = "$what, walls of 6")
+        }
+    }
+
+    /**
+     * A block's uprights filleted 2 mm and its top rim chamfered 1 mm, the chamfer turning each corner on a cone, then
+     * shelled. In the hollow the uprights' radius is less by the walls and the chamfer's legs by 2 − √2 of them: walls
+     * of 0.5 and 1 leave both, smaller; walls of 2 and 3 close both, to the block's own hollow. The cones' edges are
+     * curves that cannot be turned round and may come out running the other way ("an offset edge along a
+     * IntersectionCurve found running backwards"); and a cone that ends on a fillet that closes has nothing left to go
+     * round and closes with it ("the offsets of the faces round a corner do not meet at one point").
+     */
+    @Test
+    fun aRimChamferedRoundFilletedUprightsShellsAtAnyThickness() {
+        val block = block()
+        val first = Blends.fillet(block, uprights(block), 2.0, "u").orThrow()
+        val body = Blends.chamfer(first, first.faceNamed(FaceName("box.top"))!!.edges, 1.0, "c").orThrow()
+        val column = { w: Double, l: Double, r: Double, h: Double -> (w * l - (4 - PI) * r * r) * h }
+        // What a rim's chamfer of leg d takes round a column with corners of radius r: its triangle along 124 mm of
+        // straight edge and turned once round the corners, its middle a third of a leg in from the wall.
+        val rimTakes = { d: Double, r: Double -> d * d / 2 * 124.0 + 2 * PI * d * d / 2 * (r - d / 3) }
+        val outside = column(40.0, 30.0, 2.0, 20.0) - rimTakes(1.0, 2.0)
+        assertNear(outside, checkedProperties(body).volume, what = "uprights 2, rim chamfered 1")
+        listOf(0.5, 1.0).forEach { walls ->
+            val leg = 1.0 - walls * (2 - sqrt(2.0))
+            val hollow = column(40.0 - 2 * walls, 30.0 - 2 * walls, 2.0 - walls, 20.0 - 2 * walls) - rimTakes(leg, 2.0 - walls)
+            val shelled = Shells.shell(body, walls, emptySet(), "s").orThrow()
+            assertNear(outside - hollow, checkedProperties(shelled).volume, what = "walls of $walls")
+        }
+        mapOf(2.0 to 36.0 * 26.0 * 16.0, 3.0 to 34.0 * 24.0 * 14.0).forEach { (walls, hollow) ->
+            val shelled = Shells.shell(body, walls, emptySet(), "s").orThrow()
+            assertNear(outside - hollow, checkedProperties(shelled).volume, what = "walls of $walls")
+            val open = Shells.shell(body, walls, setOf(FaceName("box.bottom")), "s").orThrow()
+            val through = (40.0 - 2 * walls) * (30.0 - 2 * walls) * walls
+            assertNear(outside - hollow - through, checkedProperties(open).volume, what = "walls of $walls, open below")
+        }
+        // Uprights 1 and a chamfer of 0.9 under walls of 1.2: the fillets close and the chamfer stays, 0.197 wide, its
+        // strips now meeting at sharp corners, where two of them share a third of a leg cubed.
+        val slight = Blends.fillet(block, uprights(block), 1.0, "u").orThrow()
+        val both = Blends.chamfer(slight, slight.faceNamed(FaceName("box.top"))!!.edges, 0.9, "c").orThrow()
+        val leg = 0.9 - 1.2 * (2 - sqrt(2.0))
+        val hollow = 37.6 * 27.6 * 17.6 - (leg * leg / 2 * 2 * (37.6 + 27.6) - 4 * leg * leg * leg / 3)
+        assertNear(
+            checkedProperties(both).volume - hollow,
+            checkedProperties(Shells.shell(both, 1.2, emptySet(), "s").orThrow()).volume,
+            what = "uprights 1, chamfer 0.9, walls of 1.2",
+        )
+    }
+
+    /**
+     * A block drilled through with a hole of radius 5 and every edge chamfered 1 mm, the hole's rims too, on cones:
+     * under walls of 2 or 3 every chamfer closes, the bands round the hole among them, which have no corners to pass
+     * each other along an edge. The hollow is the block's own, less the hole's wall, 5 mm and the walls thick.
+     */
+    @Test
+    fun chamfersRoundAHolesRimsCloseUpInTheHollowToo() {
+        val drill = cylinder(5.0, 30.0, Frame(Vec3(20.0, 15.0, -5.0), Vec3.X, Vec3.Y), "hole")
+        val drilled = Booleans.subtract(block(), drill).orThrow()
+        val body = Blends.chamfer(drilled, drilled.edges, 1.0, "c").orThrow()
+        val outside = checkedProperties(body).volume
+        listOf(2.0, 3.0).forEach { walls ->
+            val reach = 5.0 + walls
+            val hollow = ((40.0 - 2 * walls) * (30.0 - 2 * walls) - PI * reach * reach) * (20.0 - 2 * walls)
+            val shelled = Shells.shell(body, walls, emptySet(), "s").orThrow()
+            assertNear(outside - hollow, checkedProperties(shelled).volume, what = "walls of $walls")
+        }
+    }
+
+    /**
+     * A prism over a 30-40-50 triangle, its uprights filleted 2 mm, shelled with thinner walls. A fillet at a corner
+     * that is not square touches a slanted side, and where the two meet the floor the corner settled on both within the
+     * tolerance but 6e-7 mm along the line they touch on, so the fillet's edge missed it ("closes faces up", "an edge's
+     * offset misses its corners' offsets"). The hollow is the triangle drawn in by the walls, about its inscribed
+     * circle of 10 mm, with fillets as much smaller; a fillet at a corner of angle a takes r² (cot(a/2) − (π − a)/2).
+     */
+    @Test
+    fun aPrismWithCornersThatAreNotSquareShellsThinnerThanItsFillets() {
+        val triangle = Profile.polygon(listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(0.0, 30.0)))
+        val prism = Solids.extrude(triangle, Frame.WORLD, 20.0, "p").orThrow()
+        val upright = prism.edges.filter { it.startVertex.position.z != it.endVertex.position.z }
+        val body = Blends.fillet(prism, upright, 2.0, "u").orThrow()
+        val corners = listOf(PI / 2, atan2(30.0, 40.0), atan2(40.0, 30.0)).sumOf { 1 / tan(it / 2) - (PI - it) / 2 }
+        val section = { walls: Double -> 600.0 * (1 - walls / 10) * (1 - walls / 10) - (2 - walls) * (2 - walls) * corners }
+        val outside = section(0.0) * 20.0
+        assertNear(outside, checkedProperties(body).volume, what = "the prism with its uprights rounded")
+        listOf(0.5, 1.0).forEach { walls ->
+            val shelled = Shells.shell(body, walls, emptySet(), "s").orThrow()
+            assertNear(outside - section(walls) * (20.0 - 2 * walls), checkedProperties(shelled).volume, what = "walls of $walls")
+            val open = Shells.shell(body, walls, setOf(FaceName("p.top")), "s").orThrow()
+            assertNear(outside - section(walls) * (20.0 - walls), checkedProperties(open).volume, what = "walls of $walls, open above")
+        }
+    }
+
+    /**
+     * Report 369: a hole's rim chamfered 0.5 mm, then the block shelled, was refused ("an offset that closes faces up or
+     * turns them inside out is not built yet"). The chamfer is a band of a cone between two circles. Under walls of
+     * 0.5 mm it stays, its legs 0.5 − 0.5 (2 − √2) long, round the hole's wall now 5.5 mm out; under 1 or 2 mm it
+     * closes, and the hollow's ceiling meets the hole's wall in a sharp circle. Whole, and opened at the top.
+     */
+    @Test
+    fun aHolesRimChamferedThenShelledKeepsOrClosesTheChamfersBand() {
+        val drill = cylinder(5.0, 30.0, Frame(Vec3(20.0, 15.0, -5.0), Vec3.X, Vec3.Y), "hole")
+        val drilled = Booleans.subtract(block(), drill).orThrow()
+        val rim = Blends.edgesBetween(drilled, FaceName("box.top"), FaceName("hole.side0"))
+        assertEquals(1, rim.size, "the hole's rim on the top")
+        val body = Blends.chamfer(drilled, rim, 0.5, "c").orThrow()
+        // A chamfer of leg d round a hole of radius r: its triangle turned once round, its middle a third of a leg out.
+        val band = { d: Double, r: Double -> 2 * PI * (r + d / 3) * d * d / 2 }
+        val outside = (1200.0 - PI * 25.0) * 20.0 - band(0.5, 5.0)
+        assertNear(outside, checkedProperties(body).volume, what = "the drilled block, its hole's rim chamfered")
+        listOf(0.5, 1.0, 2.0).forEach { walls ->
+            val leg = maxOf(0.0, 0.5 - walls * (2 - sqrt(2.0)))
+            val floor = (40.0 - 2 * walls) * (30.0 - 2 * walls)
+            val reach = 5.0 + walls
+            val hollow = (floor - PI * reach * reach) * (20.0 - 2 * walls) - band(leg, reach)
+            val shelled = Shells.shell(body, walls, emptySet(), "s").orThrow()
+            assertNear(outside - hollow, checkedProperties(shelled).volume, what = "walls of $walls")
+            val open = Shells.shell(body, walls, setOf(FaceName("box.top")), "s").orThrow()
+            val through = (floor - PI * (reach + leg) * (reach + leg)) * walls
+            assertNear(outside - hollow - through, checkedProperties(open).volume, what = "walls of $walls, open at the top")
         }
     }
 

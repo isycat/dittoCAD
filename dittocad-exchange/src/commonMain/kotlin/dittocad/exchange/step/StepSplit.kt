@@ -1,6 +1,6 @@
 package dittocad.exchange.step
 
-import dittocad.exchange.Tasks
+import dittocad.kernel.Tasks
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import kotlin.concurrent.atomics.AtomicReference
@@ -19,12 +19,14 @@ class SolidUse(val name: String, val step: String, val placing: Transform)
  * as is what the whole file reads as, whatever the reader holds or cannot hold yet.
  */
 object StepSplit {
+    /** The solids of the file [text] is, as those of the file it parses to. */
+    fun of(text: String, title: String, tasks: Tasks = Tasks.ONE_BY_ONE): List<SolidUse> = of(StepFile.parse(text), title, tasks)
+
     /**
-     * [text]'s solids, each use of each in the order the file numbers them; a file of none says what it holds instead.
+     * [file]'s solids, each use of each in the order the file numbers them; a file of none says what it holds instead.
      * Each solid's own file is written once, by [tasks]: they share nothing, so they can be written side by side.
      */
-    fun of(text: String, title: String, tasks: Tasks = Tasks.ONE_BY_ONE): List<SolidUse> {
-        val file = StepFile.parse(text)
+    fun of(file: StepFile, title: String, tasks: Tasks = Tasks.ONE_BY_ONE): List<SolidUse> {
         val names = HashSet<String>()
         val styles = StepStyles.stylings(file)
         val uses = usesOf(file)

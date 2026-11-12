@@ -120,13 +120,14 @@ private fun AppMenu(expanded: Boolean, workspace: Workspace, close: () -> Unit) 
 @Composable
 fun CommandMenuItem(workspace: Workspace, command: Command, close: () -> Unit) {
     val shortcut = workspace.keymap.keysFor(command.id)
+    val look = command.lookIn(workspace)
     MenuRow(
-        command.title,
+        look.title,
         onClick = {
             close()
             workspace.runCommand(command.id)
         },
-        leading = command.icon?.let { icon -> { Icon(icon, null, Modifier.size(MENU_ICON)) } },
+        leading = look.icon?.let { icon -> { Icon(icon, null, Modifier.size(MENU_ICON)) } },
         trailing = shortcut?.let { keys ->
             {
                 val muted = MaterialTheme.colorScheme.onSurfaceVariant

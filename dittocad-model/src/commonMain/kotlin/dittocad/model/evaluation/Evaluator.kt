@@ -5,6 +5,8 @@ import dittocad.code.Decimal
 import dittocad.code.Evaluated
 import dittocad.code.ExactQuantity
 import dittocad.code.Expression
+import dittocad.code.FaceNormal
+import dittocad.code.FaceValue
 import dittocad.code.Frontend
 import dittocad.code.ParameterRole
 import dittocad.code.Point
@@ -19,9 +21,11 @@ import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.exchange.step.StepException
 import dittocad.exchange.step.motionOf
+import dittocad.kernel.Tasks
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.check.area
 import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.Prisms
 import dittocad.kernel.construct.Profile
@@ -88,7 +92,6 @@ import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
 import dittocad.model.document.expressions
 import dittocad.model.document.instruction
-import dittocad.model.document.repeated
 import dittocad.numbers.Message
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -105,9 +108,14 @@ import dittocad.code.units.Unit as MeasureUnit
  * instruction's solid is cached too, so an edited script rebuilds only the bodies it changed. Each part has a cache of
  * its own, so evaluating one leaves another's as it was; a part gone from its document takes its cache with it. Code
  * features run through [scripts], the front end of the language their source is written in; an evaluator without one
- * reports each code feature as a problem.
+ * reports each code feature as a problem. The files a part imports are read through [tasks]: side by side where the
+ * platform has threads.
  */
-class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private val scripts: Frontend? = null) {
+class Evaluator(
+    private val tolerance: Tolerance = Tolerance.DEFAULT,
+    private val scripts: Frontend? = null,
+    private val tasks: Tasks = Tasks.ONE_BY_ONE,
+) {
     private val parts = HashMap<PartId, PartEvaluator>()
     private var computedByGoneParts = 0
     private var builtByGoneParts = 0
@@ -139,7 +147,7 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
         shared: List<Parameter> = emptyList(),
         links: Map<FeatureId, Set<FeatureId>> = emptyMap(),
         superseded: () -> Boolean,
-    ): Evaluation? = parts.getOrPut(part.id) { PartEvaluator(tolerance, scripts) }.evaluate(part, shared, links, superseded)
+    ): Evaluation? = parts.getOrPut(part.id) { PartEvaluator(tolerance, scripts, tasks) }.evaluate(part, shared, links, superseded)
 
     /** Evaluates [document]'s part [part] with the document's parameters in scope. */
     fun evaluate(document: Document, part: PartId): Evaluation = checkNotNull(evaluate(document, part) { false })
@@ -159,7 +167,7 @@ class Evaluator(private val tolerance: Tolerance = Tolerance.DEFAULT, private va
 }
 
 /** One part's evaluations and their caches. */
-private class PartEvaluator(private val tolerance: Tolerance, private val scripts: Frontend?) {
+private class PartEvaluator(private val tolerance: Tolerance, private val scripts: Frontend?, tasks: Tasks) {
     /**
      * What each feature made, by all that decides it but the bodies it was given: of those, each result keeps what its
      * computation saw, and stands while that holds.
@@ -187,7 +195,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
     private val namesRead = HashMap<FeatureDefinition, Set<String>>()
     private var definitionsReadLastRun = emptySet<FeatureDefinition>()
 
-    private val stepFiles = StepFiles(tolerance)
+    private val stepFiles = StepFiles(tolerance, tasks)
 
     val filesRead: Int get() = stepFiles.read
 
@@ -208,6 +216,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         val run = Run(part, parameters, datums, sketchesOf(part, parameters, datums, placements), placements, superseded)
         run.links = links
         run.usedSolves = usedSolves
+        stepFiles.readFor(part)
         return try {
             evaluated(run, scope, scope.problems + placements.problems + datumProblems)
         } catch (expected: Superseded) {
@@ -377,13 +386,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         }
 
         /** The sketches [feature] sweeps or runs along. */
-        fun sketchesOf(feature: Feature): List<FeatureId> = when (val definition = feature.definition) {
-            is ExtrudeFeature -> listOfNotNull((definition.profile as? ProfileDefinition.Sketched)?.sketch)
-            is RevolveFeature -> listOfNotNull((definition.profile as? ProfileDefinition.Sketched)?.sketch)
-            is SweepFeature -> listOfNotNull((definition.profile as? ProfileDefinition.Sketched)?.sketch, definition.path.sketch)
-            is PatternFeature -> listOfNotNull((definition.placement as? Placement.Path)?.sketch)
-            else -> emptyList()
-        }
+        fun sketchesOf(feature: Feature): List<FeatureId> = feature.definition.sketchesRead
 
         /** The plane sketch [sketch] lies in: its own, or its face's among [bodies], or its parent's, moved within it. */
         fun frameOf(sketch: FeatureId, bodies: Map<BodyId, Body>): Frame? = frameOf(sketch, bodies, emptySet())
@@ -807,30 +810,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
     private fun referencedNames(feature: Feature, run: Run): Set<String> {
         val definition = feature.definition
         run.definitionsRead += definition
-        return namesRead.getOrPut(definition) {
-            when (definition) {
-                is ExtrudeFeature -> definition.expressions.flatMap(::namesIn).toSet()
-                is CodeFeature -> scripts?.readNames(definition.source).orEmpty() + definition.origin.flatMap(::namesIn)
-                is SketchFeature -> namesIn(definition.sketch)
-                is FaceMoveFeature -> namesIn(definition.distance)
-                is BlendFeature -> namesIn(definition.size)
-                is ShellFeature -> namesIn(definition.thickness)
-                is DraftFeature -> namesIn(definition.angle) + definition.origin.flatMap(::namesIn)
-                is RevolveFeature -> namesIn(definition.angle)
-                is MirrorFeature -> (definition.plane as? PlaneReference.Principal)?.origin?.flatMap(::namesIn).orEmpty().toSet()
-                is PatternFeature -> namesIn(definition.count) + when (val placement = definition.placement) {
-                    is Placement.Along -> namesIn(placement.spacing)
-                    is Placement.Around -> namesIn(placement.angle) + placement.origin.flatMap(::namesIn)
-                    is Placement.Path -> placement.distance?.let(::namesIn).orEmpty()
-                }
-                is PlaneCutFeature -> (definition.plane as? PlaneReference.Principal)?.origin?.flatMap(
-                    ::namesIn,
-                ).orEmpty().toSet()
-                is ConstructionFeature -> definition.datum.origin.flatMap(::namesIn).toSet()
-                is ImportedFeature -> definition.origin.flatMap(::namesIn).toSet()
-                is SweepFeature -> namesIn(definition.portion)
-            }
-        }
+        return namesRead.getOrPut(definition) { definition.namesRead(scripts) }
     }
 
     /** One feature computed against the parameter values and the bodies the features before it left. */
@@ -877,22 +857,25 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
 
         private fun runScript(definition: CodeFeature): Computed {
             val language = scripts ?: throw FeatureFailure(Problem("this evaluator has no script language to run code with"))
-            val script = when (val run = language.run(definition.source, parameters)) {
-                is Checked.Accepted -> run.value
-                is Checked.Rejected -> run.diagnostics.first().let { throw FeatureFailure(Problem(it.message, source = it.span)) }
-            }
-            val declared = script.declarations.parameters.fold(emptyMap<String, Quantity>()) { values, parameter ->
-                values + (parameter.name to value(parameter.value, parameter.span) { values[it] ?: parameters[it] })
-            }
             // What it makes stands at its origin, the script's own zero, from where its scope stands.
             val at =
                 offset +
                     definition.origin.zip(AXIS_NAMES) { expression, axis ->
                         length(expression, "origin $axis")
                     }.let { (x, y, z) -> Vec3(x, y, z) }
+            val faces = facesOf(definition.inputs, linkable, at)
+            val coordinates = coordinatesOf(faces)
+            val script = when (val run = language.run(definition.source, parameters, faces)) {
+                is Checked.Accepted -> run.value
+                is Checked.Rejected -> run.diagnostics.first().let { throw FeatureFailure(Problem(it.message, source = it.span)) }
+            }
+            val declared = script.declarations.parameters.fold(emptyMap<String, Quantity>()) { values, parameter ->
+                values + (parameter.name to value(parameter.value, parameter.span) { values[it] ?: coordinates[it] ?: parameters[it] })
+            }
             val made = script.declarations.bodies.associate { body ->
                 BodyId.of(feature.id, body.name) to
-                    build("${feature.id.value}/", body.solid, body.span) { declared[it] ?: parameters[it] }.placedAt(at)
+                    build("${feature.id.value}/", body.solid, body.span) { declared[it] ?: coordinates[it] ?: parameters[it] }
+                        .placedAt(at)
             }
             val applied = when (val operation = definition.operation) {
                 Operation.NewBody -> Computed(made, emptyList(), FeatureOutcome.Done(created = made.keys.toList()))
@@ -1837,6 +1820,40 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             Direction.BOTH -> -past(-frame.z) to past(-frame.z) + past(frame.z)
         }
     }
+
+    /**
+     * Where the faces a code feature's [inputs] read lie among [bodies], each from the script's own zero [at], so what
+     * a script places by one lands on it; one whose face is not there is the named problem.
+     */
+    private fun facesOf(inputs: Map<String, FaceLink>, bodies: Map<BodyId, Body>, at: Vec3): Map<String, FaceValue> =
+        inputs.mapValues { (name, link) ->
+            val face = link.faces(bodies).firstOrNull() ?: throw FeatureFailure(
+                Problem("the face '$name' reads is not there", remedy = "pick a face of the model for it in the inspector"),
+            )
+            val frame = planeOf(face) ?: throw FeatureFailure(
+                Problem("the face '$name' reads is not flat", remedy = "pick a flat face of the model for it in the inspector"),
+            )
+            FaceValue(
+                Quantity(frame.origin.x - at.x, Dimension.LENGTH),
+                Quantity(frame.origin.y - at.y, Dimension.LENGTH),
+                Quantity(frame.origin.z - at.z, Dimension.LENGTH),
+                FaceNormal(frame.z.x, frame.z.y, frame.z.z),
+                Quantity(face.area(), Dimension.AREA),
+            )
+        }
+
+    /** What scripts read of faces, `wall.x`, `wall.area`, `wall.normal.z`, as the value lookup of a build resolves them. */
+    private fun coordinatesOf(faces: Map<String, FaceValue>): Map<String, Quantity> = faces.entries.flatMap { (name, face) ->
+        listOf(
+            "$name.x" to face.x,
+            "$name.y" to face.y,
+            "$name.z" to face.z,
+            "$name.area" to face.area,
+            "$name.normal.x" to Quantity.number(face.normal.x),
+            "$name.normal.y" to Quantity.number(face.normal.y),
+            "$name.normal.z" to Quantity.number(face.normal.z),
+        )
+    }.toMap()
 
     private class FeatureFailure(val problem: Problem, cause: Throwable? = null) : RuntimeException(problem.message, cause)
 

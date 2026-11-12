@@ -55,14 +55,23 @@ sealed interface Surface {
 
 /**
  * A bound on the principal curvatures of the surface's points within [reach] of [p]; infinite where none holds. A torus
- * bends most round its tube or along its inner equator; a cone round its axis, by the cosine of its slope over the
+ * bends most round its tube or along its inner equator, or without bound at the point one as wide as its tube closes
+ * to; a cone round its axis, by the cosine of its slope over the
  * distance from the axis, without bound at its apex.
  */
 internal fun Surface.curvatureBound(p: Vec3, reach: Double): Double = when (this) {
     is Plane -> 0.0
     is Cylinder -> 1.0 / radius
     is Sphere -> 1.0 / radius
-    is Torus -> if (major > minor) maxOf(1.0 / minor, 1.0 / (major - minor)) else Double.POSITIVE_INFINITY
+    is Torus -> if (major > minor) {
+        maxOf(1.0 / minor, 1.0 / (major - minor))
+    } else {
+        // As wide as its tube or narrower, it closes to a point on its axis: away from the axis it bends round it by
+        // no more than one over the distance from it, as a cone does.
+        val offset = p - frame.origin
+        val nearest = hypot(offset dot frame.x, offset dot frame.y) - reach
+        if (nearest > 0.0) maxOf(1.0 / minor, 1.0 / nearest) else Double.POSITIVE_INFINITY
+    }
     is Cone -> {
         val offset = p - frame.origin
         val nearest = hypot(offset dot frame.x, offset dot frame.y) - reach
@@ -338,8 +347,15 @@ data class Cone(val frame: Frame, val radius: Double, val slope: Double) : Surfa
         abs(signedDistance(at)) <= tolerance.linear
 }
 
-/** A point a surface closes to whatever its u, and the v it has there. */
-internal class Closing(val level: Double, val point: Vec3)
+/**
+ * A point a surface closes to whatever its u, and the v it has there. Where the surface lies to one side of that v
+ * only, the point ends it: [highest] where it lies below, as a cone that narrows as v grows, false where above; null
+ * where it goes on either side, as a torus as wide as its tube does through its middle.
+ */
+internal class Closing(val level: Double, val point: Vec3, val highest: Boolean? = null)
+
+/** The points the surface closes to that end it, as a cone's apex and a sphere's poles: a face's parameters stop there. */
+internal fun Surface.ends(): List<Closing> = closings().filter { it.highest != null }
 
 /**
  * Where the surface closes to one point whatever its u: a cone's apex, the point a torus as wide as its tube closes to
@@ -347,7 +363,7 @@ internal class Closing(val level: Double, val point: Vec3)
  * so what measures or meshes it over them takes the side as given here. None for a surface that closes nowhere.
  */
 internal fun Surface.closings(): List<Closing> = when (this) {
-    is Cone -> if (slope == 0.0) emptyList() else (-radius / slope).let { listOf(Closing(it, frame.origin + frame.z * it)) }
+    is Cone -> if (slope == 0.0) emptyList() else (-radius / slope).let { listOf(Closing(it, frame.origin + frame.z * it, slope < 0.0)) }
     is Torus -> if (abs(major - minor) <=
         Tolerance.DEFAULT.linear
     ) {
@@ -355,7 +371,7 @@ internal fun Surface.closings(): List<Closing> = when (this) {
     } else {
         emptyList()
     }
-    is Sphere -> listOf(-1.0, 1.0).map { Closing(it * PI / 2, frame.origin + frame.z * (it * radius)) }
+    is Sphere -> listOf(-1.0, 1.0).map { Closing(it * PI / 2, frame.origin + frame.z * (it * radius), it > 0.0) }
     else -> emptyList()
 }
 

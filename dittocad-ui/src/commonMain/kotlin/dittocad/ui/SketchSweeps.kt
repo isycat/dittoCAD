@@ -29,16 +29,9 @@ fun Session.pathFor(profile: FeatureId): PathReference? {
     return others.firstOrNull { path ->
         val solved = evaluation.sketches[path.sketch] ?: return@firstOrNull false
         val drawn = sketchOf(this, path.sketch)?.curves.orEmpty().filter { it.id in path.curves }
-        drawn.flatMap(::endsOf).mapNotNull(solved.geometry.points::get).any { end ->
+        drawn.flatMap(SketchCurve::ends).mapNotNull(solved.geometry.points::get).any { end ->
             val at = lifted(solved.frame, end)
             abs((at - plane.origin) dot plane.z) <= Tolerance.DEFAULT.linear * maxOf(1.0, at.distanceTo(plane.origin))
         }
     } ?: others.firstOrNull()
-}
-
-/** Where [curve] starts and ends: a line's or an arc's ends; a circle has none. */
-private fun endsOf(curve: SketchCurve) = when (curve) {
-    is SketchCurve.Line -> listOf(curve.start, curve.end)
-    is SketchCurve.Arc -> listOf(curve.start, curve.end)
-    is SketchCurve.Circle -> emptyList()
 }

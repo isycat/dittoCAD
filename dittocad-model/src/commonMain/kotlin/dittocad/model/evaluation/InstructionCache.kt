@@ -12,8 +12,10 @@ import dittocad.code.readNames
 import dittocad.code.toMaths
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
+import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
@@ -23,6 +25,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.renamed
 import dittocad.kernel.topology.transformed
@@ -91,6 +94,9 @@ internal class InstructionCache(private val tolerance: Tolerance) {
             is Solid.Mirrored -> part(solid.solid).transformed(reflectionIn(solid.plane, length(solid.offset, "offset")))
                 .renamed { named(scope, solid.name, it) }
             is Solid.CutByPlane -> cutByPlane(scope, solid, part(solid.solid), length(solid.offset, "offset"))
+            is Solid.Blended -> blended(scope, solid, part(solid.solid), length(solid.size, solid.rounding.sizeWord))
+            is Solid.Shelled -> shelled(scope, solid, part(solid.solid), length(solid.thickness, "thickness"))
+            is Solid.Drafted -> drafted(scope, solid, part(solid.solid), measure(solid.angle, Dimension.ANGLE, "angle", values))
             is Solid.Union -> solid.parts.map(::part).reduce { a, b -> kernel("add", Booleans.union(a, b, tolerance)) }
             is Solid.Subtraction -> solid.parts.map(::part).reduce { a, b -> kernel("cut", Booleans.subtract(a, b, tolerance)) }
             is Solid.Intersection -> solid.parts.map(::part).reduce { a, b -> kernel("intersect", Booleans.intersect(a, b, tolerance)) }
@@ -163,6 +169,42 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         if (kept.isEmpty) throw InstructionFailure("the cut by ${if (solid.flipped) "-" else ""}${solid.plane} leaves nothing of the solid")
         return kept
     }
+
+    /** Rounds or bevels the edges round the faces [solid] picks on [body], or every edge where it picks none. */
+    private fun blended(scope: String, solid: Solid.Blended, body: Body, size: Double): Body {
+        val edges = if (solid.faces.isEmpty()) {
+            body.edges
+        } else {
+            picked(scope, body, solid.faces, solid.rounding.word).flatMap { it.edges }.distinct()
+        }
+        return kernel(
+            null,
+            when (solid.rounding) {
+                Solid.Blended.Rounding.FILLET -> Blends.fillet(body, edges, size, scope + solid.name, tolerance)
+                Solid.Blended.Rounding.CHAMFER -> Blends.chamfer(body, edges, size, scope + solid.name, tolerance)
+            },
+        )
+    }
+
+    /** Hollows [body] to walls of [thickness], open at the faces [solid] picks, or closed all round. */
+    private fun shelled(scope: String, solid: Solid.Shelled, body: Body, thickness: Double): Body {
+        val open = picked(scope, body, solid.open, "open").map { it.name }.toSet()
+        return kernel(null, Shells.shell(body, thickness, open, scope + solid.name, tolerance))
+    }
+
+    /** Tilts the faces [solid] picks on [body] about the XY plane through the script's origin. */
+    private fun drafted(scope: String, solid: Solid.Drafted, body: Body, angle: Double): Body {
+        val faces = picked(scope, body, solid.faces, "draft").map { it.name }.toSet()
+        return kernel(null, Shells.draft(body, faces, angle, Frame.WORLD, tolerance))
+    }
+
+    /** The faces of [body] that [picks] name, each pick the tail of a face's name within [scope]; one naming none fails. */
+    private fun picked(scope: String, body: Body, picks: List<String>, what: String): List<Face> = picks.flatMap { pick ->
+        body.faces.filter { face ->
+            val name = face.name.value.removePrefix(scope)
+            name == pick || name.endsWith(".$pick")
+        }.ifEmpty { throw InstructionFailure("no face of the solid is named '$pick' to $what") }
+    }.distinct()
 
     private fun kernel(operation: String?, outcome: Outcome<Body>): Body = when (outcome) {
         is Outcome.Done -> outcome.value

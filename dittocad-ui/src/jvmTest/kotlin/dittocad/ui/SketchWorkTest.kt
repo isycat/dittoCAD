@@ -11,6 +11,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchConstraint
+import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchFeature
 import dittocad.viewport.Camera
 import kotlin.math.PI
@@ -70,15 +71,15 @@ class SketchWorkTest {
     fun aCurveDragsWithItsPointsAndTheConstraintsHold() {
         rectangle()
         val far = solved().geometry.points.values.maxOf { it.y }
-        val top = definition().curves.first { curve -> pointsOf(curve).all { abs(solved().geometry.points.getValue(it).y - far) < 1e-9 } }
-        val middle = pointsOf(top).map { solved().geometry.points.getValue(it) }.let { (a, b) -> (a + b) * 0.5 }
+        val top = definition().curves.first { curve -> curve.points.all { abs(solved().geometry.points.getValue(it).y - far) < 1e-9 } }
+        val middle = top.points.map { solved().geometry.points.getValue(it) }.let { (a, b) -> (a + b) * 0.5 }
         assertTrue(pointer().grab(pixel(middle.x, middle.y)), "a free curve can be grabbed")
         pointer().dragTo(pixel(middle.x, middle.y + 6.0))
         pointer().drop()
-        val moved = pointsOf(top).map { solved().geometry.points.getValue(it) }
+        val moved = top.points.map { solved().geometry.points.getValue(it) }
         assertTrue(moved.all { abs(it.y - (far + 6.0)) < 1e-6 }, "the side moved 6 mm, still level: $moved")
         part.undo()
-        val back = pointsOf(top).map { solved().geometry.points.getValue(it) }
+        val back = top.points.map { solved().geometry.points.getValue(it) }
         assertTrue(back.all { abs(it.y - far) < 1e-6 }, "the whole drag is one step of undo: $back")
     }
 
@@ -275,7 +276,7 @@ class SketchWorkTest {
         pointer().click(pixel(10.0, 0.0), adding = false)
         assertTrue(definition().curves.none { it.id == level.id }, "the level line is made again, shorter")
         val left = definition().constraints.filterIsInstance<SketchConstraint.Horizontal>().single().line
-        val ends = pointsOf(definition().curves.single { it.id == left }).map { solved().geometry.points.getValue(it) }
+        val ends = definition().curves.single { it.id == left }.points.map { solved().geometry.points.getValue(it) }
         assertTrue(ends.any { abs(it.x + 20.0) < 1e-6 } && ends.any { abs(it.x) < 1e-6 }, "it runs from -20 to the crossing, level: $ends")
         assertTrue(definition().constraints.any { it is SketchConstraint.OnCurve }, "its new end is held on the upright line")
     }
@@ -290,7 +291,7 @@ class SketchWorkTest {
         pointer().click(pixel(0.0, 1.5), adding = false)
         val inLine = definition().constraints.filterIsInstance<SketchConstraint.Collinear>().single()
         val pieces = listOf(inLine.a, inLine.b).map { id -> definition().curves.single { it.id == id } }
-        val ends = pieces.flatMap(::pointsOf).map { solved().geometry.points.getValue(it) }
+        val ends = pieces.flatMap(SketchCurve::points).map { solved().geometry.points.getValue(it) }
         val (a, b) = ends.first() to ends.last()
         assertTrue(ends.all { abs((b - a).x * (it - a).y - (b - a).y * (it - a).x) < 1e-6 }, "all four ends on one line: $ends")
         assertTrue(" in line with line " in SketchNames(definition(), solved()).constraint(inLine))
@@ -362,10 +363,10 @@ class SketchWorkTest {
             s.copy(constraints = s.constraints.map { if (it is SketchConstraint.Offset) it.copy(value = "2 mm") else it })
         }
         val inner = sides.flatMap { side ->
-            pointsOf(definition().curves.single { it.id == side.id })
+            definition().curves.single { it.id == side.id }.points
         }.map { solved().geometry.points.getValue(it) }
         val outer = offsets.flatMap { o ->
-            pointsOf(definition().curves.single { it.id == o.curve })
+            definition().curves.single { it.id == o.curve }.points
         }.map { solved().geometry.points.getValue(it) }
         assertTrue(
             abs(
@@ -390,13 +391,7 @@ class SketchWorkTest {
         assertTrue(workspace.runCommand(SketchCommands.OFFSET))
         val copies = definition().curves.filterNot { curve -> outline.any { it.id == curve.id } }
         assertEquals(outline.size, copies.size)
-        val ends = copies.flatMap { curve ->
-            when (curve) {
-                is dittocad.model.document.SketchCurve.Line -> listOf(curve.start, curve.end)
-                is dittocad.model.document.SketchCurve.Arc -> listOf(curve.start, curve.end)
-                is dittocad.model.document.SketchCurve.Circle -> emptyList()
-            }
-        }
+        val ends = copies.flatMap(SketchCurve::ends)
         assertTrue(ends.groupingBy { it }.eachCount().values.all { it == 2 }, "every end of the copy is shared by two of its curves")
         assertEquals(emptySet(), solved().conflicting)
         assertEquals("Encloses one region", regionsText(solved().regions), "the copy closes round the outline")
@@ -454,7 +449,7 @@ class SketchWorkTest {
             definition().constraints.count { it is SketchConstraint.Horizontal && it.line in pasted } == 2,
             "the copy keeps its sides level",
         )
-        val copy = definition().curves.filter { it.id in pasted }.flatMap(::pointsOf).map { solved().geometry.points.getValue(it) }
+        val copy = definition().curves.filter { it.id in pasted }.flatMap(SketchCurve::points).map { solved().geometry.points.getValue(it) }
         val middle = copy.fold(Vec2(0.0, 0.0)) { sum, point -> sum + point } * (1.0 / copy.size)
         assertTrue(middle.distanceTo(Vec2(60.0, 40.0)) < 1e-6, "its middle where the pointer is: $middle")
         assertEquals("Encloses 2 regions", regionsText(solved().regions))

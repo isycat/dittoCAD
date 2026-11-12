@@ -7,7 +7,6 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.FeatureDefinition
@@ -34,7 +33,7 @@ class DatumVisibilityTest {
     private fun shown(datum: FeatureId) = datum in shownDatums(bracket)
 
     @Test
-    fun aPlaneHidesAndShowsFromItsRowAndFromTheHideCommand() = runComposeUiTest {
+    fun aPlaneHidesAndShowsFromItsRowAndFromTheHideCommand() = uiTest {
         val deck = place("deck")
         setContent { App(Workspace(bracket)) }
         assertTrue(shown(deck))

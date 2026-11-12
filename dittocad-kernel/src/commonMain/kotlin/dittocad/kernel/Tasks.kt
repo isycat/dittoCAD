@@ -1,4 +1,4 @@
-package dittocad.exchange
+package dittocad.kernel
 
 /**
  * How pieces of work that share nothing are run: one after another, or side by side where the platform has threads.

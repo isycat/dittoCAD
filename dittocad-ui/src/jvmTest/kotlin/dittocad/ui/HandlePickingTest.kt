@@ -11,7 +11,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
@@ -77,7 +76,7 @@ class HandlePickingTest {
     private fun faceHandles() = assertNotNull(handlesShown(sample)).second.filter { it.gizmoAxis == null }
 
     @Test
-    fun theMoveHandleShowsWhateverTheHandleSettingFarFromThePointerToo() = runComposeUiTest {
+    fun theMoveHandleShowsWhateverTheHandleSettingFarFromThePointerToo() = uiTest {
         // The view menu's handle setting is for sizes; the move handle is not one of them (owner report 305).
         sample.view.select(Selection.Feature(hole))
         setContent { App(Workspace(sample)) }
@@ -99,7 +98,7 @@ class HandlePickingTest {
     }
 
     @Test
-    fun theSizeHandlesStillFollowTheHandleSetting() = runComposeUiTest {
+    fun theSizeHandlesStillFollowTheHandleSetting() = uiTest {
         // Only the move handle always shows (report 305): a volume's sizes far from the pointer show only when always.
         sample.view.select(Selection.Feature(plate))
         setContent { App(Workspace(sample)) }
@@ -117,7 +116,7 @@ class HandlePickingTest {
     }
 
     @Test
-    fun aPressAnywhereOnAnArrowTakesItBeforeWhateverIsThereItsHeadIncluded() = runComposeUiTest {
+    fun aPressAnywhereOnAnArrowTakesItBeforeWhateverIsThereItsHeadIncluded() = uiTest {
         sample.view.select(Selection.Feature(hole))
         setContent { App(Workspace(sample)) }
         val head = onArrow(0, HEAD)
@@ -128,7 +127,7 @@ class HandlePickingTest {
     }
 
     @Test
-    fun theHandleUnderThePointerLightsWholeTheMoveHandlesAndAFacesAlike() = runComposeUiTest {
+    fun theHandleUnderThePointerLightsWholeTheMoveHandlesAndAFacesAlike() = uiTest {
         sample.view.select(Selection.Feature(hole))
         setContent { App(Workspace(sample)) }
         val head = onArrow(0, HEAD)
@@ -151,7 +150,7 @@ class HandlePickingTest {
     }
 
     @Test
-    fun whileOneHandleIsDraggedTheOthersStayAsTheyWere() = runComposeUiTest {
+    fun whileOneHandleIsDraggedTheOthersStayAsTheyWere() = uiTest {
         sample.view.handleShow = HandleShow.NEAR
         sample.view.select(Selection.Feature(plate))
         setContent { App(Workspace(sample)) }
@@ -174,7 +173,7 @@ class HandlePickingTest {
     }
 
     @Test
-    fun aHandleDeadUnderThePointerShows() = runComposeUiTest {
+    fun aHandleDeadUnderThePointerShows() = uiTest {
         sample.view.handleShow = HandleShow.NEAR
         sample.view.select(Selection.Feature(plate))
         setContent { App(Workspace(sample)) }
@@ -187,7 +186,7 @@ class HandlePickingTest {
     }
 
     @Test
-    fun aSquareOfTheMoveHandleMovesTheOriginInItsPlaneAsOneEdit() = runComposeUiTest {
+    fun aSquareOfTheMoveHandleMovesTheOriginInItsPlaneAsOneEdit() = uiTest {
         sample.view.select(Selection.Feature(hole))
         setContent { App(Workspace(sample)) }
         onNodeWithTag("$DRAG_HANDLE:${HandleName.MOVE_IN[2]}").performMouseInput {
@@ -206,7 +205,7 @@ class HandlePickingTest {
     }
 
     @Test
-    fun aSquareSeenEdgeOnIsPutAway() = runComposeUiTest {
+    fun aSquareSeenEdgeOnIsPutAway() = uiTest {
         sample.view.select(Selection.Feature(hole))
         sample.view.camera = sample.view.camera.turnedTo(StandardView.FRONT.direction)
         setContent { App(Workspace(sample)) }

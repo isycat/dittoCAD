@@ -4,7 +4,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.v2.runComposeUiTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -13,7 +12,7 @@ import kotlin.test.assertNull
 @OptIn(ExperimentalTestApi::class)
 class NoticesTest {
     @Test
-    fun aNoticeFloatsInItsOwnTabOnlyMovesNothingAndGoesWithItsTab() = runComposeUiTest {
+    fun aNoticeFloatsInItsOwnTabOnlyMovesNothingAndGoesWithItsTab() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val part = workspace.shown
         setContent { App(workspace) }

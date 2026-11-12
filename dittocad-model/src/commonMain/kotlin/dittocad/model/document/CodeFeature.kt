@@ -1,5 +1,6 @@
 package dittocad.model.document
 
+import dittocad.code.Frontend
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -10,5 +11,18 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 @SerialName("code")
-data class CodeFeature(val source: String, override val operation: Operation = Operation.NewBody, val origin: List<String> = AT_ORIGIN) :
-    FeatureDefinition
+data class CodeFeature(
+    val source: String,
+    override val operation: Operation = Operation.NewBody,
+    val origin: List<String> = AT_ORIGIN,
+    val inputs: Map<String, FaceLink> = emptyMap(),
+) : FeatureDefinition {
+
+    override fun withOperation(operation: Operation): CodeFeature = copy(operation = operation)
+
+    override fun namesRead(scripts: Frontend?): Set<String> = scripts?.readNames(source).orEmpty() + origin.flatMap(::namesIn)
+
+    override val facesRead: List<FaceReference> get() = inputs.values.map { FaceReference(it.made) }
+
+    override val faceLinksRead: List<FaceLink> get() = inputs.values.toList()
+}

@@ -97,6 +97,12 @@ internal inline fun <T> outcomeOf(block: () -> T): Outcome<T> = try {
     Outcome.Failed(failure.failure)
 }
 
+/** The value, or the failure raised again, where outcomes found apart are gathered into one. */
+internal fun <T> Outcome<T>.orFail(): T = when (this) {
+    is Outcome.Done -> value
+    is Outcome.Failed -> throw FailureException(failure)
+}
+
 /**
  * Runs [block]; a failure it raises that names no face is said to be about [face], at [at] if it gives no place. The
  * place is found only then: finding it can cost more than the work it explains.

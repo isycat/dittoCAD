@@ -30,10 +30,11 @@ internal enum class Declarer(val written: String, val role: ParameterRole? = nul
     WIDTH_PARAM("widthParam", ParameterRole.WIDTH),
     HEIGHT_PARAM("heightParam", ParameterRole.HEIGHT),
     VOLUME("volume"),
+    FACE("face"),
     ;
 
     /** Whether the declarer declares a parameter, of a role or none. */
-    val isParameter: Boolean get() = this != VOLUME
+    val isParameter: Boolean get() = this != VOLUME && this != FACE
 }
 
 /**

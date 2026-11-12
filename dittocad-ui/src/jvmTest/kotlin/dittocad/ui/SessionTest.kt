@@ -95,10 +95,11 @@ class SessionTest {
         session.view.camera = session.view.camera.orbited(1.0, 0.2)
         workspace.runKeys("Ctrl+Space")
         assertTrue(workspace.paletteOpen, "Ctrl+Space no longer toggles the palette once rebound")
+        // Framed on the model, projecting and coming face-on as the view settings say.
         assertEquals(
             dittocad.viewport.Camera.framing(
                 session.scene.bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) },
-            ),
+            ).keepingSettingsOf(session.view.camera),
             session.view.camera,
         )
     }

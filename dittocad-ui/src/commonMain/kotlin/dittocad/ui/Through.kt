@@ -22,6 +22,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -29,6 +30,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
+import dittocad.viewport.HiddenLayer
 import dittocad.viewport.Painted
 import dittocad.viewport.Projector
 import dittocad.viewport.Scene
@@ -134,6 +136,23 @@ internal fun hiddenDrawings(session: Session, shown: Scene): List<HiddenDrawing>
     return listOfNotNull(
         forSelected?.let { HiddenDrawing(it, colour, Strength(SELECTED_BEHIND, SELECTED_STRIPE)) },
         forPointed?.let { HiddenDrawing(it, colour, Strength(POINTED_BEHIND, POINTED_STRIPE)) },
+    )
+}
+
+/**
+ * The same as [hiddenDrawings], as layers for the GPU to draw: what is selected, then the face pointed at in the list,
+ * each with its colour, strength and stripes in pixels.
+ */
+@Composable
+internal fun hiddenLayers(session: Session): List<HiddenLayer> {
+    val colour = MaterialTheme.colorScheme.primary.toArgb()
+    val (gap, width) = with(LocalDensity.current) { STRIPE_GAP.toPx() to STRIPE_WIDTH.toPx() }
+    val selected = highlightedFaces(session, session.view.selection).filterNot { session.view.drawing.seeThrough(it.body) }
+        .takeIf { session.view.selectionThrough }.orEmpty()
+    val pointed = (session.view.through?.pointed as? Pick.OnFace)?.key?.takeUnless { session.view.drawing.seeThrough(it.body) }
+    return listOfNotNull(
+        selected.takeIf { it.isNotEmpty() }?.let { HiddenLayer(it, colour, SELECTED_BEHIND, SELECTED_STRIPE, gap, width) },
+        pointed?.let { HiddenLayer(listOf(it), colour, POINTED_BEHIND, POINTED_STRIPE, gap, width) },
     )
 }
 

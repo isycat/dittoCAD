@@ -1,5 +1,6 @@
 package dittocad.model.document
 
+import dittocad.code.Frontend
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -17,4 +18,17 @@ data class BlendFeature(
     val shape: BlendShape = BlendShape.FILLET,
     val faces: List<FaceReference> = emptyList(),
     val bodies: List<BodyId> = emptyList(),
-) : FeatureDefinition
+) : FeatureDefinition {
+
+    override fun namesRead(scripts: Frontend?): Set<String> = namesIn(size)
+
+    override fun without(reference: FeatureReference): BlendFeature? = when (reference) {
+        is FeatureReference.Edge -> copy(edges = edges - reference.edge)
+        is FeatureReference.Face -> copy(faces = faces - reference.face)
+        is FeatureReference.Body -> copy(bodies = bodies - reference.body)
+    }.takeIf { it.edges.isNotEmpty() || it.faces.isNotEmpty() || it.bodies.isNotEmpty() }
+
+    override val facesRead: List<FaceReference> get() = edges.flatMap { listOf(it.first, it.second) } + faces
+
+    override val bodiesRead: List<BodyId> get() = bodies
+}

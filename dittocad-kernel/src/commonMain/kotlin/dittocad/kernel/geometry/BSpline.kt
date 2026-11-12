@@ -36,6 +36,9 @@ internal class Basis(val degree: Int, knots: List<Double>) {
     val from = this.knots[degree]
     val to = this.knots[count]
 
+    /** How often each knot is written, counted in one pass: a file's surface has hundreds, and each was counted among them all. */
+    private val written: Map<Double, Int> = knots.groupingBy { it }.eachCount()
+
     /** The parameters where the pieces meet, the domain's ends among them. */
     val breaks: List<Double> = knots.subList(degree, count + 1).distinct()
 
@@ -46,6 +49,16 @@ internal class Basis(val degree: Int, knots: List<Double>) {
     val samples: List<Double> =
         breaks.zipWithNext { a, b -> (0 until SAMPLES_PER_PIECE).map { a + (b - a) * it / SAMPLES_PER_PIECE } }.flatten() + to
 
+    /** The places in [samples] of those spread through [piece], counted from the first: the last piece's with the domain's end. */
+    fun samplesOf(piece: Int): IntRange =
+        piece * SAMPLES_PER_PIECE..(piece + 1) * SAMPLES_PER_PIECE - (if (piece == pieces.lastIndex) 0 else 1)
+
+    /** The places in [samples] of the two ends of [piece]. */
+    fun endsOf(piece: Int): Pair<Int, Int> = piece * SAMPLES_PER_PIECE to (piece + 1) * SAMPLES_PER_PIECE
+
+    /** The places in [samples] a bend is measured between: every one, or the ends alone of pieces that are each straight. */
+    val stations: List<Int> = samples.indices.filter { degree > 1 || it % SAMPLES_PER_PIECE == 0 }
+
     /** The widest gap between [samples]: no search moves further in one step. */
     val reach: Double = breaks.zipWithNext { a, b -> (b - a) / SAMPLES_PER_PIECE }.max()
 
@@ -53,7 +66,7 @@ internal class Basis(val degree: Int, knots: List<Double>) {
      * The parameters inside the domain where the pieces need only meet, a knot written as often as the degree or more:
      * the curve or surface may turn a corner there, or only change its speed.
      */
-    val creases: List<Double> = breaks.drop(1).dropLast(1).filter { crease -> knots.count { it == crease } >= degree }
+    val creases: List<Double> = breaks.drop(1).dropLast(1).filter { multiplicity(it) >= degree }
 
     /** The stretches between [creases], from the domain's start to its end: smooth within each. */
     val stretches: List<ClosedFloatingPointRange<Double>> = (listOf(from) + creases + to).zipWithNext { a, b -> a..b }
@@ -69,7 +82,7 @@ internal class Basis(val degree: Int, knots: List<Double>) {
     }
 
     /** How often [t] is written among the knots. */
-    fun multiplicity(t: Double): Int = knots.count { it == t }
+    fun multiplicity(t: Double): Int = written[t] ?: 0
 
     /**
      * How one more knot at [t] remakes the control points (Boehm), of which there is then one more: entry i is the share
@@ -346,43 +359,53 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
     override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other == this
 
     /**
-     * The parameters dividing the curve from [from] up to [to] into chords, as many to each smooth stretch as
-     * [perPiece] counts ([chords]): a crease between them is always one of the parameters, since a chord across a
-     * corner of the curve would cut the corner off. Within a stretch each chord takes an even share of that count, not
-     * of the parameter: where the parameter runs fast or the curve bends more, the chords are shorter in it.
+     * The curve from [from] up to [to] measured for its chords, once: as many to each smooth stretch between its creases
+     * as [perPiece] counts over the stretch's spread of parameters. A crease is always an end of a chord, since a chord
+     * across a corner of the curve would cut the corner off.
      */
-    internal fun division(from: Double, to: Double, perPiece: (Double, Double) -> Double): List<Double> = Asked().let { asked ->
-        listOf(from) + (listOf(from) + basis.creases.filter { it > from && it < to } + to).zipWithNext().flatMap { (a, b) ->
-            // Cut finer than the count needs: between two cuts the chords are placed as if the curve asked evenly.
-            val cuts = listOf(a) + cuts(a, b).zipWithNext().flatMap { (low, high) -> (1..FINER).map { low + (high - low) * it / FINER } }
+    internal inner class Chords(private val from: Double, to: Double, private val perPiece: (Double, Double) -> Double) {
+        private val asked = Asked()
+
+        /** Each stretch as its spread of parameters, with what the curve asks for between each and the next. */
+        private val stretches: List<Pair<List<Double>, List<Double>>> = (listOf(from) + basis.creases.filter { it > from && it < to } + to)
+            .zipWithNext { a, b -> cuts(a, b).let { it to needs(it, perPiece, asked) } }
+
+        /** How many chords [division] makes, counted before any is made: a count past any mesh's use is refused, not built. */
+        val count: Double = stretches.sumOf { (_, needs) -> max(1.0, ceil(needs.sum())) }
+
+        /**
+         * The parameters the chords end at. Within a stretch each chord takes an even share of what was counted, not of
+         * the parameter: where the parameter runs fast or the curve bends more, the chords are shorter in it.
+         */
+        fun division(): List<Double> = listOf(from) + stretches.flatMap { (wide, counted) ->
+            // Where more than one chord is asked for the cut is finer: between two cuts the chords are placed as if the curve asked evenly.
+            val cuts = wide.take(1) + wide.zipWithNext().zip(counted).flatMap { (ends, need) ->
+                (1..if (need > 1.0) FINER else 1).let { finer -> finer.map { ends.first + (ends.second - ends.first) * it / finer.last } }
+            }
             val needs = needs(cuts, perPiece, asked)
             // How many chords the stretch asks for up to each of its cuts.
             val reached = needs.runningFold(0.0, Double::plus)
-            // As many chords as were counted ([divisions]), from the curve's bend over its wider cuts.
-            val pieces = max(1.0, ceil(chords(a, b, perPiece, asked))).toInt()
+            val pieces = max(1.0, ceil(counted.sum())).toInt()
             (1 until pieces).map { piece ->
                 val target = reached.last() * piece / pieces
-                val cut = reached.indexOfLast { it <= target }.coerceAtMost(needs.lastIndex)
+                // What is reached never falls, so the last cut reached by the target is found by halving.
+                val cut = (-reached.binarySearch { if (it <= target) -1 else 1 } - 2).coerceAtMost(needs.lastIndex)
                 val share = if (needs[cut] > 0.0) ((target - reached[cut]) / needs[cut]).coerceIn(0.0, 1.0) else 0.0
                 cuts[cut] + (cuts[cut + 1] - cuts[cut]) * share
-            } + b
+            } + wide.last()
         }
     }
 
-    /** How many chords [division] makes, counted before any is made: a count past any mesh's use is refused, not built. */
-    internal fun divisions(from: Double, to: Double, perPiece: (Double, Double) -> Double): Double = Asked().let { asked ->
-        (listOf(from) + basis.creases.filter { it > from && it < to } + to)
-            .zipWithNext { a, b -> max(1.0, ceil(chords(a, b, perPiece, asked))) }.sum()
-    }
+    /** The parameters dividing the curve from [from] up to [to] into chords, as many as [perPiece] counts ([Chords]). */
+    internal fun division(from: Double, to: Double, perPiece: (Double, Double) -> Double): List<Double> =
+        Chords(from, to, perPiece).division()
 
     /**
      * The sum of [perPiece] over the curve from [from] to [to], cut at its spread of parameters, each piece given by its
      * chord's length and the most it bends at its ends and middle.
      */
-    internal fun chords(from: Double, to: Double, perPiece: (Double, Double) -> Double): Double = chords(from, to, perPiece, Asked())
-
-    private fun chords(from: Double, to: Double, perPiece: (Double, Double) -> Double, asked: Asked): Double =
-        needs(cuts(from, to), perPiece, asked).sum()
+    internal fun chords(from: Double, to: Double, perPiece: (Double, Double) -> Double): Double =
+        needs(cuts(from, to), perPiece, Asked()).sum()
 
     /** The curve's point at a parameter and how much it bends there. */
     private class Bent(val point: Vec3, val bend: Double)
@@ -592,7 +615,12 @@ data class BSplineSurface(
 
     /** How sharply the surface bends at each of a spread of its points; without bound where the net folds or closes to a point. */
     private val bends: List<Pair<Vec3, Double>> by lazy {
-        seeds.map { (uv, point) -> point to curvature(uv).let { if (it.isNaN()) Double.POSITIVE_INFINITY else it } }
+        basisU.samples.flatMapIndexed { i, u ->
+            basisV.samples.mapIndexed { j, v ->
+                spreadValues[i][j].point to
+                    curvature(Vec2(u, v)).let { if (it.isNaN()) Double.POSITIVE_INFINITY else it }
+            }
+        }
     }
 
     /** The furthest apart two neighbours of that spread of points lie: every point of the surface is this near one of them. */
@@ -648,20 +676,54 @@ data class BSplineSurface(
         return derivatives(uv + (middle - uv) * INSIDE_STEP).let { (du, dv) -> (du cross dv).normalized() }
     }
 
-    /**
-     * The surface at a spread of its parameters, a row for each along u: its seeds, its speeds and its bend are all
-     * read from these, each point evaluated once.
-     */
+    /** The surface at each of a spread of its parameters, `[i * rows + j]`, evaluated the first time it is asked for. */
+    private val spreadKnown: Array<Value?> by lazy { arrayOfNulls(basisU.samples.size * basisV.samples.size) }
+
+    /** The surface at the [i]-th of its spread of parameters along u and the [j]-th along v. */
+    private fun spreadAt(i: Int, j: Int): Value = (i * basisV.samples.size + j).let { at ->
+        spreadKnown[at]
+            ?: evaluated(Vec2(basisU.samples[i], basisV.samples[j]), beforeU = false, beforeV = false).also { spreadKnown[at] = it }
+    }
+
+    /** The surface at the whole spread of its parameters, a row for each along u: its speeds and its bend are read from these. */
     private val spreadValues: List<List<Value>> by lazy {
-        basisU.samples.map { u -> basisV.samples.map { v -> evaluated(Vec2(u, v), beforeU = false, beforeV = false) } }
+        basisU.samples.indices.map { i -> basisV.samples.indices.map { j -> spreadAt(i, j) } }
     }
 
-    private val seeds: List<Pair<Vec2, Vec3>> by lazy {
-        basisU.samples.flatMapIndexed { i, u -> basisV.samples.mapIndexed { j, v -> Vec2(u, v) to spreadValues[i][j].point } }
+    /**
+     * The parameters a search for [p] starts from: the nearest to it of the spread of the surface's points. Only the
+     * pieces whose control points come as near as that are evaluated ([pieceTree]): a file's surface has thousands of
+     * pieces, and a point near its border is asked after far more often than one of its middle.
+     */
+    private fun nearestSeed(p: Vec3): Vec2 {
+        val across = basisV.pieces.size
+        val piece = checkNotNull(pieceTree.nearest(p) { seedIn(it / across, it % across, p).second })
+        return seedIn(piece / across, piece % across, p).first
     }
 
-    /** [seeds] in a tree: a file's surface can have thousands. */
-    private val seedTree: BoxTree by lazy { BoxTree(seeds.map { Aabb(it.second, it.second) }) }
+    /**
+     * The nearest to [p] of the spread of points in the [a]-th piece along u and the [b]-th along v, with how far it is.
+     * A piece straight one way is searched along the lines between its ends that way, which are the surface's own.
+     */
+    private fun seedIn(a: Int, b: Int, p: Vec3): Pair<Vec2, Double> = when {
+        basisV.degree == 1 -> basisV.endsOf(b).let { (low, high) ->
+            basisU.samplesOf(a).map { i -> onLine(seed(i, low), seed(i, high), p) }
+        }
+        basisU.degree == 1 -> basisU.endsOf(a).let { (low, high) ->
+            basisV.samplesOf(b).map { j -> onLine(seed(low, j), seed(high, j), p) }
+        }
+        else -> basisU.samplesOf(a).flatMap { i -> basisV.samplesOf(b).map { j -> seed(i, j).let { (uv, at) -> uv to at.distanceTo(p) } } }
+    }.minBy { it.second }
+
+    /** The [i]-th of the spread of parameters along u and the [j]-th along v, with the surface's point there. */
+    private fun seed(i: Int, j: Int): Pair<Vec2, Vec3> = Vec2(basisU.samples[i], basisV.samples[j]) to spreadAt(i, j).point
+
+    /** The nearest to [p] of the straight line [from] one of the surface's points [to] another, with how far it is. */
+    private fun onLine(from: Pair<Vec2, Vec3>, to: Pair<Vec2, Vec3>, p: Vec3): Pair<Vec2, Double> {
+        val line = to.second - from.second
+        val along = (line dot line).let { if (it > 0.0) (((p - from.second) dot line) / it).coerceIn(0.0, 1.0) else 0.0 }
+        return from.first + (to.first - from.first) * along to (from.second + line * along).distanceTo(p)
+    }
 
     /** The last point whose parameters were found, with them: its distance, normal and bending are asked for in turn. */
     private var last: Pair<Vec3, Vec2>? = null
@@ -675,7 +737,7 @@ data class BSplineSurface(
     override fun parameters(p: Vec3): Vec2 = last?.takeIf { it.first == p }?.second ?: nearest(p).also { last = p to it }
 
     private fun nearest(p: Vec3): Vec2 {
-        val start = seeds[checkNotNull(seedTree.nearest(p) { seeds[it].second.distanceTo(p) })].first
+        val start = nearestSeed(p)
         val alongU = basisU.stretchesNear(start.x) + when {
             !closedU -> emptyList()
             start.x - basisU.from <= basisU.reach -> listOf(basisU.stretches.lastIndex to basisU.to)
@@ -804,24 +866,19 @@ data class BSplineSurface(
 
     override fun coincidesWith(other: Surface, tolerance: Tolerance, at: Vec3): Boolean = other == this
 
-    /** How fast the surface's points move with u, in the mean over a spread of them: the scale of a chart of it along u. */
-    internal val speedU: Double by lazy { spreadValues.flatten().map { it.du.length }.average() }
-
-    /** How fast the surface's points move with v, in the mean over a spread of them. */
-    internal val speedV: Double by lazy { spreadValues.flatten().map { it.dv.length }.average() }
-
     /**
      * Each pair of neighbours of a spread of the surface's points, those along u and those along v: how far apart they
-     * lie, and how far their normals.
+     * lie, and how far their normals. Along a way its pieces are straight the spread is their ends alone.
      */
     private val turns: Pair<List<Pair<Double, Double>>, List<Pair<Double, Double>>> by lazy {
-        val (us, vs) = basisU.samples to basisV.samples
+        val (us, vs) = basisU.stations to basisV.stations
+        val values = us.map { i -> vs.map { j -> spreadAt(i, j) } }
         // Where the derivatives cross to nothing, at a side closed to a point, the normal is asked for as ever.
-        val normals = spreadValues.mapIndexed { i, row ->
-            row.mapIndexed { j, at -> (at.du cross at.dv).let { if (it.length > 0.0) it.normalized() else normal(Vec2(us[i], vs[j])) } }
+        val normals = values.mapIndexed { i, row ->
+            row.mapIndexed { j, at -> (at.du cross at.dv).takeIf { it.length > 0.0 }?.normalized() ?: normal(seed(us[i], vs[j]).first) }
         }
         val turn = { i: Int, j: Int, k: Int, l: Int ->
-            spreadValues[i][j].point.distanceTo(spreadValues[k][l].point) to normals[i][j].distanceTo(normals[k][l])
+            values[i][j].point.distanceTo(values[k][l].point) to normals[i][j].distanceTo(normals[k][l])
         }
         us.indices.drop(1).flatMap { i -> vs.indices.map { j -> turn(i - 1, j, i, j) } } to
             vs.indices.drop(1).flatMap { j -> us.indices.map { i -> turn(i, j - 1, i, j) } }
@@ -840,6 +897,26 @@ data class BSplineSurface(
 
     /** How sharply the surface bends along v, as [bend] measures it: between neighbours along v alone. */
     internal fun bendAlongV(least: Double): Double = turns.second.filter { it.first > least }.maxOfOrNull { it.second / it.first } ?: 0.0
+
+    /**
+     * One gap of the spread of the surface's parameters along u or v, [from] one of them [to] the next: the [length] of
+     * the longest step between the surface's points across it, and the sharpest [bend] along it, as [bend] measures it.
+     */
+    internal class Stride(val from: Double, val to: Double, val length: Double, val bend: Double)
+
+    /** The surface gap by gap of its spread along u: a surface a file fitted bends sharply in one place and hardly in the next. */
+    internal fun stridesAlongU(least: Double): List<Stride> =
+        strides(basisU.stations.map(basisU.samples::get), turns.first.chunked(basisV.stations.size), least)
+
+    /** The surface gap by gap of its spread along v. */
+    internal fun stridesAlongV(least: Double): List<Stride> =
+        strides(basisV.stations.map(basisV.samples::get), turns.second.chunked(basisU.stations.size), least)
+
+    private fun strides(samples: List<Double>, gaps: List<List<Pair<Double, Double>>>, least: Double): List<Stride> =
+        gaps.mapIndexed { at, pairs ->
+            val bend = pairs.filter { it.first > least }.maxOfOrNull { it.second / it.first } ?: 0.0
+            Stride(samples[at], samples[at + 1], pairs.maxOf { it.first }, bend)
+        }
 
     /**
      * The surface as its smooth pieces, one for each stretch between creases along u and along v, each a surface of

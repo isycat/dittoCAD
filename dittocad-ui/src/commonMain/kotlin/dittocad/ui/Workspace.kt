@@ -43,21 +43,24 @@ class StepOpenings {
 }
 
 /**
- * The tabs open in the window and the one in front. Commands for a part act on the part in front ([front]); the start
- * page's tab is always first and cannot be closed, so the window always shows something. The user's keys, panel places, recent files
+ * The tabs open in the window and the one in front: the start page alone, or [first] in front of it. Commands for a
+ * part act on the part in front ([front]); the start page's tab is always first and cannot be closed, so the window
+ * always shows something. The user's keys, panel places, recent files
  * and how views project are kept in [preferences]; parts are opened and saved through the platform's [documentFiles],
  * where it has them. Parts it opens are evaluated by [evaluations], and their scenes ordered for painting by [ordering].
  * Where the platform can make the running dittoCAD open its files on a double click ([fileOpeners]), it offers to.
+ * Where it has a GPU ([modelDrawing]), the GPU draws the model and nothing is ordered for painting.
  */
 class Workspace(
-    first: Session,
+    first: Session? = null,
     preferences: Preferences = RunPreferences(),
     documentFiles: DocumentFiles? = null,
     val evaluations: Evaluations = EvaluateNow,
     val ordering: Evaluations = EvaluateNow,
     fileOpeners: FileOpeners? = null,
+    val modelDrawing: ModelDrawing? = null,
 ) {
-    var tabs: List<Tab> by mutableStateOf(listOf(Tab.Start, Tab.Part(first)))
+    var tabs: List<Tab> by mutableStateOf(listOfNotNull(Tab.Start, first?.let(Tab::Part)))
         private set
     var shown: Tab by mutableStateOf(tabs.last())
         private set
@@ -178,8 +181,8 @@ class Workspace(
     }
 
     init {
-        viewing.applyTo(first)
-        modelling.applyTo(first)
+        first?.let(viewing::applyTo)
+        first?.let(modelling::applyTo)
     }
 
     private fun place(tab: Tab) {

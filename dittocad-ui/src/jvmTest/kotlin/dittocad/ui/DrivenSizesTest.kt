@@ -10,7 +10,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
@@ -189,7 +188,7 @@ class DrivenSizesTest {
         onNode(hasTestTag("$NUMBER_FIELD:$label") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))
 
     @Test
-    fun aSizeEditedOnTheModelIsOneUndo() = runComposeUiTest {
+    fun aSizeEditedOnTheModelIsOneUndo() = uiTest {
         val workspace = Workspace(sample)
         setContent { App(workspace) }
         sample.view.select(Selection.Feature(FeatureId("F1")))
@@ -205,7 +204,7 @@ class DrivenSizesTest {
     }
 
     @Test
-    fun aSizeIsEditedOnTheModelAndKeepsItsExpressionAsTyped() = runComposeUiTest {
+    fun aSizeIsEditedOnTheModelAndKeepsItsExpressionAsTyped() = uiTest {
         val workspace = Workspace(sample)
         setContent { App(workspace) }
         sample.view.select(Selection.Feature(FeatureId("F1")))

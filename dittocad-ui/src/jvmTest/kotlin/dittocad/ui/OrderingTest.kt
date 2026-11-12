@@ -7,7 +7,6 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
@@ -32,7 +31,7 @@ class OrderingTest {
     }
 
     @Test
-    fun aCutPickedIsPaintedWithItsToolOnceItsSceneIsOrderedAndTheLastSceneMeanwhile() = runComposeUiTest {
+    fun aCutPickedIsPaintedWithItsToolOnceItsSceneIsOrderedAndTheLastSceneMeanwhile() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         val held = Held()
         setContent {

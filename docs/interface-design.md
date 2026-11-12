@@ -222,6 +222,10 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
   "Next selection", rebindable) step through the last 50 selections and edit contexts of the part being edited:
   enough to step back over a run of mistaken picks. Picking what is already selected adds no step; stepping back and
   then picking something new drops the steps ahead. The history is apart from undo: it changes nothing in the part.
+- Hiding, showing and isolating destroy nothing (report 362): each is a step Ctrl+Z undoes and Ctrl+Y redoes, named
+  "Hide", "Show", "Show all", "Isolate" or "Stop isolating" in the undo list. While isolating, the path at the top of
+  the viewport says "Isolated" with a "Stop isolating" button; Escape with nothing selected, Isolate again on what is
+  isolated, and Isolate with nothing selected stop it too, hiding again what was hidden before.
 
 ## Sizes on the model
 

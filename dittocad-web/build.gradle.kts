@@ -86,7 +86,9 @@ tasks.register<Exec>("serve") {
     description = "Serves build/site at http://localhost:8080 until stopped"
     group = "application"
     dependsOn(siteTask)
-    val java = serviceOf<JavaToolchainService>().launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) }
+    val java = serviceOf<JavaToolchainService>().launcherFor {
+        languageVersion.set(JavaLanguageVersion.of(libs.versions.jdk.get().toInt()))
+    }
     val types = layout.projectDirectory.file("serve/content-types.properties").asFile
     val folder = site.get().asFile
     executable = java.get().executablePath.asFile.absolutePath

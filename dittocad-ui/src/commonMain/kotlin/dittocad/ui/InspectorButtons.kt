@@ -1,18 +1,143 @@
 package dittocad.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.FlowRowScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.components.HoverTooltip
 
-/** The inspector's buttons at the foot of what it shows, each whole, going on to a new line where the panel is narrow (report 333). */
+/**
+ * What can be done to what the inspector shows, as one row of small actions of one look under its name, going on to
+ * a new line where the panel is narrow (reports 333, 373).
+ */
 @Composable
 fun InspectorButtons(content: @Composable FlowRowScope.() -> Unit) = FlowRow(
-    Modifier.padding(top = 12.dp),
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-    verticalArrangement = Arrangement.spacedBy(8.dp),
+    Modifier.padding(top = 6.dp, bottom = 2.dp),
+    horizontalArrangement = Arrangement.spacedBy(ACTION_GAP),
+    verticalArrangement = Arrangement.spacedBy(ACTION_GAP),
     content = content,
 )
+
+/**
+ * One of the inspector's actions: its icon and, where [worded], its name, as the action bar and the menus draw the same
+ * command, all of one height and one plain look; one with its icon alone names itself in a tooltip. One that
+ * [destroys] what it acts on turns the error colour as the pointer is over it.
+ */
+@Composable
+fun InspectorAction(
+    title: String,
+    icon: ImageVector,
+    enabled: Boolean = true,
+    destroys: Boolean = false,
+    worded: Boolean = true,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val action = @Composable { ActionChip(title, icon, enabled, destroys, worded, modifier, onClick) }
+    if (worded) action() else HoverTooltip(tooltip = { Tip(title) }, content = action)
+}
+
+@Composable
+private fun ActionChip(
+    title: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    destroys: Boolean,
+    worded: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val colours = MaterialTheme.colorScheme
+    val tint = when {
+        hovered && enabled && destroys -> colours.error
+        hovered && enabled -> colours.onSurface
+        else -> colours.onSurfaceVariant
+    }
+    Row(
+        modifier
+            .height(ACTION_HEIGHT)
+            .alpha(if (enabled) 1f else DISABLED)
+            .background(if (hovered && enabled) colours.surfaceVariant else colours.surface, MaterialTheme.shapes.small)
+            .border(1.dp, colours.outlineVariant, MaterialTheme.shapes.small)
+            .hoverable(interaction)
+            .pointerTarget()
+            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(icon, title.takeIf { !worded }, Modifier.size(ACTION_ICON), tint = tint)
+        if (worded) Text(title, style = MaterialTheme.typography.labelMedium, color = tint)
+    }
+}
+
+/** Opens what the inspector shows to edit, as a double click on it does (report 359). */
+@Composable
+fun EditAction(onClick: () -> Unit) = InspectorAction(EDIT_TITLE, Icons.Outlined.Edit, onClick = onClick)
+
+/** Suppresses a feature, or applies a suppressed one again: named and drawn as the command is. */
+@Composable
+fun SuppressAction(suppressed: Boolean, onClick: () -> Unit) = if (suppressed) {
+    InspectorAction(APPLY, Icons.Outlined.CheckCircle, onClick = onClick)
+} else {
+    InspectorAction(SUPPRESS, Icons.Outlined.Block, onClick = onClick)
+}
+
+/** Deletes what the inspector shows: the bin alone, as the menus draw Delete, apart at the row's end (reports 359, 373). */
+@Composable
+fun FlowRowScope.DeleteButton(onClick: () -> Unit) = InspectorAction(
+    DELETE_TITLE,
+    Icons.Outlined.Delete,
+    destroys = true,
+    worded = false,
+    modifier = Modifier.testTag(DELETE_TITLE),
+    onClick = onClick,
+)
+
+/** What deleting is called, and the inspector's delete button's tag. */
+const val DELETE_TITLE = "Delete"
+
+/** What opening a feature or an element to edit is called. */
+const val EDIT_TITLE = "Edit"
+
+// Every action is this tall, its icon this big, this far from the next; a disabled one is this faint.
+private val ACTION_HEIGHT = 28.dp
+private val ACTION_ICON = 16.dp
+private val ACTION_GAP = 6.dp
+private const val DISABLED = 0.38f
+
+/** What the commands and the inspector's actions on links and on what shows call themselves, alike wherever drawn. */
+const val UNLINK_TITLE = "Unlink"
+const val RELINK_TITLE = "Link again"
+const val HIDE_TITLE = "Hide"
+const val SHOW_TITLE = "Show"
+const val ISOLATE_TITLE = "Isolate"

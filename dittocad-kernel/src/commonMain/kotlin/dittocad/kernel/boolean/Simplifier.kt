@@ -75,7 +75,7 @@ internal class Simplifier(private val tolerance: Tolerance) {
 
     private fun tubeFor(group: List<Face>, own: Torus): Surface? {
         val spans = group.map { face ->
-            val round = face.loops.flatMap { it.parameterPolyline(face.surface) }.map { it.y }
+            val round = face.loops.flatMap { it.parameterPolyline(face.surface, face.forward) }.map { it.y }
             round.min() to round.max()
         }
         // The room past each face's far side, up to the nearest face's near side; none where another face covers it.
