@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.Rotate90DegreesCcw
 import androidx.compose.material.icons.outlined.RoundedCorner
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.SaveAs
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tab
+import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.ViewWeek
 import androidx.compose.material.icons.outlined.Visibility
@@ -140,6 +142,8 @@ object Commands {
     const val PLAIN_PLANE = "feature.plain-plane"
     const val KEEP_TOGETHER = "pieces.keep-together"
     const val CUT_WITH_FACE = "feature.cut-with-face"
+    const val PRESS_PULL = "feature.press-pull"
+    const val TURN_FACE = "feature.turn-face"
     const val MIRROR = "feature.mirror"
     const val ADD_BOX = "create.box"
     const val ADD_CYLINDER = "create.cylinder"
@@ -603,6 +607,25 @@ object Commands {
             forSelection = true,
             available = { it.onPart { session -> session.flatFacePicked() != null } },
         ) { it.session.cutWith(checkNotNull(it.session.flatFacePicked())) },
+        // A picked face moved along its normal, and a flat face turned about the edge it shares with the one picked first.
+        Command(
+            PRESS_PULL,
+            "Press or pull",
+            CREATE,
+            Icons.Outlined.UnfoldMore,
+            forSelection = true,
+            available = { it.onPart { session -> session.view.sketch.feature == null && session.faceToMove() != null } },
+        ) { it.session.pressOrPull(checkNotNull(it.session.faceToMove())) },
+        Command(
+            TURN_FACE,
+            "Turn about the shared edge",
+            CREATE,
+            Icons.Outlined.Rotate90DegreesCcw,
+            forSelection = true,
+            available = { it.onPart { session -> session.view.sketch.feature == null && session.facesToTurn() != null } },
+        ) { workspace ->
+            checkNotNull(workspace.session.facesToTurn()).let { (still, turned) -> workspace.session.turnFace(still, turned) }
+        },
     ) + listOf(
         Triple(PATTERN, "Pattern", Icons.Outlined.ViewWeek) to Session::pattern,
         Triple(MIRROR, "Mirror", Icons.Outlined.Flip) to Session::mirror,

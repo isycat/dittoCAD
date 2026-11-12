@@ -14,8 +14,24 @@ internal const val ARC_PER_CHORD = 1.05
 /** The gradient of the surface's signed distance at [p]: the unit normal at the nearest point. */
 internal fun Surface.gradient(p: Vec3): Vec3 = normal(parameters(p))
 
+/**
+ * How far [p] lies past the border of a surface that has one, a B-spline's, measured along the surface's slope there:
+ * nothing where the nearest point to it lies inside the border. Out there its signed distance is from that slope carried on.
+ */
+internal fun Surface.beyond(p: Vec3): Double {
+    if (this !is BSplineSurface) return 0.0
+    val uv = parameters(p)
+    val insideU = periodU != null || (uv.x > spanU.start && uv.x < spanU.endInclusive)
+    if (insideU && uv.y > spanV.start && uv.y < spanV.endInclusive) return 0.0
+    val (offset, normal) = (p - point(uv)) to normal(uv)
+    return (offset - normal * (offset dot normal)).length
+}
+
 /** Where two surfaces meet: what every branch of their curve asks of both at once. */
 internal class Meeting(val first: Surface, val second: Surface) {
+    /** How far [p] lies past the border of either surface, the further of the two. */
+    fun beyond(p: Vec3): Double = maxOf(first.beyond(p), second.beyond(p))
+
     /** The sine of the angle at which the surfaces cross at [p]. */
     fun crossingSine(p: Vec3): Double = (first.gradient(p) cross second.gradient(p)).length
 

@@ -2,6 +2,7 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
@@ -106,12 +107,24 @@ internal class Resurfacing(
     /** Corners of four faces whose offsets do not meet at one point: they split in two ([CornerSplits]). */
     private val unmet = HashSet<Vertex>()
 
+    /**
+     * Corners of three faces whose offsets no longer meet, and why: the edge between two of them has closed up, as the
+     * arc a chamfer's cone ends on at a flat face that stays, once the cone moved in comes to its point below that
+     * face. An edge with such a corner at each end is given up for the one between the faces at its ends ([EdgeFlips]).
+     */
+    private val lost = HashMap<Vertex, FailureException>()
+
     private val vertices: Map<Vertex, Vertex> = body.vertices.associateWith { vertex ->
-        val splits = move.closing && depth < LEVELS && facesAt.getValue(vertex).size == CornerSplits.SPLIT
-        if (splits) {
-            outcomeOf { meeting(vertex) }.orNull()?.let(::Vertex) ?: Vertex(vertex.position).also { unmet += vertex }
-        } else {
-            Vertex(meeting(vertex))
+        val changing = move.closing && depth < LEVELS
+        when {
+            changing && facesAt.getValue(vertex).size == CornerSplits.SPLIT ->
+                outcomeOf { meeting(vertex) }.orNull()?.let(::Vertex) ?: Vertex(vertex.position).also { unmet += vertex }
+            changing && facesAt.getValue(vertex).size == CORNER -> try {
+                Vertex(meeting(vertex))
+            } catch (refused: FailureException) {
+                Vertex(vertex.position).also { lost[vertex] = refused }
+            }
+            else -> Vertex(meeting(vertex))
         }
     }
 
@@ -144,14 +157,20 @@ internal class Resurfacing(
      */
     private fun change(): Change? {
         val changing = move.closing && depth < LEVELS
-        val shut = if (changing && unmet.isEmpty()) flatFacesClosed() else emptySet()
-        val flips = if (changing && unmet.isEmpty() && shut.isEmpty()) flipping() else emptyList()
+        val settled = unmet.isEmpty() && lost.isEmpty()
+        val shut = if (changing && settled) flatFacesClosed() else emptySet()
+        val flips = if (changing && settled && shut.isEmpty()) flipping() else emptyList()
         return when {
             unmet.isNotEmpty() -> Change(
-                "the offsets of the faces round a corner do not meet at one point",
+                UNMET,
                 unmet.map { it.position },
                 unmet.flatMap { facesAt.getValue(it) }.map { it.name }.distinct(),
             ) { CornerSplits(body, unmet, ::splitCorner).result() }
+            lost.isNotEmpty() -> Change(
+                UNMET,
+                lost.keys.map { it.position },
+                lost.keys.flatMap { facesAt.getValue(it) }.map { it.name }.distinct(),
+            ) { EdgeFlips(body, closedUp(), ::meetingOf).result() }
             // Where what is left does not move either, the move has turned the body inside out, not closed a face of it.
             shut.isNotEmpty() -> Change(CLOSES, listOf(shut.first().bounds.center), shut.map { it.name }) {
                 Collapse(body, shut) { _, edge -> !turned(edge) }.result()
@@ -197,6 +216,28 @@ internal class Resurfacing(
     }
 
     /**
+     * The edges that have closed up between corners that are [lost]: each with a lost corner at both ends, its two
+     * faces' offsets no longer meeting near it, one [EdgeFlips.flippable] allows, no two sharing a corner. A lost
+     * corner on none of them is refused as it was found.
+     */
+    private fun closedUp(): List<Edge> {
+        val taken = HashSet<Vertex>()
+        val edges = body.edges.filter { edge ->
+            edge.startVertex in lost && edge.endVertex in lost && EdgeFlips.flippable(edge, facesOf, facesAt) && apart(edge) &&
+                taken.none { it === edge.startVertex || it === edge.endVertex } && taken.addAll(listOf(edge.startVertex, edge.endVertex))
+        }
+        lost.entries.firstOrNull { it.key !in taken }?.let { throw it.value }
+        return edges
+    }
+
+    /** Whether the offsets of [edge]'s two faces no longer meet near it: steps towards both from its middle end on neither. */
+    private fun apart(edge: Edge): Boolean {
+        val moved = facesOf.getValue(edge).map(surfaces::getValue)
+        val nearest = settled(moved, edge.midpoint)
+        return moved.any { abs(it.signedDistance(nearest)) > tolerance.linear }
+    }
+
+    /**
      * The edges to flip ([EdgeFlips]): those whose moved corners have passed each other and that [EdgeFlips.flippable]
      * allows, no two sharing a corner.
      */
@@ -217,11 +258,11 @@ internal class Resurfacing(
     }
 
     private fun meetingOf(on: List<Surface>, near: Vec3): Vec3 {
-        val found = settled(on, near)
-        if (on.any { abs(it.signedDistance(found)) > tolerance.linear }) {
-            fail(FailureKind.UNSUPPORTED_GEOMETRY, "the faces round a corner do not meet at one point", listOf(near))
-        }
-        return found
+        val meets = { at: Vec3 -> on.all { abs(it.signedDistance(at)) <= tolerance.linear } }
+        // Two of them may touch along a line, as a flat face along a cone, which the third crosses at the cone's point:
+        // steps towards where all three meet stall beside that line, so the point is taken on it.
+        return settled(on, near).takeIf(meets) ?: onTouching(on, near)?.takeIf(meets)
+            ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "the faces round a corner do not meet at one point", listOf(near))
     }
 
     /** Gauss–Newton steps from [start] towards where [moved] all meet. */
@@ -312,7 +353,7 @@ internal class Resurfacing(
                 ?.takeIf { it.distanceTo(stepped) <= NUDGE && settled(it) }
             ?: stepped
         if (moved.any { abs(it.signedDistance(found)) > tolerance.linear }) {
-            fail(FailureKind.UNSUPPORTED_GEOMETRY, "the offsets of the faces round a corner do not meet at one point", listOf(p))
+            fail(FailureKind.UNSUPPORTED_GEOMETRY, UNMET, listOf(p))
         }
         return found
     }
@@ -478,6 +519,10 @@ internal class Resurfacing(
         const val MEETING_STEPS = 12
 
         const val CLOSES = "an offset that closes faces up or turns them inside out is not built yet"
+        const val UNMET = "the offsets of the faces round a corner do not meet at one point"
+
+        /** The faces at a plain corner. */
+        const val CORNER = 3
 
         /** How many times at most the faces that close and the edges that flip are found again, a level each. */
         const val LEVELS = 8

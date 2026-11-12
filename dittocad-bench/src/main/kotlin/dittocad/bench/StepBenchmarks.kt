@@ -167,12 +167,18 @@ internal fun stepReportFor(args: Array<String>): String? = when (args.getOrNull(
         report(args[2], args[3].toLong(), args[CHORD].toDouble(), only)
     }
     "stepOpen" -> stepOpenReport(args[2], args[3].toDouble())
+    "stepCut" -> stepCutReport(
+        args[2],
+        args[3].toLong(),
+        args.getOrNull(CUT_ONLY).orEmpty().split(',').mapNotNull(String::toIntOrNull).toSet(),
+    )
     else -> null
 }
 
 private const val DEFAULT_STEP_LIMIT = 120L
 private const val CHORD = 4
 private const val ONLY = 5
+private const val CUT_ONLY = 4
 
 /**
  * Meshing each distinct solid of one STEP file measured, within [chord] millimetres: the triangles it took and the

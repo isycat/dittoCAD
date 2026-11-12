@@ -8,6 +8,7 @@ import dittocad.model.document.DraftFeature
 import dittocad.model.document.ElementId
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceMoveFeature
+import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.MirrorFeature
@@ -59,7 +60,7 @@ internal fun FeatureDefinition.movedBy(by: List<String>): FeatureDefinition = wh
     // A sweep stands where its sketches do.
     is SweepFeature -> this
     is ImportedFeature -> copy(origin = plus(origin, by))
-    is FaceMoveFeature, is BlendFeature, is RevolveFeature -> this
+    is FaceMoveFeature, is FaceTurnFeature, is BlendFeature, is RevolveFeature -> this
 }
 
 private fun Datum.movedBy(by: List<String>): Datum = when (this) {

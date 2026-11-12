@@ -1,6 +1,8 @@
 package dittocad.ui
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import dittocad.viewport.ModelFrame
 import org.jetbrains.skia.Canvas
 
@@ -14,6 +16,17 @@ fun interface ModelDrawing {
      * from any thread, so the window draws again.
      */
     fun draw(canvas: Canvas, frame: ModelFrame, ready: () -> Unit)
+}
+
+/**
+ * A [ModelDrawing] that shows the model on a surface of its own under the viewport rather than on the viewport's
+ * canvas: [Host] places that surface, and [draw] hands it the frame and draws nothing on the canvas, which then holds
+ * only what is drawn over the model.
+ */
+interface ModelSurface : ModelDrawing {
+    /** Places the surface the model is shown on; what the viewport draws is drawn over it. */
+    @Composable
+    fun Host(modifier: Modifier)
 }
 
 /** The GPU's drawing of the model, or null where the viewport paints it. */

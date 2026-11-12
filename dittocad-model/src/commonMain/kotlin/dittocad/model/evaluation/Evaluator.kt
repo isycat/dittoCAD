@@ -63,6 +63,7 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
+import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -842,6 +843,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             is ExtrudeFeature -> extrude(definition)
             is SketchFeature -> error("a sketch is solved before features apply, never as one")
             is FaceMoveFeature -> faceMove(definition)
+            is FaceTurnFeature -> turned(definition, bodies, parameters, run.part)
             is BlendFeature -> blend(definition)
             is ShellFeature -> shelled(definition, bodies, feature.id.value, parameters)
             is DraftFeature -> drafted(definition, bodies, parameters, offset)
@@ -1711,6 +1713,13 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             )
         }
         val results = chosen.mapValues { (_, body) -> fromKernel(Shells.shell(body, thickness, opened(body), name, tolerance)) }
+        return Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList()))
+    }
+
+    /** The bodies among [bodies] with the flat face [definition] names turned about the edge it shares with another. */
+    private fun turned(definition: FaceTurnFeature, bodies: Map<BodyId, Body>, parameters: Map<String, Quantity>, part: Part): Computed {
+        val angle = measured(definition.angle, "angle", Dimension.ANGLE, parameters)
+        val results = part.turnedFaces(definition, angle, bodies, tolerance) { throw FeatureFailure(it) }
         return Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList()))
     }
 

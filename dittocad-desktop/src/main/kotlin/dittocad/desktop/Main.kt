@@ -53,7 +53,8 @@ fun main(args: Array<String>) {
     val engine = EngineThread()
     // Scenes are ordered for painting on a thread of their own, so a pick that adds a tool to the scene never waits.
     val ordering = EngineThread(engine = Executors.newSingleThreadExecutor { Thread(it, ORDERING).apply { isDaemon = true } })
-    val workspace = Workspace(null, preferences, DesktopFiles { frame }, engine, ordering, WindowsFileOpeners.here(), gpuDrawing())
+    val drawing = if (launch.gpuSurface) surfaceDrawing() else gpuDrawing()
+    val workspace = Workspace(null, preferences, DesktopFiles { frame }, engine, ordering, WindowsFileOpeners.here(), drawing)
     launch.files.forEach { workspace.files?.request(FileRequest.OpenAt(File(it).absolutePath)) }
     card.step(OPENING_WINDOW)
     application {

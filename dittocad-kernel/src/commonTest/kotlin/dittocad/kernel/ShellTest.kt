@@ -17,6 +17,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
 import kotlin.math.atan2
+import kotlin.math.pow
 import kotlin.math.sqrt
 import kotlin.math.tan
 import kotlin.test.Test
@@ -358,7 +359,11 @@ class ShellTest {
      * Report 369: a hole's rim chamfered 0.5 mm, then the block shelled, was refused ("an offset that closes faces up or
      * turns them inside out is not built yet"). The chamfer is a band of a cone between two circles. Under walls of
      * 0.5 mm it stays, its legs 0.5 − 0.5 (2 − √2) long, round the hole's wall now 5.5 mm out; under 1 or 2 mm it
-     * closes, and the hollow's ceiling meets the hole's wall in a sharp circle. Whole, and opened at the top.
+     * closes, and the hollow's ceiling meets the hole's wall in a sharp circle. Whole, and opened at the top: there the
+     * top stays where it is, so no ceiling closes the band, and the wall under the chamfer is as thick as everywhere,
+     * measured square to it: round the hole the hollow keeps off by the hole's wall moved out, up to where the cone
+     * moved in leaves it, `walls (√2 − 1)` below the chamfer's foot, and by that cone, a millimetre out for each up,
+     * from there to the top.
      */
     @Test
     fun aHolesRimChamferedThenShelledKeepsOrClosesTheChamfersBand() {
@@ -379,8 +384,10 @@ class ShellTest {
             val shelled = Shells.shell(body, walls, emptySet(), "s").orThrow()
             assertNear(outside - hollow, checkedProperties(shelled).volume, what = "walls of $walls")
             val open = Shells.shell(body, walls, setOf(FaceName("box.top")), "s").orThrow()
-            val through = (floor - PI * (reach + leg) * (reach + leg)) * walls
-            assertNear(outside - hollow - through, checkedProperties(open).volume, what = "walls of $walls, open at the top")
+            val foot = 19.5 - walls * (sqrt(2.0) - 1)
+            val kept = PI * reach * reach * (foot - walls) + PI * ((reach + 20.0 - foot).pow(3) - reach.pow(3)) / 3
+            val opened = floor * (20.0 - walls) - kept
+            assertNear(outside - opened, checkedProperties(open).volume, what = "walls of $walls, open at the top")
         }
     }
 

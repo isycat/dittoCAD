@@ -65,6 +65,7 @@ import dittocad.model.document.Element
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceMoveFeature
+import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -280,6 +281,7 @@ private fun FeatureInspector(session: Session, feature: Feature, named: Boolean 
         is PlaneCutFeature -> PlaneCutEditor(session, feature.id, definition)
         is ShellFeature -> ShellEditor(session, feature.id, definition)
         is DraftFeature -> DraftEditor(session, feature.id, definition)
+        is FaceTurnFeature -> FaceTurnEditor(session, feature.id, definition)
         is ConstructionFeature -> ConstructionEditor(session, feature.id, definition)
         is ImportedFeature -> ImportedEditor(session, feature.id, definition)
     }
@@ -613,6 +615,15 @@ private fun DraftEditor(session: Session, feature: FeatureId, definition: DraftF
         set(definition.copy(flipped = it))
     }
     ReadOnlyRow("Faces", "${definition.faces.size}")
+}
+
+/** A turned face: the face, the face it turns about the edge it shares with, and how far it turns. */
+@Composable
+private fun FaceTurnEditor(session: Session, feature: FeatureId, definition: FaceTurnFeature) {
+    Caption(Names.ofFace(session.part, definition.face.value))
+    ReadOnlyRow("About", Names.ofFace(session.part, definition.about.value))
+    val angle = expressionCheck(session.evaluation.parameters.inScope, Dimension.ANGLE)
+    NumberField("Angle", definition.angle, angle, { set -> session.update(feature) { it.copy(definition = definition.copy(angle = set)) } })
 }
 
 /**

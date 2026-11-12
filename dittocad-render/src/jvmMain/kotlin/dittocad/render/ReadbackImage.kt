@@ -1,6 +1,5 @@
 package dittocad.render
 
-import dittocad.viewport.GridLines
 import dittocad.viewport.ModelFrame
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
@@ -61,7 +60,7 @@ class ReadbackImage {
      */
     fun drawMade(canvas: Canvas, frame: ModelFrame, ready: () -> Unit) {
         val image = synchronized(this) {
-            if (kept.lastOrNull()?.drawn != Drawn(frame)) {
+            if (kept.lastOrNull()?.drawn != FrameKey(frame)) {
                 waiting = frame to ready
                 asked++
                 if (!drawing) {
@@ -96,7 +95,7 @@ class ReadbackImage {
      * frames kept are guarded by this only while they change, so the window never waits for the GPU to see them.
      */
     fun imageOf(frame: ModelFrame): Image = synchronized(making) {
-        val key = Drawn(frame)
+        val key = FrameKey(frame)
         synchronized(this) { kept.lastOrNull()?.takeIf { it.drawn == key }?.image }?.let { return it }
         val (width, height) = frame.framing.width to frame.framing.height
         val buffer = synchronized(this) { bufferOf(width, height) }
@@ -135,28 +134,5 @@ class ReadbackImage {
     }
 
     /** A frame kept: its pixels, the image over them, and what it was drawn for. */
-    private class Kept(val pixels: Bitmap, val image: Image, val drawn: Drawn)
-
-    /**
-     * What a frame was drawn for: the same scene, look and sheets, a grid that draws the same, equal hidden layers,
-     * camera, size and background draw the same.
-     */
-    private class Drawn(frame: ModelFrame) {
-        private val scene = frame.scene
-        private val look = frame.look
-        private val sheets = frame.sheets
-        private val framing = frame.framing
-        private val background = frame.backdrop.background
-        private val grid = frame.backdrop.grid
-        private val hidden = frame.hidden
-
-        override fun equals(other: Any?) = other is Drawn && other.scene === scene && other.look === look && other.sheets == sheets &&
-            other.framing == framing && other.background == background && sameGrid(other.grid, grid) &&
-            other.hidden == hidden
-
-        /** A grid is made for every window frame: two that draw the same are the same, as are two absent ones. */
-        private fun sameGrid(a: GridLines?, b: GridLines?) = a === b || (a != null && a.drawsAs(b))
-
-        override fun hashCode() = framing.hashCode()
-    }
+    private class Kept(val pixels: Bitmap, val image: Image, val drawn: FrameKey)
 }

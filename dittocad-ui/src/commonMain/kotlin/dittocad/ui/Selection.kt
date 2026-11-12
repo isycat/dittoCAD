@@ -20,6 +20,7 @@ import dittocad.model.document.DraftFeature
 import dittocad.model.document.ElementId
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceMoveFeature
+import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
@@ -197,6 +198,7 @@ fun bodyName(session: Session, body: String): String = toolOf(body)?.let { Names
 internal fun FeatureDefinition.changesInPlace(): Set<String> = when (this) {
     is DraftFeature -> faces.map { it.value }.toSet()
     is FaceMoveFeature -> setOf(face.value)
+    is FaceTurnFeature -> setOf(face.value)
     is ExtrudeFeature, is CodeFeature, is PatternFeature, is MirrorFeature,
     is RevolveFeature, is BlendFeature, is ShellFeature, is PlaneCutFeature,
     is ImportedFeature, is ConstructionFeature, is SketchFeature, is SweepFeature,

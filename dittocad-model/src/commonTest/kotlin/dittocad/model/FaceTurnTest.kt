@@ -1,0 +1,69 @@
+package dittocad.model
+
+import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.MassProperties
+import dittocad.kernel.geometry.Plane
+import dittocad.model.document.BodyId
+import dittocad.model.document.Document
+import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceReference
+import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
+import dittocad.model.evaluation.Evaluation
+import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.FeatureOutcome
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.tan
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+/** A flat face turned about an edge it shares with another face, as a feature in the part's order. */
+class FaceTurnTest {
+    private val plate = BodyId("F1")
+
+    // A 40 x 30 x 20 block from the origin; its front, side0, runs along x at y = 0.
+    private val block = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")).first
+
+    private fun turned(angle: String) =
+        block.adding("turn", FaceTurnFeature(FaceReference("F1.top"), FaceReference("F1.side0"), angle)).first
+
+    private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
+        assertEquals(emptyList(), evaluation.problems)
+        evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
+    }
+
+    private fun volume(evaluation: Evaluation) = MassProperties.of(evaluation.bodies.getValue(plate)).volume
+
+    @Test
+    fun theTopTurnedAboutItsFrontEdgeLeansByTheAngle() {
+        val evaluation = evaluate(turned("10 deg"))
+        val wedge = 40.0 * 30.0 * 30.0 * tan(10 * PI / 180) / 2
+        val turnedVolume = volume(evaluation)
+        assertTrue(abs(abs(turnedVolume - 40.0 * 30.0 * 20.0) - wedge) <= 1e-6, "a wedge of $wedge on or off the block: $turnedVolume")
+        val top = evaluation.bodies.getValue(plate).faces.single { it.name.value == "F1.top" }
+        assertEquals(kotlin.math.cos(10 * PI / 180), abs((top.surface as Plane).frame.z.z), 1e-12)
+        val other = volume(evaluate(turned("-10 deg")))
+        assertEquals(2 * 40.0 * 30.0 * 20.0, turnedVolume + other, 1e-6, "the other way, the same wedge the other side")
+    }
+
+    @Test
+    fun aTurnIsSavedAndReadBackAsItWasWritten() {
+        val part = turned("tilt")
+        val read = DocumentFormat.decode(DocumentFormat.encode(Document.of(part))).parts.single()
+        assertEquals(part.features.last().definition, read.features.last().definition)
+    }
+
+    @Test
+    fun aFaceTurnedAboutOneItDoesNotMeetSaysSo() {
+        val evaluation = Evaluator().evaluate(
+            block.adding("turn", FaceTurnFeature(FaceReference("F1.top"), FaceReference("F1.bottom"), "10 deg")).first,
+        )
+        val failed = assertIs<FeatureOutcome.Failed>(evaluation.outcomes.values.last())
+        assertTrue("shares no straight edge" in failed.problem.said.toString(), failed.problem.said.toString())
+    }
+}

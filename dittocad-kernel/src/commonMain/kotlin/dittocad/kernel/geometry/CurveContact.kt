@@ -309,11 +309,14 @@ private fun extreme(f: (Double) -> Double, from: Double, to: Double, maximum: Bo
 }
 
 /** The root of [f] between [from] and [to], where [f] changes sign, by the Illinois method. */
-fun monotoneRoot(f: (Double) -> Double, from: Double, to: Double): Double {
+fun monotoneRoot(f: (Double) -> Double, from: Double, to: Double): Double = monotoneRoot(f, from, to, f(from), f(to))
+
+/** The root of [f] between [from] and [to], where it is known to be [atFrom] and [atTo] and changes sign. */
+internal fun monotoneRoot(f: (Double) -> Double, from: Double, to: Double, atFrom: Double, atTo: Double): Double {
     var a = from
     var b = to
-    var fa = f(a)
-    var fb = f(b)
+    var fa = atFrom
+    var fb = atTo
     var steps = 0
     while (steps < ROOT_STEPS && !settled(a, b, fa, fb)) {
         val next = (a * fb - b * fa) / (fb - fa)

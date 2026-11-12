@@ -15,7 +15,8 @@ import kotlin.math.max
  * distance changes no faster than position; a cell small enough that both surfaces are nearly flat in it, and whose
  * normals' spreads cannot close the angle between them, holds the curve only as arcs that cross it, and projecting its
  * centre onto both surfaces seeds them. Each seed not on a branch traced already starts one, marched both ways with
- * every piece's bend proven, until the branch closes or leaves the region.
+ * every piece's bend proven, until the branch closes or leaves the region. A surface with a border is met a little way
+ * past it and no further ([Meeting.beyond]): out there it is no surface, only its slope at the border carried on.
  */
 internal fun tracedBranches(a: Surface, b: Surface, region: Aabb): SurfaceIntersection.Curves {
     val meeting = Meeting(a, b)
@@ -29,7 +30,7 @@ internal fun tracedBranches(a: Surface, b: Surface, region: Aabb): SurfaceInters
     }
     val plain = found.filterIsInstance<Found.Seed>().filterNot(onTouching).fold(emptyList<IntersectionCurve>()) { traced, seed ->
         val known = traced.any { curve -> curve.trace.pieces.any { it.chordDistance(seed.point) <= seed.radius / 2 + curve.errorBound } }
-        if (known) traced else traced + IntersectionCurve(a, b, Marcher(meeting, region).trace(seed.point))
+        if (known) traced else traced + listOfNotNull(Marcher(meeting, region).trace(seed.point)?.let { IntersectionCurve(a, b, it) })
     }
     return SurfaceIntersection.Curves(touching + plain, touches.map(Touch::point))
 }
@@ -80,6 +81,7 @@ private class Cover(private val meeting: Meeting, private val region: Aabb) {
     private val a = meeting.first
     private val b = meeting.second
     private val smallest = region.size.length * SMALLEST_CELL
+    private val margin = region.size.length * PAST_BORDER
     private var visited = 0
 
     fun cells(): List<Found> = cell(region)
@@ -90,6 +92,8 @@ private class Cover(private val meeting: Meeting, private val region: Aabb) {
         val centre = box.center
         val radius = box.size.length / 2
         if (abs(a.signedDistance(centre)) > radius || abs(b.signedDistance(centre)) > radius) return emptyList()
+        // Nor does it hold one a surface with a border reaches: the cell's every point is further past it than curves are followed.
+        if (meeting.beyond(centre) > radius + margin) return emptyList()
         val ka = a.curvatureBound(centre, radius)
         val kb = b.curvatureBound(centre, radius)
         val flat = radius * max(ka, kb) <= FLAT
@@ -98,9 +102,11 @@ private class Cover(private val meeting: Meeting, private val region: Aabb) {
         val crossing = flat && angle > spread && angle < PI - spread
         return when {
             crossing -> listOfNotNull(
-                meeting.nearest(centre)?.takeIf { it.distanceTo(centre) <= 2 * radius }?.let { Found.Seed(it, radius) },
+                meeting.nearest(centre)?.takeIf { it.distanceTo(centre) <= 2 * radius && meeting.beyond(it) <= margin }
+                    ?.let { Found.Seed(it, radius) },
             )
-            radius <= smallest -> listOf(Found.Unresolved(centre))
+            // Past a border the surfaces touch nowhere: a point of either within the cell would leave its centre nearer the border.
+            radius <= smallest -> listOfNotNull(Found.Unresolved(centre).takeIf { meeting.beyond(centre) <= radius })
             else -> halves(box).flatMap(::cell)
         }
     }
@@ -137,19 +143,27 @@ private class Cover(private val meeting: Meeting, private val region: Aabb) {
     }
 }
 
-/** Walks a branch from a seed with steps whose bend is proven, both ways, until it closes or leaves the region. */
+/**
+ * Walks a branch from a seed with steps whose bend is proven, both ways, until it closes or leaves the region. Past a
+ * surface's border it leaves at [PAST_BORDER] of the region's size, or sooner where it can go no further: the nearest
+ * point of a surface that comes round near itself, as a spring's coils do, jumps from one part of its border to
+ * another out there, and the curve followed ends in mid air.
+ */
 internal class Marcher(private val meeting: Meeting, region: Aabb) {
     private val a = meeting.first
     private val b = meeting.second
     private val reach = region.size.length
+    private val margin = reach * PAST_BORDER
     private val bounds = Aabb(region.min - Vec3(reach, reach, reach) * MARGIN, region.max + Vec3(reach, reach, reach) * MARGIN)
 
-    fun trace(seed: Vec3): Trace {
+    /** The branch through [seed], or null where it can be followed neither way: a seed past a border, where the curve ends. */
+    fun trace(seed: Vec3): Trace? {
         val ahead = meeting.tangentAt(seed, a.gradient(seed) cross b.gradient(seed))
         val forward = walk(seed, ahead)
         if (forward.closed) return Trace(forward.points, meeting.tangents(forward.points, true), true, forward.curvatures)
         val backward = walk(seed, -ahead)
         val points = backward.points.drop(1).asReversed() + forward.points
+        if (points.size < 2) return null
         return Trace(points, meeting.tangents(points, false), false, backward.curvatures.asReversed() + forward.curvatures)
     }
 
@@ -159,11 +173,11 @@ internal class Marcher(private val meeting: Meeting, region: Aabb) {
         val curvatures = arrayListOf<Double>()
         var ahead = heading
         repeat(MAX_STEPS) {
-            val (next, curvature) = step(points.last(), ahead)
+            val (next, curvature) = step(points.last(), ahead) ?: return points to curvatures
             points += next
             curvatures += curvature
             ahead = meeting.tangentAt(next, ahead)
-            if (!bounds.contains(next) || stop(next)) return points to curvatures
+            if (left(next) || stop(next)) return points to curvatures
         }
         fail(FailureKind.UNSUPPORTED_GEOMETRY, "a curve where two surfaces meet does not close or leave its region", listOf(start))
     }
@@ -179,11 +193,11 @@ internal class Marcher(private val meeting: Meeting, region: Aabb) {
             val here = points.last()
             val closingCurvature = closing(here, heading, seed, points.size)
             if (closingCurvature != null) return Walk(points, curvatures + closingCurvature, true)
-            val (next, curvature) = step(here, heading)
+            val (next, curvature) = step(here, heading) ?: return Walk(points, curvatures, false)
             points += next
             curvatures += curvature
             heading = meeting.tangentAt(next, heading)
-            if (!bounds.contains(next)) return Walk(points, curvatures, false)
+            if (left(next)) return Walk(points, curvatures, false)
         }
         fail(FailureKind.UNSUPPORTED_GEOMETRY, "a curve where two surfaces meet does not close or leave its region", listOf(seed))
     }
@@ -197,8 +211,14 @@ internal class Marcher(private val meeting: Meeting, region: Aabb) {
         return meeting.pieceCurvature(here, seed)?.takeIf { along > 0.0 && aside <= along * CLOSING_SLANT }
     }
 
-    /** The longest step, halving from an eighth of the region, whose bend is proven and whose end turns little from here. */
-    private fun step(here: Vec3, heading: Vec3): Pair<Vec3, Double> {
+    /** Whether a walk that has come to [p] has left where the curve is wanted: the region, or a surface by more than a little past its border. */
+    private fun left(p: Vec3): Boolean = !bounds.contains(p) || meeting.beyond(p) > margin
+
+    /**
+     * The longest step, halving from an eighth of the region, whose bend is proven and whose end turns little from here;
+     * null where there is none past a surface's border, and the curve ends.
+     */
+    private fun step(here: Vec3, heading: Vec3): Pair<Vec3, Double>? {
         val sine = meeting.crossingSine(here)
         return generateSequence(reach * FIRST_STEP) { it / 2 }.take(MAX_HALVINGS).filter { length ->
             length * (a.curvatureBound(here, length) + b.curvatureBound(here, length)) <= PIECE_BEND * sine
@@ -208,11 +228,14 @@ internal class Marcher(private val meeting: Meeting, region: Aabb) {
                     (meeting.tangentAt(next, heading) dot heading) > TURN_LIMIT
                 }?.let { next to it }
             }
-        } ?: touching(here)
+        } ?: if (meeting.beyond(here) > reach * OFF_SURFACE) null else touching(here)
     }
 
     private companion object {
         const val MARGIN = 0.02
+
+        /** A point this far past a border, against the region's size, is off the surface and not on its border. */
+        const val OFF_SURFACE = 1e-9
         const val MAX_STEPS = 200_000
         const val MIN_LOOP_STEPS = 3
         const val CLOSING_SLANT = 0.2
@@ -221,3 +244,6 @@ internal class Marcher(private val meeting: Meeting, region: Aabb) {
         const val TURN_LIMIT = 0.98
     }
 }
+
+/** How far past a surface's border a curve is followed, against the size of the region it is wanted in. */
+private const val PAST_BORDER = 0.02

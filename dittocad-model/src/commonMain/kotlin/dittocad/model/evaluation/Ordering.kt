@@ -13,6 +13,7 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
+import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -44,7 +45,7 @@ private val Feature.effect: Effect
         when (definition.operation) {
             Operation.NewBody -> Effect.CREATES
             null -> when (definition) {
-                is FaceMoveFeature -> Effect.ADDS
+                is FaceMoveFeature, is FaceTurnFeature -> Effect.ADDS
                 is BlendFeature -> Effect.BLENDS
                 is ConstructionFeature -> if (cutting == null) Effect.CREATES else Effect.SPLITS
                 is DraftFeature -> Effect.DRAFTS
@@ -93,6 +94,9 @@ internal fun Feature.dependencies(): Set<FeatureId> = scope?.include?.map {
         shell.open.flatMap(::featuresIn) + shell.bodies.map { it.creator }
     }.orEmpty() +
     (definition as? DraftFeature)?.faces?.flatMap(::featuresIn).orEmpty() +
+    (definition as? FaceTurnFeature)?.let { turn ->
+        featuresIn(turn.face) + featuresIn(turn.about) + listOfNotNull(turn.body?.creator)
+    }.orEmpty() +
     // What a plane is made from comes first: a face's makers, or a construction plane where it takes a place.
     when (val plane = planeRead) {
         is PlaneReference.Face -> featuresIn(FaceReference(plane.link.made)) + plane.link.body.creator
@@ -212,7 +216,7 @@ private fun placers(active: List<Feature>): (Feature) -> List<FeatureId> {
     }.map { it.first.id }
     return { feature ->
         when (val definition = feature.definition) {
-            is FaceMoveFeature -> emptyList()
+            is FaceMoveFeature, is FaceTurnFeature -> emptyList()
             is DraftFeature -> definition.faces.flatMap { of(moves, it.value) }
             is BlendFeature ->
                 definition.edges.flatMap { ofFace(it.first.value) + ofFace(it.second.value) } +

@@ -10,6 +10,7 @@ import dittocad.model.document.DraftFeature
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceMoveFeature
+import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
@@ -38,6 +39,7 @@ internal fun leadingSize(definition: FeatureDefinition): SizeField? = when (defi
     is RevolveFeature -> SizeField.ANGLE
     is ShellFeature -> SizeField.THICKNESS
     is DraftFeature -> SizeField.ANGLE
+    is FaceTurnFeature -> SizeField.ANGLE
     is BlendFeature -> if (definition.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
     is CodeFeature, is MirrorFeature, is SweepFeature, is PlaneCutFeature,
     is ConstructionFeature, is SketchFeature, is ImportedFeature,
@@ -80,6 +82,7 @@ private fun leadingValue(definition: FeatureDefinition): String? = when (definit
     is RevolveFeature -> definition.angle
     is ShellFeature -> definition.thickness
     is DraftFeature -> definition.angle
+    is FaceTurnFeature -> definition.angle
     is BlendFeature -> definition.size
     else -> null
 }.takeIf { leadingSize(definition) != null }
@@ -92,6 +95,7 @@ private fun withLeadingValue(definition: FeatureDefinition, value: String): Feat
     is RevolveFeature -> definition.copy(angle = value)
     is ShellFeature -> definition.copy(thickness = value)
     is DraftFeature -> definition.copy(angle = value)
+    is FaceTurnFeature -> definition.copy(angle = value)
     is BlendFeature -> definition.copy(size = value)
     else -> definition
 }

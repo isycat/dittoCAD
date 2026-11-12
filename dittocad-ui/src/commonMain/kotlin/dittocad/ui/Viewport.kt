@@ -207,6 +207,8 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         )
         val grids = remember { Grids() }
         val pointer = if (session.view.overHandle != null) PointerIcon.Hand else pointerOf(session)
+        // Where the GPU shows the model on a surface of its own, that surface lies under everything drawn here.
+        (gpu as? ModelSurface)?.Host(Modifier.fillMaxSize())
         // Counts the frames the GPU has made off the window's thread.
         var made by remember { mutableIntStateOf(0) }
         Canvas(Modifier.fillMaxSize().pointerHoverIcon(pointer).then(input).semantics { contentDescription = "model view" }) {
@@ -239,7 +241,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val values = session.evaluation.parameters.inScope
         val over = overOf(session, aim)
         val labelPixels = with(density) { GIZMO_LENGTH.toPx() * GIZMO_LABEL_AT }
-        val (driven, onSet) = sizesShown(session, values, aim, over, labelPixels)
+        val (driven, onSet) = withRelationSizes(session, sizesShown(session, values, aim, over, labelPixels))
         // What was just made, evaluated, opens the value it is made around where its size shows on the model.
         session.view.opening?.takeIf { it.onModel == null && !session.evaluating }?.let { opening ->
             LaunchedEffect(opening, driven) {
@@ -945,13 +947,22 @@ internal fun handlesShown(session: Session): Pair<FeatureId?, List<Handle>>? {
         else -> null
         // A handle that cannot drag is not shown: it would only be in the way.
     }?.let { (maker, handles) ->
-        // A drag sets a parameter only where the element it sizes owns it; a shared one stays as it is (report 281).
-        val owned = handles.map { handle ->
-            handle.owning { named, name -> (named ?: maker)?.let { session.evaluation.owns(it, name, session.part) } ?: true }
-        }
-        maker to owned.filter { it.drags }
+        maker to handles.map { it.ownedIn(session, maker) }.filter { it.drags }
     }?.takeIf { it.second.isNotEmpty() }
 }
+
+/** [this] handle setting a parameter only where the element it sizes owns it; a shared one stays as it is (report 281). */
+private fun Handle.ownedIn(session: Session, maker: FeatureId?): Handle =
+    owning { named, name -> (named ?: maker)?.let { session.evaluation.owns(it, name, session.part) } ?: true }
+
+/**
+ * The handles that move [face] along its normal, as picking it alone shows them, with the feature whose numbers they
+ * set: its maker's size, where that size moves it, else a face move of it. Empty where none can.
+ */
+internal fun faceMoveHandles(session: Session, face: FaceKey): Pair<FeatureId?, List<Handle>> =
+    faceHandles(session, face) { sizeHandlesOf(session, it) }?.let { (maker, handles) ->
+        maker to handles.map { it.ownedIn(session, maker) }.filter { it.drags }
+    } ?: (null to emptyList())
 
 /** The handles of [feature]'s sizes, of its sides and of its script's roles, from every side. */
 private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> =
@@ -1171,9 +1182,11 @@ private fun facesShow(session: Session, faces: List<FaceKey>, driven: List<Drive
         }
         0 -> emptyList()
         // What relates the two, most telling first, then as many of their main sizes as leave the whole readable.
+        // Those that a value typed sets stand with the sizes to edit.
         2 -> {
-            val related = relationsOf(session.view.shown, faces, Units.onModel).mapNotNull { it.drawn }.take(DRAWN_RELATIONS)
-            mainSizesOf(faces, over, session.view.camera.up, Units.onModel).take(MOST_SIZES - related.size) + related
+            val related = drawnRelations(session)
+            mainSizesOf(faces, over, session.view.camera.up, Units.onModel).take(MOST_SIZES - related.size) +
+                related.filter { it.move == null }.mapNotNull { it.drawn }
         }
         // Their main sizes, one for each size two of them share by an edge.
         else -> mainSizesOf(faces, over, session.view.camera.up, Units.onModel).take(MOST_SIZES)
@@ -1181,17 +1194,6 @@ private fun facesShow(session: Session, faces: List<FaceKey>, driven: List<Drive
 
 // At most this many sizes stand on several picked faces at once (owner report 372).
 private const val MOST_SIZES = 4
-
-/**
- * What relates two flat faces: the distance between their planes where they are parallel, from the middle of [a]
- * square across to [b]'s plane; or the angle between them, drawn as an arc where their planes meet, nearest the
- * faces, from one face round to the other. Null where either is not flat.
- */
-internal fun relation(a: FaceKey, b: FaceKey, notation: Notation = Units.onModel): Annotation? {
-    val one = a.face.surface as? Plane ?: return null
-    val other = b.face.surface as? Plane ?: return null
-    return planesRelation(one, faceMiddle(a), other, faceMiddle(b), notation)
-}
 
 /**
  * What relates planes [one] and [other], written in [notation]: the distance between them where they are parallel, from

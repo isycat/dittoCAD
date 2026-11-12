@@ -6,6 +6,7 @@ import androidx.compose.material.icons.outlined.Details
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.JoinInner
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.Rotate90DegreesCcw
 import androidx.compose.material.icons.outlined.RoundedCorner
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +22,7 @@ import dittocad.model.document.BlendShape
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.FaceMoveFeature
+import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ImportedFeature
@@ -41,6 +43,7 @@ fun iconOf(feature: Feature): ImageVector = when (val definition = feature.defin
     is FaceMoveFeature -> iconOf(if (definition.cuts) Operation.Cut() else Operation.Add())
     is ShellFeature -> Glyphs.Shell
     is DraftFeature -> Icons.Outlined.Details
+    is FaceTurnFeature -> Icons.Outlined.Rotate90DegreesCcw
     is BlendFeature -> if (definition.shape == BlendShape.CHAMFER) Glyphs.Chamfer else Icons.Outlined.RoundedCorner
     is ImportedFeature -> Icons.Outlined.ViewInAr
     else -> iconOf(definition.operation)

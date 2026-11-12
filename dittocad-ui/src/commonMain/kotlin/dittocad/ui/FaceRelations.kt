@@ -40,8 +40,28 @@ enum class RelationKind(val label: String) {
     BETWEEN_CENTRES("Between centres"),
 }
 
-/** One thing that relates picked faces: its value written out, and, where it is drawn on the model, how. */
-data class Relation(val kind: RelationKind, val text: String, val drawn: Annotation? = null)
+/**
+ * One thing that relates picked faces: its value written out, and, where it is drawn on the model, how; where moving one
+ * of the faces sets it, that face's [move].
+ */
+data class Relation(val kind: RelationKind, val text: String, val drawn: Annotation? = null, val move: SpanMove? = null)
+
+/**
+ * A distance one face's move along its normal sets: moving [face] out by a length at [at] makes the distance that
+ * length times [rate] longer, a flat face's move or a round face's growth along the distance's own line.
+ */
+data class SpanMove(val face: FaceKey, val at: Vec3, val rate: Double)
+
+/**
+ * The move of [face] at [at], the end of a distance that runs from [from] to it, where the face's normal there runs
+ * along the distance and moving the face moves that end along it: a plane's, a cylinder's or a sphere's.
+ */
+private fun spanMove(face: FaceKey, from: Vec3, at: Vec3): SpanMove? {
+    if (face.face.surface !is Plane && face.face.surface !is Cylinder && face.face.surface !is Sphere) return null
+    val along = (at - from).takeIf { it.length > Tolerance.DEFAULT.linear }?.normalized() ?: return null
+    val rate = face.face.normalAt(at) dot along
+    return SpanMove(face, at, rate).takeIf { abs(abs(rate) - 1.0) <= Tolerance.DEFAULT.angular }
+}
 
 /**
  * What relates faces [a] and [b], most telling first, written in [notation]: how their surfaces stand (parallel,
@@ -67,6 +87,8 @@ fun relationsOf(a: FaceKey, b: FaceKey, nearest: Nearest?, notation: Notation): 
                 found.distance >
                     Tolerance.DEFAULT.linear
             },
+            // The face picked last moves, where moving it sets the distance; else the first.
+            (spanMove(b, found.from, found.to) ?: spanMove(a, found.to, found.from)).takeIf { found.exact },
         )
     }
     // Parallel planes facing each other: the least distance is the distance between them, drawn once.
@@ -111,8 +133,8 @@ private fun surfacesOf(a: FaceKey, b: FaceKey, notation: Notation): List<Relatio
     return when {
         one is Plane && other is Plane -> planes(a, b, one, other, notation)
         axis != null && otherAxis != null -> axes(axis, otherAxis, notation)
-        one is Plane && otherAxis != null -> axisAndPlane(otherAxis, one, notation)
-        other is Plane && axis != null -> axisAndPlane(axis, other, notation)
+        one is Plane && otherAxis != null -> axisAndPlane(otherAxis, a, one, notation)
+        other is Plane && axis != null -> axisAndPlane(axis, b, other, notation)
         else -> centresOf(one, other, notation)
     }
 }
@@ -125,7 +147,10 @@ private fun planes(a: FaceKey, b: FaceKey, one: Plane, other: Plane, notation: N
         return if (apart <= Tolerance.DEFAULT.linear) {
             listOf(Relation(RelationKind.ARRANGEMENT, Arrangement.COPLANAR.word))
         } else {
-            listOf(Relation(RelationKind.ARRANGEMENT, Arrangement.PARALLEL.word), Relation(RelationKind.BETWEEN_PLANES, drawn.text, drawn))
+            listOf(
+                Relation(RelationKind.ARRANGEMENT, Arrangement.PARALLEL.word),
+                Relation(RelationKind.BETWEEN_PLANES, drawn.text, drawn, spanMove(b, drawn.from, drawn.to)),
+            )
         }
     }
     val square = abs(one.frame.z dot other.frame.z) <= Tolerance.DEFAULT.angular
@@ -178,7 +203,7 @@ private fun axes(one: Axis, other: Axis, notation: Notation): List<Relation> {
 }
 
 /** An axis and a plane: parallel, and the distance from the axis to the plane; square to it; or the angle between them. */
-private fun axisAndPlane(axis: Axis, plane: Plane, notation: Notation): List<Relation> {
+private fun axisAndPlane(axis: Axis, face: FaceKey, plane: Plane, notation: Notation): List<Relation> {
     val along = abs(axis.direction dot plane.frame.z)
     return when {
         along <= Tolerance.DEFAULT.angular -> {
@@ -186,7 +211,14 @@ private fun axisAndPlane(axis: Axis, plane: Plane, notation: Notation): List<Rel
             val text = notation.length(abs(apart))
             listOf(
                 Relation(RelationKind.ARRANGEMENT, Arrangement.PARALLEL.word),
-                Relation(RelationKind.AXIS_TO_PLANE, text, Annotation.Span(axis.origin, axis.origin - plane.frame.z * apart, null, text)),
+                (axis.origin - plane.frame.z * apart).let { foot ->
+                    Relation(
+                        RelationKind.AXIS_TO_PLANE,
+                        text,
+                        Annotation.Span(axis.origin, foot, null, text),
+                        spanMove(face, axis.origin, foot),
+                    )
+                },
             )
         }
         (axis.direction cross plane.frame.z).length <= Tolerance.DEFAULT.angular -> listOf(

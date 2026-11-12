@@ -707,13 +707,33 @@ data class BSplineSurface(
      */
     private fun seedIn(a: Int, b: Int, p: Vec3): Pair<Vec2, Double> = when {
         basisV.degree == 1 -> basisV.endsOf(b).let { (low, high) ->
-            basisU.samplesOf(a).map { i -> onLine(seed(i, low), seed(i, high), p) }
+            basisU.samplesOf(a).map { i -> onLine(seed(i, low), seed(i, high), p) }.minBy { it.second }
         }
         basisU.degree == 1 -> basisU.endsOf(a).let { (low, high) ->
-            basisV.samplesOf(b).map { j -> onLine(seed(low, j), seed(high, j), p) }
+            basisV.samplesOf(b).map { j -> onLine(seed(low, j), seed(high, j), p) }.minBy { it.second }
         }
-        else -> basisU.samplesOf(a).flatMap { i -> basisV.samplesOf(b).map { j -> seed(i, j).let { (uv, at) -> uv to at.distanceTo(p) } } }
-    }.minBy { it.second }
+        else -> nearestOfSpread(basisU.samplesOf(a), basisV.samplesOf(b), p)
+    }
+
+    /**
+     * The first of the spread of points over [alongU] and [alongV] that none is nearer [p] than, with how far it is.
+     * Every search for a point's parameters starts here, so it makes nothing but its answer.
+     */
+    private fun nearestOfSpread(alongU: IntRange, alongV: IntRange, p: Vec3): Pair<Vec2, Double> {
+        var (nearestU, nearestV) = alongU.first to alongV.first
+        var least = Double.POSITIVE_INFINITY
+        for (i in alongU) {
+            for (j in alongV) {
+                val distance = spreadAt(i, j).point.distanceTo(p)
+                if (distance < least) {
+                    least = distance
+                    nearestU = i
+                    nearestV = j
+                }
+            }
+        }
+        return Vec2(basisU.samples[nearestU], basisV.samples[nearestV]) to least
+    }
 
     /** The [i]-th of the spread of parameters along u and the [j]-th along v, with the surface's point there. */
     private fun seed(i: Int, j: Int): Pair<Vec2, Vec3> = Vec2(basisU.samples[i], basisV.samples[j]) to spreadAt(i, j).point

@@ -218,7 +218,8 @@ class HandlesTest {
     fun twoPickedFlatFacesShowTheDistanceBetweenParallelPlanesOrTheAngleBetweenThem() {
         fun face(name: String) = sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.$name") }
         sample.view.select(Selection.Faces(listOf(face("top"), face("bottom"))))
-        val apart = annotationsOf(sample).last()
+        // The distance is a size to type into, drawn with the sizes to edit (RelationEditsTest).
+        val apart = relationSizes(sample).single().first.annotation
         assertTrue(apart is dittocad.viewport.Annotation.Span, "a distance: $apart")
         assertEquals("20", apart.text)
         sample.view.select(Selection.Faces(listOf(face("top"), face("side0"))))

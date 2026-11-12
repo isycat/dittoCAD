@@ -6,12 +6,15 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.round
 
 /** Bodies made from others by moving their faces: offsets, shells and drafts. */
@@ -40,6 +43,21 @@ object Shells {
                 fail(FailureKind.INVALID_INPUT, "the faces ${missing.joinToString()} to draft are not faces of the body")
             }
             Resurfacing(body, DraftMove(faces, angle, neutral, tolerance), tolerance).result()
+        }
+
+    /**
+     * [body] with its flat face [face] turned by [angle] radians, right-handed about [hinge], a line in the face, as
+     * about one of its straight edges: the faces round it stretch or shrink to meet it where it now lies, no face is
+     * added and none is cut, and every face keeps its name. A turn that would close a face up or change how the faces
+     * meet is refused, saying so.
+     */
+    fun turnFace(body: Body, face: FaceName, hinge: Line, angle: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
+        outcomeOf {
+            if (body.faces.none { it.name == face }) fail(FailureKind.INVALID_INPUT, "the face $face to turn is not a face of the body")
+            if (abs(angle) >= PI / 2) {
+                fail(FailureKind.INVALID_INPUT, "a face turns by less than a right angle", remedy = "turn it by fewer degrees")
+            }
+            Resurfacing(body, TurnMove(face, hinge, angle, tolerance), tolerance).result()
         }
 
     /**
@@ -84,6 +102,9 @@ object Shells {
     /** What the walls of a shell's opening through a flat face are named after, beside the face. */
     private const val OPENING = "opening"
 
+    /** What the blocks that keep a wall under a leaning face are named after, beside that face. */
+    private const val KEPT = "kept"
+
     private fun <T> made(outcome: Outcome<T>): T = when (outcome) {
         is Outcome.Done -> outcome.value
         is Outcome.Failed -> throw FailureException(outcome.failure)
@@ -111,29 +132,55 @@ object Shells {
             if (missing.isNotEmpty()) {
                 fail(FailureKind.INVALID_INPUT, "the faces ${missing.joinToString()} to open are not faces of the body")
             }
-            // A flat face to open moves in with the rest, and the hollow is carried out through it by its own outline:
-            // the faces beside it may run smoothly into it, as a fillet round it does, and then turn away from where
-            // it was. Any other face to open moves out as the rest move in, so the hollow reaches through it.
-            val flat = body.faces.filter { it.name in open && Prisms.outline(it) is Outcome.Done }.map { it.name }.toSet()
-            val move = OffsetMove({ face -> if (face.name in open && face.name !in flat) thickness else -thickness }, tolerance, true)
+            // A flat face to open stays where it is as the rest move in: the hollow ends on it, between the walls
+            // beside it, each as thick there as everywhere whichever way it leans, and nothing is cut beyond it where
+            // the body goes on past it. Where a face runs smoothly into it, as a fillet round it does, that face moved
+            // in turns away from where it was and never meets it: such a flat face moves in with the rest, and the
+            // hollow is carried up to it by its own outline, straight. A curved face to open moves out as the rest
+            // move in, so the hollow reaches through it.
             val behind = { face: FaceName -> FaceName("$name.${face.value}") }
-            val hollow = Resurfacing(body, move, tolerance, behind).result()
-            val opened = flat.fold(made(Booleans.subtract(body, hollow, tolerance))) { cut, face ->
-                val floor = hollow.faceNamed(behind(face)) ?: fail(
+            val walls = LeaningWalls(body, thickness, tolerance)
+            val flat = body.faces.filter { it.name in open && it.surface is Plane }
+            // Beside a face that leans next to one opened straight, the hollow is cut back to that face's own offset.
+            val straight = flat.filter(walls::smooth).associateWith { face -> walls.beside(face) { "${behind(it).value}.$KEPT" } }
+            val carried = straight.keys.map { it.name }.toSet()
+            val stays = flat.map { it.name }.toSet() - carried
+            val move = OffsetMove(
+                { face ->
+                    when (face.name) {
+                        in stays -> 0.0
+                        in carried -> -thickness
+                        in open -> thickness
+                        else -> -thickness
+                    }
+                },
+                tolerance,
+                true,
+            )
+            val movedIn = ShellChecks(thickness, tolerance).hollow(body, flat.filter { it.name in stays }, move, name)
+            // Where the leaning face's offset is still a face of the hollow, the hollow lies within it already.
+            val hollow = straight.values.flatten().fold(movedIn) { cut, wall ->
+                if (cut.faceNamed(behind(wall.face.name)) != null) cut else made(Booleans.subtract(cut, wall.block, tolerance))
+            }
+            val opened = straight.entries.fold(made(Booleans.subtract(body, hollow, tolerance))) { cut, (face, leaning) ->
+                val floor = hollow.faceNamed(behind(face.name)) ?: fail(
                     FailureKind.INVALID_INPUT,
-                    "walls this thick leave nothing behind $face to open it into",
-                    faces = listOf(face),
+                    "walls this thick leave nothing behind ${face.name} to open it into",
+                    faces = listOf(face.name),
                     remedy = "use thinner walls",
                 )
-                val opening = made(Prisms.of(floor, 2 * thickness, "${behind(face).value}.$OPENING", tolerance))
+                val straightOut = made(Prisms.of(floor, thickness, "${behind(face.name).value}.$OPENING", tolerance))
+                val opening = leaning.fold(straightOut) { way, wall -> made(Booleans.subtract(way, wall.block, tolerance)) }
                 made(Booleans.subtract(cut, opening, tolerance))
             }
+            val kept = straight.values.flatten().associate { it.inner to behind(it.face.name) }
             // An opening's wall that goes on from one of the hollow's is that wall, under its name.
-            val walls = hollow.faces.map { it.name }.toSet()
+            // The face a kept wall is left with is the leaning face's own, moved in.
+            val inside = hollow.faces.map { it.name }.toSet() - kept.keys
             Body(
                 opened.faces.map { face ->
-                    val wall = face.origins.filter { it in walls }.minOrNull()
-                    if (face.name in walls || wall == null) face else Face(face.surface, face.forward, face.loops, wall, face.origins)
+                    val wall = kept[face.name] ?: face.origins.filter { it in inside }.minOrNull()
+                    if (face.name in inside || wall == null) face else Face(face.surface, face.forward, face.loops, wall, face.origins)
                 },
             )
         }

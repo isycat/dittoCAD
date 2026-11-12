@@ -14,6 +14,7 @@ import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
+import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -104,6 +105,7 @@ private fun FeatureDefinition.withVolumeSize(field: SizeField, expression: Strin
     is PatternFeature -> withSize(field, expression)
     is ShellFeature -> if (field == SizeField.THICKNESS) copy(thickness = expression) else this
     is DraftFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
+    is FaceTurnFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
     is SweepFeature -> if (field == SizeField.PORTION) copy(portion = expression) else this
     else -> this
 }
@@ -262,7 +264,7 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
         )
         is MirrorFeature -> copy(plane = plane.withOrigin(axis))
         is PlaneCutFeature -> copy(plane = plane.withOrigin(axis))
-        is FaceMoveFeature, is BlendFeature, is RevolveFeature, is ShellFeature,
+        is FaceMoveFeature, is FaceTurnFeature, is BlendFeature, is RevolveFeature, is ShellFeature,
         is SweepFeature,
         -> this
     }

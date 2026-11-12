@@ -42,6 +42,7 @@ import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.round
+import kotlin.math.roundToInt
 
 /**
  * Heights along [scan] where this loop's edges cross it, by the half-open rule: a crossing is a sign change of the
@@ -185,24 +186,46 @@ private fun chordPoints(crossings: List<Double>, pointAt: (Double) -> Vec3): Lis
 /**
  * A face's boundary in its surface's parameters, for a surface no plane scans: each edge cut into [pieces], their ends
  * in parameters, u running on continuously round each loop where the surface repeats. A line of constant u stands for
- * the scan; where the boundary crosses it is found on the edge's own curve, not on the pieces' chords.
+ * the scan; where the boundary crosses it is found on the edge's own curve, not on the pieces' chords. Each loop is
+ * closed exactly: an edge starts at the parameters the edge before it ended at, and the last ends where the first
+ * began, so a line through a vertex, as one along a seam the vertex lies on, is crossed there once and not twice or never.
  */
 internal class ParameterRim(private val surface: Surface, private val pieces: List<Piece>) {
-    class Piece(val curve: Curve, val from: Double, val to: Double, val start: Vec2, val end: Vec2)
+    /** A piece of an edge from [start] to [end] in parameters; the last of a loop on a surface that repeats ends [closing] its loop. */
+    class Piece(val curve: Curve, val from: Double, val to: Double, val start: Vec2, val end: Vec2, val closing: LoopEnd? = null)
+
+    /** Where a loop closes: at the u its [first] piece began at, whole [turns] of the surface on. */
+    class LoopEnd(val first: Double, val turns: Int)
 
     private val low = pieces.minOf { minOf(it.start.x, it.end.x) }
     private val high = pieces.maxOf { maxOf(it.start.x, it.end.x) }
 
     /** The v of each point where the boundary crosses the line of constant [u], a piece's lower end counted with it. */
     fun crossings(u: Double): List<Double> {
-        val period = surface.periodU ?: return crossingsAt(u)
-        val first = wrapped(u, low, period)
-        return generateSequence(first) { it + period }.takeWhile { it <= high }.flatMap(::crossingsAt).toList()
+        val period = surface.periodU ?: return pieces.filter { (it.start.x <= u) != (it.end.x <= u) }.map { crossing(it, u) }
+        return pieces.flatMap { piece ->
+            val from = turnsTo(piece.start.x, u, period)
+            val to = piece.closing?.let { turnsTo(it.first, u, period) + it.turns } ?: turnsTo(piece.end.x, u, period)
+            (minOf(from, to) until maxOf(from, to)).map { turn -> crossing(piece, u + turn * period) }
+        }
     }
 
-    private fun crossingsAt(u: Double): List<Double> = pieces.filter { (it.start.x <= u) != (it.end.x <= u) }.map { piece ->
+    /**
+     * How many whole turns on from [u] the first line at or above [x] lies. It never falls as [x] rises, so the lines
+     * between two pieces' ends are counted alike from both.
+     */
+    private fun turnsTo(x: Double, u: Double, period: Double): Int = ceil((x - u) / period).toInt()
+
+    /** The v where [piece] crosses the line of constant [u]: at its nearer end where its curve's own ends are not either side of the line. */
+    private fun crossing(piece: Piece, u: Double): Double {
         val near = { t: Double -> surface.parameters(piece.curve.point(t)).let { Vec2(unwrapped(it.x, piece.start.x), it.y) } }
-        near(monotoneRoot({ t -> near(t).x - u }, piece.from, piece.to)).y
+        val (atFrom, atTo) = near(piece.from).x - u to near(piece.to).x - u
+        val t = when {
+            atFrom * atTo < 0.0 -> monotoneRoot({ t -> near(t).x - u }, piece.from, piece.to, atFrom, atTo)
+            abs(atFrom) <= abs(atTo) -> piece.from
+            else -> piece.to
+        }
+        return near(t).y
     }
 
     private fun unwrapped(u: Double, near: Double): Double = surface.periodU?.let { wrapped(u, near - it / 2.0, it) } ?: u
@@ -217,25 +240,36 @@ internal class ParameterRim(private val surface: Surface, private val pieces: Li
     }
 
     companion object {
-        fun of(face: Face): ParameterRim = ParameterRim(
-            face.surface,
-            face.loops.flatMap { loop ->
-                val samples = loop.coedges.flatMap { coedge ->
-                    val steps = coedge.edge.curve.polylineSteps(coedge.startParameter, coedge.endParameter)
-                    (0..steps).map { coedge to coedge.startParameter + (coedge.endParameter - coedge.startParameter) * it / steps }
+        fun of(face: Face): ParameterRim = ParameterRim(face.surface, face.loops.flatMap { piecesOf(face, it) })
+
+        private fun piecesOf(face: Face, loop: Loop): List<Piece> {
+            val samples = loop.coedges.flatMap { coedge ->
+                val steps = coedge.edge.curve.polylineSteps(coedge.startParameter, coedge.endParameter)
+                (0..steps).map { coedge to coedge.startParameter + (coedge.endParameter - coedge.startParameter) * it / steps }
+            }
+            val period = face.surface.periodU
+            val raw = samples.map { (coedge, t) -> face.surface.parameters(coedge.edge.curve.point(t)) }
+            // An edge's first sample is the vertex the edge before it ended at, and takes that one's parameters to the last bit.
+            val placed = raw.indices.drop(1).runningFold(raw.first()) { previous, at ->
+                when {
+                    samples[at].first !== samples[at - 1].first -> previous
+                    period == null -> raw[at]
+                    else -> Vec2(wrapped(raw[at].x, previous.x - period / 2.0, period), raw[at].y)
                 }
-                val period = face.surface.periodU
-                val raw = samples.map { (coedge, t) -> face.surface.parameters(coedge.edge.curve.point(t)) }
-                val placed = if (period == null) {
-                    raw
-                } else {
-                    raw.drop(1).runningFold(raw.first()) { previous, uv -> Vec2(wrapped(uv.x, previous.x - period / 2.0, period), uv.y) }
-                }
-                samples.indices.zipWithNext().filter { (a, b) -> samples[a].first === samples[b].first }.map { (a, b) ->
-                    Piece(samples[a].first.edge.curve, samples[a].second, samples[b].second, placed[a], placed[b])
-                }
-            },
-        )
+            }
+            val turns = period?.let { ((placed.last().x - placed.first().x) / it).roundToInt() }
+            return samples.indices.zipWithNext().filter { (a, b) -> samples[a].first === samples[b].first }.map { (a, b) ->
+                val last = b == samples.lastIndex
+                Piece(
+                    samples[a].first.edge.curve,
+                    samples[a].second,
+                    samples[b].second,
+                    placed[a],
+                    if (last && turns == null) placed.first() else placed[b],
+                    turns?.takeIf { last }?.let { LoopEnd(placed.first().x, it) },
+                )
+            }
+        }
     }
 }
 

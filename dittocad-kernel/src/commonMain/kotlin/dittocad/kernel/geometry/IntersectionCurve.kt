@@ -69,7 +69,12 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
      * at most the bend times the axis's part along the plane: none at all when the plane is square to the axis, where the
      * coordinate is the same all along.
      */
-    override fun extremes(axis: Vec3): List<Double> {
+    override fun extremes(axis: Vec3): List<Double> = extremesKnown[axis] ?: extremesAlong(axis).also { extremesKnown += axis to it }
+
+    /** The extremes along each axis asked for yet: each edge on the curve asks for the whole curve's, along the same three. */
+    private var extremesKnown: Map<Vec3, List<Double>> = emptyMap()
+
+    private fun extremesAlong(axis: Vec3): List<Double> {
         val along = listOf(first, second).filterIsInstance<Plane>().minOfOrNull { (it.frame.z cross axis).length / axis.length } ?: 1.0
         if (along == 0.0) return emptyList()
         return trace.pieces.flatMap { piece ->
