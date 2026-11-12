@@ -627,7 +627,10 @@ data class Part(
     /** The feature [id], or null where the part has none. */
     fun featureOrNull(id: FeatureId?): Feature? = id?.let(featuresById::get)
 
-    fun element(id: ElementId): Element = elements.first { it.id == id }
+    /** The elements by id, found once a part as [feature] finds features; the first of an id. */
+    val elementsById: Map<ElementId, Element> by lazy { elements.asReversed().associateBy { it.id } }
+
+    fun element(id: ElementId): Element = elementsById[id] ?: throw NoSuchElementException("no element $id")
 
     /**
      * Adds a feature with a new id to [element], or to the part when that is null; returns the part and the id. Without
@@ -755,7 +758,7 @@ data class Document(
         // equation curves in sketches, drawn by a formula from an anchor, version 54 flat faces turned about an edge,
         // version 55 faces turned about any line, an edge, a round face's axis, a construction line or X, Y or Z, and
         // version 56 faces held to another: parallel, at a distance, or in its plane.
-        const val VERSION = 56
+        const val VERSION = 57
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

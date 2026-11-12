@@ -26,6 +26,7 @@ import dittocad.kernel.topology.Loop
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -107,10 +108,14 @@ private fun Face.integrands(uv: Vec2): Integrals {
  * direction. The fixed `s` is where the surface closes to its one such point, if it has one, and 0 otherwise: a face
  * with a corner there has no edge along that side of its parameters, and H is nothing along it. A sphere closes to two
  * points: the side at a pole a loop passes through is integrated with the loop's edges ([closedSides]). With
- * [areaAlone] the volume and the moment are left out, and `H` is the surface's own formula where it has one.
+ * [areaAlone] the volume and the moment are left out, and `H` is the surface's own formula where it has one. A face on
+ * a B-spline patch is integrated the way its [crossing] says.
  */
-private fun Face.boundaryIntegral(areaAlone: Boolean): Integrals = loops.fold(Integrals.ZERO) { sum, loop ->
-    loop.coedges.fold(sum) { inLoop, coedge -> inLoop + coedgeIntegral(coedge, areaAlone) } + closedSides(loop)
+private fun Face.boundaryIntegral(areaAlone: Boolean): Integrals {
+    val crossing = (surface as? BSplineSurface)?.let(::crossing)
+    return loops.fold(Integrals.ZERO) { sum, loop ->
+        loop.coedges.fold(sum) { inLoop, coedge -> inLoop + coedgeIntegral(coedge, areaAlone, crossing) } + closedSides(loop)
+    }
 }
 
 /**
@@ -141,7 +146,6 @@ private fun Face.baseLevel(): Double {
     val own = edges.firstOrNull()?.takeIf { closings.isEmpty() && surface.linearInV }
     return own?.let { surface.parameters(it.startVertex.position).y }
         ?: closings.singleOrNull()?.level
-        ?: (surface as? BSplineSurface)?.spanV?.start
         ?: 0.0
 }
 
@@ -185,13 +189,10 @@ private fun Face.pieces(coedge: Coedge): List<Double> {
 /** The way [coedge] travels at parameter [t] of its curve. */
 private fun travel(coedge: Coedge, t: Double): Vec3 = coedge.edge.curve.derivative(t).let { if (coedge.forward) it else -it }
 
-private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean): Integrals {
+private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Crossing?): Integrals {
+    if (crossing != null && crossing.acrossU) return patchAcrossU(crossing, coedge)
     val curve = coedge.edge.curve
-    val from = coedge.startParameter
-    val to = coedge.endParameter
-    val patch = surface as? BSplineSurface
-    if (patch != null && acrossU(patch)) return patchAcrossU(patch, curve, from, to)
-    val base = baseLevel()
+    val base = crossing?.base ?: baseLevel()
     return pieces(coedge).zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
         sum + along(curve, a, b, areaAlone) { t ->
             // The tangent first: a B-spline curve keeps the point it found it at.
@@ -202,7 +203,7 @@ private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean): Integrals {
             when {
                 du == 0.0 -> Integrals.ZERO
                 area != null -> Integrals(0.0, (if (forward) area else -area) * du, Vec3.ZERO)
-                else -> across(base, uv, patch) * du
+                else -> across(base, uv, crossing?.patch) * du
             }
         }
     }
@@ -211,27 +212,68 @@ private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean): Integrals {
 /** `H` at [uv] from [base], by a rule across the surface. */
 private fun Face.across(base: Double, uv: Vec2, patch: BSplineSurface?): Integrals = when {
     surface.linearInV -> gauss(base, uv.y, TWO_POINT) { v -> integrands(Vec2(uv.x, v)) }
-    // Each of its pieces along v is a polynomial, or a quotient of two: the rule runs over each in turn.
-    patch != null -> (listOf(base) + patch.breaksV.filter { it > base && it < uv.y } + uv.y).zipWithNext()
-        .fold(Integrals.ZERO) { sum, (low, high) -> sum + gauss(low, high, EIGHT_POINT) { v -> integrands(Vec2(uv.x, v)) } }
+    patch != null -> between(patch.breaksV, base, uv.y).zipWithNext()
+        .fold(Integrals.ZERO) { sum, (low, high) -> sum + acrossPiece(patch, low, high) { v -> Vec2(uv.x, v) } }
     else -> acrossFrom(base, uv.y, EIGHT_POINT) { v -> integrands(Vec2(uv.x, v)) }
 }
 
 /**
- * Whether [patch] is integrated across u rather than v: where it has fewer pieces along u, and does not close on itself
- * in u. The inner rule runs over each piece across, at every point of the rule along the edge, so across the direction
- * of fewer pieces it costs that many times less: a file's extruded B-spline can have one piece across u and hundreds
- * along v.
+ * The integrands summed from [low] to [high] within one piece of [patch], at the parameters [at] gives. A piece with no
+ * weights is a polynomial, which the 8-point rule sums exactly for the volume and the moment. One with weights is a
+ * quotient of two, and that rule is a millionth out across a half circle in one piece: it is halved until two rules
+ * agree to [HALF_AGREED].
  */
-private fun acrossU(patch: BSplineSurface): Boolean = patch.periodU == null && patch.breaksU.size < patch.breaksV.size
+private fun Face.acrossPiece(patch: BSplineSurface, low: Double, high: Double, at: (Double) -> Vec2): Integrals =
+    if (patch.weights == null) {
+        gauss(low, high, EIGHT_POINT) { integrands(at(it)) }
+    } else {
+        settled(low, high, ACROSS) { integrands(at(it)) }
+    }
+
+/** Across which parameter of its [patch] a face is integrated, u or v, and the [base] it is integrated from. */
+private class Crossing(val patch: BSplineSurface, val acrossU: Boolean, val base: Double)
 
 /**
- * `-∮ K dv` along the coedge, with `K(u, v) = ∫ g(s, v) ds` from the start of [patch]'s span in u to u: by Green's
- * theorem the same integral over the face's parameters as `∮ H du`, which [coedgeIntegral] takes otherwise.
+ * How a face on [patch] is integrated: across u or across v, whichever has fewer of the patch's pieces within the
+ * face's own reach, from the low end of that reach. The inner rule runs over each piece between there and the boundary,
+ * at every point of the rule along an edge: a file's turned or extruded B-spline can have a few pieces one way and
+ * hundreds the other, and a small face on a large patch reaches few of either. A loop that runs whole turns round the
+ * patch does not close where u runs on, so its face is integrated across v, from the patch's own start if the turns of
+ * its loops do not undo one another: what one ring bounds is counted from there.
  */
-private fun Face.patchAcrossU(patch: BSplineSurface, curve: Curve, from: Double, to: Double): Integrals {
-    val base = patch.spanU.start
-    return breaks(curve, from, to).zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
+private fun Face.crossing(patch: BSplineSurface): Crossing {
+    val (low, high) = rim.reach
+    val turns = rim.turns
+    val fewerAcrossU = between(patch.breaksU, low.x, high.x, patch.periodU).size < between(patch.breaksV, low.y, high.y).size
+    return when {
+        turns.sum() != 0 -> Crossing(patch, acrossU = false, patch.spanV.start)
+        turns.all { it == 0 } && fewerAcrossU -> Crossing(patch, acrossU = true, low.x)
+        else -> Crossing(patch, acrossU = false, low.y)
+    }
+}
+
+/**
+ * [from], the [breaks] between it and [to] in the order they are met, and [to]: the ends of the pieces a rule runs over
+ * in turn. On a surface that repeats each [period] the breaks come round again every turn.
+ */
+private fun between(breaks: List<Double>, from: Double, to: Double, period: Double? = null): List<Double> {
+    if (from == to) return listOf(from)
+    val (low, high) = minOf(from, to) to maxOf(from, to)
+    val turns = period?.let { floor((low - breaks.first()) / it).toInt()..floor((high - breaks.first()) / it).toInt() } ?: 0..0
+    val inner = turns.flatMap { turn -> breaks.map { it + turn * (period ?: 0.0) } }.filter { it > low && it < high }.distinct()
+    return listOf(from) + (if (from <= to) inner else inner.asReversed()) + to
+}
+
+/**
+ * `-∮ K dv` along [coedge], with `K(u, v) = ∫ g(s, v) ds` from the base to u: by Green's theorem the same integral over
+ * the face's parameters as `∮ H du`, which [coedgeIntegral] takes otherwise. Round a patch that repeats u is taken as
+ * the face's boundary is drawn, running on round each loop, so `K` is one function all the way round it.
+ */
+private fun Face.patchAcrossU(crossing: Crossing, coedge: Coedge): Integrals {
+    val patch = crossing.patch
+    val curve = coedge.edge.curve
+    val drawn = rim.drawnU(coedge)
+    return breaks(curve, coedge.startParameter, coedge.endParameter).zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
         sum + along(curve, a, b, areaAlone = false) { t ->
             // The tangent first: a B-spline curve keeps the point it found it at.
             val tangent = curve.derivative(t)
@@ -242,11 +284,9 @@ private fun Face.patchAcrossU(patch: BSplineSurface, curve: Curve, from: Double,
             if (vRate == 0.0) {
                 Integrals.ZERO
             } else {
-                val pieces = (listOf(base) + patch.breaksU.filter { it > base && it < uv.x } + uv.x).zipWithNext()
-                val across = pieces.fold(Integrals.ZERO) { inner, (low, high) ->
-                    inner + gauss(low, high, EIGHT_POINT) { u -> integrands(Vec2(u, uv.y)) }
-                }
-                across * -vRate
+                between(patch.breaksU, crossing.base, drawn(t, uv.x), patch.periodU).zipWithNext()
+                    .fold(Integrals.ZERO) { inner, (low, high) -> inner + acrossPiece(patch, low, high) { u -> Vec2(u, uv.y) } } *
+                    -vRate
             }
         }
     }
@@ -254,7 +294,8 @@ private fun Face.patchAcrossU(patch: BSplineSurface, curve: Curve, from: Double,
 
 /**
  * The parameters from [from] to [to] at which a curve's integral is split, each piece smooth: arcs of conics in turns of
- * at most [MAX_PIECE_ANGLE], a traced curve at its knots and halfway between them, a chamfer's cut where its edge is split.
+ * at most [MAX_PIECE_ANGLE], a curve where two surfaces cross at its knots, one where they touch at its joins and halfway
+ * between them, a chamfer's cut where its edge is split.
  */
 private fun breaks(curve: Curve, from: Double, to: Double): List<Double> = when (curve) {
     is NormalFoot -> breaks(curve.edge, from, to)
@@ -262,8 +303,7 @@ private fun breaks(curve: Curve, from: Double, to: Double): List<Double> = when 
         val (low, high) = minOf(from, to) to maxOf(from, to)
         val knots = curve.knots.flatMap { knot -> curve.period?.let { listOf(knot - it, knot, knot + it) } ?: listOf(knot) }
             .filter { it > low && it < high }
-        val inner = (listOf(low) + knots.sorted() + high).zipWithNext { a, b -> listOf(a, (a + b) / 2) }.flatten().drop(1)
-        val ordered = listOf(low) + inner + high
+        val ordered = listOf(low) + knots.sorted() + high
         if (from <= to) ordered else ordered.asReversed()
     }
     is TouchingBranch -> {
@@ -295,7 +335,10 @@ private fun breaks(curve: Curve, from: Double, to: Double): List<Double> = when 
  * of degree p with no weights, of degree 4p - 1, since the plane's `H` has degree three in a point's coordinates and
  * u's rate one less than the curve's, and for the [areaAlone], whose `H` has degree one, of degree 2p - 1. Any other
  * piece of a B-spline is as long and bends as much as its file made it, so it is integrated until two rules agree
- * ([settled]); every other curve's pieces are cut short enough for one rule.
+ * ([settled]). A piece of a curve where two surfaces cross bends little, as its trace proved, and a solid cut along
+ * such curves has hundreds: a rule of 8 points is taken where one of 4 gives the same, and the piece halved where it
+ * does not, as where the curve crosses a knot of its surface. Every other curve's pieces are cut short enough for one
+ * rule.
  */
 private fun Face.along(curve: Curve, a: Double, b: Double, areaAlone: Boolean, f: (Double) -> Integrals): Integrals {
     val exact = when {
@@ -307,7 +350,8 @@ private fun Face.along(curve: Curve, a: Double, b: Double, areaAlone: Boolean, f
     }
     return when {
         exact != null -> gauss(a, b, exact, f)
-        curve is BSplineCurve -> settled(a, b, HALVINGS, agreed(), f)
+        curve is BSplineCurve -> settled(a, b, Check(agreed()), f = f)
+        curve is IntersectionCurve -> settled(a, b, Check(agreed(), coarse = FOUR_POINT, fine = EIGHT_POINT), f = f)
         else -> gauss(a, b, SIXTEEN_POINT, f)
     }
 }
@@ -325,18 +369,29 @@ private fun Face.agreed(): Integrals {
 }
 
 /**
- * The integral of [f] from [a] to [b] by the 16-point rule, taken when the 8-point rule gives the same to within
- * [agreed], or to within [AGREED] of the sizes of what the rule summed: the two only agree where the rule has
- * converged, and no nearer than its own sums are rounded, which are far larger than the face where the surface's
- * parameters are counted from far off. Where they differ, as across a place where [f] is not smooth or along a piece
- * that winds far round its surface, each half is integrated so, to [halvings] deep.
+ * The integral of [f] from [a] to [b] by the finer rule of [check], taken when its coarser rule gives the same as nearly
+ * as the check asks: the two only agree where the rule has converged, and no nearer than its own sums are rounded,
+ * which are far larger than the face where the surface's parameters are counted from far off. Where they differ, as
+ * across a place where [f] is not smooth or along a piece that winds far round its surface, each half is integrated
+ * so, to [halvings] deep.
  */
-private fun settled(a: Double, b: Double, halvings: Int, agreed: Integrals, f: (Double) -> Integrals): Integrals {
-    val (fine, sizes) = sized(a, b, SIXTEEN_POINT, f)
-    if (halvings == 0 || gauss(a, b, EIGHT_POINT, f).within(fine, agreed + sizes * AGREED)) return fine
+private fun settled(a: Double, b: Double, check: Check, halvings: Int = HALVINGS, f: (Double) -> Integrals): Integrals {
+    val (fine, sizes) = sized(a, b, check.fine, f)
+    if (halvings == 0 || gauss(a, b, check.coarse, f).within(fine, check.agreed + sizes * check.share)) return fine
     val middle = (a + b) * 0.5
-    return settled(a, middle, halvings - 1, agreed, f) + settled(middle, b, halvings - 1, agreed, f)
+    return settled(a, middle, check, halvings - 1, f) + settled(middle, b, check, halvings - 1, f)
 }
+
+/**
+ * How an integral is checked: by a [coarse] rule and a [fine] one of twice its points, which must come within [agreed]
+ * of each other, or within the [share] of the sizes of what the fine one summed.
+ */
+private class Check(
+    val agreed: Integrals,
+    val share: Double = AGREED,
+    val coarse: List<Pair<Double, Double>> = EIGHT_POINT,
+    val fine: List<Pair<Double, Double>> = SIXTEEN_POINT,
+)
 
 /** The integral of [f] from [a] to [b] by [rule], and the same of the sizes of what [f] gives: how large the sums were. */
 private fun sized(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: (Double) -> Integrals): Pair<Integrals, Integrals> {
@@ -350,6 +405,12 @@ private fun sized(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: (Do
 
 /** Two rules this near, as a share of what a face could add, have converged: rounding alone leaves them a thousandth of this apart. */
 private const val AGREED = 1e-12
+
+/**
+ * Two rules this near, one of twice the other's points, leave the finer within [AGREED] where what they sum has every
+ * derivative, as within one piece of a patch: there the finer is out by about the square of what the coarser is.
+ */
+private const val HALF_AGREED = 1e-6
 
 /** As many times as a piece is halved before its integral is taken as it is. */
 private const val HALVINGS = 6
@@ -410,3 +471,6 @@ private val SIXTEEN_POINT = listOf(
 
 /** The rules by how many points each takes: one of n points is exact for polynomials of degree 2n - 1. */
 private val EXACT_RULES = listOf(2 to TWO_POINT, 4 to FOUR_POINT, 6 to SIX_POINT, 8 to EIGHT_POINT, 16 to SIXTEEN_POINT)
+
+/** The check across a piece of a patch with weights: by what the rules summed alone, which is no smaller than the piece adds. */
+private val ACROSS = Check(Integrals.ZERO, HALF_AGREED)

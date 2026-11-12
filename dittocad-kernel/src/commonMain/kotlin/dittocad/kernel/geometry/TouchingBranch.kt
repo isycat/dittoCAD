@@ -87,6 +87,12 @@ internal class Touch(val first: Surface, val second: Surface, val point: Vec3) {
  * The start of a branch leaving a [touch] in [direction], out to distance [length] along it. At distance s the branch
  * lies s·m(s) across the direction, with m solving (h₁ − h₂)/s² = 0: the heights' difference over s² stays regular as s
  * shrinks to nothing, so this part of the branch is found exactly where projection onto both surfaces cannot be.
+ *
+ * Surfaces that touch within the tolerance stand [apart] at the point by what rounding left between them, and there
+ * h₁ − h₂ is that and not nothing: no curve of both passes through the point, only close by it on one side or the
+ * other. The branch is the curve of the first surface and the second moved along the normal to meet it, by all of
+ * [apart] at the point and by less and less of it further out, nothing at the cap's end: it lies on the first surface,
+ * never further from the second than they stand apart, and it ends on the curve of both, where the traced part goes on.
  */
 internal class Cap(val touch: Touch, direction: Vec3, val length: Double) {
     private val ahead = touch.plane(direction).let { it * (1.0 / it.length) }
@@ -95,7 +101,16 @@ internal class Cap(val touch: Touch, direction: Vec3, val length: Double) {
     val direction: Vec3 get() = touch.space(ahead)
     private val aside = Vec2(-ahead.y, ahead.x)
 
-    private fun gap(at: Vec2) = touch.height(touch.first, at) - touch.height(touch.second, at)
+    /** How far the first surface stands above the second at the touching point. */
+    private val apart = touch.height(touch.first, Vec2(0.0, 0.0)) - touch.height(touch.second, Vec2(0.0, 0.0))
+
+    /** The share of [apart] the second surface is moved by at distance [s]: the whole at the point, none at the end, as 1 − (s/length)³. */
+    private fun moved(s: Double): Double = (s / length).let { 1.0 - it * it * it }
+
+    /** The rate of [moved] times [apart]. */
+    private fun movedRate(s: Double): Double = -CUBE * apart * s * s / (length * length * length)
+
+    private fun gap(at: Vec2, s: Double) = touch.height(touch.first, at) - touch.height(touch.second, at) - apart * moved(s)
 
     private fun lean(s: Double): Double = if (s < length * SMALL) {
         0.0
@@ -103,7 +118,7 @@ internal class Cap(val touch: Touch, direction: Vec3, val length: Double) {
         (0 until LEAN_STEPS).fold(0.0) { m, _ ->
             val at = (ahead + aside * m) * s
             val rate = (touch.slope(touch.first, at) - touch.slope(touch.second, at)) dot aside
-            m - gap(at) / (s * rate)
+            m - gap(at, s) / (s * rate)
         }
     }
 
@@ -121,7 +136,7 @@ internal class Cap(val touch: Touch, direction: Vec3, val length: Double) {
         ) {
             0.0
         } else {
-            -((difference dot ahead) + m * (difference dot aside)) / (s * (difference dot aside))
+            -((difference dot ahead) + m * (difference dot aside) - movedRate(s)) / (s * (difference dot aside))
         }
         val plane = ahead + aside * (m + s * leanRate)
         return touch.space(plane) + touch.normal * (touch.slope(touch.first, at) dot plane)
@@ -137,6 +152,7 @@ internal class Cap(val touch: Touch, direction: Vec3, val length: Double) {
 
     private companion object {
         const val SMALL = 1e-6
+        const val CUBE = 3.0
         const val LEAN_STEPS = 6
         const val NEAREST_STEPS = 8
     }

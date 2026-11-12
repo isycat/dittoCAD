@@ -291,7 +291,7 @@ private class Numbers(val extrude: ExtrudeFeature, val parameters: Map<String, Q
         SizeField.WIDTH -> (extrude.profile as ProfileDefinition.Rectangle).width
         SizeField.HEIGHT -> (extrude.profile as ProfileDefinition.Rectangle).height
         SizeField.RADIUS -> (extrude.profile as ProfileDefinition.Circle).radius
-        SizeField.ANGLE, SizeField.SPACING, SizeField.COUNT, SizeField.THICKNESS, SizeField.PORTION -> null
+        SizeField.ANGLE, SizeField.SPACING, SizeField.COUNT, SizeField.THICKNESS, SizeField.PORTION, SizeField.DIAMETER -> null
     }
 }
 

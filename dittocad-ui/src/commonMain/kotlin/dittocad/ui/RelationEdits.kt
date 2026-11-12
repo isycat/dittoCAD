@@ -144,14 +144,15 @@ internal fun Session.faceSpanSize(face: FaceKey, span: Annotation.Span, index: I
     DrivenSize(SizeField.DISTANCE.label, startingSize(span.from.distanceTo(span.to)), span, measured = true, key = "$FACE_SPAN $index")
 }
 
-/** Sets [size], shown for picked [face] or for [feature], to [expression]: a face's own size by moving a face, else its number. */
+/**
+ * Sets [size], shown for picked [face], edge or corners, or for [feature], to [expression]: a face's own size, an edge's
+ * length or two corners' distance by moving a face, else its number.
+ */
 internal fun Session.setShownSize(face: FaceKey?, feature: FeatureId?, size: DrivenSize, expression: String) {
-    if (face != null &&
-        size.key.startsWith(FACE_SPAN)
-    ) {
-        setFaceSpan(face, size, expression)
-    } else {
-        feature?.let { setDrivenSize(it, size, expression) }
+    when {
+        pickedSpan(size) -> setPickedSpan(size, expression)
+        face != null && size.key.startsWith(FACE_SPAN) -> setFaceSpan(face, size, expression)
+        else -> feature?.let { setDrivenSize(it, size, expression) }
     }
 }
 

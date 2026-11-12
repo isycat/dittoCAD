@@ -630,18 +630,18 @@ private fun FaceTurnEditor(session: Session, feature: FeatureId, definition: Fac
     NumberField("Angle", definition.angle, expressionCheck(scope, Dimension.ANGLE), { set(definition.copy(angle = it)) })
 }
 
-/** A face held to another: the face it moves, the face it holds it to, how, and at what distance where it holds one. */
+/** A face held to another: the face it moves, the face it holds it to, how, and at what size where it holds one. */
 @Composable
 private fun FaceConstraintEditor(session: Session, feature: FeatureId, definition: FaceConstraintFeature) {
     val set = { changed: FaceConstraintFeature -> session.update(feature) { it.copy(definition = changed) } }
     Caption(Names.ofFace(session.part, definition.moved.value))
     ReadOnlyRow("Held to", Names.ofFace(session.part, definition.held.value))
-    Choice("Holds", FaceConstraintKind.entries, definition.holds, {
-        it.word.replaceFirstChar(Char::uppercase)
-    }) { set(definition.copy(holds = it)) }
-    if (definition.holds == FaceConstraintKind.DISTANCE) {
-        val distance = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
-        NumberField("Distance", definition.distance, distance, { set(definition.copy(distance = it)) })
+    // A size held on one round face stays one; a hold between two faces stays between two.
+    val kinds = FaceConstraintKind.entries.filter { it.single == definition.holds.single }
+    Choice("Holds", kinds, definition.holds, { it.word.replaceFirstChar(Char::uppercase) }) { set(definition.copy(holds = it)) }
+    sizeOf(definition.holds)?.let { field ->
+        val size = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
+        NumberField(field.label, definition.distance, size, { set(definition.copy(distance = it)) })
     }
 }
 

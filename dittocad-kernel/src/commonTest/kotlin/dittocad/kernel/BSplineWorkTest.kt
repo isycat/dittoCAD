@@ -389,10 +389,11 @@ class BSplineWorkTest {
 
         /**
          * Evaluations of the curves to each piece when measuring, at most: one for the point and tangent at each point of
-         * the floor's and the roof's 6-point rule and of the wall's 8-point and 16-point, 60 in all, and a few more for
-         * the pieces where the sway turns and the wall's two rules only agree on each half.
+         * the floor's and the roof's 6-point rule and of the wall's 8-point and 16-point, 60 in all, a few more for the
+         * pieces where the sway turns and the wall's two rules only agree on each half, and the points the wall's
+         * boundary is drawn through, which checking the solid finds first where it is checked.
          */
-        const val MEASURED_ALONG = 70L
+        const val MEASURED_ALONG = 82L
 
         /** Evaluations of the wall to each piece when measuring, at most: at each point of its edges' rules a search and a rule across. */
         const val MEASURED_ACROSS = 540L

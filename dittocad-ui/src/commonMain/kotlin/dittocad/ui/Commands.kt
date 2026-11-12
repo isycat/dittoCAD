@@ -149,6 +149,10 @@ object Commands {
     const val MAKE_PARALLEL = "constraint.parallel"
     const val HOLD_DISTANCE = "constraint.distance"
     const val MAKE_COINCIDENT = "constraint.coincident"
+    const val MAKE_CONCENTRIC = "constraint.concentric"
+    const val MAKE_TANGENT = "constraint.tangent"
+    const val HOLD_RADIUS = "constraint.radius"
+    const val HOLD_DIAMETER = "constraint.diameter"
     const val MIRROR = "feature.mirror"
     const val ADD_BOX = "create.box"
     const val ADD_CYLINDER = "create.cylinder"
@@ -652,6 +656,39 @@ object Commands {
                 }
             },
         ) { workspace -> checkNotNull(workspace.session.facesToHold()).let { (held, moved) -> workspace.session.hold(held, moved, holds) } }
+    } + listOf(
+        // The second face picked, one of two at least one of which is round, on the first's axis or touching it.
+        Triple(MAKE_CONCENTRIC, "Make concentric", FaceConstraintKind.CONCENTRIC),
+        Triple(MAKE_TANGENT, "Make tangent", FaceConstraintKind.TANGENT),
+    ).map { (id, title, holds) ->
+        Command(
+            id,
+            title,
+            CREATE,
+            Icons.Outlined.PushPin,
+            forSelection = true,
+            available = {
+                it.onPart { session ->
+                    session.view.sketch.feature == null && session.roundToHold()?.let { (held, moved) ->
+                        // Concentric needs two round faces running the same way; tangent a round face and any other.
+                        holds != FaceConstraintKind.CONCENTRIC || alongAxes(held, moved)
+                    } == true
+                }
+            },
+        ) { workspace -> checkNotNull(workspace.session.roundToHold()).let { (held, moved) -> workspace.session.hold(held, moved, holds) } }
+    } + listOf(
+        // One round face picked, held at the size it is now, open to type.
+        Triple(HOLD_RADIUS, "Hold radius", FaceConstraintKind.RADIUS),
+        Triple(HOLD_DIAMETER, "Hold diameter", FaceConstraintKind.DIAMETER),
+    ).map { (id, title, holds) ->
+        Command(
+            id,
+            title,
+            CREATE,
+            Icons.Outlined.PushPin,
+            forSelection = true,
+            available = { it.onPart { session -> session.view.sketch.feature == null && session.roundToSize() != null } },
+        ) { workspace -> checkNotNull(workspace.session.roundToSize()).let { face -> workspace.session.hold(face, face, holds) } }
     } + listOf(
         Triple(PATTERN, "Pattern", Icons.Outlined.ViewWeek) to Session::pattern,
         Triple(MIRROR, "Mirror", Icons.Outlined.Flip) to Session::mirror,

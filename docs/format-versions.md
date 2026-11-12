@@ -43,3 +43,4 @@ that lands out of order is fine: a reader accepts every version up to the newest
 | 54 | Faces turned about an edge they share with another face (`turn-face`) | Relations | landed |
 | 55 | Faces turned about any line: an edge, a round face's axis, a construction line, or X, Y or Z through a point; 54's turns read as about their shared edge | Relations | landed |
 | 56 | Face constraints: a face held to another, parallel, at a distance or in its plane, re-solved each time the part is made (`face-constraint`) | Relations | landed |
+| 57 | Face constraints on round faces: a round face held on another's axis (`concentric`), touching a flat or round face (`tangent`), or at a `radius` or `diameter` | Relations | landed |

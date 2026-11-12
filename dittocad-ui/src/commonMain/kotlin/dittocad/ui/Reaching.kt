@@ -129,8 +129,7 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
     /** Whether [point] is seen: nothing lies between it and the viewer, but within a hair of the point itself. */
     fun visible(point: Vec3): Boolean {
         val (sight, away) = camera.sightOf(point)
-        val blocked = picking.hitAt(sight)?.second ?: return true
-        return blocked >= away - maxOf(away * SEEN, Session.CHORD_TOLERANCE)
+        return !picking.meetsBefore(sight, away - maxOf(away * SEEN, Session.CHORD_TOLERANCE))
     }
 
     private fun onScreen(point: Vec3) = camera.project(point, size.first, size.second)?.pixel?.let {

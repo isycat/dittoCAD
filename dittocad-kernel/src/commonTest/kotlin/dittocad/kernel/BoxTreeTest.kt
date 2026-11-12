@@ -60,4 +60,23 @@ class BoxTreeTest {
             }
         }
     }
+
+    /** A surface's bend near a point is asked for at every step along a curve: only the boxes near the point are asked theirs. */
+    @Test
+    fun theLargestNearAPointIsTheOneAScanFindsAndOnlyTheBoxesNearAreAsked() {
+        listOf(0, 1, 8, 9, 2000).forEach { count ->
+            val points = List(count) { point(100.0) }
+            val sizes = List(count) { random.nextDouble() }
+            val tree = BoxTree(points.map { Aabb(it, it) })
+            repeat(300) {
+                val at = point(110.0)
+                val margin = random.nextDouble(0.0, 30.0)
+                val near = points.indices.filter { Aabb(points[it], points[it]).contains(at, margin) }
+                val asked = ArrayList<Int>()
+                val found = tree.largest(at, margin) { index -> sizes[index].takeIf { index % 3 != 0 }.also { asked += index } }
+                assertEquals(near.filter { it % 3 != 0 }.maxOfOrNull { sizes[it] }, found, "the largest near $at")
+                assertEquals(near, asked.sorted(), "the boxes asked near $at")
+            }
+        }
+    }
 }

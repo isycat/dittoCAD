@@ -18,11 +18,19 @@ class Picking(scene: Scene, previous: Picking? = null) {
 
     // Each body's faces bounded, taken from [previous] where the body is drawn there with the same mesh: a change to one
     // body, as a move, bounds only that body's faces again.
-    private val byBody: Map<String, Pair<BodyMesh, List<Triple<FaceKey, FaceMesh, Aabb>>>> = scene.bodies.associate { body ->
-        body.id to (previous?.byBody?.get(body.id)?.takeIf { it.first === body.mesh } ?: (body.mesh to facesOf(body)))
+    private val byBody: Map<String, BodyFaces> = scene.bodies.associate { body ->
+        body.id to (previous?.byBody?.get(body.id)?.takeIf { it.mesh === body.mesh } ?: BodyFaces(body.mesh, facesOf(body)))
     }
 
-    private val faces: List<Triple<FaceKey, FaceMesh, Aabb>> = scene.bodies.flatMap { byBody.getValue(it.id).second }
+    // Each body's faces once, in the scene's order: a face found at the same distance as one before it gives way to it.
+    private val bodies: List<BodyFaces> = scene.bodies.map { byBody.getValue(it.id) }.distinct()
+
+    private val faces: List<Triple<FaceKey, FaceMesh, Aabb>> = bodies.flatMap { it.faces }
+
+    /** A body's faces, bounded, and in a tree a ray finds those it passes through by. */
+    private class BodyFaces(val mesh: BodyMesh, val faces: List<Triple<FaceKey, FaceMesh, Aabb>>) {
+        val tree = BoxTree(faces.map { it.third })
+    }
 
     private fun facesOf(body: SceneBody) = body.mesh.faces.filter { it.positions.isNotEmpty() }.map { face ->
         work.add(face.positions.size)
@@ -36,16 +44,41 @@ class Picking(scene: Scene, previous: Picking? = null) {
     fun hitAt(ray: Ray): Pair<FaceKey, Double>? {
         var nearest = Double.POSITIVE_INFINITY
         var found: FaceKey? = null
-        work.add(faces.size)
-        for ((key, mesh, bounds) in faces) {
-            if (entry(ray, bounds) >= nearest) continue
-            val distance = nearestHit(ray, mesh)
-            if (distance < nearest) {
-                nearest = distance
-                found = key
+        // The scene's order of the face found, so that of two met at the same distance the earlier is, as it always was.
+        var foundAt = Int.MAX_VALUE
+        var first = 0
+        for (body in bodies) {
+            val start = first
+            val visited = body.tree.entered(ray, { nearest }) { index ->
+                val (key, mesh, _) = body.faces[index]
+                val distance = nearestHit(ray, mesh)
+                val tieBefore = distance == nearest && start + index < foundAt
+                if (distance < nearest || (tieBefore && distance.isFinite())) {
+                    nearest = distance
+                    found = key
+                    foundAt = start + index
+                }
             }
+            work.add(visited)
+            first += body.faces.size
         }
         return found?.let { it to nearest }
+    }
+
+    /**
+     * Whether [ray] meets any face before [limit] along it: whether something hides what lies there. Stops at the first
+     * it finds, and never looks past [limit].
+     */
+    fun meetsBefore(ray: Ray, limit: Double): Boolean {
+        var met = false
+        for (body in bodies) {
+            val visited = body.tree.entered(ray, { if (met) Double.NEGATIVE_INFINITY else limit }) { index ->
+                if (!met && nearestHit(ray, body.faces[index].second, limit) < limit) met = true
+            }
+            work.add(visited)
+            if (met) return true
+        }
+        return false
     }
 
     /** Every face [ray] meets, each once where it first meets it and how far along the ray that is, nearest first. */
@@ -53,13 +86,26 @@ class Picking(scene: Scene, previous: Picking? = null) {
         if (entry(ray, bounds).isInfinite()) null else nearestHit(ray, mesh).takeIf { it.isFinite() }?.let { key to it }
     }.sortedBy { it.second }
 
-    private fun nearestHit(ray: Ray, mesh: FaceMesh): Double {
+    /** How far along [ray] it first meets [mesh], or infinity; any distance below [enough] is answered at once. */
+    private fun nearestHit(ray: Ray, mesh: FaceMesh, enough: Double = Double.NEGATIVE_INFINITY): Double {
         var nearest = Double.POSITIVE_INFINITY
         work.add(mesh.triangles.size / CORNERS)
         for (t in mesh.triangles.indices step CORNERS) {
-            val (a, b, c) = Triple(mesh.triangles[t], mesh.triangles[t + 1], mesh.triangles[t + 2])
-            val distance = hit(ray, mesh.positions[a], mesh.positions[b], mesh.positions[c])
+            // Read one by one: a triple of them would box each, for every triangle of every face a ray passes.
+            val distance =
+                hit(
+                    ray,
+                    mesh.positions[mesh.triangles[t]],
+                    mesh.positions[mesh.triangles[t + 1]],
+                    mesh.positions[
+                        mesh.triangles[
+                            t +
+                                2,
+                        ],
+                    ],
+                )
             if (distance < nearest) nearest = distance
+            if (nearest < enough) return nearest
         }
         return nearest
     }

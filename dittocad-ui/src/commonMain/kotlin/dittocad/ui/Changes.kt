@@ -26,9 +26,11 @@ fun changeBetween(before: Document, after: Document): String =
     partsChange(before, after) ?: parametersChange(before.parameters, after.parameters, "document parameter") ?: CHANGE
 
 private fun partsChange(before: Document, after: Document): String? {
-    val added = after.parts.filter { part -> before.parts.none { it.id == part.id } }
-    val removed = before.parts.filter { part -> after.parts.none { it.id == part.id } }
-    val changed = after.parts.mapNotNull { part -> before.parts.firstOrNull { it.id == part.id && it != part }?.let { it to part } }
+    val olds = before.parts.asReversed().associateBy { it.id }
+    val news = after.parts.associateBy { it.id }
+    val added = after.parts.filter { it.id !in olds }
+    val removed = before.parts.filter { it.id !in news }
+    val changed = after.parts.mapNotNull { part -> olds[part.id]?.takeIf { it != part }?.let { it to part } }
     return when {
         added.size == 1 && removed.isEmpty() -> "Add part ${added.single().name}"
         removed.size == 1 && added.isEmpty() -> "Remove part ${removed.single().name}"
@@ -62,15 +64,13 @@ private fun parametersChange(before: List<Parameter>, after: List<Parameter>, wh
 }
 
 private fun elementsChange(before: List<Element>, after: List<Element>): String {
-    val added = after.filter { element -> before.none { it.id == element.id } }
-    val removed = before.filter { element -> after.none { it.id == element.id } }
-    val renamed = after.mapNotNull { element ->
-        before.firstOrNull { it.id == element.id && it.name != element.name }?.let { it to element }
-    }
-    val moved = after.mapNotNull { element ->
-        before.firstOrNull { it.id == element.id && it.parent != element.parent }?.let { it to element }
-    }
-    val placed = after.filter { element -> before.any { it.id == element.id && it.origin != element.origin } }
+    val olds = before.asReversed().associateBy { it.id }
+    val news = after.associateBy { it.id }
+    val added = after.filter { it.id !in olds }
+    val removed = before.filter { it.id !in news }
+    val renamed = after.mapNotNull { element -> olds[element.id]?.takeIf { it.name != element.name }?.let { it to element } }
+    val moved = after.mapNotNull { element -> olds[element.id]?.takeIf { it.parent != element.parent }?.let { it to element } }
+    val placed = after.filter { element -> olds[element.id]?.let { it.origin != element.origin } == true }
     return when {
         added.size == 1 && removed.isEmpty() -> "Add ${added.single().name}"
         removed.size == 1 && added.isEmpty() -> "Delete ${removed.single().name}"
@@ -82,15 +82,10 @@ private fun elementsChange(before: List<Element>, after: List<Element>): String 
 }
 
 private fun featuresChange(before: Part, after: Part): String? {
-    val added = after.features.filter { feature -> before.features.none { it.id == feature.id } }
-    val removed = before.features.filter { feature -> after.features.none { it.id == feature.id } }
-    val changed = after.features.mapNotNull { feature ->
-        before.features.firstOrNull { it.id == feature.id && it != feature }?.let {
-            it to
-                feature
-        }
-    }
-    val madeElement = after.elements.filter { element -> before.elements.none { it.id == element.id } }
+    val added = after.features.filter { before.featureOrNull(it.id) == null }
+    val removed = before.features.filter { after.featureOrNull(it.id) == null }
+    val changed = after.features.mapNotNull { feature -> before.featureOrNull(feature.id)?.takeIf { it != feature }?.let { it to feature } }
+    val madeElement = after.elements.filter { before.elementsById[it.id] == null }
     return when {
         added.size == 1 && removed.isEmpty() -> faceMoveChange(after, added.single()) ?: "Add ${added.single().name}"
         removed.isNotEmpty() && added.isEmpty() -> removed.singleOrNull()?.let { "Delete ${it.name}" } ?: "Delete ${removed.size} volumes"
@@ -175,9 +170,9 @@ private fun operationChange(before: Operation, after: Operation, name: String): 
  */
 private fun regrouped(before: Part, after: Part): String? {
     if (before.features.map { it.id }.toSet() != after.features.map { it.id }.toSet()) return null
-    val made = after.elements.filter { element -> before.elements.none { it.id == element.id } }
+    val made = after.elements.filter { before.elementsById[it.id] == null }
     val movedFeatures = after.features.filter { feature -> before.feature(feature.id).element != feature.element }
-    val movedElements = after.elements.filter { element -> before.elements.any { it.id == element.id && it.parent != element.parent } }
+    val movedElements = after.elements.filter { element -> before.elementsById[element.id]?.let { it.parent != element.parent } == true }
     return when {
         made.isEmpty() -> ungrouped(before, after, movedFeatures, movedElements)
         else -> made.singleOrNull()?.takeIf { group ->
@@ -189,14 +184,15 @@ private fun regrouped(before: Part, after: Part): String? {
 
 /** An ungrouping: elements dissolved and volumes and elements carried further out, nothing made. */
 private fun ungrouped(before: Part, after: Part, movedFeatures: List<Feature>, movedElements: List<Element>): String? {
-    val gone = before.elements.filter { element -> after.elements.none { it.id == element.id } }
+    val gone = before.elements.filter { after.elementsById[it.id] == null }
+    val goneIds = gone.mapTo(HashSet()) { it.id }
 
     // Each moved one now stands where something that held it stood: further out, or where a dissolved element was.
     fun outward(was: ElementId?, now: ElementId?) = was != null && (now == null || now in before.ancestors(was))
     val out = movedFeatures.all { outward(before.feature(it.id).element, it.element) } &&
         movedElements.all { element -> outward(before.element(element.id).parent, element.parent) }
-    val lifted = movedFeatures.filter { feature -> gone.none { it.id == before.feature(feature.id).element } }.map { it.name } +
-        movedElements.filter { element -> gone.none { it.id == before.element(element.id).parent } }.map { it.name }
+    val lifted = movedFeatures.filter { before.feature(it.id).element !in goneIds }.map { it.name } +
+        movedElements.filter { before.element(it.id).parent !in goneIds }.map { it.name }
     val named = gone.map { it.name } + lifted
     return named.takeIf { out && it.isNotEmpty() }?.let { "Ungroup ${it.singleOrNull() ?: it.size}" }
 }
@@ -206,13 +202,9 @@ private fun ungrouped(before: Part, after: Part, movedFeatures: List<Feature>, m
  * move, else the one whose place among the rest changed is reordered.
  */
 private fun orderChange(before: Part, after: Part): String? {
-    fun placeless(part: Part) = part.copy(
-        features = part.features.map { it.copy(priority = 0, element = null) },
-        elements = part.elements.map { it.copy(priority = 0, parent = null) },
-    )
-    if (before == after || placeless(before) != placeless(after)) return null
+    if (before == after || !onlyPlacesDiffer(before, after)) return null
     val features = after.features.mapNotNull { new -> before.featureOrNull(new.id)?.let { it to new } }
-    val elements = after.elements.mapNotNull { new -> before.elements.firstOrNull { it.id == new.id }?.let { it to new } }
+    val elements = after.elements.mapNotNull { new -> before.elementsById[new.id]?.let { it to new } }
     val moves = features.filter { (old, new) -> old.element != new.element }.map { (old, new) ->
         move(new.name, old.element, new.element, after.elements)
     } + elements.filter { (old, new) -> old.parent != new.parent }.map { (old, new) ->
@@ -229,6 +221,22 @@ private fun orderChange(before: Part, after: Part): String? {
         else -> "Reorder"
     }
 }
+
+/**
+ * Whether [before] and [after] differ only in where their elements and volumes stand, their priorities and what holds
+ * them: compared pair by pair, those left as they were passing at once, so an edit of one of thousands costs one.
+ */
+private fun onlyPlacesDiffer(before: Part, after: Part): Boolean =
+    before.copy(features = after.features, elements = after.elements) == after &&
+        before.features.size == after.features.size && before.elements.size == after.elements.size &&
+        before.features.indices.all { at ->
+            val (old, new) = before.features[at] to after.features[at]
+            old === new || old.copy(priority = 0, element = null) == new.copy(priority = 0, element = null)
+        } &&
+        before.elements.indices.all { at ->
+            val (old, new) = before.elements[at] to after.elements[at]
+            old === new || old.copy(priority = 0, parent = null) == new.copy(priority = 0, parent = null)
+        }
 
 /** [part]'s elements and volumes by name, ranked as the evaluator breaks ties: lower priority, elements first, then id. */
 private fun ranked(part: Part): List<String> {

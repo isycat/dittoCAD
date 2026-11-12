@@ -178,6 +178,32 @@ class LooseSolidBooleanTest {
         assertEquals(Tolerance.DEFAULT, Tolerance.DEFAULT.over(roundedBlock(2 * LOOSEST_FIT)), "a solid too loose to be right")
     }
 
+    /**
+     * A file's fitted curve passes through the points it was fitted to, where its pieces meet, and lies furthest from
+     * the face between them. Gauged at its quarters alone, one of four pieces read as lying on its face: the solid was
+     * worked on as exact, and no cut across the face stopped at that edge.
+     */
+    @Test
+    fun aFittedEdgeIsGaugedBetweenThePointsItWasFittedThrough() {
+        val corners = listOf(
+            Vec3.ZERO,
+            Vec3(FITTED_PIECES.toDouble(), 0.0, 0.0),
+            Vec3(FITTED_PIECES.toDouble(), 1.0, 0.0),
+            Vec3(0.0, 1.0, 0.0),
+        )
+            .map(::Vertex)
+        // Each piece is a cubic on its own: its ends on the face, the two points between them lifted off it.
+        val points = (0..3 * FITTED_PIECES).map { i -> Vec3(i / 3.0, 0.0, if (i % 3 == 0) 0.0 else FILE_GAP) }
+        val knots =
+            List(4) { 0.0 } + (1 until FITTED_PIECES).flatMap { piece -> List(3) { piece.toDouble() } } +
+                List(4) { FITTED_PIECES.toDouble() }
+        val fitted = BSplineCurve(3, knots, points).let { Edge(it, it.from, it.to, corners[0], corners[1]) }
+        val sides = listOf(line(corners[1], corners[2]), line(corners[2], corners[3]), line(corners[3], corners[0]))
+        val flat = face("flat", Plane(Frame.WORLD), on(fitted), *sides.map(::on).toTypedArray())
+        assertEquals(sides.associateWith { 0.0 }, flat.strays - fitted, "the straight edges lie on the face")
+        assertNear(FILE_GAP * 3 / 4, flat.strays.getValue(fitted), 1e-12, "how far the fitted edge strays between its points")
+    }
+
     @Test
     fun aLooseSolidCutAcrossItsFilletIsTwoSoundSolids() = roundedBlock(FILE_GAP).let { assertCutInTwo(it, Vec3.X, 7, 7, "a cut across") }
 
@@ -250,6 +276,7 @@ class LooseSolidBooleanTest {
     private companion object {
         /** How far a file's faces lie off its edges, of the order files are written with. */
         const val FILE_GAP = 5e-5
+        const val FITTED_PIECES = 4
 
         /** A length a little over the tolerance asked: a surface this short of its edges is nearer them than no cut reaches. */
         const val BARELY_SHORT = 1e-6

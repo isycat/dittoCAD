@@ -13,6 +13,7 @@ import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -46,6 +47,28 @@ class ScreenIndexTest {
             val index = ScreenIndex(Aim(scene, picking, camera, WIDTH to HEIGHT, REACH), corners, pickables.edges.map { it.points })
             val pixels = (0 until WIDTH step STEP).flatMap { x -> (0 until HEIGHT step STEP).map { y -> Offset(x.toFloat(), y.toFloat()) } }
             pixels.forEach { pixel -> checkAt(pixel, camera, index, corners) }
+        }
+    }
+
+    /**
+     * The corners and edges the pointer is over, found from trees that hold for every view, are exactly those found by
+     * measuring every corner and every piece of every edge (orthographic included, where reach is the same everywhere).
+     */
+    @Test
+    fun picksNearThePointerAreThoseMeasuringEverythingFinds() {
+        val views = cameras + framed.copy(projection = Projection.ORTHOGRAPHIC)
+        for (camera in views) {
+            val aim = Aim(scene, picking, camera, WIDTH to HEIGHT, REACH)
+            for (x in 0 until WIDTH step STEP * 2) {
+                for (y in 0 until HEIGHT step STEP * 2) {
+                    val pixel = Offset(x.toFloat(), y.toFloat())
+                    val vertices = pickables.vertices.keys.filter {
+                        within(camera, it.vertex.position, pixel) && aim.visible(it.vertex.position)
+                    }
+                    val found = pickables.verticesNear(pixel, aim, { true }, REACH)
+                    assertEquals(vertices.toSet(), found.toSet(), "corners at $pixel, $camera")
+                }
+            }
         }
     }
 

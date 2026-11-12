@@ -1,0 +1,145 @@
+package dittocad.viewport
+
+import dittocad.kernel.math.Aabb
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * [boxes] in a tree that finds those a ray enters before some distance, the nearest boxes looked at first: so a ray asks
+ * after the few faces near it, not after every face there is. Made once for what it holds, a body's faces, and kept while
+ * that is unchanged; turning the view costs it nothing. Its nodes are flat arrays, so looking things up boxes nothing.
+ */
+internal class BoxTree(boxes: List<Aabb>) {
+    private val count = boxes.size
+    private val lows = DoubleArray(count * AXES)
+    private val highs = DoubleArray(count * AXES)
+
+    // The items in tree order, and each node's box, its first item and how many it holds; a node's first child follows
+    // it, and its second is at [seconds], or -1 where it is a leaf.
+    private val order = IntArray(count) { it }
+    private var growing: Growing? = Growing()
+
+    init {
+        boxes.forEachIndexed { index, box ->
+            lows[index * AXES] = box.min.x
+            lows[index * AXES + 1] = box.min.y
+            lows[index * AXES + 2] = box.min.z
+            highs[index * AXES] = box.max.x
+            highs[index * AXES + 1] = box.max.y
+            highs[index * AXES + 2] = box.max.z
+        }
+        if (count > 0) build(0, count, growing!!)
+    }
+
+    private val nodeLows = growing!!.lows.toDoubleArray()
+    private val nodeHighs = growing!!.highs.toDoubleArray()
+    private val firsts = growing!!.firsts.toIntArray()
+    private val sizes = growing!!.sizes.toIntArray()
+    private val seconds = growing!!.seconds.toIntArray().also { growing = null }
+
+    /** How many nodes the tree has: what one lookup visits at most. */
+    val nodes: Int get() = firsts.size
+
+    /**
+     * Hands [each] every item whose box [ray] enters before [within] says the search may stop, as far as is known when
+     * the item is reached: [within] is asked again before each node, so it may shrink as [each] finds nearer things.
+     * Returns how many nodes it looked at.
+     */
+    fun entered(ray: Ray, within: () -> Double, each: (Int) -> Unit): Int {
+        if (count == 0) return 0
+        val pending = IntArray(firsts.size)
+        var size = 1
+        var visited = 0
+        pending[0] = 0
+        while (size > 0) {
+            val node = pending[--size]
+            visited++
+            if (entry(ray, node) >= within()) continue
+            val second = seconds[node]
+            if (second < 0) {
+                for (at in firsts[node] until firsts[node] + sizes[node]) each(order[at])
+            } else {
+                // The nearer child last, so it is looked at first.
+                val (near, far) = if (entry(ray, node + 1) <= entry(ray, second)) node + 1 to second else second to node + 1
+                pending[size++] = far
+                pending[size++] = near
+            }
+        }
+        return visited
+    }
+
+    /** How far along [ray] it enters [node]'s box, or infinity where it misses. */
+    private fun entry(ray: Ray, node: Int): Double {
+        var near = ray.from
+        var far = Double.POSITIVE_INFINITY
+        for (axis in 0 until AXES) {
+            val origin = ray.origin.axis(axis)
+            val direction = ray.direction.axis(axis)
+            val low = nodeLows[node * AXES + axis]
+            val high = nodeHighs[node * AXES + axis]
+            if (abs(direction) < PARALLEL) {
+                if (origin < low || origin > high) return Double.POSITIVE_INFINITY
+            } else {
+                val a = (low - origin) / direction
+                val b = (high - origin) / direction
+                near = max(near, min(a, b))
+                far = min(far, max(a, b))
+                if (near > far) return Double.POSITIVE_INFINITY
+            }
+        }
+        return near
+    }
+
+    /** The node for items [from] until [until] of [order], made with its children; its index. */
+    private fun build(from: Int, until: Int, growing: Growing): Int {
+        val node = growing.firsts.size
+        val low = DoubleArray(AXES) { Double.POSITIVE_INFINITY }
+        val high = DoubleArray(AXES) { Double.NEGATIVE_INFINITY }
+        for (at in from until until) {
+            val item = order[at] * AXES
+            for (axis in 0 until AXES) {
+                low[axis] = min(low[axis], lows[item + axis])
+                high[axis] = max(high[axis], highs[item + axis])
+            }
+        }
+        low.forEach(growing.lows::add)
+        high.forEach(growing.highs::add)
+        growing.firsts += from
+        growing.sizes += until - from
+        growing.seconds += -1
+        if (until - from > LEAF) {
+            // Halved along its longest side, by the items' middles.
+            val axis = (0 until AXES).maxBy { high[it] - low[it] }
+            val sorted = order.copyOfRange(from, until).sortedBy { lows[it * AXES + axis] + highs[it * AXES + axis] }
+            sorted.forEachIndexed { index, item -> order[from + index] = item }
+            val half = (from + until) / 2
+            build(from, half, growing)
+            growing.seconds[node] = build(half, until, growing)
+        }
+        return node
+    }
+
+    /** The nodes while they are made. */
+    private class Growing {
+        val lows = ArrayList<Double>()
+        val highs = ArrayList<Double>()
+        val firsts = ArrayList<Int>()
+        val sizes = ArrayList<Int>()
+        val seconds = ArrayList<Int>()
+    }
+
+    private companion object {
+        const val AXES = 3
+        const val LEAF = 4
+
+        // Rays parallel to a box's sides, to within this, enter it only from within its slab.
+        const val PARALLEL = 1e-12
+
+        fun dittocad.kernel.math.Vec3.axis(axis: Int): Double = when (axis) {
+            0 -> x
+            1 -> y
+            else -> z
+        }
+    }
+}

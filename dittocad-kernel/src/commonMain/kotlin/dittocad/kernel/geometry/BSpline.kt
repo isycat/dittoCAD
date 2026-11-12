@@ -669,8 +669,15 @@ data class BSplineSurface(
      * It is measured, not proven: a surface that bends far more sharply between those points than at any of them
      * would escape it.
      */
-    internal fun curvatureBound(p: Vec3, reach: Double): Double =
-        (bends.filter { it.first.distanceTo(p) <= reach + spread }.maxOfOrNull { it.second } ?: bends.maxOf { it.second }) * BEND_MARGIN
+    internal fun curvatureBound(p: Vec3, reach: Double): Double = (reach + spread).let { near ->
+        (bendTree.largest(p, near) { at -> bends[at].takeIf { it.first.distanceTo(p) <= near }?.second } ?: sharpest) * BEND_MARGIN
+    }
+
+    /** That spread of points in a tree: the few near a point are found without measuring to every one, thousands on a file's surface. */
+    private val bendTree: BoxTree by lazy { BoxTree(bends.map { Aabb(it.first, it.first) }) }
+
+    /** The sharpest bend at any of them. */
+    private val sharpest: Double by lazy { bends.maxOf { it.second } }
 
     /**
      * The second derivatives of the signed distance at [p]: how the normal at the nearest point turns as [p] moves.
@@ -686,6 +693,31 @@ data class BSplineSurface(
             sum +
                 Matrix3.outer(sides[i], sides[j]) * seen[i, j]
         }
+    }
+
+    /**
+     * The gradient of the signed distance at [p]: the normal at the nearest point, and past a border more. Out there the
+     * nearest point runs along the border as [p] moves, and the normal it carries turns with it: by that turn, over how
+     * far [p] lies out along the surface's slope, the distance changes besides.
+     */
+    internal fun distanceGradient(p: Vec3): Vec3 {
+        val uv = parameters(p)
+        val pastU = periodU == null && (uv.x <= spanU.start || uv.x >= spanU.endInclusive)
+        val pastV = uv.y <= spanV.start || uv.y >= spanV.endInclusive
+        if (pastU == pastV) return normal(uv)
+        val at = curved(uv)
+        val cross = at.du cross at.dv
+        if (cross.length == 0.0) return normal(uv)
+        val normal = cross.normalized()
+        val (along, bend) = if (pastU) at.dv to at.dvv else at.du to at.duu
+        val (across, mixed) = (if (pastU) at.du else at.dv) to at.duv
+        val offset = p - at.point
+        val (e, f, g) = Triple(along dot along, along dot across, across dot across)
+        val (a, b) = (offset dot along) to (offset dot across)
+        val inAlong = (g * a - f * b) / (e * g - f * f)
+        val inAcross = (e * b - f * a) / (e * g - f * f)
+        val turned = -(inAlong * (normal dot bend) + inAcross * (normal dot mixed))
+        return normal + along * (turned / (e - (offset dot bend)))
     }
 
     override fun point(uv: Vec2): Vec3 = evaluate(uv).point
@@ -852,37 +884,56 @@ data class BSplineSurface(
             Search(next, moved, rate, at.bent || (moved < 1.0 && rate > STEADY * at.rate), at.left - 1)
         }.drop(1).first { it.moved <= SETTLED || it.left == 0 }.reached
 
+    /**
+     * A step held at a side of the piece takes the other parameter's best beside it: where the surface's lines are not
+     * square to each other, the step free of the side would stop short along the side.
+     */
     private fun stepped(piece: Piece, p: Vec3, uv: Vec2, bent: Boolean): Vec2 {
         val (rangeU, rangeV) = basisU.stretches[piece.u] to basisV.stretches[piece.v]
         val (beforeU, beforeV) = (uv.x >= rangeU.endInclusive) to (uv.y >= rangeV.endInclusive)
-        val step = if (bent) {
+        val descent = if (bent) {
             curved(uv, beforeU, beforeV).let { at ->
                 val miss = p - at.point
-                step(miss, at.du, at.dv, Matrix2(-(miss dot at.duu), -(miss dot at.duv), -(miss dot at.duv), -(miss dot at.dvv)))
+                descent(miss, at.du, at.dv, Matrix2(-(miss dot at.duu), -(miss dot at.duv), -(miss dot at.duv), -(miss dot at.dvv)))
             }
         } else {
-            evaluate(uv, beforeU, beforeV).let { step(p - it.point, it.du, it.dv, null) }
+            evaluate(uv, beforeU, beforeV).let { descent(p - it.point, it.du, it.dv, null) }
         }
-        return Vec2(
-            (uv.x + step.x.coerceIn(-basisU.reach, basisU.reach)).coerceIn(rangeU.start, rangeU.endInclusive),
-            (uv.y + step.y.coerceIn(-basisV.reach, basisV.reach)).coerceIn(rangeV.start, rangeV.endInclusive),
-        )
+        val free = descent.free()
+        val (u, heldU) = held(rangeU, uv.x, free.x, basisU.reach)
+        val (v, heldV) = held(rangeV, uv.y, if (heldU) descent.alongV(u - uv.x) else free.y, basisV.reach)
+        return Vec2(if (heldV) held(rangeU, uv.x, descent.alongU(v - uv.y), basisU.reach).first else u, v)
     }
 
+    /** Where a step from [at] ends, no longer than [reach] and kept within [range], and whether the range's end held it. */
+    private fun held(range: ClosedFloatingPointRange<Double>, at: Double, step: Double, reach: Double): Pair<Double, Boolean> =
+        (at + step.coerceIn(-reach, reach)).let { aimed -> aimed.coerceIn(range.start, range.endInclusive).let { it to (it != aimed) } }
+
     /**
-     * The step in parameters towards the point [miss] away, on a surface of slopes [du] and [dv]: the least squares of
-     * the flat surface, with what its [bend] adds where the sum still has a least value.
+     * The least squares of a step towards the point [miss] away, on a surface of slopes [du] and [dv]: those of the
+     * flat surface, with what its [bend] adds where the sum still has a least value.
      */
-    private fun step(miss: Vec3, du: Vec3, dv: Vec3, bend: Matrix2?): Vec2 {
+    private fun descent(miss: Vec3, du: Vec3, dv: Vec3, bend: Matrix2?): Descent {
         val flat = Matrix2(du dot du, du dot dv, du dot dv, dv dot dv)
-        val slopes = bend?.let { flat + it }?.takeIf { it.a > 0.0 && it.determinant > 0.0 } ?: flat
-        val (r, s) = (miss dot du) to (miss dot dv)
-        val determinant = slopes.determinant
-        return when {
-            determinant > 0.0 -> Vec2((slopes.d * r - slopes.b * s) / determinant, (slopes.a * s - slopes.b * r) / determinant)
-            // Along a side closed to a point one derivative vanishes: the other still leads.
-            else -> Vec2(if (slopes.a > 0.0) r / slopes.a else 0.0, if (slopes.d > 0.0) s / slopes.d else 0.0)
+        return Descent(bend?.let { flat + it }?.takeIf { it.a > 0.0 && it.determinant > 0.0 } ?: flat, miss dot du, miss dot dv)
+    }
+
+    /** A step's least squares: the [slopes] it is taken down, and how far the point lies along u ([r]) and along v ([s]). */
+    private class Descent(val slopes: Matrix2, val r: Double, val s: Double) {
+        /** The step in both parameters at once. */
+        fun free(): Vec2 = slopes.determinant.let { determinant ->
+            when {
+                determinant > 0.0 -> Vec2((slopes.d * r - slopes.b * s) / determinant, (slopes.a * s - slopes.b * r) / determinant)
+                // Along a side closed to a point one derivative vanishes: the other still leads.
+                else -> Vec2(alongU(0.0), alongV(0.0))
+            }
         }
+
+        /** The best step along u beside a step of [dv] along v. */
+        fun alongU(dv: Double): Double = if (slopes.a > 0.0) (r - slopes.b * dv) / slopes.a else 0.0
+
+        /** The best step along v beside a step of [du] along u. */
+        fun alongV(du: Double): Double = if (slopes.d > 0.0) (s - slopes.b * du) / slopes.d else 0.0
     }
 
     override fun signedDistance(p: Vec3): Double = parameters(p).let { (p - point(it)) dot normal(it) }
@@ -940,10 +991,10 @@ data class BSplineSurface(
     internal fun bend(least: Double): Double = maxOf(bendAlongU(least), bendAlongV(least))
 
     /** How sharply the surface bends along u, as [bend] measures it: between neighbours along u alone. */
-    internal fun bendAlongU(least: Double): Double = turns.first.filter { it.first > least }.maxOfOrNull { it.second / it.first } ?: 0.0
+    private fun bendAlongU(least: Double): Double = turns.first.filter { it.first > least }.maxOfOrNull { it.second / it.first } ?: 0.0
 
     /** How sharply the surface bends along v, as [bend] measures it: between neighbours along v alone. */
-    internal fun bendAlongV(least: Double): Double = turns.second.filter { it.first > least }.maxOfOrNull { it.second / it.first } ?: 0.0
+    private fun bendAlongV(least: Double): Double = turns.second.filter { it.first > least }.maxOfOrNull { it.second / it.first } ?: 0.0
 
     /**
      * One gap of the spread of the surface's parameters along u or v, [from] one of them [to] the next: the [length] of

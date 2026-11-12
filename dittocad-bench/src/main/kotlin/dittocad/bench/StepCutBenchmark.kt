@@ -12,10 +12,12 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
@@ -28,18 +30,68 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
+/**
+ * The curves of each of [this] face's boundaries, counted by kind, and in how many runs a boundary lies where its
+ * edges do not all follow on from one another: each run ends at a vertex the next does not start from.
+ */
+private fun Face.boundaries(): String = loops.joinToString(" / ") { loop ->
+    val runs = loop.coedges.indices.count { loop.coedges[it].endVertex !== loop.coedges[(it + 1) % loop.coedges.size].startVertex }
+    loop.coedges.groupingBy { it.edge.curve::class.simpleName.orEmpty() }.eachCount().entries.sortedBy { it.key }
+        .joinToString(", ") { "${it.value} ${it.key}" } + if (runs > 0) " in $runs runs" else ""
+}
+
 /** What kind of B-spline face [this] is: its surface's degrees and how it closes, and the curves of its boundaries. */
 private fun Face.kind(): String? = (surface as? BSplineSurface)?.let { surface ->
     val closedV = surface.net.all { it.first().distanceTo(it.last()) <= CLOSES }
     val ways = listOfNotNull("u".takeIf { surface.periodU != null }, "v".takeIf { closedV })
     val closes = ways.joinToString(" and ").ifEmpty { "neither way" }
     val rational = if (surface.weights != null) "rational" else "polynomial"
-    val bounds = loops.joinToString(" / ") { loop ->
-        loop.coedges.groupingBy { it.edge.curve::class.simpleName.orEmpty() }.eachCount().entries.sortedBy { it.key }
-            .joinToString(", ") { "${it.value} ${it.key}" }
-    }
     val seams = loops.sumOf { loop -> loop.coedges.count { coedge -> loop.coedges.count { it.edge === coedge.edge } > 1 } } / 2
-    "${surface.degreeU} by ${surface.degreeV} $rational, closed $closes, $seams seams; $bounds"
+    "${surface.degreeU} by ${surface.degreeV} $rational, closed $closes, $seams seams; ${boundaries()}"
+}
+
+/** What curve [this] edge runs along: a B-spline's degree, pieces and span, and any curve's kind. */
+private fun Edge.kind(): String = (curve as? BSplineCurve)?.let { curve ->
+    val rational = if (curve.weights != null) "rational" else "polynomial"
+    "BSplineCurve [degree ${curve.degree} $rational, ${curve.knots.distinct().size - 1} pieces, %.6g..%.6g of %.6g..%.6g]"
+        .format(start, end, curve.from, curve.to)
+} ?: curve::class.simpleName.orEmpty()
+
+/**
+ * Where the edges of [face] meet the surface of [other], as a cut looks for the points to split them at: each one's
+ * curve, the point, where that lies in [other], and how far the point lies off the face's own surface.
+ */
+private fun meetings(face: Face, other: Face, tolerance: Tolerance): String {
+    val found = face.edges.flatMap { edge ->
+        val contact = curveSurfaceContact(edge.curve, edge.start, edge.end, other.surface, tolerance)
+        if (contact.liesOnSurface) return@flatMap listOf("${edge.kind()} along it")
+        contact.parameters.map { t ->
+            val p = edge.curve.point(t)
+            "${edge.kind()} at %.6g, (%.4f, %.4f, %.4f), ${other.locate(p, tolerance)} of it, %.2g mm off its own face's surface"
+                .format(t, p.x, p.y, p.z, face.surface.signedDistance(p))
+        }
+    }
+    val said = found.take(LISTED).joinToString().ifEmpty { "no point" }
+    return "the ${face.edges.size} edges of ${face.name.value} meet the surface of ${other.name.value} at ${found.size} points: $said"
+}
+
+/**
+ * Where the edges of [face] cross its surface's line of constant u through [p], which says whether [p] lies in the face:
+ * each one's curve and boundary, and the v it crosses at, read between two of a few points along it.
+ */
+private fun crossingsThrough(face: Face, p: Vec3): String {
+    val at = face.surface.parameters(p)
+    val period = face.surface.periodU
+    val off = { u: Double -> (u - at.x).let { by -> period?.let { by - it * Math.rint(by / it) } ?: by } }
+    val found = face.loops.flatMapIndexed { index, loop ->
+        loop.coedges.flatMap { coedge ->
+            coedge.edge.samples(SCAN_STEPS).map(face.surface::parameters).zipWithNext()
+                .filter { (a, b) -> off(a.x) * off(b.x) <= 0.0 && abs(off(a.x) - off(b.x)) < (period ?: Double.MAX_VALUE) / SCAN_TURN }
+                .map { (a, b) -> "${coedge.edge.kind()} of boundary ${index + 1} at v %.6g".format((a.y + b.y) / 2) }
+        }
+    }
+    val said = found.take(LISTED).joinToString().ifEmpty { "nothing" }
+    return "its line of constant u through there, at v %.6g, is crossed ${found.size} times: $said".format(at.y)
 }
 
 /**
@@ -71,7 +123,7 @@ private fun lying(face: Face, p: Vec3): String {
         val (toU, toV) = surface.knotsU.minOf { abs(it - uv.x) } to surface.knotsV.minOf { abs(it - uv.y) }
         ", u ${surface.spanU} v ${surface.spanV}, %.2g and %.2g from a knot".format(toU, toV)
     }.orEmpty()
-    val kind = face.kind() ?: face.surface::class.simpleName
+    val kind = face.kind() ?: "${face.surface::class.simpleName}; ${face.boundaries()}"
     return "${face.name.value} [$kind] at (%.6g, %.6g)$knots, %.2g mm off".format(uv.x, uv.y, face.surface.signedDistance(p))
 }
 
@@ -88,7 +140,8 @@ private fun facesAt(body: Body, p: Vec3): String {
 
 /**
  * Where a Boolean of [body] and [half] failed: the kind of failure, its first places, how the first two faces it names
- * lie at the first, and which faces of the solid meet there.
+ * lie at the first, what crosses the first one's line through it, where its edges meet the second one's surface, and
+ * which faces of the solid meet there.
  */
 private fun whereOf(failure: Failure, body: Body, half: Body): String {
     val faces = failure.faces.mapNotNull { body.faceNamed(it) ?: half.faceNamed(it) }.distinct().take(2)
@@ -98,7 +151,10 @@ private fun whereOf(failure: Failure, body: Body, half: Body): String {
         it.size == 2
     }?.let { (a, b) -> ", crossing sine %.3g".format((a.normalAt(first) cross b.normalAt(first)).length) }
     val at = places.joinToString { "(%.4f, %.4f, %.4f)".format(it.x, it.y, it.z) }
-    return "${failure.kind} at $at: ${faces.joinToString("; ") { lying(it, first) }}${crossing.orEmpty()}; there: ${facesAt(body, first)}"
+    val scanned = faces.firstOrNull()?.let { "; ${crossingsThrough(it, first)}" }.orEmpty()
+    val met = faces.takeIf { it.size == 2 }?.let { (a, b) -> "; ${meetings(a, b, Tolerance.DEFAULT.over(body, half))}" }.orEmpty()
+    val lie = faces.joinToString("; ") { lying(it, first) }
+    return "${failure.kind} at $at: $lie${crossing.orEmpty()}$scanned$met; there: ${facesAt(body, first)}"
 }
 
 /** The volume of the solid a Boolean of [body] and [half] [made], checked at the resolution it was [worked] at, or what is wrong with it. */
@@ -235,9 +291,12 @@ private const val CLEAR = 1.0
 private const val SHARE = 0.637
 private const val SUMS = 1e-6
 private const val WHOLE = "whole"
-private const val SHOWN = 1400
+private const val SHOWN = 3600
 private const val PLACES = 4
 private const val COVER_STEPS = 8
+private const val SCAN_STEPS = 64
+private const val SCAN_TURN = 4
+private const val LISTED = 6
 private const val LOOKS = 4
 private const val LOOK_APART_MS = 250L
 private const val INNER_CALLS = 3

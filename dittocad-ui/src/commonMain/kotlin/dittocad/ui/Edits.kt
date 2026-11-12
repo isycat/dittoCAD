@@ -107,7 +107,7 @@ private fun FeatureDefinition.withVolumeSize(field: SizeField, expression: Strin
     is ShellFeature -> if (field == SizeField.THICKNESS) copy(thickness = expression) else this
     is DraftFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
     is FaceTurnFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
-    is FaceConstraintFeature -> if (field == SizeField.DISTANCE) copy(distance = expression) else this
+    is FaceConstraintFeature -> if (field == sizeOf(holds)) copy(distance = expression) else this
     is SweepFeature -> if (field == SizeField.PORTION) copy(portion = expression) else this
     else -> this
 }

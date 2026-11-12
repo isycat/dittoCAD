@@ -66,7 +66,10 @@ class EdgePolyline(val edge: Edge, val points: List<Vec3>)
  * A body's display mesh: its faces' and its edges'. One that is another mesh moved rigidly, as a moved body's is, says
  * so in its [motion], so what is worked out from that mesh's shape, as the order its triangles paint in, holds moved.
  */
-class BodyMesh(val faces: List<FaceMesh>, val edges: List<EdgePolyline>, val motion: MeshMotion? = null)
+class BodyMesh(val faces: List<FaceMesh>, val edges: List<EdgePolyline>, val motion: MeshMotion? = null) {
+    /** Where each face's mesh is in [faces], the first of a face: found once a mesh, however many scenes draw it. */
+    val faceIndex: Map<Face, Int> by lazy { faces.indices.reversed().associateBy { faces[it].face } }
+}
 
 /** How a mesh is [source] moved by the rigid [transform]. */
 class MeshMotion(val source: BodyMesh, val transform: Transform)

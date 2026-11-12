@@ -21,6 +21,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.extent
+import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.locate
 import kotlin.math.abs
 
@@ -48,6 +49,7 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
         .mapValues { (_, stops) -> stops.toMap() }
     private val pieces = target.edges.associateWith { cutIntoPieces(it, target) } + tool.edges.associateWith { cutIntoPieces(it, tool) }
     private val vertexSets = HashMap<Face, List<Vertex>>()
+    private val boundaries = HashMap<Face, List<Edge>>()
     private val cuts = overlapping(target.faces, tool.faces, tolerance.linear, Face::extent, Face::extent)
         // What cannot be found of where two faces meet is said of the two, at the middle of what they share.
         .flatMap { (face, other) ->
@@ -172,8 +174,8 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
                 val stops =
                     stopsOn(curve, face, other, meeting.crossings) ?: return@map "a closed curve with no stop" to listOf(curve.point(0.0))
                 val middles = stops.zipWithNext { (from, _), (to, _) -> curve.point((from + to) / 2) }
-                val lying = middles.map {
-                    "${lies(face.locate(it, tolerance))} ${face.name} and ${lies(other.locate(it, tolerance))} ${other.name}"
+                val lying = stops.zipWithNext { (_, start), (_, end) -> start to end }.zip(middles) { (start, end), middle ->
+                    "${lies(lying(face, middle, start, end))} ${face.name} and ${lies(lying(other, middle, start, end))} ${other.name}"
                 }
                 val between = lying.distinct().takeIf { it.isNotEmpty() }?.joinToString(prefix = ", between them ").orEmpty()
                 "a curve with ${stops.size - if (curve.period == null) 0 else 1} stops$between" to middles
@@ -280,12 +282,34 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
         return listOf(Cut(face, edge, other.name), Cut(other, edge, face.name))
     }
 
+    /**
+     * Where the [middle] of a stretch of a curve from [start] to [end] lies in [face]. It is on the face's boundary only
+     * where a piece of an edge runs between the two through it. A stretch across the face from one edge to another, no
+     * longer than twice the tolerance, has its middle as near to both and is no piece of either: it lies as the edges
+     * round it say.
+     */
+    private fun lying(face: Face, middle: Vec3, start: Vertex, end: Vertex): Containment {
+        val where = face.locate(middle, tolerance)
+        val along = where == Containment.BOUNDARY && boundaryOf(face).any {
+            setOf(it.startVertex, it.endVertex) == setOf(start, end) && it.distanceTo(middle) <= tolerance.linear
+        }
+        return when {
+            where != Containment.BOUNDARY || along -> where
+            face.holds(middle, tolerance) -> Containment.INSIDE
+            else -> Containment.OUTSIDE
+        }
+    }
+
+    private fun boundaryOf(face: Face): List<Edge> = boundaries.getOrPut(face) {
+        face.edges.flatMap { edge -> pieces.getValue(edge).map(Coedge::edge) }
+    }
+
     private fun span(curve: Curve, from: Pair<Double, Vertex>, to: Pair<Double, Vertex>, face: Face, other: Face): List<Cut> {
         val (t0, v0) = from
         val (t1, v1) = to
         val midpoint = curve.point((t0 + t1) / 2)
-        val inFace = face.locate(midpoint, tolerance)
-        val inOther = other.locate(midpoint, tolerance)
+        val inFace = lying(face, midpoint, v0, v1)
+        val inOther = lying(other, midpoint, v0, v1)
         if (inFace == Containment.OUTSIDE || inOther == Containment.OUTSIDE) return emptyList()
         val edge = registry.obtain(curve, t0, t1, v0, v1)
         return listOfNotNull(

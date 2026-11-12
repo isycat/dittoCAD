@@ -1,14 +1,25 @@
 package dittocad.ui
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+
 /**
  * What the pointer asks for, done at most once a frame of the pointer's own time, the latest asked for winning: so a
- * mouse that reports a thousand times a second costs no more than one that reports sixty. Work offered within a frame of the last done waits; the pointer loop
- * waits for its next event no longer than [dueIn] says, then does it with [flush], so where the pointer comes to rest
- * is where the work ends up.
+ * mouse that reports a thousand times a second costs no more than one that reports sixty. Work offered within a frame of the last done waits for the next frame,
+ * where [FlushEachFrame] does it, so where the pointer comes to rest is where the work ends up.
  */
 class PerFrame(private val frameMillis: Long = FRAME_MILLIS) {
     private var lastDone = Long.MIN_VALUE / 2
     private var pending: (() -> Unit)? = null
+
+    /** Counts each time work is kept for later: what [FlushEachFrame] waits on. */
+    internal var kept by mutableIntStateOf(0)
+        private set
 
     /** How many times work was done: what a burst of events is counted by. */
     var done = 0
@@ -21,11 +32,12 @@ class PerFrame(private val frameMillis: Long = FRAME_MILLIS) {
             run(at, work)
         } else {
             pending = work
+            kept++
         }
     }
 
-    /** How long after the pointer's time [now] the work kept is due, at least a millisecond; null where none is kept. */
-    fun dueIn(now: Long): Long? = pending?.let { (lastDone + frameMillis - now).coerceAtLeast(1L) }
+    /** Does the work kept, if any, a frame after the last work done: where the pointer came to rest. */
+    fun flushKept() = flush(lastDone + frameMillis)
 
     /** Does the work kept, if any, as at the pointer's time [at]: when it fell due, or as the pointer lets go. */
     fun flush(at: Long) {
@@ -48,5 +60,16 @@ class PerFrame(private val frameMillis: Long = FRAME_MILLIS) {
     companion object {
         /** A frame, in milliseconds, at sixty a second. */
         const val FRAME_MILLIS = 16L
+    }
+}
+
+/** Does [perFrame]'s kept work at the next frame after it was kept, so none waits for another pointer event. */
+@Composable
+fun FlushEachFrame(perFrame: PerFrame) {
+    LaunchedEffect(perFrame) {
+        snapshotFlow { perFrame.kept }.collect {
+            withFrameNanos { }
+            perFrame.flushKept()
+        }
     }
 }

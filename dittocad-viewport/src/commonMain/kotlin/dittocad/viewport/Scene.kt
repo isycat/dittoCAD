@@ -54,29 +54,28 @@ class Scene(val bodies: List<SceneBody>) {
 
     val faces: List<FaceKey> = bodies.flatMap { body -> body.mesh.faces.map { FaceKey(body.id, it.face) } }
 
-    private val ids: Map<FaceKey, Int> by lazy {
-        work.add(faces.size)
-        faces.withIndex().associate { (index, key) -> key to index + 1 }
+    // Where each body's faces start among [faces]: a face's id is found from its body and its place in the body's mesh,
+    // which the mesh keeps however many scenes draw it, so a scene with one body changed indexes only that body's faces.
+    private val firsts = IntArray(bodies.size).also { firsts ->
+        bodies.indices.fold(0) { first, at -> first.also { firsts[at] = it } + bodies[at].mesh.faces.size }
     }
+
+    private val indexById: Map<String, Int> by lazy { bodies.indices.reversed().associateBy { bodies[it].id } }
 
     fun idOf(key: FaceKey): Int {
         work.add()
-        return ids[key] ?: 0
+        val at = indexById[key.body] ?: return 0
+        val face = bodies[at].mesh.faceIndex[key.face] ?: return 0
+        return firsts[at] + face + 1
     }
 
     fun keyOf(id: Int): FaceKey? = faces.getOrNull(id - 1)
 
-    private val byId: Map<String, SceneBody> by lazy { bodies.asReversed().associateBy { it.id } }
-
     /** The first body of id [id], or null where none is. */
-    fun body(id: String): SceneBody? = byId[id]
-
-    private val meshes: Map<FaceKey, FaceMesh> by lazy {
-        bodies.asReversed().flatMap { body -> body.mesh.faces.asReversed().map { FaceKey(body.id, it.face) to it } }.toMap()
-    }
+    fun body(id: String): SceneBody? = indexById[id]?.let(bodies::get)
 
     /** The display mesh of [key], or null where the scene draws no such face. */
-    fun meshOf(key: FaceKey): FaceMesh? = meshes[key]
+    fun meshOf(key: FaceKey): FaceMesh? = body(key.body)?.mesh?.let { mesh -> mesh.faceIndex[key.face]?.let(mesh.faces::get) }
 
     /** Each body's corners, by the body's id, each place once a body: what a pointer snaps to. */
     val corners: List<Pair<String, Vec3>> by lazy {

@@ -24,6 +24,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * Solids as a file brings its turned and swept faces: one rational B-spline face round, closed in u, its seam an edge
@@ -33,16 +34,27 @@ class TubeBooleanTest {
     /** A circle of [radius] about [centre] in the plane of [out] and [up]: one section of a tube. */
     private class Section(val centre: Vec3, val out: Vec3, val up: Vec3, val radius: Double)
 
-    /** The side of a tube through [sections]: a rational quadratic once round each in four pieces, a cubic from each to the next. */
-    private fun sideOf(sections: List<Section>): BSplineSurface {
-        val net = ROUND.map { (y, z) -> sections.map { it.centre + (it.out * y + it.up * z) * it.radius } }
-        val weights = ROUND.indices.map { i -> sections.map { if (i % 2 == 0) 1.0 else sqrt(0.5) } }
-        return BSplineSurface(2, 3, ROUND_KNOTS, cubicKnots(sections.size - 3), net, weights)
+    /** Once round a circle of radius one as a rational B-spline: its [points] in the circle's plane, each with its weight. */
+    private class Round(val degree: Int, val knots: List<Double>, val points: List<Pair<Double, Double>>, val weights: List<Double>)
+
+    /** The side of a tube through [sections]: once [round] each, a quadratic in four pieces unless said, a cubic from each to the next. */
+    private fun sideOf(sections: List<Section>, round: Round = QUARTERS): BSplineSurface {
+        val net = round.points.map { (y, z) -> sections.map { it.centre + (it.out * y + it.up * z) * it.radius } }
+        return BSplineSurface(
+            round.degree,
+            3,
+            round.knots,
+            cubicKnots(sections.size - 3),
+            net,
+            round.weights.map { w ->
+                sections.map { w }
+            },
+        )
     }
 
-    /** A tube through [sections], its side one face round with its seam an edge. */
-    private fun tube(sections: List<Section>): Body {
-        val side = sideOf(sections)
+    /** A tube through [sections], its side one face [round] with its seam an edge. */
+    private fun tube(sections: List<Section>, round: Round = QUARTERS): Body {
+        val side = sideOf(sections, round)
         val (first, last) = sections.first() to sections.last()
         val (foot, head) = Vertex(side.net.first().first()) to Vertex(side.net.first().last())
         val circle = { at: Section, on: Vertex -> Edge(Circle(Frame(at.centre, at.out, at.up), at.radius), 0.0, TWO_PI, on, on) }
@@ -116,6 +128,78 @@ class TubeBooleanTest {
         },
     )
 
+    /** A tube along x through [count] sections whose radii lie on a straight line: a cone's frustum, however many pieces it has along. */
+    private fun taper(count: Int): List<Section> = (0 until count).map { j ->
+        (j.toDouble() / (count - 1)).let {
+            Section(
+                Vec3(TAPER_LENGTH * it, 0.0, 0.0),
+                Vec3.Y,
+                Vec3.Z,
+                TAPER_FOOT + (TAPER_HEAD - TAPER_FOOT) * it,
+            )
+        }
+    }
+
+    /**
+     * A turned face has a few pieces round and as many along as its profile was fitted with. Its volume is summed along
+     * its edges, at each point across the pieces from the face's low side to there: across those round, a few at each
+     * point, where across those along each point of the seam took as many as the tube has, and a tube four times as
+     * long took sixteen times the work. So for a face that lies across the seam with no edge there too.
+     */
+    @Test
+    fun aLongTubeIsMeasuredAcrossTheFewPiecesRoundIt() {
+        val volume = PI * TAPER_LENGTH * (TAPER_FOOT * TAPER_FOOT + TAPER_FOOT * TAPER_HEAD + TAPER_HEAD * TAPER_HEAD) / 3
+        listOf<(List<Section>) -> Body>({ tube(it) }, ::tubeInTwo).forEach { made ->
+            listOf(SHORT_TAPER, LONG_TAPER).forEach { count ->
+                val body = made(taper(count))
+                val side = body.faces.first().surface as BSplineSurface
+                val before = side.evaluations
+                assertNear(
+                    volume,
+                    MassProperties.of(body).volume,
+                    1e-9,
+                    "the volume of a tube of $count sections in ${body.faces.size} faces",
+                )
+                val asked = side.evaluations - before
+                assertTrue(asked <= MEASURED * count, "a tube of $count sections in ${body.faces.size} faces took $asked evaluations")
+            }
+        }
+    }
+
+    /**
+     * A file writes a circle in two pieces too, each half of it a cubic with weights: a quotient of polynomials that
+     * the rule exact for a polynomial piece sums a millionth out across. The tube's volume read 26106.609 for 26106.635.
+     */
+    @Test
+    fun aTubeRoundInTwoHalfCirclesIsMeasuredToItsRounding() {
+        val volume = PI * TAPER_LENGTH * (TAPER_FOOT * TAPER_FOOT + TAPER_FOOT * TAPER_HEAD + TAPER_HEAD * TAPER_HEAD) / 3
+        val slant = sqrt(TAPER_LENGTH * TAPER_LENGTH + (TAPER_FOOT - TAPER_HEAD) * (TAPER_FOOT - TAPER_HEAD))
+        val area = PI * ((TAPER_FOOT + TAPER_HEAD) * slant + TAPER_FOOT * TAPER_FOOT + TAPER_HEAD * TAPER_HEAD)
+        listOf(SHORT_TAPER, LONG_TAPER).forEach { count ->
+            val measured = MassProperties.of(tube(taper(count), HALVES))
+            assertNear(volume, measured.volume, 1e-8, "the volume of a tube of $count sections round in two halves")
+            assertNear(area, measured.area, 1e-8, "its area")
+        }
+    }
+
+    /**
+     * A tube cut along its length is bounded by two curves where the cut crosses its side, each traced in hundreds of
+     * short pieces, and its volume is summed along them. A rule at each piece is checked by one of half its points, and
+     * a rule across each weighted piece round likewise: two rules of 16 points to a piece, and a halving across, were
+     * three times the work.
+     */
+    @Test
+    fun aTubeCutAlongItsLengthIsMeasuredInAFewPointsToEachPieceOfItsCut() {
+        val body = tube(taper(SHORT_TAPER), HALVES)
+        val tool = halfOver(body, Vec3.Y)
+        val parts = listOf(Booleans.intersect(body, tool).orThrow(), Booleans.subtract(body, tool).orThrow())
+        val side = body.faces.first().surface as BSplineSurface
+        val before = side.evaluations
+        assertNear(MassProperties.of(body).volume, parts.sumOf { MassProperties.of(it).volume }, 1e-10, "the two parts of the tube")
+        val asked = side.evaluations - before
+        assertTrue(asked <= CUT_MEASURED, "measuring a tube and its two parts took $asked evaluations")
+    }
+
     /** A box over all of [body] up to [SHARE] of its way along [axis], a millimetre clear of it elsewhere. */
     private fun halfOver(body: Body, axis: Vec3): Body {
         val size = body.bounds.max - body.bounds.min
@@ -170,8 +254,18 @@ class TubeBooleanTest {
     }
 
     private companion object {
-        val ROUND = listOf(1.0 to 0.0, 1.0 to 1.0, 0.0 to 1.0, -1.0 to 1.0, -1.0 to 0.0, -1.0 to -1.0, 0.0 to -1.0, 1.0 to -1.0, 1.0 to 0.0)
-        val ROUND_KNOTS = listOf(0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0)
+        val QUARTERS = Round(
+            2,
+            listOf(0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0),
+            listOf(1.0 to 0.0, 1.0 to 1.0, 0.0 to 1.0, -1.0 to 1.0, -1.0 to 0.0, -1.0 to -1.0, 0.0 to -1.0, 1.0 to -1.0, 1.0 to 0.0),
+            List(9) { if (it % 2 == 0) 1.0 else sqrt(0.5) },
+        )
+        val HALVES = Round(
+            3,
+            listOf(0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0),
+            listOf(1.0 to 0.0, 1.0 to 2.0, -1.0 to 2.0, -1.0 to 0.0, -1.0 to -2.0, 1.0 to -2.0, 1.0 to 0.0),
+            List(7) { if (it % 3 == 0) 1.0 else 1.0 / 3 },
+        )
 
         /** The row of the side's control points a quarter of the way round, which the side passes through. */
         const val QUARTER_ROW = 2
@@ -184,6 +278,20 @@ class TubeBooleanTest {
         const val COIL_RADIUS = 10.0
         const val WIRE_RADIUS = 2.0
         const val PITCH = 6.0
+        const val TAPER_LENGTH = 90.0
+        const val TAPER_FOOT = 12.0
+        const val TAPER_HEAD = 7.0
+        const val SHORT_TAPER = 20
+        const val LONG_TAPER = 80
+
+        /**
+         * Evaluations of a tube's side to each of its sections when measuring, at most: at each point of the rules along
+         * its seam and its lines a search and two rules across each piece round, and the points its boundary is drawn through.
+         */
+        const val MEASURED = 3600L
+
+        /** Evaluations of a tube's side when measuring it and the two parts of it cut along its length, at most. */
+        const val CUT_MEASURED = 1_100_000L
         const val SHARE = 0.637
         const val CLEAR = 1.0
         const val CHORD = 0.05

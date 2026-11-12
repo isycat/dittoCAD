@@ -10,6 +10,7 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
@@ -59,6 +60,18 @@ object Shells {
             }
             Resurfacing(body, TurnMove(face, hinge, angle, tolerance), tolerance).result()
         }
+
+    /**
+     * [body] with its face [face] carried by [by], its surface moved whole and unturned, as a hole moved across a plate:
+     * the faces round it stretch or shrink to meet it, no face is added and none is cut, and every face keeps its name.
+     */
+    fun shiftFace(body: Body, face: FaceName, by: Vec3, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
+        if (body.faces.none { it.name == face }) fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
+        // In steps no longer than the face's own size, so each starts its corners' search near where they end.
+        val size = body.faces.first { it.name == face }.bounds.let { (it.max - it.min).length } * SHIFT_STEP
+        val steps = kotlin.math.ceil(by.length / size).toInt().coerceAtLeast(1)
+        (1..steps).fold(body) { moved, _ -> Resurfacing(moved, ShiftMove(face, by / steps.toDouble()), tolerance).result() }
+    }
 
     /**
      * [body] with its face [face] moved [distance] along its outward normal, out for a positive distance and in for a
@@ -116,6 +129,9 @@ object Shells {
 
     // How far a face's range is looked for beyond its body's size, in millimetres: a kilometre.
     private const val FAR = 1e6
+
+    // A face carried across its body goes a tenth of its own size at a time.
+    private const val SHIFT_STEP = 0.1
 
     /**
      * [body] hollowed to walls [thickness] thick: what lies within [thickness] of its outside kept, the rest cut away,

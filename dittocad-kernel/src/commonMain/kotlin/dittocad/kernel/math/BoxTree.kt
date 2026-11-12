@@ -114,6 +114,28 @@ class BoxTree(private val boxes: List<Aabb>) {
         return best.takeIf { it >= 0 }
     }
 
+    /**
+     * The largest [value] gives among the boxes holding [point] within [margin], or null where it gives none: no list
+     * is made of them, and a search asked thousands of times over finds its few without one.
+     */
+    fun largest(point: Vec3, margin: Double, value: (Int) -> Double?): Double? = root?.let { largestIn(it, point, margin, value) }
+
+    private fun largestIn(node: Node, point: Vec3, margin: Double, value: (Int) -> Double?): Double? {
+        if (!node.box.contains(point, margin)) return null
+        return when (node) {
+            is Leaf -> node.indices.fold(null) { most: Double?, index ->
+                larger(most, if (boxes[index].contains(point, margin)) value(index) else null)
+            }
+            is Split -> larger(largestIn(node.low, point, margin, value), largestIn(node.high, point, margin, value))
+        }
+    }
+
+    private fun larger(a: Double?, b: Double?): Double? = when {
+        b == null -> a
+        a == null || b > a -> b
+        else -> a
+    }
+
     /** How far [point] lies outside [box]: nothing inside it. */
     private fun gap(box: Aabb, point: Vec3): Double {
         val x = maxOf(box.min.x - point.x, 0.0, point.x - box.max.x)

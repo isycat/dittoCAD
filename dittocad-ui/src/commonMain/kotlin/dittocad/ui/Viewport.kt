@@ -77,6 +77,8 @@ import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.annotate
 import dittocad.viewport.lockedAbout
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.roundToInt
@@ -91,6 +93,7 @@ import kotlin.math.roundToInt
 fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection) -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     val grips = remember(session) { HandleGrips() }
+    FlushEachFrame(session.view.handleFrames)
     BoxWithConstraints(modifier.background(colors.background).clipToBounds().handleGrips(session, grips)) {
         val density = LocalDensity.current
         val width = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1)
@@ -109,6 +112,8 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val lastPicks = remember { LastPicks() }
         val picking = remember(shown) { Picking(shown, lastPicks.picking).also { lastPicks.picking = it } }
         val pickables = remember(shown) { Pickables(shown, lastPicks.pickables).also { lastPicks.pickables = it } }
+        // What the pointer looks things up in, made off the window's thread as the scene arrives.
+        LaunchedEffect(pickables) { withContext(Dispatchers.Default) { pickables.warm() } }
         var pointerOn by remember { mutableStateOf<Pick?>(null) }
         // What the list under a held press points at is lit as the pointer on the model lights it.
         val hovered = session.view.through?.pointed ?: pointerOn
@@ -157,6 +162,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
                 pointerOn = it
             }, menu = menu, opens = opens, press = { home?.requestFocus() }, sketch = { sketchPointer })
         val gestures = remember(session) { ViewportGestures(session, { current }, actions) }
+        FlushEachFrame(gestures.perFrame)
         val input = Modifier.pointerInput(session) {
             listenForWheelNotches()
             gestures.run(this)
@@ -386,7 +392,7 @@ private fun sizesShown(
         }
     }.orEmpty()
     val shown = when {
-        face == null -> drivenHere + waitingOrigin(session, aim, labelPixels)
+        face == null -> drivenHere + waitingOrigin(session, aim, labelPixels) + listOfNotNull(session.pickedSpanSize())
         // A blend's size drawn on the picked face it made: a fillet's radius, a chamfer's distance from its edge.
         feature?.definition is BlendFeature -> drivenHere
         else -> faceDriven(session, face, drivenHere, over)
@@ -479,7 +485,7 @@ private class ViewportGestures(private val session: Session, private val picture
     private var configuration: ViewConfiguration? = null
 
     // What a move of the pointer asks for, hovering or dragging, done at most once a frame whatever its event rate.
-    private val perFrame = PerFrame()
+    val perFrame = PerFrame()
 
     @OptIn(ExperimentalComposeUiApi::class)
     suspend fun run(scope: PointerInputScope) = scope.awaitPointerEventScope {
@@ -515,22 +521,18 @@ private class ViewportGestures(private val session: Session, private val picture
     }
 
     /**
-     * The pointer's next event; null where, waiting for it, the work a move asked for fell due and was done, or a primary
-     * press held still as long as a long press listed everything under it.
+     * The pointer's next event; null where, waiting for it, a primary press held still as long as a long press listed
+     * everything under it. Work a move asked for and kept for the next frame is done by [PerFrame.FlushEachFrame], never
+     * by a timeout here: one racing an event makes Compose throw.
      */
     private suspend fun AwaitPointerEventScope.next(): PointerEvent? {
         val waiting = held == PointerButton.Primary && !dragging && !draggingPoint && !heldStill && actions.sketch() == null
         val left = (pressedAt + viewConfiguration.longPressTimeoutMillis - lastAt).coerceAtLeast(1L).takeIf { waiting }
-        val due = perFrame.dueIn(lastAt)
-        val wait = listOfNotNull(left, due).minOrNull() ?: return awaitPointerEvent()
+        val wait = left ?: return awaitPointerEvent()
         withTimeoutOrNull(wait) { awaitPointerEvent() }?.let { return it }
         lastAt += wait
-        if (wait == due) {
-            perFrame.flush(lastAt)
-        } else {
-            heldStill = true
-            session.listThrough(picture(), start)
-        }
+        heldStill = true
+        session.listThrough(picture(), start)
         return null
     }
 
@@ -858,6 +860,8 @@ private fun marksOf(
     val failure = Mark(colors.error.toRgb(), FAILED)
     val pickedIds = highlights.picked.map(scene::idOf).toSet()
     val pointedIds = highlights.pointed.map(scene::idOf).toSet()
+    // Asked once a body, not once a face.
+    val clear = scene.bodies.mapNotNullTo(HashSet()) { body -> body.id.takeIf(seeThrough) }
     return List(scene.faces.size + 1) { id ->
         val mark = when {
             id == 0 -> null
@@ -868,7 +872,7 @@ private fun marksOf(
             scene.faces[id - 1].face.name in highlights.failed -> failure
             else -> null
         }
-        if (id > 0 && seeThrough(scene.faces[id - 1].body)) (mark ?: Mark(accent, 0.0)).copy(opacity = SEE_THROUGH) else mark
+        if (id > 0 && scene.faces[id - 1].body in clear) (mark ?: Mark(accent, 0.0)).copy(opacity = SEE_THROUGH) else mark
     }
 }
 
@@ -1110,14 +1114,22 @@ internal fun annotationsOf(
     driven: List<DrivenSize> = emptyList(),
     over: (Vec3) -> Over = { Over.AIR },
 ): List<Annotation> = when (val picked = session.view.selection) {
+    // A length or a distance typed where it is drawn is drawn once, as the size to type.
     is Selection.Edges -> edgeSizes(
         picked.edges,
         { key -> session.view.shown.faces.filter { it.body == key.body && it.face.name in key.faces } },
         session.view.camera.facing,
         Units.onModel,
-    )
-    is Selection.Vertices -> vertexSizes(picked.vertices, Units.onModel)
-    is Selection.Mixed -> picked.each().takeIf { it.size == 2 }?.let { (a, b) -> between(a, b, Units.onModel) }.orEmpty()
+    ).filterNot { size -> driven.any { it.annotation == size } }.let { shown ->
+        // Two edges show the least distance between them within their ends too, where what is shown is not it.
+        picked.edges.takeIf { it.size == 2 }?.let { (a, b) ->
+            withLeast(session.view.shown, Pick.OnEdge(a), Pick.OnEdge(b), shown, Units.onModel)
+        } ?: shown
+    }
+    is Selection.Vertices -> vertexSizes(picked.vertices, Units.onModel).filterNot { size -> driven.any { it.annotation == size } }
+    is Selection.Mixed -> picked.each().takeIf { it.size == 2 }?.let { (a, b) ->
+        withLeast(session.view.shown, a, b, between(a, b, Units.onModel), Units.onModel)
+    }.orEmpty()
     else -> facesShow(session, (picked as? Selection.Faces)?.faces.orEmpty(), driven, over)
 }
 

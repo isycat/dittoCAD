@@ -2,6 +2,7 @@ package dittocad.model.evaluation
 
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
@@ -20,25 +21,125 @@ import kotlin.math.sign
 
 /**
  * Holds faces of [part] as their constraints ask, among [bodies] as they are where each constraint stands: turns the
- * face a constraint moves parallel to the one it holds to, or moves it along its normal to the distance asked. One
- * that cannot hold is [refuse]d, saying why.
+ * face a constraint moves parallel to the one it holds to, moves it along its normal to the distance asked, carries a
+ * round face onto another's axis or to touch a face, or makes a round face the size asked. One that cannot hold is
+ * [refuse]d, saying why.
  */
 internal class Constraining(private val part: Part, private val tolerance: Tolerance, private val refuse: (Problem) -> Nothing) {
-    /** The bodies with [definition]'s face moved or turned to hold, [distance] millimetres away for a distance. */
-    fun held(definition: FaceConstraintFeature, distance: Double, bodies: Map<BodyId, Body>): Map<BodyId, Body> {
-        val held = flat(definition.held, bodies.values.firstNotNullOfOrNull { it.named(definition.held) })
+    /** The bodies with [definition]'s face moved or turned to hold, to [size] millimetres where it holds to a size. */
+    fun held(definition: FaceConstraintFeature, size: Double, bodies: Map<BodyId, Body>): Map<BodyId, Body> {
+        val held = found(definition.held, bodies.values.firstNotNullOfOrNull { it.named(definition.held) })
         val moving = bodies.filterKeys { definition.body == null || it == definition.body }
-            .mapNotNull { (id, body) -> body.named(definition.moved)?.let { id to flat(definition.moved, it) } }.toMap()
+            .mapNotNull { (id, body) -> body.named(definition.moved)?.let { id to it } }.toMap()
         if (moving.isEmpty()) refuse(Problem("the face it moves, ${name(definition.moved)}, is not there", remedy = RESTORE))
         return moving.mapValues { (id, face) ->
             val body = bodies.getValue(id)
             when (definition.holds) {
-                FaceConstraintKind.PARALLEL -> parallel(body, face, held)
-                FaceConstraintKind.DISTANCE -> apart(definition, body, face, held, distance)
-                FaceConstraintKind.COINCIDENT -> apart(definition, body, face, held, 0.0)
+                FaceConstraintKind.PARALLEL -> parallel(body, flat(face), flat(held))
+                FaceConstraintKind.DISTANCE -> apart(definition, body, flat(face), flat(held), size)
+                FaceConstraintKind.COINCIDENT -> apart(definition, body, flat(face), flat(held), 0.0)
+                FaceConstraintKind.CONCENTRIC -> concentric(definition, body, round(face), round(held))
+                FaceConstraintKind.TANGENT -> tangent(definition, body, face, held)
+                FaceConstraintKind.RADIUS -> sized(body, round(face), size)
+                FaceConstraintKind.DIAMETER -> sized(body, round(face), size / 2.0)
             }
         }
     }
+
+    /** Round [face] of [body] carried across, so its axis lies on [held]'s; refused where the two axes are not parallel. */
+    private fun concentric(definition: FaceConstraintFeature, body: Body, face: Face, held: Face): Body {
+        val (axis, heldAxis) = (face.surface as Cylinder).frame to (held.surface as Cylinder).frame
+        if (!along(axis.z, heldAxis.z)) notParallel(definition, face, held, "so no one axis runs through both")
+        return shifted(body, face, across(heldAxis.origin - axis.origin, axis.z))
+    }
+
+    /**
+     * [face] of [body] moved to touch [held] along a line: a flat face moved along its normal to lie the radius from a
+     * round face's axis, a round face carried across to lie its radius from a flat face, or from another round face's
+     * side, on the side each lies on now.
+     */
+    private fun tangent(definition: FaceConstraintFeature, body: Body, face: Face, held: Face): Body {
+        val flat = face.surface is Plane
+        val round = face.surface is Cylinder
+        val heldRound = held.surface is Cylinder
+        return when {
+            flat && heldRound -> touchingPlane(definition, body, face, held)
+            round && held.surface is Plane -> touchingRound(definition, body, face, held, (face.surface as Cylinder).radius)
+            round && heldRound -> touchingSide(definition, body, face, held)
+            else -> refuse(
+                Problem(
+                    "${name(definition.moved)} and ${name(definition.held)} cannot touch along a line: one must be round",
+                    faces = listOf(face.name, held.name),
+                    remedy = "make a round face tangent to a flat face or to another round face",
+                ),
+            )
+        }
+    }
+
+    /** Flat [face] moved along its normal so the axis of round [held] lies its radius from it. */
+    private fun touchingPlane(definition: FaceConstraintFeature, body: Body, face: Face, held: Face): Body {
+        val cylinder = held.surface as Cylinder
+        val middle = middleOf(face)
+        val normal = face.normalAt(middle)
+        if (abs(normal dot cylinder.frame.z) > tolerance.angular) notParallel(definition, face, held, "so it cannot touch along a line")
+        val now = (cylinder.frame.origin - middle) dot normal
+        return moved(body, face, now - side(now) * cylinder.radius)
+    }
+
+    /** Round [face] carried across so its axis lies [radius] from flat [held], on the side it lies on now. */
+    private fun touchingRound(definition: FaceConstraintFeature, body: Body, face: Face, held: Face, radius: Double): Body {
+        val axis = (face.surface as Cylinder).frame
+        val middle = middleOf(held)
+        val normal = held.normalAt(middle)
+        if (abs(normal dot axis.z) > tolerance.angular) notParallel(definition, face, held, "so it cannot touch along a line")
+        val now = (axis.origin - middle) dot normal
+        return shifted(body, face, normal * (side(now) * radius - now))
+    }
+
+    /** Round [face] carried straight away from or toward round [held] till their sides touch, outside each other. */
+    private fun touchingSide(definition: FaceConstraintFeature, body: Body, face: Face, held: Face): Body {
+        val (cylinder, heldCylinder) = face.surface as Cylinder to held.surface as Cylinder
+        if (!along(cylinder.frame.z, heldCylinder.frame.z)) notParallel(definition, face, held, "so they cannot touch along a line")
+        val apart = across(cylinder.frame.origin - heldCylinder.frame.origin, cylinder.frame.z)
+        if (apart.length <= tolerance.linear) {
+            refuse(
+                Problem(
+                    "${name(definition.moved)} shares its axis with ${name(definition.held)}, so no one way leads to touching",
+                    faces = listOf(face.name, held.name),
+                    remedy = "move one off the other's axis first",
+                ),
+            )
+        }
+        return shifted(body, face, apart.normalized() * (cylinder.radius + heldCylinder.radius - apart.length))
+    }
+
+    /** Round [face] of [body] made [radius] across from its axis: its wall moved out or in, the way that takes. */
+    private fun sized(body: Body, face: Face, radius: Double): Body {
+        val cylinder = face.surface as Cylinder
+        if (radius <= tolerance.linear) {
+            refuse(Problem("a round face needs a size above nothing", faces = listOf(face.name), remedy = "ask for a size above 0"))
+        }
+        val on = face.edges.first().midpoint
+        val outward = across(on - cylinder.frame.origin, cylinder.frame.z).normalized()
+        // A hole's wall faces its axis, a boss's away from it: moved out, the one grows and the other narrows.
+        return moved(body, face, (radius - cylinder.radius) * side(face.normalAt(on) dot outward))
+    }
+
+    private fun moved(body: Body, face: Face, step: Double): Body =
+        if (abs(step) <= tolerance.linear) body else kernel(face, Shells.moveFace(body, face.name, step, tolerance))
+
+    private fun shifted(body: Body, face: Face, by: Vec3): Body =
+        if (by.length <= tolerance.linear) body else kernel(face, Shells.shiftFace(body, face.name, by, tolerance))
+
+    private fun along(a: Vec3, b: Vec3): Boolean = (a cross b).length <= tolerance.angular
+
+    private fun notParallel(definition: FaceConstraintFeature, face: Face, held: Face, so: String): Nothing = refuse(
+        Problem(
+            "${name(definition.moved)} does not run along ${name(definition.held)}, $so",
+            faces = listOf(face.name, held.name),
+            remedy = "turn one to run along the other first",
+        ),
+    )
 
     /** [face] of [body] turned so its plane runs parallel to [held]'s, the nearer of its two ways. */
     private fun parallel(body: Body, face: Face, held: Face): Body {
@@ -85,18 +186,27 @@ internal class Constraining(private val part: Part, private val tolerance: Toler
         )
     }
 
-    /** [face], the one [reference] names, where it is flat; refused where it is not there or not flat. */
-    private fun flat(reference: FaceReference, face: Face?): Face = when {
-        face == null -> refuse(Problem("the face it holds to, ${name(reference)}, is not there", remedy = RESTORE))
-        face.surface !is Plane -> refuse(
-            Problem(
-                "${name(reference)} is not flat: only flat faces are held to each other yet",
-                faces = listOf(face.name),
-                remedy = "constrain flat faces",
-            ),
-        )
-        else -> face
-    }
+    /** [face], the one [reference] names; refused where it is not there. */
+    private fun found(reference: FaceReference, face: Face?): Face =
+        face ?: refuse(Problem("the face it holds to, ${name(reference)}, is not there", remedy = RESTORE))
+
+    /** [face] where it is flat; refused where it is not. */
+    private fun flat(face: Face): Face = face.takeIf { it.surface is Plane } ?: refuse(
+        Problem(
+            "${name(FaceReference(face.name.value))} is not flat: this holds flat faces",
+            faces = listOf(face.name),
+            remedy = "constrain flat faces, or round faces as concentric, tangent or by their size",
+        ),
+    )
+
+    /** [face] where it is round, a cylinder; refused where it is not. */
+    private fun round(face: Face): Face = face.takeIf { it.surface is Cylinder } ?: refuse(
+        Problem(
+            "${name(FaceReference(face.name.value))} is not round: this holds round faces",
+            faces = listOf(face.name),
+            remedy = "pick a round face, a hole or a boss",
+        ),
+    )
 
     private fun name(face: FaceReference) = Names.ofFace(part, face.value)
 }
@@ -108,6 +218,11 @@ private fun middleOf(face: Face): Vec3 {
     val corners = face.edges.map { it.startVertex.position }
     return corners.fold(Vec3.ZERO) { sum, corner -> sum + corner } / corners.size.coerceAtLeast(1).toDouble()
 }
+
+/** [v] without its part along [axis]: how far across the axis it goes. */
+private fun across(v: Vec3, axis: Vec3): Vec3 = v - axis * (v dot axis)
+
+private fun side(value: Double): Double = if (value < 0.0) -1.0 else 1.0
 
 private fun dittocad.kernel.topology.Edge.direction(): Vec3 = (endVertex.position - startVertex.position).normalized()
 

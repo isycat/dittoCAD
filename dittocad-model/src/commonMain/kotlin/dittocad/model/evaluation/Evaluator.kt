@@ -61,7 +61,6 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
-import dittocad.model.document.FaceConstraintKind
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
@@ -850,7 +849,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             is FaceConstraintFeature -> modified(
                 Constraining(run.part, tolerance) { throw FeatureFailure(it) }.held(
                     definition,
-                    if (definition.holds == FaceConstraintKind.DISTANCE) length(definition.distance, "distance") else 0.0,
+                    if (definition.holds.sized) length(definition.distance, definition.holds.word) else 0.0,
                     bodies,
                 ),
             )

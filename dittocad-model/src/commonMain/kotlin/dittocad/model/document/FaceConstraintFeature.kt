@@ -5,7 +5,8 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
- * Face [moved] held to face [held] as [holds] says: parallel to it, at [distance] from it, or in its plane. Each time the
+ * Face [moved] held to face [held] as [holds] says: parallel to it, at [distance] from it, in its plane, on its axis or
+ * touching it; or, where [holds] is a size, a round face [moved] (and [held], the same) held at [distance] across. Each time the
  * part is made it measures the two as they are where it stands among the features and turns or moves [moved] by what
  * that takes, nothing added and nothing cut, so it holds through any change made before it. Where [body] is named,
  * only that body's face moves.
@@ -20,7 +21,7 @@ data class FaceConstraintFeature(
     val body: BodyId? = null,
 ) : FeatureDefinition {
 
-    override fun namesRead(scripts: Frontend?): Set<String> = if (holds == FaceConstraintKind.DISTANCE) namesIn(distance) else emptySet()
+    override fun namesRead(scripts: Frontend?): Set<String> = if (holds.sized) namesIn(distance) else emptySet()
 
     override val facesMoved: List<FaceReference> get() = listOf(moved)
 
@@ -30,15 +31,31 @@ data class FaceConstraintFeature(
         takeIf { (reference as? FeatureReference.Face)?.face.let { it != held && it != moved } }
 }
 
-/** How a face constraint holds one face to another, by the word it is called. */
+/** How a face constraint holds one face to another, by the word it is called; [sized] where it holds to a size it is given. */
 @Serializable
-enum class FaceConstraintKind(val word: String) {
+enum class FaceConstraintKind(val word: String, val sized: Boolean = false, val single: Boolean = false) {
     @SerialName("parallel")
     PARALLEL("parallel"),
 
     @SerialName("distance")
-    DISTANCE("distance"),
+    DISTANCE("distance", sized = true),
 
     @SerialName("coincident")
     COINCIDENT("coincident"),
+
+    /** A round face's axis on another's. */
+    @SerialName("concentric")
+    CONCENTRIC("concentric"),
+
+    /** A round face touching a flat face or another round face along a line. */
+    @SerialName("tangent")
+    TANGENT("tangent"),
+
+    /** A round face held at a radius: one face, held and moved alike. */
+    @SerialName("radius")
+    RADIUS("radius", sized = true, single = true),
+
+    /** A round face held at a diameter: one face, held and moved alike. */
+    @SerialName("diameter")
+    DIAMETER("diameter", sized = true, single = true),
 }

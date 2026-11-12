@@ -61,6 +61,9 @@ class PartView(internal val session: Session) {
     /** How many steps handle drags have taken, each an edit: once a frame at most, however fast the pointer reports. */
     internal var handleSteps = 0
 
+    /** A held handle's steps, each an edit, at most once a frame, the pointer's latest place winning. */
+    internal val handleFrames = PerFrame()
+
     /** The camera as the view opened, before the model was evaluated. */
     internal val openedOn = camera
 

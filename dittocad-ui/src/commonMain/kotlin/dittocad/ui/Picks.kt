@@ -10,6 +10,8 @@ import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 import dittocad.viewport.VertexKey
 import dittocad.viewport.Work
+import kotlinx.coroutines.yield
+import kotlin.math.tan
 
 /** What the pointer is on in the viewport: a vertex, an edge, a face, or construction geometry. */
 sealed interface Pick {
@@ -34,6 +36,15 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     /** One body's edges and vertices, kept for the next scene while the body is drawn as it was. */
     private class BodyPicks(val body: SceneBody, val edges: List<Drawn>, val vertices: Map<VertexKey, List<FaceKey>>) {
         val byEdge: Map<EdgeKey, Drawn> by lazy { edges.associateBy { it.key } }
+
+        // Its corners and the pieces of its edges in trees that hold for every view, made when the pointer first asks.
+        val corners: List<Map.Entry<VertexKey, List<FaceKey>>> by lazy { vertices.entries.toList() }
+        val cornerTree by lazy { SightTree.ofPoints(corners.map { it.key.vertex.position }) }
+        private val pieceEdges by lazy { edges.flatMapIndexed { index, drawn -> List(drawn.points.size - 1) { index } }.toIntArray() }
+        val pieceTree by lazy { SightTree.ofPieces(edges.flatMap { it.points.zipWithNext() }) }
+
+        /** The index in [edges] of the edge piece [piece] is of. */
+        fun edgeOf(piece: Int): Int = pieceEdges[piece]
     }
 
     /** The edges, faces and vertices indexed, and the vertices, pieces of edges and candidates weighed for a pick. */
@@ -78,6 +89,18 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     /** [key] as it is drawn, or null where it is not in the scene. */
     fun drawn(key: EdgeKey): Drawn? = kept[key.body]?.byEdge?.get(key)
 
+    /**
+     * Makes every body's corner and edge trees ahead of the pointer, a body at a time, letting other work run between:
+     * the first hover after a change finds them made.
+     */
+    suspend fun warm() {
+        byBody.forEach { body ->
+            body.cornerTree
+            body.pieceTree
+            yield()
+        }
+    }
+
     /** The faces [edge] bounds. */
     fun facesOf(edge: EdgeKey): List<FaceKey> = drawn(edge)?.faces.orEmpty()
 
@@ -86,37 +109,74 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
      * [edgeReach], else the face under it; only what is seen and on a face [reach] lets the pointer reach.
      */
     fun pickAt(pixel: Offset, aim: Aim, reach: (FaceKey) -> Boolean, vertexReach: Float, edgeReach: Float): Pick? =
-        verticesNear(pixel, aim, reach, vertexReach).firstOrNull()?.let(Pick::OnVertex)
-            ?: edgesNear(pixel, aim, reach, edgeReach).firstOrNull()?.let(Pick::OnEdge)
+        seenVertices(pixel, aim, reach, vertexReach).firstOrNull()?.let(Pick::OnVertex)
+            ?: seenEdges(pixel, aim, reach, edgeReach).firstOrNull()?.let(Pick::OnEdge)
             ?: aim.picking.faceAt(aim.rayAt(pixel))?.takeIf(reach)?.let(Pick::OnFace)
-
-    // The vertices in order, and where the aim last asked after draws them and the edges: made once a camera.
-    // Each body's in turn, never merged into one map: a scene of thousands of corners hashes none of them to be made.
-    private val vertexList by lazy { byBody.flatMap { it.vertices.entries } }
-    private var screen: ScreenIndex? = null
-
-    private fun screenOf(aim: Aim): ScreenIndex = screen?.takeIf { it.aim === aim }
-        ?: ScreenIndex(aim, vertexList.map { it.key.vertex.position }, edges.map { it.points }).also { screen = it }
 
     /** The vertices seen within [vertexReach] pixels of [pixel], on a face [reach] lets the pointer reach, nearest first. */
     fun verticesNear(pixel: Offset, aim: Aim, reach: (FaceKey) -> Boolean, vertexReach: Float): List<VertexKey> =
-        screenOf(aim).verticesNear(pixel, vertexReach).also { work.add(it.size) }.map { vertexList[it] }
+        seenVertices(pixel, aim, reach, vertexReach).toList()
+
+    /**
+     * [verticesNear] as they are asked for: whether each is hidden, a ray cast through the scene, is found only once
+     * those nearer the pointer have been, so a pick of the nearest asks it of as few as can be.
+     */
+    private fun seenVertices(pixel: Offset, aim: Aim, reach: (FaceKey) -> Boolean, vertexReach: Float): Sequence<VertexKey> {
+        val ray = aim.rayAt(pixel)
+        val within = aim.widthAt(vertexReach)
+        val near = byBody.flatMap { body ->
+            val found = ArrayList<Int>()
+            body.cornerTree.near(ray, within) { found += it }
+            found.sorted().map { body.corners[it] }
+        }
+        return near.also { work.add(it.size) }
             .filter { (_, faces) -> faces.any(reach) }
             .mapNotNull { (key, _) -> aim.pixelsFrom(key.vertex.position, pixel)?.takeIf { it <= vertexReach }?.let { key to it } }
-            .filter { aim.visible(it.first.vertex.position) }
             .sortedBy { it.second }
+            .asSequence()
+            .filter { aim.visible(it.first.vertex.position) }
             .map { it.first }
+    }
 
     /** The edges seen within [edgeReach] pixels of [pixel], bounding a face [reach] lets the pointer reach, nearest first. */
-    fun edgesNear(pixel: Offset, aim: Aim, reach: (FaceKey) -> Boolean, edgeReach: Float): List<EdgeKey> {
+    fun edgesNear(pixel: Offset, aim: Aim, reach: (FaceKey) -> Boolean, edgeReach: Float): List<EdgeKey> =
+        seenEdges(pixel, aim, reach, edgeReach).toList()
+
+    /**
+     * [edgesNear] as they are asked for, each where its nearest seen point is: the points within reach in order of how
+     * near they are drawn, each asked whether it is hidden only once every nearer one has been.
+     */
+    private fun seenEdges(pixel: Offset, aim: Aim, reach: (FaceKey) -> Boolean, edgeReach: Float): Sequence<EdgeKey> {
         val ray = aim.rayAt(pixel)
-        return screenOf(aim).edgesNear(pixel, edgeReach).map { edges[it] }.filter { it.faces.any(reach) }.mapNotNull { drawn ->
+        val within = aim.widthAt(edgeReach)
+        val near = byBody.flatMap { body ->
+            val found = HashSet<Int>()
+            body.pieceTree.near(ray, within) { found += body.edgeOf(it) }
+            found.sorted().map { body.edges[it] }
+        }
+        return near.filter { it.faces.any(reach) }.flatMap { drawn ->
             work.add(drawn.points.size)
             drawn.points.zipWithNext().mapNotNull { (a, b) -> closestToRay(a, b, ray.origin, ray.direction) }
-                .mapNotNull { point -> aim.pixelsFrom(point, pixel)?.takeIf { it <= edgeReach }?.let { point to it } }
-                .filter { aim.visible(it.first) }
-                .minByOrNull { it.second }?.let { drawn.key to it.second }
-        }.sortedBy { it.second }.map { it.first }
+                .mapNotNull { point -> aim.pixelsFrom(point, pixel)?.takeIf { it <= edgeReach }?.let { Triple(drawn.key, point, it) } }
+        }.sortedBy { it.third }
+            .asSequence()
+            .filter { aim.visible(it.second) }
+            .map { it.first }
+            .distinct()
+    }
+}
+
+/**
+ * How wide [pixels] are in the model at a distance along a ray from the eye: wider the further in a perspective view,
+ * the same everywhere in a parallel one. Generous, as the distance along a ray is at least the depth.
+ */
+private fun Aim.widthAt(pixels: Float): (Double) -> Double {
+    val perPixel = 2.0 * tan(camera.fieldOfView / 2) / size.second
+    return if (camera.orthographic) {
+        val width = pixels * perPixel * camera.distance
+        { width }
+    } else {
+        { distance -> pixels * perPixel * distance }
     }
 }
 

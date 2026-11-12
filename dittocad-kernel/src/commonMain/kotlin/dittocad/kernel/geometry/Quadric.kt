@@ -34,11 +34,22 @@ internal fun Sphere.quadric(origin: Vec3): Quadric {
  * of its zeros, the turning points where a line touches the quadric, the two roots close into one loop. A loop runs
  * with `θ = m - w cos φ` over the span `m ± w` and the root's sign that of `sin φ`, so its parameter is smooth through
  * the turning points.
+ *
+ * The quadric is taken [about] the level of the axis where β has no constant part, the level the curve lies about: D is
+ * the same about any level, but about one a distance L off it is the difference of two numbers the size of L², and
+ * whether surfaces made to touch are found to touch would turn on that difference's last digits.
  */
-internal fun rulingBranches(cylinder: Cylinder, other: Surface, quadric: Quadric, tolerance: Tolerance): SurfaceIntersection.Curves {
+internal fun rulingBranches(
+    cylinder: Cylinder,
+    other: Surface,
+    about: (Vec3) -> Quadric,
+    tolerance: Tolerance,
+): SurfaceIntersection.Curves {
     val q1 = cylinder.frame.x * cylinder.radius
     val q2 = cylinder.frame.y * cylinder.radius
     val w = cylinder.frame.z
+    val level = about(cylinder.frame.origin).let { -(it.b dot w) / (w dot it.m(w)) }
+    val quadric = about(cylinder.frame.origin + w * level)
     val mw = quadric.m(w)
     val a = w dot mw
     val beta = Harmonic(quadric.b dot w, mw dot q1, mw dot q2)
@@ -52,27 +63,11 @@ internal fun rulingBranches(cylinder: Cylinder, other: Surface, quadric: Quadric
     )
     val discriminant = (beta product beta) - gamma * a
     val height = { theta: Double, sign: Double -> (-beta(theta) + sign * sqrt(max(0.0, discriminant(theta)))) / a }
-    val at = { theta: Double, sign: Double -> cylinder.point(Vec2(theta, height(theta, sign))) }
+    val at = { theta: Double, sign: Double -> cylinder.point(Vec2(theta, level + height(theta, sign))) }
+    val deepest = { theta: Double -> cylinder.point(Vec2(theta, level - beta(theta) / a)) }
     val meeting = Meeting(cylinder, other)
-    val zeros = discriminant.zeros()
-    // The two roots at an angle lie 2 √D / a apart: where that comes within the tolerance without reaching zero, they touch.
-    val grazing = discriminant.grazes((a * tolerance.linear / 2).let { it * it }).filter { graze ->
-        zeros.none {
-            abs(wrapped(it.at - graze, -PI, TWO_PI)) <=
-                SAME_ANGLE
-        }
-    }
-    // Two crossings with nothing between them but a sliver thinner than the tolerance are one touching point, which
-    // rounding in the surfaces' places pushed through: an arc of the cylinder that wide rises 2 r sin²(width / 4).
-    val simple = zeros.filterNot { it.double }.map { it.at }
-    val slivers = simple.indices.map { it to (it + 1) % simple.size }.filter { (i, j) ->
-        val width = wrapped(simple[j] - simple[i], 0.0, TWO_PI)
-        i != j && discriminant(simple[i] + width / 2) < 0.0 &&
-            sin(width / QUARTER).let { 2 * cylinder.radius * it * it } <= tolerance.linear
-    }
-    val touchAngles = zeros.filter { it.double && discriminant.bendAt(it.at) > 0.0 }.map { it.at } + grazing +
-        slivers.map { (i, j) -> wrapped(simple[i] + wrapped(simple[j] - simple[i], 0.0, TWO_PI) / 2, 0.0, TWO_PI) }
-    val crossings = simple.filterIndexed { index, _ -> slivers.none { (i, j) -> index == i || index == j } }
+    val turns = Turns(discriminant, cylinder.radius, tolerance) { abs(other.signedDistance(deepest(it))) <= tolerance.linear }
+    val (touchAngles, crossings) = turns.touches to turns.crossings
     val touched = { from: Double, to: Double -> touchAngles.any { wrapped(it, from, TWO_PI) < from + (to - from) } }
     val plain = when {
         crossings.isEmpty() && (discriminant(0.0) <= 0.0 || touchAngles.isNotEmpty()) -> emptyList()
@@ -89,7 +84,7 @@ internal fun rulingBranches(cylinder: Cylinder, other: Surface, quadric: Quadric
             }
     }
     if (touchAngles.isEmpty()) return SurfaceIntersection.Curves(plain)
-    val touches = touchAngles.map { Touch(cylinder, other, cylinder.point(Vec2(it, -beta(it) / a))) }
+    val touches = touchAngles.map { Touch(cylinder, other, deepest(it)) }
     val reached = List(REGION_SAMPLES) { TWO_PI * it / REGION_SAMPLES }.filter { discriminant(it) >= 0.0 }
         .flatMap { listOf(at(it, 1.0), at(it, -1.0)) } + touches.map(Touch::point)
     val box = Aabb.of(reached)
@@ -98,8 +93,51 @@ internal fun rulingBranches(cylinder: Cylinder, other: Surface, quadric: Quadric
     return SurfaceIntersection.Curves(plain + touchingBranches(meeting, touches, region), touches.map(Touch::point))
 }
 
+/**
+ * Where the lines of a cylinder of [radius] touch a quadric, and where they start and stop crossing it, told by the
+ * [discriminant] D of the quadric along them: its [touches] and [crossings], as angles. [shallow] says whether the line at
+ * an angle passes no deeper into the quadric than the tolerance.
+ */
+private class Turns(discriminant: Harmonic, radius: Double, tolerance: Tolerance, shallow: (Double) -> Boolean) {
+    private val zeros = discriminant.zeros()
+
+    // Where D comes down to a minimum without reaching zero, the line there passes through the quadric, deepest midway
+    // between its two roots. No deeper than the tolerance, the surfaces touch there as nearly as their places are known:
+    // rounding pushed one a little way into the other. The depth is what tells, not how far apart the roots lie, which
+    // is 2 √(2 R depth) for a quadric of radius R: thousands of times the rounding that caused it.
+    private val grazing = discriminant.grazes(shallow).filter { graze ->
+        zeros.none { abs(wrapped(it.at - graze, -PI, TWO_PI)) <= SAME_ANGLE }
+    }
+
+    // Two crossings with nothing between them but a sliver thinner than the tolerance are one touching point, which
+    // rounding in the surfaces' places pulled apart: an arc of the cylinder that wide rises 2 r sin²(width / 4).
+    private val simple = zeros.filterNot { it.double }.map { it.at }
+    private val slivers = simple.indices.map { it to (it + 1) % simple.size }.filter { (i, j) ->
+        val width = wrapped(simple[j] - simple[i], 0.0, TWO_PI)
+        i != j && discriminant(simple[i] + width / 2) < 0.0 && sin(width / QUARTER).let { 2 * radius * it * it } <= tolerance.linear
+    }
+
+    // A touch is where D is least. A double zero, and a sliver's two ends, are found only to about the square root of
+    // D's rounding; the minimum beside it is a plain root of D's rate, found as closely as a crossing is.
+    private val minima = discriminant.minima()
+
+    private fun least(angle: Double, within: Double): Double =
+        minima.minByOrNull { abs(wrapped(it - angle, -PI, TWO_PI)) }?.takeIf { abs(wrapped(it - angle, -PI, TWO_PI)) <= within } ?: angle
+
+    val touches: List<Double> = zeros.filter { it.double && discriminant.bendAt(it.at) > 0.0 }.map { least(it.at, NEAR_LEAST) } + grazing +
+        slivers.map { (i, j) ->
+            val half = wrapped(simple[j] - simple[i], 0.0, TWO_PI) / 2
+            least(wrapped(simple[i] + half, 0.0, TWO_PI), half)
+        }
+
+    val crossings: List<Double> = simple.filterIndexed { index, _ -> slivers.none { (i, j) -> index == i || index == j } }
+}
+
 private const val REGION_SAMPLES = 64
 private const val QUARTER = 4.0
+
+/** How far from D's minimum a double zero may be found: well over the cube root of D's rounding, where a zero of order three lies. */
+private const val NEAR_LEAST = 1e-4
 
 /** Angles this close are one: a minimum found beside a zero is that zero. */
 private const val SAME_ANGLE = 1e-6

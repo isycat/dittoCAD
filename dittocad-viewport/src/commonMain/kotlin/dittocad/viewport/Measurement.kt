@@ -52,7 +52,7 @@ private fun nearestPair(from: List<FaceMesh>, to: List<FaceMesh>): Triple<Double
 }
 
 /** The point of triangle (a, b, c) nearest [p]: its projection onto the plane when that falls inside, else the nearest edge point. */
-private fun closestOnTriangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3): Vec3 {
+internal fun closestOnTriangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3): Vec3 {
     val normal = (b - a) cross (c - a)
     val area = normal dot normal
     if (area > 0.0) {
@@ -63,7 +63,7 @@ private fun closestOnTriangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3): Vec3 {
     return listOf(closestOnSegment(p, a, b), closestOnSegment(p, b, c), closestOnSegment(p, c, a)).minBy { it.distanceTo(p) }
 }
 
-private fun closestOnSegment(p: Vec3, a: Vec3, b: Vec3): Vec3 {
+internal fun closestOnSegment(p: Vec3, a: Vec3, b: Vec3): Vec3 {
     val along = b - a
     val length = along dot along
     if (length == 0.0) return a
@@ -93,7 +93,7 @@ fun nearestOf(a: FaceMesh, b: FaceMesh, meshTolerance: Double, tolerance: Tolera
  * Where on [face] a nearest point near [near] may lie, each as the nearest point of it to a point: inside, on its
  * surface; on its boundary, on one of its two edges nearest [near]; at a corner, its corner nearest [near].
  */
-private fun placesOn(face: Face, near: Vec3): List<(Vec3) -> Vec3> {
+internal fun placesOn(face: Face, near: Vec3): List<(Vec3) -> Vec3> {
     val surface = face.surface
     val edges = face.edges.distinct().sortedBy { footOn(it)(near).distanceTo(near) }.take(EDGES_TRIED).map(::footOn)
     val corner = face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.minByOrNull { it.distanceTo(near) }
@@ -103,7 +103,7 @@ private fun placesOn(face: Face, near: Vec3): List<(Vec3) -> Vec3> {
 private fun footOn(edge: Edge): (Vec3) -> Vec3 = { edge.curve.point(edge.curve.parameter(it)) }
 
 /** The pair [onA] and [onB] settle on, each the nearest point to the other, from [start]; null where they do not settle. */
-private fun settle(onA: (Vec3) -> Vec3, onB: (Vec3) -> Vec3, start: Vec3): Pair<Vec3, Vec3>? {
+internal fun settle(onA: (Vec3) -> Vec3, onB: (Vec3) -> Vec3, start: Vec3): Pair<Vec3, Vec3>? {
     var p = onA(start)
     var q = onB(p)
     repeat(SETTLE_STEPS) {
@@ -118,7 +118,7 @@ private fun settle(onA: (Vec3) -> Vec3, onB: (Vec3) -> Vec3, start: Vec3): Pair<
 }
 
 /** Whether [point] lies on [face]: on its surface and not outside its bounds. */
-private fun on(face: Face, point: Vec3, tolerance: Tolerance): Boolean =
+internal fun on(face: Face, point: Vec3, tolerance: Tolerance): Boolean =
     kotlin.math.abs(face.surface.signedDistance(point)) <= tolerance.linear && face.locate(point, tolerance) != Containment.OUTSIDE
 
 // A face's two nearest edges are tried, enough for a corner where two meet; points moved less than this, in

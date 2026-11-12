@@ -117,19 +117,21 @@ internal val Face.extent: Aabb
 /**
  * How far each edge of [face] strays from its surface, in millimetres. On a B-spline surface it is the furthest of the
  * points the edge is drawn through to find the face's rim, their parameters known already; elsewhere it is taken at
- * the edge's middle, and at its quarters too where a file fitted its curve.
+ * the edge's middle, and where a file fitted its curve at the middle of each piece of it: a fitted curve passes
+ * through the points it was fitted to, where its pieces meet, and lies furthest from the surface between them.
  */
 internal fun straysOf(face: Face): Map<Edge, Double> = if (face.surface is BSplineSurface) {
     face.rim.strays
 } else {
     face.edges.associateWith { edge ->
-        val gauged = if (edge.curve is BSplineCurve) edge.samples(GAUGED_STEPS).drop(1).dropLast(1) else listOf(edge.midpoint)
+        val gauged =
+            (edge.curve as? BSplineCurve)?.let { curve ->
+                curve.pieces(edge.start, edge.end).zipWithNext { a, b -> curve.point((a + b) / 2) }
+            }
+                ?: listOf(edge.midpoint)
         gauged.maxOf { abs(face.surface.signedDistance(it)) }
     }
 }
-
-/** Into how many steps a fitted edge is cut to gauge how far it strays from a face. */
-private const val GAUGED_STEPS = 4
 
 /** How many times the tolerance a point lies from a B-spline surface before it is no point of a face on it. */
 private const val OFF_SURFACE = 1000.0
@@ -150,15 +152,24 @@ private fun Torus.turningPoints(axis: Vec3): List<Vec3> {
 }
 
 /** Whether [p], near this face's surface, lies inside the face, on its boundary or outside it. */
-fun Face.locate(p: Vec3, tolerance: Tolerance): Containment {
-    if (edges.any { it.bounds.contains(p, tolerance.linear) && it.distanceTo(p) <= tolerance.linear }) return Containment.BOUNDARY
+fun Face.locate(p: Vec3, tolerance: Tolerance): Containment = when {
+    edges.any { it.bounds.contains(p, tolerance.linear) && it.distanceTo(p) <= tolerance.linear } -> Containment.BOUNDARY
+    holds(p, tolerance) -> Containment.INSIDE
+    else -> Containment.OUTSIDE
+}
+
+/**
+ * Whether [p], near this face's surface, lies within the face's boundary, however near an edge: by the edges that
+ * cross a line through it across the face, counted beyond it.
+ */
+internal fun Face.holds(p: Vec3, tolerance: Tolerance): Boolean {
     val uv = surface.parameters(p)
     // A set-back corner's face is its whole patch.
-    (surface as? SetbackPatch)?.let { return if (it.inside(uv)) Containment.INSIDE else Containment.OUTSIDE }
+    (surface as? SetbackPatch)?.let { return it.inside(uv) }
     if (surface is BSplineSurface) {
         // A curve traced along one smooth piece of it runs on past a crease, off the surface: no point of that is in the face.
         val onSurface = surface.point(uv).distanceTo(p) <= tolerance.linear * OFF_SURFACE
-        return if (onSurface && rim.crossings(uv.x).count { it > uv.y } % 2 == 1) Containment.INSIDE else Containment.OUTSIDE
+        return onSurface && rim.crossings(uv.x).count { it > uv.y } % 2 == 1
     }
     val scan = surface.scan(surface.scanLevel(uv))
     val height = scan.height(p)
@@ -168,7 +179,7 @@ fun Face.locate(p: Vec3, tolerance: Tolerance): Containment {
     val beyond = edges.filterNot { scan.clears(it.bounds, tolerance.linear) }.sumOf { edge ->
         edge.crossings(scan).count { if (up) it > height else it < height }
     }
-    return if (beyond % 2 == 1) Containment.INSIDE else Containment.OUTSIDE
+    return beyond % 2 == 1
 }
 
 /**
@@ -230,6 +241,29 @@ internal class ParameterRim(private val surface: Surface, private val pieces: Li
 
     private val low = pieces.minOf { minOf(it.start.x, it.end.x) }
     private val high = pieces.maxOf { maxOf(it.start.x, it.end.x) }
+
+    /** The least u and v the boundary is drawn at, and the greatest. */
+    val reach: Pair<Vec2, Vec2> =
+        Vec2(low, pieces.minOf { minOf(it.start.y, it.end.y) }) to Vec2(high, pieces.maxOf { maxOf(it.start.y, it.end.y) })
+
+    /** The whole turns of the surface each loop closes on from where it began: none on a surface that does not repeat. */
+    val turns: List<Int> get() = pieces.mapNotNull { it.closing?.turns }
+
+    /**
+     * The u the boundary is drawn at along [coedge], running on round its loop: at a parameter of its curve, the turn
+     * of the point's own u nearest the piece drawn there. A seam's two uses run opposite ways, and are told apart so.
+     */
+    fun drawnU(coedge: Coedge): (t: Double, raw: Double) -> Double {
+        val period = surface.periodU ?: return { _, raw -> raw }
+        val onward = coedge.endParameter >= coedge.startParameter
+        val own = pieces.filter { it.curve === coedge.edge.curve && (it.to >= it.from) == onward }
+        return { t, raw ->
+            val piece = own.firstOrNull { (t - it.from) * (t - it.to) <= 0.0 } ?: own.minBy { minOf(abs(t - it.from), abs(t - it.to)) }
+            val share = if (piece.to == piece.from) 0.0 else (t - piece.from) / (piece.to - piece.from)
+            val drawn = piece.start.x + (piece.end.x - piece.start.x) * share
+            wrapped(raw, drawn - period / 2.0, period)
+        }
+    }
 
     /** The v of each point where the boundary crosses the line of constant [u], a piece's lower end counted with it. */
     fun crossings(u: Double): List<Double> {

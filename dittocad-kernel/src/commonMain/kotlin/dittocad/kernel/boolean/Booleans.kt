@@ -122,7 +122,8 @@ private class BooleanOperation(
      * cut lie one inside and one outside: two that lie alike were reached round the end of a cut that was not found,
      * and the solid they would make is the whole operand or nothing of it. That is said with the faces the side was
      * passed along from one to the other, what was found where the one [other] passes through meets it, and where a
-     * cut ends with nothing to carry it on.
+     * cut ends with nothing to carry it on. A piece no point of its own proves, as one narrower than twice the tolerance
+     * between two such cuts, lies the other way from a proven piece across one of them ([acrossACut]).
      */
     private fun sides(pieces: List<Face>, whole: Body, other: Body, arrangement: Arrangement): Map<Face, Side> {
         val cuts = arrangement.cutEdges
@@ -147,15 +148,17 @@ private class BooleanOperation(
                     }
             }
         }
+        val give = { seed: Face, side: Side -> if (spreading) spread(seed, side) else sides[seed] = side }
         val unproven = ArrayList<Face>()
         pieces.forEach { seed ->
             if (seed in sides) return@forEach
             when (val side = sideOf(seed, other)) {
                 null -> unproven += seed
-                Side.INSIDE, Side.OUTSIDE -> if (spreading) spread(seed, side) else sides[seed] = side
+                Side.INSIDE, Side.OUTSIDE -> give(seed, side)
                 else -> sides[seed] = side
             }
         }
+        generateSequence { acrossACut(unproven, sides, byEdge, arrangement) }.forEach { (piece, side) -> give(piece, side) }
         unproven.firstOrNull { it !in sides }?.let(::unclassifiable)
         arrangement.throughEdges.firstNotNullOfOrNull { edge -> byEdge[edge]?.takeIf { it.size == 2 && alike(sides[it[0]], sides[it[1]]) } }
             ?.let { unparted(it, passedAlong(it, passedFrom), arrangement, whole, other) }
@@ -163,6 +166,26 @@ private class BooleanOperation(
     }
 
     private fun alike(one: Side?, other: Side?): Boolean = one == other && (one == Side.INSIDE || one == Side.OUTSIDE)
+
+    /**
+     * The first of [unproven] with no side yet that lies across a cut from a piece with one, where a face of the other
+     * solid passes through both, and the side that gives it: inside where that piece is outside, outside where it is
+     * inside. Null where none is left that such a neighbour proves.
+     */
+    private fun acrossACut(
+        unproven: List<Face>,
+        sides: Map<Face, Side>,
+        byEdge: Map<Edge, List<Face>>,
+        arrangement: Arrangement,
+    ): Pair<Face, Side>? = unproven.filter { it !in sides }.firstNotNullOfOrNull { piece ->
+        piece.edges.filter { it in arrangement.throughEdges }.flatMap(byEdge::getValue).firstNotNullOfOrNull { beside ->
+            when (sides[beside]) {
+                Side.INSIDE -> piece to Side.OUTSIDE
+                Side.OUTSIDE -> piece to Side.INSIDE
+                else -> null
+            }
+        }
+    }
 
     /** The faces a side was passed along from one of [beside] to the other, or none where each was given its own. */
     private fun passedAlong(beside: List<Face>, passedFrom: Map<Face, Face>): List<Face> {

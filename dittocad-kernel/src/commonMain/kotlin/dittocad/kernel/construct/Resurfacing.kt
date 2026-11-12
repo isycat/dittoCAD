@@ -19,6 +19,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.offset
@@ -499,7 +500,14 @@ internal class Resurfacing(
     private fun runsAlong(curve: Curve, edge: Edge, at: Vec3): Boolean =
         (curve.derivative(curve.parameter(at)) dot edge.curve.derivative(edge.parameterOf(at))) >= 0.0
 
-    /** [curve] from [start] to [end], or once round from [start] for a closed edge, by its parameters. */
+    /**
+     * [curve] from [start] to [end], or once round from [start] for a closed edge, by its parameters.
+     *
+     * A branch that comes back to the touching point it left has that point at both ends of its span, and nothing
+     * about the point says which is meant. An edge runs the way its curve's parameter does, so an end of it that lies
+     * there is the branch's start where the edge starts and the branch's end where the edge ends: by the other the edge
+     * would run the long way round the loop, and backwards.
+     */
     private fun spanOf(curve: Curve, start: Vec3, end: Vec3, closed: Boolean): Triple<Curve, Double, Double> {
         val from = curve.parameter(start)
         val period = curve.period
@@ -508,7 +516,15 @@ internal class Resurfacing(
             period != null -> from + wrapped(curve.parameter(end) - from, 0.0, period)
             else -> curve.parameter(end)
         }
-        return Triple(curve, from, to)
+        val loop = (curve as? TouchingBranch)?.takeIf { !closed && it.point(0.0).distanceTo(it.point(it.span)) <= tolerance.linear }
+            ?: return Triple(curve, from, to)
+        val joint = loop.point(0.0)
+        val there = { p: Vec3 -> p.distanceTo(joint) <= tolerance.linear * ENDS }
+        return when {
+            there(start) && !there(end) -> Triple(curve, 0.0, to)
+            there(end) && !there(start) -> Triple(curve, from, loop.span)
+            else -> Triple(curve, from, to)
+        }
     }
 
     /** [curve] run the other way, its parameter negated: a line, a circle or an ellipse; null for any other. */

@@ -271,16 +271,27 @@ private fun squareCircleCylinderRoots(circle: Circle, cylinder: Cylinder, tolera
     }
 }
 
-/** Roots of the signed distance along a smooth curve, tangencies included, by bracketing between sampled extremes. */
+/**
+ * Roots of the signed distance along a smooth curve, tangencies included, by bracketing between sampled extremes. By
+ * the distance's values alone an extreme is placed only to about the square root of their rounding, which for a curve
+ * that touches with a radius of a few millimetres is more than the tolerance, and the vertex put there is not the one
+ * the faces' other edges come to. So an extreme that lies on the surface, a touch, is placed where the distance's rate
+ * along the curve changes sign ([touchNear]).
+ */
 private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): List<Double> {
     val distance = { t: Double -> surface.signedDistance(curve.point(t)) }
+    val rate = { t: Double -> surface.gradient(curve.point(t)) dot curve.derivative(t) }
     val turns = max((end - start) / TWO_PI, 1.0 / ROOT_SAMPLES_PER_TURN)
     val steps = (turns * ROOT_SAMPLES_PER_TURN).toInt() + 1
     val knots = List(steps + 1) { start + (end - start) * it / steps }
     val values = knots.map(distance)
     val extremes = (1 until steps)
         .filter { (values[it] - values[it - 1]) * (values[it + 1] - values[it]) < 0.0 }
-        .map { extreme(distance, knots[it - 1], knots[it + 1], values[it] > values[it - 1]) }
+        .map { index ->
+            val (from, to) = knots[index - 1] to knots[index + 1]
+            val found = extreme(distance, from, to, values[index] > values[index - 1])
+            if (abs(distance(found)) <= tolerance.linear) touchNear(rate, found, from, to) else found
+        }
     val breaks = (knots + extremes).sorted()
     val roots = breaks.zipWithNext().mapNotNull { (a, b) ->
         val fa = distance(a)
@@ -290,25 +301,48 @@ private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surf
             else -> null
         }
     } + listOfNotNull(breaks.last().takeIf { abs(distance(it)) <= tolerance.linear })
-    return deduplicated(roots, curve, tolerance, distance, end)
+    return deduplicated(roots, curve, tolerance, distance, Span(start, end, extremes.toSet()))
 }
 
 /**
- * [roots] in order, each contact once. Two within the tolerance of each other are one. So are two a little further
- * apart, up to [TOUCH_REACH] tolerances, between which the curve stays on the surface: a touch is found where the
- * distance is least, by its values alone, and so only to about the square root of the rounding error, which for a
- * circle of 1 mm is already more than the tolerance; found again at the span's [end], or at a knot, the same touch
- * would stand twice, a sliver of an edge between. Of such a pair the one at the span's end is kept, where a corner is.
+ * Where [rate], the rate of a distance along a curve, changes sign near [found], an extreme of the distance placed by
+ * its values between [from] and [to]: a plain root of the rate, placed as closely as a crossing is. It is sought
+ * between points either side of [found], first a billionth of the way to the nearer of [from] and [to] and then further
+ * until the rate's signs differ there; [found] itself where they never do. Near a touch the points lie beside the
+ * surface, where its normal is known; far from one it need not be, as on the axis of a pipe.
  */
-private fun deduplicated(roots: List<Double>, curve: Curve, tolerance: Tolerance, distance: (Double) -> Double, end: Double): List<Double> =
+private fun touchNear(rate: (Double) -> Double, found: Double, from: Double, to: Double): Double {
+    val reach = min(found - from, to - found)
+    val width = generateSequence(reach * FIRST_BRACKET) { it * BRACKET_GROWTH }.takeWhile { it <= reach }
+        .firstOrNull { (rate(found - it) > 0.0) != (rate(found + it) > 0.0) } ?: return found
+    return monotoneRoot(rate, found - width, found + width)
+}
+
+private const val FIRST_BRACKET = 1e-9
+private const val BRACKET_GROWTH = 8.0
+
+/** The span roots are sought over, and the [extremes] of the distance found within it. */
+private class Span(val start: Double, val end: Double, val extremes: Set<Double>)
+
+/**
+ * [roots] in order, each contact once. Two within the tolerance of each other are one. So are two a little further
+ * apart, up to [TOUCH_REACH] tolerances, between which the curve stays on the surface: where a curve touches, rounding
+ * lifts the distance at its extreme through nothing as often as not, and a crossing is then found beside the extreme,
+ * off it by about the square root of that rounding, which for a circle of 1 mm is already more than the tolerance; and
+ * the touch found again at the span's end, or at a knot, would stand twice, a sliver of an edge between. Of such a pair
+ * the one at the span's end is kept, where a corner is; else the extreme, which is where the curve touches, unless the
+ * other is the span's start.
+ */
+private fun deduplicated(roots: List<Double>, curve: Curve, tolerance: Tolerance, distance: (Double) -> Double, span: Span): List<Double> =
     roots.sorted().fold(emptyList()) { kept, root ->
         val last = kept.lastOrNull()
         val apart = last?.let { curve.point(it).distanceTo(curve.point(root)) }
+        val touch = last != null && root in span.extremes && last !in span.extremes && last != span.start
         when {
             last == null || apart == null -> kept + root
-            apart <= tolerance.linear -> kept
+            apart <= tolerance.linear -> if (touch) kept.dropLast(1) + root else kept
             apart <= tolerance.linear * TOUCH_REACH && abs(distance((last + root) / 2)) <= tolerance.linear ->
-                if (root == end) kept.dropLast(1) + root else kept
+                if (root == span.end || touch) kept.dropLast(1) + root else kept
             else -> kept + root
         }
     }

@@ -143,7 +143,7 @@ private fun cylinderSphere(cylinder: Cylinder, sphere: Sphere, tolerance: Tolera
     val offset = sphere.frame.origin - cylinder.frame.origin
     val foot = cylinder.frame.origin + axis * (offset dot axis)
     if (foot.distanceTo(sphere.frame.origin) > tolerance.linear) {
-        return intersectionOrGap { rulingBranches(cylinder, sphere, sphere.quadric(cylinder.frame.origin), tolerance) }
+        return intersectionOrGap { rulingBranches(cylinder, sphere, sphere::quadric, tolerance) }
     }
     val excess = sphere.radius - cylinder.radius
     val circle = { height: Double ->
@@ -236,7 +236,7 @@ private fun crossedCylinders(a: Cylinder, b: Cylinder, tolerance: Tolerance): Su
     val normal = a.frame.z cross b.frame.z
     val skew = ((b.frame.origin - a.frame.origin) dot normal) / normal.length
     if (abs(skew) > tolerance.linear || abs(a.radius - b.radius) > tolerance.linear) {
-        return intersectionOrGap { rulingBranches(a, b, b.quadric(a.frame.origin), tolerance) }
+        return intersectionOrGap { rulingBranches(a, b, b::quadric, tolerance) }
     }
     val meeting = axesMeeting(a, b)
     val ellipses = listOf(a.frame.z - b.frame.z, a.frame.z + b.frame.z).flatMap { bisector ->
