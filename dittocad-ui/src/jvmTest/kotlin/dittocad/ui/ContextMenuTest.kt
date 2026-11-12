@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import dittocad.model.document.FeatureId
+import dittocad.model.document.SketchFeature
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -34,7 +35,7 @@ class ContextMenuTest {
         val session = checkNotNull(workspace.front)
         session.newSketch()
         session.view.sketch.open(null)
-        val sketch = session.part.features.first { it.definition is dittocad.model.document.FeatureDefinition.Sketch }.id
+        val sketch = session.part.features.first { it.definition is dittocad.model.document.SketchFeature }.id
         session.view.select(Selection.Feature(sketch))
         val held = menuGroups(workspace).flatten().map { it.id }.toSet()
         assertTrue((held intersect creates).isEmpty(), "no create actions: $held")

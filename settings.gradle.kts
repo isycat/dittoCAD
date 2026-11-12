@@ -28,6 +28,22 @@ dependencyResolutionManagement {
 // compose-lib, the owner's component library (the tabbed title bar among them), is a submodule built with this build,
 // pinned to the commit cardSTUDIO uses: its published coordinate resolves to the checkout.
 check(file("compose-lib/settings.gradle.kts").isFile) { "compose-lib isn't checked out: run `git submodule update --init`" }
+
+// A submodule checked out behind dev's pin builds against old code, and a merge committed with `git add -u` or
+// `commit -a` then moves the pin back (it reverted dev's compose-lib, 2026-11-12). Such a checkout doesn't build.
+fun git(vararg args: String): String = providers.exec {
+    commandLine("git", *args)
+    isIgnoreExitValue = true
+}.standardOutput.asText.get().trim()
+for (submodule in listOf("compose-lib", "kotl")) {
+    val dev = git("rev-parse", "-q", "--verify", "origin/dev:$submodule").takeIf { it.isNotEmpty() } ?: continue
+    val checkedOut = git("-C", submodule, "rev-parse", "HEAD")
+    val behind = checkedOut != dev && providers.exec {
+        commandLine("git", "-C", submodule, "merge-base", "--is-ancestor", checkedOut, dev)
+        isIgnoreExitValue = true
+    }.result.get().exitValue == 0
+    check(!behind) { "$submodule is checked out at $checkedOut, behind dev's pin $dev: run `git submodule update --init $submodule`" }
+}
 includeBuild("compose-lib") {
     dependencySubstitution {
         substitute(module("com.github.isycat:compose-lib")).using(project(":"))

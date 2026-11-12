@@ -11,9 +11,12 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
+import dittocad.model.document.CodeFeature
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -46,7 +49,7 @@ class ConstructionPicksTest {
     private fun added(): Pair<FeatureId, Datum> {
         val feature = sample.part.features.last()
         assertEquals(Selection.Feature(feature.id), sample.view.selection, "the new one is selected")
-        return feature.id to (feature.definition as FeatureDefinition.Construction).datum
+        return feature.id to (feature.definition as ConstructionFeature).datum
     }
 
     @Test
@@ -63,7 +66,7 @@ class ConstructionPicksTest {
     @Test
     fun aPlaneOnASlantedFaceGoesThroughThreeOfItsPoints() {
         val turned = Session(
-            Part().adding("turned", FeatureDefinition.Code("volume(\"b\", box(10.mm, 10.mm, 10.mm).rotateZ(30.deg))")).first,
+            Part().adding("turned", CodeFeature("volume(\"b\", box(10.mm, 10.mm, 10.mm).rotateZ(30.deg))")).first,
             "turned",
         )
         val side = turned.scene.faces.first { key ->
@@ -71,7 +74,7 @@ class ConstructionPicksTest {
             abs(normal.z) < 1e-9 && abs(abs(normal.x) - 1) > 1e-3
         }
         val datum = assertIs<Datum.ThroughPoints>(ConstructionPicks.planeOn(side))
-        turned.add("plane", FeatureDefinition.Construction(datum))
+        turned.add("plane", ConstructionFeature(datum))
         val placed = turned.evaluation.datums.values.single() as DatumGeometry.Plane
         val normal = (side.face.surface as Plane).frame.z
         assertEquals(1.0, abs(placed.frame.z dot normal), 1e-6, "lying in the face's plane")
@@ -116,25 +119,25 @@ class ConstructionPicksTest {
 
     @Test
     fun aLineRunsBothWaysOrAsARayFromItsPoint() {
-        sample.add("line", FeatureDefinition.Construction(Datum.Line(Axis.X, listOf("5 mm", "0 mm", "0 mm"))))
+        sample.add("line", ConstructionFeature(Datum.Line(Axis.X, listOf("5 mm", "0 mm", "0 mm"))))
         val id = sample.part.features.last().id
         assertFalse((sample.evaluation.datums[id] as DatumGeometry.Line).ray)
         val against = Datum.Line(Axis.X, listOf("5 mm", "0 mm", "0 mm"), Direction.AGAINST)
-        sample.update(id) { it.copy(definition = FeatureDefinition.Construction(against)) }
+        sample.update(id) { it.copy(definition = ConstructionFeature(against)) }
         val ray = sample.evaluation.datums[id] as DatumGeometry.Line
         assertTrue(ray.ray)
         assertEquals(-Vec3.X, ray.direction, "against its axis")
         assertTrue(originHandlesOf(sample.part.feature(id), emptyMap()).isNotEmpty(), "a ray moves by its point")
         val corner = listOf("0 mm", "0 mm", "0 mm")
         val three = Datum.ThroughPoints(listOf(corner, listOf("1 mm", "0 mm", "0 mm"), listOf("0 mm", "1 mm", "0 mm")))
-        sample.add("plane", FeatureDefinition.Construction(three))
+        sample.add("plane", ConstructionFeature(three))
         assertEquals(emptyList(), originHandlesOf(sample.part.features.last(), emptyMap()), "three points have no one origin")
     }
 
     @Test
     fun anExtrusionRunsUpToTheFaceClickedWhileItWaits() = runComposeUiTest {
         // A pin beside the plate, run up to the plate's top.
-        sample.add("pin", FeatureDefinition.Extrude(ProfileDefinition.Circle("4 mm"), "5 mm", origin = listOf("35 mm", "60 mm", "0 mm")))
+        sample.add("pin", ExtrudeFeature(ProfileDefinition.Circle("4 mm"), "5 mm", origin = listOf("35 mm", "60 mm", "0 mm")))
         val pin = sample.part.features.last().id
         val top = sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.top") }
         sample.view.select(Selection.Feature(pin))
@@ -146,7 +149,7 @@ class ConstructionPicksTest {
         }
         waitForIdle()
         assertNull(sample.view.pickingFace, "it stops waiting")
-        val extent = assertIs<Extent.UpToFace>((sample.part.feature(pin).definition as FeatureDefinition.Extrude).extent)
+        val extent = assertIs<Extent.UpToFace>((sample.part.feature(pin).definition as ExtrudeFeature).extent)
         assertEquals("F1.top", extent.link.made)
         assertIs<FeatureOutcome.Done>(sample.evaluation.outcomes[pin])
         assertEquals(20.0, sample.evaluation.bodies.getValue(BodyId(pin.value)).bounds.max.z, 1e-6, "up to the top's plane")

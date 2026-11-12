@@ -1,9 +1,11 @@
 package dittocad.ui
 
 import dittocad.model.document.BodyId
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ShellFeature
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -29,7 +31,7 @@ class ShellDraftCommandTest {
         sample.view.select(Selection.Faces(top))
         assertTrue(workspace.available(Commands.SHELL))
         workspace.runCommand(Commands.SHELL)
-        assertEquals(FeatureDefinition.Shell("2 mm", top.map { FaceReference(it.face.name.value) }), made().definition)
+        assertEquals(ShellFeature("2 mm", top.map { FaceReference(it.face.name.value) }), made().definition)
         assertEquals(Selection.Feature(made().id), sample.view.selection, "selected, its thickness to set")
         assertEquals(emptyList(), sample.evaluation.problems)
     }
@@ -38,7 +40,7 @@ class ShellDraftCommandTest {
     fun aVolumePickedIsHollowedClosedAllRound() {
         sample.view.select(Selection.Feature(plate))
         workspace.runCommand(Commands.SHELL)
-        assertEquals(FeatureDefinition.Shell("2 mm", bodies = listOf(BodyId(plate.value))), made().definition)
+        assertEquals(ShellFeature("2 mm", bodies = listOf(BodyId(plate.value))), made().definition)
         assertEquals(emptyList(), sample.evaluation.problems)
     }
 
@@ -49,7 +51,7 @@ class ShellDraftCommandTest {
         val sides = plateFaces("side")
         sample.view.select(Selection.Faces(sides))
         workspace.runCommand(Commands.DRAFT)
-        assertEquals(FeatureDefinition.Draft(sides.map { FaceReference(it.face.name.value) }, "3 deg"), made().definition)
+        assertEquals(DraftFeature(sides.map { FaceReference(it.face.name.value) }, "3 deg"), made().definition)
         assertEquals(emptyList(), sample.evaluation.problems)
         val sizes = drivenSizes(made(), sample.evaluation.parameters.inScope, sample.view.camera, scene = sample.view.shown)
         assertEquals(listOf(SizeField.ANGLE.label), sizes.map { it.label }, "its angle shown on the model")

@@ -1,12 +1,26 @@
 package dittocad.model.evaluation
 
+import dittocad.model.document.BlendFeature
+import dittocad.model.document.CodeFeature
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.ElementId
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.ImportedFeature
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Part
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
+import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RevolveFeature
+import dittocad.model.document.ShellFeature
+import dittocad.model.document.SketchFeature
+import dittocad.model.document.SweepFeature
 
 /**
  * The part with [element] dissolved (owner report 248): what it held, its features and the elements in it, put in its
@@ -27,25 +41,25 @@ fun Part.dissolving(element: ElementId): Part {
  * that geometry as it is, so it moves with it already.
  */
 internal fun FeatureDefinition.movedBy(by: List<String>): FeatureDefinition = when (this) {
-    is FeatureDefinition.Extrude -> if (profile is ProfileDefinition.Rectangle || profile is ProfileDefinition.Circle) {
+    is ExtrudeFeature -> if (profile is ProfileDefinition.Rectangle || profile is ProfileDefinition.Circle) {
         copy(origin = plus(origin, by))
     } else {
         this
     }
-    is FeatureDefinition.Code -> copy(origin = plus(origin, by))
-    is FeatureDefinition.Construction -> copy(datum = datum.movedBy(by))
-    is FeatureDefinition.Sketch -> sketch.takeIf { listOf(it.on, it.face, it.faceLink, it.parent, it.fixed).all { place -> place == null } }
+    is CodeFeature -> copy(origin = plus(origin, by))
+    is ConstructionFeature -> copy(datum = datum.movedBy(by))
+    is SketchFeature -> sketch.takeIf { listOf(it.on, it.face, it.faceLink, it.parent, it.fixed).all { place -> place == null } }
         ?.let { copy(sketch = it.copy(origin = plus(it.origin, by))) } ?: this
-    is FeatureDefinition.Mirror -> copy(plane = plane.movedBy(by))
-    is FeatureDefinition.PlaneCut -> copy(plane = plane.movedBy(by))
-    is FeatureDefinition.Pattern -> (placement as? Placement.Around)?.let { copy(placement = it.copy(origin = plus(it.origin, by))) }
+    is MirrorFeature -> copy(plane = plane.movedBy(by))
+    is PlaneCutFeature -> copy(plane = plane.movedBy(by))
+    is PatternFeature -> (placement as? Placement.Around)?.let { copy(placement = it.copy(origin = plus(it.origin, by))) }
         ?: this
-    is FeatureDefinition.Shell -> this
-    is FeatureDefinition.Draft -> copy(origin = plus(origin, by))
+    is ShellFeature -> this
+    is DraftFeature -> copy(origin = plus(origin, by))
     // A sweep stands where its sketches do.
-    is FeatureDefinition.Sweep -> this
-    is FeatureDefinition.Imported -> copy(origin = plus(origin, by))
-    is FeatureDefinition.FaceMove, is FeatureDefinition.Blend, is FeatureDefinition.Revolve -> this
+    is SweepFeature -> this
+    is ImportedFeature -> copy(origin = plus(origin, by))
+    is FaceMoveFeature, is BlendFeature, is RevolveFeature -> this
 }
 
 private fun Datum.movedBy(by: List<String>): Datum = when (this) {

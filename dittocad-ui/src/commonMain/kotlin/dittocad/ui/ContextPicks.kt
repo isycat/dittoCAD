@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
@@ -58,7 +59,7 @@ fun Session.inputAt(feature: FeatureId, under: Under): Input? {
     val definition = definitionOf(feature) ?: return null
     val input = under.curve?.takeIf { pathOf(feature) != null }?.let(Input::Curve)
         ?: under.region?.takeIf { it.sketch == profileOf(definition)?.sketch }
-        ?: (definition as? FeatureDefinition.Blend)?.let { blendInputAt(feature, it, under.pick) }
+        ?: (definition as? BlendFeature)?.let { blendInputAt(feature, it, under.pick) }
         ?: faceInputAt(definition, under.pick)
         ?: repeatInputAt(feature, definition, under.pick)
         ?: definition.targets?.let { targetAt(under.pick) }
@@ -69,9 +70,9 @@ fun Session.inputAt(feature: FeatureId, under: Under): Input? {
 fun Session.has(feature: FeatureId, input: Input): Boolean {
     val definition = definitionOf(feature)
     return when (input) {
-        is Input.Edge -> (definition as? FeatureDefinition.Blend)?.edges.orEmpty().contains(input.edge)
+        is Input.Edge -> (definition as? BlendFeature)?.edges.orEmpty().contains(input.edge)
         is Input.Face -> definition?.let(::facesOf).orEmpty().contains(input.face)
-        is Input.Volume -> (definition as? FeatureDefinition.Blend)?.bodies.orEmpty().contains(input.body)
+        is Input.Volume -> (definition as? BlendFeature)?.bodies.orEmpty().contains(input.body)
         is Input.Source -> definition?.let(::sourceOf) == input
         is Input.Chain -> false
         is Input.Target -> input.body in evaluation.targetsOf(feature)?.targets.orEmpty()
@@ -96,8 +97,8 @@ fun Session.toggleInput(feature: FeatureId, input: Input) {
  * curves, which are picked as a path is.
  */
 internal fun Session.withInput(definition: FeatureDefinition, input: Input, on: Boolean): FeatureDefinition? = when (input) {
-    is Input.Edge, is Input.Volume -> (definition as? FeatureDefinition.Blend)?.let { toggled(it, input, on) }
-    is Input.Face -> (definition as? FeatureDefinition.Blend)?.let { toggled(it, input, on) } ?: withFace(definition, input.face, on)
+    is Input.Edge, is Input.Volume -> (definition as? BlendFeature)?.let { toggled(it, input, on) }
+    is Input.Face -> (definition as? BlendFeature)?.let { toggled(it, input, on) } ?: withFace(definition, input.face, on)
     is Input.Target -> definition.targets?.let { definition.withTargets(toggled(it, input.body, on)) }
     is Input.Region -> profileOf(definition)?.let { profile -> withProfile(definition, toggled(profile, input.region, on)) }
     is Input.Source -> withSource(definition, input)
@@ -112,7 +113,7 @@ fun Session.contextFaces(): List<FaceKey> {
     val feature = view.inContext?.feature ?: return emptyList()
     val definition = definitionOf(feature)
     val targets = definition?.targets?.let { evaluation.targetsOf(feature)?.targets.orEmpty().map { it.value }.toSet() }.orEmpty()
-    val blend = definition as? FeatureDefinition.Blend
+    val blend = definition as? BlendFeature
     val faces = definition?.let(::facesOf).orEmpty().map { FaceName(it.value) }
     val volumes = blend?.bodies.orEmpty().map { it.value }.toSet()
     val source = definition?.let(::sourceOf)
@@ -125,7 +126,7 @@ fun Session.contextFaces(): List<FaceKey> {
 /** [feature]'s definition, where the part has it. */
 internal fun Session.definitionOf(feature: FeatureId) = part.featureOrNull(feature)?.definition
 
-private fun toggled(blend: FeatureDefinition.Blend, input: Input, on: Boolean): FeatureDefinition.Blend {
+private fun toggled(blend: BlendFeature, input: Input, on: Boolean): BlendFeature {
     val next = when (input) {
         is Input.Edge -> blend.copy(edges = if (on) blend.edges - input.edge else blend.edges + input.edge)
         is Input.Face -> blend.copy(faces = if (on) blend.faces - input.face else blend.faces + input.face)
@@ -155,7 +156,7 @@ private fun toggled(scope: dittocad.model.document.TargetScope, body: BodyId, on
  * What of blend [feature], [blend], [pick] is on: an edge, a face, or a face the blend made, which stands for the edge
  * it rounds, or the face that edge was blended round; a corner the blend made stands for nothing.
  */
-private fun Session.blendInputAt(feature: FeatureId, blend: FeatureDefinition.Blend, pick: Pick?): Input? = when (pick) {
+private fun Session.blendInputAt(feature: FeatureId, blend: BlendFeature, pick: Pick?): Input? = when (pick) {
     // An edge along a round the blend made stands for what the round blends, as the round does: the blend never names
     // its own faces.
     is Pick.OnEdge -> pick.key.faces.firstOrNull { makerOf(it) == feature }?.let { roundInput(feature, blend, BodyId(pick.key.body), it) }
@@ -171,7 +172,7 @@ private fun Session.blendInputAt(feature: FeatureId, blend: FeatureDefinition.Bl
 }
 
 /** The input a face [name] blend [feature] made on [body] stands for: the edge it rounds, or the face it was blended round. */
-private fun Session.roundInput(feature: FeatureId, blend: FeatureDefinition.Blend, body: BodyId, name: FaceName): Input? {
+private fun Session.roundInput(feature: FeatureId, blend: BlendFeature, body: BodyId, name: FaceName): Input? {
     val between = name.value.removePrefix("${feature.value}[").removeSuffix("]").split('|').takeIf { it.size == 2 } ?: return null
     val faces = evaluation.bodies[body]?.faces.orEmpty()
     val (a, b) = between.map { side -> faces.firstOrNull { it.name.value == side }?.origins ?: setOf(FaceName(side)) }

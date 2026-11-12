@@ -9,9 +9,11 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.SketchPoint
 import dittocad.model.document.SketchPointId
+import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.FeatureOutcome
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -43,8 +45,8 @@ class SweepCommandTest {
     )
 
     private fun session(vararg paths: Double): Pair<Session, FeatureId> {
-        val (withProfile, profile) = Part().adding("profile", FeatureDefinition.Sketch(square))
-        val part = paths.foldIndexed(withProfile) { i, next, y -> next.adding("path ${i + 1}", FeatureDefinition.Sketch(path(y))).first }
+        val (withProfile, profile) = Part().adding("profile", SketchFeature(square))
+        val part = paths.foldIndexed(withProfile) { i, next, y -> next.adding("path ${i + 1}", SketchFeature(path(y))).first }
         return Session(part, "sweep") to profile
     }
 
@@ -65,7 +67,7 @@ class SweepCommandTest {
         assertTrue(SketchCommands.SWEEP in workspace.commands.filter { it.forSelection && it.available(workspace) }.map { it.id })
         assertTrue(workspace.runCommand(SketchCommands.SWEEP))
         val made = session.part.features.last()
-        val sweep = assertIs<FeatureDefinition.Sweep>(made.definition)
+        val sweep = assertIs<SweepFeature>(made.definition)
         assertEquals("path 2", session.nameOf(sweep.path.sketch))
         assertEquals(profile, (sweep.profile as ProfileDefinition.Sketched).sketch)
         assertIs<FeatureOutcome.Done>(session.evaluation.outcomes[made.id])

@@ -4,6 +4,7 @@ import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
@@ -13,6 +14,7 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
@@ -42,23 +44,22 @@ class UsedEdgesTest {
 
     /** A plate made by [profile] [height] high, a sketch on its top using the top's whole outline, and an extrusion of it 5 up. */
     private fun outlined(profile: ProfileDefinition, height: String = "10 mm"): Triple<Part, FeatureId, FeatureId> {
-        val (plated, _) = Part().adding("plate", FeatureDefinition.Extrude(profile, height))
-        val (sketched, sketch) = plated.adding("sketch", FeatureDefinition.Sketch(SketchDefinition(faceLink = top)))
+        val (plated, _) = Part().adding("plate", ExtrudeFeature(profile, height))
+        val (sketched, sketch) = plated.adding("sketch", SketchFeature(SketchDefinition(faceLink = top)))
         val evaluation = evaluate(sketched)
         val frame = assertNotNull(evaluation.sketches[sketch]).frame
         val drawn = sketchOf(sketched, sketch)
         val using = drawn.using(outlineOf(top, evaluation.bodies), frame)
         assertEquals(0, using.unusable, "every edge of the top is straight or round")
-        val used = sketched.updating(sketch) { it.copy(definition = FeatureDefinition.Sketch(using.sketch)) }
-        val (extruded, raised) = used.adding("raised", FeatureDefinition.Extrude(ProfileDefinition.Sketched(sketch), "5 mm"))
+        val used = sketched.updating(sketch) { it.copy(definition = SketchFeature(using.sketch)) }
+        val (extruded, raised) = used.adding("raised", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "5 mm"))
         return Triple(extruded, sketch, raised)
     }
 
-    private fun sketchOf(part: Part, sketch: FeatureId): SketchDefinition =
-        (part.feature(sketch).definition as FeatureDefinition.Sketch).sketch
+    private fun sketchOf(part: Part, sketch: FeatureId): SketchDefinition = (part.feature(sketch).definition as SketchFeature).sketch
 
     private fun Part.reshaped(profile: ProfileDefinition): Part = updating(plate) { feature: Feature ->
-        feature.copy(definition = (feature.definition as FeatureDefinition.Extrude).copy(profile = profile))
+        feature.copy(definition = (feature.definition as ExtrudeFeature).copy(profile = profile))
     }
 
     private fun volumeOf(evaluation: Evaluation, feature: FeatureId) =
@@ -106,7 +107,7 @@ class UsedEdgesTest {
         val drawn = sketchOf(wider, sketch)
         val unlinked = drawn.unlinking(drawn.curves.map { it.id }.toSet(), solved.geometry)
         assertTrue(unlinked.constraints.none { it is SketchConstraint.UsesEdge }, "no curve holds to the face any more")
-        val freed = wider.updating(sketch) { it.copy(definition = FeatureDefinition.Sketch(unlinked)) }
+        val freed = wider.updating(sketch) { it.copy(definition = SketchFeature(unlinked)) }
             .reshaped(ProfileDefinition.Rectangle("60 mm", "30 mm"))
         assertNear(50.0 * 30.0 * 5.0, volumeOf(evaluate(freed), raised), "the sketch stayed where the face left it")
     }
@@ -119,7 +120,7 @@ class UsedEdgesTest {
         val gone = first.copy(edge = first.edge.copy(piece = 7))
         val broken = part.updating(sketch) {
             it.copy(
-                definition = FeatureDefinition.Sketch(
+                definition = SketchFeature(
                     drawn.copy(
                         constraints = drawn.constraints.map { c ->
                             if (c ==

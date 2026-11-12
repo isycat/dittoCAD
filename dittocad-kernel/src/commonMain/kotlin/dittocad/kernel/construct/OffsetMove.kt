@@ -27,7 +27,7 @@ import kotlin.math.abs
 internal class OffsetMove(
     private val distances: (Face) -> Double,
     private val tolerance: Tolerance,
-    private val closing: Boolean = false,
+    override val closing: Boolean = false,
 ) : SurfaceMove {
     override fun distanceOf(face: Face): Double = distances(face)
 
@@ -85,8 +85,8 @@ internal class OffsetMove(
         val moved = when (val curve = edge.curve) {
             is Line -> Line(curve.origin + normal * distance, curve.direction)
             is Circle -> {
-                val at = curve.point(edge.start)
-                val radial = (at - curve.frame.origin).normalized()
+                // Where the normal was taken: it turns with the circle, by the same share along and out all round.
+                val radial = (edge.midpoint - curve.frame.origin).normalized()
                 val (axial, outward) = (normal dot curve.frame.z) to (normal dot radial)
                 if ((normal - curve.frame.z * axial - radial * outward).length > SMOOTH_NORMALS) {
                     fail(FailureKind.UNSUPPORTED_GEOMETRY, "offsetting a smooth edge that turns off its circle's plane is not built yet")

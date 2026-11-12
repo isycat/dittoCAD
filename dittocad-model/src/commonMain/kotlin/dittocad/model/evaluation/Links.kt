@@ -12,6 +12,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
@@ -53,11 +54,10 @@ fun Part.extrudingFace(
     operation: Operation = Operation.NewBody,
     element: ElementId? = null,
 ): Pair<Part, FeatureId> =
-    adding("extrude", FeatureDefinition.Extrude(ProfileDefinition.Face(link), distance, operation = operation), element = element)
+    adding("extrude", ExtrudeFeature(ProfileDefinition.Face(link), distance, operation = operation), element = element)
 
 /** Whether [feature] is an extrusion linked to a face. */
-fun Part.isLinked(feature: FeatureId): Boolean =
-    ((feature(feature).definition as? FeatureDefinition.Extrude)?.profile is ProfileDefinition.Face)
+fun Part.isLinked(feature: FeatureId): Boolean = ((feature(feature).definition as? ExtrudeFeature)?.profile is ProfileDefinition.Face)
 
 /**
  * The part with every link of [feature] cut, each freezing what it read in [evaluation]. Null where none could be cut:

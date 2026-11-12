@@ -4,16 +4,19 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Evaluation
@@ -33,11 +36,11 @@ class ConstructionTest {
     /** A construction plane parallel to XY at height `h`, a line along X through (0, 10, 0), and a parameter h = 15 mm. */
     private val planes = Part()
         .withParameter("h", "15 mm")
-        .adding("deck", FeatureDefinition.Construction(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "h")))).first
-        .adding("rail", FeatureDefinition.Construction(Datum.Line(Axis.X, listOf("0 mm", "10 mm", "0 mm")))).first
+        .adding("deck", ConstructionFeature(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "h")))).first
+        .adding("rail", ConstructionFeature(Datum.Line(Axis.X, listOf("0 mm", "10 mm", "0 mm")))).first
 
     private fun block(extent: Extent, plane: SketchPlane = SketchPlane.XY) =
-        FeatureDefinition.Extrude(ProfileDefinition.Rectangle("20 mm", "10 mm"), "5 mm", plane = plane, extent = extent)
+        ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "10 mm"), "5 mm", plane = plane, extent = extent)
 
     private fun evaluate(document: Part): Evaluation = Evaluator().evaluate(document).also {
         assertEquals(emptyList(), it.problems)
@@ -48,7 +51,7 @@ class ConstructionTest {
 
     @Test
     fun aPointIsPlacedWhereItsExpressionsPutItAndIsSavedAndReadBack() {
-        val part = planes.adding("mark", FeatureDefinition.Construction(Datum.Point(listOf("1 mm", "h", "2 mm")))).first
+        val part = planes.adding("mark", ConstructionFeature(Datum.Point(listOf("1 mm", "h", "2 mm")))).first
         val evaluation = evaluate(part)
         assertEquals(DatumGeometry.Point(Vec3(1.0, 15.0, 2.0)), evaluation.datums[FeatureId("F3")])
         assertTrue(evaluation.bodies.isEmpty(), "a point makes no body")
@@ -86,8 +89,8 @@ class ConstructionTest {
     fun aSketchDrawnOnAPlaneSweepsFromIt() {
         val (sketched, centre) = SketchDefinition(on = plane).addingPoint(5.0, 5.0)
         val circle = sketched.addingCurve { SketchCurve.Circle(it, centre, 3.0) }.first
-        val (withSketch, sketch) = planes.adding("ring", FeatureDefinition.Sketch(circle))
-        val document = withSketch.adding("post", FeatureDefinition.Extrude(ProfileDefinition.Sketched(sketch), "4 mm")).first
+        val (withSketch, sketch) = planes.adding("ring", SketchFeature(circle))
+        val document = withSketch.adding("post", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "4 mm")).first
         val evaluation = evaluate(document)
         val post = evaluation.bodies.values.single()
         assertNear(PI * 9.0 * 4.0, MassProperties.of(post).volume, "the post")

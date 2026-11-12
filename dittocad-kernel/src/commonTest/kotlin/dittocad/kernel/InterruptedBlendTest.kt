@@ -583,11 +583,12 @@ class InterruptedBlendTest {
      * stored a rounding apart across the scan while its line lay wholly to one side, the crossing between them was
      * lost, and the point was called outside. The face was then not cut along the contact, and the cut failed as "leaves
      * nothing of the volume", "a shell is inside out" or "do not pair into closed shells". Each corner is now made,
-     * takes more the larger its radius, and is the solid the blend gives.
+     * takes more the larger its radius, and is the solid the blend gives; so is the sharpest at 7.5 mm, whose ball
+     * takes the middle of the 40 mm front edge and leaves its far end to be rounded.
      */
     @Test
     fun aSharpCornersThreeFilletsAreCutWhateverTheRadius() {
-        val radii = mapOf(10.0 to listOf(2.0, 3.0), 20.0 to listOf(2.5, 4.0), 40.0 to listOf(1.0, 2.0, 4.0))
+        val radii = mapOf(10.0 to listOf(2.0, 3.0), 20.0 to listOf(2.5, 4.0), 40.0 to listOf(1.0, 2.0, 4.0, 7.5))
         radii.forEach { (slant, sizes) ->
             val base = listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(40.0 + slant, 30.0), Vec2(slant, 30.0))
             val prism = Solids.extrude(Profile.polygon(base), Frame.WORLD, 20.0, "p").orThrow()

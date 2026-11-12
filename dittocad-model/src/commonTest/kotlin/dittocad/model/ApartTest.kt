@@ -8,6 +8,7 @@ import dittocad.model.document.Direction
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -33,8 +34,8 @@ import kotlin.test.assertTrue
 class ApartTest {
     /** A 30 x 10 x 10 bar, and a slot 10 mm wide cut through its middle, whose feature is [apart] or not. */
     private fun cutInTwo(apart: Boolean, length: String = "30 mm"): Part {
-        val bar = FeatureDefinition.Extrude(ProfileDefinition.Rectangle(length, "10 mm"), "10 mm")
-        val slot = FeatureDefinition.Extrude(
+        val bar = ExtrudeFeature(ProfileDefinition.Rectangle(length, "10 mm"), "10 mm")
+        val slot = ExtrudeFeature(
             ProfileDefinition.Rectangle("10 mm", "30 mm"),
             "5 mm",
             origin = listOf("10 mm", "-10 mm", "-1 mm"),
@@ -78,7 +79,7 @@ class ApartTest {
 
     @Test
     fun aVolumeInOnePieceStaysAsItIs() {
-        val whole = Part().adding("bar", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("30 mm", "10 mm"), "10 mm")).first
+        val whole = Part().adding("bar", ExtrudeFeature(ProfileDefinition.Rectangle("30 mm", "10 mm"), "10 mm")).first
             .updating(FeatureId("F1")) { it.copy(apart = true) }
         assertEquals(setOf(BodyId("F1")), evaluate(whole).bodies.keys)
     }
@@ -93,7 +94,7 @@ class ApartTest {
             evaluate(
                 pulled.updating(FeatureId("F1")) {
                     it.copy(
-                        definition = (it.definition as FeatureDefinition.Extrude).copy(
+                        definition = (it.definition as ExtrudeFeature).copy(
                             profile = ProfileDefinition.Rectangle("40 mm", "10 mm"),
                         ),
                     )

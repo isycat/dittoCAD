@@ -10,6 +10,7 @@ import androidx.compose.ui.test.withKeyDown
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -32,7 +33,7 @@ class SelectAllTest {
         val (a, b) = listOf(0.0 to 0.0, 10.0 to 0.0).map { (x, y) -> drawn.addingPoint(x, y).also { drawn = it.first }.second }
         drawn = drawn.addingCurve { SketchCurve.Line(it, a, b) }.first
         val session = Session(SampleModel.document(), SampleModel.TITLE)
-        session.add("sketch", FeatureDefinition.Sketch(drawn))
+        session.add("sketch", SketchFeature(drawn))
         session.openSketch(session.part.features.last().id)
         val workspace = Workspace(session)
         assertEquals(true, workspace.runCommand(Commands.SELECT_ALL))

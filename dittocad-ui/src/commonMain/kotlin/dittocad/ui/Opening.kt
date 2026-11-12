@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.makerOf
 
 /**
@@ -15,7 +16,7 @@ fun opening(session: Session, selection: Selection): (() -> Unit)? {
         is Selection.Element -> selection.id.takeIf { it != view.editing || open != null }?.let { ({ view.enter(it) }) }
         is Selection.Feature -> when {
             selection.id == open -> null
-            session.part.features.firstOrNull { it.id == selection.id }?.definition is FeatureDefinition.Sketch ->
+            session.part.features.firstOrNull { it.id == selection.id }?.definition is SketchFeature ->
                 ({ session.openSketch(selection.id) })
             session.hasContext(selection.id) -> ({ view.enter(view.editing, selection.id) })
             else -> null

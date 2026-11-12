@@ -5,20 +5,26 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.FixedPlane
 import dittocad.model.document.Link
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Part
+import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
+import dittocad.model.document.RevolveFeature
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 
 /**
  * The part with [feature]'s [link] cut, freezing what it read in [evaluation] where it read it: a sketch's regions (and a
@@ -34,22 +40,22 @@ fun Part.unlinking(feature: FeatureId, link: Link, evaluation: Evaluation): Part
 private fun Part.frozenDefinition(feature: FeatureId, link: Link, evaluation: Evaluation): FeatureDefinition? {
     val fixed by lazy { planeRead(link, evaluation)?.let { fixedPlane(it, link) } }
     return when (val definition = feature(feature).definition) {
-        is FeatureDefinition.Extrude -> if (link == linkOf(definition.profile, null)) {
+        is ExtrudeFeature -> if (link == linkOf(definition.profile, null)) {
             frozenOutline(feature, link, evaluation)?.let { definition.copy(profile = it) }
         } else {
             fixed?.let { definition.copy(extent = Extent.UpToFixed(it)) }
         }
-        is FeatureDefinition.Revolve -> frozenOutline(feature, link, evaluation)?.let { outline ->
+        is RevolveFeature -> frozenOutline(feature, link, evaluation)?.let { outline ->
             (link as? Link.Sketch)?.let {
                 fixedAxis(definition.axis, it.sketch, evaluation)
             }?.let { definition.copy(profile = outline, axis = it) }
         }
-        is FeatureDefinition.Mirror -> fixed?.let { definition.copy(plane = PlaneReference.Fixed(it)) }
-        is FeatureDefinition.PlaneCut -> fixed?.let { definition.copy(plane = PlaneReference.Fixed(it)) }
-        is FeatureDefinition.Sketch -> fixed?.let {
+        is MirrorFeature -> fixed?.let { definition.copy(plane = PlaneReference.Fixed(it)) }
+        is PlaneCutFeature -> fixed?.let { definition.copy(plane = PlaneReference.Fixed(it)) }
+        is SketchFeature -> fixed?.let {
             definition.copy(sketch = definition.sketch.copy(face = null, faceLink = null, on = null, fixed = it))
         }
-        is FeatureDefinition.Construction -> (definition.datum as? Datum.OnFace)?.let { onFace ->
+        is ConstructionFeature -> (definition.datum as? Datum.OnFace)?.let { onFace ->
             fixed?.let { definition.copy(datum = Datum.Fixed(it, onFace.origin)) }
         }
         else -> null
@@ -58,15 +64,15 @@ private fun Part.frozenDefinition(feature: FeatureId, link: Link, evaluation: Ev
 
 /** What [feature] read through [link] that unlinking froze, and is frozen still: the links it can take again. */
 fun Part.frozenOf(feature: FeatureId): List<Link> = when (val definition = feature(feature).definition) {
-    is FeatureDefinition.Extrude -> listOfNotNull(
+    is ExtrudeFeature -> listOfNotNull(
         (definition.profile as? ProfileDefinition.Frozen)?.from,
         (definition.extent as? Extent.UpToFixed)?.plane?.from,
     )
-    is FeatureDefinition.Revolve -> listOfNotNull((definition.profile as? ProfileDefinition.Frozen)?.from)
-    is FeatureDefinition.Mirror -> listOfNotNull((definition.plane as? PlaneReference.Fixed)?.plane?.from)
-    is FeatureDefinition.PlaneCut -> listOfNotNull((definition.plane as? PlaneReference.Fixed)?.plane?.from)
-    is FeatureDefinition.Sketch -> listOfNotNull(definition.sketch.fixed?.from)
-    is FeatureDefinition.Construction -> listOfNotNull((definition.datum as? Datum.Fixed)?.plane?.from)
+    is RevolveFeature -> listOfNotNull((definition.profile as? ProfileDefinition.Frozen)?.from)
+    is MirrorFeature -> listOfNotNull((definition.plane as? PlaneReference.Fixed)?.plane?.from)
+    is PlaneCutFeature -> listOfNotNull((definition.plane as? PlaneReference.Fixed)?.plane?.from)
+    is SketchFeature -> listOfNotNull(definition.sketch.fixed?.from)
+    is ConstructionFeature -> listOfNotNull((definition.datum as? Datum.Fixed)?.plane?.from)
     else -> emptyList()
 }
 
@@ -81,7 +87,7 @@ fun Part.relinking(feature: FeatureId, link: Link): Part? =
     }
 
 private fun linkedDefinition(definition: FeatureDefinition, link: Link): FeatureDefinition? = when (definition) {
-    is FeatureDefinition.Extrude -> if ((definition.profile as? ProfileDefinition.Frozen)?.from == link) {
+    is ExtrudeFeature -> if ((definition.profile as? ProfileDefinition.Frozen)?.from == link) {
         profileOf(link)?.let { definition.copy(profile = it) }
     } else {
         when (link) {
@@ -90,17 +96,17 @@ private fun linkedDefinition(definition: FeatureDefinition, link: Link): Feature
             is Link.Sketch -> null
         }?.let { definition.copy(extent = it) }
     }
-    is FeatureDefinition.Revolve -> profileOf(link)?.let {
+    is RevolveFeature -> profileOf(link)?.let {
         definition.copy(profile = it, axis = (link as? Link.Sketch)?.axis ?: definition.axis)
     }
-    is FeatureDefinition.Mirror -> planeOf(link)?.let { definition.copy(plane = it) }
-    is FeatureDefinition.PlaneCut -> planeOf(link)?.let { definition.copy(plane = it) }
-    is FeatureDefinition.Sketch -> when (link) {
+    is MirrorFeature -> planeOf(link)?.let { definition.copy(plane = it) }
+    is PlaneCutFeature -> planeOf(link)?.let { definition.copy(plane = it) }
+    is SketchFeature -> when (link) {
         is Link.Plane -> definition.sketch.copy(fixed = null, on = link.plane)
         is Link.Face -> definition.sketch.copy(fixed = null, faceLink = link.face)
         is Link.Sketch -> null
     }?.let { definition.copy(sketch = it) }
-    is FeatureDefinition.Construction -> (definition.datum as? Datum.Fixed)?.takeIf { link is Link.Face }?.let { fixed ->
+    is ConstructionFeature -> (definition.datum as? Datum.Fixed)?.takeIf { link is Link.Face }?.let { fixed ->
         definition.copy(datum = Datum.OnFace((link as Link.Face).face, fixed.origin))
     }
     else -> null
@@ -126,7 +132,7 @@ private fun frozenOutline(feature: FeatureId, link: Link, evaluation: Evaluation
 private fun Part.fixedAxis(axis: RevolveAxis, sketch: FeatureId, evaluation: Evaluation): RevolveAxis? = when (axis) {
     is RevolveAxis.OfSketch, is RevolveAxis.Fixed -> axis
     is RevolveAxis.Line -> {
-        val drawn = (featureOrNull(sketch)?.definition as? FeatureDefinition.Sketch)?.sketch
+        val drawn = (featureOrNull(sketch)?.definition as? SketchFeature)?.sketch
         val line = drawn?.curves?.firstOrNull { it.id == axis.line } as? SketchCurve.Line
         val points = evaluation.sketches[sketch]?.geometry?.points
         val start = line?.let { points?.get(it.start) }

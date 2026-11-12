@@ -1,11 +1,13 @@
 package dittocad.model
 
 import dittocad.kernel.check.MassProperties
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.exchange.SketchDxf
 import kotlin.math.PI
@@ -40,8 +42,8 @@ class SketchDxfTest {
     }
 
     private fun volume(sketch: SketchDefinition): Double {
-        val (drawn, id) = Part().adding("outline", FeatureDefinition.Sketch(sketch))
-        val part = drawn.adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Sketched(id), "5 mm")).first
+        val (drawn, id) = Part().adding("outline", SketchFeature(sketch))
+        val part = drawn.adding("plate", ExtrudeFeature(ProfileDefinition.Sketched(id), "5 mm")).first
         val evaluation = Evaluator().evaluate(part)
         assertEquals(emptyList(), evaluation.problems)
         return evaluation.bodies.values.sumOf { MassProperties.of(it).volume }

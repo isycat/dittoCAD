@@ -2,9 +2,12 @@ package dittocad.model
 
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Operation
@@ -22,16 +25,16 @@ import kotlin.test.assertTrue
 class InterruptedBlendTest {
     private val plate = Part().adding(
         "plate",
-        FeatureDefinition.Extrude(ProfileDefinition.Rectangle("80 mm", "60 mm"), "5 mm", origin = listOf("-20 mm", "-20 mm", "-5 mm")),
+        ExtrudeFeature(ProfileDefinition.Rectangle("80 mm", "60 mm"), "5 mm", origin = listOf("-20 mm", "-20 mm", "-5 mm")),
     ).first
-    private val blocked = plate.adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "20 mm"), "20 mm"))
+    private val blocked = plate.adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "20 mm"), "20 mm"))
     private val block = BodyId.of(blocked.second)
     private val name = blocked.second.value
     private val topFront = EdgeReference(FaceReference("$name.side0"), FaceReference("$name.top"))
 
     private fun slotted(part: Part): Part = part.adding(
         "slot",
-        FeatureDefinition.Extrude(
+        ExtrudeFeature(
             ProfileDefinition.Rectangle("10 mm", "10 mm"),
             "-30 mm",
             origin = listOf("15 mm", "-5 mm", "25 mm"),
@@ -39,7 +42,7 @@ class InterruptedBlendTest {
         ),
     ).first.adding(
         "slot end",
-        FeatureDefinition.Extrude(
+        ExtrudeFeature(
             ProfileDefinition.Circle("5 mm"),
             "-30 mm",
             origin = listOf("20 mm", "5 mm", "25 mm"),
@@ -47,8 +50,7 @@ class InterruptedBlendTest {
         ),
     ).first
 
-    private fun chamfered(part: Part): Part =
-        part.adding("chamfer", FeatureDefinition.Blend(listOf(topFront), "2 mm", BlendShape.CHAMFER)).first
+    private fun chamfered(part: Part): Part = part.adding("chamfer", BlendFeature(listOf(topFront), "2 mm", BlendShape.CHAMFER)).first
 
     private val expected = 40.0 * 20.0 * 20.0 - (10.0 * 5.0 + PI * 25.0 / 2) * 20.0 - 2.0 * 30.0
 
@@ -82,8 +84,8 @@ class InterruptedBlendTest {
      */
     @Test
     fun aChamferComesAfterThePullThatMovesItsEdgesFaceWhateverThePriorities() {
-        val (chamferedFirst, _) = blocked.first.adding("chamfer", FeatureDefinition.Blend(listOf(topFront), "2 mm", BlendShape.CHAMFER))
-        val (pulled, pull) = chamferedFirst.adding("taller", FeatureDefinition.FaceMove(FaceReference("$name.top"), "15 mm", block))
+        val (chamferedFirst, _) = blocked.first.adding("chamfer", BlendFeature(listOf(topFront), "2 mm", BlendShape.CHAMFER))
+        val (pulled, pull) = chamferedFirst.adding("taller", FaceMoveFeature(FaceReference("$name.top"), "15 mm", block))
         val later = pulled.updating(pull) { it.copy(priority = 1) }
         listOf(pulled, later).forEach { part ->
             val evaluation = Evaluator().evaluate(part)
@@ -91,7 +93,7 @@ class InterruptedBlendTest {
             assertEquals(
                 pull,
                 evaluation.order.first {
-                    it == pull || part.feature(it).definition is FeatureDefinition.Blend
+                    it == pull || part.feature(it).definition is BlendFeature
                 },
                 "the pull first",
             )

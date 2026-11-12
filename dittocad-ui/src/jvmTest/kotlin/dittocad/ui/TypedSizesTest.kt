@@ -14,6 +14,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchFeature
 import dittocad.viewport.Camera
 import kotlin.math.PI
 import kotlin.test.Test
@@ -39,7 +40,7 @@ class TypedSizesTest {
         Offset(it.x.toFloat(), it.y.toFloat())
     }
 
-    private fun definition() = (part.part.feature(sketch).definition as FeatureDefinition.Sketch).sketch
+    private fun definition() = (part.part.feature(sketch).definition as SketchFeature).sketch
 
     private fun solved() = part.evaluation.sketches.getValue(sketch)
 

@@ -9,6 +9,7 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.FeatureDefinition
@@ -25,7 +26,7 @@ import kotlin.test.assertTrue
 /**
  * Moving construction geometry and the move handle's origin point (owner reports 241, 242, 243): a plane moves only
  * along its own normal, whichever way it faces; a line only square to itself; a ray and a point every way; the origin
- * point lies in the model as the arrows do; and a plane is picked wherever it shows, near its fading reach too.
+ * point lies in the model as the arrows do; and a plane is picked wherever it shows, near its edge too.
  */
 @OptIn(ExperimentalTestApi::class)
 class DatumMoveTest {
@@ -36,7 +37,7 @@ class DatumMoveTest {
     }
 
     private fun place(datum: Datum): FeatureId {
-        sample.add("datum", FeatureDefinition.Construction(datum))
+        sample.add("datum", ConstructionFeature(datum))
         return sample.part.features.last().id
     }
 
@@ -102,7 +103,7 @@ class DatumMoveTest {
     }
 
     @Test
-    fun aPlaneIsPickedNearItsFadingReachToo() = runComposeUiTest {
+    fun aPlaneIsPickedNearItsEdgeToo() = runComposeUiTest {
         val deck = place(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "-30 mm")))
         sample.view.select(Selection.Empty)
         sample.view.isolate(Showing(datums = sample.evaluation.datums.keys))
@@ -113,8 +114,8 @@ class DatumMoveTest {
         waitForIdle()
         val reach = DatumReach.of(sample)
         val plane = assertIs<DatumGeometry.Plane>(sample.evaluation.datums[deck])
-        // Out where it has faded to a third of its opacity, well past where it is solid.
-        val near = reach.centreOf(plane) + plane.frame.y * (reach.half * 0.7)
+        // Just inside its edge, where it is drawn as fully as in its middle.
+        val near = reach.centreOf(plane) + plane.frame.y * (reach.half * 0.9)
         val at = pixel(near)
         onNodeWithContentDescription("model view").performMouseInput { moveTo(at) }
         waitForIdle()

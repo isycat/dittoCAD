@@ -9,6 +9,7 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.Direction
 import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -25,8 +26,8 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalTestApi::class)
 class VisibilityTest {
-    private val plate = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "20 mm"), "10 mm")
-    private val post = FeatureDefinition.Extrude(
+    private val plate = ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "20 mm"), "10 mm")
+    private val post = ExtrudeFeature(
         ProfileDefinition.Rectangle("5 mm", "5 mm"),
         "30 mm",
         origin = listOf("60 mm", "0 mm", "0 mm"),
@@ -56,7 +57,7 @@ class VisibilityTest {
 
     @Test
     fun everyRowThatCanHoldSomethingHasItsButtonFromTheStart() = runComposeUiTest {
-        val slot = FeatureDefinition.Extrude(
+        val slot = ExtrudeFeature(
             ProfileDefinition.Rectangle("10 mm", "40 mm"),
             "5 mm",
             origin = listOf("15 mm", "-10 mm", "-1 mm"),

@@ -6,16 +6,19 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
+import dittocad.model.document.RevolveFeature
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchDirection
+import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
@@ -46,8 +49,8 @@ class RevolveTest {
         angle: String = "360 deg",
         part: Part = Part(),
     ): Triple<Part, FeatureId, FeatureId> {
-        val (sketched, drawn) = part.adding("profile", FeatureDefinition.Sketch(sketch))
-        val (turned, revolve) = sketched.adding("turned", FeatureDefinition.Revolve(ProfileDefinition.Sketched(drawn), axis, angle))
+        val (sketched, drawn) = part.adding("profile", SketchFeature(sketch))
+        val (turned, revolve) = sketched.adding("turned", RevolveFeature(ProfileDefinition.Sketched(drawn), axis, angle))
         return Triple(turned, drawn, revolve)
     }
 
@@ -90,11 +93,11 @@ class RevolveTest {
 
     @Test
     fun aRevolveCutsAsAnExtrusionDoes() {
-        val block = Part().adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "40 mm")).first
+        val block = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "40 mm")).first
         val (groove, _) = rectangle(15.0, 10.0, 25.0, 20.0)
         val (cut, _, revolve) = revolved(groove, part = block)
         val cutting = cut.updating(revolve) { feature ->
-            feature.copy(definition = (feature.definition as FeatureDefinition.Revolve).copy(operation = Operation.Cut()))
+            feature.copy(definition = (feature.definition as RevolveFeature).copy(operation = Operation.Cut()))
         }
         val evaluation = evaluate(cutting)
         val left = MassProperties.of(evaluation.bodies.getValue(BodyId("F1"))).volume

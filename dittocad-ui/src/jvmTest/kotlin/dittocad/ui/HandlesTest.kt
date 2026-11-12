@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performMultiModalInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.makerOf
@@ -43,7 +44,7 @@ class HandlesTest {
         sample.view.camera.right,
     )
 
-    private fun distanceOf(feature: FeatureId) = (sample.part.feature(feature).definition as FeatureDefinition.Extrude).distance
+    private fun distanceOf(feature: FeatureId) = (sample.part.feature(feature).definition as ExtrudeFeature).distance
 
     @Test
     fun everyFaceOfARectangleExtrusionHasAHandle() {

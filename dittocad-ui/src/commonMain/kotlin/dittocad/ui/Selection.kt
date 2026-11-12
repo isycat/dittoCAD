@@ -12,11 +12,25 @@ import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
+import dittocad.model.document.CodeFeature
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.ElementId
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImportedFeature
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.PartId
+import dittocad.model.document.PatternFeature
+import dittocad.model.document.PlaneCutFeature
+import dittocad.model.document.RevolveFeature
+import dittocad.model.document.ShellFeature
+import dittocad.model.document.SketchFeature
+import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.EdgeKey
@@ -181,10 +195,10 @@ fun bodyName(session: Session, body: String): String = toolOf(body)?.let { Names
  * draft's tilted faces, the face a press-pull moves. What a feature makes is named after it, and found by that.
  */
 internal fun FeatureDefinition.changesInPlace(): Set<String> = when (this) {
-    is FeatureDefinition.Draft -> faces.map { it.value }.toSet()
-    is FeatureDefinition.FaceMove -> setOf(face.value)
-    is FeatureDefinition.Extrude, is FeatureDefinition.Code, is FeatureDefinition.Pattern, is FeatureDefinition.Mirror,
-    is FeatureDefinition.Revolve, is FeatureDefinition.Blend, is FeatureDefinition.Shell, is FeatureDefinition.PlaneCut,
-    is FeatureDefinition.Imported, is FeatureDefinition.Construction, is FeatureDefinition.Sketch, is FeatureDefinition.Sweep,
+    is DraftFeature -> faces.map { it.value }.toSet()
+    is FaceMoveFeature -> setOf(face.value)
+    is ExtrudeFeature, is CodeFeature, is PatternFeature, is MirrorFeature,
+    is RevolveFeature, is BlendFeature, is ShellFeature, is PlaneCutFeature,
+    is ImportedFeature, is ConstructionFeature, is SketchFeature, is SweepFeature,
     -> emptySet()
 }

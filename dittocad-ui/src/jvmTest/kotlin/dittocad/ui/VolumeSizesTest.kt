@@ -13,14 +13,21 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
+import dittocad.model.document.DraftFeature
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RevolveFeature
+import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.viewport.Annotation
 import kotlin.math.PI
 import kotlin.math.abs
@@ -42,8 +49,8 @@ class VolumeSizesTest {
         corners.indices.forEach { i ->
             drawn = drawn.addingCurve { SketchCurve.Line(it, corners[i], corners[(i + 1) % corners.size]) }.first
         }
-        val (withSketch, sketch) = Part().adding("triangle", FeatureDefinition.Sketch(drawn))
-        session = Session(withSketch.adding("wedge", FeatureDefinition.Extrude(ProfileDefinition.Sketched(sketch), "12 mm")).first, "wedge")
+        val (withSketch, sketch) = Part().adding("triangle", SketchFeature(drawn))
+        session = Session(withSketch.adding("wedge", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "12 mm")).first, "wedge")
     }
 
     private fun sizesOf(feature: FeatureId, of: Session = session) = drivenSizes(
@@ -67,9 +74,9 @@ class VolumeSizesTest {
         corners.indices.forEach { i ->
             drawn = drawn.addingCurve { SketchCurve.Line(it, corners[i], corners[(i + 1) % corners.size]) }.first
         }
-        val (withSketch, sketch) = Part().adding("profile", FeatureDefinition.Sketch(drawn))
+        val (withSketch, sketch) = Part().adding("profile", SketchFeature(drawn))
         return Session(
-            withSketch.adding("turned", FeatureDefinition.Revolve(ProfileDefinition.Sketched(sketch), angle = angle)).first,
+            withSketch.adding("turned", RevolveFeature(ProfileDefinition.Sketched(sketch), angle = angle)).first,
             "turned",
         )
     }
@@ -107,7 +114,7 @@ class VolumeSizesTest {
     @Test
     fun aFacePressedOrPulledShowsItsDistanceFromWhereTheFaceWasOverAFaceThatStretched() {
         listOf("6 mm" to 1.0, "-4 mm" to -1.0).forEach { (distance, way) ->
-            val (part, pulled) = session.part.adding("pull", FeatureDefinition.FaceMove(FaceReference("F2.top"), distance))
+            val (part, pulled) = session.part.adding("pull", FaceMoveFeature(FaceReference("F2.top"), distance))
             val pressed = Session(part, "pulled")
             assertEquals(emptyList(), pressed.evaluation.problems)
             val size = sizesOf(pulled, pressed).single()
@@ -116,14 +123,14 @@ class VolumeSizesTest {
             assertTrue(abs((span.to - span.from).normalized() dot Vec3.Z) > 1 - 1e-9, "along the face's normal, $way")
             assertEquals(distance, size.expression)
             pressed.setDrivenSize(pulled, size, "2 mm")
-            assertEquals("2 mm", (pressed.part.feature(pulled).definition as FeatureDefinition.FaceMove).distance, "set there")
+            assertEquals("2 mm", (pressed.part.feature(pulled).definition as FaceMoveFeature).distance, "set there")
         }
     }
 
     private fun lengthOf(written: String) = written.removeSuffix(" mm").toDouble()
 
     private fun repeated(placement: Placement, count: String = "3"): Pair<Session, FeatureId> {
-        val (part, pattern) = session.part.adding("repeat", FeatureDefinition.Pattern(swept, placement, count))
+        val (part, pattern) = session.part.adding("repeat", PatternFeature(swept, placement, count))
         return Session(part, "repeated").also { assertEquals(emptyList(), it.evaluation.problems) } to pattern
     }
 
@@ -137,7 +144,7 @@ class VolumeSizesTest {
         assertEquals("3", sizes.getValue(SizeField.COUNT.label).annotation.text)
         repeated.setDrivenSize(pattern, sizes.getValue(SizeField.SPACING.label), "50 mm")
         repeated.setDrivenSize(pattern, sizes.getValue(SizeField.COUNT.label), "4")
-        val set = repeated.part.feature(pattern).definition as FeatureDefinition.Pattern
+        val set = repeated.part.feature(pattern).definition as PatternFeature
         assertEquals(Placement.Along(Axis.X, "50 mm") to "4", set.placement to set.count)
     }
 
@@ -156,32 +163,32 @@ class VolumeSizesTest {
 
     /** A 40 by 30 by 20 block with [made] from its faces. */
     private fun block(made: (FeatureId) -> FeatureDefinition): Pair<Session, FeatureId> {
-        val (part, block) = Part().adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm"))
+        val (part, block) = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm"))
         val (withIt, feature) = part.adding("made", made(block))
         return Session(withIt, "block").also { assertEquals(emptyList(), it.evaluation.problems) } to feature
     }
 
     @Test
     fun aShellShowsItsThicknessAcrossAWallFromTheHollowToTheOutside() {
-        val (shelled, shell) = block { FeatureDefinition.Shell("2 mm", open = listOf(FaceReference("${it.value}.top"))) }
+        val (shelled, shell) = block { ShellFeature("2 mm", open = listOf(FaceReference("${it.value}.top"))) }
         val size = sizesOf(shell, shelled).single()
         val span = size.annotation as Annotation.Span
         assertEquals(2.0, span.from.distanceTo(span.to), 1e-9)
         assertEquals("2", span.text)
         shelled.setDrivenSize(shell, size, "3 mm")
-        assertEquals("3 mm", (shelled.part.feature(shell).definition as FeatureDefinition.Shell).thickness)
+        assertEquals("3 mm", (shelled.part.feature(shell).definition as ShellFeature).thickness)
     }
 
     @Test
     fun aDraftShowsItsAngleFromTheWayItPullsToAFaceItDrafted() {
-        val (drafted, draft) = block { block -> FeatureDefinition.Draft((0..3).map { FaceReference("${block.value}.side$it") }, "5 deg") }
+        val (drafted, draft) = block { block -> DraftFeature((0..3).map { FaceReference("${block.value}.side$it") }, "5 deg") }
         val size = sizesOf(draft, drafted).single()
         val angle = size.annotation as Annotation.Angle
         assertEquals(5 * PI / 180, angle.turn, 1e-9)
         assertEquals(Vec3.Z, angle.from, "from the way it pulls")
         assertEquals(0.0, angle.vertex.z, 1e-9, "where the face crosses the neutral plane")
         drafted.setDrivenSize(draft, size, "7 deg")
-        assertEquals("7 deg", (drafted.part.feature(draft).definition as FeatureDefinition.Draft).angle)
+        assertEquals("7 deg", (drafted.part.feature(draft).definition as DraftFeature).angle)
     }
 
     @Test
@@ -193,7 +200,7 @@ class VolumeSizesTest {
         onModel(SizeField.ANGLE.label).performTextReplacement("120")
         onModel(SizeField.ANGLE.label).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        assertEquals("120 deg", (quarter.part.feature(swept).definition as FeatureDefinition.Revolve).angle)
+        assertEquals("120 deg", (quarter.part.feature(swept).definition as RevolveFeature).angle)
     }
 
     @Test
@@ -204,7 +211,7 @@ class VolumeSizesTest {
         onModel(SizeField.DISTANCE.label).performTextReplacement("20")
         onModel(SizeField.DISTANCE.label).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        assertEquals("20 mm", (session.part.feature(swept).definition as FeatureDefinition.Extrude).distance)
+        assertEquals("20 mm", (session.part.feature(swept).definition as ExtrudeFeature).distance)
         assertEquals(emptyList(), session.evaluation.problems)
     }
 }

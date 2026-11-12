@@ -23,6 +23,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.ShownAt
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchFeature
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 import kotlin.math.PI
@@ -45,7 +46,7 @@ class SketchSizesTest {
         Offset(it.x.toFloat(), it.y.toFloat())
     }
 
-    private fun definition() = (part.part.feature(sketch).definition as FeatureDefinition.Sketch).sketch
+    private fun definition() = (part.part.feature(sketch).definition as SketchFeature).sketch
 
     private fun shown() = sketchSizesShown(definition(), part.evaluation.sketches.getValue(sketch), emptyMap()).map { it.shown }
 

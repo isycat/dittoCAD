@@ -16,7 +16,7 @@ internal class Instance(val placing: Transform, val path: List<String>)
  */
 internal class Instances(private val file: StepFile, private val frame: (StepEntity) -> Frame) {
     /** The representations holding each item, by the item's id. */
-    private val holders: Map<Int, List<StepEntity>> = file.entities.values.flatMap { entity ->
+    private val holders: Map<Int, List<StepEntity>> = file.ofTypes(file.types.filter { it.endsWith("REPRESENTATION") }).flatMap { entity ->
         entity.records.filterKeys { it.endsWith("REPRESENTATION") }.values.filter { it.size >= ITEMS + 1 }.flatMap { attributes ->
             (attributes[ITEMS] as? StepValue.Items)?.values.orEmpty().filterIsInstance<StepValue.Reference>().map { it.id to entity }
         }
@@ -26,8 +26,8 @@ internal class Instances(private val file: StepFile, private val frame: (StepEnt
      * Representations that are the same shape, as a relationship without a transformation says: a plain one, or a shape
      * representation relationship, which some writers write simple, to say a product's shape is its solid's.
      */
-    private val same: Map<Int, List<Int>> = file.entities.values
-        .filter { entity -> RELATIONSHIPS.any(entity::has) && !entity.has("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION") }
+    private val same: Map<Int, List<Int>> = file.ofTypes(RELATIONSHIPS)
+        .filterNot { it.has("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION") }
         .flatMap { relation ->
             val attributes = relation.attributes(RELATIONSHIPS.first(relation::has))
             val (first, second) = attributes[REP_1].reference() to attributes[REP_2].reference()
@@ -74,7 +74,7 @@ internal class Instances(private val file: StepFile, private val frame: (StepEnt
         if (uses.isEmpty()) return listOf(Instance(Transform.IDENTITY, emptyList()))
         return uses.flatMap { use ->
             val attributes = use.attributes("NEXT_ASSEMBLY_USAGE_OCCURRENCE")
-            val name = attributes[1].label().ifBlank { attributes[0].label() }.ifBlank { "#${use.id}" }
+            val name = attributes[1].label().ifBlank { productName(definition) }.ifBlank { attributes[0].label() }.ifBlank { "#${use.id}" }
             val step = stepOf(use, definition)
             placements(attributes[RELATING].reference(), depth + 1).map { outer ->
                 Instance(if (step == Transform.IDENTITY) outer.placing else outer.placing after step, outer.path + name)
@@ -95,6 +95,16 @@ internal class Instances(private val file: StepFile, private val frame: (StepEnt
         val from = frame(inPart)
         val onto = frame(inAssembly)
         return if (from == onto) Transform.IDENTITY else placing(onto) after placing(from).inverse()
+    }
+
+    /**
+     * The name of the product [definition] defines, as a use is named where the file gives the use no name of its own:
+     * some writers name every use "NAUO1", "NAUO2" and so on, and the part used by its product's name.
+     */
+    private fun productName(definition: Int): String {
+        val formation = file.entities[definition]?.takeIf { it.has("PRODUCT_DEFINITION") }?.attributes("PRODUCT_DEFINITION")?.get(FORMATION)
+        val product = formation?.let { file[it].attributes()[PRODUCT_OF] }?.let { file[it] }?.takeIf { it.has("PRODUCT") } ?: return ""
+        return product.attributes("PRODUCT").let { it[1].label().ifBlank { it[0].label() } }
     }
 
     private fun sameAs(definition: Int): Set<Int> =
@@ -128,6 +138,10 @@ internal class Instances(private val file: StepFile, private val frame: (StepEnt
         const val ITEM_2 = 3
 
         const val MAX_DEPTH = 64
+
+        /** A product definition's formation, after its id and description; a formation's product, likewise. */
+        const val FORMATION = 2
+        const val PRODUCT_OF = 2
 
         /** The relationships between representations, the plain one first: in a complex instance it holds the attributes. */
         val RELATIONSHIPS = listOf("REPRESENTATION_RELATIONSHIP", "SHAPE_REPRESENTATION_RELATIONSHIP")

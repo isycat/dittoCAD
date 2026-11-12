@@ -75,7 +75,7 @@ internal class SectionCut private constructor(
     private val tolerance: Tolerance,
 ) {
     /** The wedges along one line, or round one circle, between the same two surfaces: pieces of one edge, blended as one. */
-    private val runs: List<List<Wedge>> = wedges.filterNot { it.concave }.fold(emptyList()) { groups, wedge ->
+    private val runs: List<List<Wedge>> = wedges.filterNot { it.concave || isBallArc(it) }.fold(emptyList()) { groups, wedge ->
         val at = groups.indexOfFirst { sameRun(it.first(), wedge) }
         if (at < 0) groups + listOf(listOf(wedge)) else groups.mapIndexed { index, group -> if (index == at) group + wedge else group }
     }
@@ -91,8 +91,46 @@ internal class SectionCut private constructor(
         .groupBy({ it.first }, { it.second })
         .filterValues { it.size == BALL_EDGES }
 
+    /**
+     * Whether [wedge] is a fillet round an arc of its own radius, inside the arc: where a flat face ends on a rounded
+     * upright edge and is rounded by as much. Its ball's centre does not travel: it stays on the arc's axis, and the
+     * fillet is a piece of that one ball, between the fillets of the edges the arc runs on into.
+     */
+    private fun isBallArc(wedge: Wedge): Boolean {
+        val circle = wedge.edge.curve as? Circle ?: return false
+        val centre = wedge.centre ?: return false
+        val offAxis = (centre - circle.frame.origin).let { it - circle.frame.z * (it dot circle.frame.z) }
+        return !wedge.concave && radius != null && abs(circle.radius - radius) <= tolerance.linear && offAxis.length <= tolerance.linear
+    }
+
+    /**
+     * What the ball of [arc]'s fillet cannot reach: as at a corner of three flat faces, the flat face and the two that
+     * touch the arc's cylinder at its ends, whose edges meet where the corner stood before it was rounded.
+     */
+    private fun arcCutter(arc: Wedge): Body {
+        val circle = arc.edge.curve as Circle
+        val centre = checkNotNull(arc.centre)
+        val ends = listOf(arc.edge.start to 1.0, arc.edge.end to -1.0)
+        val towardFlat = (circle.frame.origin - centre).normalized()
+        val normals = listOf(towardFlat) + ends.map { (at, _) -> (circle.point(at) - circle.frame.origin).normalized() }
+        val towards = listOf(towardFlat) + ends.map { (at, into) -> circle.derivative(at).normalized() * into }
+        val (a, b, c) = normals
+        val spread = a dot (b cross c)
+        if (abs(spread) <= tolerance.angular || ballAxes(normals, tolerance).isEmpty()) {
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "a fillet round an arc of its own radius that turns half way round or more is not built yet",
+                listOf(arc.edge.midpoint),
+                listOf(arc.first.name, arc.second.name),
+            )
+        }
+        val reach = (((b cross c) + (c cross a) + (a cross b)) * (checkNotNull(radius) / spread)).length
+        return ballCutter(centre, reach, towards, normals, blendName(arc))
+    }
+
     fun result(): Body {
-        val cornered = corners.entries.fold(body) { cut, (vertex, three) -> cut.less(cornerCutter(vertex, three)) }
+        val balled = corners.entries.fold(body) { cut, (vertex, three) -> cut.less(cornerCutter(vertex, three)) }
+        val cornered = wedges.filter(::isBallArc).fold(balled) { cut, arc -> cut.less(arcCutter(arc)) }
         val less = runs.fold(cornered) { cut, pieces -> cutters(cut, pieces).fold(cut) { left, cutter -> left.less(cutter) } }
         // A concave edge's blend is added: its section, between the edge and the blend's line or arc, along the edge.
         val filled = wedges.filter { it.concave }.fold(less) { filled, wedge -> made(Booleans.union(filled, fill(wedge), tolerance)) }
@@ -125,19 +163,30 @@ internal class SectionCut private constructor(
         val faces = three.flatMap { listOf(it.first, it.second) }.distinct()
         val normals = faces.map(::outwardNormal)
         val (a, b, c) = normals
-        val size = checkNotNull(radius)
-        val inward = ((b cross c) + (c cross a) + (a cross b)) * (size / (a dot (b cross c)))
-        val centre = vertex.position - inward
-        val reach = inward.length
+        val inward = ((b cross c) + (c cross a) + (a cross b)) * (checkNotNull(radius) / (a dot (b cross c)))
         val corner = FaceName(faces.map { it.name.value }.sorted().joinToString("|", "$name[", "]"))
-        val past = three.mapIndexed { index, wedge ->
+        val towards = three.map { wedge ->
             val from = if (wedge.edge.startVertex === vertex) wedge.edge.endVertex else wedge.edge.startVertex
-            val frame = Frame.fromZ(centre, vertex.position - from.position)
+            vertex.position - from.position
+        }
+        return ballCutter(vertex.position - inward, inward.length, towards, normals, corner)
+    }
+
+    /**
+     * The region past the three planes through [centre] square to [towards], the ways along a corner's edges to it, out
+     * to twice [reach], less the ball of the fillets' radius there, whose face is named [corner]. [normals] are the
+     * corner's faces' outward normals.
+     */
+    private fun ballCutter(centre: Vec3, reach: Double, towards: List<Vec3>, normals: List<Vec3>, corner: FaceName): Body {
+        val size = checkNotNull(radius)
+        val past = towards.mapIndexed { index, toward ->
+            val frame = Frame.fromZ(centre, toward)
             val origin = centre - (frame.x + frame.y) * (2 * reach)
-            val size = Vec3(4 * reach, 4 * reach, 2 * reach)
-            made(Solids.box(size, "${corner.value}.past$index", Frame(origin, frame.x, frame.y), tolerance))
+            val box = Vec3(4 * reach, 4 * reach, 2 * reach)
+            made(Solids.box(box, "${corner.value}.past$index", Frame(origin, frame.x, frame.y), tolerance))
         }
         val beyond = past.reduce { held, box -> made(Booleans.intersect(held, box, tolerance)) }
+        val (a, b, c) = normals
         val middle = (a + b + c).normalized()
         val half = Profile(
             ProfileLoop.Path(
@@ -170,10 +219,16 @@ internal class SectionCut private constructor(
         return if (wedge.edge.curve is Line) alongLine(body, pieces) else roundCircle(body, pieces)
     }
 
-    /** The lumps of [held], and for each of [pieces] the lumps it lies on; a piece on none has been cut away whole. */
+    /**
+     * The lumps of [held], and for each of [pieces] the lumps it lies on, at any of a few points along it: a corner's
+     * ball may already have taken the edge's middle and left its far end. A piece on none has been cut away whole.
+     */
     private fun lumpsOf(held: Body, pieces: List<Wedge>): Pair<List<Body>, List<List<Int>>> {
         val lumps = held.shells.map { shell -> Body(shell) }
-        val on = pieces.map { piece -> lumps.indices.filter { lumps[it].locate(piece.edge.midpoint, tolerance) != Containment.OUTSIDE } }
+        val on = pieces.map { piece ->
+            val along = piece.edge.samples(EDGE_SAMPLES).drop(1).dropLast(1)
+            lumps.indices.filter { lump -> along.any { lumps[lump].locate(it, tolerance) != Containment.OUTSIDE } }
+        }
         if (on.any { it.isEmpty() }) {
             val wedge = pieces.first()
             fail(
@@ -362,6 +417,9 @@ internal class SectionCut private constructor(
         /** How far along a corner's other fillets, in their sizes, and at how many points, their lumps are looked for. */
         private const val CORNER_REACH = 4.0
         private const val CORNER_SAMPLES = 32
+
+        /** Into how many steps an edge is cut to find the lumps it lies on. */
+        private const val EDGE_SAMPLES = 16
 
         /** At how many points round a blended circle the body is looked for beyond the chosen edges. */
         private const val CIRCLE_SAMPLES = 64

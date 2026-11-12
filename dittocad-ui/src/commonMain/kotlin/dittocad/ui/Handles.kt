@@ -19,6 +19,8 @@ import dittocad.model.document.Direction
 import dittocad.model.document.Element
 import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -196,7 +198,7 @@ fun handlesOf(
     scope: Vec3 = Vec3.ZERO,
     drawn: (FeatureId) -> SketchDefinition? = { null },
 ): List<Handle> {
-    val extrude = feature.definition as? FeatureDefinition.Extrude ?: return emptyList()
+    val extrude = feature.definition as? ExtrudeFeature ?: return emptyList()
     val numbers = Numbers(extrude, parameters, scope)
     val distance = numbers.length(extrude.distance) ?: return emptyList()
     val (frame, middle) = placementOf(extrude, numbers, sketches, swept) ?: return emptyList()
@@ -256,7 +258,7 @@ private fun sketchMoving(sketch: SketchedProfile, frame: Frame, out: Vec3): List
 }
 
 /** An extrusion's numbers with [parameters]: what each comes to, and what dragging it changes, placed from where its [scope] stands. */
-private class Numbers(val extrude: FeatureDefinition.Extrude, val parameters: Map<String, Quantity>, val scope: Vec3) {
+private class Numbers(val extrude: ExtrudeFeature, val parameters: Map<String, Quantity>, val scope: Vec3) {
     fun length(expression: String): Double? = lengthOf(expression, parameters)
 
     /** [field]'s number, growing by [perMillimetre] as the handle moves out. */
@@ -364,7 +366,7 @@ private class Profile(val frame: Frame, val halfway: Vec3, val seen: Vec3, val n
  * face, of the outline it swept, kept when unlinked or [swept] as the last evaluation found the face.
  */
 private fun placementOf(
-    extrude: FeatureDefinition.Extrude,
+    extrude: ExtrudeFeature,
     numbers: Numbers,
     sketches: Map<FeatureId, SolvedSketch>,
     swept: ProfileDefinition.Frozen?,
@@ -376,7 +378,7 @@ private fun placementOf(
 }
 
 /** Where an extrusion's rectangle or circle is drawn: on its plane at its origin, and the middle of what it sweeps. */
-private fun drawnAt(extrude: FeatureDefinition.Extrude, numbers: Numbers): Pair<Frame, Vec3>? {
+private fun drawnAt(extrude: ExtrudeFeature, numbers: Numbers): Pair<Frame, Vec3>? {
     val origin = numbers.scope + extrude.origin.map { numbers.length(it) ?: return null }.let { (x, y, z) -> Vec3(x, y, z) }
     val frame = frameOn(extrude.plane, origin)
     val middle = when (val profile = extrude.profile) {
@@ -443,7 +445,7 @@ fun faceMoveHandleOf(
     body: BodyId? = null,
 ): Handle? {
     val middle = mesh?.let { middleOf(face.face, it) } ?: return null
-    val written = (moving?.definition as? FeatureDefinition.FaceMove)?.distance ?: NOTHING
+    val written = (moving?.definition as? FaceMoveFeature)?.distance ?: NOTHING
     val target = moving?.let { Target.Of(it.id, Target.Size(SizeField.DISTANCE)) } ?: Target.FaceMove(face.face.name, body)
     val value = lengthOf(written, parameters) ?: return null
     val moves = termOf(target, written, parameters, 1.0)?.let { Moves.Numbers(listOf(it)) } ?: Moves.Not(FORMULA)

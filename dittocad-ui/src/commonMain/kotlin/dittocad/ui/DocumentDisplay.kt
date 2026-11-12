@@ -15,8 +15,8 @@ import androidx.compose.ui.unit.dp
 import dittocad.model.document.Document
 
 /**
- * How many places the document's sizes are shown to (owner report 317), one more or one fewer a click, from the
- * micrometre's three to the nanometre's six; each change one step of undo.
+ * How many places the document's sizes are shown to (owner report 317), one more or one fewer a click, from four, which
+ * say a thou exactly (report 353), to the nanometre's six; each change one step of undo.
  */
 @Composable
 internal fun DecimalsRow(session: Session) {

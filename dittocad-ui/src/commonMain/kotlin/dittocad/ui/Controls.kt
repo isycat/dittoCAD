@@ -22,6 +22,7 @@ import dittocad.code.ControlType
 import dittocad.code.ControlValue
 import dittocad.code.ParameterRole
 import dittocad.code.units.Dimension
+import dittocad.model.document.CodeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 
@@ -61,10 +62,10 @@ private val POSITIONS = setOf(ParameterRole.X, ParameterRole.Y, ParameterRole.Z)
 
 /** Sets a literal of [feature]'s script through its [control], written as typed; the rest of the source stays as written. */
 fun Session.setControl(feature: FeatureId, control: ControlId, value: ControlValue) {
-    val source = (part.feature(feature).definition as FeatureDefinition.Code).source
+    val source = (part.feature(feature).definition as CodeFeature).source
     scripts.withControl(source, control, value).valueOrNull()?.let { written ->
         // The source alone changes: what the volume makes, and with what, stays as it was.
-        update(feature) { it.copy(definition = (it.definition as FeatureDefinition.Code).copy(source = written)) }
+        update(feature) { it.copy(definition = (it.definition as CodeFeature).copy(source = written)) }
     }
 }
 

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import kotlin.math.abs
@@ -71,7 +72,7 @@ class HandlePickingTest {
 
     private fun alike(a: Color, b: Color) = abs(a.red - b.red) + abs(a.green - b.green) + abs(a.blue - b.blue) < ALIKE
 
-    private fun originOf(id: FeatureId) = (sample.part.feature(id).definition as FeatureDefinition.Extrude).origin
+    private fun originOf(id: FeatureId) = (sample.part.feature(id).definition as ExtrudeFeature).origin
 
     private fun faceHandles() = assertNotNull(handlesShown(sample)).second.filter { it.gizmoAxis == null }
 

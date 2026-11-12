@@ -1,0 +1,130 @@
+package dittocad.kernel
+
+import dittocad.kernel.exact.Predicates
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.mesh.Triangulation
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * The triangulation a face's mesh is made by, on outlines with holes as a face laid flat gives them: uneven outlines,
+ * round holes whose points lie on one circle, and a grid's rows and columns, where the in-circle test is undecided.
+ */
+class TriangulationTest {
+    /** An outline round [centre], counterclockwise, each of its [count] points its own distance out between [near] and [far]. */
+    private fun outline(random: Random, centre: Vec2, count: Int, near: Double, far: Double): List<Vec2> = List(count) { k ->
+        val angle = 2 * PI * k / count
+        centre + Vec2(cos(angle), sin(angle)) * (near + (far - near) * random.nextDouble())
+    }
+
+    private fun circle(centre: Vec2, radius: Double, count: Int): List<Vec2> =
+        List(count) { k -> centre + Vec2(cos(2 * PI * k / count), sin(2 * PI * k / count)) * radius }
+
+    /** [count] round holes spread evenly round the origin from the angle [turned], each of the radius and points [sized] gives. */
+    private fun holes(count: Int, turned: Double, sized: () -> Pair<Double, Int>): List<List<Vec2>> = List(count) { k ->
+        val angle = turned + 2 * PI * k / count
+        sized().let { (radius, points) -> circle(Vec2(cos(angle), sin(angle)) * HOLES_OUT, radius, points) }
+    }
+
+    private fun area(polygon: List<Vec2>): Double = (polygon + polygon.first()).zipWithNext { a, b -> a cross b }.sum() / 2
+
+    private class Meshed(val triangulation: Triangulation, val loops: List<List<Int>>)
+
+    private fun meshed(loops: List<List<Vec2>>, inner: List<Vec2> = emptyList()): Meshed {
+        val triangulation = Triangulation(loops.flatten() + inner)
+        val indices = loops.map { it.map(triangulation::insert) }
+        indices.forEach { loop -> (loop + loop.first()).zipWithNext().forEach { (from, to) -> triangulation.constrain(from, to) } }
+        triangulation.removeOutside()
+        return Meshed(triangulation, indices)
+    }
+
+    /** Every triangle counterclockwise and not flat, the triangles' area the outline's less its holes', every boundary piece a kept side. */
+    private fun assertCovers(meshed: Meshed, loops: List<List<Vec2>>, case: String) {
+        val triangulation = meshed.triangulation
+        val points = triangulation.points
+        val live = triangulation.live
+        live.forEach { index ->
+            val (a, b, c) = triangulation.triangle(index)!!.map(points::get)
+            assertTrue(Predicates.orient2d(a, b, c) > 0, "$case: triangle $index turns counterclockwise")
+        }
+        val expected = abs(area(loops.first())) - loops.drop(1).sumOf { abs(area(it)) }
+        val covered = live.sumOf { index -> area(triangulation.triangle(index)!!.map(points::get)) }
+        assertEquals(expected, covered, expected * 1e-12, "$case: the triangles' area")
+        val kept = live.flatMap { index ->
+            val triangle = triangulation.triangle(index)!!
+            (0 until 3).filter { triangulation.isConstrained(index, it) }.map { setOf(triangle[it], triangle[(it + 1) % 3]) }
+        }.toSet()
+        val boundary = meshed.loops.flatMap { loop -> (loop + loop.first()).zipWithNext { a, b -> setOf(a, b) } }.toSet()
+        assertEquals(boundary, kept, "$case: the kept sides are the boundary's pieces")
+    }
+
+    @Test
+    fun anUnevenOutlineWithRoundHolesIsCoveredOnceByItsTriangles() {
+        repeat(40) { seed ->
+            val random = Random(seed)
+            val holes = holes(1 + seed % 4, seed.toDouble()) { 0.2 + 1.5 * random.nextDouble() to 6 + random.nextInt(30) }
+            val loops = listOf(outline(random, Vec2(0.0, 0.0), 8 + random.nextInt(60), 8.0, 14.0)) + holes
+            assertCovers(meshed(loops), loops, "seed $seed")
+        }
+    }
+
+    @Test
+    fun pointsPutInsideAfterwardsKeepTheBoundaryAndTheCover() {
+        repeat(40) { seed ->
+            val random = Random(seed)
+            val holes = holes(1 + seed % 3, seed.toDouble()) { 0.05 + random.nextDouble() to 5 + random.nextInt(20) }
+            val loops = listOf(outline(random, Vec2(0.0, 0.0), 8 + random.nextInt(40), 8.0, 14.0)) + holes
+            val meshed = meshed(loops)
+            val triangulation = meshed.triangulation
+            // As refinement does: a point at the middle of a triangle, sought from that triangle, round after round.
+            repeat(3) {
+                triangulation.live.forEach { index ->
+                    val corners = triangulation.triangle(index)?.map(triangulation.points::get) ?: return@forEach
+                    triangulation.insert(Vec2(corners.sumOf { it.x } / 3, corners.sumOf { it.y } / 3), index)
+                }
+                assertCovers(meshed, loops, "seed $seed")
+            }
+        }
+    }
+
+    @Test
+    fun aGridOfPointsOnCommonCirclesIsCoveredOnce() {
+        listOf(2, 5, 17, 40).forEach { side ->
+            val corners = listOf(Vec2(0.0, 0.0), Vec2(1.0, 0.0), Vec2(1.0, 1.0), Vec2(0.0, 1.0)).map { it * side.toDouble() * 0.1 }
+            val rim = corners.indices.flatMap { k ->
+                List(side) { step -> corners[k] + (corners[(k + 1) % 4] - corners[k]) * (step.toDouble() / side) }
+            }
+            val inner = (1 until side).flatMap { i -> (1 until side).map { j -> Vec2(i * 0.1, j * 0.1) } }
+            val meshed = meshed(listOf(rim), inner)
+            assertCovers(meshed, listOf(rim), "a grid of $side")
+            assertEquals(2 * side * side, meshed.triangulation.live.size, "a grid of $side: two triangles a square")
+        }
+    }
+
+    @Test
+    fun aPointOutsideTheBoundaryOrAlreadyThereIsNotPutIn() {
+        val square = listOf(Vec2(0.0, 0.0), Vec2(10.0, 0.0), Vec2(10.0, 10.0), Vec2(0.0, 10.0))
+        val meshed = meshed(listOf(square))
+        val triangulation = meshed.triangulation
+        val before = triangulation.made
+        assertEquals(-1, triangulation.insert(Vec2(20.0, 5.0)), "a point outside")
+        assertEquals(meshed.loops.single()[2], triangulation.insert(Vec2(10.0, 10.0)), "a corner again")
+        assertEquals(before, triangulation.made, "no triangle is made")
+        assertEquals(emptyList(), triangulation.liveFrom(before))
+        val middle = triangulation.insert(Vec2(5.0, 5.0))
+        assertEquals(4, triangulation.live.size, "a point in the middle makes a triangle a side")
+        assertEquals(4, triangulation.liveFrom(before).size)
+        assertTrue(triangulation.live.all { middle in triangulation.triangle(it)!! })
+    }
+
+    private companion object {
+        /** How far from the origin the holes' centres lie: clear of each other and of the outline. */
+        const val HOLES_OUT = 5.0
+    }
+}

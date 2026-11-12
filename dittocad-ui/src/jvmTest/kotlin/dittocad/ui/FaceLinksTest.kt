@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
@@ -57,7 +58,7 @@ class FaceLinksTest {
         val id = extruded()
         val made = sample.part.feature(id)
         assertEquals("extrusion", made.name)
-        val profile = assertIs<ProfileDefinition.Face>((made.definition as FeatureDefinition.Extrude).profile)
+        val profile = assertIs<ProfileDefinition.Face>((made.definition as ExtrudeFeature).profile)
         assertEquals("F1", profile.link.body.value, "on the plate's body")
         assertEquals("F1.top", profile.link.made, "by the face the plate's own top made")
         assertIs<FeatureOutcome.Done>(sample.evaluation.outcomes[id], "it evaluates")
@@ -85,7 +86,7 @@ class FaceLinksTest {
         val id = extruded()
         assertTrue(Commands.UNLINK in workspace.selectionActions().map { it.id }, "a linked volume offers Unlink")
         assertTrue(workspace.runCommand(Commands.UNLINK))
-        assertIs<ProfileDefinition.Frozen>((sample.part.feature(id).definition as FeatureDefinition.Extrude).profile)
+        assertIs<ProfileDefinition.Frozen>((sample.part.feature(id).definition as ExtrudeFeature).profile)
         assertFalse(sample.isLinked(id))
         assertFalse(Commands.UNLINK in workspace.selectionActions().map { it.id }, "nothing is left to unlink")
         sample.setParameter("thickness", "30 mm")
@@ -125,7 +126,7 @@ class FaceLinksTest {
         val before = sample.part.features.size
         fun madeOne() {
             assertEquals(before + 1, sample.part.features.size, "one volume more")
-            val made = sample.part.features.last().definition as FeatureDefinition.Extrude
+            val made = sample.part.features.last().definition as ExtrudeFeature
             assertEquals("F1.top", assertIs<ProfileDefinition.Face>(made.profile).link.made)
             workspace.runCommand(Commands.UNDO)
             waitForIdle()

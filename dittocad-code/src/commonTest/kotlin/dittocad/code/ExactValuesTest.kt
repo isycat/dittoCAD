@@ -32,7 +32,7 @@ class ExactValuesTest {
         assertExactly(millimetres("200"), Dimension.AREA, "10 mm * 20 mm")
         val width = mapOf("width" to ExactQuantity(millimetres("40"), Dimension.LENGTH))
         assertExactly(Real.of(Rational.of(40L, 3L)), Dimension.LENGTH, "width / 3", width)
-        assertEquals("13.333 mm", exactly("width / 3", width)?.written(Notation.DEFAULT))
+        assertEquals("13.3333 mm", exactly("width / 3", width)?.written(Notation.DEFAULT))
         assertEquals("0.5 in", exactly("12.7 mm")?.written(Notation(lengthUnit = LengthUnit.INCH)))
     }
 

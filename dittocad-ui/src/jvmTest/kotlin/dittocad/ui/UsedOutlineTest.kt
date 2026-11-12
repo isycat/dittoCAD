@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BodyId
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
@@ -9,6 +10,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchConstraint
+import dittocad.model.document.SketchFeature
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -19,19 +21,19 @@ import kotlin.test.assertTrue
 class UsedOutlineTest {
     private val plate = FeatureId("F1")
     private val part = Session(
-        Part().adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "30 mm"), "10 mm")).first,
+        Part().adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "10 mm")).first,
         "plate",
     )
     private val workspace = Workspace(part)
 
     private fun sketch() = checkNotNull(part.view.sketch.feature)
 
-    private fun definition() = (part.part.feature(sketch()).definition as FeatureDefinition.Sketch).sketch
+    private fun definition() = (part.part.feature(sketch()).definition as SketchFeature).sketch
 
     private fun widen(width: String) = part.change(
         part.part.updating(plate) { feature: Feature ->
             feature.copy(
-                definition = (feature.definition as FeatureDefinition.Extrude).copy(profile = ProfileDefinition.Rectangle(width, "30 mm")),
+                definition = (feature.definition as ExtrudeFeature).copy(profile = ProfileDefinition.Rectangle(width, "30 mm")),
             )
         },
     )

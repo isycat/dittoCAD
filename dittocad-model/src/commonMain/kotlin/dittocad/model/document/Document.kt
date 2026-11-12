@@ -361,183 +361,6 @@ sealed interface Extent {
 sealed interface FeatureDefinition {
     /** What the feature does with the volume it makes; null for one that makes none. */
     val operation: Operation? get() = null
-
-    /** A profile on a plane, offset to [origin], swept along the plane's normal as far as its [extent]: [distance], or without end. */
-    @Serializable
-    @SerialName("extrude")
-    data class Extrude(
-        val profile: ProfileDefinition,
-        val distance: String,
-        val plane: SketchPlane = SketchPlane.XY,
-        val origin: List<String> = listOf("0 mm", "0 mm", "0 mm"),
-        override val operation: Operation = Operation.NewBody,
-        val extent: Extent = Extent.Distance,
-    ) : FeatureDefinition
-
-    /**
-     * A Kotlin script whose `param` declarations become parameters and whose `body` declarations become bodies, or, for
-     * an [operation] other than a new body, together the volume it cuts, adds to or intersects its targets with. What it
-     * makes stands at [origin], the script's own zero, so moving the origin moves what it makes as it is.
-     */
-    @Serializable
-    @SerialName("code")
-    data class Code(val source: String, override val operation: Operation = Operation.NewBody, val origin: List<String> = AT_ORIGIN) :
-        FeatureDefinition
-
-    /**
-     * A face of a body pushed or pulled along its outward normal by [distance], out for a positive distance and in for a
-     * negative one: the face itself moves, the faces round it stretching or shrinking to meet it, nothing added and nothing
-     * cut, as far as the faces round it allow. [face] names one piece of a
-     * face a later feature split, by that piece's own name, or the whole face, by the name all its pieces keep. Where
-     * [body] is named, only that body's faces move: an edit of its own on one piece of a split, whose faces share their
-     * names with the other pieces'.
-     */
-    @Serializable
-    @SerialName("press-pull")
-    data class FaceMove(val face: FaceReference, val distance: String, val body: BodyId? = null) : FeatureDefinition
-
-    /**
-     * Copies of the volume feature [source] made or acted with, or of [body] as every other feature leaves it where one
-     * is named ([source] made it), [count] in all with the source's own, each moved one more step of [placement] than
-     * the last, acting as [operation] says: new bodies, or added to, cut from or intersected with the bodies they meet.
-     */
-    @Serializable
-    @SerialName("pattern")
-    data class Pattern(
-        val source: FeatureId,
-        val placement: Placement,
-        val count: String = "2",
-        override val operation: Operation = Operation.NewBody,
-        val body: BodyId? = null,
-    ) : FeatureDefinition
-
-    /**
-     * The volume feature [source] made or acted with, or [body] as every other feature leaves it where one is named
-     * ([source] made it), reflected in [plane], acting as [operation] says: a new body, or added to, cut from or
-     * intersected with the bodies it meets.
-     */
-    @Serializable
-    @SerialName("mirror")
-    data class Mirror(
-        val source: FeatureId,
-        val plane: PlaneReference = PlaneReference.Principal(),
-        override val operation: Operation = Operation.NewBody,
-        val body: BodyId? = null,
-    ) : FeatureDefinition
-
-    /**
-     * A sketch's regions turned [angle] about [axis], a line in the sketch's plane: a full turn closes on itself, less
-     * leaves the profile as a face at each end. What the turn sweeps is the feature's volume, made, cut, added or
-     * intersected as [operation] says.
-     */
-    @Serializable
-    @SerialName("revolve")
-    data class Revolve(
-        val profile: ProfileDefinition,
-        val axis: RevolveAxis = RevolveAxis.OfSketch(SketchDirection.Y),
-        val angle: String = "360 deg",
-        override val operation: Operation = Operation.NewBody,
-    ) : FeatureDefinition
-
-    /**
-     * A sketch's regions carried along [path], kept square to it: along each line of the path they move straight, and
-     * round each arc they turn about its centre. An open path starts or ends on the regions' plane and a closed one
-     * crosses it, square to it there. What they sweep is the feature's volume, made, cut, added or intersected as
-     * [operation] says. [portion] is how much of the path's length they are carried along from its start, a number
-     * above 0 and at most 1, as typed: 1, the whole of it, unless given.
-     */
-    @Serializable
-    @SerialName("sweep")
-    data class Sweep(
-        val profile: ProfileDefinition,
-        val path: PathReference,
-        override val operation: Operation = Operation.NewBody,
-        val portion: String = "1",
-    ) : FeatureDefinition
-
-    /**
-     * The bodies the faces [open] lie on, and the [bodies] named, hollowed to walls [thickness] thick: what lies within
-     * that of their outside kept, the rest cut away, and the faces [open] taken off so the hollow opens through them.
-     */
-    @Serializable
-    @SerialName("shell")
-    data class Shell(val thickness: String, val open: List<FaceReference> = emptyList(), val bodies: List<BodyId> = emptyList()) :
-        FeatureDefinition
-
-    /**
-     * The faces [faces] tilted by [angle] for pulling from a mould: each turned about where it crosses the neutral plane,
-     * the principal [plane] through [origin], so its body narrows along the plane's normal, or against it where
-     * [flipped]. Flat faces and round ones about the pull draft; a hole widens.
-     */
-    @Serializable
-    @SerialName("draft")
-    data class Draft(
-        val faces: List<FaceReference>,
-        val angle: String = "3 deg",
-        val plane: SketchPlane = SketchPlane.XY,
-        val origin: List<String> = listOf("0 mm", "0 mm", "0 mm"),
-        val flipped: Boolean = false,
-    ) : FeatureDefinition
-
-    /**
-     * Rounds or bevels [edges] of the volumes they lie on, every edge round each of [faces], and every edge of each of
-     * [bodies]: a fillet of radius [size], or a chamfer [size] back along each face. Each edge is named by the two faces
-     * it lies between, so every piece of it those faces share is blended, however the features after them split it; a
-     * face and a volume are kept as themselves, so the edges blended follow them as they change (report 287).
-     */
-    @Serializable
-    @SerialName("blend")
-    data class Blend(
-        val edges: List<EdgeReference>,
-        val size: String,
-        val shape: BlendShape = BlendShape.FILLET,
-        val faces: List<FaceReference> = emptyList(),
-        val bodies: List<BodyId> = emptyList(),
-    ) : FeatureDefinition
-
-    /**
-     * Cuts its targets with [plane], a plane parallel to the model's, a construction plane or a flat face, which it
-     * follows: what lies in front of it, along its normal, is cut away, and what lies behind it kept, or the other way
-     * where [flipped]. Its targets are the bodies the side cut away meets, as a cut's are those its volume meets, unless
-     * its [operation]'s scope says otherwise.
-     */
-    @Serializable
-    @SerialName("plane-cut")
-    data class PlaneCut(val plane: PlaneReference, val flipped: Boolean = false, override val operation: Operation.Cut = Operation.Cut()) :
-        FeatureDefinition
-
-    /**
-     * Construction geometry without bounds: it makes no body, and is there for sketches and extents to use. A plane that
-     * is [cutting] also splits the volumes it crosses into the pieces it leaves on each side.
-     */
-    @Serializable
-    @SerialName("construction")
-    data class Construction(val datum: Datum, val cutting: Cutting? = null) : FeatureDefinition
-
-    /** A sketch: it makes no body itself, and the features that sweep its regions do. */
-    @Serializable
-    @SerialName("sketch")
-    data class Sketch(val sketch: SketchDefinition) : FeatureDefinition
-
-    /**
-     * The solids of a STEP file, [step] its text as it was read, each a new volume named as the file names it, its faces
-     * keeping the file's names under the feature's own. [file] is the name it was read from. A file opened since version
-     * 44 is one solid to a feature: [step] that solid alone, as [StepSplit][dittocad.exchange.step.StepSplit] keeps it,
-     * [placing] the motion the file's assemblies put it in place by (the rows of its matrix, each with its move), and
-     * [origin] where it is moved to from there, three lengths, as a script's volumes are. Such a solid is the feature's
-     * own volume, named as the feature is; a feature without [placing] holds a whole file, each solid named as it names it.
-     */
-    @Serializable
-    @SerialName("imported")
-    data class Imported(
-        val file: String,
-        val step: String,
-        val placing: List<Double>? = null,
-        val origin: List<String> = listOf("0 mm", "0 mm", "0 mm"),
-    ) : FeatureDefinition {
-        override fun toString(): String =
-            "Imported(file=$file, step=${step.length} characters #${step.hashCode()}, placing=$placing, origin=$origin)"
-    }
 }
 
 /** Which pieces a cutting plane goes on with: those behind it, against its normal, those in front of it, or both. */
@@ -564,27 +387,27 @@ data class Cutting(val keep: Keep = Keep.BOTH, val separate: Boolean = true, val
 
 /** The definition with [operation] in place of its own; a sketch, a press-pull or a blend, which take none, stay as they are. */
 fun FeatureDefinition.withOperation(operation: Operation): FeatureDefinition = when (this) {
-    is FeatureDefinition.Extrude -> copy(operation = operation)
-    is FeatureDefinition.Code -> copy(operation = operation)
-    is FeatureDefinition.Revolve -> copy(operation = operation)
-    is FeatureDefinition.Sweep -> copy(operation = operation)
-    is FeatureDefinition.Pattern -> copy(operation = operation)
-    is FeatureDefinition.Mirror -> copy(operation = operation)
+    is ExtrudeFeature -> copy(operation = operation)
+    is CodeFeature -> copy(operation = operation)
+    is RevolveFeature -> copy(operation = operation)
+    is SweepFeature -> copy(operation = operation)
+    is PatternFeature -> copy(operation = operation)
+    is MirrorFeature -> copy(operation = operation)
     // A cut by a plane only cuts: another operation leaves it as it is.
-    is FeatureDefinition.PlaneCut -> (operation as? Operation.Cut)?.let { copy(operation = it) } ?: this
-    is FeatureDefinition.Sketch, is FeatureDefinition.FaceMove, is FeatureDefinition.Blend, is FeatureDefinition.Construction,
-    is FeatureDefinition.Shell, is FeatureDefinition.Draft, is FeatureDefinition.Imported,
+    is PlaneCutFeature -> (operation as? Operation.Cut)?.let { copy(operation = it) } ?: this
+    is SketchFeature, is FaceMoveFeature, is BlendFeature, is ConstructionFeature,
+    is ShellFeature, is DraftFeature, is ImportedFeature,
     -> this
 }
 
 /** The bodies the feature acts on: an operation's targets, or a cutting plane's; null for a feature that acts on none. */
 val FeatureDefinition.targets: TargetScope?
-    get() = operation?.targets ?: (this as? FeatureDefinition.Construction)?.cutting?.targets
+    get() = operation?.targets ?: (this as? ConstructionFeature)?.cutting?.targets
 
 /** The definition acting on [scope]: an operation's targets, or a cutting plane's; one that acts on none stays as it is. */
 fun FeatureDefinition.withTargets(scope: TargetScope): FeatureDefinition = when {
     operation != null -> withOperation(checkNotNull(operation).withTargets(scope))
-    this is FeatureDefinition.Construction && cutting != null -> copy(cutting = cutting.copy(targets = scope))
+    this is ConstructionFeature && cutting != null -> copy(cutting = cutting.copy(targets = scope))
     else -> this
 }
 
@@ -616,16 +439,16 @@ sealed interface PlaneReference {
 /** The body a pattern or a mirror repeats whole, as the other features leave it; null where it repeats a feature's volume. */
 val FeatureDefinition.repeatedBody: BodyId?
     get() = when (this) {
-        is FeatureDefinition.Pattern -> body
-        is FeatureDefinition.Mirror -> body
+        is PatternFeature -> body
+        is MirrorFeature -> body
         else -> null
     }
 
 /** The feature whose volume a pattern or a mirror repeats; null for any other. */
 val FeatureDefinition.repeated: FeatureId?
     get() = when (this) {
-        is FeatureDefinition.Pattern -> source
-        is FeatureDefinition.Mirror -> source
+        is PatternFeature -> source
+        is MirrorFeature -> source
         else -> null
     }
 
@@ -817,7 +640,8 @@ data class Document(
     val snapLinks: List<SnapLink> = emptyList(),
     /**
      * How many places after the point a length is shown to, in millimetres, and an angle in degrees: never fewer than
-     * the micrometre's three (owner report 317). A larger unit shows as many more as it needs to say as much.
+     * four, which say a thou (0.0254 mm) exactly (owner reports 317 and 353). A larger unit shows as many more as it
+     * needs to say as much.
      */
     val decimals: Int = DECIMALS,
 ) {
@@ -876,8 +700,12 @@ data class Document(
         // edge of the model, which they follow until unlinked.
         const val VERSION = 51
 
-        /** The fewest places a length is shown to, in millimetres: the micrometre's. */
-        const val DECIMALS = 3
+        /**
+         * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:
+         * four, so a thou, 0.0254 mm, and every multiple of one shows exactly and a micrometre with room to spare (owner
+         * reports 317 and 353: three made 25.4254 mm read 25.425).
+         */
+        const val DECIMALS = 4
 
         /** The most places a length is shown to, in millimetres: the nanometre's, as finely as the kernel's places hold. */
         const val MOST_DECIMALS = 6

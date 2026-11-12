@@ -3,6 +3,7 @@ package dittocad.code.kotlin
 import dittocad.code.ControlId
 import dittocad.code.ParameterRole
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.CodeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Part
 import dittocad.model.evaluation.Evaluator
@@ -43,7 +44,7 @@ class ParameterRolesTest {
 
     @Test
     fun theEvaluationSaysWhereEachRoleActs() {
-        val part = Part().adding("block", FeatureDefinition.Code(source)).first
+        val part = Part().adding("block", CodeFeature(source)).first
         val evaluation = Evaluator(scripts = scripts).evaluate(part)
         assertEquals(emptyList(), evaluation.problems)
         val handles = evaluation.scriptHandles.values.single().associateBy { it.parameter }

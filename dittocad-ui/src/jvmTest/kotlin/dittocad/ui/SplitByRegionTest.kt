@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -7,6 +8,7 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPoint
 import dittocad.model.document.SketchPointId
 import kotlin.test.Test
@@ -47,17 +49,17 @@ class SplitByRegionTest {
     }
 
     private fun session(splits: Boolean = false): Pair<Session, Workspace> {
-        val session = Session(Part().adding("outline", FeatureDefinition.Sketch(sketch())).first, "regions")
+        val session = Session(Part().adding("outline", SketchFeature(sketch())).first, "regions")
         val workspace = Workspace(session)
         if (splits) workspace.modelling.splitsRegions(true, listOf(session))
         return session to workspace
     }
 
-    private fun extrusions(session: Session) = session.part.features.filter { it.definition is FeatureDefinition.Extrude }
+    private fun extrusions(session: Session) = session.part.features.filter { it.definition is ExtrudeFeature }
 
     /** The regions [feature] sweeps, as it names them. */
     private fun regionsOf(session: Session, feature: FeatureId) =
-        ((session.part.feature(feature).definition as FeatureDefinition.Extrude).profile as ProfileDefinition.Sketched).regions
+        ((session.part.feature(feature).definition as ExtrudeFeature).profile as ProfileDefinition.Sketched).regions
 
     @Test
     fun theMenuSplitsASweepOfSeparateRegionsIntoASweepEachInAComposedElement() {

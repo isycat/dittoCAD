@@ -1,10 +1,12 @@
 package dittocad.kernel.topology
 
 import dittocad.kernel.math.Transform
+import kotlin.math.abs
 
 /**
  * The body moved by [transform], with the same topology and face names. Each surface keeps its normal on the side it
- * was, so a reflection, which turns the way round each face's boundary runs, runs every loop the other way.
+ * was, so a reflection, which turns the way round each face's boundary runs, runs every loop the other way. Moved
+ * rigidly, it remembers what it was moved from ([Body.motion]).
  */
 fun Body.transformed(transform: Transform): Body {
     val movedVertices = vertices.associateWith { Vertex(transform.point(it.position)) }
@@ -20,10 +22,20 @@ fun Body.transformed(transform: Transform): Body {
             }
             Face(face.surface.transformed(transform), face.forward, loops, face.name, face.origins)
         },
+        motion = if (transform.isRigid) Motion(motion?.source ?: this, transform after (motion?.transform ?: Transform.IDENTITY)) else null,
     )
 }
 
 /** The body with every face renamed by [rename], as when a feature takes ownership of a body another made. */
 fun Body.renamed(rename: (FaceName) -> FaceName): Body = Body(
     faces.map { face -> Face(face.surface, face.forward, face.loops, rename(face.name), face.origins.map(rename).toSet()) },
+    motion ?: Motion(this, Transform.IDENTITY),
 )
+
+/** Whether this moves without stretching or reflecting: its rows at right angles, each of length one, turning the right way. */
+private val Transform.isRigid: Boolean
+    get() = !reflects && listOf(row0, row1, row2).all { abs(it.length - 1.0) < RIGID } &&
+        abs(row0 dot row1) < RIGID && abs(row1 dot row2) < RIGID && abs(row0 dot row2) < RIGID
+
+// How near to right angles and unit length a rigid motion's rows are, far below anything a mesh shows.
+private const val RIGID = 1e-12

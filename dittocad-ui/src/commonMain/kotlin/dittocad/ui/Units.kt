@@ -31,14 +31,21 @@ object Units {
     val shown: Notation get() = Notation(lengthUnit = length, angleUnit = angle, precision = precision)
 
     /**
-     * The places the document shown sets its sizes to (owner report 317), within what a document may set: at least the
-     * micrometre's.
+     * The places the document shown sets its sizes to (owner report 317), within what a document may set: at least four,
+     * a thou's (report 353).
      */
     var decimals: Int by mutableStateOf(Document.DECIMALS)
 
     private val precision: Precision get() = decimals.coerceIn(Document.DECIMALS, Document.MOST_DECIMALS).let { places ->
         Precision.DEFAULT.copy(decimals = places, finest = maxOf(Precision.DEFAULT.finest, places))
     }
+
+    /**
+     * How a drag, a pick or a new dimension writes a size: to the fewest places a document shows, [Document.DECIMALS],
+     * so what is written is what is shown, trailing zeros trimmed.
+     */
+    val written: Notation get() =
+        shown.copy(precision = Precision(decimals = Document.DECIMALS, significant = 1, finest = Document.DECIMALS, ofMillimetres = true))
 
     /** How a value is written back as typed, in the units shown: to the 15 significant digits a double holds. */
     private val typedNotation: Notation get() = shown.copy(precision = Precision.TYPED)

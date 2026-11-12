@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
@@ -218,7 +219,7 @@ class DrivenSizesTest {
         onNodeWithTag(SIZE_EDITOR).assertDoesNotExist()
         assertEquals(
             "thickness",
-            (sample.part.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).distance,
+            (sample.part.feature(FeatureId("F1")).definition as ExtrudeFeature).distance,
             "an angle is not a length",
         )
         onNodeWithTag("$DRIVEN_SIZE:Distance").performClick()
@@ -227,14 +228,14 @@ class DrivenSizesTest {
         waitForIdle()
         assertEquals(
             "25 mm",
-            (sample.part.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).distance,
+            (sample.part.feature(FeatureId("F1")).definition as ExtrudeFeature).distance,
             "a bare number is a length in millimetres, kept with its unit written out",
         )
         onNodeWithTag("$DRIVEN_SIZE:Width").performClick()
         onModel("Width").performTextReplacement("thickness * 4")
         onModel("Width").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        val profile = (sample.part.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).profile
+        val profile = (sample.part.feature(FeatureId("F1")).definition as ExtrudeFeature).profile
         assertEquals(ProfileDefinition.Rectangle("thickness * 4", "40 mm"), profile)
         onNodeWithTag(SIZE_EDITOR).assertDoesNotExist()
         onNodeWithTag("$DRIVEN_SIZE:Distance").performClick()
@@ -243,7 +244,7 @@ class DrivenSizesTest {
         waitForIdle()
         assertEquals(
             "thickness + 5 mm",
-            (sample.part.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).distance,
+            (sample.part.feature(FeatureId("F1")).definition as ExtrudeFeature).distance,
             "a bare number added to a length is a length in millimetres too",
         )
     }

@@ -2,6 +2,7 @@ package dittocad.model
 
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BodyId
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -19,19 +20,19 @@ import kotlin.test.assertTrue
 
 /** Evaluation order comes from dependencies, effects and priority, never from when a feature was added. */
 class OrderingTest {
-    private val boss = FeatureDefinition.Extrude(
+    private val boss = ExtrudeFeature(
         ProfileDefinition.Rectangle("10 mm", "10 mm"),
         "10 mm",
         origin = listOf("15 mm", "15 mm", "10 mm"),
         operation = Operation.Add(),
     )
-    private val hole = FeatureDefinition.Extrude(
+    private val hole = ExtrudeFeature(
         ProfileDefinition.Circle("3 mm"),
         "-40 mm",
         origin = listOf("20 mm", "20 mm", "30 mm"),
         operation = Operation.Cut(),
     )
-    private val plate = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "10 mm")
+    private val plate = ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "10 mm")
 
     private fun volumeOf(document: Part): Double = MassProperties.of(Evaluator().evaluate(document).bodies.getValue(BodyId("F2"))).volume
 

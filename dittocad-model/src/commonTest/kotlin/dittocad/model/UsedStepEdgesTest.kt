@@ -12,10 +12,12 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.linkTo
 import dittocad.model.evaluation.outlineOf
@@ -52,7 +54,7 @@ class UsedStepEdgesTest {
         val top = evaluation.bodies.getValue(body).faces.single { face ->
             (face.surface as? Plane)?.let { abs(it.frame.origin.z - 5.0) < 1e-9 } == true
         }
-        val (sketched, sketch) = part.adding("sketch", FeatureDefinition.Sketch(SketchDefinition(faceLink = linkTo(body, top.name))))
+        val (sketched, sketch) = part.adding("sketch", SketchFeature(SketchDefinition(faceLink = linkTo(body, top.name))))
         val placed = Evaluator().evaluate(sketched).also { assertEquals(emptyList(), it.problems) }
         val frame = assertNotNull(placed.sketches[sketch]).frame
         assertTrue(frame.z.distanceTo(Vec3.Z) < 1e-12, "the sketch faces out of the plate's top")
@@ -60,8 +62,8 @@ class UsedStepEdgesTest {
         assertEquals(0, using.unusable)
         assertEquals(4, using.sketch.curves.count { it is SketchCurve.Line })
         assertEquals(1, using.sketch.curves.count { it is SketchCurve.Circle })
-        val (raised, extrusion) = sketched.updating(sketch) { it.copy(definition = FeatureDefinition.Sketch(using.sketch)) }
-            .adding("raised", FeatureDefinition.Extrude(ProfileDefinition.Sketched(sketch), "5 mm"))
+        val (raised, extrusion) = sketched.updating(sketch) { it.copy(definition = SketchFeature(using.sketch)) }
+            .adding("raised", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "5 mm"))
         val made = Evaluator().evaluate(raised).also { assertEquals(emptyList(), it.problems) }
         val volume = MassProperties.of(made.bodies.getValue(BodyId.of(extrusion))).volume
         // The plate's top extrudes with its hole, as the face itself would.

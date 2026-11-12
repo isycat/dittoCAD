@@ -11,14 +11,17 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import dittocad.model.document.Axis
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluator
 
 /** The app's sample part: a 70 x 40 x 20 plate with the hole of radius 8 mm at (70, 20) through its edge. */
@@ -36,21 +39,21 @@ private val joinedPlate = Booleans.union(samplePlate, tallCylinder).orThrow()
 private fun joinedSample(height: String): Part = Part()
     .withParameter("thickness", "20 mm")
     .withParameter("height", height)
-    .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness")).first
+    .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness")).first
     .adding(
         "block",
-        FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm", origin = listOf("70 mm", "0 mm", "0 mm")),
+        ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm", origin = listOf("70 mm", "0 mm", "0 mm")),
     ).first
     .adding(
         "through hole",
-        FeatureDefinition.Extrude(
+        ExtrudeFeature(
             ProfileDefinition.Circle("8 mm"),
             "-40 mm",
             origin = listOf("70 mm", "20 mm", "30 mm"),
             operation = Operation.Cut(),
         ),
     ).first
-    .adding("cylinder", FeatureDefinition.Extrude(ProfileDefinition.Circle("10 mm"), "height", operation = Operation.Add())).first
+    .adding("cylinder", ExtrudeFeature(ProfileDefinition.Circle("10 mm"), "height", operation = Operation.Add())).first
 
 /** A square plate [holes] by [holes] square holes, each 4 faces, so 4·holes² + 6 faces in all. */
 private fun perforated(holes: Int, at: Vec3, name: String): Body {
@@ -85,11 +88,11 @@ private fun drilledSketch(holes: Int, thickness: String): Part {
     }
     return Part()
         .withParameter("thickness", thickness)
-        .adding("outline", FeatureDefinition.Sketch(drilled)).first
-        .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Sketched(FeatureId("F1")), "thickness")).first
+        .adding("outline", SketchFeature(drilled)).first
+        .adding("plate", ExtrudeFeature(ProfileDefinition.Sketched(FeatureId("F1")), "thickness")).first
         .adding(
             "bore",
-            FeatureDefinition.Extrude(
+            ExtrudeFeature(
                 ProfileDefinition.Circle("${pitch / 6} mm"),
                 "-100 mm",
                 origin = listOf("${pitch / 2} mm", "${pitch / 2} mm", "50 mm"),
@@ -101,15 +104,15 @@ private fun drilledSketch(holes: Int, thickness: String): Part {
 /** A 10 mm plate cut by [copies] copies of a hole of radius 3 mm, 8 mm apart along it. */
 private fun patternedPlate(copies: Int): Part {
     val outline = ProfileDefinition.Rectangle("${copies * 8 + 2} mm", "20 mm")
-    val (plate, _) = Part().adding("plate", FeatureDefinition.Extrude(outline, "10 mm"))
-    val hole = FeatureDefinition.Extrude(
+    val (plate, _) = Part().adding("plate", ExtrudeFeature(outline, "10 mm"))
+    val hole = ExtrudeFeature(
         ProfileDefinition.Circle("3 mm"),
         "10 mm",
         origin = listOf("5 mm", "10 mm", "0 mm"),
         operation = Operation.Cut(),
     )
     val (holed, cut) = plate.adding("hole", hole)
-    return holed.adding("holes", FeatureDefinition.Pattern(cut, Placement.Along(Axis.X, "8 mm"), "$copies", Operation.Cut())).first
+    return holed.adding("holes", PatternFeature(cut, Placement.Along(Axis.X, "8 mm"), "$copies", Operation.Cut())).first
 }
 
 /** The owner's join, and the plan's §9 sizes: a Boolean of two bodies of about 1,000 faces, an edit on 500. */

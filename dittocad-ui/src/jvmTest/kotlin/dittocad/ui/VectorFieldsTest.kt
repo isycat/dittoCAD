@@ -15,10 +15,13 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
+import dittocad.model.document.SketchFeature
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -39,40 +42,40 @@ class VectorFieldsTest {
 
     @Test
     fun aDraftsNeutralPointIsOneRowOfThree() = runComposeUiTest {
-        val draft = added(FeatureDefinition.Draft(listOf(FaceReference("F1.side0"))))
+        val draft = added(DraftFeature(listOf(FaceReference("F1.side0"))))
         session.view.select(Selection.Feature(draft))
         setContent { App(Workspace(session)) }
         onNodeWithTag("$XYZ_FIELD:Through:z").performTextReplacement("5")
         onNodeWithTag("$XYZ_FIELD:Through:z").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        assertEquals(listOf("0 mm", "0 mm", "5 mm"), (definitionOf(draft) as FeatureDefinition.Draft).origin)
+        assertEquals(listOf("0 mm", "0 mm", "5 mm"), (definitionOf(draft) as DraftFeature).origin)
     }
 
     @Test
     fun aPatternsCentreIsOneRowOfThree() = runComposeUiTest {
-        val pattern = added(FeatureDefinition.Pattern(plate, Placement.Around()))
+        val pattern = added(PatternFeature(plate, Placement.Around()))
         session.view.select(Selection.Feature(pattern))
         setContent { App(Workspace(session)) }
         onNodeWithTag("$XYZ_FIELD:Through:x").performTextReplacement("thickness")
         onNodeWithTag("$XYZ_FIELD:Through:x").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        assertEquals("thickness", ((definitionOf(pattern) as FeatureDefinition.Pattern).placement as Placement.Around).origin[0])
+        assertEquals("thickness", ((definitionOf(pattern) as PatternFeature).placement as Placement.Around).origin[0])
     }
 
     @Test
     fun aSketchsOriginIsOneRowOfThree() = runComposeUiTest {
-        val sketch = added(FeatureDefinition.Sketch(dittocad.model.document.SketchDefinition()))
+        val sketch = added(SketchFeature(dittocad.model.document.SketchDefinition()))
         session.view.select(Selection.Feature(sketch))
         setContent { App(Workspace(session)) }
         onNodeWithTag("$XYZ_FIELD:Origin:y").performTextReplacement("7")
         onNodeWithTag("$XYZ_FIELD:Origin:y").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        assertEquals("7 mm", (definitionOf(sketch) as FeatureDefinition.Sketch).sketch.origin[1])
+        assertEquals("7 mm", (definitionOf(sketch) as SketchFeature).sketch.origin[1])
     }
 
     @Test
     fun ctrlEnterOnAParametersNameInAFoldedValueGoesToIt() = runComposeUiTest {
-        val pattern = added(FeatureDefinition.Pattern(plate, Placement.Around(origin = listOf("hole", "0 mm", "0 mm"))))
+        val pattern = added(PatternFeature(plate, Placement.Around(origin = listOf("hole", "0 mm", "0 mm"))))
         session.view.select(Selection.Feature(pattern))
         setContent { App(Workspace(session)) }
         onNodeWithTag("$XYZ_FIELD:Through:x").performClick()
@@ -84,7 +87,7 @@ class VectorFieldsTest {
 
     @Test
     fun withCtrlHeldAParametersNameUnderThePointerInAFoldedValueLightsUp() = runComposeUiTest {
-        val pattern = added(FeatureDefinition.Pattern(plate, Placement.Around(origin = listOf("hole", "0 mm", "0 mm"))))
+        val pattern = added(PatternFeature(plate, Placement.Around(origin = listOf("hole", "0 mm", "0 mm"))))
         session.view.select(Selection.Feature(pattern))
         setContent { App(Workspace(session)) }
         val field = onNodeWithTag("$XYZ_FIELD:Through:x")

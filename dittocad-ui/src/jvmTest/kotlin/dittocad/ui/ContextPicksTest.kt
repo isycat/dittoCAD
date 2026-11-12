@@ -8,9 +8,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -21,9 +23,11 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.SketchPoint
 import dittocad.model.document.SketchPointId
+import dittocad.model.document.SweepFeature
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -37,7 +41,7 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalTestApi::class)
 class ContextPicksTest {
-    private val block = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")
+    private val block = ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")
 
     private fun ComposeUiTest.open(session: Session, feature: FeatureId) {
         // Seen from +x, -y and above: the top, the side at y = 0 and the side at x = 40 face the eye.
@@ -61,13 +65,13 @@ class ContextPicksTest {
         waitForIdle()
     }
 
-    private fun Session.blend(id: FeatureId) = part.feature(id).definition as FeatureDefinition.Blend
+    private fun Session.blend(id: FeatureId) = part.feature(id).definition as BlendFeature
 
     @Test
     fun aBlendsEdgesArePickedInItsContextAndItsRoundStandsForTheEdge() = runComposeUiTest {
         val (part, round) = Part().adding("block", block).first.adding(
             "round",
-            FeatureDefinition.Blend(
+            BlendFeature(
                 listOf(EdgeReference(FaceReference("F1.bottom"), FaceReference("F1.side0"))),
                 "2 mm",
                 BlendShape.FILLET,
@@ -90,7 +94,7 @@ class ContextPicksTest {
     fun aBlendsFacesArePickedInItsContextLikeItsEdges() = runComposeUiTest {
         val (part, round) = Part().adding("block", block).first.adding(
             "round",
-            FeatureDefinition.Blend(
+            BlendFeature(
                 listOf(EdgeReference(FaceReference("F1.bottom"), FaceReference("F1.side0"))),
                 "2 mm",
                 BlendShape.CHAMFER,
@@ -111,7 +115,7 @@ class ContextPicksTest {
         val (blocks, _) = Part().adding("a", block).first.adding("b", block.copy(origin = listOf("60 mm", "0 mm", "0 mm")))
         val (part, cut) = blocks.adding(
             "cut",
-            FeatureDefinition.Extrude(
+            ExtrudeFeature(
                 ProfileDefinition.Rectangle("10 mm", "10 mm"),
                 "-30 mm",
                 origin = listOf("15 mm", "15 mm", "25 mm"),
@@ -134,7 +138,7 @@ class ContextPicksTest {
     fun aPathsCurvesArePickedInItsContext() = runComposeUiTest {
         val (withProfile, profile) = Part().adding(
             "profile",
-            FeatureDefinition.Sketch(
+            SketchFeature(
                 lines(
                     listOf(
                         -2.0 to -2.0,
@@ -146,10 +150,10 @@ class ContextPicksTest {
                 ).copy(plane = SketchPlane.XZ),
             ),
         )
-        val (part, bent) = withProfile.adding("bent", FeatureDefinition.Sketch(lines(listOf(0.0 to 0.0, 0.0 to 30.0, 20.0 to 30.0))))
+        val (part, bent) = withProfile.adding("bent", SketchFeature(lines(listOf(0.0 to 0.0, 0.0 to 30.0, 20.0 to 30.0))))
         val session = Session(part, "sweep").also { it.sweepSketch(profile, Sweep.SWEEP) }
         val sweep = session.part.features.last().id
-        val path = { (session.part.feature(sweep).definition as FeatureDefinition.Sweep).path }
+        val path = { (session.part.feature(sweep).definition as SweepFeature).path }
         assertEquals(PathReference(bent, listOf(SketchCurveId("C4"), SketchCurveId("C5"))), path())
         open(session, sweep)
         click(session, 10.0, 30.0, 0.0)
@@ -164,11 +168,11 @@ class ContextPicksTest {
             val second = lines(listOf(30.0 to 0.0, 40.0 to 0.0, 40.0 to 10.0, 30.0 to 10.0), closed = true, from = first.nextId)
             first.copy(points = first.points + second.points, curves = first.curves + second.curves, nextId = second.nextId)
         }
-        val (withSketch, sketch) = Part().adding("squares", FeatureDefinition.Sketch(two))
-        val (part, extrusion) = withSketch.adding("extrusion", FeatureDefinition.Extrude(ProfileDefinition.Sketched(sketch), "5 mm"))
+        val (withSketch, sketch) = Part().adding("squares", SketchFeature(two))
+        val (part, extrusion) = withSketch.adding("extrusion", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "5 mm"))
         val session = Session(part, "regions")
         val regions = {
-            (session.part.feature(extrusion).definition as FeatureDefinition.Extrude).profile.let {
+            (session.part.feature(extrusion).definition as ExtrudeFeature).profile.let {
                 (it as ProfileDefinition.Sketched).regions
             }
         }

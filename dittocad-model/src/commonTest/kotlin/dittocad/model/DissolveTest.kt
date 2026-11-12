@@ -1,6 +1,7 @@
 package dittocad.model
 
 import dittocad.model.document.ElementId
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -14,7 +15,7 @@ import kotlin.test.assertTrue
 
 /** An element dissolved puts what it held in its place, each where it stood (owner report 248). */
 class DissolveTest {
-    private fun block(width: String) = FeatureDefinition.Extrude(ProfileDefinition.Rectangle(width, "10 mm"), "10 mm")
+    private fun block(width: String) = ExtrudeFeature(ProfileDefinition.Rectangle(width, "10 mm"), "10 mm")
 
     /** An element at [origin] holding a block and an element at (0, 20, 0) holding another, beside a block of the part's own. */
     private fun nested(origin: List<String>): Part {

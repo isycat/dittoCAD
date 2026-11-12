@@ -5,15 +5,18 @@ import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
@@ -29,7 +32,7 @@ import kotlin.test.assertTrue
 /** Copies spread along a sketch's curves joined end to end: where each lands, and turned with the path where asked. */
 class PathPatternTest {
     /** A 4 mm cube with a corner at the origin, the volume repeated. */
-    private val cube = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("4 mm", "4 mm"), "4 mm")
+    private val cube = ExtrudeFeature(ProfileDefinition.Rectangle("4 mm", "4 mm"), "4 mm")
 
     /** A sketch of a line from (0, 0) to (30, 0), then a quarter arc round (30, 10) to (40, 10); the ids of both. */
     private fun bend(): Pair<SketchDefinition, List<SketchCurveId>> {
@@ -42,8 +45,8 @@ class PathPatternTest {
     }
 
     private fun patterned(sketch: SketchDefinition, placement: (FeatureId) -> Placement, count: String = "3"): Pair<Part, FeatureId> {
-        val (drawn, path) = Part().adding("cube", cube).first.adding("path", FeatureDefinition.Sketch(sketch))
-        return drawn.adding("pattern", FeatureDefinition.Pattern(FeatureId("F1"), placement(path), count))
+        val (drawn, path) = Part().adding("cube", cube).first.adding("path", SketchFeature(sketch))
+        return drawn.adding("pattern", PatternFeature(FeatureId("F1"), placement(path), count))
     }
 
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
@@ -118,9 +121,9 @@ class PathPatternTest {
         val tooFar = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(far).outcomes[beyond]).problem
         assertTrue("longer than the path" in tooFar.message, tooFar.message)
         val placement = Placement.Path(FeatureId("F2"), curves, "20 mm", reversed = true, follows = true)
-        val (cutting, _) = Part().adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("50 mm", "20 mm"), "4 mm")).first
-            .adding("path", FeatureDefinition.Sketch(sketch)).first
-            .adding("pattern", FeatureDefinition.Pattern(FeatureId("F1"), placement, "4", Operation.Cut()))
+        val (cutting, _) = Part().adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("50 mm", "20 mm"), "4 mm")).first
+            .adding("path", SketchFeature(sketch)).first
+            .adding("pattern", PatternFeature(FeatureId("F1"), placement, "4", Operation.Cut()))
         assertEquals(cutting, DocumentFormat.decode(DocumentFormat.encode(Document.of(cutting))).parts.single())
     }
 }

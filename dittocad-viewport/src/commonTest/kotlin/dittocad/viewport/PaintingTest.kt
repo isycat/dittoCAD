@@ -7,6 +7,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -140,7 +141,7 @@ class PaintingTest {
     fun aSheetThroughABlockShowsWhereItIsInFrontAndIsHiddenWhereTheBlockIs() {
         val scene = scene("block" to block)
         // Across the block's middle, wider than it, as a construction plane is drawn.
-        val sheet = Sheet.fading(Vec3(15.0, 15.0, 15.0), Vec3.X, Vec3.Y, 60.0)
+        val sheet = Sheet.square(Vec3(15.0, 15.0, 15.0), Vec3.X, Vec3.Y, 60.0)
         val see = 0x80FF0000.toInt()
         val camera = Camera.framing(block.bounds, pitch = 1.2)
         val painted = Painter(
@@ -159,14 +160,30 @@ class PaintingTest {
         assertTrue(sheetColours.isNotEmpty() && sheetColours.all { it <= 0x80 }, "the sheet is see-through: $sheetColours")
     }
 
+    /**
+     * Owner report 357: a construction plane is a crisp, flat, see-through fill. Rendered alone, square to the eye and
+     * slanted, it paints no stroke at all, every pixel it covers shows its one colour at its one opacity, and across its
+     * edge that opacity drops from all of it to none within a pixel: no outline, no feather, no gradient.
+     */
     @Test
-    fun aSheetIsWhollyThereAtItsMiddleAndFadesToNothingAtItsReach() {
-        val sheet = Sheet.fading(Vec3.ZERO, Vec3.X, Vec3.Y, 10.0, cells = 4)
-        val fadeAt = { u: Double, v: Double -> sheet.fades[sheet.corners.indexOf(Vec3(u, v, 0.0))] }
-        assertEquals(1.0, fadeAt(0.0, 0.0), "its middle")
-        assertEquals(0.0, fadeAt(10.0, 0.0), "the middle of its side, at its reach")
-        assertEquals(0.0, fadeAt(10.0, 10.0), "its corner")
-        assertTrue(fadeAt(5.0, 0.0) in 0.0..1.0 && fadeAt(5.0, 0.0) < 1.0 && fadeAt(5.0, 0.0) > 0.0, "fading between: ${fadeAt(5.0, 0.0)}")
+    fun aSheetRendersAsAFlatFillWithSharpEdgesAndNoOutline() {
+        val sheet = Sheet.square(Vec3.ZERO, Vec3.X, Vec3.Y, 20.0)
+        val colour = 0x52FF8000
+        val look = Look(emptyList(), Rgb(255, 255, 255), 2.0, listOf(colour))
+        val bounds = dittocad.kernel.math.Aabb(Vec3(-20.0, -20.0, -1.0), Vec3(20.0, 20.0, 1.0))
+        val cameras = listOf(Camera.framing(bounds, yaw = 0.0, pitch = PI / 2 - 0.01), Camera.framing(bounds, yaw = 0.5, pitch = 0.7))
+        cameras.forEach { camera ->
+            val painted = Painter(DepthOrder.of(Scene(emptyList()), listOf(sheet))).paint(camera, width, height, look)
+            val strokes = painted.faces.count { it == 0 }
+            assertTrue(painted.faces.isNotEmpty() && strokes == 0, "$camera: no stroke painted, $strokes are")
+            assertEquals(setOf(colour), painted.colors.toSet(), "$camera: every corner in the sheet's one colour and opacity")
+            val alpha = paintAlphas(painted)
+            val full = (colour ushr 24) / 255.0
+            val covered = alpha.count { it > 0.0 }
+            assertTrue(covered > 2000, "$camera: the sheet covers $covered pixels")
+            // Each pixel all of its opacity or none, so across its edge it steps from one to the other: no ramp between.
+            assertTrue(alpha.all { it == 0.0 || abs(it - full) < 1e-6 }, "$camera: only all of its opacity or none: ${alpha.toSet()}")
+        }
     }
 
     @Test
@@ -265,6 +282,32 @@ class PaintingTest {
         val lastFace = painted.faces.indexOfLast { it != 0 }
         val firstStroke = painted.faces.indexOfFirst { it == 0 }
         assertTrue(firstStroke in 0..lastFace, "strokes are painted among the faces, each over the faces behind it")
+    }
+
+    /**
+     * The opacity each pixel ends with when [painted]'s triangles are filled over a clear image, each corner's opacity
+     * blended across its triangle as the GPU does, strokes included, so a stroke or a fade anywhere shows.
+     */
+    private fun paintAlphas(painted: Painted): DoubleArray {
+        val alphas = DoubleArray(width * height)
+        painted.faces.indices.forEach { t ->
+            val xs = DoubleArray(3) { painted.positions[(t * 3 + it) * 2].toDouble() }
+            val ys = DoubleArray(3) { painted.positions[(t * 3 + it) * 2 + 1].toDouble() }
+            val corner = DoubleArray(3) { (painted.colors[t * 3 + it] ushr 24) / 255.0 }
+            val area = (xs[1] - xs[0]) * (ys[2] - ys[0]) - (ys[1] - ys[0]) * (xs[2] - xs[0])
+            if (area == 0.0) return@forEach
+            val rows = max(0, ys.min().toInt())..min(height - 1, ys.max().toInt() + 1)
+            val columns = max(0, xs.min().toInt())..min(width - 1, xs.max().toInt() + 1)
+            rows.flatMap { y -> columns.map { x -> x to y } }.forEach { (x, y) ->
+                val w = DoubleArray(3) { k ->
+                    val (a, b) = (k + 1) % 3 to (k + 2) % 3
+                    ((xs[b] - xs[a]) * (y + 0.5 - ys[a]) - (ys[b] - ys[a]) * (x + 0.5 - xs[a])) / area
+                }
+                // The sheet's two sides, each painted whole, count once.
+                if (w.none { it < 0.0 }) alphas[y * width + x] = maxOf(alphas[y * width + x], w.indices.sumOf { w[it] * corner[it] })
+            }
+        }
+        return alphas
     }
 
     /** Fills each face triangle of [painted] in order, with no depth test, as the GPU paints it. */

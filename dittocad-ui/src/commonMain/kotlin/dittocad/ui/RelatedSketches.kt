@@ -5,6 +5,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Link
 import dittocad.model.document.Part
 import dittocad.model.document.SketchCurveId
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.childSketches
@@ -26,7 +27,7 @@ internal fun relatedSketches(session: Session, sketch: FeatureId): List<FeatureI
  * is in neither sketch after. A sweep of regions all going or all staying follows its curves.
  */
 fun Part.keepingTorn(sketch: FeatureId, curves: Set<SketchCurveId>, evaluation: Evaluation): Part {
-    val drawn = (featureOrNull(sketch)?.definition as? FeatureDefinition.Sketch)?.sketch ?: return this
+    val drawn = (featureOrNull(sketch)?.definition as? SketchFeature)?.sketch ?: return this
     val going = curves.map { it.value }.toSet() + drawn.curves.filter { it.id in curves }.flatMap(::pointsOf).map { it.value }
     val staying = drawn.curves.filterNot {
         it.id in curves

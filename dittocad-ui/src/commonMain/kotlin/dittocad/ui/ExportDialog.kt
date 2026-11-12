@@ -47,13 +47,14 @@ import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.SketchFeature
 
 /**
  * The sketch [session] would export as DXF: the one open, or else the one selected; null where there is neither, as a
  * DXF file holds one sketch.
  */
 fun exportedSketch(session: Session): FeatureId? = session.view.sketch.feature
-    ?: (session.view.selection as? Selection.Feature)?.id?.takeIf { session.part.featureOrNull(it)?.definition is FeatureDefinition.Sketch }
+    ?: (session.view.selection as? Selection.Feature)?.id?.takeIf { session.part.featureOrNull(it)?.definition is SketchFeature }
 
 /**
  * The one way to write a part in another program's form (owner report 296): a dialog over the window listing STEP,

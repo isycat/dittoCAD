@@ -80,6 +80,6 @@ class FailureTextTest {
         assertEquals("use a distance larger than 0.00000000394 in", backwards.fix?.written(inches))
         val body = box(40.0, 30.0, 20.0)
         val top = (0..3).flatMap { Blends.edgesBetween(body, FaceName("box.top"), FaceName("box.side$it")) }
-        assertEquals("use a radius under 0.59055 in", failureOf(Blends.fillet(body, top, 20.0, "f")).fix?.written(inches))
+        assertEquals("use a radius under 0.590551 in", failureOf(Blends.fillet(body, top, 20.0, "f")).fix?.written(inches))
     }
 }

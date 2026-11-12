@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.CodeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
@@ -44,7 +45,7 @@ class PlacedMoveHandleTest {
         sample.view.select(Selection.Feature(block))
         setContent { App(Workspace(sample)) }
         dragX()
-        val origin = (sample.part.feature(block).definition as FeatureDefinition.Code).origin
+        val origin = (sample.part.feature(block).definition as CodeFeature).origin
         val x = millimetres(origin[0])
         assertTrue(x > 0.0, "dragged to the right, X grows: $origin")
         assertEquals(listOf("0 mm", "0 mm"), origin.drop(1), "only X moves")

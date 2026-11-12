@@ -13,6 +13,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.locate
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
@@ -33,7 +34,7 @@ import kotlin.math.abs
  */
 internal fun blendSizes(feature: Feature, parameters: Map<String, Quantity>, scene: Scene, view: SizeView): List<DrivenSize> {
     val camera = view.camera
-    val blend = feature.definition as? FeatureDefinition.Blend ?: return emptyList()
+    val blend = feature.definition as? BlendFeature ?: return emptyList()
     val value = evaluateExpression(blend.size, parameters).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH } ?: return emptyList()
     val label = sizeLabel(blend.size, value)
     val made = scene.bodies.flatMap { body ->

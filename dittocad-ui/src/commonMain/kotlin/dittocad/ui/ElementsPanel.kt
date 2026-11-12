@@ -63,15 +63,29 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
+import dittocad.model.document.CodeFeature
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.Element
 import dittocad.model.document.ElementId
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImportedFeature
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PatternFeature
+import dittocad.model.document.PlaneCutFeature
+import dittocad.model.document.RevolveFeature
+import dittocad.model.document.ShellFeature
+import dittocad.model.document.SketchFeature
+import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.word
@@ -121,27 +135,28 @@ private fun addsTo(feature: Feature): Boolean = feature.definition.operation is 
 /** What a feature does, in a word. */
 fun kindOf(feature: Feature): String = when (val definition = feature.definition) {
     // What it does to the bodies is its icon's to say, as an extrusion's is.
-    is FeatureDefinition.Code -> "code"
-    is FeatureDefinition.Sketch -> "sketch"
-    is FeatureDefinition.FaceMove -> definition.word
-    is FeatureDefinition.Blend -> definition.shape.word
-    is FeatureDefinition.Revolve -> "revolve"
-    is FeatureDefinition.Sweep -> "sweep"
-    is FeatureDefinition.Pattern -> "pattern"
-    is FeatureDefinition.Mirror -> "mirror"
-    is FeatureDefinition.Shell -> "shell"
-    is FeatureDefinition.Draft -> "draft"
-    is FeatureDefinition.Imported -> "import"
+    is CodeFeature -> "code"
+    is SketchFeature -> "sketch"
+    is FaceMoveFeature -> definition.word
+    is BlendFeature -> definition.shape.word
+    is RevolveFeature -> "revolve"
+    is SweepFeature -> "sweep"
+    is PatternFeature -> "pattern"
+    is MirrorFeature -> "mirror"
+    is ShellFeature -> "shell"
+    is DraftFeature -> "draft"
+    // A solid read from a file is a solid, as it is: where it came from is its history, not its kind (owner, 2026-11-12).
+    is ImportedFeature -> "solid"
     // A cut with a plane is a cut, as any is.
-    is FeatureDefinition.PlaneCut -> "cut"
-    is FeatureDefinition.Construction -> when (definition.datum) {
+    is PlaneCutFeature -> "cut"
+    is ConstructionFeature -> when (definition.datum) {
         is Datum.Plane -> "plane"
         is Datum.Line -> "line"
         is Datum.ThroughPoints, is Datum.OnFace, is Datum.Fixed -> "plane"
         is Datum.Point -> "point"
     }
     // An extrusion that cuts, adds or intersects is an extrusion all the same (owner report 215); its icon says which.
-    is FeatureDefinition.Extrude -> "extrude"
+    is ExtrudeFeature -> "extrude"
 }
 
 /** Opens the part's right-button menu at a place in the window, for what was just picked. */
@@ -213,8 +228,8 @@ private fun ScopeRows(session: Session, scope: ElementId?, depth: Int, opened: M
     // their rows sets.
     val listed = session.listed(scope)
     val sketches = listed.mapNotNull { item -> part.features.firstOrNull { item is Selection.Feature && it.id == item.id } }
-        .filter { it.definition is FeatureDefinition.Sketch }
-    val parentOf = { feature: Feature -> (feature.definition as? FeatureDefinition.Sketch)?.sketch?.parent }
+        .filter { it.definition is SketchFeature }
+    val parentOf = { feature: Feature -> (feature.definition as? SketchFeature)?.sketch?.parent }
     fun nested(parent: FeatureId?, level: Int): List<Pair<Feature, Int>> =
         sketches.filter { sketch -> parentOf(sketch).let { it == parent || (parent == null && sketches.none { s -> s.id == it }) } }
             .flatMap { listOf(it to level) + nested(it.id, level + 1) }
@@ -283,8 +298,8 @@ private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
     }
     val shown = session.view.shownBy(Selection.Feature(feature.id))
     val hidden = session.view.isHidden(shown)
-    val sketch = feature.definition is FeatureDefinition.Sketch
-    val datum = (feature.definition as? FeatureDefinition.Construction)?.datum
+    val sketch = feature.definition is SketchFeature
+    val datum = (feature.definition as? ConstructionFeature)?.datum
     val opens = opening(session, Selection.Feature(feature.id))
     // A sketch's row takes another sketch carried to it, to stand inside it.
     val takes = Into(feature.element, feature.id).takeIf { sketch }
@@ -311,7 +326,7 @@ private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
 }
 
 /** The one piece of a split [feature] acts on alone, if it acts on one alone. */
-private fun pieceOf(feature: Feature): BodyId? = (feature.definition as? FeatureDefinition.FaceMove)?.body
+private fun pieceOf(feature: Feature): BodyId? = (feature.definition as? FaceMoveFeature)?.body
 
 /**
  * The pieces the cutting plane [plane] left, each a derived volume of its own, [depth] steps in; a side that came apart

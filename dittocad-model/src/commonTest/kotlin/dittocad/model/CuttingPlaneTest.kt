@@ -4,10 +4,12 @@ import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Cutting
 import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Keep
@@ -37,11 +39,11 @@ import kotlin.test.assertTrue
  */
 class CuttingPlaneTest {
     /** A 20 x 10 x [height] block from the origin. */
-    private fun block(height: String = "10 mm") = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("20 mm", "10 mm"), height)
+    private fun block(height: String = "10 mm") = ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "10 mm"), height)
 
     /** The YZ plane at x = 10, its normal +X, cutting as [cutting] says. */
     private fun plane(cutting: Cutting? = Cutting()) =
-        FeatureDefinition.Construction(Datum.Plane(SketchPlane.YZ, listOf("10 mm", "0 mm", "0 mm")), cutting)
+        ConstructionFeature(Datum.Plane(SketchPlane.YZ, listOf("10 mm", "0 mm", "0 mm")), cutting)
 
     private val source = BodyId("F1")
     private val cutter = FeatureId("F2")
@@ -105,7 +107,7 @@ class CuttingPlaneTest {
 
     @Test
     fun aPlaneThatMissesAVolumeLeavesItWhole() {
-        val far = FeatureDefinition.Construction(Datum.Plane(SketchPlane.YZ, listOf("50 mm", "0 mm", "0 mm")), Cutting())
+        val far = ConstructionFeature(Datum.Plane(SketchPlane.YZ, listOf("50 mm", "0 mm", "0 mm")), Cutting())
         val evaluation = evaluate(part(block(), far))
         assertEquals(setOf(source), evaluation.bodies.keys)
         assertEquals(listOf(TargetReason.APART), evaluation.targetsOf(FeatureId("F2"))?.decisions?.map { it.reason })
@@ -113,7 +115,7 @@ class CuttingPlaneTest {
 
     @Test
     fun anExcludedVolumeIsLeftWholeAndAListedOneAloneIsSplit() {
-        val second = FeatureDefinition.Extrude(
+        val second = ExtrudeFeature(
             ProfileDefinition.Rectangle("20 mm", "10 mm"),
             "10 mm",
             origin = listOf("0 mm", "20 mm", "0 mm"),
@@ -128,14 +130,14 @@ class CuttingPlaneTest {
 
     /** A 30 x 10 x 5 base with a 5 mm post at each end standing 10 mm above it, and the plane z = 8 across the posts. */
     private fun fork(cutting: Cutting): Part {
-        val base = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("30 mm", "10 mm"), "5 mm")
-        fun post(x: String) = FeatureDefinition.Extrude(
+        val base = ExtrudeFeature(ProfileDefinition.Rectangle("30 mm", "10 mm"), "5 mm")
+        fun post(x: String) = ExtrudeFeature(
             ProfileDefinition.Rectangle("5 mm", "10 mm"),
             "10 mm",
             origin = listOf(x, "0 mm", "5 mm"),
             operation = Operation.Add(TargetScope(TargetMode.LISTED, include = listOf(BodyId("F1")))),
         )
-        val across = FeatureDefinition.Construction(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "8 mm")), cutting)
+        val across = ConstructionFeature(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "8 mm")), cutting)
         return part(base, post("0 mm"), post("25 mm"), across)
     }
 

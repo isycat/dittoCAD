@@ -10,8 +10,10 @@ import dittocad.code.controlDriving
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
+import dittocad.model.document.CodeFeature
 import dittocad.model.document.Conversion
 import dittocad.model.document.Conversions
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -34,8 +36,8 @@ class DualAuthoringTest {
 
     /** A code-defined block with a visual cut attached to it. */
     private fun document(source: String = program): Part {
-        val (withCode, code) = Part().adding("block", FeatureDefinition.Code(source))
-        val cut = FeatureDefinition.Extrude(
+        val (withCode, code) = Part().adding("block", CodeFeature(source))
+        val cut = ExtrudeFeature(
             ProfileDefinition.Circle("4 mm"),
             "-30 mm",
             origin = listOf("10 mm", "10 mm", "25 mm"),
@@ -47,10 +49,10 @@ class DualAuthoringTest {
 
     private fun evaluator() = Evaluator(scripts = scripts)
 
-    private fun sourceOf(document: Part) = (document.feature(FeatureId("F1")).definition as FeatureDefinition.Code).source
+    private fun sourceOf(document: Part) = (document.feature(FeatureId("F1")).definition as CodeFeature).source
 
     private fun withSource(document: Part, source: String) =
-        document.updating(FeatureId("F1")) { it.copy(definition = FeatureDefinition.Code(source)) }
+        document.updating(FeatureId("F1")) { it.copy(definition = CodeFeature(source)) }
 
     private fun volume(document: Part, body: String = "F1/block") =
         MassProperties.of(evaluator().evaluate(document).bodies.getValue(BodyId(body))).volume
@@ -85,7 +87,7 @@ class DualAuthoringTest {
             val pitch = param("pitch", 12.mm)
             volume("comb", union((0 until 4).map { i -> box(8.mm, 30.mm, 10.mm).move(pitch * i, 0.mm, 0.mm) }))
         """.trimIndent()
-        assertIs<Conversion.NotConvertible>(Conversions(scripts).toVisual(FeatureDefinition.Code(looped), emptyMap()))
+        assertIs<Conversion.NotConvertible>(Conversions(scripts).toVisual(CodeFeature(looped), emptyMap()))
         val controls = accepted(scripts.run(looped, emptyMap())).controls
         assertEquals(
             listOf("pitch", "comb#0", "comb#1", "comb#2", "comb#3", "comb#4", "comb#5", "comb#6"),
@@ -93,7 +95,7 @@ class DualAuthoringTest {
         )
         assertEquals("comb box.width", controls[3].label)
         val document = document(looped).updating(FeatureId("F2")) { feature ->
-            val extrude = feature.definition as FeatureDefinition.Extrude
+            val extrude = feature.definition as ExtrudeFeature
             feature.copy(definition = extrude.copy(origin = listOf("4 mm", "15 mm", "25 mm")))
         }
         val evaluation = evaluator().evaluate(document)
@@ -105,12 +107,12 @@ class DualAuthoringTest {
 
     @Test
     fun anExtrusionConvertsToCodeAndBackUnchanged() {
-        val extrude = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("w", "40 mm"), "h / 2", origin = listOf("5 mm", "0 mm", "w"))
+        val extrude = ExtrudeFeature(ProfileDefinition.Rectangle("w", "40 mm"), "h / 2", origin = listOf("5 mm", "0 mm", "w"))
         val (document, id) = Part().withParameter("w", "30 mm").withParameter("h", "8 mm").adding("plate", extrude)
         val parameters = evaluator().evaluate(document).parameters.inScope
         val code = assertIs<Conversion.Converted>(Conversions(scripts).toCode(document.feature(id), parameters)).definition
-        assertEquals(FeatureDefinition.Code("val plate by volume(box(w, 40.mm, h / 2).move(5.mm, 0.mm, w))\n"), code)
-        val back = assertIs<Conversion.Converted>(Conversions(scripts).toVisual(code as FeatureDefinition.Code, parameters))
+        assertEquals(CodeFeature("val plate by volume(box(w, 40.mm, h / 2).move(5.mm, 0.mm, w))\n"), code)
+        val back = assertIs<Conversion.Converted>(Conversions(scripts).toVisual(code as CodeFeature, parameters))
         assertEquals(extrude, back.definition)
         val visual = evaluator().evaluate(document).bodies.getValue(BodyId("F1"))
         val coded = evaluator().evaluate(document.updating(id) { it.copy(definition = code) }).bodies.getValue(BodyId("F1/plate"))
@@ -120,7 +122,7 @@ class DualAuthoringTest {
     @Test
     fun editingOneBodyOfAScriptRebuildsOnlyThatBody() {
         val source = "volume(\"a\", box(10.mm, 10.mm, 10.mm))\nvolume(\"b\", cylinder(5.mm, 20.mm).move(30.mm, 0.mm, 0.mm))\n"
-        val document = Part().adding("parts", FeatureDefinition.Code(source)).first
+        val document = Part().adding("parts", CodeFeature(source)).first
         val evaluator = evaluator()
         evaluator.evaluate(document)
         assertEquals(3, evaluator.instructionsBuilt, "a's box, b's cylinder and b's move")
@@ -136,7 +138,7 @@ class DualAuthoringTest {
             volume("cut", box(20.mm, 20.mm, 20.mm).cut(box(10.mm, 10.mm, 30.mm).move(5.mm, 5.mm, -5.mm)))
             volume("shared", intersect(box(20.mm, 20.mm, 20.mm), box(20.mm, 20.mm, 20.mm).move(10.mm, 10.mm, 10.mm)))
         """.trimIndent()
-        val document = Part().adding("parts", FeatureDefinition.Code(source)).first
+        val document = Part().adding("parts", CodeFeature(source)).first
         assertNear(6000.0, volume(document, "F1/cut"))
         assertNear(1000.0, volume(document, "F1/shared"))
     }

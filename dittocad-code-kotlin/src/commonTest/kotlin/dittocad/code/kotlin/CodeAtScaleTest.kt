@@ -4,6 +4,8 @@ import dittocad.code.Checked
 import dittocad.code.Frontend
 import dittocad.code.Script
 import dittocad.code.units.Quantity
+import dittocad.model.document.CodeFeature
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
@@ -31,14 +33,14 @@ class CodeAtScaleTest {
     /** [count] blocks in a row, written as code or drawn as extrusions, and a hole of [radius] through the first. */
     private fun blocks(count: Int, code: Boolean, radius: String): Part = (0 until count).fold(Part()) { document, i ->
         val definition = if (code) {
-            FeatureDefinition.Code("volume(\"b\", box(8.mm, 8.mm, 8.mm).move(${i * 10}.mm, 0.mm, 0.mm))")
+            CodeFeature("volume(\"b\", box(8.mm, 8.mm, 8.mm).move(${i * 10}.mm, 0.mm, 0.mm))")
         } else {
-            FeatureDefinition.Extrude(ProfileDefinition.Rectangle("8 mm", "8 mm"), "8 mm", origin = listOf("${i * 10} mm", "0 mm", "0 mm"))
+            ExtrudeFeature(ProfileDefinition.Rectangle("8 mm", "8 mm"), "8 mm", origin = listOf("${i * 10} mm", "0 mm", "0 mm"))
         }
         document.adding("block $i", definition).first
     }.adding("hole", hole(radius)).first
 
-    private fun hole(radius: String) = FeatureDefinition.Extrude(
+    private fun hole(radius: String) = ExtrudeFeature(
         ProfileDefinition.Circle(radius),
         "-20 mm",
         origin = listOf("4 mm", "4 mm", "10 mm"),

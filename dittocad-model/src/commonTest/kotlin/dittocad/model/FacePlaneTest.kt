@@ -3,20 +3,24 @@ package dittocad.model
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Cutting
 import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Link
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Part
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
@@ -45,10 +49,10 @@ class FacePlaneTest {
 
     /** A 40 × 30 × [height] plate, and a plane on its top moved 5 out from it. */
     private fun planed(height: String = "10 mm"): Pair<Part, FeatureId> = Part()
-        .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "30 mm"), height)).first
+        .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), height)).first
         .adding(
             "plane",
-            FeatureDefinition.Construction(
+            ConstructionFeature(
                 Datum.OnFace(FaceLink(BodyId(plate.value), "${plate.value}.top"), listOf("0 mm", "0 mm", "5 mm")),
             ),
         )
@@ -70,10 +74,10 @@ class FacePlaneTest {
         // The plane 4 into the plate from its top, its normal out of the plate: in front of it lies the plate's top 4.
         fun cut(height: String): Evaluation = evaluate(
             Part()
-                .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "30 mm"), height)).first
+                .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), height)).first
                 .adding(
                     "plane",
-                    FeatureDefinition.Construction(
+                    ConstructionFeature(
                         Datum.OnFace(FaceLink(BodyId(plate.value), "${plate.value}.top"), listOf("0 mm", "0 mm", "-4 mm")),
                         Cutting(),
                     ),
@@ -95,16 +99,16 @@ class FacePlaneTest {
         val (part, plane) = planed()
         val (upTo, post) = part.adding(
             "post",
-            FeatureDefinition.Extrude(
+            ExtrudeFeature(
                 ProfileDefinition.Rectangle("4 mm", "4 mm"),
                 "1 mm",
                 origin = listOf("50 mm", "0 mm", "0 mm"),
                 extent = Extent.UpTo(plane),
             ),
         )
-        val (withSketch, sketch) = upTo.adding("on it", FeatureDefinition.Sketch(square(SketchDefinition(on = plane))))
-        val (raised, boss) = withSketch.adding("boss", FeatureDefinition.Extrude(ProfileDefinition.Sketched(sketch), "2 mm"))
-        val (mirrored, image) = raised.adding("image", FeatureDefinition.Mirror(plate, PlaneReference.Construction(plane)))
+        val (withSketch, sketch) = upTo.adding("on it", SketchFeature(square(SketchDefinition(on = plane))))
+        val (raised, boss) = withSketch.adding("boss", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "2 mm"))
+        val (mirrored, image) = raised.adding("image", MirrorFeature(plate, PlaneReference.Construction(plane)))
         val evaluation = evaluate(mirrored)
         val body = { feature: FeatureId -> evaluation.bodies.getValue(BodyId.of(feature)) }
         assertNear(15.0, body(post).bounds.max.z, "the post runs up to the plane")
@@ -112,7 +116,7 @@ class FacePlaneTest {
         assertNear(20.0, body(image).bounds.min.z, "the plate reflected in the plane lies 5 above it")
         assertNear(40.0 * 30.0 * 10.0, MassProperties.of(body(image)).volume, "the plate's image")
         val thicker = mirrored.updating(plate) { feature ->
-            feature.copy(definition = (feature.definition as FeatureDefinition.Extrude).copy(distance = "12 mm"))
+            feature.copy(definition = (feature.definition as ExtrudeFeature).copy(distance = "12 mm"))
         }
         val moved = evaluate(thicker)
         assertNear(17.0, moved.bodies.getValue(BodyId.of(post)).bounds.max.z, "the post follows the plane")
@@ -133,7 +137,7 @@ class FacePlaneTest {
     fun aPlaneWhoseFaceIsGoneWaitsAndOneUnlinkedStaysWhereItLay() {
         val (part, plane) = planed()
         val gone = part.updating(plane) {
-            it.copy(definition = FeatureDefinition.Construction(Datum.OnFace(FaceLink(BodyId(plate.value), "${plate.value}.nowhere"))))
+            it.copy(definition = ConstructionFeature(Datum.OnFace(FaceLink(BodyId(plate.value), "${plate.value}.nowhere"))))
         }
         val problem = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(gone).outcomes[plane]).problem
         assertTrue("not there now" in problem.message, problem.message)
@@ -142,7 +146,7 @@ class FacePlaneTest {
         val unlinked = assertNotNull(part.unlinking(plane, link, evaluate(part)))
         assertEquals(listOf(link), unlinked.frozenOf(plane))
         val thicker = unlinked.updating(plate) { feature ->
-            feature.copy(definition = (feature.definition as FeatureDefinition.Extrude).copy(distance = "12 mm"))
+            feature.copy(definition = (feature.definition as ExtrudeFeature).copy(distance = "12 mm"))
         }
         assertNear(15.0, planeAt(evaluate(thicker), plane).origin.z, "fixed where it lay, the plate's top now above it")
         assertEquals(part, unlinked.relinking(plane, link), "linked again as it was")

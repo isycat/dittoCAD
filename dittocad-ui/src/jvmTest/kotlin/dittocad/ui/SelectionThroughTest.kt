@@ -10,6 +10,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -56,7 +57,7 @@ class SelectionThroughTest {
     fun aCylinderAddedSelectedWholeIsNotStripedUnderItsOwnSeeThroughTool() = runComposeUiTest {
         val (part, boss) = sample.part.adding(
             "boss",
-            FeatureDefinition.Extrude(
+            ExtrudeFeature(
                 ProfileDefinition.Circle("6 mm"),
                 "10 mm",
                 origin = listOf("20 mm", "20 mm", "20 mm"),

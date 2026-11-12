@@ -2,11 +2,13 @@ package dittocad.model
 
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.EdgeReference
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -26,12 +28,12 @@ import kotlin.test.assertTrue
 
 /** Fillets and chamfers on edges named by their faces: a blend feature. */
 class BlendTest {
-    private val block = Part().adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first
+    private val block = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first
 
     private val topEdge = EdgeReference(FaceReference("F1.side0"), FaceReference("F1.top"))
 
     private fun blended(shape: BlendShape, size: String = "2 mm", part: Part = block) =
-        part.adding("round", FeatureDefinition.Blend(listOf(topEdge), size, shape))
+        part.adding("round", BlendFeature(listOf(topEdge), size, shape))
 
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
@@ -69,7 +71,7 @@ class BlendTest {
         val (blendFirst, fillet) = blended(BlendShape.FILLET)
         val slotted = blendFirst.adding(
             "slot",
-            FeatureDefinition.Extrude(
+            ExtrudeFeature(
                 ProfileDefinition.Rectangle("10 mm", "10 mm"),
                 "-30 mm",
                 origin = listOf("15 mm", "10 mm", "25 mm"),
@@ -80,7 +82,7 @@ class BlendTest {
         assertEquals(fillet, evaluation.order.last(), "blends round what the rest left")
         val larger = evaluate(
             slotted.withParameter("r", "3 mm").updating(fillet) { feature ->
-                feature.copy(definition = (feature.definition as FeatureDefinition.Blend).copy(size = "r"))
+                feature.copy(definition = (feature.definition as BlendFeature).copy(size = "r"))
             },
         )
         assertTrue(volume(larger) < volume(evaluation), "a larger radius, read from a parameter, takes more")
@@ -90,7 +92,7 @@ class BlendTest {
     fun edgesThatAreNotThereAreAProblemAndABlendReadsBackAsWritten() {
         val (missing, blend) = block.adding(
             "round",
-            FeatureDefinition.Blend(listOf(EdgeReference(FaceReference("F9.top"), FaceReference("F9.side0"))), "2 mm"),
+            BlendFeature(listOf(EdgeReference(FaceReference("F9.top"), FaceReference("F9.side0"))), "2 mm"),
         )
         val problem = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(missing).outcomes[blend]).problem
         assertEquals("none of the edges it fillets is there", problem.message)

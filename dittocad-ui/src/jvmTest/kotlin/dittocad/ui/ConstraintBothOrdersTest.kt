@@ -14,6 +14,7 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.SketchConstraint
+import dittocad.model.document.SketchFeature
 import dittocad.viewport.Camera
 import kotlin.math.PI
 import kotlin.reflect.KClass
@@ -44,7 +45,7 @@ class ConstraintBothOrdersTest {
 
         fun click(at: Pair<Double, Double>, adding: Boolean = false) = pointer().click(pixel(at.first, at.second), adding)
 
-        fun constraints() = (part.part.feature(sketch).definition as FeatureDefinition.Sketch).sketch.constraints
+        fun constraints() = (part.part.feature(sketch).definition as SketchFeature).sketch.constraints
 
         val mode get() = part.view.sketch
 

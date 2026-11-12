@@ -21,9 +21,11 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.SketchPoint
 import dittocad.model.document.SketchPointId
+import dittocad.model.document.SweepFeature
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -52,11 +54,11 @@ class CurvePickingTest {
         (-2.0 to 2.0) to (-2.0 to -2.0),
     ).copy(plane = SketchPlane.XZ)
 
-    private val built = Part().adding("profile", FeatureDefinition.Sketch(square))
+    private val built = Part().adding("profile", SketchFeature(square))
     private val profile = built.second
     private val withBent = built.first.adding(
         "bent",
-        FeatureDefinition.Sketch(
+        SketchFeature(
             lines(
                 (0.0 to 0.0) to (0.0 to 30.0),
                 (0.0 to 30.0) to (20.0 to 30.0),
@@ -64,7 +66,7 @@ class CurvePickingTest {
         ),
     )
     private val bent = withBent.second
-    private val withApart = withBent.first.adding("apart", FeatureDefinition.Sketch(lines((40.0 to 0.0) to (40.0 to 30.0))))
+    private val withApart = withBent.first.adding("apart", SketchFeature(lines((40.0 to 0.0) to (40.0 to 30.0))))
     private val apart = withApart.second
     private val part = withApart.first
 
@@ -73,7 +75,7 @@ class CurvePickingTest {
     }
     private val sweep = session.part.features.last().id
 
-    private fun path() = (session.part.feature(sweep).definition as FeatureDefinition.Sweep).path
+    private fun path() = (session.part.feature(sweep).definition as SweepFeature).path
 
     private fun ComposeUiTest.pixel(x: Double, y: Double): Offset {
         val size = onNodeWithContentDescription("model view").fetchSemanticsNode().size
@@ -112,7 +114,7 @@ class CurvePickingTest {
         assertNull(session.view.pickingCurves, "a click on nothing is done")
         assertEquals(
             profile,
-            (session.part.feature(sweep).definition as FeatureDefinition.Sweep).profile.let {
+            (session.part.feature(sweep).definition as SweepFeature).profile.let {
                 (it as ProfileDefinition.Sketched).sketch
             },
         )

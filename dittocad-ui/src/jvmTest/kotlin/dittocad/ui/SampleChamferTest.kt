@@ -3,9 +3,11 @@ package dittocad.ui
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.viewport.EdgeKey
@@ -51,7 +53,7 @@ class SampleChamferTest {
         assertEquals(2, pieces.size, "the edge above the plate, either side of the hole")
         session.view.select(Selection.Edges(pieces.map { EdgeKey(block.value, it, setOf(top, side)) }))
         assertTrue(Workspace(session).runCommand(Commands.CHAMFER))
-        assertEquals(BlendShape.CHAMFER, (session.part.features.last().definition as FeatureDefinition.Blend).shape)
+        assertEquals(BlendShape.CHAMFER, (session.part.features.last().definition as BlendFeature).shape)
         assertTrue(volume(session) < whole, "the chamfer took its triangle")
     }
 
@@ -59,9 +61,9 @@ class SampleChamferTest {
     fun aChamferOnThePulledBlockReachesIntoTheHolesEndAndPastItsSides() {
         listOf("2 mm" to 2.0, "5.2 mm" to 5.2, "12 mm" to 12.0).forEach { (size, d) ->
             val session = Session(SampleModel.document(), SampleModel.TITLE)
-            session.add("taller", FeatureDefinition.FaceMove(FaceReference(top.value), "15 mm", block))
+            session.add("taller", FaceMoveFeature(FaceReference(top.value), "15 mm", block))
             assertNear(40.0 * 40.0 * 35.0 - PI * 32.0 * 30.0, volume(session), "the block 35 mm tall, the hole 30 mm up it")
-            session.add("chamfer", FeatureDefinition.Blend(listOf(edge), size, BlendShape.CHAMFER))
+            session.add("chamfer", BlendFeature(listOf(edge), size, BlendShape.CHAMFER))
             // At a across the top from the edge the chamfer is d − a deep along the 40 mm; below 5 mm the hole's chord is already gone.
             val taken = simpson(d) { across ->
                 val chord = if (across < 8.0) 2 * sqrt(64.0 - across * across) else 0.0

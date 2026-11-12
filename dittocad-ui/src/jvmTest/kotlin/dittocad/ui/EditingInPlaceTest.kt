@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
@@ -28,7 +29,7 @@ class EditingInPlaceTest {
     @Test
     fun whatIsAddedWhileAnElementIsOpenGoesIntoIt() {
         bracket.view.enter(boss)
-        bracket.add("pin", FeatureDefinition.Extrude(ProfileDefinition.Circle("2 mm"), "40 mm", origin = listOf("30 mm", "20 mm", "0 mm")))
+        bracket.add("pin", ExtrudeFeature(ProfileDefinition.Circle("2 mm"), "40 mm", origin = listOf("30 mm", "20 mm", "0 mm")))
         val pin = bracket.part.features.single { it.name == "pin" }
         assertEquals(boss, pin.element)
         assertEquals(

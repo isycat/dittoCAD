@@ -49,7 +49,7 @@ internal object StepStyles {
     val STYLING = listOf("STYLED_ITEM", "OVER_RIDING_STYLED_ITEM", "CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM")
 
     /** Every styling instance of [file], plain ones first. */
-    fun stylings(file: StepFile): List<StepEntity> = file.entities.values.filter { entity -> STYLING.any(entity::has) }
+    fun stylings(file: StepFile): List<StepEntity> = file.ofTypes(STYLING)
         .sortedWith(compareBy({ !it.records.keys.single().startsWith("STYLED") }, { it.id }))
 
     /** A styling's attributes, whichever of [STYLING] it is: its name, its styles and its item come first in each. */

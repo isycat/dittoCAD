@@ -61,6 +61,7 @@ import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -119,7 +120,8 @@ const val SCRIPT_SUGGESTIONS = "script-suggestions"
  * and Ctrl+X with nothing selected take the caret's line, which pastes back in as a line. Several carets, as JetBrains
  * IDEs make them ([CodeCarets]): Alt+J selects the word at the caret, then each next place it stands, Alt+Shift+J takes
  * the last back, Ctrl+Alt+Shift+J selects every place, a click with Alt held adds a caret, Escape leaves the oldest; then
- * typing and the keys above act at every caret, and the arrows, Home and End move each. Ctrl+Z
+ * typing and the keys above act at every caret, the arrows, Home and End move each, and copying takes every selection,
+ * pasting back a piece at each. Ctrl+Z
  * undoes each edit, Ctrl+Y and Ctrl+Shift+Z redo it ([CodeHistory]). Where [theme] is not ready yet, the code shows in
  * the window's colours.
  */
@@ -157,6 +159,7 @@ fun ScriptEditor(
     val asked = remember { Asked() }
     val copied = remember { CopiedLine() }
     val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboard.current
     // The selections made before the field's own, oldest first: keys and typing act at these and the field's alike.
     var others by remember { mutableStateOf(emptyList<TextRange>()) }
     // Whether Alt+J matches whole words: where it began from a caret, on the word at it.
@@ -209,8 +212,10 @@ fun ScriptEditor(
             val literals = literalsOf(lexed.tokens(before.text, keysNow))
             val many = others
             if (many.isNotEmpty() && typed != null) {
-                // What was typed goes in at every caret, as it would at one.
-                val all = CodeCarets.editEach(Carets(before.text, many + before.selection)) { at ->
+                // What was typed goes in at every caret, as it would at one; what several selections copied, a piece at each.
+                val carets = Carets(before.text, many + before.selection)
+                val pieces = copied.pieces?.takeIf { it.joinToString("\n") == typed }
+                val all = pieces?.let { CodeCarets.pasteEach(carets, it) } ?: CodeCarets.editEach(carets) { at ->
                     typed.singleOrNull()?.let { char -> EDITING.type(at, char, literals) }
                         ?: CodeEditing.replaced(at.text, at.selection.min, at.selection.max, typed)
                 }
@@ -344,6 +349,18 @@ fun ScriptEditor(
                 others = emptyList()
                 put(TextFieldValue(state.text.toString(), TextRange(oldest.end)))
             }
+            // Copying and cutting take every selection, or a caret's line, a line each on the clipboard.
+            ctrl && !shift && !alt && (event.key == Key.C || event.key == Key.X) -> {
+                val pieces = CodeCarets.copied(carets())
+                copied.pieces = pieces
+                copied.line = null
+                scope.launch { clipboard.putPlainText(pieces.joinToString("\n")) }
+                if (event.key == Key.X) {
+                    val next = CodeCarets.cut(carets())
+                    history.record(now(), next.value)
+                    putCarets(next)
+                }
+            }
             event.key == Key.Backspace && !ctrl && !alt -> editEach { EDITING.backspace(it) ?: deleted(it, forward = false) }
             event.key == Key.Delete && !ctrl && !alt -> editEach { deleted(it, forward = true) }
             event.key in MOVES && !ctrl && !alt -> {
@@ -393,6 +410,7 @@ fun ScriptEditor(
                 val before = now()
                 val line = EDITING.wholeLine(before)
                 copied.line = line?.let { before.text.substring(it.min, it.max) }
+                copied.pieces = null
                 if (line != null) {
                     state.edit { selection = line }
                     if (event.key == Key.C) scope.launch { state.edit { selection = before.selection } }
@@ -506,9 +524,13 @@ fun ScriptEditor(
     }
 }
 
-/** The line last copied or cut whole, with nothing selected: pasted, it goes in as a line. */
+/**
+ * What the editor last copied or cut itself: a [line] taken whole with nothing selected, which pastes in as a line; or
+ * the [pieces] of several selections, which paste back a piece at each where there are as many carets.
+ */
 private class CopiedLine {
     var line: String? = null
+    var pieces: List<String>? = null
 }
 
 /** What the last change asks of the list of suggestions: true to offer it, false to close it, null where it typed nothing. */

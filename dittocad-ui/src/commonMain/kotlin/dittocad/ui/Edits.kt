@@ -2,21 +2,35 @@ package dittocad.ui
 
 import dittocad.code.ControlValue
 import dittocad.code.units.Dimension
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
+import dittocad.model.document.CodeFeature
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Document
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.EdgeReference
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImportedFeature
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
+import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.PlaneReference
+import dittocad.model.document.RevolveFeature
+import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
+import dittocad.model.document.SweepFeature
 import dittocad.model.document.targets
 import dittocad.model.document.withTargets
 import dittocad.model.evaluation.evaluateExpression
@@ -62,7 +76,7 @@ private fun Session.withChange(part: Part, feature: FeatureId?, target: Target, 
     is Target.PartOrigin -> part.copy(origin = part.origin.setting(target.axis, expression))
     // The first step of a drag adds the face move, the next ones change it; it goes where the face's maker is.
     is Target.FaceMove -> part.faceMoving(target.face, target.body)?.let { moving ->
-        part.updating(moving) { it.made((it.definition as FeatureDefinition.FaceMove).copy(distance = expression)) }
+        part.updating(moving) { it.made((it.definition as FaceMoveFeature).copy(distance = expression)) }
     }
         ?: part.pressingOrPulling(
             target.face,
@@ -73,7 +87,7 @@ private fun Session.withChange(part: Part, feature: FeatureId?, target: Target, 
             target.body,
         ).first
     is Target.Control -> part.updating(checkNotNull(feature)) { current ->
-        val code = current.definition as FeatureDefinition.Code
+        val code = current.definition as CodeFeature
         val written = ControlValue.parse(expression)?.let { scripts.withControl(code.source, target.id, it).valueOrNull() }
         current.copy(definition = code.copy(source = written ?: code.source))
     }
@@ -83,15 +97,15 @@ private fun Session.withChange(part: Part, feature: FeatureId?, target: Target, 
 
 /** [this] definition with its size [field] written as [expression]; one without that size stays as it is. */
 private fun FeatureDefinition.withVolumeSize(field: SizeField, expression: String): FeatureDefinition = when (this) {
-    is FeatureDefinition.Extrude -> withSize(field, expression)
+    is ExtrudeFeature -> withSize(field, expression)
     // A blend has one size, a fillet's radius or a chamfer's distance, whichever its size is drawn as.
-    is FeatureDefinition.Blend -> copy(size = expression)
-    is FeatureDefinition.Revolve -> if (field == SizeField.ANGLE) copy(angle = expression) else this
-    is FeatureDefinition.FaceMove -> if (field == SizeField.DISTANCE) copy(distance = expression) else this
-    is FeatureDefinition.Pattern -> withSize(field, expression)
-    is FeatureDefinition.Shell -> if (field == SizeField.THICKNESS) copy(thickness = expression) else this
-    is FeatureDefinition.Draft -> if (field == SizeField.ANGLE) copy(angle = expression) else this
-    is FeatureDefinition.Sweep -> if (field == SizeField.PORTION) copy(portion = expression) else this
+    is BlendFeature -> copy(size = expression)
+    is RevolveFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
+    is FaceMoveFeature -> if (field == SizeField.DISTANCE) copy(distance = expression) else this
+    is PatternFeature -> withSize(field, expression)
+    is ShellFeature -> if (field == SizeField.THICKNESS) copy(thickness = expression) else this
+    is DraftFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
+    is SweepFeature -> if (field == SizeField.PORTION) copy(portion = expression) else this
     else -> this
 }
 
@@ -106,7 +120,7 @@ internal fun FeatureDefinition.withNumber(target: Target, expression: String): F
         is Target.Size -> withVolumeSize(target.field, expression)
         is Target.Origin -> withOrigin(target.axis, expression)
         is Target.Point -> when (this) {
-            is FeatureDefinition.Construction -> (datum as? Datum.ThroughPoints)?.let { through ->
+            is ConstructionFeature -> (datum as? Datum.ThroughPoints)?.let { through ->
                 copy(
                     datum = through.copy(
                         points = through.points.mapIndexed { index, point ->
@@ -123,7 +137,7 @@ internal fun FeatureDefinition.withNumber(target: Target, expression: String): F
             } ?: this
             else -> this
         }
-        is Target.SketchSize, is Target.SketchPoint, is Target.SketchRadius -> (this as? FeatureDefinition.Sketch)?.let { sketch ->
+        is Target.SketchSize, is Target.SketchPoint, is Target.SketchRadius -> (this as? SketchFeature)?.let { sketch ->
             copy(sketch = sketch.sketch.withNumber(target, expression))
         } ?: this
         is Target.Parameter, is Target.Control, is Target.Of, is Target.ElementOrigin, is Target.PartOrigin, is Target.FaceMove -> this
@@ -184,7 +198,7 @@ private fun SketchDefinition.withNumber(target: Target, expression: String): Ske
  */
 fun Session.shell(open: List<FaceKey>, bodies: List<BodyId>) = add(
     SHELL,
-    FeatureDefinition.Shell(
+    ShellFeature(
         SHELL_THICKNESS,
         open.map {
             FaceReference(it.face.name.value)
@@ -194,7 +208,7 @@ fun Session.shell(open: List<FaceKey>, bodies: List<BodyId>) = add(
 )
 
 /** Drafts [faces] for pulling from a mould along the model's Z, as a draft, and selects it. */
-fun Session.draft(faces: List<FaceKey>) = add(DRAFT, FeatureDefinition.Draft(faces.map { FaceReference(it.face.name.value) }, DRAFT_ANGLE))
+fun Session.draft(faces: List<FaceKey>) = add(DRAFT, DraftFeature(faces.map { FaceReference(it.face.name.value) }, DRAFT_ANGLE))
 
 private const val SHELL = "Shell"
 private const val DRAFT = "Draft"
@@ -234,9 +248,9 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
     // A principal plane's origin; any other plane is placed by what it follows.
     fun PlaneReference.withOrigin(axis: Int) = (this as? PlaneReference.Principal)?.let { it.copy(origin = it.origin.with(axis)) } ?: this
     return when (this) {
-        is FeatureDefinition.Extrude -> copy(origin = origin.with(axis))
-        is FeatureDefinition.Sketch -> copy(sketch = sketch.copy(origin = sketch.origin.with(axis)))
-        is FeatureDefinition.Construction -> copy(
+        is ExtrudeFeature -> copy(origin = origin.with(axis))
+        is SketchFeature -> copy(sketch = sketch.copy(origin = sketch.origin.with(axis)))
+        is ConstructionFeature -> copy(
             datum = when (val datum = datum) {
                 is Datum.Plane -> datum.copy(origin = datum.origin.with(axis))
                 is Datum.Line -> datum.copy(origin = datum.origin.with(axis))
@@ -246,17 +260,17 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
                 is Datum.OnFace, is Datum.Fixed -> datum
             },
         )
-        is FeatureDefinition.Code -> copy(origin = origin.with(axis))
-        is FeatureDefinition.Imported -> copy(origin = origin.with(axis))
-        is FeatureDefinition.Draft -> copy(origin = origin.with(axis))
-        is FeatureDefinition.Pattern -> copy(
+        is CodeFeature -> copy(origin = origin.with(axis))
+        is ImportedFeature -> copy(origin = origin.with(axis))
+        is DraftFeature -> copy(origin = origin.with(axis))
+        is PatternFeature -> copy(
             placement =
             (placement as? Placement.Around)?.let { it.copy(origin = it.origin.with(axis)) } ?: placement,
         )
-        is FeatureDefinition.Mirror -> copy(plane = plane.withOrigin(axis))
-        is FeatureDefinition.PlaneCut -> copy(plane = plane.withOrigin(axis))
-        is FeatureDefinition.FaceMove, is FeatureDefinition.Blend, is FeatureDefinition.Revolve, is FeatureDefinition.Shell,
-        is FeatureDefinition.Sweep,
+        is MirrorFeature -> copy(plane = plane.withOrigin(axis))
+        is PlaneCutFeature -> copy(plane = plane.withOrigin(axis))
+        is FaceMoveFeature, is BlendFeature, is RevolveFeature, is ShellFeature,
+        is SweepFeature,
         -> this
     }
 }

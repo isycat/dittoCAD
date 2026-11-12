@@ -1,5 +1,6 @@
 package dittocad.model
 
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
@@ -14,7 +15,7 @@ import kotlin.test.assertEquals
 
 /** A face move is an extension or a cut by the sign of its distance, shown as a length never negative (owner report 283). */
 class FaceMoveWordsTest {
-    private fun move(distance: String) = FeatureDefinition.FaceMove(FaceReference("F1.top"), distance)
+    private fun move(distance: String) = FaceMoveFeature(FaceReference("F1.top"), distance)
 
     @Test
     fun theSignSaysWhichAndTheLengthIsNeverNegative() {

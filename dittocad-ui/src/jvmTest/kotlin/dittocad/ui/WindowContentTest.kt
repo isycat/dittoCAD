@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.COMMAND_PALETTE_FIELD
 import dittocad.model.document.ElementId
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
@@ -168,7 +170,7 @@ class WindowContentTest {
     }
 
     private fun circle(session: Session) =
-        ((session.part.feature(FeatureId("F3")).definition as FeatureDefinition.Extrude).profile as ProfileDefinition.Circle)
+        ((session.part.feature(FeatureId("F3")).definition as ExtrudeFeature).profile as ProfileDefinition.Circle)
 
     @Test
     fun keysBoundWithoutAModifierLeaveTypingAlone() = runComposeUiTest {
@@ -345,7 +347,7 @@ class WindowContentTest {
         setContent { App(workspace) }
         onNodeWithText("Infinite").performClick()
         waitForIdle()
-        val cut = session.part.feature(plate).definition as dittocad.model.document.FeatureDefinition.Extrude
+        val cut = session.part.feature(plate).definition as dittocad.model.document.ExtrudeFeature
         assertTrue(cut.operation is dittocad.model.document.Operation.Cut, "an infinite plate cuts: ${cut.operation}")
         assertTrue(session.evaluation.problems.none { "without end" in it.message }, "${session.evaluation.problems}")
     }
@@ -440,14 +442,29 @@ class WindowContentTest {
     }
 
     @Test
-    fun aNewTabOpensOnTheStartPageAndANewPartOpensInIt() = runComposeUiTest {
+    fun aNewTabShowsThePinnedStartPageAndANewPartOpensBesideIt() = runComposeUiTest {
         val workspace = workspace()
         setContent { App(workspace) }
         onNodeWithContentDescription("New tab (Ctrl+T)").performClick()
-        assertTrue(workspace.shown is Tab.Start)
+        assertEquals(Tab.Start, workspace.shown)
         onAllNodesWithTag(START_CHOICE)[0].performClick()
-        assertEquals(2, workspace.tabs.size, "the part opens in the start page's own tab")
+        assertEquals(3, workspace.tabs.size, "the part opens in a tab of its own")
+        assertEquals(Tab.Start, workspace.tabs.first(), "the start page's tab stays")
         assertEquals(listOf(SampleModel.TITLE, "Untitled"), workspace.documents.map { it.title })
+    }
+
+    @Test
+    fun theStartPagesTabIsItsIconAloneAndHasNoCloseButton() = runComposeUiTest {
+        val workspace = workspace()
+        setContent { App(workspace) }
+        workspace.openStart()
+        waitForIdle()
+        val tab = onNode(hasContentDescription(START_TITLE) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+        tab.assertExists()
+        onNodeWithContentDescription("Close $START_TITLE").assertDoesNotExist()
+        assertTrue(tab.fetchSemanticsNode().boundsInRoot.width <= with(density) { 64.dp.toPx() }, "icon-sized")
+        assertTrue(workspace.runCommand(Commands.CLOSE_TAB))
+        assertEquals(Tab.Start, workspace.tabs.first(), "Ctrl+W leaves it")
     }
 
     @Test

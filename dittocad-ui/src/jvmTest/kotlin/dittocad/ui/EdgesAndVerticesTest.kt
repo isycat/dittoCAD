@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performMultiModalInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.numbers.Notation
@@ -91,7 +92,7 @@ class EdgesAndVerticesTest {
     fun aPickedEdgeIsFoundAgainAfterAnEditMakesItsBodyAnew() {
         sample.view.select(Pick.OnEdge(topFront))
         sample.update(FeatureId("F1")) {
-            it.copy(definition = (it.definition as FeatureDefinition.Extrude).withSize(SizeField.WIDTH, "80 mm"))
+            it.copy(definition = (it.definition as ExtrudeFeature).withSize(SizeField.WIDTH, "80 mm"))
         }
         val again = assertIs<Selection.Edges>(sample.view.selection).edges.single()
         assertEquals(topFront.faces, again.faces)

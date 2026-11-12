@@ -6,9 +6,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.check.MassProperties
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import kotlin.math.abs
@@ -28,7 +30,7 @@ class ExtentTest {
         onNodeWithText("Infinite").performClick()
         onNodeWithText("Against").performClick()
         waitForIdle()
-        val hole = session.part.feature(FeatureId("F3")).definition as FeatureDefinition.Extrude
+        val hole = session.part.feature(FeatureId("F3")).definition as ExtrudeFeature
         assertEquals(Extent.ThroughAll(Direction.AGAINST), hole.extent)
         assertEquals(emptyList(), session.evaluation.problems)
         before.forEach { (body, volume) ->
@@ -44,11 +46,11 @@ class ExtentTest {
         setContent { App(workspace) }
         assertTrue(workspace.runCommand(Commands.ADD_PLANE))
         val plane = session.part.features.last()
-        assertEquals(FeatureDefinition.Construction(Datum.Plane()), plane.definition, "a plane through the origin, parallel to XY")
+        assertEquals(ConstructionFeature(Datum.Plane()), plane.definition, "a plane through the origin, parallel to XY")
         onAllNodesWithTag(VOLUME_ROW)[2].performClick()
         onNodeWithText("Up to").performClick()
         waitForIdle()
-        val hole = session.part.feature(FeatureId("F3")).definition as FeatureDefinition.Extrude
+        val hole = session.part.feature(FeatureId("F3")).definition as ExtrudeFeature
         assertEquals(Extent.UpTo(plane.id), hole.extent)
         assertEquals(emptyList(), session.evaluation.problems, "the hole runs down from 30 mm to the plane at 0")
     }

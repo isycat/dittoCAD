@@ -10,6 +10,7 @@ import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.SketchSetupFailure
 import dittocad.model.evaluation.angleArms
@@ -97,7 +98,7 @@ class SketchAngleTest {
         val failure = assertFailsWith<SketchSetupFailure> { solveSketch(sketch, emptyMap()) }
         assertTrue("is a length, not an angle" in failure.problem.message, failure.problem.message)
         val (good, _, _) = corner("30 deg")
-        val part = Part().adding("corner", FeatureDefinition.Sketch(good)).first
+        val part = Part().adding("corner", SketchFeature(good)).first
         assertEquals(part, DocumentFormat.decode(DocumentFormat.encode(Document.of(part))).parts.single())
         assertTrue("\"angle\"" in DocumentFormat.encode(Document.of(part)))
         val onACircle = good.addingCurve { SketchCurve.Circle(it, SketchPointId.ORIGIN, 3.0) }

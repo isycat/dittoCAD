@@ -5,6 +5,7 @@ import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -35,18 +36,18 @@ class IntersectTest {
 
     /** A 40 mm cube of 20 mm height at the origin, one 40 mm away from it, and one standing against its side at x = 40. */
     private val bodies = Part()
-        .adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first
+        .adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first
         .adding(
             "apart",
-            FeatureDefinition.Extrude(ProfileDefinition.Rectangle("10 mm", "10 mm"), "20 mm", origin = listOf("80 mm", "0 mm", "0 mm")),
+            ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "20 mm", origin = listOf("80 mm", "0 mm", "0 mm")),
         ).first
         .adding(
             "beside",
-            FeatureDefinition.Extrude(ProfileDefinition.Rectangle("10 mm", "40 mm"), "20 mm", origin = listOf("40 mm", "0 mm", "0 mm")),
+            ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "40 mm"), "20 mm", origin = listOf("40 mm", "0 mm", "0 mm")),
         ).first
 
     /** A cylinder of [radius] around (20, 20), from below the block to above it, that [operation] applies. */
-    private fun cylinder(radius: String, operation: Operation) = FeatureDefinition.Extrude(
+    private fun cylinder(radius: String, operation: Operation) = ExtrudeFeature(
         ProfileDefinition.Circle(radius),
         "30 mm",
         origin = listOf("20 mm", "20 mm", "-5 mm"),
@@ -92,7 +93,7 @@ class IntersectTest {
     fun anIntersectionThatMeetsNoBodyChangesNothingAsACutWouldNot() {
         val (document, intersect) = bodies.adding(
             "far",
-            FeatureDefinition.Extrude(
+            ExtrudeFeature(
                 ProfileDefinition.Circle("5 mm"),
                 "10 mm",
                 origin = listOf("200 mm", "0 mm", "0 mm"),

@@ -14,7 +14,7 @@ internal actual suspend fun writeStep(document: Document, title: String, timesta
     withContext(Dispatchers.Default) { StepDocuments.write(document, title, Evaluator(scripts = KotlinScripts()), timestamp, embed) }
 
 internal actual suspend fun readStep(text: String, file: String, asDocument: Boolean): OpenedStep =
-    withContext(Dispatchers.Default) { StepDocuments.read(text, file, asDocument) }
+    withContext(Dispatchers.Default) { StepDocuments.read(text, file, asDocument, ParallelTasks) }
 
 internal actual suspend fun writeMesh(document: Document, title: String, form: MeshForm, timestamp: String): ByteArray =
     withContext(Dispatchers.Default) { MeshDocuments.write(document, title, Evaluator(scripts = KotlinScripts()), form, timestamp) }

@@ -2,10 +2,12 @@ package dittocad.code.kotlin
 
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BodyId
+import dittocad.model.document.CodeFeature
 import dittocad.model.document.Conversion
 import dittocad.model.document.Conversions
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -33,8 +35,8 @@ class CodeOperationsTest {
         "volume(\"b\", cylinder(r, 30.mm).move(30.mm, 30.mm, -5.mm))\n"
 
     private fun document(operation: Operation): Part = Part()
-        .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first
-        .adding("pins", FeatureDefinition.Code(pins, operation)).first
+        .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first
+        .adding("pins", CodeFeature(pins, operation)).first
 
     private fun evaluate(document: Part): Evaluation = Evaluator(scripts = scripts).evaluate(document).also {
         assertEquals(emptyList(), it.problems)
@@ -52,7 +54,7 @@ class CodeOperationsTest {
     fun aScriptRevolvesAsTheWindowDoesByPappus() {
         val source = "volume(\"ring\", revolve(rectangle(10.mm, 30.mm).at(10.mm, 0.mm), 360.deg))\n" +
             "volume(\"torus\", revolve(circle(5.mm).at(15.mm, 10.mm), 180.deg).move(100.mm, 0.mm, 0.mm))"
-        val evaluation = evaluate(Part().adding("turned", FeatureDefinition.Code(source)).first)
+        val evaluation = evaluate(Part().adding("turned", CodeFeature(source)).first)
         assertNear(
             PI * (20.0 * 20.0 - 10.0 * 10.0) * 30.0,
             volume(evaluation, BodyId("F1/ring")),
@@ -68,7 +70,7 @@ class CodeOperationsTest {
             "volume(\"ring\", cylinder(2.mm, 10.mm).move(20.mm, 0.mm, 0.mm).pattern(6, around(Z, 360.deg)).move(0.mm, 0.mm, 100.mm))\n" +
             "volume(\"arc\", cylinder(2.mm, 10.mm).move(30.mm, 0.mm, 0.mm).pattern(3, around(Z, 90.deg).at(10.mm, 0.mm, 0.mm)))\n" +
             "volume(\"pins\", cylinder(3.mm, 10.mm).move(14.mm, 0.mm, 0.mm).pattern(12, around(Z, 360.deg).at(6.mm, 0.mm, 0.mm)))"
-        val evaluation = evaluate(Part().adding("patterned", FeatureDefinition.Code(source)).first)
+        val evaluation = evaluate(Part().adding("patterned", CodeFeature(source)).first)
         fun of(name: String) = evaluation.bodies.getValue(BodyId("F1/$name"))
         assertNear(4 * 1000.0, volume(evaluation, BodyId("F1/apart")), "four boxes apart")
         assertNear(25.0 * 10.0 * 10.0, volume(evaluation, BodyId("F1/overlapping")), "four boxes 5 mm apart make one 25 mm long")
@@ -91,7 +93,7 @@ class CodeOperationsTest {
             "volume(\"far\", half.mirror(YZ, 20.mm))\n" +
             "volume(\"both\", (box(10.mm, 10.mm, 10.mm) + box(10.mm, 10.mm, 10.mm).mirror(YZ)).move(0.mm, 50.mm, 0.mm))\n" +
             "volume(\"bowl\", revolve(rectangle(10.mm, 5.mm).at(5.mm, 0.mm), 360.deg).mirror(XZ, 30.mm))"
-        val evaluation = evaluate(Part().adding("mirrored", FeatureDefinition.Code(source)).first)
+        val evaluation = evaluate(Part().adding("mirrored", CodeFeature(source)).first)
         fun bounds(name: String) = evaluation.bodies.getValue(BodyId("F1/$name")).bounds
         assertNear(1000.0, volume(evaluation, BodyId("F1/image")), "a reflection keeps its volume, outward")
         assertNear(-15.0, bounds("image").min.x, "reflected in the YZ plane")
@@ -108,14 +110,14 @@ class CodeOperationsTest {
             "volume(\"high\", box(10.mm, 10.mm, 10.mm).cut(-XY, 4.mm).move(20.mm, 0.mm, 0.mm))\n" +
             "volume(\"half\", cylinder(5.mm, 10.mm).cut(YZ).move(40.mm, 0.mm, 0.mm))\n" +
             "volume(\"side\", box(10.mm, 10.mm, 10.mm).cut(-XZ, 3.mm).move(60.mm, 0.mm, 0.mm))"
-        val evaluation = evaluate(Part().adding("cut", FeatureDefinition.Code(source)).first)
+        val evaluation = evaluate(Part().adding("cut", CodeFeature(source)).first)
         assertNear(400.0, volume(evaluation, BodyId("F1/low")), "below z = 4 kept")
         assertNear(600.0, volume(evaluation, BodyId("F1/high")), "-XY keeps above z = 4")
         assertNear(PI * 25.0 * 10.0 / 2, volume(evaluation, BodyId("F1/half")), "a cylinder halved by the YZ plane")
         assertNear(700.0, volume(evaluation, BodyId("F1/side")), "-XZ keeps beyond y = 3")
         val faces = evaluation.bodies.getValue(BodyId("F1/low")).faces.map { it.name.value }
         assertTrue(faces.any { it.startsWith("F1/low.cut1.") }, "the cut face is named after the cut: $faces")
-        val gone = Part().adding("gone", FeatureDefinition.Code("volume(\"b\", box(1.mm, 1.mm, 1.mm).cut(-XY, 2.mm))")).first
+        val gone = Part().adding("gone", CodeFeature("volume(\"b\", box(1.mm, 1.mm, 1.mm).cut(-XY, 2.mm))")).first
         val problem = Evaluator(scripts = scripts).evaluate(gone).problems.single()
         assertTrue("leaves nothing" in problem.message, problem.message)
     }
@@ -151,8 +153,8 @@ class CodeOperationsTest {
         val away = "volume(\"a\", cylinder(5.mm, 10.mm).move(10.mm, 10.mm, 100.mm))\n" +
             "volume(\"b\", cylinder(5.mm, 10.mm).move(30.mm, 30.mm, 100.mm))\n"
         val document = Part()
-            .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first
-            .adding("pins", FeatureDefinition.Code(away, Operation.Add())).first
+            .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first
+            .adding("pins", CodeFeature(away, Operation.Add())).first
         val evaluation = evaluate(document)
         assertEquals(setOf(plate, BodyId("F2")), evaluation.bodies.keys, "the plate as it was, and the script's volume")
         assertNear(2 * PI * 25.0 * 10.0, volume(evaluation, BodyId("F2")), "both pins, as one volume of its own")
@@ -162,7 +164,7 @@ class CodeOperationsTest {
     @Test
     fun aScriptThatCutsAndDeclaresNoBodySaysSo() {
         val document = document(Operation.Cut()).updating(FeatureId("F2")) {
-            it.copy(definition = FeatureDefinition.Code("val r by param(5.mm)\n", Operation.Cut()))
+            it.copy(definition = CodeFeature("val r by param(5.mm)\n", Operation.Cut()))
         }
         val evaluation = Evaluator(scripts = scripts).evaluate(document)
         val problem = assertIs<FeatureOutcome.Failed>(evaluation.outcomes[FeatureId("F2")]).problem
@@ -174,7 +176,7 @@ class CodeOperationsTest {
         val listed = Operation.Cut(TargetScope(include = listOf(plate)))
         val document = document(listed)
         assertEquals(document, DocumentFormat.decode(DocumentFormat.encode(Document.of(document))).parts.single())
-        val cutting = FeatureDefinition.Extrude(
+        val cutting = ExtrudeFeature(
             ProfileDefinition.Circle("5 mm"),
             "30 mm",
             origin = listOf("10 mm", "10 mm", "-5 mm"),
@@ -182,7 +184,7 @@ class CodeOperationsTest {
         )
         val drill = Part().adding("drill", cutting).first.feature(FeatureId("F1"))
         val code = assertIs<Conversion.Converted>(Conversions(scripts).toCode(drill, emptyMap())).definition
-        assertEquals(listed, assertIs<FeatureDefinition.Code>(code).operation)
+        assertEquals(listed, assertIs<CodeFeature>(code).operation)
         val back = assertIs<Conversion.Converted>(Conversions(scripts).toVisual(code, emptyMap())).definition
         assertEquals(listed, back.operation)
     }

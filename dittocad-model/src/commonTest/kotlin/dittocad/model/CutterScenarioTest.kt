@@ -7,6 +7,7 @@ import dittocad.kernel.topology.Body
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -42,11 +43,11 @@ class CutterScenarioTest {
             .withParameter("depth", "30 mm")
         document = document.adding(
             "left block",
-            FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm"),
+            ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm"),
         ).first
         document = document.adding(
             "right block",
-            FeatureDefinition.Extrude(
+            ExtrudeFeature(
                 ProfileDefinition.Rectangle("40 mm", "40 mm"),
                 "20 mm",
                 origin = listOf("40 mm + gap", "0 mm", "0 mm"),
@@ -54,7 +55,7 @@ class CutterScenarioTest {
         ).first
         document = document.adding(
             "through hole",
-            FeatureDefinition.Extrude(
+            ExtrudeFeature(
                 ProfileDefinition.Circle("hole"),
                 "-depth",
                 origin = listOf("40 mm + gap / 2", "20 mm", "25 mm"),
@@ -140,7 +141,7 @@ class CutterScenarioTest {
     @Test
     fun anExplicitExcludeHoldsThroughRecomputationAndSaving() {
         val excluded = document().updating(cut) { feature ->
-            val extrude = feature.definition as FeatureDefinition.Extrude
+            val extrude = feature.definition as ExtrudeFeature
             feature.copy(
                 definition = extrude.copy(operation = Operation.Cut(TargetScope(exclude = listOf(right)))),
             )
@@ -159,7 +160,7 @@ class CutterScenarioTest {
     fun aListedTargetThatDisappearsIsReportedNotIgnored() {
         val listed = document()
             .updating(cut) { feature ->
-                val extrude = feature.definition as FeatureDefinition.Extrude
+                val extrude = feature.definition as ExtrudeFeature
                 feature.copy(
                     definition = extrude.copy(operation = Operation.Cut(TargetScope(include = listOf(right)))),
                 )
@@ -174,10 +175,10 @@ class CutterScenarioTest {
     @Test
     fun aNegativeDistanceSweepsTheProfileWhereItIsDrawn() {
         val document = Part()
-            .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "10 mm")).first
+            .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "10 mm")).first
             .adding(
                 "pocket",
-                FeatureDefinition.Extrude(
+                ExtrudeFeature(
                     ProfileDefinition.Rectangle("10 mm", "20 mm"),
                     "-4 mm",
                     origin = listOf("5 mm", "5 mm", "10 mm"),

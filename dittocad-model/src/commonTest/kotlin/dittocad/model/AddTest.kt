@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.Tessellator
 import dittocad.model.document.BodyId
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
@@ -25,14 +26,14 @@ class AddTest {
     /** A 70 x 40 x 20 plate, a 40 mm block beside it, and a hole of radius 8 mm at (70, 20) through both. */
     private val sample = Part()
         .withParameter("thickness", "20 mm")
-        .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness")).first
+        .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness")).first
         .adding(
             "block",
-            FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm", origin = listOf("70 mm", "0 mm", "0 mm")),
+            ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm", origin = listOf("70 mm", "0 mm", "0 mm")),
         ).first
         .adding(
             "through hole",
-            FeatureDefinition.Extrude(
+            ExtrudeFeature(
                 ProfileDefinition.Circle("8 mm"),
                 "-40 mm",
                 origin = listOf("70 mm", "20 mm", "30 mm"),
@@ -43,7 +44,7 @@ class AddTest {
     private fun added(radius: Double, centre: Pair<Double, Double>, bottom: Double, top: Double): Evaluation {
         val (document, cylinder) = sample.adding(
             "cylinder",
-            FeatureDefinition.Extrude(
+            ExtrudeFeature(
                 ProfileDefinition.Circle("$radius mm"),
                 "${top - bottom} mm",
                 origin = listOf("${centre.first} mm", "${centre.second} mm", "$bottom mm"),
@@ -53,7 +54,7 @@ class AddTest {
         evaluator.evaluate(document)
         return evaluator.evaluate(
             document.updating(cylinder) {
-                it.copy(definition = (it.definition as FeatureDefinition.Extrude).copy(operation = Operation.Add()))
+                it.copy(definition = (it.definition as ExtrudeFeature).copy(operation = Operation.Add()))
             },
         )
     }
@@ -78,7 +79,7 @@ class AddTest {
 
     @Test
     fun anAddThatMeetsNothingIsAVolumeOfItsOwn() {
-        val stray = FeatureDefinition.Extrude(
+        val stray = ExtrudeFeature(
             ProfileDefinition.Rectangle("10 mm", "10 mm"),
             "10 mm",
             origin = listOf("0 mm", "0 mm", "60 mm"),

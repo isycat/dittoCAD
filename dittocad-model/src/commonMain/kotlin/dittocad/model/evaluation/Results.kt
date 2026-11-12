@@ -199,6 +199,8 @@ class Evaluation(
     val colours: Map<BodyId, BodyColours> = emptyMap(),
     /** The colours bodies were given before any the user chose, as a file gives its solids theirs. */
     val givenColours: Map<BodyId, BodyColours> = emptyMap(),
+    /** The colours the user chose for bodies and their faces, without what a file gave them: what was repainted. */
+    val repainted: Map<BodyId, BodyColours> = emptyMap(),
 ) {
     /** This evaluation with [more] problems found after it, as faces the view could not draw. */
     fun withProblems(more: List<Problem>): Evaluation = if (more.isEmpty()) {
@@ -206,7 +208,7 @@ class Evaluation(
     } else {
         Evaluation(
             order, bodies, parameters, outcomes, tools, problems + more, elementBodies, sketches, scripts, featureBodies, datums,
-            scriptHandles, derived, offsets, reads, colours, givenColours,
+            scriptHandles, derived, offsets, reads, colours, givenColours, repainted,
         )
     }
 

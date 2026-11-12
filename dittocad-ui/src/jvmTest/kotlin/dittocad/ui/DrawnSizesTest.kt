@@ -3,6 +3,7 @@ package dittocad.ui
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Vec2
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
@@ -10,6 +11,7 @@ import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.SketchPoint
 import dittocad.model.document.SketchPointId
@@ -64,13 +66,13 @@ class DrawnSizesTest {
 
     @Test
     fun anExtrusionOfOneRegionShowsOnlyThatRegionsSizes() {
-        val (withSketch, sketch) = session.part.adding("profile", FeatureDefinition.Sketch(definition))
+        val (withSketch, sketch) = session.part.adding("profile", SketchFeature(definition))
         session.change(withSketch)
         val regions = (session.evaluation.sketches.getValue(sketch).regions as Outcome.Done).value
         val inFirst = regions.single { ((it.profile.outer as ProfileLoop.Path).start.x) < 30.0 }
         val (withExtrusion, extrusion) = session.part.adding(
             "extrusion",
-            FeatureDefinition.Extrude(ProfileDefinition.Sketched(sketch, listOf(inFirst.name)), "10 mm"),
+            ExtrudeFeature(ProfileDefinition.Sketched(sketch, listOf(inFirst.name)), "10 mm"),
         )
         session.change(withExtrusion)
         session.view.sketch.open(null)

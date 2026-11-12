@@ -13,10 +13,12 @@ import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
+import dittocad.model.document.RevolveFeature
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchDirection
+import dittocad.model.document.SketchFeature
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -35,12 +37,12 @@ class RevolveCommandTest {
         sides = corners.indices.map { i ->
             drawn.addingCurve { SketchCurve.Line(it, corners[i], corners[(i + 1) % 4]) }.also { drawn = it.first }.second
         }
-        session = Session(Part().adding("profile", FeatureDefinition.Sketch(drawn)).first, "turned")
+        session = Session(Part().adding("profile", SketchFeature(drawn)).first, "turned")
     }
 
     private val workspace = Workspace(session)
 
-    private fun revolve() = (session.part.features.last().definition as FeatureDefinition.Revolve)
+    private fun revolve() = (session.part.features.last().definition as RevolveFeature)
 
     @Test
     fun theLinePickedInTheSketchIsTheAxisAndTheAngleIsSetInTheInspector() = runComposeUiTest {
@@ -48,7 +50,7 @@ class RevolveCommandTest {
         session.view.sketch.pick(SketchItem.Curve(sides[3]), adding = false)
         workspace.runCommand(SketchCommands.REVOLVE)
         assertEquals(
-            FeatureDefinition.Revolve(ProfileDefinition.Sketched(sketch), RevolveAxis.Line(sides[3]), "360 deg", Operation.NewBody),
+            RevolveFeature(ProfileDefinition.Sketched(sketch), RevolveAxis.Line(sides[3]), "360 deg", Operation.NewBody),
             revolve(),
         )
         assertEquals("revolve", kindOf(session.part.features.last()))

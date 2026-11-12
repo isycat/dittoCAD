@@ -5,6 +5,7 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ElementId
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -29,16 +30,16 @@ class ElementTest {
     private fun bracket(): Part {
         val (withBoss, boss) = Part().withParameter("thickness", "8 mm").addingElement("boss")
         return withBoss
-            .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("60 mm", "40 mm"), "thickness")).first
+            .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("60 mm", "40 mm"), "thickness")).first
             .adding(
                 "disc",
-                FeatureDefinition.Extrude(ProfileDefinition.Circle("10 mm"), "20 mm", origin = listOf("30 mm", "20 mm", "thickness")),
+                ExtrudeFeature(ProfileDefinition.Circle("10 mm"), "20 mm", origin = listOf("30 mm", "20 mm", "thickness")),
                 element = boss,
             ).first
             // The bore runs on down through where the plate is: only the boss is the element's to cut.
             .adding(
                 "bore",
-                FeatureDefinition.Extrude(
+                ExtrudeFeature(
                     ProfileDefinition.Circle("5 mm"),
                     "-30 mm",
                     origin = listOf("30 mm", "20 mm", "thickness + 20 mm"),
@@ -48,7 +49,7 @@ class ElementTest {
             ).first
             .adding(
                 "slots",
-                FeatureDefinition.Extrude(
+                ExtrudeFeature(
                     ProfileDefinition.Rectangle("6 mm", "24 mm"),
                     "-thickness",
                     origin = listOf("6 mm", "8 mm", "thickness"),
@@ -60,7 +61,7 @@ class ElementTest {
     /** A cut from outside the boss that clips the disc's side, above the plate. */
     private fun notched(document: Part) = document.adding(
         "notch",
-        FeatureDefinition.Extrude(
+        ExtrudeFeature(
             ProfileDefinition.Rectangle("4 mm", "30 mm"),
             "-10 mm",
             origin = listOf("38 mm", "5 mm", "28 mm"),
@@ -104,7 +105,7 @@ class ElementTest {
         evaluator.evaluate(document.withParameter("thickness", "8 mm").updating(FeatureId("F1")) { it.copy(name = "base") })
         assertEquals(before, evaluator.computations, "renaming the plate recomputes nothing")
         val widened = document.updating(FeatureId("F1")) {
-            it.copy(definition = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness"))
+            it.copy(definition = ExtrudeFeature(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness"))
         }
         evaluator.evaluate(widened)
         assertEquals(before + 2, evaluator.computations, "the plate and the slots through it, and nothing in the boss")
@@ -116,7 +117,7 @@ class ElementTest {
     @Test
     fun removingAnElementRemovesWhatItIsComposedOf() {
         val (nested, inner) = bracket().addingElement("inner", boss)
-        val document = nested.adding("pin", FeatureDefinition.Extrude(ProfileDefinition.Circle("1 mm"), "5 mm"), element = inner).first
+        val document = nested.adding("pin", ExtrudeFeature(ProfileDefinition.Circle("1 mm"), "5 mm"), element = inner).first
         assertEquals(setOf(boss, inner), document.within(boss))
         assertEquals(listOf(boss), document.ancestors(inner))
         val removed = document.removingElement(boss)

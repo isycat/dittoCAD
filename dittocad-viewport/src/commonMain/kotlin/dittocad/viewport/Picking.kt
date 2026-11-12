@@ -12,8 +12,12 @@ import kotlin.math.min
  * shows there. A ray tests only the faces whose bounding boxes it passes through.
  */
 class Picking(scene: Scene) {
+    /** The mesh corners bounded, and the boxes and triangles rays were tested against. */
+    val work = Work()
+
     private val faces: List<Triple<FaceKey, FaceMesh, Aabb>> = scene.bodies.flatMap { body ->
         body.mesh.faces.filter { it.positions.isNotEmpty() }.map { face ->
+            work.add(face.positions.size)
             Triple(FaceKey(body.id, face.face), face, boundsOf(face.positions))
         }
     }
@@ -25,6 +29,7 @@ class Picking(scene: Scene) {
     fun hitAt(ray: Ray): Pair<FaceKey, Double>? {
         var nearest = Double.POSITIVE_INFINITY
         var found: FaceKey? = null
+        work.add(faces.size)
         for ((key, mesh, bounds) in faces) {
             if (entry(ray, bounds) >= nearest) continue
             val distance = nearestHit(ray, mesh)
@@ -37,12 +42,13 @@ class Picking(scene: Scene) {
     }
 
     /** Every face [ray] meets, each once where it first meets it and how far along the ray that is, nearest first. */
-    fun hitsAlong(ray: Ray): List<Pair<FaceKey, Double>> = faces.mapNotNull { (key, mesh, bounds) ->
+    fun hitsAlong(ray: Ray): List<Pair<FaceKey, Double>> = faces.also { work.add(it.size) }.mapNotNull { (key, mesh, bounds) ->
         if (entry(ray, bounds).isInfinite()) null else nearestHit(ray, mesh).takeIf { it.isFinite() }?.let { key to it }
     }.sortedBy { it.second }
 
     private fun nearestHit(ray: Ray, mesh: FaceMesh): Double {
         var nearest = Double.POSITIVE_INFINITY
+        work.add(mesh.triangles.size / PaintMesh.CORNERS)
         for (t in mesh.triangles.indices step PaintMesh.CORNERS) {
             val (a, b, c) = Triple(mesh.triangles[t], mesh.triangles[t + 1], mesh.triangles[t + 2])
             val distance = hit(ray, mesh.positions[a], mesh.positions[b], mesh.positions[c])

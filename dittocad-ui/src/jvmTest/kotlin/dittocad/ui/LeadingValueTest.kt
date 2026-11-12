@@ -17,19 +17,33 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextRange
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
+import dittocad.model.document.CodeFeature
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImportedFeature
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Part
 import dittocad.model.document.PathReference
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
+import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RevolveFeature
+import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
+import dittocad.model.document.SweepFeature
 import dittocad.viewport.EdgeKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -38,7 +52,7 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalTestApi::class)
 class LeadingValueTest {
     private val session = Session(
-        Part().adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first,
+        Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first,
         "block",
     )
     private val workspace = Workspace(session)
@@ -48,22 +62,22 @@ class LeadingValueTest {
         val box = ProfileDefinition.Rectangle("1 mm", "1 mm")
         val source = FeatureId("F1")
         val kinds = listOf(
-            FeatureDefinition.Extrude(box, "5 mm") to SizeField.DISTANCE,
-            FeatureDefinition.Extrude(box, "5 mm", extent = Extent.ThroughAll()) to null,
-            FeatureDefinition.Code("") to null,
-            FeatureDefinition.FaceMove(FaceReference("F1.top"), "1 mm") to SizeField.DISTANCE,
-            FeatureDefinition.Pattern(source, Placement.Along()) to SizeField.COUNT,
-            FeatureDefinition.Mirror(source) to null,
-            FeatureDefinition.Revolve(box) to SizeField.ANGLE,
-            FeatureDefinition.Sweep(box, PathReference(source, emptyList())) to null,
-            FeatureDefinition.Shell("2 mm") to SizeField.THICKNESS,
-            FeatureDefinition.Draft(emptyList()) to SizeField.ANGLE,
-            FeatureDefinition.Blend(emptyList(), "2 mm", BlendShape.FILLET) to SizeField.RADIUS,
-            FeatureDefinition.Blend(emptyList(), "2 mm", BlendShape.CHAMFER) to SizeField.DISTANCE,
-            FeatureDefinition.PlaneCut(PlaneReference.Principal()) to null,
-            FeatureDefinition.Construction(Datum.Plane()) to null,
-            FeatureDefinition.Sketch(SketchDefinition()) to null,
-            FeatureDefinition.Imported("part.step", "") to null,
+            ExtrudeFeature(box, "5 mm") to SizeField.DISTANCE,
+            ExtrudeFeature(box, "5 mm", extent = Extent.ThroughAll()) to null,
+            CodeFeature("") to null,
+            FaceMoveFeature(FaceReference("F1.top"), "1 mm") to SizeField.DISTANCE,
+            PatternFeature(source, Placement.Along()) to SizeField.COUNT,
+            MirrorFeature(source) to null,
+            RevolveFeature(box) to SizeField.ANGLE,
+            SweepFeature(box, PathReference(source, emptyList())) to null,
+            ShellFeature("2 mm") to SizeField.THICKNESS,
+            DraftFeature(emptyList()) to SizeField.ANGLE,
+            BlendFeature(emptyList(), "2 mm", BlendShape.FILLET) to SizeField.RADIUS,
+            BlendFeature(emptyList(), "2 mm", BlendShape.CHAMFER) to SizeField.DISTANCE,
+            PlaneCutFeature(PlaneReference.Principal()) to null,
+            ConstructionFeature(Datum.Plane()) to null,
+            SketchFeature(SketchDefinition()) to null,
+            ImportedFeature("part.step", "") to null,
         )
         kinds.forEach { (definition, field) -> assertEquals(field, leadingSize(definition), "$definition") }
     }
@@ -94,7 +108,7 @@ class LeadingValueTest {
         onModel("Radius").performTextInput("3")
         onModel("Radius").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        assertEquals("3 mm", (session.part.features.last().definition as FeatureDefinition.Blend).size)
+        assertEquals("3 mm", (session.part.features.last().definition as BlendFeature).size)
         session.undo()
         assertEquals(before, session.document, "made and valued, one step")
     }
@@ -112,7 +126,7 @@ class LeadingValueTest {
         onNodeWithTag("$NUMBER_FIELD:Thickness").performTextInput("3")
         onNodeWithTag("$NUMBER_FIELD:Thickness").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        assertEquals("3 mm", (session.part.feature(shell).definition as FeatureDefinition.Shell).thickness)
+        assertEquals("3 mm", (session.part.feature(shell).definition as ShellFeature).thickness)
         session.undo()
         assertEquals(before, session.document, "made and valued, one step")
     }

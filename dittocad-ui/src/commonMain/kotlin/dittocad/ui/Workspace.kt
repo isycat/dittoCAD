@@ -10,8 +10,8 @@ import kotlinx.coroutines.CompletableDeferred
 sealed interface Tab {
     data class Part(val session: Session) : Tab
 
-    /** A start page; each new tab is one of its own until something opens in it. */
-    class Start : Tab
+    /** The start page: always open, pinned first, and never closed. */
+    data object Start : Tab
 
     data object Settings : Tab
 }
@@ -43,8 +43,8 @@ class StepOpenings {
 }
 
 /**
- * The tabs open in the window and the one in front. Commands for a part act on the part in front ([front]); closing
- * the last tab leaves a start page, so the window always shows something. The user's keys, panel places, recent files
+ * The tabs open in the window and the one in front. Commands for a part act on the part in front ([front]); the start
+ * page's tab is always first and cannot be closed, so the window always shows something. The user's keys, panel places, recent files
  * and how views project are kept in [preferences]; parts are opened and saved through the platform's [documentFiles],
  * where it has them. Parts it opens are evaluated by [evaluations], and their scenes ordered for painting by [ordering].
  * Where the platform can make the running dittoCAD open its files on a double click ([fileOpeners]), it offers to.
@@ -57,9 +57,9 @@ class Workspace(
     val ordering: Evaluations = EvaluateNow,
     fileOpeners: FileOpeners? = null,
 ) {
-    var tabs: List<Tab> by mutableStateOf(listOf(Tab.Part(first)))
+    var tabs: List<Tab> by mutableStateOf(listOf(Tab.Start, Tab.Part(first)))
         private set
-    var shown: Tab by mutableStateOf(tabs.first())
+    var shown: Tab by mutableStateOf(tabs.last())
         private set
     var paletteOpen: Boolean by mutableStateOf(false)
 
@@ -130,19 +130,19 @@ class Workspace(
         return true
     }
 
-    /** Opens a new document of one empty part, in the start page in front if one is, or in a tab of its own. */
+    /** Opens a new document of one empty part, in a tab of its own. */
     fun newDocument() {
         val taken = documents.map(Session::title).toSet()
         val title = generateSequence(1) { it + 1 }.map { if (it == 1) UNTITLED else "$UNTITLED $it" }.first { it !in taken }
         open(Session(Part(), title, evaluations = evaluations))
     }
 
-    /** Shows [session] in the start page in front, or in a tab of its own. */
+    /** Shows [session] in a tab of its own. */
     fun open(session: Session) = place(Tab.Part(session))
 
-    /** Opens a start page in a tab of its own. */
+    /** Shows the start page, whose tab is always open. */
     fun openStart() {
-        tabs = tabs + Tab.Start().also { shown = it }
+        shown = Tab.Start
     }
 
     /** Shows the settings, in their tab if it is open, or a tab of their own. */
@@ -156,17 +156,13 @@ class Workspace(
         if (tab is Tab.Part && tab.session.dirty) closing = tab else close(tab)
     }
 
-    /** Closes [tab]; the tab after it comes to front, or the one before when it was last; the last leaves a start page. */
+    /** Closes [tab]; the tab after it comes to front, or the one before when it was last. The start page never closes. */
     fun close(tab: Tab) {
         val index = tabs.indexOf(tab)
-        if (index < 0) return
+        if (index < 0 || tab == Tab.Start) return
         val rest = tabs - tab
         if (closing == tab) closing = null
         notices.dismiss(tab)
-        if (rest.isEmpty()) {
-            tabs = listOf(Tab.Start().also { shown = it })
-            return
-        }
         tabs = rest
         if (shown == tab) shown = rest[index.coerceAtMost(rest.lastIndex)]
     }
@@ -175,8 +171,9 @@ class Workspace(
         if (tab in tabs) shown = tab
     }
 
-    /** Moves the tab at [from] to [to], as dragging it along the title bar does. */
+    /** Moves the tab at [from] to [to], as dragging it along the title bar does; the start page stays first. */
     fun move(from: Int, to: Int) {
+        if (tabs.getOrNull(from) == Tab.Start || tabs.getOrNull(to) == Tab.Start) return
         tabs = tabs.toMutableList().apply { add(to, removeAt(from)) }
     }
 
@@ -188,9 +185,8 @@ class Workspace(
     private fun place(tab: Tab) {
         (tab as? Tab.Part)?.session?.let(viewing::applyTo)
         (tab as? Tab.Part)?.session?.let(modelling::applyTo)
-        val start = shown as? Tab.Start
-        start?.let(notices::dismiss)
-        tabs = if (start == null) tabs + tab else tabs.map { if (it == start) tab else it }
+        if (shown == Tab.Start) notices.dismiss(Tab.Start)
+        tabs = tabs + tab
         shown = tab
     }
 

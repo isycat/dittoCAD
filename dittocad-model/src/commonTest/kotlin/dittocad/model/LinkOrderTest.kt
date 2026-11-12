@@ -5,6 +5,7 @@ import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -40,9 +41,9 @@ class LinkOrderTest {
     private fun part(plateExtent: Extent = Extent.Distance): Part = Part()
         .adding(
             "post",
-            FeatureDefinition.Extrude(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm", origin = listOf("-30 mm", "0 mm", "0 mm")),
+            ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm", origin = listOf("-30 mm", "0 mm", "0 mm")),
         ).first
-        .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "20 mm", extent = plateExtent)).first
+        .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("70 mm", "40 mm"), "20 mm", extent = plateExtent)).first
 
     /** The place on the top of [maker]'s volume, among [evaluation]'s bodies, at its middle. */
     private fun topOf(part: Part, evaluation: Evaluation, maker: FeatureId): Anchor.OnFace {

@@ -60,7 +60,7 @@ object StepImport {
     const val EDGE_FIT = 1e-3
 
     fun read(text: String, tolerance: Tolerance = Tolerance.DEFAULT): List<ImportedSolid> =
-        Reading(StepFile.parse(text), tolerance).solids()
+        Reading(SplitFiles.take(text) ?: StepFile.parse(text), tolerance).solids()
 }
 
 /** Each solid of [file], with its representation context, and every place the file's assemblies put it. */
@@ -68,7 +68,7 @@ internal fun usesOf(file: StepFile): List<Triple<StepEntity, StepEntity, List<In
 
 private class Reading(private val file: StepFile, private val tolerance: Tolerance) {
     /** The context of the representation each geometric item is in, by the item's id: where its units are. */
-    private val contexts: Map<Int, StepEntity> = file.entities.values.flatMap { entity ->
+    private val contexts: Map<Int, StepEntity> = file.ofTypes(file.types.filter { it.endsWith("REPRESENTATION") }).flatMap { entity ->
         entity.records.filterKeys {
             it.endsWith("REPRESENTATION")
         }.values.filter { it.size >= REPRESENTATION_ATTRIBUTES }.flatMap { attributes ->
@@ -92,12 +92,10 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
 
     /** The file's solids, in the order it numbers them; a file of none says what it holds instead. */
     private fun solidEntities(): List<StepEntity> {
-        val solids = (file.ofType("MANIFOLD_SOLID_BREP") + file.ofType("BREP_WITH_VOIDS")).sortedBy { it.id }
+        val solids = file.ofTypes(SOLIDS)
         if (solids.isEmpty()) {
             val instead = when {
-                file.entities.values.any { entity ->
-                    entity.records.keys.any { it.startsWith("TESSELLATED_") }
-                } -> ", only tessellated shapes, which are not read yet"
+                file.types.any { it.startsWith("TESSELLATED_") } -> ", only tessellated shapes, which are not read yet"
                 file.ofType("SHELL_BASED_SURFACE_MODEL").isNotEmpty() -> ", only surfaces, which are not read yet"
                 else -> ""
             }
@@ -425,4 +423,7 @@ private const val SECOND_SIZE = 3
 
 /** A representation's name, items and context. */
 private const val REPRESENTATION_ATTRIBUTES = 3
+
+/** The records a solid B-rep is written as. */
+internal val SOLIDS = listOf("MANIFOLD_SOLID_BREP", "BREP_WITH_VOIDS")
 private val PREFIXES = mapOf("MILLI" to 1e-3, "CENTI" to 1e-2, "DECI" to 1e-1, "KILO" to 1e3, "MICRO" to 1e-6, "NANO" to 1e-9)

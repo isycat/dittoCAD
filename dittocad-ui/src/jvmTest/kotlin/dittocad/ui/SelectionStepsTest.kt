@@ -10,6 +10,7 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPointId
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -100,7 +101,7 @@ class SelectionStepsTest {
         val (sketch, points) = (0 until 3).fold(SketchDefinition() to emptyList<SketchPointId>()) { (drawn, ids), i ->
             drawn.addingPoint(i * 10.0, 0.0).let { (next, id) -> next to ids + id }
         }
-        val drawing = Session(Part().adding("outline", FeatureDefinition.Sketch(sketch)).first, "drawing")
+        val drawing = Session(Part().adding("outline", SketchFeature(sketch)).first, "drawing")
         val outline = drawing.part.features.single().id
         drawing.view.sketch.open(outline)
         drawing.view.sketch.pick(SketchItem.Point(points[0]), adding = false)

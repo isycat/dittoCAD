@@ -32,8 +32,8 @@ const val APP_NAME = "dittoCAD"
 
 /**
  * The window's title bar, the window's own on Windows ([window]), as cardSTUDIO's: the app's icon and name, the
- * menu behind the hamburger, a closable tab for each part, start page and the settings, with a + for a start page,
- * the command search, then undo and redo for the part in front.
+ * menu behind the hamburger, the start page's tab, its icon alone and pinned first, a closable tab for each part and
+ * the settings, with a + that shows the start page, the command search, then undo and redo for the part in front.
  */
 @Composable
 fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?) {
@@ -43,7 +43,7 @@ fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?)
         tabs = workspace.tabs.map { tab ->
             val (title, symbol) = when (tab) {
                 is Tab.Part -> tab.session.title to Icons.Outlined.ViewInAr
-                is Tab.Start -> START_TITLE to Icons.Outlined.Home
+                Tab.Start -> START_TITLE to Icons.Outlined.Home
                 Tab.Settings -> SETTINGS_TITLE to Icons.Outlined.Settings
             }
             TitleBarTab(
@@ -51,8 +51,10 @@ fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?)
                 icon = { Icon(symbol, null) },
                 tooltip = (tab as? Tab.Part)?.session?.place ?: title,
                 dirty = (tab as? Tab.Part)?.session?.dirty == true,
-                onClose = { workspace.requestClose(tab) },
+                // The start page's tab is just its icon, and never closes.
+                onClose = if (tab == Tab.Start) null else ({ workspace.requestClose(tab) }),
                 key = tab,
+                iconOnly = tab == Tab.Start,
             )
         },
         selectedTabIndex = workspace.tabs.indexOf(workspace.shown),

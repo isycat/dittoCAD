@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextRange
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
@@ -36,7 +37,7 @@ class ValueKeysTest {
     private fun ComposeUiTest.onModel(label: String) =
         onNode(hasTestTag("$NUMBER_FIELD:$label") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))
 
-    private fun distance() = (sample.part.feature(plate).definition as FeatureDefinition.Extrude).distance
+    private fun distance() = (sample.part.feature(plate).definition as ExtrudeFeature).distance
 
     @Test
     fun aNumberFieldInTheInspectorTakesOnEnterAndPutsBackOnEscape() = runComposeUiTest {
@@ -124,7 +125,7 @@ class ValueKeysTest {
         val hole = FeatureId("F3")
         sample.view.select(Selection.Feature(hole))
         setContent { App(Workspace(sample)) }
-        val origin = { (sample.part.feature(hole).definition as FeatureDefinition.Extrude).origin.first() }
+        val origin = { (sample.part.feature(hole).definition as ExtrudeFeature).origin.first() }
         val before = origin()
         val x = onNodeWithTag("$XYZ_FIELD:Origin:x")
         x.performTextReplacement("72")

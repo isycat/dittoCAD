@@ -6,11 +6,16 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
 import dittocad.model.document.Axis
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
+import dittocad.model.document.RevolveFeature
+import dittocad.model.document.ShellFeature
+import dittocad.model.document.SweepFeature
 import dittocad.viewport.Scene
 import kotlin.math.PI
 import kotlin.math.abs
@@ -40,11 +45,11 @@ internal fun madeHandlesOf(
 ): List<Handle> {
     val made = Making(feature, scene)
     return when (val definition = feature.definition) {
-        is FeatureDefinition.Revolve -> listOfNotNull(turn?.let { made.turnOf(definition, parameters, it) })
-        is FeatureDefinition.Pattern -> made.repeatsOf(definition, parameters)
-        is FeatureDefinition.Shell -> made.wallsOf(definition, parameters)
-        is FeatureDefinition.Blend -> made.blendsOf(definition, parameters)
-        is FeatureDefinition.Sweep -> listOfNotNull(path?.let { made.portionOf(definition, parameters, it) })
+        is RevolveFeature -> listOfNotNull(turn?.let { made.turnOf(definition, parameters, it) })
+        is PatternFeature -> made.repeatsOf(definition, parameters)
+        is ShellFeature -> made.wallsOf(definition, parameters)
+        is BlendFeature -> made.blendsOf(definition, parameters)
+        is SweepFeature -> listOfNotNull(path?.let { made.portionOf(definition, parameters, it) })
         else -> emptyList()
     }
 }
@@ -65,7 +70,7 @@ private class Making(private val feature: Feature, private val scene: Scene) {
     private fun points(prefix: String) = meshes(prefix).flatMap { it.positions }
 
     /** A revolve's angle, on its end, where it turns short of a whole turn: round the axis as far as a whole turn. */
-    fun turnOf(definition: FeatureDefinition.Revolve, parameters: Map<String, Quantity>, axis: Pair<Vec3, Vec3>): Handle? {
+    fun turnOf(definition: RevolveFeature, parameters: Map<String, Quantity>, axis: Pair<Vec3, Vec3>): Handle? {
         val angle = quantityOf(definition.angle, parameters, Dimension.ANGLE)?.value ?: return null
         val end = meshes("${feature.id.value}.", ".end").firstOrNull() ?: return null
         val (at, out) = arrowOn(end) ?: return null
@@ -87,7 +92,7 @@ private class Making(private val feature: Feature, private val scene: Scene) {
      * A sweep's portion, on its end where its path is open: dragged along the way the end faces, each millimetre the
      * path's [length]'s share of it, as far as the whole path.
      */
-    fun portionOf(definition: FeatureDefinition.Sweep, parameters: Map<String, Quantity>, length: Double): Handle? {
+    fun portionOf(definition: SweepFeature, parameters: Map<String, Quantity>, length: Double): Handle? {
         if (length <= Tolerance.DEFAULT.linear) return null
         val portion = quantityOf(definition.portion, parameters, Dimension.NONE)?.value ?: return null
         val end = meshes("${feature.id.value}.", ".end").firstOrNull() ?: return null
@@ -105,7 +110,7 @@ private class Making(private val feature: Feature, private val scene: Scene) {
     }
 
     /** A pattern's spacing or angle and its count, along its axis or round it. */
-    fun repeatsOf(definition: FeatureDefinition.Pattern, parameters: Map<String, Quantity>): List<Handle> {
+    fun repeatsOf(definition: PatternFeature, parameters: Map<String, Quantity>): List<Handle> {
         val count = quantityOf(definition.count, parameters, Dimension.NONE)?.value?.roundToInt()?.takeIf { it >= 2 } ?: return emptyList()
         val first = points("${feature.id.value}.2.").ifEmpty { return emptyList() }
         val copies = CopiesMade(definition.count, count, first, points("${feature.id.value}.$count.").ifEmpty { first })
@@ -182,7 +187,7 @@ private class Making(private val feature: Feature, private val scene: Scene) {
     }
 
     /** A shell's thickness on each wall it made, out into the hollow as the walls grow thicker. */
-    fun wallsOf(definition: FeatureDefinition.Shell, parameters: Map<String, Quantity>): List<Handle> {
+    fun wallsOf(definition: ShellFeature, parameters: Map<String, Quantity>): List<Handle> {
         val thickness = quantityOf(definition.thickness, parameters, Dimension.LENGTH)?.value ?: return emptyList()
         val term = numberTermOf(Target.Size(SizeField.THICKNESS), definition.thickness, parameters, 1.0, Dimension.LENGTH)
             ?: return emptyList()
@@ -199,7 +204,7 @@ private class Making(private val feature: Feature, private val scene: Scene) {
      * faces it is named after; with α the angle between those, its middle stands cos(α/2) of a chamfer's distance from
      * the edge and 1/sin(α/2) − 1 of a fillet's radius, so each millimetre it is dragged sets the size by the inverse.
      */
-    fun blendsOf(definition: FeatureDefinition.Blend, parameters: Map<String, Quantity>): List<Handle> {
+    fun blendsOf(definition: BlendFeature, parameters: Map<String, Quantity>): List<Handle> {
         val size = quantityOf(definition.size, parameters, Dimension.LENGTH)?.value ?: return emptyList()
         val (name, field) = when (definition.shape) {
             BlendShape.FILLET -> HandleName.RADIUS to SizeField.RADIUS

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
@@ -22,7 +23,7 @@ import kotlin.test.assertFalse
 class SizeUndoTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)
 
-    private fun distance() = (sample.part.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).distance
+    private fun distance() = (sample.part.feature(FeatureId("F1")).definition as ExtrudeFeature).distance
 
     private fun ComposeUiTest.onModel(label: String) =
         onNode(hasTestTag("$NUMBER_FIELD:$label") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))

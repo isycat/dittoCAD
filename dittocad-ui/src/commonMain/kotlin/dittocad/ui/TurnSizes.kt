@@ -10,6 +10,7 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
+import dittocad.model.document.RevolveFeature
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchDirection
@@ -31,7 +32,7 @@ typealias SketchLookup = (FeatureId) -> Pair<SketchDefinition, SolvedSketch>?
  * cannot be found, or nothing it made is in the scene.
  */
 internal fun turnSize(feature: Feature, parameters: Map<String, Quantity>, scene: Scene, sketches: SketchLookup): DrivenSize? {
-    val revolve = feature.definition as? FeatureDefinition.Revolve ?: return null
+    val revolve = feature.definition as? RevolveFeature ?: return null
     val angle = quantityOf(revolve.angle, parameters, Dimension.ANGLE) ?: return null
     val (frame, axis) = axisOf(revolve, sketches) ?: return null
     val made = scene.bodies.flatMap { body -> body.mesh.faces.filter { makerOf(it.face.name) == feature.id }.flatMap { it.positions } }
@@ -63,7 +64,7 @@ private fun outFrom(axis: Pair<Vec3, Vec3>, point: Vec3): Vec3 = (point - axis.f
  * The plane [revolve]'s profile is drawn in, and its axis there in the model: a point on it and its direction, of
  * length one. From its sketch as [sketches] has it solved, or its frozen outline; null where neither gives it.
  */
-private fun axisOf(revolve: FeatureDefinition.Revolve, sketches: SketchLookup): Pair<Frame, Pair<Vec3, Vec3>>? {
+private fun axisOf(revolve: RevolveFeature, sketches: SketchLookup): Pair<Frame, Pair<Vec3, Vec3>>? {
     val (frame, flat) = when (val profile = revolve.profile) {
         is ProfileDefinition.Sketched -> sketches(profile.sketch)?.let { (drawn, solved) ->
             solved.frame to

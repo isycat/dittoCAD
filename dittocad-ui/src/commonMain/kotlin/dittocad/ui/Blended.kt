@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
@@ -22,7 +23,7 @@ fun Session.blend(picked: Blended, shape: BlendShape) {
     val named = picked.edges.mapNotNull(::edgeReferenceOf).distinct()
     val faces = picked.faces.map { FaceReference(it.face.name.value) }.distinct()
     if (named.isEmpty() && faces.isEmpty() && picked.bodies.isEmpty()) return
-    add(shape.word.replaceFirstChar(Char::uppercase), FeatureDefinition.Blend(named, BLEND_SIZE, shape, faces, picked.bodies.distinct()))
+    add(shape.word.replaceFirstChar(Char::uppercase), BlendFeature(named, BLEND_SIZE, shape, faces, picked.bodies.distinct()))
 }
 
 /** The edge [key] named by the two faces it lies between, in name order; null for one that does not lie between two. */

@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
  * A nested assembly as many files write one: each product's shape a plain SHAPE_REPRESENTATION, related to the solid's
  * ADVANCED_BREP_SHAPE_REPRESENTATION by a SHAPE_REPRESENTATION_RELATIONSHIP of its own, and each use placed by a
  * transformation between placements in the two shapes. A part used by a sub-assembly that the top assembly uses twice
- * stands twice, each where the two placings composed put it (the wabeco file, owner report 341).
+ * stands twice, each where the two placings composed put it (the wabeco file, owner report 356).
  */
 class NestedAssemblyTest {
     private val box = Solids.box(Vec3(10.0, 4.0, 2.0), "block", Frame.WORLD).orThrow()
@@ -105,5 +105,13 @@ class NestedAssemblyTest {
         }
         assertEquals(2, split.size)
         whole.zip(split) { a, b -> assertTrue(a.min.distanceTo(b.min) < 1e-9 && a.max.distanceTo(b.max) < 1e-9, "$a and $b") }
+    }
+
+    /** Some writers name every use "NAUO1" and on: a use the file gives no name of its own is named after the part it uses (355). */
+    @Test
+    fun aUseWithoutANameIsNamedAfterItsPart() {
+        val text = relatedShapes()
+        assertEquals(listOf("block", "block 2"), StepSplit.of(text, "assembly").map { it.name })
+        assertTrue(StepImport.read(text).none { "NAUO" in it.name }, StepImport.read(text).map { it.name }.toString())
     }
 }

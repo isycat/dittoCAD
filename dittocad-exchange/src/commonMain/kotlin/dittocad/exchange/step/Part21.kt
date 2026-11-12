@@ -1,6 +1,8 @@
 package dittocad.exchange.step
 
 import dittocad.numbers.Message
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /**
  * A value in a STEP exchange file (ISO 10303-21): a string, a number, an enumeration, a reference to another entity
@@ -56,12 +58,47 @@ class StepFile(val schemas: List<String>, val entities: Map<Int, StepEntity>, va
         return entities[id] ?: throw StepException("#$id is referred to but not in the file")
     }
 
-    /** Every instance with a record of [type]. */
-    fun ofType(type: String): List<StepEntity> = entities.values.filter { it.has(type) }.sortedBy { it.id }
+    /** The instances with a record of each type, in the order of their ids, and the highest id. */
+    private class Index(val byType: Map<String, List<StepEntity>>, val lastId: Int)
 
+    /**
+     * The file's index, made in one pass over it the first time it is asked for, so no reader scans every instance
+     * again for each type it wants.
+     */
+    private val index: Index by lazy {
+        scans++
+        val byType = HashMap<String, MutableList<StepEntity>>()
+        var last = 0
+        entities.values.forEach { entity ->
+            entity.records.keys.forEach { byType.getOrPut(it) { ArrayList() } += entity }
+            last = maxOf(last, entity.id)
+        }
+        Index(byType.mapValues { (_, found) -> found.sortedBy { it.id } }, last)
+    }
+
+    /** How many times every instance of the file was visited: once, by the index of types, however many readers ask. */
+    internal var scans = 0
+        private set
+
+    /** Every instance with a record of [type]. */
+    fun ofType(type: String): List<StepEntity> = index.byType[type].orEmpty()
+
+    /** Every instance with a record of any of [types], each once, in the order of their ids. */
+    fun ofTypes(types: Collection<String>): List<StepEntity> = types.flatMap(::ofType).distinctBy { it.id }.sortedBy { it.id }
+
+    /** The types of the file's records. */
+    val types: Set<String> get() = index.byType.keys
+
+    /** The highest id of the file's instances: an id after it is free for an instance added. */
+    val lastId: Int get() = index.lastId
+
+    @OptIn(ExperimentalAtomicApi::class)
     companion object {
         /** Reads the text of a STEP file. */
-        fun parse(text: String): StepFile = Parser(text).file()
+        fun parse(text: String): StepFile = Parser(text).file().also { parsed.fetchAndAdd(1) }
+
+        /** How many files have been parsed: what a test of work not done again counts. */
+        internal val parsed = AtomicInt(0)
     }
 }
 

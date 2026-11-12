@@ -11,14 +11,29 @@ import kotlin.random.Random
  * the first points in a biased randomised order (Amenta, Choi and Rote 2003) so cavities stay small and each point is
  * found by a short walk; constraint segments recovered by flipping the edges they cross (Sloan 1993), found by walking
  * along the segment; further points inserted without crossing constraints.
+ *
+ * Triangles are held in arrays, three slots each: a triangle's corners counterclockwise, the triangle across the edge
+ * from each corner to the next, and whether that edge is a constraint. A triangle that an insertion or a flip replaces
+ * keeps its index and is marked gone, so an index names one triangle for good.
  */
 internal class Triangulation(initial: List<Vec2>) {
     val points = ArrayList<Vec2>()
     private val indexOf = HashMap<Vec2, Int>()
-    private val triangles = ArrayList<IntArray?>()
-    private val byEdge = HashMap<Long, MutableList<Int>>()
-    private val around = HashMap<Int, MutableSet<Int>>()
-    private val constrained = HashSet<Long>()
+    private var corners = IntArray(INITIAL_SLOTS)
+    private var beyond = IntArray(INITIAL_SLOTS)
+    private var held = BooleanArray(INITIAL_SLOTS)
+    private var count = 0
+
+    /** A live triangle at each point, while the triangulation covers the whole super-triangle. */
+    private var at = IntArray(INITIAL_SLOTS)
+
+    /** The round a triangle was last put in a cavity in, so a cavity is told apart without a set. */
+    private var marked = IntArray(INITIAL_SLOTS)
+    private var round = 0
+
+    /** For each point on a cavity's rim, the new triangle whose rim edge starts there, and the one whose rim edge ends there. */
+    private var starting = IntArray(INITIAL_SLOTS)
+    private var ending = IntArray(INITIAL_SLOTS)
 
     init {
         val minX = initial.minOf { it.x }
@@ -34,58 +49,85 @@ internal class Triangulation(initial: List<Vec2>) {
         insertionOrder(initial.distinct(), Vec2(minX, minY), maxOf(maxX - minX, maxY - minY)).forEach { insert(it) }
     }
 
+    private fun alive(t: Int): Boolean = t in 0 until count && corners[t * VERTICES] >= 0
+
     /** Indices of the live triangles, those with a super-triangle corner excluded. */
     val live: List<Int> get() = liveFrom(0)
 
     /** How many triangles have ever been made: a triangle keeps its index, and a new one takes the next. */
-    val made: Int get() = triangles.size
+    val made: Int get() = count
 
     /** The live triangles among those made since there were [start]. */
     fun liveFrom(start: Int): List<Int> =
-        (start until triangles.size).filter { index -> triangles[index]?.all { it >= SUPER_POINTS } == true }
+        (start until count).filter { t -> alive(t) && (0 until VERTICES).all { corners[t * VERTICES + it] >= SUPER_POINTS } }
 
     /** The points of each live triangle, counterclockwise. */
-    val faces: List<IntArray> get() = live.map { triangles[it]!! }
+    val faces: List<IntArray> get() = live.map { triangle(it)!! }
 
     /** The points of triangle [index], counterclockwise, or null once an insertion has replaced it. */
-    fun triangle(index: Int): IntArray? = triangles[index]
+    fun triangle(index: Int): IntArray? = if (alive(index)) corners.copyOfRange(index * VERTICES, index * VERTICES + VERTICES) else null
 
     /**
      * The index of the point, or -1 where no triangle holds it; points are inserted once. The search for the triangle
      * holding [p] walks from triangle [near], so a triangle at or beside [p] makes it immediate.
      */
-    fun insert(p: Vec2, near: Int = triangles.lastIndex): Int {
+    fun insert(p: Vec2, near: Int = count - 1): Int {
         indexOf[p]?.let { return it }
-        val container = locate(p, near) ?: return -1
+        val container = locate(p, near)
+        if (container < 0) return -1
         val index = points.size
         points += p
         indexOf[p] = index
         val cavity = cavity(container, p)
-        // The cavity's rim: each edge of its triangles that no other of them shares.
-        val rim = IntArray(cavity.size * VERTICES * 2)
+        // The cavity's rim: each edge of its triangles that no other of them shares, with what lies across it.
+        val rim = IntArray(cavity.size * VERTICES * RIM_FIELDS)
         var rimmed = 0
         for (t in cavity) {
-            val triangle = triangles[t]!!
             for (side in 0 until VERTICES) {
-                val (a, b) = triangle[side] to triangle[(side + 1) % VERTICES]
-                if (byEdge[key(a, b)]!!.none { it != t && it in cavity }) {
-                    rim[rimmed++] = a
-                    rim[rimmed++] = b
-                }
+                val slot = t * VERTICES + side
+                val across = beyond[slot]
+                if (across >= 0 && marked[across] == round) continue
+                rim[rimmed++] = corners[slot]
+                rim[rimmed++] = corners[t * VERTICES + (side + 1) % VERTICES]
+                rim[rimmed++] = across
+                rim[rimmed++] = if (held[slot]) 1 else 0
             }
         }
-        cavity.forEach(::removeTriangle)
-        for (edge in 0 until rimmed step 2) addTriangle(rim[edge], rim[edge + 1], index)
+        cavity.forEach { corners[it * VERTICES] = GONE }
+        fill(rim, rimmed, index)
         return index
     }
 
-    /** Whether the side between points [a] and [b] is one the triangulation was made to keep: a piece of the boundary. */
-    fun isConstrained(a: Int, b: Int): Boolean = key(a, b) in constrained
+    /** A triangle from each of the [rimmed] fields of [rim]'s edges to point [index], joined to what lay across and to each other. */
+    private fun fill(rim: IntArray, rimmed: Int, index: Int) {
+        val first = count
+        for (edge in 0 until rimmed step RIM_FIELDS) {
+            val a = rim[edge]
+            val b = rim[edge + 1]
+            val fresh = addTriangle(a, b, index)
+            join(fresh, a, b, rim[edge + 2])
+            if (rim[edge + RIM_FIELDS - 1] == 1) hold(fresh, a, b)
+            starting[a] = fresh
+            ending[b] = fresh
+        }
+        for (fresh in first until count) {
+            val a = rim[(fresh - first) * RIM_FIELDS]
+            val b = rim[(fresh - first) * RIM_FIELDS + 1]
+            beyond[fresh * VERTICES + sideOf(fresh, b, index)] = starting[b]
+            beyond[fresh * VERTICES + sideOf(fresh, index, a)] = ending[a]
+        }
+    }
+
+    /**
+     * Whether the side of triangle [index] from its corner [side] to the next is one the triangulation was made to keep:
+     * a piece of the boundary.
+     */
+    fun isConstrained(index: Int, side: Int): Boolean = held[index * VERTICES + side]
 
     /** Makes the segment between points [a] and [b] an edge of the triangulation that later insertions keep. */
     fun constrain(a: Int, b: Int) {
         if (a == b) return
-        if (byEdge[key(a, b)].isNullOrEmpty()) {
+        if (triangleOn(a, b) < 0) {
             when (val course = course(a, b)) {
                 is Course.Through -> {
                     constrain(a, course.point)
@@ -95,7 +137,8 @@ internal class Triangulation(initial: List<Vec2>) {
                 is Course.Crossing -> recover(a, b, course.edges)
             }
         }
-        constrained += key(a, b)
+        val t = triangleOn(a, b)
+        if (t >= 0) hold(t, a, b)
     }
 
     /**
@@ -104,20 +147,34 @@ internal class Triangulation(initial: List<Vec2>) {
      * across shared edges, one more past each constraint.
      */
     fun removeOutside() {
-        val depth = HashMap<Int, Int>()
+        val depth = IntArray(count) { UNKNOWN }
         val pending = ArrayDeque<Int>()
-        triangles.indices.filter { index -> triangles[index]?.any { it < SUPER_POINTS } == true }.forEach {
-            depth[it] = 0
-            pending += it
+        for (t in 0 until count) {
+            if (alive(t) && (0 until VERTICES).any { corners[t * VERTICES + it] < SUPER_POINTS }) {
+                depth[t] = 0
+                pending += t
+            }
         }
         while (pending.isNotEmpty()) {
             val from = pending.removeFirst()
-            adjacent(from).filter { (next, _) -> next !in depth }.forEach { (next, edge) ->
-                depth[next] = depth.getValue(from) + if (edge in constrained) 1 else 0
+            for (side in 0 until VERTICES) {
+                val next = beyond[from * VERTICES + side]
+                if (next < 0 || depth[next] != UNKNOWN) continue
+                depth[next] = depth[from] + if (held[from * VERTICES + side]) 1 else 0
                 pending += next
             }
         }
-        triangles.indices.filter { triangles[it] != null && depth[it]?.rem(2) != 1 }.forEach(::removeTriangle)
+        for (t in 0 until count) if (alive(t) && (depth[t] == UNKNOWN || depth[t] % 2 != 1)) remove(t)
+    }
+
+    /** Takes triangle [t] away, the triangles round it left with nothing across the edges they shared with it. */
+    private fun remove(t: Int) {
+        for (side in 0 until VERTICES) {
+            val across = beyond[t * VERTICES + side]
+            if (across < 0 || !alive(across)) continue
+            for (other in 0 until VERTICES) if (beyond[across * VERTICES + other] == t) beyond[across * VERTICES + other] = NONE
+        }
+        corners[t * VERTICES] = GONE
     }
 
     /** What lies along a segment from one point to another: the edges it crosses, in order, or a point it passes through. */
@@ -133,12 +190,11 @@ internal class Triangulation(initial: List<Vec2>) {
         val to = points[b]
         fun side(point: Int) = Predicates.orient2d(from, to, points[point])
         fun ahead(point: Int) = (points[point] - from) dot (to - from) > 0.0
-        val (first, right, left) = around[a].orEmpty().firstNotNullOfOrNull { index ->
-            val triangle = triangles[index]!!
-            val at = triangle.indexOf(a)
-            Triple(index, triangle[(at + 1) % VERTICES], triangle[(at + 2) % VERTICES]).takeIf { (_, u, v) ->
-                (side(u) < 0 && side(v) > 0) || (side(u) == 0 && ahead(u)) || (side(v) == 0 && ahead(v))
-            }
+        val (first, right, left) = around(a).firstNotNullOfOrNull { t ->
+            val corner = (0 until VERTICES).first { corners[t * VERTICES + it] == a }
+            val u = corners[t * VERTICES + (corner + 1) % VERTICES]
+            val v = corners[t * VERTICES + (corner + 2) % VERTICES]
+            Triple(t, u, v).takeIf { (side(u) < 0 && side(v) > 0) || (side(u) == 0 && ahead(u)) || (side(v) == 0 && ahead(v)) }
         } ?: walkFailed()
         val on = listOf(right, left).firstOrNull { side(it) == 0 && ahead(it) }
         return if (on != null) Course.Through(on) else walk(b, first, right, left, ::side)
@@ -148,14 +204,14 @@ internal class Triangulation(initial: List<Vec2>) {
     private fun walk(b: Int, index: Int, right: Int, left: Int, side: (Int) -> Int): Course {
         val crossed = mutableListOf(key(right, left))
         var (current, u, v) = Triple(index, right, left)
-        repeat(triangles.size) {
-            val next = byEdge[key(u, v)].orEmpty().firstOrNull { it != current } ?: walkFailed()
-            val beyond = triangles[next]!!.first { it != u && it != v }
+        repeat(count) {
+            val next = beyond[current * VERTICES + sideOf(current, u, v)].takeIf { it >= 0 } ?: walkFailed()
+            val far = third(next, u, v)
             when {
-                beyond == b -> return Course.Crossing(crossed)
-                side(beyond) == 0 -> return Course.Through(beyond)
-                side(beyond) < 0 -> u = beyond
-                else -> v = beyond
+                far == b -> return Course.Crossing(crossed)
+                side(far) == 0 -> return Course.Through(far)
+                side(far) < 0 -> u = far
+                else -> v = far
             }
             crossed += key(u, v)
             current = next
@@ -174,7 +230,7 @@ internal class Triangulation(initial: List<Vec2>) {
         var steps = 0
         while (queue.isNotEmpty()) {
             val edge = queue.removeFirst()
-            if (byEdge[edge].isNullOrEmpty()) continue
+            if (triangleOn(lower(edge), upper(edge)) < 0) continue
             val flipped = flipIfConvex(edge)
             if (flipped == null || crosses(flipped, a, b)) queue.addLast(flipped ?: edge)
             if (++steps > limit) {
@@ -185,57 +241,99 @@ internal class Triangulation(initial: List<Vec2>) {
 
     /**
      * The live triangle holding [p]: walked to from [start], crossing each time the first edge with [p] beyond it, or
-     * found by a scan where the walk leaves the triangulation or circles, as it can in a constrained one.
+     * found by a scan where the walk leaves the triangulation or circles, as it can in a constrained one. -1 for none.
      */
-    private fun locate(p: Vec2, start: Int): Int? = generateSequence(start) { across(it, p) }
-        .take(triangles.size)
-        .last()
-        .takeIf { reached -> triangles.getOrNull(reached)?.let { contains(it, p) } == true }
-        ?: triangles.indices.firstOrNull { index -> triangles[index]?.let { contains(it, p) } == true }
-
-    /** The triangle across the first edge of triangle [index] with [p] beyond it, or null if there is no such edge or triangle. */
-    private fun across(index: Int, p: Vec2): Int? {
-        val triangle = triangles.getOrNull(index) ?: return null
-        val exit = (0 until VERTICES).firstOrNull { side ->
-            Predicates.orient2d(points[triangle[side]], points[triangle[(side + 1) % VERTICES]], p) < 0
-        } ?: return null
-        return byEdge[key(triangle[exit], triangle[(exit + 1) % VERTICES])].orEmpty().firstOrNull { it != index }
-    }
-
-    private fun contains(t: IntArray, p: Vec2): Boolean = (0 until VERTICES).all { side ->
-        Predicates.orient2d(points[t[side]], points[t[(side + 1) % VERTICES]], p) >= 0
-    }
-
-    /** The triangles whose circumcircles hold [p], reached from [start] without crossing a constraint. */
-    private fun cavity(start: Int, p: Vec2): Set<Int> {
-        val found = linkedSetOf(start)
-        val pending = ArrayDeque(listOf(start))
-        while (pending.isNotEmpty()) {
-            val next = neighbours(pending.removeFirst()).filter { it !in found && inCircumcircle(triangles[it]!!, p) }
-            found += next
-            pending += next
+    private fun locate(p: Vec2, start: Int): Int {
+        var t = start
+        var steps = 0
+        while (alive(t) && steps++ < count) {
+            val exit = exitOf(t, p)
+            if (exit < 0) return t
+            t = beyond[t * VERTICES + exit]
         }
-        return found
+        return (0 until count).firstOrNull { alive(it) && exitOf(it, p) < 0 } ?: NONE
     }
 
-    /** Each live triangle sharing an edge with triangle [index], with that edge. */
-    private fun adjacent(index: Int): List<Pair<Int, Long>> = edgesOf(triangles[index]!!)
-        .map { (a, b) -> key(a, b) }
-        .flatMap { edge -> byEdge[edge].orEmpty().filter { it != index }.map { it to edge } }
-
-    /** Live triangles sharing an unconstrained edge with triangle [index]. */
-    private fun neighbours(index: Int): List<Int> {
-        val triangle = triangles[index]!!
-        val found = ArrayList<Int>(VERTICES)
+    /** The first side of triangle [t] with [p] beyond it, or -1 where [p] lies in the triangle. */
+    private fun exitOf(t: Int, p: Vec2): Int {
         for (side in 0 until VERTICES) {
-            val edge = key(triangle[side], triangle[(side + 1) % VERTICES])
-            val across = if (edge in constrained) null else byEdge[edge]
-            across?.filterTo(found) { it != index }
+            val from = points[corners[t * VERTICES + side]]
+            val to = points[corners[t * VERTICES + (side + 1) % VERTICES]]
+            if (Predicates.orient2d(from, to, p) < 0) return side
+        }
+        return NONE
+    }
+
+    /** The triangles whose circumcircles hold [p], reached from [start] without crossing a constraint, [start] first. */
+    private fun cavity(start: Int, p: Vec2): List<Int> {
+        round++
+        val found = arrayListOf(start)
+        marked[start] = round
+        var next = 0
+        while (next < found.size) {
+            val t = found[next++]
+            for (side in 0 until VERTICES) {
+                val across = beyond[t * VERTICES + side]
+                val open = across >= 0 && !held[t * VERTICES + side] && marked[across] != round
+                if (open && inCircumcircle(across, p)) {
+                    marked[across] = round
+                    found += across
+                }
+            }
         }
         return found
     }
 
-    private fun inCircumcircle(t: IntArray, p: Vec2) = Predicates.inCircle(points[t[0]], points[t[1]], points[t[2]], p) > 0
+    private fun inCircumcircle(t: Int, p: Vec2) =
+        Predicates.inCircle(points[corners[t * VERTICES]], points[corners[t * VERTICES + 1]], points[corners[t * VERTICES + 2]], p) > 0
+
+    /** The live triangles at point [a], found by turning about it both ways from the one it is known by. */
+    private fun around(a: Int): List<Int> {
+        val start = at[a]
+        val found = arrayListOf(start)
+        // Across the edge leaving the point, then across the edge arriving at it, until the turn closes or runs out.
+        for (leaving in listOf(true, false)) {
+            var t = start
+            var closed = false
+            while (!closed && found.size <= count) {
+                val corner = (0 until VERTICES).first { corners[t * VERTICES + it] == a }
+                t = beyond[t * VERTICES + if (leaving) corner else (corner + 2) % VERTICES]
+                closed = t == start
+                if (t < 0) break
+                if (!closed) found += t
+            }
+            if (closed) break
+        }
+        return found
+    }
+
+    /** A live triangle with an edge between points [a] and [b], or -1. */
+    private fun triangleOn(a: Int, b: Int): Int =
+        around(a).firstOrNull { t -> (0 until VERTICES).any { corners[t * VERTICES + it] == b } } ?: NONE
+
+    /** The side of triangle [t] that runs between points [a] and [b], either way. */
+    private fun sideOf(t: Int, a: Int, b: Int): Int = (0 until VERTICES).first { side ->
+        val from = corners[t * VERTICES + side]
+        val to = corners[t * VERTICES + (side + 1) % VERTICES]
+        (from == a && to == b) || (from == b && to == a)
+    }
+
+    /** The corner of triangle [t] that is neither [u] nor [v]. */
+    private fun third(t: Int, u: Int, v: Int): Int = (0 until VERTICES).map { corners[t * VERTICES + it] }.first { it != u && it != v }
+
+    /** Triangle [t] and triangle [across], where there is one, each made the other's neighbour across the edge between [a] and [b]. */
+    private fun join(t: Int, a: Int, b: Int, across: Int) {
+        beyond[t * VERTICES + sideOf(t, a, b)] = across
+        if (across >= 0) beyond[across * VERTICES + sideOf(across, a, b)] = t
+    }
+
+    /** The edge between [a] and [b] of triangle [t] made a constraint, from both sides. */
+    private fun hold(t: Int, a: Int, b: Int) {
+        val side = sideOf(t, a, b)
+        held[t * VERTICES + side] = true
+        val across = beyond[t * VERTICES + side]
+        if (across >= 0) held[across * VERTICES + sideOf(across, a, b)] = true
+    }
 
     private fun crosses(edge: Long, a: Int, b: Int): Boolean {
         val u = lower(edge)
@@ -251,59 +349,76 @@ internal class Triangulation(initial: List<Vec2>) {
 
     /** Flips an unconstrained edge across the quadrilateral of its two triangles when that is convex, and returns the new edge. */
     private fun flipIfConvex(edge: Long): Long? {
-        val pair = byEdge[edge].orEmpty()
-        if (pair.size != 2 || edge in constrained) return null
         val u = lower(edge)
         val v = upper(edge)
-        val first = triangles[pair[0]]!!
-        val second = triangles[pair[1]]!!
-        val w1 = first.first { it != u && it != v }
-        val w2 = second.first { it != u && it != v }
+        val one = triangleOn(u, v)
+        val other = if (one < 0) NONE else beyond[one * VERTICES + sideOf(one, u, v)]
+        if (other < 0 || held[one * VERTICES + sideOf(one, u, v)]) return null
+        // The older of the two first, as they were made.
+        val first = minOf(one, other)
+        val second = maxOf(one, other)
+        val w1 = third(first, u, v)
+        val w2 = third(second, u, v)
         val convex =
             Predicates.orient2d(points[w1], points[w2], points[u]) *
                 Predicates.orient2d(points[w1], points[w2], points[v]) <
                 0
         if (!convex) return null
-        removeTriangle(pair[1])
-        removeTriangle(pair[0])
-        addTriangle(w1, w2, u)
-        addTriangle(w2, w1, v)
+        // What lies across each of the quadrilateral's four edges, and whether it is a constraint.
+        val outer = listOf(first to u, first to v, second to u, second to v).map { (t, end) ->
+            val w = if (t == first) w1 else w2
+            val slot = t * VERTICES + sideOf(t, w, end)
+            Triple(intArrayOf(w, end), beyond[slot], held[slot])
+        }
+        corners[second * VERTICES] = GONE
+        corners[first * VERTICES] = GONE
+        val withU = addTriangle(w1, w2, u)
+        val withV = addTriangle(w2, w1, v)
+        join(withU, w1, w2, withV)
+        for ((ends, across, constraint) in outer) {
+            val fresh = if (ends[1] == u) withU else withV
+            join(fresh, ends[0], ends[1], across)
+            if (constraint) hold(fresh, ends[0], ends[1])
+        }
         return key(w1, w2)
     }
 
-    private fun addTriangle(a: Int, b: Int, c: Int) {
-        val triangle = if (Predicates.orient2d(points[a], points[b], points[c]) >= 0) {
-            intArrayOf(a, b, c)
-        } else {
-            intArrayOf(a, c, b)
+    /** A new triangle of points [a], [b] and [c], turned counterclockwise, with nothing yet across its edges; its index. */
+    private fun addTriangle(a: Int, b: Int, c: Int): Int {
+        val t = count++
+        if (count * VERTICES > corners.size) grow()
+        val swap = Predicates.orient2d(points[a], points[b], points[c]) < 0
+        corners[t * VERTICES] = a
+        corners[t * VERTICES + 1] = if (swap) c else b
+        corners[t * VERTICES + 2] = if (swap) b else c
+        for (side in 0 until VERTICES) {
+            beyond[t * VERTICES + side] = NONE
+            held[t * VERTICES + side] = false
         }
-        val index = triangles.size
-        triangles += triangle
-        for (side in 0 until VERTICES) byEdge.getOrPut(key(triangle[side], triangle[(side + 1) % VERTICES])) { ArrayList(2) } += index
-        for (corner in triangle) around.getOrPut(corner) { HashSet() } += index
+        if (points.size > at.size) {
+            at = at.copyOf(points.size * 2)
+            starting = starting.copyOf(points.size * 2)
+            ending = ending.copyOf(points.size * 2)
+        }
+        at[a] = t
+        at[b] = t
+        at[c] = t
+        return t
     }
 
-    private fun removeTriangle(index: Int) {
-        val triangle = triangles[index] ?: return
-        for (side in 0 until VERTICES) byEdge[key(triangle[side], triangle[(side + 1) % VERTICES])]?.remove(index)
-        for (corner in triangle) around[corner]?.remove(index)
-        triangles[index] = null
+    private fun grow() {
+        corners = corners.copyOf(corners.size * 2)
+        beyond = beyond.copyOf(beyond.size * 2)
+        held = held.copyOf(held.size * 2)
+        marked = marked.copyOf(marked.size * 2)
     }
 
-    private fun edgesOf(t: IntArray) = listOf(t[0] to t[1], t[1] to t[2], t[2] to t[0])
-
-    /**
-     * The edge between points [a] and [b] as one number: the lower index above, the higher below, stirred with the lower
-     * so that the number's hash, its two halves together, does not fall alike for the many pairs that differ alike.
-     */
-    private fun key(a: Int, b: Int): Long {
-        val low = minOf(a, b)
-        return (low.toLong() shl EDGE_SHIFT) or ((maxOf(a, b) xor (low * STIR)).toLong() and EDGE_MASK)
-    }
+    /** The edge between points [a] and [b] as one number: the lower index above, the higher below. */
+    private fun key(a: Int, b: Int): Long = (minOf(a, b).toLong() shl EDGE_SHIFT) or maxOf(a, b).toLong()
 
     private fun lower(edge: Long): Int = (edge shr EDGE_SHIFT).toInt()
 
-    private fun upper(edge: Long): Int = (edge and EDGE_MASK).toInt() xor (lower(edge) * STIR)
+    private fun upper(edge: Long): Int = (edge and EDGE_MASK).toInt()
 
     private companion object {
         const val SUPER_POINTS = 3
@@ -312,9 +427,15 @@ internal class Triangulation(initial: List<Vec2>) {
         const val EDGE_SHIFT = 32
         const val EDGE_MASK = 0xFFFFFFFFL
         const val SEED = 0x5EED
+        const val INITIAL_SLOTS = 192
 
-        /** An odd number near 2³² over the golden ratio, whose multiples spread evenly. */
-        const val STIR = -0x61C88647
+        /** A rim edge's fields: its two points, the triangle across it, and whether it is a constraint. */
+        const val RIM_FIELDS = 4
+
+        /** In a triangle's first corner: the triangle has been replaced. In a neighbour: there is none. */
+        const val GONE = -1
+        const val NONE = -1
+        const val UNKNOWN = -1
 
         // Morton codes interleave this many bits of each coordinate.
         const val MORTON_BITS = 16

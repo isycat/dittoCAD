@@ -8,10 +8,12 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -23,8 +25,8 @@ import kotlin.test.assertEquals
 class ProfileRowTest {
     @Test
     fun theProfileRowNamesTheSketchAsALinkThatOpensIt() = runComposeUiTest {
-        val (withSketch, sketch) = Part().adding("outline", FeatureDefinition.Sketch(SketchDefinition()))
-        val (part, extrusion) = withSketch.adding("swept", FeatureDefinition.Extrude(ProfileDefinition.Sketched(sketch), "10 mm"))
+        val (withSketch, sketch) = Part().adding("outline", SketchFeature(SketchDefinition()))
+        val (part, extrusion) = withSketch.adding("swept", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "10 mm"))
         val session = Session(part, "profile")
         session.view.select(Selection.Feature(extrusion))
         setContent { App(Workspace(session)) }

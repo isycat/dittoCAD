@@ -3,8 +3,10 @@ package dittocad.ui
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.ImportedFeature
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.exchange.SketchDxf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -86,18 +88,18 @@ class PartFilesTest {
     }
 
     @Test
-    fun anOpenedFileShowsInTheStartPagesTabAndOpeningItAgainShowsThatTab() = runBlocking {
+    fun anOpenedFileShowsInATabOfItsOwnAndOpeningItAgainShowsThatTab() = runBlocking {
         files.stored["lid.dittocad"] = DocumentFormat.encode(Document.of(SampleModel.document()))
         workspace.openStart()
         files.picked = "lid.dittocad"
         partFiles.perform(FileRequest.Open)
         assertEquals(listOf(SampleModel.TITLE, "lid"), workspace.documents.map { it.title })
-        assertEquals(2, workspace.tabs.size, "it opened in the start page's tab")
+        assertEquals(3, workspace.tabs.size, "it opened in a tab of its own, the start page's kept")
         assertEquals(SampleModel.document(), workspace.front?.part)
         workspace.show(workspace.tabs.first())
         partFiles.perform(FileRequest.OpenRecent("lid.dittocad"))
         assertEquals("lid", workspace.front?.title)
-        assertEquals(2, workspace.tabs.size, "a file already open is shown, not opened twice")
+        assertEquals(3, workspace.tabs.size, "a file already open is shown, not opened twice")
         assertEquals(listOf("lid.dittocad"), Workspace(sample, preferences, files).files?.recent, "recent files are kept")
     }
 
@@ -149,7 +151,7 @@ class PartFilesTest {
         answering(false, FileRequest.OpenAt("kept.step"))
         val asStep = checkNotNull(workspace.front)
         assertEquals(null, asStep.place, "its solids alone, saved where the user says")
-        assertTrue(asStep.part.features.all { it.definition is dittocad.model.document.FeatureDefinition.Imported })
+        assertTrue(asStep.part.features.all { it.definition is dittocad.model.document.ImportedFeature })
         workspace.close(Tab.Part(asStep))
         answering(true, FileRequest.OpenAt("kept.step"))
         val document = checkNotNull(workspace.front)
@@ -219,7 +221,7 @@ class PartFilesTest {
     fun closingAPartWithChangesAsksFirstAndSavingFirstThenClosesIt() = runBlocking {
         workspace.newDocument()
         workspace.requestClose(workspace.shown)
-        assertEquals(listOf(Tab.Part(sample)), workspace.tabs, "a part without changes closes without asking")
+        assertEquals(listOf(Tab.Start, Tab.Part(sample)), workspace.tabs, "a part without changes closes without asking")
         sample.setParameter("hole", "6 mm")
         val sampleTab = Tab.Part(sample)
         workspace.requestClose(sampleTab)
@@ -242,7 +244,7 @@ class PartFilesTest {
         val opened = checkNotNull(workspace.front)
         assertEquals(null, opened.place, "a drawing is saved as a part where the user says")
         val sketch = opened.part.features.single()
-        val circle = (sketch.definition as FeatureDefinition.Sketch).sketch.curves.single() as SketchCurve.Circle
+        val circle = (sketch.definition as SketchFeature).sketch.curves.single() as SketchCurve.Circle
         assertEquals(4.0, circle.radius)
         opened.view.sketch.open(sketch.id)
         files.chosen = "again.dxf"
@@ -252,7 +254,7 @@ class PartFilesTest {
         files.picked = "again.dxf"
         partFiles.perform(FileRequest.ImportSketch(opened, sketch.id))
         assertEquals(null, partFiles.failure)
-        assertEquals(2, (opened.part.feature(sketch.id).definition as FeatureDefinition.Sketch).sketch.curves.size, "added to the sketch")
+        assertEquals(2, (opened.part.feature(sketch.id).definition as SketchFeature).sketch.curves.size, "added to the sketch")
         files.stored["broken.dxf"] = "not a drawing"
         files.picked = "broken.dxf"
         partFiles.perform(FileRequest.ImportSketch(opened, sketch.id))
@@ -288,7 +290,7 @@ class PartFilesTest {
         assertEquals(null, partFiles.failure)
         val opened = checkNotNull(workspace.front)
         assertEquals(null, opened.place, "geometry alone is saved where the user says")
-        assertTrue(opened.part.features.all { it.definition is FeatureDefinition.Imported }, "each solid an imported feature")
+        assertTrue(opened.part.features.all { it.definition is ImportedFeature }, "each solid an imported feature")
         assertEquals(sample.evaluation.bodies.size, opened.evaluation.bodies.size)
         files.chosen = "bracket.stepx"
         partFiles.perform(FileRequest.Save(opened, ask = true, form = FileForm.STEPX))

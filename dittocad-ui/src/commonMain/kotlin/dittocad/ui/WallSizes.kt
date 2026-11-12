@@ -5,8 +5,10 @@ import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.ShellFeature
 import dittocad.model.evaluation.frameOn
 import dittocad.viewport.Annotation
 import dittocad.viewport.Scene
@@ -18,7 +20,7 @@ import kotlin.math.abs
  * none where its thickness does not evaluate or no such pair of faces is in [scene].
  */
 internal fun wallSize(feature: Feature, parameters: Map<String, Quantity>, scene: Scene, view: SizeView): DrivenSize? {
-    val shell = feature.definition as? FeatureDefinition.Shell ?: return null
+    val shell = feature.definition as? ShellFeature ?: return null
     val thickness = quantityOf(shell.thickness, parameters, Dimension.LENGTH) ?: return null
     val prefix = "${feature.id.value}."
     val faces = scene.bodies.flatMap { body -> body.mesh.faces }
@@ -44,7 +46,7 @@ internal fun wallSize(feature: Feature, parameters: Map<String, Quantity>, scene
  * [view] has, at its point seen best. None where its numbers do not evaluate or none of its faces is in [scene].
  */
 internal fun draftSize(feature: Feature, parameters: Map<String, Quantity>, scene: Scene, view: SizeView): DrivenSize? {
-    val draft = feature.definition as? FeatureDefinition.Draft ?: return null
+    val draft = feature.definition as? DraftFeature ?: return null
     val angle = quantityOf(draft.angle, parameters, Dimension.ANGLE) ?: return null
     val origin =
         draft.origin.map { quantityOf(it, parameters, Dimension.LENGTH)?.value }.takeIf { null !in it }?.filterNotNull() ?: return null

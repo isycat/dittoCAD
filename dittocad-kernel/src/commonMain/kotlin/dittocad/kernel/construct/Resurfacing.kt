@@ -4,6 +4,7 @@ import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
@@ -48,6 +49,9 @@ internal interface SurfaceMove {
     /** Whether the move closes [face] up: takes a curved face's radius to nothing or past it. */
     fun closesUp(face: Face): Boolean = false
 
+    /** Whether faces the move closes up are taken out and the faces round them brought together, flat ones too. */
+    val closing: Boolean get() = false
+
     /** [edge]'s curve where its faces [a] and [b] meet smoothly, moved with them to run [start] to [end]. */
     fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve
 }
@@ -79,7 +83,7 @@ internal class Resurfacing(
 
     private val vertices: Map<Vertex, Vertex> = body.vertices.associateWith { Vertex(meeting(it)) }
 
-    private val edges: Map<Edge, Edge> = body.edges.associateWith(::moved)
+    private val edges: Map<Edge, Edge> by lazy { body.edges.associateWith(::moved) }
 
     fun result(): Body {
         if (body.isEmpty) {
@@ -87,6 +91,20 @@ internal class Resurfacing(
                 FailureKind.INVALID_INPUT,
                 "the move closes every face up and leaves nothing of the volume",
                 remedy = "use a smaller distance",
+            )
+        }
+        // Flat faces the move closes up are found by where the corners now lie, taken out, and the rest moved afresh.
+        val shut = if (move.closing) flatFacesClosed() else emptySet()
+        if (shut.isNotEmpty()) {
+            // Where what is left does not move either, the move has turned the body inside out, not closed a face of it.
+            return outcomeOf {
+                val without = Collapse(body, shut) { _, edge -> !turned(edge) }.result()
+                Resurfacing(without, move, tolerance, rename).result()
+            }.orNull() ?: fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "an offset that closes faces up or turns them inside out is not built yet",
+                listOf(shut.first().bounds.center),
+                shut.map { it.name },
             )
         }
         val moved = Body(
@@ -112,6 +130,23 @@ internal class Resurfacing(
         return moved
     }
 
+    /** Whether [edge]'s moved corners have passed each other: it now runs the other way, or has no length left. */
+    private fun turned(edge: Edge): Boolean {
+        val chord = edge.endVertex.position - edge.startVertex.position
+        val now = vertices.getValue(edge.endVertex).position - vertices.getValue(edge.startVertex).position
+        return !edge.isClosed && (now dot chord) <= tolerance.linear * chord.length
+    }
+
+    /**
+     * The flat faces the move closes up: bounded by straight edges, some of whose corners have passed each other, and
+     * left with too few that have not to bound anything. A chamfer narrower than an offset can hold closes so, its two
+     * long edges left; a corner's triangle with none.
+     */
+    private fun flatFacesClosed(): Set<Face> = body.faces.filter { face ->
+        val straight = face.surface is Plane && face.loops.size == 1 && face.edges.all { it.curve is Line }
+        straight && face.edges.any(::turned) && face.edges.count { !turned(it) } <= 2
+    }.toSet()
+
     /**
      * Where [vertex]'s faces' offsets meet: first the least move that puts it on each face's moved tangent plane, which
      * is where they meet when they are planes and moves it along the shared normal where they meet smoothly, then
@@ -121,12 +156,20 @@ internal class Resurfacing(
         val faces = facesAt.getValue(vertex)
         val p = vertex.position
         val normals = faces.map { it.normalAt(p) }
-        val start = p + leastSquares(normals, faces.map(move::distanceOf))
+        val distances = faces.map(move::distanceOf)
+        val start = p + leastSquares(normals, distances)
         val moved = faces.map(surfaces::getValue)
+        // Faces that all meet smoothly here and move alike carry the corner straight along their shared normal: steps
+        // towards where their offsets meet would crawl along the curve those touch on and stop beside it.
+        val carried = p + normals.first() * distances.first()
+        val together = normals.all { it.distanceTo(normals.first()) <= SMOOTH } &&
+            distances.all { abs(it - distances.first()) <= tolerance.linear } &&
+            moved.all { abs(it.signedDistance(carried)) <= tolerance.linear }
+        if (together) return carried
         val stepped = (0 until MEETING_STEPS).fold(start) { q, _ ->
             q - leastSquares(moved.map { it.gradient(q) }, moved.map { it.signedDistance(q) })
         }
-        val found = touchingMeeting(normals, moved, stepped) ?: stepped
+        val found = touchingMeeting(normals, moved, stepped, carried) ?: stepped
         if (moved.any { abs(it.signedDistance(found)) > tolerance.linear }) {
             fail(FailureKind.UNSUPPORTED_GEOMETRY, "the offsets of the faces round a corner do not meet at one point", listOf(p))
         }
@@ -136,12 +179,16 @@ internal class Resurfacing(
     /**
      * The corner where two of the [moved] surfaces, which crossed before the move ([normals] apart), now touch near
      * [near]: steps towards it slow to a crawl along the line they touch on, so it is taken on that line itself, where
-     * the first other surface crosses it. Null where no two of them have come to touch.
+     * the first other surface crosses it. [start] is where the corner would lie had its faces only been carried along
+     * their normals. Null where no two of them have come to touch.
      */
-    private fun touchingMeeting(normals: List<Vec3>, moved: List<Surface>, near: Vec3): Vec3? {
+    private fun touchingMeeting(normals: List<Vec3>, moved: List<Surface>, near: Vec3, start: Vec3): Vec3? {
         val gradients = moved.map { it.gradient(near) }
+        // Two that met smoothly before may stand here too: where a face between them and a third closed up, the corner
+        // starts beside the line they touch on, and the steps towards it have stopped short of the surfaces.
+        val apart = (near - start).length > tolerance.linear && moved.any { abs(it.signedDistance(near)) > tolerance.linear }
         val pair = moved.indices.flatMap { i -> (i + 1 until moved.size).map { i to it } }.firstOrNull { (i, j) ->
-            (normals[i] cross normals[j]).length > SMOOTH && (gradients[i] cross gradients[j]).length <= NEAR_TOUCHING
+            ((normals[i] cross normals[j]).length > SMOOTH || apart) && (gradients[i] cross gradients[j]).length <= NEAR_TOUCHING
         }
         val other = moved.indices.firstOrNull { it != pair?.first && it != pair?.second }?.let(moved::get)
         return if (pair == null || other == null) {

@@ -3,6 +3,8 @@ package dittocad.ui
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.CodeFeature
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -11,6 +13,7 @@ import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.SketchPoint
 import dittocad.model.document.SketchPointId
@@ -70,11 +73,11 @@ class EditFirstTest {
     @Test
     fun aCodeVolumesFaceDragsItsOwnHandle() {
         val source = "val width by param(40.mm)\nvolume(\"b\", box(width, 30.mm, 20.mm))\n"
-        val (part, id) = Part().adding("b", FeatureDefinition.Code(source))
+        val (part, id) = Part().adding("b", CodeFeature(source))
         val session = Session(part, "code")
         val (key, grew) = dragged(session, session.face(id.value) { it.facing(Vec3.X) })
         assertEquals(id to false, key to grew)
-        assertEquals(true, "param(43" in (session.part.feature(id).definition as FeatureDefinition.Code).source)
+        assertEquals(true, "param(43" in (session.part.feature(id).definition as CodeFeature).source)
     }
 
     @Test
@@ -96,8 +99,8 @@ class EditFirstTest {
             ),
             nextId = 9,
         )
-        val (withSketch, drawn) = Part().adding("profile", FeatureDefinition.Sketch(sketch))
-        val (part, extrusion) = withSketch.adding("box", FeatureDefinition.Extrude(ProfileDefinition.Sketched(drawn), "10 mm"))
+        val (withSketch, drawn) = Part().adding("profile", SketchFeature(sketch))
+        val (part, extrusion) = withSketch.adding("box", ExtrudeFeature(ProfileDefinition.Sketched(drawn), "10 mm"))
         val session = Session(part, "sketched")
         val before = session.part.feature(drawn)
         val (key, grew) = dragged(session, session.face(extrusion.value) { it.facing(Vec3.X) })
@@ -108,17 +111,17 @@ class EditFirstTest {
     @Test
     fun aParameterOthersReadStaysAndTheElementsOwnNumberIsSet() {
         val part = Part().withParameter("t", "10 mm")
-            .adding("first", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("10 mm", "10 mm"), "t")).first
+            .adding("first", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "t")).first
             .adding(
                 "second",
-                FeatureDefinition.Extrude(ProfileDefinition.Rectangle("10 mm", "10 mm"), "t", origin = listOf("50 mm", "0 mm", "0 mm")),
+                ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "t", origin = listOf("50 mm", "0 mm", "0 mm")),
             ).first
         val session = Session(part, "shared")
         val (key, grew) = dragged(session, session.face("F1") { it.face.name.value == "F1.top" })
         assertEquals(FeatureId("F1") to false, key to grew)
         assertEquals("10 mm", session.part.parameters.single().expression, "the shared parameter as it was")
-        assertEquals("13 mm", (session.part.feature(FeatureId("F1")).definition as FeatureDefinition.Extrude).distance)
-        assertEquals("t", (session.part.feature(FeatureId("F2")).definition as FeatureDefinition.Extrude).distance)
+        assertEquals("13 mm", (session.part.feature(FeatureId("F1")).definition as ExtrudeFeature).distance)
+        assertEquals("t", (session.part.feature(FeatureId("F2")).definition as ExtrudeFeature).distance)
     }
 
     @Test

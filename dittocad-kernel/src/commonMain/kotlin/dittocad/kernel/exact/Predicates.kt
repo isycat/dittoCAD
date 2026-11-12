@@ -107,10 +107,30 @@ object Predicates {
         lifted(c) *
         (Expansion.product(a.x, b.y) - Expansion.product(b.x, a.y))
 
-    private fun exactInCircle(a: Vec2, b: Vec2, c: Vec2, d: Vec2): Int = (
-        liftedDeterminant(a, b, c) -
-            liftedDeterminant(a, b, d) +
-            liftedDeterminant(a, c, d) -
-            liftedDeterminant(b, c, d)
-        ).sign
+    /**
+     * The in-circle sign, exactly. Where each point's difference from [d] is a double with nothing lost, as it is for
+     * points near one another, the determinant of the three differences is taken, a third of the work of the four
+     * determinants of the points as they stand.
+     */
+    private fun exactInCircle(a: Vec2, b: Vec2, c: Vec2, d: Vec2): Int {
+        val ad = a - d
+        val bd = b - d
+        val cd = c - d
+        val exactly = listOf(a to ad, b to bd, c to cd).all { (p, difference) ->
+            differenceError(p.x, d.x, difference.x) == 0.0 && differenceError(p.y, d.y, difference.y) == 0.0
+        }
+        if (!exactly) {
+            return (liftedDeterminant(a, b, c) - liftedDeterminant(a, b, d) + liftedDeterminant(a, c, d) - liftedDeterminant(b, c, d)).sign
+        }
+        return (lifted(ad) * cross(bd, cd) + lifted(bd) * cross(cd, ad) + lifted(cd) * cross(ad, bd)).sign
+    }
+
+    private fun cross(p: Vec2, q: Vec2): Expansion = Expansion.product(p.x, q.y) - Expansion.product(q.x, p.y)
+
+    /** The rounding error of `a - b`, given `difference = a - b`: nothing where the difference is exact. */
+    private fun differenceError(a: Double, b: Double, difference: Double): Double {
+        val bVirtual = a - difference
+        val aVirtual = difference + bVirtual
+        return (a - aVirtual) + (bVirtual - b)
+    }
 }

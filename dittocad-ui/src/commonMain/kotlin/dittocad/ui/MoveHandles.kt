@@ -3,16 +3,30 @@ package dittocad.ui
 import dittocad.code.units.Quantity
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.BlendFeature
+import dittocad.model.document.CodeFeature
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.Element
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.ImportedFeature
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Part
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
+import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RevolveFeature
+import dittocad.model.document.ShellFeature
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
+import dittocad.model.document.SweepFeature
 
 /**
  * The move handle at [feature]'s origin, with [parameters], placed from where its scope stands, [scope]: an arrow along
@@ -64,15 +78,15 @@ fun moveHandleOf(
 private fun movingAxesOf(definition: FeatureDefinition): List<Int> {
     val all = (0 until AXIS_COUNT).toList()
     return when (definition) {
-        is FeatureDefinition.Construction -> when (val datum = definition.datum) {
+        is ConstructionFeature -> when (val datum = definition.datum) {
             is Datum.Plane -> listOf(normalAxisOf(datum.plane))
             is Datum.Line -> all.filter { it != datum.axis.ordinal || datum.runs != Direction.BOTH }
             else -> all
         }
-        is FeatureDefinition.Draft -> listOf(normalAxisOf(definition.plane))
-        is FeatureDefinition.Mirror -> (definition.plane as? PlaneReference.Principal)?.let { listOf(normalAxisOf(it.plane)) } ?: all
-        is FeatureDefinition.PlaneCut -> (definition.plane as? PlaneReference.Principal)?.let { listOf(normalAxisOf(it.plane)) } ?: all
-        is FeatureDefinition.Pattern -> (definition.placement as? Placement.Around)?.let { around ->
+        is DraftFeature -> listOf(normalAxisOf(definition.plane))
+        is MirrorFeature -> (definition.plane as? PlaneReference.Principal)?.let { listOf(normalAxisOf(it.plane)) } ?: all
+        is PlaneCutFeature -> (definition.plane as? PlaneReference.Principal)?.let { listOf(normalAxisOf(it.plane)) } ?: all
+        is PatternFeature -> (definition.placement as? Placement.Around)?.let { around ->
             all.filter { it != around.axis.ordinal }
         }
             ?: all
@@ -93,7 +107,7 @@ private fun normalAxisOf(plane: dittocad.model.document.SketchPlane): Int = when
  * a formula gives one of their coordinates.
  */
 fun normalHandleOf(feature: Feature, parameters: Map<String, Quantity>, placed: Frame, at: Vec3): List<Handle> {
-    val points = ((feature.definition as? FeatureDefinition.Construction)?.datum as? Datum.ThroughPoints)?.points ?: return emptyList()
+    val points = ((feature.definition as? ConstructionFeature)?.datum as? Datum.ThroughPoints)?.points ?: return emptyList()
     val normal = placed.z
     val terms = points.flatMapIndexed { index, point ->
         point.mapIndexed { axis, written -> termOf(Target.Point(index, axis), written, parameters, normal.axis(axis)) }
@@ -109,24 +123,24 @@ fun normalHandleOf(feature: Feature, parameters: Map<String, Quantity>, placed: 
  * and a press or pull has none.
  */
 fun originOf(definition: FeatureDefinition): List<String>? = when (definition) {
-    is FeatureDefinition.Extrude -> definition.origin.takeIf {
+    is ExtrudeFeature -> definition.origin.takeIf {
         definition.profile is ProfileDefinition.Rectangle || definition.profile is ProfileDefinition.Circle
     }
-    is FeatureDefinition.Sketch -> definition.sketch.origin.takeIf { definition.sketch.face == null && definition.sketch.on == null }
+    is SketchFeature -> definition.sketch.origin.takeIf { definition.sketch.face == null && definition.sketch.on == null }
     // A plane through three points moves by all three, and one on a face by its point in the face's axes: neither has one
     // origin in the world to move.
-    is FeatureDefinition.Construction -> definition.datum.takeIf {
+    is ConstructionFeature -> definition.datum.takeIf {
         it !is Datum.ThroughPoints && it !is Datum.OnFace && it !is Datum.Fixed
     }?.origin
     // A script's volumes stand at its origin, the script's own zero; an imported solid where its file puts it, moved by its origin.
-    is FeatureDefinition.Code -> definition.origin
-    is FeatureDefinition.Imported -> definition.origin
+    is CodeFeature -> definition.origin
+    is ImportedFeature -> definition.origin
     // A draft's neutral plane, a pattern's centre, a principal plane a mirror or a cut names: each stands at its origin.
-    is FeatureDefinition.Draft -> definition.origin
-    is FeatureDefinition.Pattern -> (definition.placement as? Placement.Around)?.origin
-    is FeatureDefinition.Mirror -> (definition.plane as? PlaneReference.Principal)?.origin
-    is FeatureDefinition.PlaneCut -> (definition.plane as? PlaneReference.Principal)?.origin
-    is FeatureDefinition.FaceMove, is FeatureDefinition.Blend, is FeatureDefinition.Revolve, is FeatureDefinition.Shell,
-    is FeatureDefinition.Sweep,
+    is DraftFeature -> definition.origin
+    is PatternFeature -> (definition.placement as? Placement.Around)?.origin
+    is MirrorFeature -> (definition.plane as? PlaneReference.Principal)?.origin
+    is PlaneCutFeature -> (definition.plane as? PlaneReference.Principal)?.origin
+    is FaceMoveFeature, is BlendFeature, is RevolveFeature, is ShellFeature,
+    is SweepFeature,
     -> null
 }

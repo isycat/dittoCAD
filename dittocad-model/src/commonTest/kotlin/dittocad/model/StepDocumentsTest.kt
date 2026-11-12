@@ -5,7 +5,9 @@ import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
@@ -23,11 +25,11 @@ import kotlin.test.assertTrue
 class StepDocumentsTest {
     private val document = Document.of(
         Part(name = "Bracket")
-            .adding("Plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "6 mm")).first
-            .adding("Hole", FeatureDefinition.Extrude(ProfileDefinition.Circle("5 mm"), "6 mm", operation = Operation.Cut())).first
+            .adding("Plate", ExtrudeFeature(ProfileDefinition.Rectangle("70 mm", "40 mm"), "6 mm")).first
+            .adding("Hole", ExtrudeFeature(ProfileDefinition.Circle("5 mm"), "6 mm", operation = Operation.Cut())).first
             .adding(
                 "Peg",
-                FeatureDefinition.Extrude(ProfileDefinition.Rectangle("8 mm", "8 mm"), "20 mm", origin = listOf("50 mm", "0 mm", "0 mm")),
+                ExtrudeFeature(ProfileDefinition.Rectangle("8 mm", "8 mm"), "20 mm", origin = listOf("50 mm", "0 mm", "0 mm")),
             ).first,
     )
 
@@ -45,7 +47,7 @@ class StepDocumentsTest {
         val part = opened.document.parts.single()
         assertEquals(listOf("Plate", "Peg"), part.features.map { it.name }, "a feature for each solid, named as the file names it")
         assertEquals("Bracket", part.elements.single().name, "held in an element named after the file")
-        assertTrue(part.features.all { (it.definition as FeatureDefinition.Imported).file == "Bracket.step" })
+        assertTrue(part.features.all { (it.definition as ImportedFeature).file == "Bracket.step" })
         val evaluation = evaluator.evaluate(opened.document, part.id)
         assertEquals(emptyList(), evaluation.problems)
         assertEquals(part.features.map { BodyId.of(it.id) }, evaluation.bodies.keys.toList(), "each the volume of its own feature")
@@ -62,7 +64,7 @@ class StepDocumentsTest {
     fun aDocumentOfTwoPartsIsAnAssembly() {
         val (pair, lid) = document.addingPart("Lid")
         val two = pair.updatingPart(lid) {
-            it.adding("Cap", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("20 mm", "20 mm"), "3 mm")).first
+            it.adding("Cap", ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), "3 mm")).first
         }
         val text = StepDocuments.write(two, "Kit", evaluator, "2026-11-10T00:00:00Z", embed = false)
         assertTrue("NEXT_ASSEMBLY_USAGE_OCCURRENCE" in text)
@@ -94,12 +96,12 @@ class StepDocumentsTest {
         assertNotNull(opened.notice)
         assertTrue("set aside" in opened.notice.orEmpty())
         assertEquals(false, opened.embedded)
-        assertTrue(opened.document.parts.single().features.all { it.definition is FeatureDefinition.Imported })
+        assertTrue(opened.document.parts.single().features.all { it.definition is ImportedFeature })
     }
 
     @Test
     fun anUnreadableImportIsAProblemOnItsFeature() {
-        val (part, id) = Part().adding("Broken", FeatureDefinition.Imported("broken.step", "ISO-10303-21;\nHEADER;"))
+        val (part, id) = Part().adding("Broken", ImportedFeature("broken.step", "ISO-10303-21;\nHEADER;"))
         val outcome = evaluator.evaluate(part).outcomes[id]
         assertTrue(outcome is FeatureOutcome.Failed && outcome.problem.message.startsWith("broken.step could not be read: "), "$outcome")
     }

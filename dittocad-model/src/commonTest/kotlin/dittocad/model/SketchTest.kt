@@ -3,6 +3,7 @@ package dittocad.model
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -12,6 +13,7 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.Evaluator
@@ -56,8 +58,8 @@ class SketchTest {
 
     private fun document(sketch: SketchDefinition, distance: String = "10 mm"): Part = Part()
         .withParameter("width", "40 mm")
-        .adding("outline", FeatureDefinition.Sketch(sketch)).first
-        .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Sketched(FeatureId("F1")), distance)).first
+        .adding("outline", SketchFeature(sketch)).first
+        .adding("plate", ExtrudeFeature(ProfileDefinition.Sketched(FeatureId("F1")), distance)).first
 
     private fun volume(document: Part) = MassProperties.of(Evaluator().evaluate(document).bodies.getValue(BodyId("F2"))).volume
 
@@ -152,11 +154,11 @@ class SketchTest {
         ).fold(withCircle, SketchDefinition::constrained)
         return Part()
             .withParameter("thickness", "8 mm")
-            .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "20 mm"), "thickness")).first
-            .adding("boss sketch", FeatureDefinition.Sketch(disc)).first
+            .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "20 mm"), "thickness")).first
+            .adding("boss sketch", SketchFeature(disc)).first
             .adding(
                 "boss",
-                FeatureDefinition.Extrude(ProfileDefinition.Sketched(FeatureId("F2")), "10 mm", operation = Operation.Add()),
+                ExtrudeFeature(ProfileDefinition.Sketched(FeatureId("F2")), "10 mm", operation = Operation.Add()),
             ).first
     }
 

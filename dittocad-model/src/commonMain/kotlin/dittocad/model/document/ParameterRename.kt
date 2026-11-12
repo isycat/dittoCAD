@@ -74,24 +74,24 @@ private class Rename(private val from: String, private val to: String, private v
     )
 
     private fun definition(name: String, definition: FeatureDefinition): FeatureDefinition = when (definition) {
-        is FeatureDefinition.Extrude -> definition.copy(
+        is ExtrudeFeature -> definition.copy(
             profile = profile(definition.profile),
             distance = maths(definition.distance),
             origin = all(definition.origin),
         )
-        is FeatureDefinition.Code -> definition.copy(source = script(name, definition.source), origin = all(definition.origin))
-        is FeatureDefinition.FaceMove -> definition.copy(distance = maths(definition.distance))
-        is FeatureDefinition.Pattern -> definition.copy(count = maths(definition.count), placement = placement(definition.placement))
-        is FeatureDefinition.Mirror -> definition.copy(plane = plane(definition.plane))
-        is FeatureDefinition.Revolve -> definition.copy(profile = profile(definition.profile), angle = maths(definition.angle))
-        is FeatureDefinition.Sweep -> definition.copy(profile = profile(definition.profile))
-        is FeatureDefinition.Shell -> definition.copy(thickness = maths(definition.thickness))
-        is FeatureDefinition.Draft -> definition.copy(angle = maths(definition.angle), origin = all(definition.origin))
-        is FeatureDefinition.Blend -> definition.copy(size = maths(definition.size))
-        is FeatureDefinition.PlaneCut -> definition.copy(plane = plane(definition.plane))
-        is FeatureDefinition.Construction -> definition.copy(datum = datum(definition.datum))
-        is FeatureDefinition.Sketch -> definition.copy(sketch = sketch(definition.sketch))
-        is FeatureDefinition.Imported -> definition
+        is CodeFeature -> definition.copy(source = script(name, definition.source), origin = all(definition.origin))
+        is FaceMoveFeature -> definition.copy(distance = maths(definition.distance))
+        is PatternFeature -> definition.copy(count = maths(definition.count), placement = placement(definition.placement))
+        is MirrorFeature -> definition.copy(plane = plane(definition.plane))
+        is RevolveFeature -> definition.copy(profile = profile(definition.profile), angle = maths(definition.angle))
+        is SweepFeature -> definition.copy(profile = profile(definition.profile))
+        is ShellFeature -> definition.copy(thickness = maths(definition.thickness))
+        is DraftFeature -> definition.copy(angle = maths(definition.angle), origin = all(definition.origin))
+        is BlendFeature -> definition.copy(size = maths(definition.size))
+        is PlaneCutFeature -> definition.copy(plane = plane(definition.plane))
+        is ConstructionFeature -> definition.copy(datum = datum(definition.datum))
+        is SketchFeature -> definition.copy(sketch = sketch(definition.sketch))
+        is ImportedFeature -> definition
     }
 
     private fun script(name: String, source: String): String =

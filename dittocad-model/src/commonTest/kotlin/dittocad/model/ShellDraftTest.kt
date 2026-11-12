@@ -2,15 +2,19 @@ package dittocad.model
 
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.EdgeReference
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
@@ -38,25 +42,25 @@ class ShellDraftTest {
 
     /** A 40 × 30 × 20 block. */
     private fun block(): Pair<Part, FeatureId> =
-        Part().adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm"))
+        Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm"))
 
     @Test
     fun aBlockShelledOpenAtItsTopKeepsWallsOfTheThickness() {
         val (part, block) = block()
-        val (shelled, _) = part.adding("shell", FeatureDefinition.Shell("2 mm", open = listOf(FaceReference("${block.value}.top"))))
+        val (shelled, _) = part.adding("shell", ShellFeature("2 mm", open = listOf(FaceReference("${block.value}.top"))))
         assertNear(40.0 * 30.0 * 20.0 - 36.0 * 26.0 * 18.0, volumeOf(evaluate(shelled), block), "walls of 2 mm, open at the top")
-        val (closed, _) = part.adding("shell", FeatureDefinition.Shell("2 mm", bodies = listOf(BodyId(block.value))))
+        val (closed, _) = part.adding("shell", ShellFeature("2 mm", bodies = listOf(BodyId(block.value))))
         assertNear(40.0 * 30.0 * 20.0 - 36.0 * 26.0 * 16.0, volumeOf(evaluate(closed), block), "closed all round")
     }
 
     @Test
     fun aShellHollowsWhatABlendRoundedEvenWhenMadeBeforeTheBlend() {
         val (part, block) = block()
-        val (shelled, _) = part.adding("shell", FeatureDefinition.Shell("2 mm", open = listOf(FaceReference("${block.value}.top"))))
+        val (shelled, _) = part.adding("shell", ShellFeature("2 mm", open = listOf(FaceReference("${block.value}.top"))))
         val upright = (0..3).map {
             EdgeReference(FaceReference("${block.value}.side$it"), FaceReference("${block.value}.side${(it + 1) % 4}"))
         }
-        val (rounded, _) = shelled.adding("round", FeatureDefinition.Blend(upright, "5 mm"))
+        val (rounded, _) = shelled.adding("round", BlendFeature(upright, "5 mm"))
         val area = { w: Double, l: Double, r: Double -> w * l - (4 - PI) * r * r }
         assertNear(
             area(40.0, 30.0, 5.0) * 20.0 - area(36.0, 26.0, 3.0) * 18.0,
@@ -77,11 +81,11 @@ class ShellDraftTest {
             EdgeReference(FaceReference("${block.value}.side$it"), FaceReference("${block.value}.side${(it + 1) % 4}"))
         }
         listOf(2.0, 3.0).forEach { radius ->
-            val (rounded, _) = part.adding("round", FeatureDefinition.Blend(upright, "$radius mm"))
+            val (rounded, _) = part.adding("round", BlendFeature(upright, "$radius mm"))
             val outside = (40.0 * 30.0 - (4 - PI) * radius * radius) * 20.0
-            val (whole, _) = rounded.adding("shell", FeatureDefinition.Shell("3 mm", bodies = listOf(BodyId(block.value))))
+            val (whole, _) = rounded.adding("shell", ShellFeature("3 mm", bodies = listOf(BodyId(block.value))))
             assertNear(outside - 34.0 * 24.0 * 14.0, volumeOf(evaluate(whole), block), "rounded $radius, shelled whole")
-            val (open, _) = rounded.adding("shell", FeatureDefinition.Shell("3 mm", open = listOf(FaceReference("${block.value}.top"))))
+            val (open, _) = rounded.adding("shell", ShellFeature("3 mm", open = listOf(FaceReference("${block.value}.top"))))
             assertNear(outside - 34.0 * 24.0 * 17.0, volumeOf(evaluate(open), block), "rounded $radius, open at the top")
         }
     }
@@ -90,14 +94,14 @@ class ShellDraftTest {
     fun aBlocksSidesDraftedNarrowItUpwards() {
         val (part, block) = block()
         val sides = (0..3).map { FaceReference("${block.value}.side$it") }
-        val (drafted, _) = part.adding("draft", FeatureDefinition.Draft(sides, "5 deg", SketchPlane.XY))
+        val (drafted, _) = part.adding("draft", DraftFeature(sides, "5 deg", SketchPlane.XY))
         val t = tan(5 * PI / 180)
         val slice = { z: Double -> (40 - 2 * z * t) * (30 - 2 * z * t) }
         // Simpson's rule, exact for a quadratic.
         assertNear(20.0 / 6 * (slice(0.0) + 4 * slice(10.0) + slice(20.0)), volumeOf(evaluate(drafted), block), "narrowing upwards")
         val (flipped, _) = part.adding(
             "draft",
-            FeatureDefinition.Draft(sides, "5 deg", SketchPlane.XY, listOf("0 mm", "0 mm", "20 mm"), flipped = true),
+            DraftFeature(sides, "5 deg", SketchPlane.XY, listOf("0 mm", "0 mm", "20 mm"), flipped = true),
         )
         assertNear(20.0 / 6 * (slice(0.0) + 4 * slice(10.0) + slice(20.0)), volumeOf(evaluate(flipped), block), "pulled down from the top")
     }
@@ -105,16 +109,16 @@ class ShellDraftTest {
     @Test
     fun aShellOrDraftOfNothingThereIsAProblemAndBothReadBackAsWritten() {
         val (part, block) = block()
-        val (nothing, shell) = part.adding("shell", FeatureDefinition.Shell("2 mm", open = listOf(FaceReference("F9.top"))))
+        val (nothing, shell) = part.adding("shell", ShellFeature("2 mm", open = listOf(FaceReference("F9.top"))))
         val problem = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(nothing).outcomes[shell]).problem
         assertTrue("none of the faces it opens is there" in problem.message, problem.message)
-        val (missing, draft) = part.adding("draft", FeatureDefinition.Draft(listOf(FaceReference("F9.side0"))))
+        val (missing, draft) = part.adding("draft", DraftFeature(listOf(FaceReference("F9.side0"))))
         val drafting = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(missing).outcomes[draft]).problem
         assertTrue("none of the faces it drafts is there" in drafting.message, drafting.message)
-        val (written, _) = part.adding("shell", FeatureDefinition.Shell("2 mm", open = listOf(FaceReference("${block.value}.top"))))
+        val (written, _) = part.adding("shell", ShellFeature("2 mm", open = listOf(FaceReference("${block.value}.top"))))
             .first.adding(
                 "draft",
-                FeatureDefinition.Draft(listOf(FaceReference("${block.value}.side0")), "2 deg", SketchPlane.XZ, flipped = true),
+                DraftFeature(listOf(FaceReference("${block.value}.side0")), "2 deg", SketchPlane.XZ, flipped = true),
             )
         assertEquals(written, DocumentFormat.decode(DocumentFormat.encode(Document.of(written))).parts.single(), "reads back as written")
     }

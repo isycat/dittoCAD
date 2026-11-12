@@ -14,8 +14,11 @@ import androidx.compose.ui.unit.dp
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.PathReference
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.SketchCurveId
+import dittocad.model.document.SketchFeature
+import dittocad.model.document.SweepFeature
 import dittocad.viewport.Camera
 
 /** A curve of a sketch, by the sketch it is in and its id there. */
@@ -32,8 +35,8 @@ class CurvePicking(val feature: FeatureId) {
 
 /** The path [feature] runs along, where it has one a pick in the view sets: a sweep's, or a pattern's along a path. */
 fun Session.pathOf(feature: FeatureId): PathReference? = when (val definition = part.featureOrNull(feature)?.definition) {
-    is FeatureDefinition.Sweep -> definition.path
-    is FeatureDefinition.Pattern -> (definition.placement as? Placement.Path)?.let { PathReference(it.sketch, it.curves) }
+    is SweepFeature -> definition.path
+    is PatternFeature -> (definition.placement as? Placement.Path)?.let { PathReference(it.sketch, it.curves) }
     else -> null
 }
 
@@ -41,8 +44,8 @@ fun Session.pathOf(feature: FeatureId): PathReference? = when (val definition = 
 private fun Session.settingPath(feature: FeatureId, path: PathReference) = update(feature) { current ->
     current.copy(
         definition = when (val definition = current.definition) {
-            is FeatureDefinition.Sweep -> definition.copy(path = path)
-            is FeatureDefinition.Pattern -> (definition.placement as? Placement.Path)
+            is SweepFeature -> definition.copy(path = path)
+            is PatternFeature -> (definition.placement as? Placement.Path)
                 ?.let { definition.copy(placement = it.copy(sketch = path.sketch, curves = path.curves)) } ?: definition
             else -> definition
         },
@@ -87,8 +90,8 @@ fun curveAt(session: Session, camera: Camera, size: Pair<Int, Int>, at: Offset, 
 
 /** Every sketch's curves that can be a path, each as the points it runs through on the screen. */
 private fun drawnCurves(session: Session, camera: Camera, size: Pair<Int, Int>): List<Pair<SketchCurveKey, List<Offset>>> =
-    session.part.features.filter { !it.suppressed && it.definition is FeatureDefinition.Sketch }.flatMap { feature ->
-        val sketch = (feature.definition as FeatureDefinition.Sketch).sketch
+    session.part.features.filter { !it.suppressed && it.definition is SketchFeature }.flatMap { feature ->
+        val sketch = (feature.definition as SketchFeature).sketch
         val solved = session.evaluation.sketches[feature.id] ?: return@flatMap emptyList()
         sketch.curves.filterNot { it.construction }.map { curve ->
             SketchCurveKey(feature.id, curve.id) to curvePoints(curve, solved).mapNotNull { point ->

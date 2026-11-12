@@ -11,6 +11,7 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.reparentingSketch
 
@@ -189,7 +190,7 @@ fun Session.listed(scope: ElementId?): List<Selection> {
     val children = part.elements.filter { it.parent == scope }
     val childOf = children.flatMap { child -> part.within(child.id).map { it to child.id } }.toMap()
     val own = part.features.filter { it.element == scope }
-    val (sketches, volumes) = own.partition { it.definition is FeatureDefinition.Sketch }
+    val (sketches, volumes) = own.partition { it.definition is SketchFeature }
     val applied = evaluation.order.mapNotNull { id ->
         part.featureOrNull(id)?.let { feature ->
             if (feature.element == scope) Selection.Feature(id) else feature.element?.let(childOf::get)?.let(Selection::Element)
@@ -230,8 +231,7 @@ private fun Part.ranked(order: List<Selection>): Part {
 }
 
 // A sketch, which no order touches.
-private fun Part.isSketch(item: Selection): Boolean =
-    item is Selection.Feature && featureOrNull(item.id)?.definition is FeatureDefinition.Sketch
+private fun Part.isSketch(item: Selection): Boolean = item is Selection.Feature && featureOrNull(item.id)?.definition is SketchFeature
 
 /** The level [item] stands at: the element it is in, or the part's own. */
 private fun Part.levelOf(item: Selection): Into? = when (item) {

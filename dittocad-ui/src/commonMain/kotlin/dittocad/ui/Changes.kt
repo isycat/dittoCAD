@@ -1,15 +1,19 @@
 package dittocad.ui
 
+import dittocad.model.document.CodeFeature
 import dittocad.model.document.Document
 import dittocad.model.document.Element
 import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Operation
 import dittocad.model.document.Parameter
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.cuts
 
@@ -104,7 +108,7 @@ private fun featuresChange(before: Part, after: Part): String? {
 }
 
 /** A face move's edit, named for what it makes of its face: "Extend top of plate", "Cut top of plate"; null for any other. */
-private fun faceMoveChange(part: Part, feature: Feature): String? = (feature.definition as? FeatureDefinition.FaceMove)?.let {
+private fun faceMoveChange(part: Part, feature: Feature): String? = (feature.definition as? FaceMoveFeature)?.let {
     "${if (it.cuts) "Cut" else "Extend"} ${Names.ofFace(part, it.face.value)}"
 }
 
@@ -119,18 +123,18 @@ private fun featureChange(before: Feature, after: Feature): String {
 }
 
 private fun definitionChange(before: FeatureDefinition, after: FeatureDefinition, name: String): String = when {
-    before is FeatureDefinition.Extrude && after is FeatureDefinition.Extrude -> extrudeChange(before, after, name)
-    before is FeatureDefinition.Code && after is FeatureDefinition.Code ->
+    before is ExtrudeFeature && after is ExtrudeFeature -> extrudeChange(before, after, name)
+    before is CodeFeature && after is CodeFeature ->
         when {
             before.operation != after.operation -> operationChange(before.operation, after.operation, name)
             before.origin != after.origin -> "Move $name"
             else -> "Edit the code of $name"
         }
-    before is FeatureDefinition.Sketch && after is FeatureDefinition.Sketch -> "Edit $name"
+    before is SketchFeature && after is SketchFeature -> "Edit $name"
     else -> "Change $name"
 }
 
-private fun extrudeChange(before: FeatureDefinition.Extrude, after: FeatureDefinition.Extrude, name: String): String = when {
+private fun extrudeChange(before: ExtrudeFeature, after: ExtrudeFeature, name: String): String = when {
     before.distance != after.distance -> "Set Distance of $name to ${after.distance}"
     before.profile != after.profile -> profileChange(before.profile, after.profile, name)
     before.operation != after.operation -> operationChange(before.operation, after.operation, name)

@@ -9,6 +9,7 @@ import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
 import kotlin.math.round
@@ -80,6 +81,14 @@ object Shells {
         return reach(-1.0)..reach(1.0)
     }
 
+    /** What the walls of a shell's opening through a flat face are named after, beside the face. */
+    private const val OPENING = "opening"
+
+    private fun <T> made(outcome: Outcome<T>): T = when (outcome) {
+        is Outcome.Done -> outcome.value
+        is Outcome.Failed -> throw FailureException(outcome.failure)
+    }
+
     // How finely a face's range is stepped out, as a share of its body's size, and found, in millimetres.
     private const val STEPS = 32
     private const val RESOLUTION = 1e-3
@@ -102,14 +111,30 @@ object Shells {
             if (missing.isNotEmpty()) {
                 fail(FailureKind.INVALID_INPUT, "the faces ${missing.joinToString()} to open are not faces of the body")
             }
-            // The faces to open move out as the rest move in, so the hollow reaches through them.
-            val move = OffsetMove({ face -> if (face.name in open) thickness else -thickness }, tolerance, closing = true)
-            val hollow = Resurfacing(body, move, tolerance) {
-                FaceName("$name.${it.value}")
-            }.result()
-            when (val cut = Booleans.subtract(body, hollow, tolerance)) {
-                is Outcome.Done -> cut.value
-                is Outcome.Failed -> throw FailureException(cut.failure)
+            // A flat face to open moves in with the rest, and the hollow is carried out through it by its own outline:
+            // the faces beside it may run smoothly into it, as a fillet round it does, and then turn away from where
+            // it was. Any other face to open moves out as the rest move in, so the hollow reaches through it.
+            val flat = body.faces.filter { it.name in open && Prisms.outline(it) is Outcome.Done }.map { it.name }.toSet()
+            val move = OffsetMove({ face -> if (face.name in open && face.name !in flat) thickness else -thickness }, tolerance, true)
+            val behind = { face: FaceName -> FaceName("$name.${face.value}") }
+            val hollow = Resurfacing(body, move, tolerance, behind).result()
+            val opened = flat.fold(made(Booleans.subtract(body, hollow, tolerance))) { cut, face ->
+                val floor = hollow.faceNamed(behind(face)) ?: fail(
+                    FailureKind.INVALID_INPUT,
+                    "walls this thick leave nothing behind $face to open it into",
+                    faces = listOf(face),
+                    remedy = "use thinner walls",
+                )
+                val opening = made(Prisms.of(floor, 2 * thickness, "${behind(face).value}.$OPENING", tolerance))
+                made(Booleans.subtract(cut, opening, tolerance))
             }
+            // An opening's wall that goes on from one of the hollow's is that wall, under its name.
+            val walls = hollow.faces.map { it.name }.toSet()
+            Body(
+                opened.faces.map { face ->
+                    val wall = face.origins.filter { it in walls }.minOrNull()
+                    if (face.name in walls || wall == null) face else Face(face.surface, face.forward, face.loops, wall, face.origins)
+                },
+            )
         }
 }

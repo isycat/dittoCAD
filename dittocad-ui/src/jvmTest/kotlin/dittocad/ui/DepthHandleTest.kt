@@ -4,6 +4,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Part
 import kotlin.test.Test
@@ -69,7 +70,7 @@ class DepthHandleTest {
         val depth = handlesShown(session)!!.second.first { sizeLabelOf(it) == SizeField.DISTANCE.label }
         session.dragTo(made.id, checkNotNull(depth.drag(depth.length + 5)))
         waitForIdle()
-        val distance = (session.part.feature(made.id).definition as FeatureDefinition.Extrude).distance
+        val distance = (session.part.feature(made.id).definition as ExtrudeFeature).distance
         assertEquals("15 mm", distance, "dragged 5 mm deeper")
         onNode(
             androidx.compose.ui.test.hasText("15", substring = true) and androidx.compose.ui.test.hasSetTextAction() and

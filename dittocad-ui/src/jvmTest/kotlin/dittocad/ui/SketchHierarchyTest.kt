@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec2
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.evaluation.frozenOf
@@ -65,7 +66,7 @@ class SketchHierarchyTest {
         part.view.sketch.picked = listOf(SketchItem.Curve(sketchOf(part, sketch)!!.curves.first().id))
         assertTrue(workspace.runCommand(SketchCommands.SPLIT))
         assertEquals(emptyList(), part.evaluation.problems, "every extrusion still sweeps what it did")
-        val lensExtrusion = part.part.features.first { it.definition is dittocad.model.document.FeatureDefinition.Extrude }.id
+        val lensExtrusion = part.part.features.first { it.definition is dittocad.model.document.ExtrudeFeature }.id
         assertTrue(part.part.frozenOf(lensExtrusion).isNotEmpty(), "the lens, torn between the two sketches, is kept as it was")
     }
 

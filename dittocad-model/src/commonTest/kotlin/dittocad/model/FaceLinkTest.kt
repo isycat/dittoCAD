@@ -5,6 +5,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -37,10 +38,10 @@ class FaceLinkTest {
      * floor, which is the cutter's bottom face, linked to it as face F2.bottom of the plate.
      */
     private fun part(x: String = "10 mm"): Part = Part()
-        .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "30 mm"), "10 mm")).first
+        .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "10 mm")).first
         .adding(
             "pocket",
-            FeatureDefinition.Extrude(
+            ExtrudeFeature(
                 ProfileDefinition.Rectangle("10 mm", "10 mm"),
                 "10 mm",
                 origin = listOf(x, "10 mm", "5 mm"),
@@ -91,7 +92,7 @@ class FaceLinkTest {
         val linked = part()
         val evaluation = evaluate(linked)
         val unlinked = assertNotNull(linked.unlinked(raised, evaluation))
-        val frozen = assertIs<ProfileDefinition.Frozen>((unlinked.feature(raised).definition as FeatureDefinition.Extrude).profile)
+        val frozen = assertIs<ProfileDefinition.Frozen>((unlinked.feature(raised).definition as ExtrudeFeature).profile)
         assertEquals(1, frozen.regions.size)
         val stays = evaluate(unlinked.updating(pocket) { part("100 mm").feature(pocket) })
         assertIs<FeatureOutcome.Done>(stays.outcomes[raised])
@@ -126,10 +127,10 @@ class FaceLinkTest {
      * made before anything is linked to it.
      */
     private fun notched(): Part = Part()
-        .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "30 mm"), "10 mm")).first
+        .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "10 mm")).first
         .adding(
             "notch",
-            FeatureDefinition.Extrude(
+            ExtrudeFeature(
                 ProfileDefinition.Rectangle("10 mm", "10 mm"),
                 "5 mm",
                 origin = listOf("0 mm", "0 mm", "5 mm"),
@@ -146,7 +147,7 @@ class FaceLinkTest {
         // A hole cut after the link goes through the plate and the block on it alike.
         val (holed, _) = linked.adding(
             "hole",
-            FeatureDefinition.Extrude(
+            ExtrudeFeature(
                 ProfileDefinition.Circle("4 mm"),
                 "13 mm",
                 origin = listOf("30 mm", "15 mm", "0 mm"),
@@ -168,7 +169,7 @@ class FaceLinkTest {
         assertNear((40.0 * 30.0 - 10.0 * 10.0) * 3.0, volumeOf(evaluation, raised), "the plate's notched top, from within the element")
         val wider = linked.updating(FeatureId("F1")) { feature ->
             feature.copy(
-                definition = (feature.definition as FeatureDefinition.Extrude).copy(
+                definition = (feature.definition as ExtrudeFeature).copy(
                     profile = ProfileDefinition.Rectangle("50 mm", "30 mm"),
                 ),
             )

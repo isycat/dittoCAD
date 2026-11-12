@@ -1,7 +1,9 @@
 package dittocad.model
 
+import dittocad.model.document.CodeFeature
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
@@ -13,12 +15,12 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class DocumentFormatTest {
-    private val plate = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness")
+    private val plate = ExtrudeFeature(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness")
 
     @Test
     fun aDocumentReadsBackAsItWasSaved() {
         val document = Part().withParameter("thickness", "20 mm").adding("plate", plate).first
-            .adding("block", FeatureDefinition.Code("volume(\"block\", box(10.mm, 10.mm, 10.mm))\n")).first
+            .adding("block", CodeFeature("volume(\"block\", box(10.mm, 10.mm, 10.mm))\n")).first
         assertEquals(document, DocumentFormat.decode(DocumentFormat.encode(Document.of(document))).parts.single())
     }
 
@@ -48,7 +50,7 @@ class DocumentFormatTest {
 
     @Test
     fun aJoinSavedBeforeAddsWereCalledSoReadsAsAnAdd() {
-        val boss = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("10 mm", "10 mm"), "5 mm", operation = Operation.Add())
+        val boss = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "5 mm", operation = Operation.Add())
         val saved = DocumentFormat.encode(Document.of(Part().adding("boss", boss).first))
         assertTrue("\"kind\": \"add\"" in saved, saved)
         val older = saved.replace("\"kind\": \"add\"", "\"kind\": \"join\"").replace("\"version\": ${Document.VERSION}", "\"version\": 24")
@@ -72,9 +74,9 @@ class DocumentFormatTest {
             volume("Volume", box(1.mm, 1.mm, 1.mm)) /* "Volume" stays a name */
             val VolumeX = 1
         """.trimIndent()
-        val saved = DocumentFormat.encode(Document.of(Part().adding("block", FeatureDefinition.Code(old)).first))
+        val saved = DocumentFormat.encode(Document.of(Part().adding("block", CodeFeature(old)).first))
         fun read(version: Int) = DocumentFormat.decode(saved.replace("\"version\": ${Document.VERSION}", "\"version\": $version"))
-            .parts.single().features.single().definition as FeatureDefinition.Code
+            .parts.single().features.single().definition as CodeFeature
         assertEquals(now, read(40).source, "names written as code are today's; strings, comments and other words stay")
         assertEquals(old, read(Document.VERSION).source, "a script saved now is read as it is")
     }
@@ -88,16 +90,16 @@ class DocumentFormatTest {
             volume("Solid", box(1.mm, 1.mm, 1.mm))
         """.trimIndent()
         val now = old.replaceFirst("): Solid =", "): Volume =")
-        val saved = DocumentFormat.encode(Document.of(Part().adding("pegs", FeatureDefinition.Code(old)).first))
+        val saved = DocumentFormat.encode(Document.of(Part().adding("pegs", CodeFeature(old)).first))
         fun read(version: Int) = DocumentFormat.decode(saved.replace("\"version\": ${Document.VERSION}", "\"version\": $version"))
-            .parts.single().features.single().definition as FeatureDefinition.Code
+            .parts.single().features.single().definition as CodeFeature
         assertEquals(now, read(48).source, "the type `Solid` written as code is `Volume`; comments and strings stay")
         assertEquals(old, read(Document.VERSION).source, "a script saved now is read as it is")
     }
 
     @Test
     fun aProgramFromBeforeVersionFiveIsRefusedWithTheFeatureNamed() {
-        val saved = legacyFile(Part().adding("block", FeatureDefinition.Code("body block = box(1 mm, 1 mm, 1 mm)")).first, null)
+        val saved = legacyFile(Part().adding("block", CodeFeature("body block = box(1 mm, 1 mm, 1 mm)")).first, null)
         val failure = assertFailsWith<IllegalArgumentException> { DocumentFormat.decode(saved) }
         assertTrue("'block' (F1)" in failure.message.orEmpty(), failure.message)
     }

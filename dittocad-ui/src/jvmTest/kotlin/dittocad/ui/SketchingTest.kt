@@ -10,6 +10,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPointId
 import dittocad.viewport.Camera
 import dittocad.viewport.Picking
@@ -35,7 +36,7 @@ class SketchingTest {
         Offset(it.x.toFloat(), it.y.toFloat())
     }
 
-    private fun definition() = (part.part.feature(sketch).definition as FeatureDefinition.Sketch).sketch
+    private fun definition() = (part.part.feature(sketch).definition as SketchFeature).sketch
 
     private fun solved() = part.evaluation.sketches.getValue(sketch)
 
@@ -115,7 +116,7 @@ class SketchingTest {
         assertTrue(workspace.selectionActions().any { it.id == SketchCommands.SKETCH_ON }, "the picked face offers a sketch on it")
         assertTrue(workspace.runCommand(SketchCommands.SKETCH_ON))
         val sketch = sample.part.features.last()
-        assertEquals("F1.top", (sketch.definition as FeatureDefinition.Sketch).sketch.faceLink?.made, "linked to the face it is on")
+        assertEquals("F1.top", (sketch.definition as SketchFeature).sketch.faceLink?.made, "linked to the face it is on")
         val frame = sample.evaluation.sketches.getValue(sketch.id).frame
         assertTrue(abs(frame.origin.z - 20.0) < 1e-9, "on the plate's top, 20 mm up")
         assertEquals(Vec3.Z, sample.view.turning, "and the view turns to face it")

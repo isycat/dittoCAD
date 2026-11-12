@@ -107,11 +107,11 @@ class FileTypesOfferTest {
         val workspace = Workspace(Session(Part(), "plate"), fileOpeners = system)
         setContent { App(workspace) }
         waitForIdle()
-        waitUntil(timeoutMillis = 5_000) { workspace.fileTypes.asking }
+        waitUntil(timeoutMillis = HANDED_OFF) { workspace.fileTypes.asking }
         onNode(hasTestTag(FILE_TYPES_BAR)).assertExists()
         onNode(hasText(workspace.fileTypes.question)).assertExists()
         onNode(hasText("Open them with dittoCAD")).performClick()
-        waitUntil(timeoutMillis = 5_000) { !workspace.fileTypes.asking }
+        waitUntil(timeoutMillis = HANDED_OFF) { !workspace.fileTypes.asking }
         assertEquals(1, system.taken)
         onNode(hasTestTag(FILE_TYPES_BAR)).assertDoesNotExist()
     }

@@ -5,8 +5,10 @@ import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Part
@@ -23,7 +25,7 @@ import kotlin.test.assertTrue
 /** A fillet's radius and a chamfer's distance drawn on the model, driven by the blend: picked, they edit its size. */
 class BlendSizesTest {
     private val session = Session(
-        Part().adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first,
+        Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first,
         "block",
     )
 
@@ -40,7 +42,7 @@ class BlendSizesTest {
         val faces = setOf(FaceName("F1.top"), FaceName("F1.side0"))
         session.blend(Blended(listOf(EdgeKey("F1", sharp, faces))), shape)
         val blend = session.part.features.last()
-        session.update(blend.id) { it.copy(definition = (it.definition as FeatureDefinition.Blend).copy(size = size)) }
+        session.update(blend.id) { it.copy(definition = (it.definition as BlendFeature).copy(size = size)) }
         assertEquals(emptyList(), session.evaluation.problems)
         return session.part.features.last()
     }
@@ -85,7 +87,7 @@ class BlendSizesTest {
     fun theSizeEditsTheBlendWhereverItIsDrawn() {
         val fillet = blended(BlendShape.FILLET, "3 mm")
         session.setDrivenSize(fillet.id, sizesOf(fillet).single(), "4 mm")
-        assertEquals("4 mm", (session.part.features.last().definition as FeatureDefinition.Blend).size)
+        assertEquals("4 mm", (session.part.features.last().definition as BlendFeature).size)
         assertEquals(emptyList(), session.evaluation.problems)
         val radius = assertIs<Annotation.Radius>(sizesOf(session.part.features.last()).single().annotation)
         assertEquals(4.0, radius.centre.distanceTo(radius.to), 1e-9)

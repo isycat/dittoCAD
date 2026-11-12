@@ -23,6 +23,9 @@ internal class Basis(val degree: Int, knots: List<Double>) {
     /** How many functions there are: as many as control points along this direction. */
     val count = knots.size - degree - 1
 
+    /** How many functions are not zero at a parameter. */
+    val width = degree + 1
+
     init {
         if (degree < 1) fail(FailureKind.INVALID_INPUT, "a B-spline's degree is at least 1")
         if (count <= degree) fail(FailureKind.INVALID_INPUT, "a B-spline of degree $degree needs at least ${degree + 1} control points")
@@ -108,33 +111,49 @@ internal class Basis(val degree: Int, knots: List<Double>) {
     }
 
     /**
-     * The functions not zero in piece [span] and their derivatives at [t] up to [order]: entry d holds the d-th
-     * derivatives of functions `span - degree` to `span`. Each degree's values come from the degree below
-     * (Cox–de Boor), and each derivative from the derivative before it of the degree below.
+     * The functions not zero at a parameter, those of the piece [span], and their derivatives there: [get] gives the
+     * d-th derivative of function `span - degree + j`.
      */
-    fun at(t: Double, span: Int, order: Int): Array<DoubleArray> {
-        val values = Array(degree + 1) { DoubleArray(it + 1) }
-        values[0][0] = 1.0
-        for (q in 1..degree) {
-            for (j in 0..q) {
-                val i = span - q + j
-                val rising = if (j > 0) (t - knots[i]) / (knots[i + q] - knots[i]) * values[q - 1][j - 1] else 0.0
-                val falling = if (j < q) (knots[i + q + 1] - t) / (knots[i + q + 1] - knots[i + 1]) * values[q - 1][j] else 0.0
-                values[q][j] = rising + falling
-            }
-        }
-        return Array(order + 1) { derived(it, degree, span, values) }
+    class Functions(val span: Int, private val values: DoubleArray, private val width: Int) {
+        operator fun get(derived: Int, j: Int): Double = values[derived * width + j]
     }
 
-    private fun derived(order: Int, q: Int, span: Int, values: Array<DoubleArray>): DoubleArray {
-        if (order == 0) return values[q]
-        if (q == 0) return DoubleArray(1)
-        val lower = derived(order - 1, q - 1, span, values)
-        return DoubleArray(q + 1) { j ->
+    /**
+     * The functions not zero at [t] and their derivatives there up to [order]; at a knot those of the piece it starts,
+     * or with [before] of the piece it ends. Each degree's values come from the degree below (Cox–de Boor), and each
+     * derivative from the derivative before it of the degree below.
+     */
+    fun at(t: Double, order: Int, before: Boolean = false): Functions {
+        val span = span(t, before)
+        // Row q holds the q + 1 functions of degree q that are not zero in the piece.
+        val table = DoubleArray(width * width)
+        table[0] = 1.0
+        for (q in 1..degree) {
+            val row = q * width
+            for (j in 0..q) {
+                val i = span - q + j
+                val rising = if (j > 0) (t - knots[i]) / (knots[i + q] - knots[i]) * table[row - width + j - 1] else 0.0
+                val falling = if (j < q) (knots[i + q + 1] - t) / (knots[i + q + 1] - knots[i + 1]) * table[row - width + j] else 0.0
+                table[row + j] = rising + falling
+            }
+        }
+        val values = DoubleArray((order + 1) * width)
+        table.copyInto(values, 0, degree * width, degree * width + width)
+        // The d-th derivatives start as the values of the degree d below and are raised a degree at a time, in place.
+        for (d in 1..minOf(order, degree)) {
+            table.copyInto(values, d * width, (degree - d) * width, (degree - d) * width + degree - d + 1)
+            for (q in degree - d + 1..degree) raise(values, d * width, q, span)
+        }
+        return Functions(span, values, width)
+    }
+
+    /** The q functions of degree `q - 1` at [row] of [values] become the q + 1 derivatives of those of degree [q], last first. */
+    private fun raise(values: DoubleArray, row: Int, q: Int, span: Int) {
+        for (j in q downTo 0) {
             val i = span - q + j
-            val rising = if (j > 0) lower[j - 1] / (knots[i + q] - knots[i]) else 0.0
-            val falling = if (j < q) lower[j] / (knots[i + q + 1] - knots[i + 1]) else 0.0
-            q * (rising - falling)
+            val rising = if (j > 0) values[row + j - 1] / (knots[i + q] - knots[i]) else 0.0
+            val falling = if (j < q) values[row + j] / (knots[i + q + 1] - knots[i + 1]) else 0.0
+            values[row + j] = q * (rising - falling)
         }
     }
 
@@ -183,29 +202,76 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
 
     override val period: Double? get() = null
 
+    private val xs = DoubleArray(points.size) { points[it].x }
+    private val ys = DoubleArray(points.size) { points[it].y }
+    private val zs = DoubleArray(points.size) { points[it].z }
+    private val ws = weights?.toDoubleArray()
+
     private class Jet(val point: Vec3, val first: Vec3, val second: Vec3)
+
+    /** How many times the curve has been evaluated: the work asked of it, the same on every machine. */
+    var evaluations = 0L
+        private set
+
+    /**
+     * The sums at [t] of the control points and of their weights, each under the basis functions derived up to
+     * [order] times: x, y, z and the weight for each derivative in turn. Every point of the curve comes through here.
+     */
+    private fun sums(t: Double, order: Int, before: Boolean = false): DoubleArray {
+        evaluations++
+        val functions = basis.at(t, order, before)
+        val sums = DoubleArray((order + 1) * HOMOGENEOUS)
+        for (d in 0..order) {
+            var x = 0.0
+            var y = 0.0
+            var z = 0.0
+            var weight = 0.0
+            for (j in 0..degree) {
+                val index = functions.span - degree + j
+                val w = functions[d, j] * (ws?.get(index) ?: 1.0)
+                x += xs[index] * w
+                y += ys[index] * w
+                z += zs[index] * w
+                weight += w
+            }
+            sums[d * HOMOGENEOUS] = x
+            sums[d * HOMOGENEOUS + 1] = y
+            sums[d * HOMOGENEOUS + 2] = z
+            sums[d * HOMOGENEOUS + WEIGHT] = weight
+        }
+        return sums
+    }
+
+    private fun DoubleArray.sum(derived: Int): Vec3 = (derived * HOMOGENEOUS).let { Vec3(this[it], this[it + 1], this[it + 2]) }
+
+    private fun DoubleArray.weight(derived: Int) = this[derived * HOMOGENEOUS + WEIGHT]
 
     /** The point at [t] and the first two derivatives there, the rational curve's by the quotient rule. */
     private fun jet(t: Double, before: Boolean = false): Jet {
-        val span = basis.span(t, before)
-        val functions = basis.at(t, span, 2)
-        val sums = functions.map { row ->
-            row.indices.fold(Vec3.ZERO to 0.0) { (sum, weight), j ->
-                val index = span - degree + j
-                val w = row[j] * (weights?.get(index) ?: 1.0)
-                sum + points[index] * w to weight + w
-            }
-        }
-        val (a, w) = sums[0]
-        val point = a / w
-        val first = (sums[1].first - point * sums[1].second) / w
-        val second = (sums[2].first - first * (2.0 * sums[1].second) - point * sums[2].second) / w
+        val sums = sums(t, 2, before)
+        val w = sums.weight(0)
+        val point = sums.sum(0) / w
+        val first = (sums.sum(1) - point * sums.weight(1)) / w
+        val second = (sums.sum(2) - first * (2.0 * sums.weight(1)) - point * sums.weight(2)) / w
         return Jet(point, first, second)
     }
 
-    override fun point(t: Double): Vec3 = jet(t).point
+    /** The curve's point at a parameter and its derivative there. */
+    private class Moving(val t: Double, val point: Vec3, val derivative: Vec3)
 
-    override fun derivative(t: Double): Vec3 = jet(t).first
+    /** The last parameter the derivative was asked at, with the point found on the way: an edge's point is asked for with its tangent. */
+    private var moving: Moving? = null
+
+    override fun point(t: Double): Vec3 = moving?.takeIf { it.t == t }?.point ?: sums(t, 0).let { it.sum(0) / it.weight(0) }
+
+    override fun derivative(t: Double): Vec3 = (moving?.takeIf { it.t == t } ?: moved(t).also { moving = it }).derivative
+
+    private fun moved(t: Double): Moving {
+        val sums = sums(t, 1)
+        val w = sums.weight(0)
+        val point = sums.sum(0) / w
+        return Moving(t, point, (sums.sum(1) - point * sums.weight(1)) / w)
+    }
 
     internal fun secondDerivative(t: Double): Vec3 = jet(t).second
 
@@ -236,8 +302,17 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
         return if (nearer(point(beyond).distanceTo(p), point(t).distanceTo(p))) settled(p, next, beyond) else t
     }
 
-    /** Newton's method on the distance to [p] from [start], kept within one smooth [stretch] and read from its side at its ends. */
-    private fun within(stretch: Int, p: Vec3, start: Double): Double = (0 until NEAREST_STEPS).fold(start) { t, _ ->
+    /**
+     * Newton's method on the distance to [p] from [t], kept within one smooth [stretch] and read from its side at its
+     * ends, until a step no longer moves it: the next would be that step's square.
+     */
+    private tailrec fun within(stretch: Int, p: Vec3, t: Double, steps: Int = NEAREST_STEPS): Double {
+        if (steps == 0) return t
+        val next = stepped(stretch, p, t)
+        return if (abs(next - t) <= SETTLED * basis.reach) next else within(stretch, p, next, steps - 1)
+    }
+
+    private fun stepped(stretch: Int, p: Vec3, t: Double): Double {
         val range = basis.stretches[stretch]
         val at = jet(t, before = t >= range.endInclusive)
         val miss = at.point - p
@@ -250,7 +325,7 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
         } else {
             basis.reach
         }
-        (t + step.coerceIn(-basis.reach, basis.reach)).coerceIn(range.start, range.endInclusive)
+        return (t + step.coerceIn(-basis.reach, basis.reach)).coerceIn(range.start, range.endInclusive)
     }
 
     override fun transformed(transform: Transform) = BSplineCurve(degree, knots, points.map(transform::point), weights)
@@ -276,15 +351,15 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
      * corner of the curve would cut the corner off. Within a stretch each chord takes an even share of that count, not
      * of the parameter: where the parameter runs fast or the curve bends more, the chords are shorter in it.
      */
-    internal fun division(from: Double, to: Double, perPiece: (Double, Double) -> Double): List<Double> =
+    internal fun division(from: Double, to: Double, perPiece: (Double, Double) -> Double): List<Double> = Asked().let { asked ->
         listOf(from) + (listOf(from) + basis.creases.filter { it > from && it < to } + to).zipWithNext().flatMap { (a, b) ->
             // Cut finer than the count needs: between two cuts the chords are placed as if the curve asked evenly.
             val cuts = listOf(a) + cuts(a, b).zipWithNext().flatMap { (low, high) -> (1..FINER).map { low + (high - low) * it / FINER } }
-            val needs = needs(cuts, perPiece)
+            val needs = needs(cuts, perPiece, asked)
             // How many chords the stretch asks for up to each of its cuts.
             val reached = needs.runningFold(0.0, Double::plus)
             // As many chords as were counted ([divisions]), from the curve's bend over its wider cuts.
-            val pieces = max(1.0, ceil(chords(a, b, perPiece))).toInt()
+            val pieces = max(1.0, ceil(chords(a, b, perPiece, asked))).toInt()
             (1 until pieces).map { piece ->
                 val target = reached.last() * piece / pieces
                 val cut = reached.indexOfLast { it <= target }.coerceAtMost(needs.lastIndex)
@@ -292,24 +367,47 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
                 cuts[cut] + (cuts[cut + 1] - cuts[cut]) * share
             } + b
         }
+    }
 
     /** How many chords [division] makes, counted before any is made: a count past any mesh's use is refused, not built. */
-    internal fun divisions(from: Double, to: Double, perPiece: (Double, Double) -> Double): Double = (
-        listOf(from) + basis.creases.filter {
-            it > from && it < to
-        } + to
-        ).zipWithNext { a, b -> max(1.0, ceil(chords(a, b, perPiece))) }.sum()
+    internal fun divisions(from: Double, to: Double, perPiece: (Double, Double) -> Double): Double = Asked().let { asked ->
+        (listOf(from) + basis.creases.filter { it > from && it < to } + to)
+            .zipWithNext { a, b -> max(1.0, ceil(chords(a, b, perPiece, asked))) }.sum()
+    }
 
     /**
      * The sum of [perPiece] over the curve from [from] to [to], cut at its spread of parameters, each piece given by its
      * chord's length and the most it bends at its ends and middle.
      */
-    internal fun chords(from: Double, to: Double, perPiece: (Double, Double) -> Double): Double = needs(cuts(from, to), perPiece).sum()
+    internal fun chords(from: Double, to: Double, perPiece: (Double, Double) -> Double): Double = chords(from, to, perPiece, Asked())
 
-    /** What [perPiece] counts for the curve between each of [cuts] and the next. */
-    private fun needs(cuts: List<Double>, perPiece: (Double, Double) -> Double): List<Double> = cuts.zipWithNext { a, b ->
-        val bend = listOf(a, (a + b) / 2, b).maxOf { t -> jet(t).let { bending(it.first, it.second).length } }
-        perPiece(point(a).distanceTo(point(b)), bend)
+    private fun chords(from: Double, to: Double, perPiece: (Double, Double) -> Double, asked: Asked): Double =
+        needs(cuts(from, to), perPiece, asked).sum()
+
+    /** The curve's point at a parameter and how much it bends there. */
+    private class Bent(val point: Vec3, val bend: Double)
+
+    /**
+     * The curve at each parameter one division asks after, evaluated the first time: a cut is the end of one piece and
+     * the start of the next, and a wide cut's middle is one of the finer cuts.
+     */
+    private inner class Asked {
+        private val known = HashMap<Double, Bent>()
+
+        fun at(t: Double): Bent = known.getOrPut(t) { jet(t).let { Bent(it.point, bending(it.first, it.second).length) } }
+    }
+
+    /** What [perPiece] counts for the curve between each of [cuts] and the next, from what was [asked] at their ends and middles. */
+    private fun needs(cuts: List<Double>, perPiece: (Double, Double) -> Double, asked: Asked): List<Double> = cuts.zipWithNext { a, b ->
+        val (start, middle, end) = Triple(asked.at(a), asked.at((a + b) / 2), asked.at(b))
+        perPiece(start.point.distanceTo(end.point), maxOf(start.bend, middle.bend, end.bend))
+    }
+
+    /** The parameters from [from] to [to] with the knots between them where the curve's pieces meet: each stretch is one piece. */
+    internal fun pieces(from: Double, to: Double): List<Double> {
+        val (low, high) = minOf(from, to) to maxOf(from, to)
+        val ordered = listOf(low) + basis.breaks.filter { it > low && it < high } + high
+        return if (from <= to) ordered else ordered.asReversed()
     }
 
     /** The parameters from [from] to [to] with the curve's spread of parameters between them: each stretch is smooth and short. */
@@ -324,6 +422,11 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
 
         /** As many steps between two of the curve's spread of parameters as its chords are placed by. */
         const val FINER = 4
+        const val HOMOGENEOUS = 4
+        const val WEIGHT = 3
+
+        /** A step this small a share of the spread between samples has settled. */
+        const val SETTLED = 1e-12
     }
 }
 
@@ -384,47 +487,71 @@ data class BSplineSurface(
     private var lastValue: Pair<Vec2, Value>? = null
 
     private fun evaluated(uv: Vec2, beforeU: Boolean, beforeV: Boolean): Value {
-        val sum = sums(uv, 1, beforeU, beforeV)
-        val (a, w) = sum(0, 0)
-        val (au, wu) = sum(1, 0)
-        val (av, wv) = sum(0, 1)
-        val point = a / w
-        return Value(point, (au - point * wu) / w, (av - point * wv) / w)
+        val sums = sums(uv, 1, beforeU, beforeV)
+        val w = sums.weight(0, 0)
+        val point = sums.sum(0, 0) / w
+        return Value(point, (sums.sum(1, 0) - point * sums.weight(1, 0)) / w, (sums.sum(0, 1) - point * sums.weight(0, 1)) / w)
     }
+
+    /** How many times the surface has been evaluated: the work asked of it, the same on every machine. */
+    var evaluations = 0L
+        private set
+
+    private val columns = net.first().size
+    private val xs = DoubleArray(net.size * columns) { net[it / columns][it % columns].x }
+    private val ys = DoubleArray(net.size * columns) { net[it / columns][it % columns].y }
+    private val zs = DoubleArray(net.size * columns) { net[it / columns][it % columns].z }
+    private val ws = weights?.let { rows -> DoubleArray(net.size * columns) { rows[it / columns][it % columns] } }
 
     /**
      * The sums at [uv] of the control points and of their weights, each under the basis functions derived so many
-     * times along u and along v, up to [order] times along either; at a knot, of the piece it starts, or with
-     * [beforeU] or [beforeV] of the piece it ends.
+     * times along u and along v, up to [order] times in all, read by [sum] and [weight]; at a knot, of the piece it
+     * starts, or with [beforeU] or [beforeV] of the piece it ends.
      */
-    private fun sums(uv: Vec2, order: Int, beforeU: Boolean = false, beforeV: Boolean = false): (Int, Int) -> Pair<Vec3, Double> {
+    private fun sums(uv: Vec2, order: Int, beforeU: Boolean = false, beforeV: Boolean = false): DoubleArray {
         val u = if (closedU && (uv.x < basisU.from || uv.x > basisU.to)) wrapped(uv.x, basisU.from, basisU.to - basisU.from) else uv.x
-        val (spanU, spanV) = basisU.span(u, beforeU) to basisV.span(uv.y, beforeV)
-        val (inU, inV) = basisU.at(u, spanU, order) to basisV.at(uv.y, spanV, order)
-        return { alongU, alongV -> weighted(inU[alongU], spanU - degreeU, inV[alongV], spanV - degreeV) }
+        evaluations++
+        val inU = basisU.at(u, order, beforeU)
+        val inV = basisV.at(uv.y, order, beforeV)
+        val sums = DoubleArray(DERIVED * DERIVED * HOMOGENEOUS)
+        for (alongU in 0..order) {
+            for (alongV in 0..order - alongU) weigh(inU, alongU, inV, alongV, sums)
+        }
+        return sums
     }
 
     /**
-     * The control points from row [row] and column [column] on, each weighted by its functions [alongU] and [alongV]
-     * and its own weight, summed, with the sum of those weights. Every point and distance on the surface comes
-     * through here, so it adds in place.
+     * The control points under the functions [inU] derived [alongU] times and [inV] derived [alongV] times, each
+     * weighted by its own weight too, summed [into] their place, with the sum of those weights. Every point and
+     * distance on the surface comes through here, so it adds in place.
      */
-    private fun weighted(alongU: DoubleArray, row: Int, alongV: DoubleArray, column: Int): Pair<Vec3, Double> {
-        val sum = DoubleArray(HOMOGENEOUS)
-        for (i in alongU.indices) {
-            val points = net[row + i]
-            val own = weights?.get(row + i)
-            for (j in alongV.indices) {
-                val w = alongU[i] * alongV[j] * (own?.get(column + j) ?: 1.0)
-                val point = points[column + j]
-                sum[0] += point.x * w
-                sum[1] += point.y * w
-                sum[2] += point.z * w
-                sum[WEIGHT] += w
+    private fun weigh(inU: Basis.Functions, alongU: Int, inV: Basis.Functions, alongV: Int, into: DoubleArray) {
+        var x = 0.0
+        var y = 0.0
+        var z = 0.0
+        var weight = 0.0
+        for (i in 0..degreeU) {
+            val start = (inU.span - degreeU + i) * columns + inV.span - degreeV
+            val along = inU[alongU, i]
+            for (j in 0..degreeV) {
+                val w = along * inV[alongV, j] * (ws?.get(start + j) ?: 1.0)
+                x += xs[start + j] * w
+                y += ys[start + j] * w
+                z += zs[start + j] * w
+                weight += w
             }
         }
-        return Vec3(sum[0], sum[1], sum[2]) to sum[WEIGHT]
+        val at = (alongU * DERIVED + alongV) * HOMOGENEOUS
+        into[at] = x
+        into[at + 1] = y
+        into[at + 2] = z
+        into[at + WEIGHT] = weight
     }
+
+    private fun DoubleArray.sum(alongU: Int, alongV: Int): Vec3 =
+        ((alongU * DERIVED + alongV) * HOMOGENEOUS).let { Vec3(this[it], this[it + 1], this[it + 2]) }
+
+    private fun DoubleArray.weight(alongU: Int, alongV: Int): Double = this[(alongU * DERIVED + alongV) * HOMOGENEOUS + WEIGHT]
 
     /**
      * How the surface bends at a point: its derivatives [du] and [dv] there and how its unit normal turns, as the
@@ -432,25 +559,29 @@ data class BSplineSurface(
      */
     private class Bending(val point: Vec3, val du: Vec3, val dv: Vec3, val normal: Vec3, val metric: Matrix2, val turn: Matrix2)
 
-    /** The second derivatives by the quotient rule; the normal turns against the surface's bend towards it (Weingarten). */
-    private fun bending(uv: Vec2): Bending {
-        val sum = sums(uv, 2)
-        val (a, w) = sum(0, 0)
-        val (au, wu) = sum(1, 0)
-        val (av, wv) = sum(0, 1)
-        val (auu, wuu) = sum(2, 0)
-        val (auv, wuv) = sum(1, 1)
-        val (avv, wvv) = sum(0, 2)
-        val point = a / w
-        val du = (au - point * wu) / w
-        val dv = (av - point * wv) / w
-        val duu = (auu - du * (2.0 * wu) - point * wuu) / w
-        val duv = (auv - du * wv - dv * wu - point * wuv) / w
-        val dvv = (avv - dv * (2.0 * wv) - point * wvv) / w
-        val normal = (du cross dv).normalized()
-        val metric = Matrix2(du dot du, du dot dv, du dot dv, dv dot dv)
-        val second = Matrix2(duu dot normal, duv dot normal, duv dot normal, dvv dot normal)
-        return Bending(point, du, dv, normal, metric, metric.inverse() * second * -1.0)
+    /** The point at parameters, its derivatives there and its second derivatives. */
+    private class Curved(val point: Vec3, val du: Vec3, val dv: Vec3, val duu: Vec3, val duv: Vec3, val dvv: Vec3)
+
+    /** The second derivatives by the quotient rule, at a knot as [sums] reads it. */
+    private fun curved(uv: Vec2, beforeU: Boolean = false, beforeV: Boolean = false): Curved {
+        val sums = sums(uv, 2, beforeU, beforeV)
+        val w = sums.weight(0, 0)
+        val (wu, wv) = sums.weight(1, 0) to sums.weight(0, 1)
+        val point = sums.sum(0, 0) / w
+        val du = (sums.sum(1, 0) - point * wu) / w
+        val dv = (sums.sum(0, 1) - point * wv) / w
+        val duu = (sums.sum(2, 0) - du * (2.0 * wu) - point * sums.weight(2, 0)) / w
+        val duv = (sums.sum(1, 1) - du * wv - dv * wu - point * sums.weight(1, 1)) / w
+        val dvv = (sums.sum(0, 2) - dv * (2.0 * wv) - point * sums.weight(0, 2)) / w
+        return Curved(point, du, dv, duu, duv, dvv)
+    }
+
+    /** The normal turns against the surface's bend towards it (Weingarten). */
+    private fun bending(uv: Vec2): Bending = curved(uv).let { at ->
+        val normal = (at.du cross at.dv).normalized()
+        val metric = Matrix2(at.du dot at.du, at.du dot at.dv, at.du dot at.dv, at.dv dot at.dv)
+        val second = Matrix2(at.duu dot normal, at.duv dot normal, at.duv dot normal, at.dvv dot normal)
+        Bending(at.point, at.du, at.dv, normal, metric, metric.inverse() * second * -1.0)
     }
 
     /** The larger of the two principal curvatures at [uv], whichever way each bends. */
@@ -561,9 +692,10 @@ data class BSplineSurface(
     private data class Piece(val u: Int, val v: Int)
 
     private tailrec fun settled(p: Vec3, piece: Piece, uv: Vec2, hops: Int): Vec2 {
+        val beside = neighbours(piece, uv).takeIf { hops > 0 }.orEmpty()
+        if (beside.isEmpty()) return uv
         val gap = point(uv).distanceTo(p)
-        val beyond = neighbours(piece, uv).takeIf { hops > 0 }.orEmpty()
-            .map { (next, from) -> next to within(next, p, from) }
+        val beyond = beside.map { (next, from) -> next to within(next, p, from) }
             .minByOrNull { point(it.second).distanceTo(p) }
             ?.takeIf { nearer(point(it.second).distanceTo(p), gap) }
             ?: return uv
@@ -591,34 +723,57 @@ data class BSplineSurface(
     }
 
     /**
-     * The parameters of the point of [piece] nearest [p], found from [start] by Gauss–Newton steps, none longer than
-     * the spread between the surface's samples, kept within the piece and read from its side at its ends, until a
-     * step no longer moves them.
+     * Where a search stands: the parameters [reached], how far the last step [moved] them as a share of the spread
+     * between samples, that as a share of the step before ([rate]), and whether steps now count the surface's bend.
      */
-    private fun within(piece: Piece, p: Vec3, start: Vec2): Vec2 {
-        val steps = generateSequence(start) { stepped(piece, p, it) }.take(NEAREST_STEPS + 1).zipWithNext()
-        val settled = steps.firstOrNull { (from, to) ->
-            abs(to.x - from.x) <= SETTLED * basisU.reach && abs(to.y - from.y) <= SETTLED * basisV.reach
-        }
-        return settled?.second ?: steps.last().second
-    }
+    private class Search(val reached: Vec2, val moved: Double, val rate: Double, val bent: Boolean, val left: Int)
 
-    private fun stepped(piece: Piece, p: Vec3, uv: Vec2): Vec2 {
+    /**
+     * The parameters of the point of [piece] nearest [p], found from [start] by steps none longer than the spread between
+     * the surface's samples, kept within the piece and read from its side at its ends, until a step no longer moves
+     * them. A step takes the surface as flat (Gauss–Newton): towards a point on the surface each closes a greater share
+     * than the last, towards one off a surface that bends the same share every time, the bend times the distance. Once
+     * the share is no longer falling ([STEADY]) the steps after count the bend (Newton).
+     */
+    private fun within(piece: Piece, p: Vec3, start: Vec2): Vec2 =
+        generateSequence(Search(start, 0.0, Double.POSITIVE_INFINITY, false, NEAREST_STEPS)) { at ->
+            val next = stepped(piece, p, at.reached, at.bent)
+            val moved = maxOf(abs(next.x - at.reached.x) / basisU.reach, abs(next.y - at.reached.y) / basisV.reach)
+            val rate = moved / at.moved
+            Search(next, moved, rate, at.bent || (moved < 1.0 && rate > STEADY * at.rate), at.left - 1)
+        }.drop(1).first { it.moved <= SETTLED || it.left == 0 }.reached
+
+    private fun stepped(piece: Piece, p: Vec3, uv: Vec2, bent: Boolean): Vec2 {
         val (rangeU, rangeV) = basisU.stretches[piece.u] to basisV.stretches[piece.v]
-        val value = evaluate(uv, beforeU = uv.x >= rangeU.endInclusive, beforeV = uv.y >= rangeV.endInclusive)
-        val miss = p - value.point
-        val (a, b, c) = Triple(value.du dot value.du, value.du dot value.dv, value.dv dot value.dv)
-        val (r, s) = (miss dot value.du) to (miss dot value.dv)
-        val determinant = a * c - b * b
-        val step = when {
-            determinant > 0.0 -> Vec2((c * r - b * s) / determinant, (a * s - b * r) / determinant)
-            // Along a side closed to a point one derivative vanishes: the other still leads.
-            else -> Vec2(if (a > 0.0) r / a else 0.0, if (c > 0.0) s / c else 0.0)
+        val (beforeU, beforeV) = (uv.x >= rangeU.endInclusive) to (uv.y >= rangeV.endInclusive)
+        val step = if (bent) {
+            curved(uv, beforeU, beforeV).let { at ->
+                val miss = p - at.point
+                step(miss, at.du, at.dv, Matrix2(-(miss dot at.duu), -(miss dot at.duv), -(miss dot at.duv), -(miss dot at.dvv)))
+            }
+        } else {
+            evaluate(uv, beforeU, beforeV).let { step(p - it.point, it.du, it.dv, null) }
         }
         return Vec2(
             (uv.x + step.x.coerceIn(-basisU.reach, basisU.reach)).coerceIn(rangeU.start, rangeU.endInclusive),
             (uv.y + step.y.coerceIn(-basisV.reach, basisV.reach)).coerceIn(rangeV.start, rangeV.endInclusive),
         )
+    }
+
+    /**
+     * The step in parameters towards the point [miss] away, on a surface of slopes [du] and [dv]: the least squares of
+     * the flat surface, with what its [bend] adds where the sum still has a least value.
+     */
+    private fun step(miss: Vec3, du: Vec3, dv: Vec3, bend: Matrix2?): Vec2 {
+        val flat = Matrix2(du dot du, du dot dv, du dot dv, dv dot dv)
+        val slopes = bend?.let { flat + it }?.takeIf { it.a > 0.0 && it.determinant > 0.0 } ?: flat
+        val (r, s) = (miss dot du) to (miss dot dv)
+        val determinant = slopes.determinant
+        return when {
+            determinant > 0.0 -> Vec2((slopes.d * r - slopes.b * s) / determinant, (slopes.a * s - slopes.b * r) / determinant)
+            // Along a side closed to a point one derivative vanishes: the other still leads.
+            else -> Vec2(if (slopes.a > 0.0) r / slopes.a else 0.0, if (slopes.d > 0.0) s / slopes.d else 0.0)
+        }
     }
 
     override fun signedDistance(p: Vec3): Double = parameters(p).let { (p - point(it)) dot normal(it) }
@@ -824,11 +979,17 @@ data class BSplineSurface(
         const val HOMOGENEOUS = 4
         const val WEIGHT = 3
 
+        /** As many derivatives along each parameter as [sums] has places for, the value itself among them. */
+        const val DERIVED = 3
+
         /** A step this small a share of the spread between samples has settled: the next would be its square. */
         const val SETTLED = 1e-12
 
         /** As many pieces as a search may go on into: more than any point's nearest lies beyond. */
         const val MAX_HOPS = 8
+
+        /** A step's share of the one before is no longer falling when it is this much of the last share or more. */
+        const val STEADY = 0.5
 
         /** How near a knot a parameter is on it, as a share of the knots' span. */
         const val AT_KNOT = 1e-9

@@ -27,6 +27,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.Link
 import dittocad.model.document.PartId
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SnapLink
 import dittocad.model.document.snapLinksOf
 import dittocad.model.evaluation.frozenOf
@@ -119,7 +120,7 @@ const val SNAP_LINK_ROW = "snap-link-row"
  */
 @Composable
 fun SketchRow(label: String, session: Session, sketch: FeatureId) {
-    val found = session.part.featureOrNull(sketch)?.takeIf { it.definition is FeatureDefinition.Sketch }
+    val found = session.part.featureOrNull(sketch)?.takeIf { it.definition is SketchFeature }
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
         Box(Modifier.weight(1f).height(CHOICE_HEIGHT), contentAlignment = Alignment.CenterStart) {
@@ -150,7 +151,7 @@ private fun LinkName(session: Session, link: Link, modifier: Modifier) {
     val named = session::nameOf
     when (link) {
         is Link.Sketch -> {
-            val sketch = part.featureOrNull(link.sketch)?.takeIf { it.definition is FeatureDefinition.Sketch }
+            val sketch = part.featureOrNull(link.sketch)?.takeIf { it.definition is SketchFeature }
             TextButton(onClick = { sketch?.let { session.openSketch(it.id) } }, enabled = sketch != null, modifier = modifier) {
                 Text(sketch?.name ?: named(link.sketch), maxLines = 1)
             }

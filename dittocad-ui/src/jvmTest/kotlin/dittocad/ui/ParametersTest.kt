@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Parameter
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -106,7 +107,7 @@ class ParametersTest {
     fun aParameterIsResolvedToTheNumberItIsExactlyFromTheButtonUnderThePointer() = runComposeUiTest {
         session.setParameter("third", "1 in / 3")
         setContent { App(Workspace(session)) }
-        onNodeWithText("= 8.467 mm").assertExists()
+        onNodeWithText("= 8.4667 mm").assertExists()
         onNodeWithTag("$PARAMETER_ROW:thickness").performMouseInput { moveTo(center) }
         onNodeWithContentDescription("Remove thickness").assertExists()
         onNodeWithContentDescription("Resolve thickness").assertDoesNotExist()
@@ -169,7 +170,7 @@ class ParametersTest {
         waitForIdle()
         val cut = session.part.feature(
             dittocad.model.document.FeatureId("F3"),
-        ).definition as dittocad.model.document.FeatureDefinition.Extrude
+        ).definition as dittocad.model.document.ExtrudeFeature
         assertEquals("72 mm", cut.origin[0], "a bare number is a length in the unit")
     }
 

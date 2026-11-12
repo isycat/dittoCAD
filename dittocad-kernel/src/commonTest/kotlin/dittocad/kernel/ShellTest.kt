@@ -145,6 +145,125 @@ class ShellTest {
     }
 
     /**
+     * A block's top rim filleted 5 mm, shelled 2 mm and opened at its top. The top runs smoothly into the fillets, which
+     * turn away under it: the hollow's rounded ceiling does not reach up through the top, so the opening goes straight
+     * up from the flat of the hollow's ceiling, 30 by 20, through the wall. This was refused ("faces that meet smoothly
+     * moved by different distances are not built yet").
+     */
+    @Test
+    fun aShellOpensThroughAFlatFaceThatFilletsRunSmoothlyInto() {
+        // What fillets of radius r take from the top rim of a w by l block: a section along each edge, less where two cross.
+        val taken = { r: Double, w: Double, l: Double -> (1 - PI / 4) * r * r * 2 * (w + l) - 4 * r * r * r * (5.0 / 3 - PI / 2) }
+        val block = block()
+        val rounded = Blends.fillet(block, rim(block, "top"), 5.0, "f").orThrow()
+        val outside = 24000.0 - taken(5.0, 40.0, 30.0)
+        assertNear(outside, checkedProperties(rounded).volume, what = "the block with its top rim rounded")
+        val hollow = 36.0 * 26.0 * 16.0 - taken(3.0, 36.0, 26.0)
+        val closed = Shells.shell(rounded, 2.0, emptySet(), "s").orThrow()
+        assertNear(outside - hollow, checkedProperties(closed).volume, what = "shelled whole")
+        val open = Shells.shell(rounded, 2.0, setOf(FaceName("box.top")), "s").orThrow()
+        assertNear(outside - hollow - 30.0 * 20.0 * 2.0, checkedProperties(open).volume, what = "opened at the top")
+        assertEquals(1, open.shells.size, "the hollow opens to the outside")
+        assertEquals(4, open.faces.count { "opening" in it.name.value }, "the opening's four walls")
+    }
+
+    /**
+     * Walls thinner than the fillets: the hollow keeps every fillet, each a wall's thickness smaller. A block with every
+     * edge rounded 2 mm and a ball at each corner is the block 4 smaller each way grown by a ball of 2, and its hollow
+     * under 1 mm walls the same grown by a ball of 1. The edges where a ball meets its fillets are arcs whose normal
+     * turns along them, and were refused ("a smooth edge that turns off its circle's plane"). A can with both rims
+     * rounded has edges that close on themselves where the rounding meets its end and its side smoothly, and their
+     * one corner was placed beside the edge ("an edge's offset misses its corners' offsets").
+     */
+    @Test
+    fun wallsThinnerThanTheFilletsLeaveAHollowWithSmallerFillets() {
+        val grown = { a: Double, b: Double, c: Double, r: Double ->
+            a * b * c + 2 * r * (a * b + b * c + a * c) + PI * r * r * (a + b + c) + 4.0 / 3 * PI * r * r * r
+        }
+        val block = block()
+        val rounded = Blends.fillet(block, uprights(block) + rim(block, "top") + rim(block, "bottom"), 2.0, "f").orThrow()
+        val outside = grown(36.0, 26.0, 16.0, 2.0)
+        assertNear(outside, checkedProperties(rounded).volume, what = "the block rounded all over")
+        val hollow = grown(36.0, 26.0, 16.0, 1.0)
+        assertNear(outside - hollow, checkedProperties(Shells.shell(rounded, 1.0, emptySet(), "s").orThrow()).volume, what = "its shell")
+        val open = Shells.shell(rounded, 1.0, setOf(FaceName("box.top")), "s").orThrow()
+        assertNear(outside - hollow - 36.0 * 26.0 * 1.0, checkedProperties(open).volume, what = "its shell opened at the top")
+        // What a rim's fillet of radius r takes from a can of radius R: its section turned round the axis.
+        val rimTakes = { big: Double, r: Double -> 2 * PI * ((big - r) * (1 - PI / 4) * r * r + r * r * r / 6) }
+        val canOf = { big: Double, height: Double, r: Double -> PI * big * big * height - 2 * rimTakes(big, r) }
+        val can = cylinder(10.0, 20.0)
+        val smooth = Blends.fillet(can, can.edges.filter { it.isClosed }, 2.0, "f").orThrow()
+        assertNear(canOf(10.0, 20.0, 2.0), checkedProperties(smooth).volume, what = "the can with its rims rounded")
+        val walls = canOf(10.0, 20.0, 2.0) - canOf(9.0, 18.0, 1.0)
+        assertNear(walls, checkedProperties(Shells.shell(smooth, 1.0, emptySet(), "s").orThrow()).volume, what = "the can's shell")
+        val lidless = Shells.shell(smooth, 1.0, setOf(FaceName("cylinder.top")), "s").orThrow()
+        assertNear(walls - PI * 64.0 * 1.0, checkedProperties(lidless).volume, what = "the can's shell opened at the top")
+        assertNear(canOf(13.0, 26.0, 5.0), checkedProperties(Shells.offset(smooth, 3.0).orThrow()).volume, what = "the can out by 3")
+    }
+
+    /**
+     * A block chamfered 1 mm and shelled. A chamfer's face narrows in the hollow by 2 − √2 of the walls' thickness at
+     * each end of its section, and closes up once the walls are 1.71 mm: under 1.5 mm walls the hollow keeps chamfers
+     * of 0.12 mm, and under 2 or 3 mm its faces meet in sharp edges, the block's own hollow, whether the upright edges,
+     * the top rim or all twelve edges with their corners were chamfered. A closed flat face was refused ("an offset that
+     * closes faces up or turns them inside out is not built yet").
+     */
+    @Test
+    fun aChamferNarrowerThanTheWallsCanHoldClosesIntoTheHollowsSharpEdges() {
+        val block = block()
+        val chamfered = mapOf(
+            "the upright edges" to uprights(block),
+            "the top rim" to rim(block, "top"),
+            "every edge" to uprights(block) + rim(block, "top") + rim(block, "bottom"),
+        ).mapValues { (_, edges) -> Blends.chamfer(block, edges, 1.0, "c").orThrow() }
+        chamfered.forEach { (what, body) ->
+            val outside = checkedProperties(body).volume
+            mapOf(2.0 to 36.0 * 26.0 * 16.0, 3.0 to 34.0 * 24.0 * 14.0).forEach { (walls, hollow) ->
+                val shelled = Shells.shell(body, walls, emptySet(), "s").orThrow()
+                assertNear(outside - hollow, checkedProperties(shelled).volume, what = "$what chamfered, walls of $walls")
+                assertEquals(6, shelled.faces.count { it.name.value.startsWith("s.") }, "the hollow of $what has six flat walls")
+            }
+        }
+        val uprightOnes = chamfered.getValue("the upright edges")
+        val left = 1.0 - 1.5 * (2 - sqrt(2.0))
+        assertNear(
+            23960.0 - (37.0 * 27.0 - 2 * left * left) * 17.0,
+            checkedProperties(Shells.shell(uprightOnes, 1.5, emptySet(), "s").orThrow()).volume,
+            what = "walls of 1.5 keep chamfers of $left",
+        )
+        val open = Shells.shell(uprightOnes, 2.0, setOf(FaceName("box.top")), "s").orThrow()
+        assertNear(23960.0 - 36.0 * 26.0 * 18.0, checkedProperties(open).volume, what = "walls of 2, open at the top")
+    }
+
+    /**
+     * A block's uprights filleted, then its top rim by less, with a piece of a torus turning each corner: shelled with
+     * walls between the two radii, the rim's fillets and corner pieces close up and the uprights' stay, so the hollow
+     * is a column with rounded uprights and a sharp top. A corner there stands on two faces that touch, the side and
+     * the upright's fillet, and starts beside the line they touch on; it was not found ("the offsets of the faces round
+     * a corner do not meet at one point"). With thicker walls every fillet closes, a corner piece with them, to the
+     * block's own hollow ("closes up a face running smoothly into the faces beside it along 1 edges").
+     */
+    @Test
+    fun aShellBetweenTwoFilletsRadiiClosesTheSmallerAndKeepsTheLarger() {
+        val block = block()
+        val column = { w: Double, l: Double, r: Double, h: Double -> (w * l - (4 - PI) * r * r) * h }
+        listOf(Triple(5.0, 2.0, 3.5), Triple(2.0, 1.0, 1.5)).forEach { (upright, top, walls) ->
+            val first = Blends.fillet(block, uprights(block), upright, "u").orThrow()
+            val rounded = Blends.fillet(first, first.faceNamed(FaceName("box.top"))!!.edges, top, "r").orThrow()
+            val outside = checkedProperties(rounded).volume
+            val what = "uprights $upright, rim $top"
+            val shelled = Shells.shell(rounded, walls, emptySet(), "s").orThrow()
+            val hollow = column(40.0 - 2 * walls, 30.0 - 2 * walls, upright - walls, 20.0 - 2 * walls)
+            assertNear(outside - hollow, checkedProperties(shelled).volume, what = "$what, walls of $walls")
+            val open = Shells.shell(rounded, walls, setOf(FaceName("box.bottom")), "s").orThrow()
+            val through = column(40.0 - 2 * walls, 30.0 - 2 * walls, upright - walls, walls)
+            assertNear(outside - hollow - through, checkedProperties(open).volume, what = "$what, walls of $walls, open below")
+            val thick = Shells.shell(rounded, 6.0, emptySet(), "s").orThrow()
+            assertNear(outside - 28.0 * 18.0 * 8.0, checkedProperties(thick).volume, what = "$what, walls of 6")
+        }
+    }
+
+    /**
      * A pin of radius 2 standing 5 on the block is eaten by walls 3 thick: the hollow is the block's alone, and the pin
      * stays solid. A hole of radius 2 through the block is filled by an offset of 3 outwards: the block grown, whole.
      */

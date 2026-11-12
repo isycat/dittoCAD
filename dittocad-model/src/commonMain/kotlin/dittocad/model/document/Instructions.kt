@@ -23,7 +23,7 @@ val SketchPlane.plane: Plane
  * the same solid. Rejected, naming the field, when one of its sizes is not maths; null for the regions of a sketch or
  * of a face, which no instruction describes yet.
  */
-fun FeatureDefinition.Extrude.instruction(name: String): Checked<Solid.Extrusion>? {
+fun ExtrudeFeature.instruction(name: String): Checked<Solid.Extrusion>? {
     val shape = profile.takeUnless { it is ProfileDefinition.Sketched || it is ProfileDefinition.Face || it is ProfileDefinition.Frozen }
         ?: return null
     return checked {
@@ -43,7 +43,7 @@ fun FeatureDefinition.Extrude.instruction(name: String): Checked<Solid.Extrusion
 }
 
 /** The maths texts an extrusion is written with: its distance, and its origin and profile's sizes unless it sweeps a sketch. */
-val FeatureDefinition.Extrude.expressions: List<String>
+val ExtrudeFeature.expressions: List<String>
     get() = listOf(distance) + when (val shape = profile) {
         is ProfileDefinition.Rectangle -> origin + listOf(shape.width, shape.height)
         is ProfileDefinition.Circle -> origin + listOf(shape.radius)

@@ -1,10 +1,12 @@
 package dittocad.model
 
 import dittocad.model.document.Axis
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluation
@@ -25,26 +27,26 @@ class IncrementalTest {
      * that hole, 4 holes a plate: plate k is feature 3k + 1, its hole 3k + 2 and its pattern 3k + 3.
      */
     private fun plates(plates: Int = 5): Part = (0 until plates).fold(Part()) { part, k ->
-        val plate = FeatureDefinition.Extrude(
+        val plate = ExtrudeFeature(
             ProfileDefinition.Rectangle("34 mm", "20 mm"),
             "10 mm",
             origin = listOf("0 mm", "${k * 30} mm", "0 mm"),
         )
-        val hole = FeatureDefinition.Extrude(
+        val hole = ExtrudeFeature(
             ProfileDefinition.Circle("3 mm"),
             "30 mm",
             origin = listOf("5 mm", "${k * 30 + 10} mm", "-10 mm"),
             operation = Operation.Cut(),
         )
         val (holed, cut) = part.adding("plate ${k + 1}", plate).first.adding("hole ${k + 1}", hole)
-        holed.adding("holes ${k + 1}", FeatureDefinition.Pattern(cut, Placement.Along(Axis.X, "8 mm"), "4", Operation.Cut())).first
+        holed.adding("holes ${k + 1}", PatternFeature(cut, Placement.Along(Axis.X, "8 mm"), "4", Operation.Cut())).first
     }
 
-    private fun Part.extrusion(id: Int, change: (FeatureDefinition.Extrude) -> FeatureDefinition.Extrude): Part =
-        updating(FeatureId("F$id")) { it.copy(definition = change(it.definition as FeatureDefinition.Extrude)) }
+    private fun Part.extrusion(id: Int, change: (ExtrudeFeature) -> ExtrudeFeature): Part =
+        updating(FeatureId("F$id")) { it.copy(definition = change(it.definition as ExtrudeFeature)) }
 
     private fun Part.count(id: Int, count: Int): Part =
-        updating(FeatureId("F$id")) { it.copy(definition = (it.definition as FeatureDefinition.Pattern).copy(count = "$count")) }
+        updating(FeatureId("F$id")) { it.copy(definition = (it.definition as PatternFeature).copy(count = "$count")) }
 
     /** How many features [evaluator] computes anew for [part]. */
     private fun computed(evaluator: Evaluator, part: Part): Int {

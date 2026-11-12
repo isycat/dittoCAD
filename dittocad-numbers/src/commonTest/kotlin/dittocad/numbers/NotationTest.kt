@@ -11,12 +11,12 @@ class NotationTest {
     private val notation = Notation.DEFAULT
 
     @Test
-    fun lengthsAreWrittenToTheMicrometreWithoutArtifacts() {
+    fun lengthsAreWrittenToFourPlacesWithoutArtifacts() {
         assertEquals("10 mm", notation.length(10.0))
         assertEquals("2.5 mm", notation.length(2.5))
         assertEquals("0.3 mm", notation.length(0.1 + 0.2))
         assertEquals("3 mm", notation.length(2.9999999999997))
-        assertEquals("-12.346 mm", notation.length(-12.3456))
+        assertEquals("-12.3457 mm", notation.length(-12.34567))
         assertEquals("1234567.891 mm", notation.length(1234567.891))
         assertEquals("100000000000000000000 mm", notation.length(1e20))
     }
@@ -32,11 +32,11 @@ class NotationTest {
 
     @Test
     fun areasVolumesAndAnglesHaveTheirUnits() {
-        assertEquals("2286.903 mm²", notation.area(2286.90265))
+        assertEquals("2286.9026 mm²", notation.area(2286.90265))
         assertEquals("24000 mm³", notation.volume(24000.0))
         assertEquals("30 deg", notation.angle(PI / 6))
         assertEquals("30 deg", notation.angle(Real.PI / Real.of(6)))
-        assertEquals("57.296 deg", notation.angle(1.0))
+        assertEquals("57.2958 deg", notation.angle(1.0))
         assertEquals("1 rad", Notation(angleUnit = AngleUnit.RADIAN).angle(1.0))
     }
 
@@ -45,7 +45,7 @@ class NotationTest {
         val inches = Notation(lengthUnit = LengthUnit.INCH)
         assertEquals("1 in", inches.length(25.4))
         assertEquals("3 in", inches.length(76.2))
-        // To five places in inches, as finely as three in millimetres: never coarser than the micrometre.
+        // To six places in inches, as finely as four in millimetres: never coarser than a tenth of a micrometre.
         assertEquals("0.03937 in", inches.length(1.0))
         assertEquals("1 in²", inches.area(645.16))
         assertEquals("1 ft", Notation(lengthUnit = LengthUnit.FOOT).length(304.8))
@@ -65,10 +65,10 @@ class NotationTest {
 
     @Test
     fun realsAreRoundedFromCertifiedEnclosures() {
-        assertEquals("1.414", notation.number(Real.of(2).sqrt()))
-        assertEquals("314.159 mm", notation.length(Real.PI * Real.of(100)))
-        assertEquals("0.318", notation.number(Real.ONE / Real.PI))
-        assertEquals("0.414", notation.number(Real.ONE / (Real.ONE + Real.of(2).sqrt())))
+        assertEquals("1.4142", notation.number(Real.of(2).sqrt()))
+        assertEquals("314.1593 mm", notation.length(Real.PI * Real.of(100)))
+        assertEquals("0.3183", notation.number(Real.ONE / Real.PI))
+        assertEquals("0.4142", notation.number(Real.ONE / (Real.ONE + Real.of(2).sqrt())))
         assertEquals("1.5", notation.number(Real.of(Rational.of(3, 2))))
     }
 

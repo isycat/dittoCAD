@@ -3,6 +3,7 @@ package dittocad.ui
 import dittocad.model.document.BodyId
 import dittocad.model.document.Direction
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -19,10 +20,10 @@ class KeepTogetherTest {
     // A 30 x 10 x 10 bar with a slot cut through its middle, set apart: a piece each side.
     private val slot = FeatureId("F2")
     private val session = Session(
-        Part().adding("bar", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("30 mm", "10 mm"), "10 mm")).first
+        Part().adding("bar", ExtrudeFeature(ProfileDefinition.Rectangle("30 mm", "10 mm"), "10 mm")).first
             .adding(
                 "slot",
-                FeatureDefinition.Extrude(
+                ExtrudeFeature(
                     ProfileDefinition.Rectangle("10 mm", "30 mm"),
                     "5 mm",
                     origin = listOf("10 mm", "-10 mm", "-1 mm"),

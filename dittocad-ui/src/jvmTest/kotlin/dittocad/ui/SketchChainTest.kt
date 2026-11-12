@@ -4,18 +4,25 @@ import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
+import dittocad.model.document.CodeFeature
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Link
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Part
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RevolveFeature
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.SketchPoint
 import dittocad.model.document.SketchPointId
@@ -64,11 +71,11 @@ class SketchChainTest {
         val makers = session.scene.bodies.map { body -> session.part.feature(BodyId(body.id).creator).definition::class }.toSet()
         assertEquals(
             setOf(
-                FeatureDefinition.Extrude::class,
-                FeatureDefinition.Code::class,
-                FeatureDefinition.Revolve::class,
-                FeatureDefinition.Mirror::class,
-                FeatureDefinition.Pattern::class,
+                ExtrudeFeature::class,
+                CodeFeature::class,
+                RevolveFeature::class,
+                MirrorFeature::class,
+                PatternFeature::class,
             ),
             makers,
         )
@@ -124,7 +131,7 @@ class SketchChainTest {
             checkNotNull(ConstructionPicks.planeOn(face)),
         )
         datums.forEach { datum ->
-            session.add("plane", FeatureDefinition.Construction(datum))
+            session.add("plane", ConstructionFeature(datum))
             val plane = (session.view.selection as Selection.Feature).id
             val frame = assertIs<DatumGeometry.Plane>(session.evaluation.datums[plane]).frame
             listOf(SketchCommands.SKETCH_ON, SketchCommands.NEW_SKETCH).forEach { way ->
@@ -251,7 +258,7 @@ class SketchChainTest {
         width.second("25 mm")
         assertEquals("25 mm", definitionOf(sketch).constraints.filterIsInstance<SketchConstraint.HorizontalDistance>().single().value)
         distance.second("12 mm")
-        assertEquals("12 mm", (session.part.feature(extrusion).definition as FeatureDefinition.Extrude).distance)
+        assertEquals("12 mm", (session.part.feature(extrusion).definition as ExtrudeFeature).distance)
         assertEquals(25.0 * 10 * 12, volume(extrusion), 1e-6)
     }
 
@@ -263,7 +270,7 @@ class SketchChainTest {
         assertTrue(workspace.runCommand(SketchCommands.SKETCH_ON))
         val onFace = opened()
         close()
-        session.add("plane", FeatureDefinition.Construction(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "50 mm"))))
+        session.add("plane", ConstructionFeature(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "50 mm"))))
         val plane = (session.view.selection as Selection.Feature).id
         session.view.select(Selection.Feature(plane))
         assertTrue(workspace.runCommand(SketchCommands.SKETCH_ON))
@@ -317,7 +324,7 @@ class SketchChainTest {
         session.sweptBy(feature),
     ) { sketchOf(session, it) }
 
-    private fun definitionOf(sketch: FeatureId) = (session.part.feature(sketch).definition as FeatureDefinition.Sketch).sketch
+    private fun definitionOf(sketch: FeatureId) = (session.part.feature(sketch).definition as SketchFeature).sketch
 
     private fun pointsOf(sketch: FeatureId) = checkNotNull(session.evaluation.sketches[sketch]).geometry.points.filterKeys {
         it !=
@@ -365,10 +372,10 @@ class SketchChainTest {
     }
 
     private fun sketchedExtrusion(definition: SketchDefinition): Pair<FeatureId, FeatureId> {
-        val (withSketch, sketch) = session.part.adding("profile", FeatureDefinition.Sketch(definition))
+        val (withSketch, sketch) = session.part.adding("profile", SketchFeature(definition))
         val (withExtrusion, extrusion) = withSketch.adding(
             "extrusion",
-            FeatureDefinition.Extrude(ProfileDefinition.Sketched(sketch), "10 mm"),
+            ExtrudeFeature(ProfileDefinition.Sketched(sketch), "10 mm"),
         )
         session.change(withExtrusion)
         return sketch to extrusion
@@ -399,22 +406,22 @@ class SketchChainTest {
             val square = ring.copy(plane = SketchPlane.XY, origin = listOf("100 mm", "0 mm", "0 mm"))
             val (withPlate, plate) = Part().adding(
                 "plate",
-                FeatureDefinition.Extrude(ProfileDefinition.Rectangle("30 mm", "20 mm"), "10 mm"),
+                ExtrudeFeature(ProfileDefinition.Rectangle("30 mm", "20 mm"), "10 mm"),
             )
             val (withBlock, block) = withPlate.adding(
                 "block",
-                FeatureDefinition.Code("val block by volume(box(20.mm, 20.mm, 10.mm).move(50.mm, 0.mm, 0.mm))\n"),
+                CodeFeature("val block by volume(box(20.mm, 20.mm, 10.mm).move(50.mm, 0.mm, 0.mm))\n"),
             )
-            val (withSquare, squareSketch) = withBlock.adding("square", FeatureDefinition.Sketch(square))
-            val (withRing, ringSketch) = withSquare.adding("ring sketch", FeatureDefinition.Sketch(ring))
+            val (withSquare, squareSketch) = withBlock.adding("square", SketchFeature(square))
+            val (withRing, ringSketch) = withSquare.adding("ring sketch", SketchFeature(ring))
             return withRing
-                .adding("square extrusion", FeatureDefinition.Extrude(ProfileDefinition.Sketched(squareSketch), "10 mm")).first
-                .adding("ring", FeatureDefinition.Revolve(ProfileDefinition.Sketched(ringSketch))).first
+                .adding("square extrusion", ExtrudeFeature(ProfileDefinition.Sketched(squareSketch), "10 mm")).first
+                .adding("ring", RevolveFeature(ProfileDefinition.Sketched(ringSketch))).first
                 .adding(
                     "mirrored",
-                    FeatureDefinition.Mirror(plate, PlaneReference.Principal(SketchPlane.YZ, listOf("-10 mm", "0 mm", "0 mm"))),
+                    MirrorFeature(plate, PlaneReference.Principal(SketchPlane.YZ, listOf("-10 mm", "0 mm", "0 mm"))),
                 ).first
-                .adding("copies", FeatureDefinition.Pattern(block, Placement.Along(dittocad.model.document.Axis.Y, "40 mm"), "2")).first
+                .adding("copies", PatternFeature(block, Placement.Along(dittocad.model.document.Axis.Y, "40 mm"), "2")).first
         }
     }
 }

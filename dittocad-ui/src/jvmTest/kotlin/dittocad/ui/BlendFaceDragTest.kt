@@ -1,6 +1,8 @@
 package dittocad.ui
 
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
+import dittocad.model.document.CodeFeature
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
@@ -18,9 +20,9 @@ import kotlin.test.assertTrue
  */
 class BlendFaceDragTest {
     private fun blended(shape: BlendShape): Session {
-        val (part, _) = Part().adding("b", FeatureDefinition.Code("volume(\"b\", box(40.mm, 30.mm, 20.mm))\n"))
+        val (part, _) = Part().adding("b", CodeFeature("volume(\"b\", box(40.mm, 30.mm, 20.mm))\n"))
         val edge = EdgeReference(FaceReference("F1/b.box0.side0"), FaceReference("F1/b.box0.top"))
-        return Session(part.adding("blend", FeatureDefinition.Blend(listOf(edge), "4 mm", shape)).first, "blended")
+        return Session(part.adding("blend", BlendFeature(listOf(edge), "4 mm", shape)).first, "blended")
     }
 
     private fun Session.blendFace() = scene.faces.single { it.face.name.value.startsWith("F2[") }
@@ -47,7 +49,7 @@ class BlendFaceDragTest {
             session.dragTo(key, assertNotNull(handle.drag(handle.length + 1.0)))
             assertEquals(features, session.part.features.size, "$shape: nothing added")
             assertEquals(emptyList(), session.evaluation.problems, "$shape")
-            val size = (session.part.features.last().definition as FeatureDefinition.Blend).size
+            val size = (session.part.features.last().definition as BlendFeature).size
             assertTrue(size != "4 mm", "$shape: sized, now $size")
             val moved = session.blendFace()
             val after = assertNotNull(

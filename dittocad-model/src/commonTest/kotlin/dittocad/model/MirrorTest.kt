@@ -4,17 +4,21 @@ import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
@@ -43,8 +47,8 @@ class MirrorTest {
 
     /** A 100 × 20 × 10 mm plate, and a 3 mm hole through its plane at [x], halfway across. */
     private fun plateWithHole(x: String = "10 mm", radius: String = "3 mm"): Triple<Part, FeatureId, FeatureId> {
-        val (plate, block) = Part().adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("100 mm", "20 mm"), "10 mm"))
-        val hole = FeatureDefinition.Extrude(
+        val (plate, block) = Part().adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("100 mm", "20 mm"), "10 mm"))
+        val hole = ExtrudeFeature(
             ProfileDefinition.Circle(radius),
             "10 mm",
             origin = listOf(x, "10 mm", "0 mm"),
@@ -57,13 +61,13 @@ class MirrorTest {
     /** A 10 × 20 × 30 mm block with its corner at (5, 0, 0). */
     private fun block(): Pair<Part, FeatureId> = Part().adding(
         "block",
-        FeatureDefinition.Extrude(ProfileDefinition.Rectangle("10 mm", "20 mm"), "30 mm", origin = listOf("5 mm", "0 mm", "0 mm")),
+        ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "20 mm"), "30 mm", origin = listOf("5 mm", "0 mm", "0 mm")),
     )
 
     @Test
     fun aBlockReflectedInAPlaneOrAConstructionPlaneIsANewBodyOnItsOtherSide() {
         val (part, source) = block()
-        val (mirrored, mirror) = part.adding("image", FeatureDefinition.Mirror(source))
+        val (mirrored, mirror) = part.adding("image", MirrorFeature(source))
         val evaluation = evaluate(mirrored)
         val image = massOf(evaluation, BodyId.of(mirror))
         assertNear(6000.0, image.volume, "the image's volume")
@@ -72,9 +76,9 @@ class MirrorTest {
         assertTrue(names.all { it.startsWith("${mirror.value}.${source.value}.") }, "named for the mirror, then the source: $names")
         val (planed, plane) = part.adding(
             "plane",
-            FeatureDefinition.Construction(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "40 mm"))),
+            ConstructionFeature(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "40 mm"))),
         )
-        val (above, over) = planed.adding("image", FeatureDefinition.Mirror(source, PlaneReference.Construction(plane)))
+        val (above, over) = planed.adding("image", MirrorFeature(source, PlaneReference.Construction(plane)))
         assertNear(Vec3(10.0, 10.0, 65.0), massOf(evaluate(above), BodyId.of(over)).centroid, "reflected in z = 40")
     }
 
@@ -82,7 +86,7 @@ class MirrorTest {
     fun aBlockReflectedInItsOwnSideAndJoinedIsTwiceAsLong() {
         val (part, source) = block()
         val side = FaceLink(BodyId(source.value), "${source.value}.side1")
-        val (joined, _) = part.adding("image", FeatureDefinition.Mirror(source, PlaneReference.Face(side), Operation.Add()))
+        val (joined, _) = part.adding("image", MirrorFeature(source, PlaneReference.Face(side), Operation.Add()))
         val mass = massOf(evaluate(joined), BodyId(source.value))
         assertNear(12000.0, mass.volume, "the block and its image")
         assertNear(Vec3(15.0, 10.0, 15.0), mass.centroid, "about the side at x = 15")
@@ -92,7 +96,7 @@ class MirrorTest {
     fun aHoleReflectedAcrossThePlatesMiddleCutsAgainAndFollowsTheHolesEdits() {
         val (part, plate, hole) = plateWithHole()
         val middle = PlaneReference.Principal(SketchPlane.YZ, listOf("50 mm", "0 mm", "0 mm"))
-        val (mirrored, _) = part.adding("other", FeatureDefinition.Mirror(hole, middle, Operation.Cut()))
+        val (mirrored, _) = part.adding("other", MirrorFeature(hole, middle, Operation.Cut()))
         val evaluator = Evaluator()
         val mass = massOf(evaluate(mirrored, evaluator), BodyId(plate.value))
         assertNear(20000.0 - 2 * PI * 9.0 * 10.0, mass.volume, "two holes")
@@ -100,14 +104,14 @@ class MirrorTest {
         // A hole beside the plate cuts nothing, so widening it changes no body; its image in the plate still follows it.
         val (beside, besidePlate, outside) = plateWithHole(x = "110 mm")
         val sixty = PlaneReference.Principal(SketchPlane.YZ, listOf("60 mm", "0 mm", "0 mm"))
-        val (reflected, _) = beside.adding("other", FeatureDefinition.Mirror(outside, sixty, Operation.Cut()))
+        val (reflected, _) = beside.adding("other", MirrorFeature(outside, sixty, Operation.Cut()))
         assertNear(
             20000.0 - PI * 9.0 * 10.0,
             massOf(evaluate(reflected, evaluator), BodyId(besidePlate.value)).volume,
             "its image at x = 10",
         )
         val wider = reflected.updating(outside) { feature ->
-            feature.copy(definition = (feature.definition as FeatureDefinition.Extrude).copy(profile = ProfileDefinition.Circle("4 mm")))
+            feature.copy(definition = (feature.definition as ExtrudeFeature).copy(profile = ProfileDefinition.Circle("4 mm")))
         }
         assertNear(20000.0 - PI * 16.0 * 10.0, massOf(evaluate(wider, evaluator), BodyId(besidePlate.value)).volume, "widened")
     }
@@ -115,11 +119,11 @@ class MirrorTest {
     @Test
     fun aSourceThatMadeNothingAPlaneNotThereOrAFaceNotFlatAreProblemsAndAMirrorReadsBackAsWritten() {
         val (part, source) = block()
-        val (sketched, sketch) = part.adding("sketch", FeatureDefinition.Sketch(SketchDefinition()))
+        val (sketched, sketch) = part.adding("sketch", SketchFeature(SketchDefinition()))
         val cases = listOf(
-            FeatureDefinition.Mirror(sketch) to "made nothing to repeat",
-            FeatureDefinition.Mirror(source, PlaneReference.Construction(FeatureId("F99"))) to "is not there",
-            FeatureDefinition.Mirror(source, PlaneReference.Face(FaceLink(BodyId(source.value), "${source.value}.nowhere"))) to
+            MirrorFeature(sketch) to "made nothing to repeat",
+            MirrorFeature(source, PlaneReference.Construction(FeatureId("F99"))) to "is not there",
+            MirrorFeature(source, PlaneReference.Face(FaceLink(BodyId(source.value), "${source.value}.nowhere"))) to
                 "is not there now",
         )
         cases.forEach { (definition, said) ->
@@ -127,14 +131,14 @@ class MirrorTest {
             val problem = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(failing).outcomes[mirror]).problem
             assertTrue(said in problem.message, problem.message)
         }
-        val (round, post) = Part().adding("post", FeatureDefinition.Extrude(ProfileDefinition.Circle("5 mm"), "10 mm"))
-        val curved = FeatureDefinition.Mirror(post, PlaneReference.Face(FaceLink(BodyId(post.value), "${post.value}.side0")))
+        val (round, post) = Part().adding("post", ExtrudeFeature(ProfileDefinition.Circle("5 mm"), "10 mm"))
+        val curved = MirrorFeature(post, PlaneReference.Face(FaceLink(BodyId(post.value), "${post.value}.side0")))
         val (bent, mirror) = round.adding("image", curved)
         val problem = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(bent).outcomes[mirror]).problem
         assertTrue("is not flat" in problem.message, problem.message)
         val (written, _) = part.adding(
             "image",
-            FeatureDefinition.Mirror(source, PlaneReference.Principal(SketchPlane.XZ, listOf("1 mm", "2 mm", "3 mm"))),
+            MirrorFeature(source, PlaneReference.Principal(SketchPlane.XZ, listOf("1 mm", "2 mm", "3 mm"))),
         )
         assertEquals(written, DocumentFormat.decode(DocumentFormat.encode(Document.of(written))).parts.single(), "reads back as written")
     }

@@ -5,20 +5,27 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.FixedPlane
 import dittocad.model.document.Link
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Part
+import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
+import dittocad.model.document.RevolveFeature
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
+import dittocad.model.document.SweepFeature
 
 /**
  * What [feature] reads from other geometry and follows: the sketch an extrusion or a revolve sweeps, the face an
@@ -26,13 +33,13 @@ import dittocad.model.document.SketchDefinition
  * cuts with, the face or plane a sketch is drawn on. A child sketch's place in its parent is not a link: it moves with it until taken out.
  */
 fun Part.linksOf(feature: FeatureId): List<Link> = when (val definition = feature(feature).definition) {
-    is FeatureDefinition.Extrude -> listOfNotNull(linkOf(definition.profile, null), linkOf(definition.extent))
-    is FeatureDefinition.Revolve -> listOfNotNull(linkOf(definition.profile, definition.axis))
-    is FeatureDefinition.Sweep -> listOfNotNull(linkOf(definition.profile, null))
-    is FeatureDefinition.Mirror -> listOfNotNull(linkOf(definition.plane))
-    is FeatureDefinition.PlaneCut -> listOfNotNull(linkOf(definition.plane))
-    is FeatureDefinition.Sketch -> listOfNotNull(linkOf(definition.sketch))
-    is FeatureDefinition.Construction -> listOfNotNull((definition.datum as? Datum.OnFace)?.link?.let(Link::Face))
+    is ExtrudeFeature -> listOfNotNull(linkOf(definition.profile, null), linkOf(definition.extent))
+    is RevolveFeature -> listOfNotNull(linkOf(definition.profile, definition.axis))
+    is SweepFeature -> listOfNotNull(linkOf(definition.profile, null))
+    is MirrorFeature -> listOfNotNull(linkOf(definition.plane))
+    is PlaneCutFeature -> listOfNotNull(linkOf(definition.plane))
+    is SketchFeature -> listOfNotNull(linkOf(definition.sketch))
+    is ConstructionFeature -> listOfNotNull((definition.datum as? Datum.OnFace)?.link?.let(Link::Face))
     else -> emptyList()
 }
 

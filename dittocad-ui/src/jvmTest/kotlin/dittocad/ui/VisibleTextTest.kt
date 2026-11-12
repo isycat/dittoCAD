@@ -11,6 +11,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.numbers.floatingPointArtifacts
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -57,10 +58,10 @@ class VisibleTextTest {
         val sketch = withCircle
             .constrained(SketchConstraint.Distance(start, end, "width / 3"))
             .constrained(SketchConstraint.Radius(circle, "0.1 mm + 0.2 mm"))
-        val part = Session(Part().withParameter("width", "20 mm").adding("sketch", FeatureDefinition.Sketch(sketch)).first, "sketch")
+        val part = Session(Part().withParameter("width", "20 mm").adding("sketch", SketchFeature(sketch)).first, "sketch")
         val solved = part.evaluation.sketches.getValue(FeatureId("F1"))
         val labels = sketchSizes(sketch, solved, part.evaluation.parameters.inScope).map { it.second.annotation.text }
         labels.forEach { assertEquals(emptyList(), floatingPointArtifacts(it), it) }
-        assertEquals(listOf("width / 3 = 6.667", "R 0.1 mm + 0.2 mm = 0.3"), labels)
+        assertEquals(listOf("width / 3 = 6.6667", "R 0.1 mm + 0.2 mm = 0.3"), labels)
     }
 }

@@ -104,6 +104,22 @@ class PredicatesAgainstBigDecimalTest {
         }
     }
 
+    /**
+     * Points near one another and far from the origin differ by doubles with nothing lost, where the exact test takes
+     * the differences' own determinant: a mesh's points, a grid's corners among them, which lie on one circle exactly.
+     */
+    @Test
+    fun inCircleMatchesExactArithmeticOnPointsNearOneAnother() {
+        val random = Random(17)
+        repeat(20_000) {
+            val corner = Vec2(random.nextDouble(100.0, 1000.0), random.nextDouble(-1000.0, -100.0))
+            val (width, height) = random.nextDouble(0.001, 0.5) to random.nextDouble(0.001, 0.5)
+            val (a, b, c, d) = listOf(Vec2(0.0, 0.0), Vec2(width, 0.0), Vec2(width, height), Vec2(0.0, height)).map { corner + it }
+            val nudged = Vec2(d.x + Math.ulp(d.x) * random.nextInt(-2, 3), d.y + Math.ulp(d.y) * random.nextInt(-2, 3))
+            assertEquals(inCircleReference(a, b, c, nudged), Predicates.inCircle(a, b, c, nudged), "$a $b $c $nudged")
+        }
+    }
+
     @Test
     fun theFloatFilterAloneWouldGetTheseWrong() {
         val a = Vec2(0.5, 0.5)

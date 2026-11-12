@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runComposeUiTest
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
@@ -23,7 +24,7 @@ class FailuresTest {
         // Fillets larger than the plate is thick, meeting at a corner, run past the edges beside their own.
         val edges = listOf("F1.side0", "F1.side3").map { EdgeReference(FaceReference(it), FaceReference("F1.top")) }
         // Written so, not made by a command, which would not keep it (report 308).
-        sample.change(sample.part.adding("round over", FeatureDefinition.Blend(edges, "30 mm")).first)
+        sample.change(sample.part.adding("round over", BlendFeature(edges, "30 mm")).first)
         sample.view.select(Selection.Empty)
         val problem = sample.evaluation.problems.single()
         assertTrue("too large for these edges" in problem.message, problem.message)

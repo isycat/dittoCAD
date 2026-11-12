@@ -8,19 +8,21 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.MirrorFeature
+import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.SketchPlane
 import dittocad.model.evaluation.linkTo
-import dittocad.numbers.Precision
 import dittocad.viewport.FaceKey
 import kotlin.math.abs
 
 /**
  * Construction planes and lines placed from what is picked (owner report 27): a plane on a flat face, a plane through
  * three points, a line along a straight edge, a line through a point. Each is placed by numbers read off the geometry
- * as it is now, written to the micrometre; it does not follow the geometry after.
+ * as it is now, written to four places of a millimetre; it does not follow the geometry after.
  */
 internal object ConstructionPicks {
     /**
@@ -85,11 +87,9 @@ internal object ConstructionPicks {
         return listOf(Axis.X to unit.x, Axis.Y to unit.y, Axis.Z to unit.z).firstOrNull { abs(abs(it.second) - 1) <= ALONG }?.first
     }
 
-    /** [point]'s coordinates, written as a length each, to the micrometre. */
+    /** [point]'s coordinates, written as a length each, as a drag writes one. */
     private fun written(point: Vec3): List<String> =
-        listOf(point.x, point.y, point.z).map { MICROMETRES.length(if (it == 0.0) 0.0 else it) }
-
-    private val MICROMETRES get() = Units.shown.copy(precision = Precision(decimals = 3, significant = 1, finest = 3, ofMillimetres = true))
+        listOf(point.x, point.y, point.z).map { Units.written.length(if (it == 0.0) 0.0 else it) }
 
     // How far, in millimetres, a slanted face's second and third points lie from its corner; how near an axis a
     // direction runs along it; how near a line three points lie on it, as a share of their spread.
@@ -109,9 +109,9 @@ fun Session.facePicked(feature: FeatureId, face: FaceKey) {
     val link = linkTo(BodyId(face.body), face.face.name)
     update(feature) { current ->
         when (val definition = current.definition) {
-            is FeatureDefinition.Extrude -> current.copy(definition = definition.copy(extent = Extent.UpToFace(link)))
-            is FeatureDefinition.Mirror -> current.copy(definition = definition.copy(plane = PlaneReference.Face(link)))
-            is FeatureDefinition.PlaneCut -> current.copy(definition = definition.copy(plane = PlaneReference.Face(link)))
+            is ExtrudeFeature -> current.copy(definition = definition.copy(extent = Extent.UpToFace(link)))
+            is MirrorFeature -> current.copy(definition = definition.copy(plane = PlaneReference.Face(link)))
+            is PlaneCutFeature -> current.copy(definition = definition.copy(plane = PlaneReference.Face(link)))
             else -> current
         }
     }

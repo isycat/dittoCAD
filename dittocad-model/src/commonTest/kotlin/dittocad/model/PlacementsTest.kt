@@ -1,11 +1,13 @@
 package dittocad.model
 
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
@@ -23,7 +25,7 @@ import kotlin.test.assertTrue
  * everything placed in them by its own numbers stands from there; what is outside stays where it is.
  */
 class PlacementsTest {
-    private val box = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")
+    private val box = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")
 
     /** A box in an element, the element moved to (20, 0, 5); a box of the part's own at the origin. */
     private fun moved(origin: List<String> = listOf("20 mm", "0 mm", "5 mm")): Pair<Part, ElementId> {
@@ -77,7 +79,7 @@ class PlacementsTest {
     fun constructionGeometryAndPrincipalPlanesInAnElementMoveWithIt() {
         val (part, element) = moved()
         val placed = part
-            .adding("deck", FeatureDefinition.Construction(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "4 mm"))), element = element)
+            .adding("deck", ConstructionFeature(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "4 mm"))), element = element)
             .first
         val deck = placed.features.last().id
         val evaluation = evaluate(placed)
@@ -86,7 +88,7 @@ class PlacementsTest {
         // A box run up to the moved plane, from the element's own XY plane.
         val upTo = placed.adding(
             "to deck",
-            FeatureDefinition.Extrude(ProfileDefinition.Rectangle("2 mm", "2 mm"), "1 mm", extent = Extent.UpTo(deck)),
+            ExtrudeFeature(ProfileDefinition.Rectangle("2 mm", "2 mm"), "1 mm", extent = Extent.UpTo(deck)),
             element = element,
         ).first
         val reached = boundsOf(evaluate(upTo), "to deck", upTo)
@@ -110,7 +112,7 @@ class PlacementsTest {
         // A cut at the part's origin through both boxes: the moved box loses only the part it overlaps.
         val cut = part.adding(
             "slot",
-            FeatureDefinition.Extrude(ProfileDefinition.Rectangle("8 mm", "10 mm"), "10 mm", operation = Operation.Cut()),
+            ExtrudeFeature(ProfileDefinition.Rectangle("8 mm", "10 mm"), "10 mm", operation = Operation.Cut()),
         ).first
         val evaluation = evaluate(cut)
         assertEquals(Vec3(8.0, 0.0, 0.0), boundsOf(evaluation, "inside", cut).min, "cut where it now stands")

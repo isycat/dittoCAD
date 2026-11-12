@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
@@ -32,7 +33,7 @@ class MoveHandleSnapTest {
         sample.view.camera = sample.view.camera.turnedTo(StandardView.ISOMETRIC.direction)
     }
 
-    private fun originOf() = (sample.part.feature(hole).definition as FeatureDefinition.Extrude).origin
+    private fun originOf() = (sample.part.feature(hole).definition as ExtrudeFeature).origin
 
     private fun millimetres(written: String) = assertNotNull(evaluateExpression(written, emptyMap()).valueOrNull()).value
 
@@ -77,7 +78,7 @@ class MoveHandleSnapTest {
     fun anArrowReachesACornerOnTheOtherSideOfTheOrigin() = runComposeUiTest {
         sample.add(
             "left",
-            FeatureDefinition.Extrude(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm", origin = listOf("-40 mm", "60 mm", "0 mm")),
+            ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm", origin = listOf("-40 mm", "60 mm", "0 mm")),
         )
         // Behind the plate, clear of the panels.
         bringXTo(Vec3(-40.0, 60.0, 10.0))

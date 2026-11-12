@@ -4,6 +4,7 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.document.SketchFeature
 
 /**
  * The part with [members] grouped into a new element named [name] (owner report 323), and the new element's id. It is
@@ -88,7 +89,7 @@ private fun Part.liftingFeatureTo(id: FeatureId, into: ElementId?): Part = gener
  */
 private fun Part.withSketchesIn(sketches: Set<FeatureId>): Set<FeatureId> {
     val inside = features.mapNotNull { feature ->
-        (feature.definition as? FeatureDefinition.Sketch)?.sketch?.parent?.let { parent -> feature to parent }
+        (feature.definition as? SketchFeature)?.sketch?.parent?.let { parent -> feature to parent }
     }
     return generateSequence(sketches) { found ->
         found + inside.filter { (feature, parent) ->

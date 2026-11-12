@@ -8,6 +8,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -60,12 +61,16 @@ class RegionInspectorTest {
         waitForIdle()
         fun shows(text: String) = onNode(hasText(text) and hasAnyAncestor(hasTestTag(REGIONS_SECTION))).assertExists(text)
         shows("Region")
-        shows(Units.shown.area(30.0 * 20 - PI * 16))
-        shows(Units.shown.length(100 + 2 * PI * 4))
+        // Drawn by clicks, its sizes are where the pointer fell, to four places: near 30 by 20 and 4, not exactly.
+        val measured = measuresOf(listOf(holed))
+        assertEquals(30.0 * 20 - PI * 16, measured.area, 0.05)
+        assertEquals(100 + 2 * PI * 4, measured.perimeter, 0.01)
+        shows(Units.shown.area(measured.area))
+        shows(Units.shown.length(measured.perimeter))
         shows("1")
         onNode(hasText("Extrude") and hasAnyAncestor(hasTestTag(REGIONS_SECTION))).performClick()
         waitForIdle()
-        val made = part.part.features.last().definition as FeatureDefinition.Extrude
+        val made = part.part.features.last().definition as ExtrudeFeature
         assertEquals(listOf(holed.name), (made.profile as ProfileDefinition.Sketched).regions, "it sweeps the region picked alone")
     }
 
@@ -82,6 +87,6 @@ class RegionInspectorTest {
             offered.filter { it.id in SketchCommands.SWEEPS }.map { it.title },
         )
         assertTrue(workspace.runCommand(SketchCommands.CUT))
-        assertNull(((part.part.features.last().definition as FeatureDefinition.Extrude).profile as ProfileDefinition.Sketched).regions)
+        assertNull(((part.part.features.last().definition as ExtrudeFeature).profile as ProfileDefinition.Sketched).regions)
     }
 }

@@ -52,8 +52,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -212,7 +214,7 @@ object Commands {
         icon,
         forSelection = true,
         available = { it.onPart { part -> part.view.sketch.feature == null && datum(part) != null } },
-    ) { it.session.add(base, FeatureDefinition.Construction(checkNotNull(datum(it.session)))) }
+    ) { it.session.add(base, ConstructionFeature(checkNotNull(datum(it.session)))) }
 
     /**
      * Whether what is selected holds a link that can be cut now: a feature that follows a sketch, a face or a plane that
@@ -270,7 +272,7 @@ object Commands {
         Command(NEW_DOCUMENT, "New document", FILE, Icons.Outlined.Add) { it.newDocument() },
         Command(ADD_PART, "Add part", PART, Icons.Outlined.ViewInAr, available = { it.hasPart() }) { it.session.addPart() },
         Command(CLOSE_TAB, "Close tab", FILE, Icons.Outlined.Close) { it.requestClose(it.shown) },
-        Command(OPEN, "Open…", FILE, Icons.Outlined.FolderOpen, available = { it.files != null }) {
+        Command(OPEN, "Open…", FILE, Icons.Outlined.FolderOpen, available = { it.files?.opening == null && it.files != null }) {
             checkNotNull(it.files).request(FileRequest.Open)
         },
         Command(SAVE, "Save", FILE, Icons.Outlined.Save, available = { it.files != null && it.hasPart() }) {
@@ -578,21 +580,21 @@ object Commands {
         }
     } + Primitive.entries.map { primitive ->
         Command(primitive.id, primitive.title, CREATE, primitive.icon, available = { it.hasPart() }) {
-            it.session.add(primitive.base, FeatureDefinition.Extrude(primitive.profile, SIZE, operation = primitive.operation))
+            it.session.add(primitive.base, ExtrudeFeature(primitive.profile, SIZE, operation = primitive.operation))
         }
     } + listOf(
         // Each placed from what is picked where that places one, else at the origin.
         Command(ADD_PLANE, "Add construction plane", CREATE, iconOf(Datum.Plane()), available = { it.hasPart() }) {
-            it.session.add("plane", FeatureDefinition.Construction(ConstructionPicks.planeFrom(it.session)))
+            it.session.add("plane", ConstructionFeature(ConstructionPicks.planeFrom(it.session)))
         },
         Command(ADD_LINE, "Add construction line", CREATE, iconOf(Datum.Line()), available = { it.hasPart() }) {
-            it.session.add("line", FeatureDefinition.Construction(ConstructionPicks.lineFrom(it.session, ray = false)))
+            it.session.add("line", ConstructionFeature(ConstructionPicks.lineFrom(it.session, ray = false)))
         },
         Command(ADD_RAY, "Add construction ray", CREATE, iconOf(Datum.Line(runs = Direction.ALONG)), available = { it.hasPart() }) {
-            it.session.add("ray", FeatureDefinition.Construction(ConstructionPicks.lineFrom(it.session, ray = true)))
+            it.session.add("ray", ConstructionFeature(ConstructionPicks.lineFrom(it.session, ray = true)))
         },
         Command(ADD_POINT, "Add construction point", CREATE, iconOf(Datum.Point()), available = { it.hasPart() }) {
-            it.session.add("point", FeatureDefinition.Construction(ConstructionPicks.pointFrom(it.session)))
+            it.session.add("point", ConstructionFeature(ConstructionPicks.pointFrom(it.session)))
         },
         placing(PLANE_ON_FACE, "Construction plane on this face", iconOf(Datum.Plane()), "plane") { part ->
             part.pickedFace()?.let(ConstructionPicks::planeOn)

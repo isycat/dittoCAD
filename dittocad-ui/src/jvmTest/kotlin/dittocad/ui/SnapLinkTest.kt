@@ -14,6 +14,8 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
@@ -46,12 +48,12 @@ class SnapLinkTest {
 
     private fun millimetres(written: String) = assertNotNull(evaluateExpression(written, emptyMap()).valueOrNull()).value
 
-    private fun holeOrigin() = (sample.part.feature(hole).definition as FeatureDefinition.Extrude).origin.map(::millimetres)
+    private fun holeOrigin() = (sample.part.feature(hole).definition as ExtrudeFeature).origin.map(::millimetres)
 
     private fun distanceOf(feature: FeatureId): Double = millimetres(
         when (val definition = sample.part.feature(feature).definition) {
-            is FeatureDefinition.Extrude -> definition.distance
-            is FeatureDefinition.FaceMove -> definition.distance
+            is ExtrudeFeature -> definition.distance
+            is FaceMoveFeature -> definition.distance
             else -> error("no distance")
         },
     )
@@ -59,7 +61,7 @@ class SnapLinkTest {
     /** The plate moved [x] along X. */
     private fun movePlate(x: String) = sample.change(
         sample.part.updating(plate) {
-            it.copy(definition = (it.definition as FeatureDefinition.Extrude).copy(origin = listOf(x, "0 mm", "0 mm")))
+            it.copy(definition = (it.definition as ExtrudeFeature).copy(origin = listOf(x, "0 mm", "0 mm")))
         },
     )
 
@@ -69,14 +71,14 @@ class SnapLinkTest {
     private fun post(height: String): FeatureId {
         sample.add(
             "post",
-            FeatureDefinition.Extrude(ProfileDefinition.Rectangle("10 mm", "10 mm"), height, origin = listOf("-30 mm", "0 mm", "0 mm")),
+            ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), height, origin = listOf("-30 mm", "0 mm", "0 mm")),
         )
         return sample.part.features.last().id
     }
 
     private fun height(feature: FeatureId, written: String) = sample.change(
         sample.part.updating(feature) {
-            it.copy(definition = (it.definition as FeatureDefinition.Extrude).copy(distance = written))
+            it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = written))
         },
     )
 
@@ -184,7 +186,7 @@ class SnapLinkTest {
         // The block's top, which no feature's size moves: a face move, up to the post's top edge.
         reach(Selection.Faces(listOf(topOf(block))), HandleName.FACE_MOVE, Vec3(-25.0, 10.0, 30.0), Snapped.EDGE)
         sample.answerLink(LinkAnswer.YES)
-        val moving = sample.part.features.single { it.definition is FeatureDefinition.FaceMove }.id
+        val moving = sample.part.features.single { it.definition is FaceMoveFeature }.id
         assertEquals(10.0, distanceOf(moving), 1e-9, "moved up to the post's top")
         assertEquals(HandleOwner.Feature(moving), sample.document.snapLinks.single().handle.of, "the face move it made")
         assertIs<Anchor.OnEdge>(sample.document.snapLinks.single().to)
@@ -198,7 +200,7 @@ class SnapLinkTest {
         // The plate's top, notched by the hole, is still the plate's to size (report 281): the link holds its depth.
         reach(Selection.Faces(listOf(topOf(plate))), HandleName.DISTANCE, Vec3(-25.0, 10.0, 30.0), Snapped.EDGE)
         sample.answerLink(LinkAnswer.YES)
-        assertEquals(emptyList(), sample.part.features.filter { it.definition is FeatureDefinition.FaceMove }, "no face move")
+        assertEquals(emptyList(), sample.part.features.filter { it.definition is FaceMoveFeature }, "no face move")
         assertEquals(HandleOwner.Feature(plate), sample.document.snapLinks.single().handle.of)
         assertEquals(30.0, plateDepth(), 1e-9, "up to the post's top")
         height(post, "35 mm")

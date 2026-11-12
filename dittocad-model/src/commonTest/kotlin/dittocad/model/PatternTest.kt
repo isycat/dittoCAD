@@ -7,13 +7,16 @@ import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
@@ -44,8 +47,8 @@ class PatternTest {
 
     /** A 100 × 20 × 10 mm plate, and a 3 mm hole through its plane at [x], halfway across. */
     private fun plateWithHole(x: String = "10 mm"): Triple<Part, FeatureId, FeatureId> {
-        val (plate, block) = Part().adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("100 mm", "20 mm"), "10 mm"))
-        val hole = FeatureDefinition.Extrude(
+        val (plate, block) = Part().adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("100 mm", "20 mm"), "10 mm"))
+        val hole = ExtrudeFeature(
             ProfileDefinition.Circle("3 mm"),
             "10 mm",
             origin = listOf(x, "10 mm", "0 mm"),
@@ -58,13 +61,13 @@ class PatternTest {
     /** A 10 mm cube with its corner at (20, 0, 0). */
     private fun cube(): Pair<Part, FeatureId> = Part().adding(
         "cube",
-        FeatureDefinition.Extrude(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm", origin = listOf("20 mm", "0 mm", "0 mm")),
+        ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm", origin = listOf("20 mm", "0 mm", "0 mm")),
     )
 
     @Test
     fun aHoleRepeatedAlongALineCutsWhereEachCopyIsAndFollowsTheHolesEdits() {
         val (part, plate, hole) = plateWithHole()
-        val (patterned, _) = part.adding("holes", FeatureDefinition.Pattern(hole, Placement.Along(Axis.X, "20 mm"), "4", Operation.Cut()))
+        val (patterned, _) = part.adding("holes", PatternFeature(hole, Placement.Along(Axis.X, "20 mm"), "4", Operation.Cut()))
         val evaluator = Evaluator()
         // The source's own hole and three copies of it, at x = 10, 30, 50 and 70.
         assertNear(
@@ -73,7 +76,7 @@ class PatternTest {
             "four holes",
         )
         val wider = patterned.updating(hole) { feature ->
-            feature.copy(definition = (feature.definition as FeatureDefinition.Extrude).copy(profile = ProfileDefinition.Circle("4 mm")))
+            feature.copy(definition = (feature.definition as ExtrudeFeature).copy(profile = ProfileDefinition.Circle("4 mm")))
         }
         assertNear(
             100.0 * 20.0 * 10.0 - 4 * PI * 4.0 * 4.0 * 10.0,
@@ -82,14 +85,14 @@ class PatternTest {
         )
         // A hole beside the plate cuts nothing, so widening it changes no body; its copies in the plate still follow it.
         val (beside, besidePlate, outside) = plateWithHole(x = "-10 mm")
-        val (copied, _) = beside.adding("holes", FeatureDefinition.Pattern(outside, Placement.Along(Axis.X, "20 mm"), "4", Operation.Cut()))
+        val (copied, _) = beside.adding("holes", PatternFeature(outside, Placement.Along(Axis.X, "20 mm"), "4", Operation.Cut()))
         assertNear(
             100.0 * 20.0 * 10.0 - 3 * PI * 3.0 * 3.0 * 10.0,
             massOf(evaluate(copied, evaluator), BodyId(besidePlate.value)).volume,
             "three copies in the plate",
         )
         val widenedBeside = copied.updating(outside) { feature ->
-            feature.copy(definition = (feature.definition as FeatureDefinition.Extrude).copy(profile = ProfileDefinition.Circle("4 mm")))
+            feature.copy(definition = (feature.definition as ExtrudeFeature).copy(profile = ProfileDefinition.Circle("4 mm")))
         }
         assertNear(
             100.0 * 20.0 * 10.0 - 3 * PI * 4.0 * 4.0 * 10.0,
@@ -100,8 +103,8 @@ class PatternTest {
 
     @Test
     fun bossesRepeatedAlongALineJoinThePlate() {
-        val (plate, block) = Part().adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("100 mm", "20 mm"), "10 mm"))
-        val boss = FeatureDefinition.Extrude(
+        val (plate, block) = Part().adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("100 mm", "20 mm"), "10 mm"))
+        val boss = ExtrudeFeature(
             ProfileDefinition.Circle("3 mm"),
             "5 mm",
             origin = listOf("90 mm", "10 mm", "10 mm"),
@@ -109,7 +112,7 @@ class PatternTest {
         )
         val (bossed, source) = plate.adding("boss", boss)
         // A negative spacing steps against the axis: copies at x = 70, 50 and 30.
-        val (part, _) = bossed.adding("bosses", FeatureDefinition.Pattern(source, Placement.Along(Axis.X, "-20 mm"), "4", Operation.Add()))
+        val (part, _) = bossed.adding("bosses", PatternFeature(source, Placement.Along(Axis.X, "-20 mm"), "4", Operation.Add()))
         val mass = massOf(evaluate(part), BodyId(block.value))
         assertNear(100.0 * 20.0 * 10.0 + 4 * PI * 3.0 * 3.0 * 5.0, mass.volume, "four bosses")
         // Each boss's centroid is 2.5 mm above the plate's top, at y = 10 and x = 90, 70, 50 and 30.
@@ -120,7 +123,7 @@ class PatternTest {
     @Test
     fun copiesRoundAWholeTurnShareItEvenlyAndRoundLessTheLastLandsAtItsEnd() {
         val (part, source) = cube()
-        val (whole, pattern) = part.adding("ring", FeatureDefinition.Pattern(source, Placement.Around(Axis.Z), "6"))
+        val (whole, pattern) = part.adding("ring", PatternFeature(source, Placement.Around(Axis.Z), "6"))
         val evaluation = evaluate(whole)
         assertEquals(6, evaluation.bodies.size, "the cube and five copies")
         (2..6).forEach { place ->
@@ -137,7 +140,7 @@ class PatternTest {
                 "named for the pattern, its place and the source: $names",
             )
         }
-        val (quarter, spread) = part.adding("arc", FeatureDefinition.Pattern(source, Placement.Around(Axis.Z, angle = "90 deg"), "3"))
+        val (quarter, spread) = part.adding("arc", PatternFeature(source, Placement.Around(Axis.Z, angle = "90 deg"), "3"))
         val quartered = evaluate(quarter)
         // Turned 45°: (25 cos 45° − 5 sin 45°, 25 sin 45° + 5 cos 45°).
         assertNear(Vec3(20.0 / sqrt(2.0), 30.0 / sqrt(2.0), 5.0), massOf(quartered, BodyId.of(spread, "2")).centroid, "halfway")
@@ -145,7 +148,7 @@ class PatternTest {
         // About an axis through (20, 0, 0) along y, a half turn lands the cube on the other side of that line.
         val (flipped, over) = part.adding(
             "over",
-            FeatureDefinition.Pattern(source, Placement.Around(Axis.Y, listOf("20 mm", "0 mm", "0 mm"), "180 deg"), "2"),
+            PatternFeature(source, Placement.Around(Axis.Y, listOf("20 mm", "0 mm", "0 mm"), "180 deg"), "2"),
         )
         assertNear(Vec3(15.0, 5.0, -5.0), massOf(evaluate(flipped), BodyId.of(over, "2")).centroid, "turned over")
     }
@@ -158,19 +161,19 @@ class PatternTest {
             "2.5" to "not a whole number from 2",
             "1001" to "not a whole number from 2",
         ).forEach { (count, said) ->
-            val (patterned, pattern) = part.adding("copies", FeatureDefinition.Pattern(source, Placement.Along(), count))
+            val (patterned, pattern) = part.adding("copies", PatternFeature(source, Placement.Along(), count))
             val problem = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(patterned).outcomes[pattern]).problem
             assertTrue(said in problem.message, problem.message)
         }
-        val (measured, wrong) = part.adding("copies", FeatureDefinition.Pattern(source, Placement.Along(), "10 mm"))
+        val (measured, wrong) = part.adding("copies", PatternFeature(source, Placement.Along(), "10 mm"))
         assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(measured).outcomes[wrong], "a count with a unit")
-        val (sketched, sketch) = Part().adding("sketch", FeatureDefinition.Sketch(SketchDefinition()))
-        val (empty, pattern) = sketched.adding("copies", FeatureDefinition.Pattern(sketch, Placement.Along(), "3"))
+        val (sketched, sketch) = Part().adding("sketch", SketchFeature(SketchDefinition()))
+        val (empty, pattern) = sketched.adding("copies", PatternFeature(sketch, Placement.Along(), "3"))
         val problem = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(empty).outcomes[pattern]).problem
         assertTrue("made nothing to repeat" in problem.message, problem.message)
         val (written, _) = part.adding(
             "copies",
-            FeatureDefinition.Pattern(source, Placement.Around(Axis.Y, listOf("1 mm", "2 mm", "3 mm"), "90 deg"), "3", Operation.Cut()),
+            PatternFeature(source, Placement.Around(Axis.Y, listOf("1 mm", "2 mm", "3 mm"), "90 deg"), "3", Operation.Cut()),
         )
         assertEquals(written, DocumentFormat.decode(DocumentFormat.encode(Document.of(written))).parts.single(), "reads back as written")
     }

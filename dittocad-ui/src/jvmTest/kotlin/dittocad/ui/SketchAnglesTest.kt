@@ -19,6 +19,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.angleArms
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
@@ -44,7 +45,7 @@ class SketchAnglesTest {
         Offset(it.x.toFloat(), it.y.toFloat())
     }
 
-    private fun definition() = (part.part.feature(sketch).definition as FeatureDefinition.Sketch).sketch
+    private fun definition() = (part.part.feature(sketch).definition as SketchFeature).sketch
 
     private fun shown() = sketchSizesShown(definition(), part.evaluation.sketches.getValue(sketch), emptyMap())
 

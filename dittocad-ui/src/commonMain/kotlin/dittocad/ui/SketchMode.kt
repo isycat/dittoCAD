@@ -11,6 +11,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.viewport.Camera
@@ -196,7 +197,7 @@ class SketchMode(private val changed: () -> Unit = {}) {
 
 /** The sketch [feature] defines in [session]'s document, if it is a sketch. */
 fun sketchOf(session: Session, feature: FeatureId?): SketchDefinition? =
-    session.part.featureOrNull(feature)?.let { (it.definition as? FeatureDefinition.Sketch)?.sketch }
+    session.part.featureOrNull(feature)?.let { (it.definition as? SketchFeature)?.sketch }
 
 /** Where the ray through [pixel] meets the plane of [frame], in the plane's own coordinates; null where it runs along it. */
 fun onPlane(camera: Camera, frame: Frame, pixel: Vec2, width: Int, height: Int): Vec2? {

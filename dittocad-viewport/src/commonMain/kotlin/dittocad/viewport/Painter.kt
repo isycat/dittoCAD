@@ -132,11 +132,10 @@ class Painter(private val order: DepthOrder) {
         litFor = view.camera
         for (corner in 0 until mesh.cornerCount) {
             val face = mesh.faceOf(corner)
-            // A sheet is unlit, as see-through as its colour and its fade there say.
+            // A sheet is unlit, flat in its colour, as see-through as that says everywhere on it.
             val sheet = order.sheetOf(face)
             if (sheet >= 0) {
-                val colour = look.sheets.getOrElse(sheet) { 0 }
-                shades[corner] = withAlpha(colour, (colour ushr ALPHA_SHIFT) / MAX_CHANNEL.toDouble() * mesh.fades[corner])
+                shades[corner] = look.sheets.getOrElse(sheet) { 0 }
                 continue
             }
             if (lighting) {

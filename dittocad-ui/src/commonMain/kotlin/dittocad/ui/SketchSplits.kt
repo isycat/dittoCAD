@@ -4,10 +4,13 @@ import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.model.document.ElementId
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RevolveFeature
+import dittocad.model.document.SweepFeature
 import dittocad.model.document.splittingByRegions
 import dittocad.model.evaluation.SolvedSketch
 
@@ -41,9 +44,9 @@ private fun edgesOf(loop: ProfileLoop): List<Any> = when (loop) {
 
 /** The sketch [definition] sweeps and the regions it names, where it sweeps a sketch's regions. */
 private fun sweptOf(definition: FeatureDefinition): ProfileDefinition.Sketched? = when (definition) {
-    is FeatureDefinition.Extrude -> definition.profile as? ProfileDefinition.Sketched
-    is FeatureDefinition.Revolve -> definition.profile as? ProfileDefinition.Sketched
-    is FeatureDefinition.Sweep -> definition.profile as? ProfileDefinition.Sketched
+    is ExtrudeFeature -> definition.profile as? ProfileDefinition.Sketched
+    is RevolveFeature -> definition.profile as? ProfileDefinition.Sketched
+    is SweepFeature -> definition.profile as? ProfileDefinition.Sketched
     else -> null
 }
 

@@ -5,6 +5,7 @@ import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -14,7 +15,9 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
+import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
@@ -57,9 +60,9 @@ class SweepTest {
         operation: Operation = Operation.NewBody,
         before: Part = Part(),
     ): Pair<Part, FeatureId> {
-        val (first, drawn) = before.adding("profile", FeatureDefinition.Sketch(profile))
-        val (second, along) = first.adding("path", FeatureDefinition.Sketch(path))
-        return second.adding("swept", FeatureDefinition.Sweep(ProfileDefinition.Sketched(drawn), PathReference(along, curves), operation))
+        val (first, drawn) = before.adding("profile", SketchFeature(profile))
+        val (second, along) = first.adding("path", SketchFeature(path))
+        return second.adding("swept", SweepFeature(ProfileDefinition.Sketched(drawn), PathReference(along, curves), operation))
     }
 
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
@@ -99,7 +102,7 @@ class SweepTest {
         val pipe = PI * 9.0 * (30.0 + 20.0 * PI / 2 + 30.0)
         val (whole, sweep) = swept(disc(3.0), path, curves)
         val portioned = { portion: String ->
-            whole.updating(sweep) { it.copy(definition = (it.definition as FeatureDefinition.Sweep).copy(portion = portion)) }
+            whole.updating(sweep) { it.copy(definition = (it.definition as SweepFeature).copy(portion = portion)) }
         }
         listOf("0.5" to 0.5, "0.25" to 0.25, "9 / 10" to 0.9, "1" to 1.0).forEach { (typed, portion) ->
             assertNear(pipe * portion, volumeOf(evaluate(portioned(typed)), sweep), "the pipe along $typed of its path")
@@ -167,7 +170,7 @@ class SweepTest {
     @Test
     fun aSweepCutsItsVolumeFromWhatItCrosses() {
         // A 40 × 20 × 60 block, and a pipe of radius 3 up through it from (10, 10), round the bend and out of its side at x = 40.
-        val block = Part().adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "20 mm"), "60 mm")).first
+        val block = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "20 mm"), "60 mm")).first
         val (path, curves) = elbow(x = 10.0, end = 60.0)
         val (part, _) = swept(disc(3.0, x = 10.0, y = 10.0), path, curves, Operation.Cut(), block)
         val evaluation = evaluate(part)

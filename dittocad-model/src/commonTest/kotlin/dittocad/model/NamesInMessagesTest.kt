@@ -1,18 +1,25 @@
 package dittocad.model
 
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RevolveFeature
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
@@ -27,7 +34,7 @@ import kotlin.test.assertTrue
 
 /** Every message a user reads names features, volumes and faces by their names, never by their ids (owner report 262). */
 class NamesInMessagesTest {
-    private val block = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("20 mm", "10 mm"), "10 mm")
+    private val block = ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "10 mm"), "10 mm")
 
     /** A part whose features each fail for want of something they read, the things there named and the rest gone. */
     private fun broken(): Part {
@@ -38,21 +45,21 @@ class NamesInMessagesTest {
             return id
         }
         val plate = add("plate", block)
-        val outline = add("outline", FeatureDefinition.Sketch(SketchDefinition()), suppressed = true)
+        val outline = add("outline", SketchFeature(SketchDefinition()), suppressed = true)
         val deck =
-            add("deck", FeatureDefinition.Construction(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "40 mm"))), suppressed = true)
-        add("swept", FeatureDefinition.Extrude(ProfileDefinition.Sketched(outline), "5 mm"))
-        add("turned", FeatureDefinition.Revolve(ProfileDefinition.Sketched(outline)))
+            add("deck", ConstructionFeature(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "40 mm"))), suppressed = true)
+        add("swept", ExtrudeFeature(ProfileDefinition.Sketched(outline), "5 mm"))
+        add("turned", RevolveFeature(ProfileDefinition.Sketched(outline)))
         add("raised", block.copy(extent = Extent.UpTo(deck), operation = Operation.Cut()))
-        add("reflected", FeatureDefinition.Mirror(plate, PlaneReference.Construction(deck)))
-        add("repeated", FeatureDefinition.Pattern(plate, Placement.Path(outline, emptyList())))
-        add("copied", FeatureDefinition.Mirror(plate, body = BodyId("F42")))
-        add("pressed", FeatureDefinition.FaceMove(FaceReference("F1.side9"), "2 mm"))
-        add("grown", FeatureDefinition.Extrude(ProfileDefinition.Face(FaceLink(BodyId("F1"), "F1.hole3.side0")), "2 mm"))
+        add("reflected", MirrorFeature(plate, PlaneReference.Construction(deck)))
+        add("repeated", PatternFeature(plate, Placement.Path(outline, emptyList())))
+        add("copied", MirrorFeature(plate, body = BodyId("F42")))
+        add("pressed", FaceMoveFeature(FaceReference("F1.side9"), "2 mm"))
+        add("grown", ExtrudeFeature(ProfileDefinition.Face(FaceLink(BodyId("F1"), "F1.hole3.side0")), "2 mm"))
         add("lifted", block.copy(extent = Extent.UpToFace(FaceLink(BodyId("F1"), "F1.hole3.side0")), operation = Operation.Cut()))
-        val can = add("can", FeatureDefinition.Extrude(ProfileDefinition.Circle("5 mm"), "10 mm", origin = listOf("50 mm", "0 mm", "0 mm")))
+        val can = add("can", ExtrudeFeature(ProfileDefinition.Circle("5 mm"), "10 mm", origin = listOf("50 mm", "0 mm", "0 mm")))
         // The kernel's own message, which names the curved face a press of 6 mm would close up.
-        add("rolled", FeatureDefinition.FaceMove(FaceReference("${can.value}.side0"), "-6 mm"))
+        add("rolled", FaceMoveFeature(FaceReference("${can.value}.side0"), "-6 mm"))
         val first = FeatureId("F${part.nextFeature}")
         val second = FeatureId("F${part.nextFeature + 1}")
         val listing = { other: FeatureId -> Operation.Cut(TargetScope(TargetMode.LISTED, include = listOf(BodyId(other.value)))) }
@@ -77,7 +84,7 @@ class NamesInMessagesTest {
 
     @Test
     fun volumesAndFacesAreNamedAsTheUserKnowsThem() {
-        val part = Part().adding("block", block).first.adding("plane", FeatureDefinition.Construction(Datum.Plane())).first
+        val part = Part().adding("block", block).first.adding("plane", ConstructionFeature(Datum.Plane())).first
         val plane = FeatureId("F2")
         assertEquals("block", Names.ofBody(part, BodyId("F1")))
         assertEquals("block behind", Names.ofBody(part, pieceId(plane, BodyId("F1"), Side.BEHIND, 1)))

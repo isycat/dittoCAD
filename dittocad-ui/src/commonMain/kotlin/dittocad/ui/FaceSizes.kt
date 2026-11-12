@@ -10,6 +10,7 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.locate
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.makerOf
@@ -181,7 +182,7 @@ fun Session.faceSizeFields(face: FaceKey): List<Pair<Annotation, DrivenSize?>> {
     // A curved face's sizes are those of its feature that lie on it: a cylinder's radius and height.
     val own = mainSizes(face, { Over.AIR }, view.camera.up, Units.shown) ?: return driven.map { it.annotation to it }
     // A blend's face: the blend's size, then the face's own sizes it does not stand for.
-    if (feature?.definition is FeatureDefinition.Blend) {
+    if (feature?.definition is BlendFeature) {
         return driven.map { it.annotation to it } +
             own.filterNot { size -> driven.any { standsFor(it.annotation, size) } }.map { it to null }
     }

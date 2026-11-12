@@ -249,7 +249,7 @@ internal class Partition(private val scene: Scene, private val sheets: List<Shee
             val unit = normal.normalized()
             val corners = (0 until PaintMesh.CORNERS).map { which ->
                 val at = sheet.triangles[t + which]
-                mesh.addCorner(sheet.corners[at], unit, id, sheet.fades[at])
+                mesh.addCorner(sheet.corners[at], unit, id)
             }
             mesh.addTriangle(corners[0], corners[1], corners[2], PlaneOf(unit, unit dot a))
             mesh.addTriangle(corners[0], corners[2], corners[1], PlaneOf(-unit, -unit dot a))

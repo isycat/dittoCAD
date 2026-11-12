@@ -82,6 +82,7 @@ subprojects {
     }
     configure<DetektExtension> {
         buildUponDefaultConfig = true
+        parallel = true
         config.setFrom(rootProject.file("config/detekt/detekt.yml"))
         source.from(detektSources)
     }
@@ -105,7 +106,7 @@ subprojects {
         }
     }
 
-    // The landing check (-PlandingCheck, tools/check.ps1) leaves the tests in config/daily-tests.txt to the daily full check.
+    // The check before a push (-PlandingCheck, tools/check.ps1) leaves the tests in config/daily-tests.txt to the daily full check.
     if (providers.gradleProperty("landingCheck").isPresent) {
         val dailyOnly = rootProject.file("config/daily-tests.txt").readLines().filter { it.isNotBlank() && !it.startsWith("#") }
             .map { it.trim().split(" ", limit = 2) }
@@ -147,13 +148,13 @@ subprojects {
         dependsOn(tasks.matching { it.name == "detekt" })
     }
     slowestTests { mustRunAfter(tasks.withType<AbstractTestTask>()) }
-    // What a landing checks of one module when no browser code changed (tools/check.ps1): lint and the JVM tests.
+    // What the check before a push runs of one module when no browser code changed (tools/check.ps1): lint and the JVM tests.
     tasks.register("jvmCheck") {
         group = "verification"
         description = "Lints this module and runs its tests on the JVM."
         dependsOn(tasks.matching { it.name in setOf("ktlintCheck", "detekt", "test", "jvmTest") })
     }
-    // What a landing checks of one module (tools/check.ps1): its lint and its tests, on the JVM and in V8.
+    // What the check before a push runs of one module (tools/check.ps1): its lint and its tests, on the JVM and in V8.
     tasks.register("moduleCheck") {
         group = "verification"
         description = "Lints this module and runs its tests on the JVM and in V8."

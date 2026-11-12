@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import dittocad.kernel.geometry.Plane
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.makerOf
@@ -33,7 +34,7 @@ class FaceMoveHandleTest {
 
     private fun drag(key: FeatureId?, handle: Handle, by: Double) = sample.dragTo(key, checkNotNull(handle.drag(handle.length + by)))
 
-    private fun faceMoves() = sample.part.features.filter { it.definition is FeatureDefinition.FaceMove }
+    private fun faceMoves() = sample.part.features.filter { it.definition is FaceMoveFeature }
 
     @Test
     fun aFaceItsMakersSizeMovesAloneKeepsThatSizesHandle() {
@@ -54,16 +55,16 @@ class FaceMoveHandleTest {
         assertEquals(HandleName.FACE_MOVE, handle.name, "named so a click on it opens none of the maker's sizes")
         drag(key, handle, 5.0)
         val added = faceMoves().single()
-        assertEquals("5 mm", (added.definition as FeatureDefinition.FaceMove).distance)
+        assertEquals("5 mm", (added.definition as FaceMoveFeature).distance)
         val still = assertIs<Selection.Faces>(sample.view.selection, "the face stays picked as it moves").faces.single()
         assertEquals(top.face.name, still.face.name, "the same face, moved, its name kept: nothing added, nothing cut")
         drag(key, handle, 8.0)
-        assertEquals(listOf("8 mm"), faceMoves().map { (it.definition as FeatureDefinition.FaceMove).distance }, "the same one, changed")
+        assertEquals(listOf("8 mm"), faceMoves().map { (it.definition as FaceMoveFeature).distance }, "the same one, changed")
         // The moved face, picked again, drags that face move's distance.
         val (again, pulled) = handleOf(sample.scene.faces.first { it.body == still.body && it.face.name == still.face.name })
         assertEquals(8.0, pulled.length, 1e-9)
         drag(again, pulled, 2.0)
-        assertEquals(listOf("10 mm"), faceMoves().map { (it.definition as FeatureDefinition.FaceMove).distance }, "no second face move")
+        assertEquals(listOf("10 mm"), faceMoves().map { (it.definition as FaceMoveFeature).distance }, "no second face move")
         // The face move selected shows the same handle, on the face it moved.
         sample.view.select(Selection.Feature(added.id))
         val (feature, handles) = assertNotNull(handlesShown(sample))

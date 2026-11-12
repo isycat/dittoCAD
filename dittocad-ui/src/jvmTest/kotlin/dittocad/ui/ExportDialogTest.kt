@@ -59,7 +59,7 @@ class ExportDialogTest {
         onNode(hasTestTag(EXPORT_FORM + ExportForm.DXF.name)).assertIsNotEnabled()
         onNode(hasTestTag(EXPORT_FORM + ExportForm.STL.name)).performClick()
         onNode(hasText("Export…") and hasAnyAncestorTag(EXPORT_DIALOG)).performClick()
-        waitUntil(timeoutMillis = 10_000) { files.forms.isNotEmpty() }
+        waitUntil(timeoutMillis = HANDED_OFF) { files.forms.isNotEmpty() }
         assertEquals(listOf(FileForm.STL), files.forms)
         assertNull(workspace.exporting, "the dialog closed")
         assertEquals(ExportForm.STL, workspace.lastExport, "chosen first next time")
@@ -80,15 +80,21 @@ class ExportDialogTest {
         onNode(hasTestTag(EXPORT_DOCUMENT)).assertExists()
         onNode(hasContentDescription(DOCUMENT_WARNING)).assertExists()
         onNode(hasText("Export…") and hasAnyAncestorTag(EXPORT_DIALOG)).performClick()
-        waitUntil(timeoutMillis = 20_000) { files.texts.size == 1 }
+        waitUntil(timeoutMillis = HANDED_OFF) { files.texts.size == 1 }
         assertNull(EmbeddedDocument.read(StepFile.parse(files.texts[0])), "plain at first")
         assertTrue(workspace.runCommand(Commands.EXPORT))
         waitForIdle()
         onNode(hasTestTag(EXPORT_DOCUMENT)).performClick()
         onNode(hasText("Export…") and hasAnyAncestorTag(EXPORT_DIALOG)).performClick()
-        waitUntil(timeoutMillis = 20_000) { files.texts.size == 2 }
+        waitUntil(timeoutMillis = HANDED_OFF) { files.texts.size == 2 }
         assertEquals(listOf(FileForm.STEP, FileForm.STEP), files.forms)
         assertTrue(EmbeddedDocument.read(StepFile.parse(files.texts[1])) is Embedded.Current, "it carries the document")
         assertTrue(workspace.exportsDocument, "kept for the next export")
     }
 }
+
+/**
+ * How long a test waits for work handed to another thread, such as writing a file: it goes on the moment the work is
+ * done, so only work never done waits this long, and no machine's load makes a test fail by it.
+ */
+internal const val HANDED_OFF = 120_000L

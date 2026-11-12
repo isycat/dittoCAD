@@ -14,13 +14,16 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.makerOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -36,7 +39,7 @@ class MoveHandleTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)
     private val hole = FeatureId("F3")
 
-    private fun originOf(id: FeatureId) = (sample.part.feature(id).definition as FeatureDefinition.Extrude).origin
+    private fun originOf(id: FeatureId) = (sample.part.feature(id).definition as ExtrudeFeature).origin
 
     private fun arrows(id: FeatureId) = originHandlesOf(sample.part.feature(id), sample.evaluation.parameters.inScope)
 
@@ -52,13 +55,13 @@ class MoveHandleTest {
 
     @Test
     fun whatHasNoOriginOfItsOwnHasNoMoveHandle() {
-        val (withSketch, sketch) = Part().adding("sketch", FeatureDefinition.Sketch(SketchDefinition()))
-        val (part, sketched) = withSketch.adding("swept", FeatureDefinition.Extrude(ProfileDefinition.Sketched(sketch), "10 mm"))
+        val (withSketch, sketch) = Part().adding("sketch", SketchFeature(SketchDefinition()))
+        val (part, sketched) = withSketch.adding("swept", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "10 mm"))
         assertEquals(emptyList(), originHandlesOf(part.feature(sketched), emptyMap()), "a sketched extrusion starts on its sketch")
         assertEquals(3, originHandlesOf(part.feature(sketch), emptyMap()).size, "which has its own")
-        val onPlane = Feature(FeatureId("F9"), "on a plane", FeatureDefinition.Sketch(SketchDefinition(on = FeatureId("F1"))))
+        val onPlane = Feature(FeatureId("F9"), "on a plane", SketchFeature(SketchDefinition(on = FeatureId("F1"))))
         assertEquals(emptyList(), originHandlesOf(onPlane, emptyMap()), "a sketch on a plane is placed by the plane")
-        val plane = Feature(FeatureId("F8"), "plane", FeatureDefinition.Construction(Datum.Plane(origin = listOf("1 mm", "2 mm", "-3 mm"))))
+        val plane = Feature(FeatureId("F8"), "plane", ConstructionFeature(Datum.Plane(origin = listOf("1 mm", "2 mm", "-3 mm"))))
         assertEquals(listOf(-3.0), originHandlesOf(plane, emptyMap()).map { it.length }, "a construction plane has one, along its normal")
     }
 
@@ -67,7 +70,7 @@ class MoveHandleTest {
         val feature = Feature(
             FeatureId("F7"),
             "pin",
-            FeatureDefinition.Extrude(ProfileDefinition.Circle("5 mm"), "5 mm", origin = listOf("thickness", "thickness / 2", "-3 mm")),
+            ExtrudeFeature(ProfileDefinition.Circle("5 mm"), "5 mm", origin = listOf("thickness", "thickness / 2", "-3 mm")),
         )
         val arrows = originHandlesOf(feature, sample.evaluation.parameters.inScope)
         assertEquals(Target.Parameter("thickness"), (arrows[0].moves as Moves.Numbers).terms.single().number)
@@ -80,15 +83,15 @@ class MoveHandleTest {
         sample.dragTo(hole, arrows(hole)[0].drag(82.5)!!)
         sample.dragTo(hole, arrows(hole)[2].drag(-4.25)!!)
         assertEquals(listOf("82.5 mm", "20 mm", "-4.25 mm"), originOf(hole))
-        val datum = Session(Part().adding("axis", FeatureDefinition.Construction(Datum.Line())).first, "datum")
+        val datum = Session(Part().adding("axis", ConstructionFeature(Datum.Line())).first, "datum")
         val line = FeatureId("F1")
         datum.dragTo(line, originHandlesOf(datum.part.feature(line), emptyMap())[1].drag(12.0)!!)
-        val moved = (datum.part.feature(line).definition as FeatureDefinition.Construction).datum
+        val moved = (datum.part.feature(line).definition as ConstructionFeature).datum
         assertEquals(listOf("0 mm", "12 mm", "0 mm"), moved.origin)
-        val drawn = Session(Part().adding("sketch", FeatureDefinition.Sketch(SketchDefinition())).first, "sketch")
+        val drawn = Session(Part().adding("sketch", SketchFeature(SketchDefinition())).first, "sketch")
         val sketch = FeatureId("F1")
         drawn.dragTo(sketch, originHandlesOf(drawn.part.feature(sketch), emptyMap())[0].drag(0.1)!!)
-        assertEquals("0.1 mm", (drawn.part.feature(sketch).definition as FeatureDefinition.Sketch).sketch.origin[0])
+        assertEquals("0.1 mm", (drawn.part.feature(sketch).definition as SketchFeature).sketch.origin[0])
     }
 
     @Test

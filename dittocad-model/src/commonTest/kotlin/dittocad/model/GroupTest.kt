@@ -1,6 +1,7 @@
 package dittocad.model
 
 import dittocad.model.document.ElementId
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -15,7 +16,7 @@ import kotlin.test.assertNull
 
 /** Grouping and ungrouping keep everything where it stood, and every member's id, so nothing that names it breaks (owner report 323). */
 class GroupTest {
-    private fun block(width: String) = FeatureDefinition.Extrude(ProfileDefinition.Rectangle(width, "10 mm"), "10 mm")
+    private fun block(width: String) = ExtrudeFeature(ProfileDefinition.Rectangle(width, "10 mm"), "10 mm")
 
     /**
      * A block of the part's own (F1), an element E1 at (30, 0, -5) holding a block (F2) and an element E2 at (0, 20, 0)

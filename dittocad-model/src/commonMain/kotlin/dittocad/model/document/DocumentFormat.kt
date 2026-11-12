@@ -47,13 +47,14 @@ object DocumentFormat {
             json.decodeFromJsonElement(Document.serializer(), read)
         }
         val features = document.parts.flatMap { it.features }
-        val programs = features.filter { it.definition is FeatureDefinition.Code }.takeIf { written < SCRIPTS }.orEmpty()
+        val programs = features.filter { it.definition is CodeFeature }.takeIf { written < SCRIPTS }.orEmpty()
         require(programs.isEmpty()) {
             "the code features ${programs.joinToString { "'${it.name}' (${it.id})" }} are programs in the first slice's language, " +
                 "which format version $SCRIPTS replaced with Kotlin scripts; they have to be written again as scripts"
         }
         val typed = if (ScriptTypeNames.renames(written)) document.withScripts { ScriptTypeNames.renamed(it, written) } else document
-        return typed.copy(version = Document.VERSION)
+        // A document never shows fewer places than the fewest a document may set, whatever a file says (report 353).
+        return typed.copy(version = Document.VERSION, decimals = typed.decimals.coerceIn(Document.DECIMALS, Document.MOST_DECIMALS))
     }
 
     /** [this] with the source of every code feature of every part made by [rewrite]. */
@@ -61,7 +62,7 @@ object DocumentFormat {
         parts = parts.map { part ->
             part.copy(
                 features = part.features.map { feature ->
-                    val code = feature.definition as? FeatureDefinition.Code
+                    val code = feature.definition as? CodeFeature
                     code?.let { feature.copy(definition = it.copy(source = rewrite(it.source))) } ?: feature
                 },
             )

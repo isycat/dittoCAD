@@ -2,6 +2,7 @@ package dittocad.model
 
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
@@ -17,7 +18,7 @@ import kotlin.test.assertTrue
 /** STEP work as the browser's worker does it: requests and answers as text, the same document coming back as it went. */
 class ExchangeWorkTest {
     private val document = Document.of(
-        Part(name = "Plate").adding("Plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "6 mm")).first,
+        Part(name = "Plate").adding("Plate", ExtrudeFeature(ProfileDefinition.Rectangle("70 mm", "40 mm"), "6 mm")).first,
     )
 
     private val stamp = "2026-11-10T00:00:00Z"

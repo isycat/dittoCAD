@@ -67,30 +67,44 @@ class BodyMesh(val faces: List<FaceMesh>, val edges: List<EdgePolyline>)
  */
 class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn: Double = PI / DEFAULT_TURN_DIVISOR) {
     fun mesh(body: Body): Outcome<BodyMesh> = outcomeOf {
-        passed = body.faces.flatMap { face ->
-            val closings = face.surface.closings()
-            face.edges.flatMap { edge -> closings.mapNotNull { edge.passing(it.point, Tolerance.DEFAULT.linear) }.map { edge to it } }
-        }.groupBy({ it.first }, { it.second })
-        val faces = body.faces.map { face -> about(face.name, { face.bounds.center }) { meshFace(face) } }
-        BodyMesh(faces, body.edges.map { edge -> EdgePolyline(edge, parameters(edge).map(edge.curve::point)) })
+        val rims = Rims(body)
+        val faces = body.faces.map { face -> about(face.name, { face.bounds.center }) { meshFace(face, rims) } }
+        BodyMesh(faces, body.edges.map { edge -> EdgePolyline(edge, rims.points(edge)) })
     }
 
     /**
-     * Where an edge of the body being meshed passes through a point one of its faces' surfaces closes to, between its
-     * ends: the edge is divided there, so the face's chart has the point, which has no u of its own, among its points.
+     * The edges of one body divided for its mesh, each once however many faces it bounds: both faces' meshes and the
+     * edge's own line run through the same points, and a curve dear to divide is asked once.
      */
-    private var passed: Map<Edge, List<Double>> = emptyMap()
+    private inner class Rims(body: Body) {
+        /**
+         * Where an edge passes through a point one of its faces' surfaces closes to, between its ends: the edge is divided
+         * there, so the face's chart has the point, which has no u of its own, among its points.
+         */
+        private val passed: Map<Edge, List<Double>> = body.faces.flatMap { face ->
+            val closings = face.surface.closings()
+            face.edges.flatMap { edge -> closings.mapNotNull { edge.passing(it.point, Tolerance.DEFAULT.linear) }.map { edge to it } }
+        }.groupBy({ it.first }, { it.second })
 
-    private fun parameters(edge: Edge): List<Double> {
-        val through = passed[edge].orEmpty()
-        return if (through.isEmpty()) division(edge) else (division(edge) + through).distinct().sorted()
-    }
+        private val pieces = HashMap<Edge, Double>()
+        private val points = HashMap<Edge, List<Vec3>>()
 
-    private fun division(edge: Edge): List<Double> {
-        // A B-spline curve divides itself, stretch by stretch between its creases.
-        (edge.curve as? BSplineCurve)?.let { return it.division(edge.start, edge.end, ::chordsFor) }
-        val steps = steps(edge).toInt()
-        return List(steps + 1) { edge.start + (edge.end - edge.start) * it / steps }
+        /** How many pieces [edge] is divided into, before any point a closing surface adds. */
+        fun steps(edge: Edge): Double = pieces.getOrPut(edge) { this@Tessellator.steps(edge) }
+
+        /** The curve's points [edge] is divided at, from its start to its end. */
+        fun points(edge: Edge): List<Vec3> = points.getOrPut(edge) {
+            val through = passed[edge].orEmpty()
+            val division = if (through.isEmpty()) division(edge) else (division(edge) + through).distinct().sorted()
+            division.map(edge.curve::point)
+        }
+
+        private fun division(edge: Edge): List<Double> {
+            // A B-spline curve divides itself, stretch by stretch between its creases.
+            (edge.curve as? BSplineCurve)?.let { return it.division(edge.start, edge.end, ::chordsFor) }
+            val steps = steps(edge).toInt()
+            return List(steps + 1) { edge.start + (edge.end - edge.start) * it / steps }
+        }
     }
 
     /** How many pieces [edge] is divided into, each within the tolerance of the curve, counted before any is made. */
@@ -139,11 +153,11 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
     private fun turnFor(radius: Double): Double =
         if (chordTolerance >= radius) maxTurn else minOf(maxTurn, QUARTERS * asin(sqrt(chordTolerance / (2.0 * radius))))
 
-    private fun meshFace(face: Face): FaceMesh {
-        apexFan(face)?.let { return it }
+    private fun meshFace(face: Face, edges: Rims): FaceMesh {
+        apexFan(face, edges)?.let { return it }
         val chart = Chart.of(face, chordTolerance) { bend -> reachAt(1.0 / bend) }
-        requireWithinBudget(face, face.edges.sumOf(::steps), "on its boundary")
-        val rims = face.loops.map { loop -> loop.coedges.flatMap(::coedgePoints) }
+        requireWithinBudget(face, face.edges.sumOf(edges::steps), "on its boundary")
+        val rims = face.loops.map { loop -> loop.coedges.flatMap { coedgePoints(it, edges) } }
         val loops = rims.map(chart::unwrap)
         val polygons = chart.polygons(loops, face, chordTolerance)
         val limit = if (chart.curved) refinementLimit(chart, polygons) else 0
@@ -194,12 +208,12 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
      * apex. Its rulings are straight, so each triangle strays from the cone no more than its chord does from the circle,
      * least at the apex; each triangle's corner there takes its own ruling's normal. Null for any other face.
      */
-    private fun apexFan(face: Face): FaceMesh? {
+    private fun apexFan(face: Face, edges: Rims): FaceMesh? {
         val cone = face.surface as? Cone ?: return null
         val ring = face.loops.singleOrNull()?.coedges?.singleOrNull()?.takeIf { it.edge.isClosed } ?: return null
         if (cone.slope == 0.0) return null
         val apex = cone.frame.origin - cone.frame.z * (cone.radius / cone.slope)
-        val points = coedgePoints(ring)
+        val points = coedgePoints(ring, edges)
         val positions = points + points.indices.map { apex }
         val normals = points.map(face::normalAt) + points.indices.map { i ->
             face.normalAt((points[i] + points[(i + 1) % points.size]) * HALF)
@@ -209,9 +223,9 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
         return FaceMesh(face, positions, normals, triangles)
     }
 
-    private fun coedgePoints(coedge: Coedge): List<Vec3> {
+    private fun coedgePoints(coedge: Coedge, edges: Rims): List<Vec3> {
         val edge = coedge.edge
-        val inner = parameters(edge).drop(1).dropLast(1).map(edge.curve::point)
+        val inner = edges.points(edge).drop(1).dropLast(1)
         val along = listOf(edge.startVertex.position) + inner + edge.endVertex.position
         return (if (coedge.forward) along else along.asReversed()).dropLast(1)
     }
@@ -228,7 +242,7 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
         var measured = 0
         repeat(limit) {
             val straying = triangulation.liveFrom(measured).filter {
-                it !in stuck && straying(triangulation.triangle(it)!!, triangulation, chart) > chordTolerance
+                it !in stuck && straying(it, triangulation, chart) > chordTolerance
             }
             measured = triangulation.made
             if (straying.isEmpty()) return
@@ -323,8 +337,8 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
         faces = listOf(face.name),
     )
 
-    private fun straying(triangle: IntArray, triangulation: Triangulation, chart: Chart): Double {
-        val corners = triangle.map(triangulation.points::get)
+    private fun straying(index: Int, triangulation: Triangulation, chart: Chart): Double {
+        val corners = triangulation.triangle(index)!!.map(triangulation.points::get)
         val flat = corners.map(chart::point).reduce(Vec3::plus) / TRIANGLE.toDouble()
         return when (val surface = chart.face.surface) {
             // How far the triangle's centre lies from the surface itself, where that is a formula: the centre may lie
@@ -338,7 +352,7 @@ class Tessellator(private val chordTolerance: Double = 0.01, private val maxTurn
             // A side on the boundary is a piece of an edge, which the edge's own division keeps to its curve: no point
             // put inside the face would part it, so refinement is not asked to.
             is BSplineSurface -> (
-                listOf(corners) + corners.indices.filterNot { triangulation.isConstrained(triangle[it], triangle[(it + 1) % TRIANGLE]) }
+                listOf(corners) + corners.indices.filterNot { triangulation.isConstrained(index, it) }
                     .map { listOf(corners[it], corners[(it + 1) % TRIANGLE]) }
                 ).maxOf { strayingAt(it, chart) }
         }

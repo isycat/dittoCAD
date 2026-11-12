@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.baseOf
@@ -56,8 +57,8 @@ class CutFacesTest {
         val pull = handles.single()
         assertEquals(null, key, "not the plate's width, which would move both pieces")
         sample.dragTo(key, checkNotNull(pull.drag(pull.length + 5.0)))
-        val pressPull = sample.part.features.single { it.definition is FeatureDefinition.FaceMove }
-        assertEquals(one.face.name.value, (pressPull.definition as FeatureDefinition.FaceMove).face.value, "that piece alone")
+        val pressPull = sample.part.features.single { it.definition is FaceMoveFeature }
+        assertEquals(one.face.name.value, (pressPull.definition as FaceMoveFeature).face.value, "that piece alone")
         val stayed = sample.scene.faces.first { it.body == "F1" && it.face.name == other.face.name }
         assertEquals(other.face.bounds, stayed.face.bounds, "the other piece stays where it was")
     }
@@ -80,8 +81,8 @@ class CutFacesTest {
             "-8 mm",
             (
                 sample.part.features.single {
-                    it.definition is FeatureDefinition.FaceMove
-                }.definition as FeatureDefinition.FaceMove
+                    it.definition is FaceMoveFeature
+                }.definition as FaceMoveFeature
                 ).distance,
         )
         assertEquals(before, sample.scene.bodies.first { it.id == "F1" }.body.faces.map { it.name }.toSet(), "no face added, none cut")

@@ -6,10 +6,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.TextFieldValue
 import dittocad.code.kotlin.KotlinScripts
-import dittocad.exchange.step.Colour
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.Tessellator
+import dittocad.kernel.mesh.movedTo
 import dittocad.kernel.topology.Body
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
@@ -28,6 +28,8 @@ import dittocad.numbers.Message
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
 import kotlin.time.TimeSource
 
@@ -42,6 +44,7 @@ fun Session.change(next: Part) = changeDocument(document.updatingPart(active) { 
  * UI thread where the platform has a way: the document changes at once, and the last result stays shown until the
  * edit's own comes. The state is Compose state, so whatever reads it redraws when it changes, whoever changed it.
  */
+@OptIn(ExperimentalAtomicApi::class)
 class Session(document: Document, title: String, place: String? = null, private val evaluations: Evaluations = EvaluateNow) {
     /** A document of [part] alone. */
     constructor(part: Part, title: String, place: String? = null, evaluations: Evaluations = EvaluateNow) :
@@ -50,7 +53,12 @@ class Session(document: Document, title: String, place: String? = null, private 
     /** The language the document's code features are written in. */
     val scripts = KotlinScripts()
     private val evaluator = Evaluator(scripts = scripts)
-    private val tessellator = Tessellator(CHORD_TOLERANCE)
+
+    /** Bodies meshed, and features computed, over the session's life: what an edit, or no edit, costs, counted. */
+    internal var bodiesMeshed = 0
+        private set
+    internal val featuresComputed: Int get() = evaluator.computations
+    internal val filesRead: Int get() = evaluator.filesRead
 
     // There is no element outside a part: a document without one gets an empty part to work in.
     private val opened = if (document.parts.isEmpty()) document.addingPart(firstPartName(document)).first else document
@@ -72,7 +80,13 @@ class Session(document: Document, title: String, place: String? = null, private 
 
     /** Whether the document has changed since it was opened or last saved; undoing back to that state counts as unchanged. */
     val dirty: Boolean get() = document != saved
-    private var evaluated: Evaluated by mutableStateOf(evaluate(opened, previous = null))
+
+    // A part not evaluated yet, as one just added is until its result comes: nothing in it is known.
+    private val unevaluated by lazy { PartResult(Part(), emptyList(), Evaluator().evaluate(Part()), Scene(emptyList())) }
+
+    // Nothing is known until the first evaluation comes, which, as every other, runs where [evaluations] runs it: a large
+    // file opens in a tab at once, its model coming when it is meshed, the window never waiting for it.
+    private var evaluated: Evaluated by mutableStateOf(Evaluated(emptyMap(), Duration.ZERO))
 
     /** What evaluating [part] found. */
     val evaluation: Evaluation get() = resultOf(active).evaluation
@@ -136,6 +150,27 @@ class Session(document: Document, title: String, place: String? = null, private 
 
     private var past: List<Document> by mutableStateOf(emptyList())
     private var future: List<Document> by mutableStateOf(emptyList())
+
+    /**
+     * What opening the document is doing, while its first evaluation runs: reading and making its volumes, then meshing
+     * them, counted; null once it is shown. A large file says so at once, never a silent window.
+     */
+    var opening: String? by mutableStateOf(null)
+        private set
+
+    init {
+        val asked = ++revision
+        evaluating = true
+        val volumes = opened.parts.sumOf { part -> part.features.count { !it.suppressed } }
+        opening = "Making $volumes ${if (volumes == 1) "feature" else "features"}"
+        evaluations.run({ evaluate(opened, previous = null) }) { result ->
+            if (asked != revision) return@run
+            evaluated = result
+            evaluating = false
+            opening = null
+            view.framedOnce()
+        }
+    }
 
     /**
      * The document as a feature was just made, the value it is made around open for typing: that value typed is one
@@ -205,7 +240,7 @@ class Session(document: Document, title: String, place: String? = null, private 
         val own = evaluation.featureBodies[feature].orEmpty()
         val drawn = own.map { (id, body) ->
             scene.body(id.value)?.takeIf { it.body === body }
-                ?: sceneBody(id, body, meshOf(body).first, colourOf(id), evaluation)
+                ?: sceneBody(id, body)
         }
         val around = scene.bodies.filter { BodyId(it.id) !in own }
         return Scene(drawn + around)
@@ -233,37 +268,16 @@ class Session(document: Document, title: String, place: String? = null, private 
         }
         val drawn = own.map { (id, body) ->
             scene.body(id.value)?.takeIf { it.body === body }
-                ?: sceneBody(id, body, meshOf(body).first, colourOf(id), evaluation)
+                ?: sceneBody(id, body)
         }
         return Scene(drawn + around)
     }
 
-    /**
-     * [body] as the view draws it: in the colours [evaluation] gives it, as a file gives its solids theirs, and where it
-     * gives none in [palette], the view's own.
-     */
-    private fun sceneBody(id: BodyId, body: Body, mesh: BodyMesh, palette: Rgb, evaluation: Evaluation): SceneBody {
-        val colours = evaluation.colours[id]
-        return SceneBody(
-            id.value,
-            body,
-            mesh,
-            colours?.body?.let(::rgbOf) ?: palette,
-            colours?.faces.orEmpty().mapValues {
-                rgbOf(it.value)
-            },
-        )
-    }
+    /** [body], made with [id], as the view draws it in the part being edited: see [Painting]. */
+    private fun sceneBody(id: BodyId, body: Body) = painting.sceneBody(id, body, meshOf(body).first)
 
-    private fun rgbOf(colour: Colour) = Rgb(colour.red, colour.green, colour.blue)
-
-    private fun colourOf(body: BodyId) = PALETTE[
-        (colourStart + evaluation.bodies.keys.indexOf(body).coerceAtLeast(0)) %
-            PALETTE.size,
-    ]
-
-    // Each part's colours start further along the palette, so parts side by side tell apart.
-    private val colourStart: Int get() = document.parts.indexOfFirst { it.id == active }.coerceAtLeast(0)
+    /** The colours the part being edited is drawn in: see [Painting]. */
+    internal val painting: Painting get() = resultOf(active).painting
 
     /**
      * Whether what was just made failed as it was made, before anything else changed: then it is not kept, as if never
@@ -339,29 +353,30 @@ class Session(document: Document, title: String, place: String? = null, private 
     /** What evaluating part [part] found, and its bodies as the viewport draws them. */
     fun resultOf(part: PartId): PartResult = evaluated.parts[part] ?: unevaluated
 
-    // A part not evaluated yet, as one just added is until its result comes: nothing in it is known.
-    private val unevaluated by lazy { PartResult(Part(), emptyList(), Evaluator().evaluate(Part()), Scene(emptyList())) }
-
     /**
      * [body]'s mesh for the view, and why any face of it, made by [feature], could not be meshed: such a face is left out of
      * the view, the rest drawn, and the window goes on, where one face the mesher refuses once stopped it.
      */
-    private fun meshOf(body: Body, feature: FeatureId? = null): Pair<BodyMesh, List<Problem>> = when (val whole = tessellator.mesh(body)) {
-        is Outcome.Done -> whole.value to emptyList()
-        is Outcome.Failed -> {
-            val faces = body.faces.map { face -> face to tessellator.mesh(Body(listOf(face))) }
-            val drawn = faces.mapNotNull { (_, mesh) -> (mesh as? Outcome.Done)?.value }
-            val refused = faces.mapNotNull { (face, mesh) ->
-                (mesh as? Outcome.Failed)?.failure?.let { failure ->
-                    Problem(
-                        Message.of("${face.name} cannot be drawn: ") + failure.said,
-                        feature,
-                        at = failure.at,
-                        faces = listOf(face.name),
-                    )
+    private fun meshOf(body: Body, feature: FeatureId? = null): Pair<BodyMesh, List<Problem>> {
+        // A mesher of its own: bodies are meshed at once on several threads, and a mesher keeps what it works on.
+        val tessellator = Tessellator(CHORD_TOLERANCE)
+        return when (val whole = tessellator.mesh(body)) {
+            is Outcome.Done -> whole.value to emptyList()
+            is Outcome.Failed -> {
+                val faces = body.faces.map { face -> face to tessellator.mesh(Body(listOf(face))) }
+                val drawn = faces.mapNotNull { (_, mesh) -> (mesh as? Outcome.Done)?.value }
+                val refused = faces.mapNotNull { (face, mesh) ->
+                    (mesh as? Outcome.Failed)?.failure?.let { failure ->
+                        Problem(
+                            Message.of("${face.name} cannot be drawn: ") + failure.said,
+                            feature,
+                            at = failure.at,
+                            faces = listOf(face.name),
+                        )
+                    }
                 }
+                BodyMesh(drawn.flatMap { it.faces }, drawn.flatMap { it.edges }.distinctBy { it.edge }) to refused
             }
-            BodyMesh(drawn.flatMap { it.faces }, drawn.flatMap { it.edges }.distinctBy { it.edge }) to refused
         }
     }
 
@@ -382,15 +397,47 @@ class Session(document: Document, title: String, place: String? = null, private 
      */
     private fun evaluatePart(document: Document, part: Part, colours: Int, previous: PartResult? = null): PartResult {
         val evaluated = evaluator.evaluate(document, part.id)
-        val before = previous?.meshes.orEmpty()
-        val meshes = evaluated.bodies.entries.associate { (id, body) -> body to (before[body] ?: meshOf(body, id.creator)) }
-        val scene = Scene(
-            evaluated.bodies.entries.mapIndexed { index, (id, body) ->
-                sceneBody(id, body, meshes.getValue(body).first, PALETTE[(colours + index) % PALETTE.size], evaluated)
-            },
-        )
+        val before = previous?.meshes?.byBody.orEmpty()
+        val kept = previous?.meshes?.sources.orEmpty()
+        // What is meshed anew: each body moved from another as that other, once, and each other body itself; all of it
+        // at once, on as many processors as the platform has, each body on its own.
+        val anew = evaluated.bodies.entries.filter { (_, body) -> body !in before }
+        val sourcesWanted = anew.mapNotNull { it.value.motion?.source }.distinct().filter { it !in kept }
+        val plain = anew.filter { it.value.motion == null }
+        val count = sourcesWanted.size + plain.size
+        val done = AtomicInt(0)
+        // While the document opens, each volume meshed is counted where the user sees it.
+        val counted = { if (opening != null) opening = "Meshing ${done.addAndFetch(1)} of $count volumes" }
+        if (opening != null && count > 0) opening = "Meshing 0 of $count volumes"
+        val meshedSources = inParallel(sourcesWanted) { source -> (source to Tessellator(CHORD_TOLERANCE).mesh(source)).also { counted() } }
+        val meshedPlain = inParallel(plain) { (id, body) -> (body to meshOf(body, id.creator)).also { counted() } }.toMap()
+        bodiesMeshed += sourcesWanted.size + plain.size
+        val sources = HashMap<Body, BodyMesh>()
+        meshedSources.forEach { (source, mesh) -> (mesh as? Outcome.Done)?.let { sources[source] = it.value } }
+        val meshes = evaluated.bodies.entries.associate { (id, body) ->
+            body to (
+                before[body] ?: meshedPlain[body] ?: movedMeshOf(body, kept, sources)?.let { it to emptyList() }
+                    ?: meshOf(body, id.creator).also { bodiesMeshed++ }
+                )
+        }
+        // Each part's colours start further along the palette, so parts side by side tell apart.
+        val painting = Painting(part, evaluated, colours, PALETTE)
+        val scene = Scene(evaluated.bodies.entries.map { (id, body) -> painting.sceneBody(id, body, meshes.getValue(body).first) })
         val refused = meshes.values.flatMap { it.second }
-        return PartResult(part, document.parameters, evaluated.withProblems(refused), scene, colours, meshes)
+        return PartResult(part, document.parameters, evaluated.withProblems(refused), scene, colours, Meshes(meshes, sources), painting)
+    }
+
+    /**
+     * [body]'s mesh where it is another body moved rigidly ([Body.motion]), as an element moved or a file's solid placed
+     * is: that body's mesh, from [sources], meshed for this evaluation, or [kept] from the last, moved. Its source is
+     * meshed once however many times and wherever it is placed. Null where it is not moved, or its source has a face
+     * the mesher refuses, which its own meshing names.
+     */
+    private fun movedMeshOf(body: Body, kept: Map<Body, BodyMesh>, sources: MutableMap<Body, BodyMesh>): BodyMesh? {
+        val source = body.motion?.source ?: return null
+        val mesh = sources[source] ?: kept[source] ?: return null
+        sources[source] = mesh
+        return mesh.movedTo(body)
     }
 
     /**
@@ -403,13 +450,21 @@ class Session(document: Document, title: String, place: String? = null, private 
         val evaluation: Evaluation,
         val scene: Scene,
         internal val colours: Int = 0,
-        /** Each body's mesh, with the problems of the faces it could not draw, for the next evaluation to keep. */
-        internal val meshes: Map<Body, Pair<BodyMesh, List<Problem>>> = emptyMap(),
+        /** Each body's mesh and the meshes others are moved from, for the next evaluation to keep. */
+        internal val meshes: Meshes = Meshes(emptyMap(), emptyMap()),
+        /** The colours its volumes are drawn in. */
+        internal val painting: Painting = Painting(part, evaluation, colours, PALETTE),
     ) {
         internal val inPlace = HashMap<ElementId, Scene>()
         internal val inOperation = HashMap<FeatureId, Scene>()
         internal val tools = HashMap<FeatureId, SceneBody>()
     }
+
+    /**
+     * A part's meshes: [byBody], each body's, with the problems of the faces it could not draw, and [sources], those of
+     * the bodies others are moved from.
+     */
+    internal class Meshes(val byBody: Map<Body, Pair<BodyMesh, List<Problem>>>, val sources: Map<Body, BodyMesh>)
 
     /** Every part's result, and how long the run that made them took. */
     private class Evaluated(val parts: Map<PartId, PartResult>, val time: Duration)

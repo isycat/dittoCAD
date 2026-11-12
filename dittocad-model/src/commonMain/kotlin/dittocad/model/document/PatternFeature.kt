@@ -1,0 +1,19 @@
+package dittocad.model.document
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+/**
+ * Copies of the volume feature [source] made or acted with, or of [body] as every other feature leaves it where one
+ * is named ([source] made it), [count] in all with the source's own, each moved one more step of [placement] than
+ * the last, acting as [operation] says: new bodies, or added to, cut from or intersected with the bodies they meet.
+ */
+@Serializable
+@SerialName("pattern")
+data class PatternFeature(
+    val source: FeatureId,
+    val placement: Placement,
+    val count: String = "2",
+    override val operation: Operation = Operation.NewBody,
+    val body: BodyId? = null,
+) : FeatureDefinition

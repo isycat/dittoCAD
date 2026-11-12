@@ -11,6 +11,8 @@ import dittocad.code.Span
 import dittocad.code.Suggestions
 import dittocad.code.units.Quantity
 import dittocad.model.document.BodyId
+import dittocad.model.document.CodeFeature
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
@@ -43,11 +45,11 @@ class ThrownTest {
     }
 
     private fun block(at: String) =
-        FeatureDefinition.Extrude(ProfileDefinition.Rectangle("20 mm", "10 mm"), "10 mm", origin = listOf(at, "0 mm", "0 mm"))
+        ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "10 mm"), "10 mm", origin = listOf(at, "0 mm", "0 mm"))
 
     private fun assertItsOwnProblem(thrown: () -> Exception, says: String) {
         val (plated, plate) = Part().adding("plate", block("0 mm"))
-        val (coded, code) = plated.adding("faulty", FeatureDefinition.Code("anything", Operation.Cut()))
+        val (coded, code) = plated.adding("faulty", CodeFeature("anything", Operation.Cut()))
         val (part, after) = coded.adding("after", block("40 mm"))
         val evaluator = Evaluator(scripts = Throwing(thrown))
         val evaluation = evaluator.evaluate(part)

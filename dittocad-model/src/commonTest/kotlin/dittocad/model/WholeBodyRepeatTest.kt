@@ -6,10 +6,13 @@ import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
@@ -26,14 +29,14 @@ import kotlin.test.assertTrue
 /** A pattern or a mirror of a whole body: the body as every other feature leaves it, wherever the repeat is listed. */
 class WholeBodyRepeatTest {
     /** A 30 x 20 x 5 plate from x = 10. */
-    private val plate = FeatureDefinition.Extrude(
+    private val plate = ExtrudeFeature(
         ProfileDefinition.Rectangle("30 mm", "20 mm"),
         "5 mm",
         origin = listOf("10 mm", "0 mm", "0 mm"),
     )
 
     /** A hole of radius 3 mm through the plate at (25, 10). */
-    private val hole = FeatureDefinition.Extrude(
+    private val hole = ExtrudeFeature(
         ProfileDefinition.Circle("3 mm"),
         "5 mm",
         origin = listOf("25 mm", "10 mm", "0 mm"),
@@ -55,7 +58,7 @@ class WholeBodyRepeatTest {
     @Test
     fun aMirrorListedBeforeTheHoleStillReflectsThePlateWithIt() {
         val part = Part().adding("plate", plate).first
-            .adding("image", FeatureDefinition.Mirror(FeatureId("F1"), PlaneReference.Principal(), body = BodyId("F1"))).first
+            .adding("image", MirrorFeature(FeatureId("F1"), PlaneReference.Principal(), body = BodyId("F1"))).first
             .adding("hole", hole).first
         val evaluation = evaluate(part)
         assertNear(drilled, volume(evaluation, "F1"), "the plate drilled")
@@ -68,13 +71,13 @@ class WholeBodyRepeatTest {
     @Test
     fun aPatternOfTheWholeBodyRepeatsItsHoleAndAFeaturesVolumeDoesNot() {
         val whole = Part().adding("plate", plate).first.adding("hole", hole).first
-            .adding("row", FeatureDefinition.Pattern(FeatureId("F1"), Placement.Along(Axis.Y, "30 mm"), "3", body = BodyId("F1"))).first
+            .adding("row", PatternFeature(FeatureId("F1"), Placement.Along(Axis.Y, "30 mm"), "3", body = BodyId("F1"))).first
         val evaluation = evaluate(whole)
         assertNear(drilled, volume(evaluation, "F3/2"), "the second plate drilled")
         assertNear(drilled, volume(evaluation, "F3/3"), "the third plate drilled")
         val made = evaluate(
             Part().adding("plate", plate).first.adding("hole", hole).first
-                .adding("row", FeatureDefinition.Pattern(FeatureId("F1"), Placement.Along(Axis.Y, "30 mm"), "3")).first,
+                .adding("row", PatternFeature(FeatureId("F1"), Placement.Along(Axis.Y, "30 mm"), "3")).first,
         )
         assertNear(30.0 * 20.0 * 5.0, volume(made, "F3/2"), "what the plate's feature made has no hole")
     }
@@ -82,7 +85,7 @@ class WholeBodyRepeatTest {
     @Test
     fun aBodyThatIsNotThereIsAProblemAndAWholeBodyRepeatReadsBackAsWritten() {
         val (part, mirror) = Part().adding("plate", plate).first
-            .adding("image", FeatureDefinition.Mirror(FeatureId("F1"), PlaneReference.Principal(), body = BodyId("F1/gone")))
+            .adding("image", MirrorFeature(FeatureId("F1"), PlaneReference.Principal(), body = BodyId("F1/gone")))
         val problem = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(part).outcomes[mirror]).problem
         assertTrue("the volume it repeats, \"gone\", is not there" in problem.message, problem.message)
         assertEquals(part, DocumentFormat.decode(DocumentFormat.encode(Document.of(part))).parts.single())

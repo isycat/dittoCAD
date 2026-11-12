@@ -6,6 +6,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 
 /**
@@ -128,8 +129,18 @@ class Face(val surface: Surface, val forward: Boolean, val loops: List<Loop>, va
     override fun toString(): String = "Face($name, $surface, forward=$forward, loops=${loops.size})"
 }
 
-/** A solid: closed oriented faces, in one or more connected shells. An empty body is a valid result of a Boolean. */
-class Body(val faces: List<Face>) {
+/**
+ * How a body was made from [source] by a rigid [transform] alone, its faces perhaps renamed: its faces, edges and
+ * vertices are the source's, in the same order, moved. What is worked out from the source's shape, as its display
+ * mesh, holds for it moved.
+ */
+class Motion(val source: Body, val transform: Transform)
+
+/**
+ * A solid: closed oriented faces, in one or more connected shells. An empty body is a valid result of a Boolean. One
+ * made by moving another rigidly says so in its [motion].
+ */
+class Body(val faces: List<Face>, val motion: Motion? = null) {
     val edges: List<Edge> by cached { faces.flatMap(Face::edges).distinct() }
 
     val vertices: List<Vertex> by cached {

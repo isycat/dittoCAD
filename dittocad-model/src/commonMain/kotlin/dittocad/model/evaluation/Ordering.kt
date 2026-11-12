@@ -1,20 +1,29 @@
 package dittocad.model.evaluation
 
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Cutting
 import dittocad.model.document.Datum
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.ShellFeature
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.TargetScope
 import dittocad.model.document.repeated
 import dittocad.model.document.repeatedBody
@@ -38,11 +47,11 @@ private val Feature.effect: Effect
         when (definition.operation) {
             Operation.NewBody -> Effect.CREATES
             null -> when (definition) {
-                is FeatureDefinition.FaceMove -> Effect.ADDS
-                is FeatureDefinition.Blend -> Effect.BLENDS
-                is FeatureDefinition.Construction -> if (cutting == null) Effect.CREATES else Effect.SPLITS
-                is FeatureDefinition.Draft -> Effect.DRAFTS
-                is FeatureDefinition.Shell -> Effect.SHELLS
+                is FaceMoveFeature -> Effect.ADDS
+                is BlendFeature -> Effect.BLENDS
+                is ConstructionFeature -> if (cutting == null) Effect.CREATES else Effect.SPLITS
+                is DraftFeature -> Effect.DRAFTS
+                is ShellFeature -> Effect.SHELLS
                 else -> Effect.CREATES
             }
             is Operation.Add -> Effect.ADDS
@@ -55,10 +64,10 @@ private val Feature.effect: Effect
 internal val Feature.scope: TargetScope? get() = definition.targets
 
 /** What makes the feature a cutting plane; null for any other feature. */
-internal val Feature.cutting: Cutting? get() = (definition as? FeatureDefinition.Construction)?.cutting
+internal val Feature.cutting: Cutting? get() = (definition as? ConstructionFeature)?.cutting
 
 /** The face a construction plane lies on, where it is one on a face. */
-internal val Feature.planeOn: FaceLink? get() = ((definition as? FeatureDefinition.Construction)?.datum as? Datum.OnFace)?.link
+internal val Feature.planeOn: FaceLink? get() = ((definition as? ConstructionFeature)?.datum as? Datum.OnFace)?.link
 
 /** The face a feature reads as the features made before it leave it: a linked extrusion's, a plane on a face's. */
 internal val Feature.faceRead: FaceLink? get() = link ?: planeOn
@@ -66,13 +75,13 @@ internal val Feature.faceRead: FaceLink? get() = link ?: planeOn
 /** The faces a feature moves where they stand: a press-pull's face, a draft's faces. */
 private val Feature.facesMoved: List<FaceReference>
     get() = when (val definition = definition) {
-        is FeatureDefinition.FaceMove -> listOf(definition.face)
-        is FeatureDefinition.Draft -> definition.faces
+        is FaceMoveFeature -> listOf(definition.face)
+        is DraftFeature -> definition.faces
         else -> emptyList()
     }
 
 /** The face an extrusion's profile is linked to, if it is. */
-internal val Feature.link: FaceLink? get() = ((definition as? FeatureDefinition.Extrude)?.profile as? ProfileDefinition.Face)?.link
+internal val Feature.link: FaceLink? get() = ((definition as? ExtrudeFeature)?.profile as? ProfileDefinition.Face)?.link
 
 /**
  * Features this one reads: the creators of the bodies it lists, those that made and split a face it moves, those that
@@ -81,19 +90,19 @@ internal val Feature.link: FaceLink? get() = ((definition as? FeatureDefinition.
  */
 internal fun Feature.dependencies(): Set<FeatureId> = scope?.include?.map {
     it.creator
-}?.toSet().orEmpty() + (definition as? FeatureDefinition.FaceMove)?.face?.let(::featuresIn).orEmpty() +
-    (definition as? FeatureDefinition.Blend)?.let { blend ->
+}?.toSet().orEmpty() + (definition as? FaceMoveFeature)?.face?.let(::featuresIn).orEmpty() +
+    (definition as? BlendFeature)?.let { blend ->
         blend.edges.flatMap { featuresIn(it.first) + featuresIn(it.second) } + blend.faces.flatMap(::featuresIn) +
             blend.bodies.map { it.creator }
     }.orEmpty() +
     faceRead?.let { featuresIn(FaceReference(it.made)) + it.body.creator }.orEmpty() +
-    listOfNotNull(definition.repeated, ((definition as? FeatureDefinition.Extrude)?.extent as? Extent.UpTo)?.plane) +
+    listOfNotNull(definition.repeated, ((definition as? ExtrudeFeature)?.extent as? Extent.UpTo)?.plane) +
     // An edit of one piece of a split comes after the plane that made it.
-    listOfNotNull((definition as? FeatureDefinition.FaceMove)?.body?.creator) +
-    (definition as? FeatureDefinition.Shell)?.let { shell ->
+    listOfNotNull((definition as? FaceMoveFeature)?.body?.creator) +
+    (definition as? ShellFeature)?.let { shell ->
         shell.open.flatMap(::featuresIn) + shell.bodies.map { it.creator }
     }.orEmpty() +
-    (definition as? FeatureDefinition.Draft)?.faces?.flatMap(::featuresIn).orEmpty() +
+    (definition as? DraftFeature)?.faces?.flatMap(::featuresIn).orEmpty() +
     // What a plane is made from comes first: a face's makers, or a construction plane where it takes a place.
     when (val plane = planeRead) {
         is PlaneReference.Face -> featuresIn(FaceReference(plane.link.made)) + plane.link.body.creator
@@ -105,8 +114,8 @@ internal fun Feature.dependencies(): Set<FeatureId> = scope?.include?.map {
 /** The plane a mirror reflects in or a cut by a plane cuts with; null for any other feature. */
 internal val Feature.planeRead: PlaneReference?
     get() = when (val definition = definition) {
-        is FeatureDefinition.Mirror -> definition.plane
-        is FeatureDefinition.PlaneCut -> definition.plane
+        is MirrorFeature -> definition.plane
+        is PlaneCutFeature -> definition.plane
         else -> null
     }
 
@@ -122,7 +131,7 @@ internal val Feature.faceLinks: List<FaceLink>
     get() = listOfNotNull(
         planeOn,
         link,
-        ((definition as? FeatureDefinition.Extrude)?.extent as? Extent.UpToFace)?.link,
+        ((definition as? ExtrudeFeature)?.extent as? Extent.UpToFace)?.link,
         (planeRead as? PlaneReference.Face)?.link,
     )
 
@@ -141,8 +150,8 @@ internal fun scopeOrder(part: Part, element: ElementId?, alsoNeeds: (Feature) ->
     // Of construction geometry a plane on a face takes a place, where the features before it leave the face, and a
     // cutting plane, which splits the volumes there when it does.
     val active = part.features.filterNot {
-        it.suppressed || it.definition is FeatureDefinition.Sketch ||
-            (it.definition is FeatureDefinition.Construction && it.planeOn == null && it.cutting == null)
+        it.suppressed || it.definition is SketchFeature ||
+            (it.definition is ConstructionFeature && it.planeOn == null && it.cutting == null)
     }
     val byId = active.associateBy { it.id }
     val needs = featureNeeds(part, active, alsoNeeds)
@@ -203,19 +212,19 @@ private fun placers(active: List<Feature>): (Feature) -> List<FeatureId> {
     if (placing.isEmpty()) return { emptyList() }
     fun of(faces: List<Pair<Feature, FaceReference>>, face: String) =
         faces.filter { baseOf(FaceName(it.second.value)) == baseOf(FaceName(face)) }.map { it.first.id }
-    val moves = placing.filter { it.first.definition is FeatureDefinition.FaceMove }
+    val moves = placing.filter { it.first.definition is FaceMoveFeature }
     fun ofFace(face: String) = of(placing, face)
     fun ofBody(body: BodyId) = placing.filter { (feature, face) ->
-        body.creator in featuresIn(face) || (feature.definition as? FeatureDefinition.FaceMove)?.body == body
+        body.creator in featuresIn(face) || (feature.definition as? FaceMoveFeature)?.body == body
     }.map { it.first.id }
     return { feature ->
         when (val definition = feature.definition) {
-            is FeatureDefinition.FaceMove -> emptyList()
-            is FeatureDefinition.Draft -> definition.faces.flatMap { of(moves, it.value) }
-            is FeatureDefinition.Blend ->
+            is FaceMoveFeature -> emptyList()
+            is DraftFeature -> definition.faces.flatMap { of(moves, it.value) }
+            is BlendFeature ->
                 definition.edges.flatMap { ofFace(it.first.value) + ofFace(it.second.value) } +
                     definition.faces.flatMap { ofFace(it.value) } + definition.bodies.flatMap(::ofBody)
-            is FeatureDefinition.Shell -> definition.open.flatMap { ofFace(it.value) } + definition.bodies.flatMap(::ofBody)
+            is ShellFeature -> definition.open.flatMap { ofFace(it.value) } + definition.bodies.flatMap(::ofBody)
             else -> emptyList()
         } + feature.faceLinks.flatMap { ofFace(it.made) }
     }

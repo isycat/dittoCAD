@@ -10,6 +10,7 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.exchange.MeshForm
 import dittocad.model.exchange.OpenedStep
 import dittocad.model.exchange.ReadSketch
@@ -97,6 +98,9 @@ interface PlacedFiles : DocumentFiles {
 
 /** What a command asked of the files, done when the window gets to it. */
 sealed interface FileRequest {
+    /** Whether it opens a file: one at a time, never while another is being opened. */
+    val opens: Boolean get() = this is Open || this is OpenRecent || this is OpenAt
+
     data object Open : FileRequest
 
     data class OpenRecent(val place: String) : FileRequest
@@ -147,8 +151,28 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     /** Why a request could not be done, as the tab in front tells it, until the user dismisses it. */
     val failure: String? get() = workspace.notices.of(workspace.shown)?.takeIf { it.failed }?.text
 
+    /**
+     * What opening a file is doing before its tab opens, stage by stage, told in the tab in front; null while no file is
+     * being opened. While one is, asking to open another does nothing: a slow file is never opened twice.
+     */
+    var opening: String? by mutableStateOf(null)
+        private set
+
     fun request(request: FileRequest) {
+        if (opening != null && request.opens) return
         requests.trySend(request)
+    }
+
+    /** Says [stage] of opening a file in the tab in front, until the next stage, or until [stage] is null. */
+    private fun opening(stage: String?) {
+        val told = opening
+        opening = stage
+        val now = workspace.notices.of(workspace.shown)
+        if (stage != null) {
+            workspace.notices.notify(workspace.shown, Notice(stage, failed = false))
+        } else if (now != null && now.text == told && !now.failed) {
+            workspace.notices.dismiss(workspace.shown)
+        }
     }
 
     /** Does what is requested, in order, for as long as the window that calls it shows. */
@@ -157,6 +181,14 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     }
 
     suspend fun perform(request: FileRequest) {
+        try {
+            performing(request)
+        } finally {
+            if (opening != null) opening(null)
+        }
+    }
+
+    private suspend fun performing(request: FileRequest) {
         try {
             when (request) {
                 FileRequest.Open -> files.pick()?.let { show(it) }
@@ -189,6 +221,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     private suspend fun openAt(place: String) {
         val placed = files as? PlacedFiles ?: return
         workspace.documents.firstOrNull { it.place == place }?.let { open -> return workspace.show(Tab.Part(open)) }
+        opening("Reading ${place.substringAfterLast('/').substringAfterLast('\\')}")
         show(placed.read(place))
     }
 
@@ -276,10 +309,11 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
                 val read = readDxf(file.text, "${file.name}.${file.form.extension}", SketchDefinition())
                 notice = read.notice?.let { "${file.name}: $it" }
                 // A drawing is a sketch of a new part, saved where the user says.
-                Document.of(Part(name = file.name).adding(file.name, FeatureDefinition.Sketch(read.sketch)).first) to null
+                Document.of(Part(name = file.name).adding(file.name, SketchFeature(read.sketch)).first) to null
             }
             FileForm.STL, FileForm.THREE_MF -> throw FileFailure("${file.name} is a mesh, which dittoCAD writes for printing")
             FileForm.STEP, FileForm.STEPX -> {
+                opening("Finding the solids in ${file.name}")
                 var opened = readStep(file)
                 // A .step that carries a document, as one renamed from .stepx to publish it, opens as either (report 299).
                 if (file.form == FileForm.STEP && opened.embedded) {
@@ -291,6 +325,8 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
                 opened.document to file.place?.takeIf { opened.embedded }
             }
         }
+        // The new tab tells how its making and meshing go from here.
+        opening(null)
         val session = Session(document, file.name, place, workspace.evaluations)
         // A document of several parts opens as a whole; one of a single part opens in that part.
         if (session.document.parts.size > 1) session.view.enterPart(null)

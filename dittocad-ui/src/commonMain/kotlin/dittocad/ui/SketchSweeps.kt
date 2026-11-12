@@ -5,6 +5,7 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.PathReference
 import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchFeature
 import kotlin.math.abs
 
 /**
@@ -23,7 +24,7 @@ fun Session.pathIn(sketch: FeatureId): PathReference? {
  * any. The sweep's inspector chooses another.
  */
 fun Session.pathFor(profile: FeatureId): PathReference? {
-    val others = part.features.filter { it.id != profile && it.definition is FeatureDefinition.Sketch }.mapNotNull { pathIn(it.id) }
+    val others = part.features.filter { it.id != profile && it.definition is SketchFeature }.mapNotNull { pathIn(it.id) }
     val plane = evaluation.sketches[profile]?.frame ?: return others.firstOrNull()
     return others.firstOrNull { path ->
         val solved = evaluation.sketches[path.sketch] ?: return@firstOrNull false

@@ -7,6 +7,8 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -30,10 +32,10 @@ class FaceMoveTest {
 
     /** A 70 x 40 x 10 plate, and a slot 10 mm wide through it across its width at x = 30, splitting its top in two. */
     private val slotted = Part()
-        .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "10 mm")).first
+        .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("70 mm", "40 mm"), "10 mm")).first
         .adding(
             "slot",
-            FeatureDefinition.Extrude(
+            ExtrudeFeature(
                 ProfileDefinition.Rectangle("10 mm", "40 mm"),
                 "-20 mm",
                 origin = listOf("30 mm", "0 mm", "15 mm"),
@@ -60,7 +62,7 @@ class FaceMoveTest {
 
     @Test
     fun aWholeFacePulledOutGrowsItsBodyAndPushedInShrinksIt() {
-        val block = Part().adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first
+        val block = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first
         val pulled = evaluate(block.pressingOrPulling(FaceName("F1.top"), "5 mm").first)
         assertNear(40.0 * 40.0 * 25.0, volume(pulled), "pulled up 5 mm")
         val pushed = evaluate(block.pressingOrPulling(FaceName("F1.top"), "-5 mm").first)
@@ -90,12 +92,12 @@ class FaceMoveTest {
     @Test
     fun aPieceIsMovedAfterTheFeatureThatSplitItWhicheverWasAddedFirst() {
         val left = topPieces(evaluate(slotted)).first().name
-        val plateOnly = Part().adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "10 mm")).first
+        val plateOnly = Part().adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("70 mm", "40 mm"), "10 mm")).first
         val (withPull, pull) = plateOnly.pressingOrPulling(left, "-4 mm")
         val document = withPull.adding("slot", slotted.feature(FeatureId("F2")).definition).first
         // The slot is F3 here, so the piece's name, which names the slot's face as F2, is renamed to match.
         val renamed = document.updating(pull) {
-            it.copy(definition = FeatureDefinition.FaceMove(FaceReference(left.value.replace("F2.", "F3.")), "-4 mm"))
+            it.copy(definition = FaceMoveFeature(FaceReference(left.value.replace("F2.", "F3.")), "-4 mm"))
         }
         val evaluation = evaluate(renamed)
         assertTrue(evaluation.order.indexOf(FeatureId("F3")) < evaluation.order.indexOf(pull), "${evaluation.order}")

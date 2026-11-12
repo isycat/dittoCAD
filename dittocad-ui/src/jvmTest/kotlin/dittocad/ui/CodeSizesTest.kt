@@ -13,6 +13,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.CodeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.viewport.Annotation
@@ -31,7 +32,7 @@ class CodeSizesTest {
     private val workspace = Workspace(sample)
     private val block = FeatureId("F2")
 
-    private fun source() = (sample.part.feature(block).definition as FeatureDefinition.Code).source
+    private fun source() = (sample.part.feature(block).definition as CodeFeature).source
 
     private fun face(normal: Vec3, at: Vec3) = sample.view.shown.faces.first {
         it.body.startsWith("F2") && it.face.surface is Plane && it.face.normalAt(at).distanceTo(normal) < 1e-9 &&

@@ -19,8 +19,9 @@ import dittocad.kernel.topology.Vertex
  * that stays, along a rail, that face goes on past the rail; every other edge of it shrinks to a point. So a fillet,
  * with a rail either side, closes to one edge between the two faces it rounded, as sharp as before it was rounded; a
  * corner's ball, a hole or a pin, with no rail, closes to a point, and a loop or a face left with no edge goes with it.
+ * A flat face closes the same way, its rails given by [railOf]: the edges whose ends have not passed each other.
  */
-internal class Collapse(private val body: Body, private val closing: Set<Face>) {
+internal class Collapse(private val body: Body, private val closing: Set<Face>, private val railOf: ((Face, Edge) -> Boolean)? = null) {
     private val facesOf: Map<Edge, List<Face>> =
         body.faces.flatMap { face -> face.loops.flatMap { loop -> loop.coedges.map { it.edge to face } } }
             .groupBy({ it.first }, { it.second })
@@ -84,7 +85,10 @@ internal class Collapse(private val body: Body, private val closing: Set<Face>) 
 
     private fun close(face: Face) {
         val coedges = face.loops.flatMap { it.coedges }
-        val along = coedges.filter { isRail(face, it.edge) }
+        // With one rail alone the face closes to a point on it, and the rail with it: a fillet's corner piece between a
+        // face that stays and fillets that close.
+        val along = coedges.filter { coedge -> railOf?.invoke(face, coedge.edge) ?: isRail(face, coedge.edge) }
+            .let { rails -> if (rails.size == 1) emptyList() else rails }
         coedges.filterNot { it in along }.forEach { coedge ->
             shrunk += coedge.edge
             join(coedge.startVertex, coedge.endVertex)

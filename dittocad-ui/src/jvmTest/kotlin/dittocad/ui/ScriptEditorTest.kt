@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.isycat.compose.code.CodeThemes
 import com.isycat.compose.code.colorOf
 import dittocad.code.kotlin.KotlinScripts
+import dittocad.model.document.CodeFeature
 import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
 import kotlin.test.Test
@@ -85,7 +86,7 @@ class ScriptEditorTest {
     @Test
     fun codeTypedAndNotRunIsKeptWhileTheSelectionMovesAway() = runComposeUiTest {
         val source = "val size by param(40.mm)\nvolume(\"b\", box(size, size, size))\n"
-        val (part, id) = dittocad.model.document.Part().adding("b", dittocad.model.document.FeatureDefinition.Code(source))
+        val (part, id) = dittocad.model.document.Part().adding("b", dittocad.model.document.CodeFeature(source))
         val session = Session(part, "code")
         session.view.select(Selection.Feature(id))
         setContent { DittoTheme { InspectorContent(session) } }
@@ -98,7 +99,7 @@ class ScriptEditorTest {
         waitForIdle()
         val shown = field.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
         assertTrue(shown.contains("// later"), "the code typed is there again: $shown")
-        assertEquals(source, (session.part.feature(id).definition as dittocad.model.document.FeatureDefinition.Code).source, "not run")
+        assertEquals(source, (session.part.feature(id).definition as dittocad.model.document.CodeFeature).source, "not run")
     }
 
     @Test
@@ -239,6 +240,30 @@ class ScriptEditorTest {
         waitForIdle()
         assertEquals(TextRange(4, 5), value.selection)
         assertTrue(!UndeliveredKeys.deliver("Alt+K"), "keys not its own are left to others")
+    }
+
+    @Test
+    fun cuttingWithSeveralCaretsTakesEachAndPastesAPieceAtEach() = runComposeUiTest {
+        var value by mutableStateOf(TextFieldValue("val ab = ab", TextRange(4)))
+        setContent {
+            DittoTheme {
+                ScriptEditor(value, { value = it }, scripts, emptyMap(), oneDarkPro, run = {}, Modifier.fillMaxWidth().height(220.dp))
+            }
+        }
+        val field = onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(SCRIPT_EDITOR)))
+        field.requestFocus()
+        waitForIdle()
+        repeat(2) {
+            field.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.J) } }
+            waitForIdle()
+        }
+        field.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.X) } }
+        waitForIdle()
+        assertEquals("val  = ", value.text, "both cut")
+        // What the clipboard holds, a line each, pasted back: a piece at each caret.
+        field.performTextInput("ab\nab")
+        waitForIdle()
+        assertEquals("val ab = ab", value.text)
     }
 
     private fun androidx.compose.ui.test.SemanticsNodeInteraction.assertExistsUnmerged() = assertTrue(

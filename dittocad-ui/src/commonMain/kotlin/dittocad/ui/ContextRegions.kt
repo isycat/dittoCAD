@@ -11,16 +11,19 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import dittocad.kernel.math.Vec2
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RevolveFeature
+import dittocad.model.document.SweepFeature
 import dittocad.viewport.Camera
 
 /** The regions of a sketch [definition] sweeps, where it sweeps a sketch's: an extrusion's, a revolve's, a sweep's. */
 internal fun profileOf(definition: FeatureDefinition): ProfileDefinition.Sketched? = when (definition) {
-    is FeatureDefinition.Extrude -> definition.profile
-    is FeatureDefinition.Revolve -> definition.profile
-    is FeatureDefinition.Sweep -> definition.profile
+    is ExtrudeFeature -> definition.profile
+    is RevolveFeature -> definition.profile
+    is SweepFeature -> definition.profile
     else -> null
 } as? ProfileDefinition.Sketched
 
@@ -29,9 +32,9 @@ internal fun Session.regionsIn(profile: ProfileDefinition.Sketched): List<String
     profile.regions ?: evaluation.sketches[profile.sketch]?.let(::regionsOf)?.map { it.name }.orEmpty()
 
 internal fun withProfile(definition: FeatureDefinition, profile: ProfileDefinition.Sketched): FeatureDefinition = when (definition) {
-    is FeatureDefinition.Extrude -> definition.copy(profile = profile)
-    is FeatureDefinition.Revolve -> definition.copy(profile = profile)
-    is FeatureDefinition.Sweep -> definition.copy(profile = profile)
+    is ExtrudeFeature -> definition.copy(profile = profile)
+    is RevolveFeature -> definition.copy(profile = profile)
+    is SweepFeature -> definition.copy(profile = profile)
     else -> definition
 }
 

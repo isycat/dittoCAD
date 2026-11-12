@@ -137,7 +137,7 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
                         FileTypesBar(workspace.fileTypes)
                         when (val tab = workspace.shown) {
                             is Tab.Part -> key(tab.session) { PartScreen(workspace, tab.session) }
-                            is Tab.Start -> StartPage(workspace, Modifier.weight(1f))
+                            Tab.Start -> StartPage(workspace, Modifier.weight(1f))
                             Tab.Settings -> SettingsPage(workspace, Modifier.weight(1f))
                         }
                     }

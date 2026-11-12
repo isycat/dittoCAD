@@ -18,10 +18,17 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.DraftFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Operation
+import dittocad.model.document.ShellFeature
+import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.cuts
 
 /**
@@ -31,13 +38,13 @@ import dittocad.model.evaluation.cuts
  * geometry its shape; what reshapes a volume in place its own icon.
  */
 fun iconOf(feature: Feature): ImageVector = when (val definition = feature.definition) {
-    is FeatureDefinition.Sketch -> Icons.Outlined.Draw
-    is FeatureDefinition.Construction -> iconOf(definition.datum)
-    is FeatureDefinition.FaceMove -> iconOf(if (definition.cuts) Operation.Cut() else Operation.Add())
-    is FeatureDefinition.Shell -> Icons.Outlined.Inventory2
-    is FeatureDefinition.Draft -> Icons.Outlined.Details
-    is FeatureDefinition.Blend -> if (definition.shape == BlendShape.CHAMFER) Icons.Outlined.ChangeHistory else Icons.Outlined.RoundedCorner
-    is FeatureDefinition.Imported -> Icons.Outlined.ViewInAr
+    is SketchFeature -> Icons.Outlined.Draw
+    is ConstructionFeature -> iconOf(definition.datum)
+    is FaceMoveFeature -> iconOf(if (definition.cuts) Operation.Cut() else Operation.Add())
+    is ShellFeature -> Icons.Outlined.Inventory2
+    is DraftFeature -> Icons.Outlined.Details
+    is BlendFeature -> if (definition.shape == BlendShape.CHAMFER) Icons.Outlined.ChangeHistory else Icons.Outlined.RoundedCorner
+    is ImportedFeature -> Icons.Outlined.ViewInAr
     else -> iconOf(definition.operation)
 }
 
@@ -51,7 +58,7 @@ fun iconOf(operation: Operation?): ImageVector = when (operation) {
 
 /** What [feature] does to the volumes, in a word, for its icon: "New volume", "Add", "Cut", "Intersect"; null where it has no operation. */
 fun wordOf(feature: Feature): String? = when (feature.definition.operation) {
-    null -> (feature.definition as? FeatureDefinition.FaceMove)?.let { if (it.cuts) "Cut" else "Add" }
+    null -> (feature.definition as? FaceMoveFeature)?.let { if (it.cuts) "Cut" else "Add" }
     is Operation.Add -> "Add"
     is Operation.Cut -> "Cut"
     is Operation.Intersect -> "Intersect"
@@ -67,10 +74,10 @@ fun wordOf(feature: Feature): String? = when (feature.definition.operation) {
 fun tintOf(feature: Feature): Color {
     val colors = MaterialTheme.colorScheme
     return when (val definition = feature.definition) {
-        is FeatureDefinition.Sketch -> colors.primary
-        is FeatureDefinition.Construction -> if (definition.cutting != null) colors.error else Constructing
-        is FeatureDefinition.Imported -> Included
-        is FeatureDefinition.FaceMove -> if (definition.cuts) colors.error else Included
+        is SketchFeature -> colors.primary
+        is ConstructionFeature -> if (definition.cutting != null) colors.error else Constructing
+        is ImportedFeature -> Included
+        is FaceMoveFeature -> if (definition.cuts) colors.error else Included
         else -> when (definition.operation) {
             null -> colors.onSurfaceVariant
             is Operation.Cut, is Operation.Intersect -> colors.error

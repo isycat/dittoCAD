@@ -3,9 +3,11 @@ package dittocad.ui
 import androidx.compose.ui.geometry.Offset
 import dittocad.model.document.Axis
 import dittocad.model.document.Document
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
 import dittocad.viewport.Camera
@@ -16,20 +18,23 @@ import dittocad.viewport.Painter
 import dittocad.viewport.Picking
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
+import dittocad.viewport.Work
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * What the window does with a part grows no faster than the part (owner report 276): each step is timed on a part of
- * plates with holes and on one with four times the holes, and must take less than [LIMIT] times as long, where a step
- * that grows with the square of the faces would take sixteen.
+ * What the window does with a part grows no faster than the part (owner report 276): each step's work, as the objects
+ * doing it count it, is counted on a part of plates with holes and on one with four times the holes, and must grow by
+ * less than [SLACK] times as much as the faces do, where a step that grows with the square of the faces would grow by
+ * four times as much. Work is counted, not timed, so neither the machine nor its load can move the result; the times
+ * are printed beside it, and never judged.
  */
 class ScalingTest {
     /** [PLATES] plates, each a volume with a hole through it and a pattern of [holes] of that hole. */
     private fun part(holes: Int): Part = (0 until PLATES).fold(Part()) { part, k ->
         val (plated, _) = part.adding(
             "plate $k",
-            FeatureDefinition.Extrude(
+            ExtrudeFeature(
                 ProfileDefinition.Rectangle("${holes * PITCH + 2} mm", "20 mm"),
                 "10 mm",
                 origin = listOf("0 mm", "${k * ACROSS} mm", "0 mm"),
@@ -37,43 +42,57 @@ class ScalingTest {
         )
         val (holed, cut) = plated.adding(
             "hole $k",
-            FeatureDefinition.Extrude(
+            ExtrudeFeature(
                 ProfileDefinition.Circle("3 mm"),
                 "30 mm",
                 origin = listOf("5 mm", "${k * ACROSS + 10} mm", "-10 mm"),
                 operation = Operation.Cut(),
             ),
         )
-        holed.adding("holes $k", FeatureDefinition.Pattern(cut, Placement.Along(Axis.X, "$PITCH mm"), "$holes", Operation.Cut())).first
+        holed.adding("holes $k", PatternFeature(cut, Placement.Along(Axis.X, "$PITCH mm"), "$holes", Operation.Cut())).first
     }
 
-    /**
-     * One step of the window's on [shown], made ready outside the timing; the step itself is what is timed. Where its
-     * work is counted, by [amount] of it, the time is taken per unit of that work, and the work must grow no faster than
-     * the part.
-     */
-    private class Step(val name: String, val amount: ((Scene) -> Int)? = null, val ready: (Scene) -> () -> Unit)
+    /** One step of the window's on [shown], made ready outside what is counted; each run gives the work it did. */
+    private class Step(val name: String, val ready: (Scene) -> () -> Long)
 
     private val steps = listOf(
-        Step("number every face") { shown -> { Scene(shown.bodies).let { fresh -> fresh.faces.forEach { fresh.idOf(it) } } } },
-        Step("find the pickable edges and corners") { shown -> { Pickables(shown) } },
-        Step("make the picking") { shown -> { Picking(shown) } },
+        Step("number every face") { shown ->
+            {
+                val fresh = Scene(shown.bodies)
+                fresh.faces.forEach { fresh.idOf(it) }
+                fresh.work.count
+            }
+        },
+        Step("find the pickable edges and corners") { shown -> { Pickables(shown).work.count } },
+        Step("make the picking") { shown -> { Picking(shown).work.count } },
         // The aim is made anew whenever the camera moves.
         Step("aim and pick under the pointer") { shown ->
             val picking = Picking(shown)
             val pickables = Pickables(shown)
             val middle = Offset(SIZE.first / 2f, SIZE.second / 2f)
             val camera = framed(shown)
-            ({ pickables.pickAt(middle, Aim(shown, picking, camera, SIZE, SNAP), { true }, SNAP, SNAP) })
+            val pick = { pickables.pickAt(middle, Aim(shown, picking, camera, SIZE, SNAP), { true }, SNAP, SNAP) }
+            ({ counted(shown.work, picking.work, pickables.work) { pick() } })
         },
         Step("find every face picked again after an edit") { shown ->
             val all = Selection.Faces(shown.faces)
             val pickables = Pickables(shown)
-            ({ foundAgain(all, Scene(shown.bodies)) { pickables } })
+            val again = {
+                val fresh = Scene(shown.bodies)
+                counted(fresh.work, pickables.work) { foundAgain(all, fresh) { pickables } }
+            }
+            again
         },
-        // Per triangle painted: a bigger frame outgrows the processor's caches, which slows each triangle less than twice.
-        Step("paint a view", amount = { shown -> paint(shown)().faces.size }) { shown -> paint(shown).let { painting -> { painting() } } },
+        // Each triangle painted is a unit of work.
+        Step("paint a view") { shown -> paint(shown).let { painting -> { painting().faces.size.toLong() } } },
     )
+
+    /** The work [block] does, as [works] count it. */
+    private fun counted(vararg works: Work, block: () -> Unit): Long {
+        val before = works.sumOf { it.count }
+        block()
+        return works.sumOf { it.count } - before
+    }
 
     /** Painting the whole of [shown], made ready. */
     private fun paint(shown: Scene): () -> Painted {
@@ -88,7 +107,8 @@ class ScalingTest {
     /** A camera that shows the whole of [shown], as the window does when a part opens, so each part is seen whole. */
     private fun framed(shown: Scene) = Camera.framing(shown.bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) })
 
-    private fun best(block: () -> Unit): Double {
+    /** The quickest of [RUNS] runs of [block] after [WARMUPS], in milliseconds, for the report alone. */
+    private fun best(block: () -> Long): Double {
         repeat(WARMUPS) { block() }
         return (0 until RUNS).minOf {
             val start = System.nanoTime()
@@ -103,34 +123,21 @@ class ScalingTest {
         val large = Session(Document.of(part(HOLES * GROWTH)), "large")
         val faces = small.view.shown.faces.size to large.view.shown.faces.size
         assertTrue(faces.second >= faces.first * (GROWTH - 1), "the large part has $faces faces")
+        val faceGrowth = faces.second.toDouble() / faces.first
         val grown = steps.map { step ->
             val (few, many) = listOf(small, large).map { step.ready(it.view.shown) }
-            // Both warmed before either is timed, so the first timed is not the one the JIT is still compiling.
-            repeat(WARMUPS) {
-                few()
-                many()
-            }
-            val work = step.amount?.let { amount -> listOf(small, large).map { amount(it.view.shown).toDouble() } }
-            val workGrowth = work?.let { it[1] / it[0] } ?: 1.0
-            assertTrue(workGrowth < LIMIT, "${step.name}: its work grows $workGrowth times, $work")
-            // Timed again, up to [ATTEMPTS] times, while it seems to grow too fast: a busy machine slows a run, never speeds one.
-            fun timed(): Triple<String, Double, String> {
-                val (fewMillis, manyMillis) = best(few) to best(many)
-                val per = if (work == null) "" else ", per unit of work"
-                val ratio = manyMillis / fewMillis.coerceAtLeast(FLOOR) / workGrowth * (if (work == null) 1.0 else GROWTH.toDouble())
-                return Triple(step.name, ratio, "%.3f to %.3f ms%s".format(fewMillis, manyMillis, per))
-            }
-            val limit = if (work == null) LIMIT else WORK_LIMIT
-            var kept = timed()
-            repeat(ATTEMPTS - 1) { if (kept.second >= limit) timed().let { if (it.second < kept.second) kept = it } }
-            Triple(kept, limit, kept.second < limit)
+            val work = few() to many()
+            assertTrue(work.first > 0, "${step.name}: no work is counted")
+            val growth = work.second.toDouble() / work.first / faceGrowth
+            val times = "%.3f to %.3f ms".format(best(few), best(many))
+            Triple(step.name, growth, "${work.first} to ${work.second} steps of work ($times)")
         }
         val triangles = listOf(small, large).map { DepthOrder.of(it.view.shown).triangleCount }
-        val report = grown.joinToString("\n") { (timing, limit, _) ->
-            "  ${timing.first}: ${"%.1f".format(timing.second)} times of ${"%.0f".format(limit)} at most, ${timing.third}"
+        val report = grown.joinToString("\n") { (name, growth, detail) ->
+            "  $name: ${"%.2f".format(growth)} times the faces' growth, of ${"%.1f".format(SLACK)} at most: $detail"
         }
         println("Four times the holes (${faces.first} to ${faces.second} faces, $triangles triangles):\n$report")
-        assertTrue(grown.all { it.third }, "a step grows faster than the part:\n$report")
+        assertTrue(grown.all { it.second < SLACK }, "a step's work grows faster than the part:\n$report")
     }
 
     private companion object {
@@ -143,19 +150,11 @@ class ScalingTest {
         const val LINE_WIDTH = 1.5
         const val TURN = 1e-3
         val SIZE = 1600 to 1000
-        const val WARMUPS = 5
-        const val RUNS = 7
-        const val ATTEMPTS = 3
+        const val WARMUPS = 3
+        const val RUNS = 5
 
-        // Linear growth is four times; quadratic, sixteen. Eight allows for a loaded machine and n log n.
-        const val LIMIT = 8.0
-
-        // Work counted is timed per unit of it, as if it grew four times: a frame four times the size outgrows the
-        // processor's caches and slows each unit of work by up to twice, so twelve; four times slower per unit is sixteen.
-        const val WORK_LIMIT = 12.0
-
-        // A step quicker than this on the small part is timed against this, so timer noise cannot make a ratio.
-        const val FLOOR = 0.05
+        // Work growing as the faces do is 1; as their square, about four. One and a half allows for n log n.
+        const val SLACK = 1.5
         const val NANOS_PER_MILLI = 1e6
     }
 }

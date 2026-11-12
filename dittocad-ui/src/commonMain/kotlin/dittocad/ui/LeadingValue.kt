@@ -1,11 +1,25 @@
 package dittocad.ui
 
 import androidx.compose.runtime.compositionLocalOf
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
+import dittocad.model.document.CodeFeature
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Document
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImportedFeature
+import dittocad.model.document.MirrorFeature
+import dittocad.model.document.PatternFeature
+import dittocad.model.document.PlaneCutFeature
+import dittocad.model.document.RevolveFeature
+import dittocad.model.document.ShellFeature
+import dittocad.model.document.SketchFeature
+import dittocad.model.document.SweepFeature
 
 /**
  * The value a feature is made around, open for typing as it is made: the [field] of [feature], where on the model its
@@ -18,15 +32,15 @@ data class Opening(val feature: FeatureId, val field: SizeField, val onModel: Bo
  * extrusion's depth, a shell's walls, a draft's or a revolve's angle, a pattern's count; null for one made without.
  */
 internal fun leadingSize(definition: FeatureDefinition): SizeField? = when (definition) {
-    is FeatureDefinition.Extrude -> SizeField.DISTANCE.takeIf { definition.extent == Extent.Distance }
-    is FeatureDefinition.FaceMove -> SizeField.DISTANCE
-    is FeatureDefinition.Pattern -> SizeField.COUNT
-    is FeatureDefinition.Revolve -> SizeField.ANGLE
-    is FeatureDefinition.Shell -> SizeField.THICKNESS
-    is FeatureDefinition.Draft -> SizeField.ANGLE
-    is FeatureDefinition.Blend -> if (definition.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
-    is FeatureDefinition.Code, is FeatureDefinition.Mirror, is FeatureDefinition.Sweep, is FeatureDefinition.PlaneCut,
-    is FeatureDefinition.Construction, is FeatureDefinition.Sketch, is FeatureDefinition.Imported,
+    is ExtrudeFeature -> SizeField.DISTANCE.takeIf { definition.extent == Extent.Distance }
+    is FaceMoveFeature -> SizeField.DISTANCE
+    is PatternFeature -> SizeField.COUNT
+    is RevolveFeature -> SizeField.ANGLE
+    is ShellFeature -> SizeField.THICKNESS
+    is DraftFeature -> SizeField.ANGLE
+    is BlendFeature -> if (definition.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
+    is CodeFeature, is MirrorFeature, is SweepFeature, is PlaneCutFeature,
+    is ConstructionFeature, is SketchFeature, is ImportedFeature,
     -> null
 }
 
@@ -60,25 +74,25 @@ internal fun Session.valuesOnly(feature: FeatureId, next: Document): Boolean {
 
 /** The value a feature of [definition] is made around, as written; null for one made without. */
 private fun leadingValue(definition: FeatureDefinition): String? = when (definition) {
-    is FeatureDefinition.Extrude -> definition.distance
-    is FeatureDefinition.FaceMove -> definition.distance
-    is FeatureDefinition.Pattern -> definition.count
-    is FeatureDefinition.Revolve -> definition.angle
-    is FeatureDefinition.Shell -> definition.thickness
-    is FeatureDefinition.Draft -> definition.angle
-    is FeatureDefinition.Blend -> definition.size
+    is ExtrudeFeature -> definition.distance
+    is FaceMoveFeature -> definition.distance
+    is PatternFeature -> definition.count
+    is RevolveFeature -> definition.angle
+    is ShellFeature -> definition.thickness
+    is DraftFeature -> definition.angle
+    is BlendFeature -> definition.size
     else -> null
 }.takeIf { leadingSize(definition) != null }
 
 /** [definition] with the value it is made around written [value]. */
 private fun withLeadingValue(definition: FeatureDefinition, value: String): FeatureDefinition = when (definition) {
-    is FeatureDefinition.Extrude -> definition.copy(distance = value)
-    is FeatureDefinition.FaceMove -> definition.copy(distance = value)
-    is FeatureDefinition.Pattern -> definition.copy(count = value)
-    is FeatureDefinition.Revolve -> definition.copy(angle = value)
-    is FeatureDefinition.Shell -> definition.copy(thickness = value)
-    is FeatureDefinition.Draft -> definition.copy(angle = value)
-    is FeatureDefinition.Blend -> definition.copy(size = value)
+    is ExtrudeFeature -> definition.copy(distance = value)
+    is FaceMoveFeature -> definition.copy(distance = value)
+    is PatternFeature -> definition.copy(count = value)
+    is RevolveFeature -> definition.copy(angle = value)
+    is ShellFeature -> definition.copy(thickness = value)
+    is DraftFeature -> definition.copy(angle = value)
+    is BlendFeature -> definition.copy(size = value)
     else -> definition
 }
 

@@ -20,7 +20,8 @@ the distinction matters, never the everyday word.
 - **volume**: a closed piece of space an element makes, shown shaded; what is cut, added to, measured and exported.
   In scripts, `volume(...)` makes a `Volume`. Never "body", "solid" (see below), "shape", "mesh".
 - **solid**, **solid volume** (rare): a volume that is filled, as opposed to a tool volume, when the two must be told
-  apart. Never as the everyday word for a volume.
+  apart. Never as the everyday word for a volume. Also the kind of an element given as it is, as a solid read from a
+  STEP file: the file is where it came from, never its kind ("import" is not a kind of geometry).
 - **tool volume**: the volume a cut, add or intersection uses on the volumes it changes; drawn see-through.
 - **derived volume**, **piece**: one of the volumes a volume falls into when a cutting plane or a cut divides it; it
   follows its source's edits and takes its own on top. Never "split body", "copy".

@@ -11,8 +11,10 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.targets
 import dittocad.model.evaluation.Problem
@@ -48,6 +50,13 @@ class PartView(internal val session: Session) {
     val inContext: ContextPicking? by derivedStateOf { operation?.takeIf { inPart }?.let(::ContextPicking) }
 
     var camera: Camera by mutableStateOf(framing(session.scene))
+
+    /** The scene the viewport last finished ordering for painting; null until it has ordered one. */
+    var painting: Scene? by mutableStateOf(null)
+        internal set
+
+    /** The camera as the view opened, before the model was evaluated. */
+    internal val openedOn = camera
 
     var selection: Selection by mutableStateOf(Selection.Empty)
         private set
@@ -485,8 +494,8 @@ class Drawing(
  * draft's edges and faces, a repeat's source.
  */
 private fun takesBodies(definition: FeatureDefinition): Boolean =
-    definition.targets != null || facesOf(definition) != null || definition is FeatureDefinition.Pattern ||
-        definition is FeatureDefinition.Mirror
+    definition.targets != null || facesOf(definition) != null || definition is PatternFeature ||
+        definition is MirrorFeature
 
 /** The operation whose tool volume the body [body] of the scene is, or null for any other body. */
 fun toolOf(body: String): FeatureId? = body.takeIf { it.startsWith(Session.TOOL) }?.let { FeatureId(it.removePrefix(Session.TOOL)) }
@@ -499,3 +508,8 @@ fun Session.hasContext(feature: FeatureId): Boolean = evaluation.featureBodies[f
 
 // Between a part's id and its body's in the ids of the bodies of parts not being edited.
 private const val PART_MARK = ":"
+
+/** Frames the model, its first evaluation come, unless the camera has moved since the view opened. */
+internal fun PartView.framedOnce() {
+    if (camera == openedOn) camera = framing(session.scene)
+}

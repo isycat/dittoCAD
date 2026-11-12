@@ -11,6 +11,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.dissolving
@@ -61,7 +62,7 @@ class ImportedVolumesTest {
         val turned = part.features[2]
         val moved = part.copy(
             features = part.features.map {
-                val imported = it.definition as FeatureDefinition.Imported
+                val imported = it.definition as ImportedFeature
                 if (it == turned) it.copy(definition = imported.copy(origin = listOf("1 mm", "2 mm", "3 mm"))) else it
             },
         )
@@ -74,5 +75,16 @@ class ImportedVolumesTest {
         assertTrue(dissolved.features.all { it.element == null }, "plain volumes of the part")
         val bounds = { of: Part -> Evaluator().evaluate(of).bodies.mapValues { it.value.bounds } }
         assertEquals(bounds(moved), bounds(dissolved))
+    }
+
+    @Test
+    fun eachSolidIsReadOnceHoweverOftenItIsPlacedOrItsElementMoves() {
+        val evaluator = Evaluator()
+        val before = evaluator.evaluate(part).bodies.mapValues { it.value.bounds }
+        assertEquals(2, evaluator.filesRead, "the base, and the block once for both its places")
+        val moved = part.copy(elements = part.elements.map { it.copy(origin = listOf("5 mm", "0 mm", "0 mm")) })
+        val after = evaluator.evaluate(moved).bodies.mapValues { it.value.bounds }
+        assertEquals(2, evaluator.filesRead, "moving the element reads no file again")
+        before.forEach { (id, bounds) -> assertTrue((after.getValue(id).min - bounds.min).distanceTo(Vec3(5.0, 0.0, 0.0)) <= 1e-12) }
     }
 }

@@ -1,17 +1,21 @@
 package dittocad.model.evaluation
 
 import dittocad.kernel.math.Frame
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
+import dittocad.model.document.RevolveFeature
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPointId
+import dittocad.model.document.SweepFeature
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
@@ -51,8 +55,8 @@ fun Part.splittingSketch(sketch: FeatureId, curves: Set<SketchCurveId>): Pair<Pa
             )
         },
     )
-    val (added, split) = updating(sketch) { it.copy(definition = FeatureDefinition.Sketch(left)) }
-        .adding(from.name, FeatureDefinition.Sketch(child), element = from.element)
+    val (added, split) = updating(sketch) { it.copy(definition = SketchFeature(left)) }
+        .adding(from.name, SketchFeature(child), element = from.element)
     val moved = movingPoints.map { it.value }.toSet() + curves.map { it.value }
     // A region is named by the ids of its corners and circle, crossings by the curves that cross there and arcs round it
     // by theirs: it moved when every id in its name did.
@@ -81,14 +85,14 @@ private fun repointed(
         (profile as? ProfileDefinition.Sketched)?.takeIf { it.sketch == sketch && goes(it.regions) }?.copy(sketch = split)
     }
     return when (definition) {
-        is FeatureDefinition.Extrude -> moves(definition.profile)?.let { definition.copy(profile = it) }
+        is ExtrudeFeature -> moves(definition.profile)?.let { definition.copy(profile = it) }
         // A revolve about a line of the sketch moves only when its line went too.
-        is FeatureDefinition.Revolve -> moves(definition.profile)?.takeIf {
+        is RevolveFeature -> moves(definition.profile)?.takeIf {
             (definition.axis as? RevolveAxis.Line)?.line?.let(curves::contains) !=
                 false
         }
             ?.let { definition.copy(profile = it) }
-        is FeatureDefinition.Sweep -> moves(definition.profile)?.let { definition.copy(profile = it) }
+        is SweepFeature -> moves(definition.profile)?.let { definition.copy(profile = it) }
         else -> null
     }
 }
@@ -105,7 +109,7 @@ fun Part.reparentingSketch(sketch: FeatureId, parent: FeatureId?, evaluation: Ev
     val frame = evaluation.sketches[sketch]?.frame
     val placed = if (drawn == null || frame == null) null else placedIn(drawn, frame, sketch, parent, evaluation)
     val element = parent?.let { feature(it).element } ?: moving?.element
-    return placed?.let { updating(sketch) { it.copy(definition = FeatureDefinition.Sketch(placed), element = element) } }
+    return placed?.let { updating(sketch) { it.copy(definition = SketchFeature(placed), element = element) } }
 }
 
 /** [drawn], lying at [frame], placed in sketch [parent], or out on its own, where it lies; null where it cannot be. */
@@ -132,7 +136,7 @@ private fun Part.ancestorsOf(sketch: FeatureId): List<FeatureId> = generateSeque
     featureOrNull(id)?.let(::sketchIn)?.parent
 }.take(features.size).toList()
 
-private fun sketchIn(feature: Feature): SketchDefinition? = (feature.definition as? FeatureDefinition.Sketch)?.sketch
+private fun sketchIn(feature: Feature): SketchDefinition? = (feature.definition as? SketchFeature)?.sketch
 
 private fun sameAxes(a: Frame, b: Frame): Boolean = a.x.distanceTo(b.x) <= SAME_AXES && a.z.distanceTo(b.z) <= SAME_AXES
 

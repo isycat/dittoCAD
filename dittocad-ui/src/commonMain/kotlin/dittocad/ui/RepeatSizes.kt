@@ -7,6 +7,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
@@ -23,7 +24,7 @@ import kotlin.math.sin
  * where it has one, beside the last copy. None where its numbers do not evaluate or none of its copies is in the scene.
  */
 internal fun repeatSizes(feature: Feature, parameters: Map<String, Quantity>, scene: Scene, camera: Camera): List<DrivenSize> {
-    val pattern = feature.definition as? FeatureDefinition.Pattern ?: return emptyList()
+    val pattern = feature.definition as? PatternFeature ?: return emptyList()
     val counted = quantityOf(pattern.count, parameters, Dimension.NONE) ?: return emptyList()
     val count = counted.value.toInt().takeIf { it >= 2 } ?: return emptyList()
     val copies = Copies(feature, scene, count, camera)
@@ -114,7 +115,7 @@ private fun directionOf(axis: Axis): Vec3 = when (axis) {
 }
 
 /** [definition] with its number [field] stands for written as [expression]; as it was where it has no such number. */
-internal fun FeatureDefinition.Pattern.withSize(field: SizeField, expression: String): FeatureDefinition.Pattern = when (field) {
+internal fun PatternFeature.withSize(field: SizeField, expression: String): PatternFeature = when (field) {
     SizeField.COUNT -> copy(count = expression)
     SizeField.SPACING -> (placement as? Placement.Along)?.let { copy(placement = it.copy(spacing = expression)) } ?: this
     SizeField.ANGLE -> (placement as? Placement.Around)?.let { copy(placement = it.copy(angle = expression)) } ?: this

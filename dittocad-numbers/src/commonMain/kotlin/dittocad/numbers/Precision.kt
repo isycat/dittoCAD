@@ -21,8 +21,11 @@ data class Precision(val decimals: Int, val significant: Int, val finest: Int, v
     }
 
     companion object {
-        /** Sizes on the model and in messages: to the micrometre in millimetres, small values to three significant digits. */
-        val DEFAULT = Precision(decimals = 3, significant = 3, finest = 9, ofMillimetres = true)
+        /**
+         * Sizes on the model and in messages: to four places in millimetres, which say a thou (0.0254 mm) exactly, small
+         * values to three significant digits.
+         */
+        val DEFAULT = Precision(decimals = 4, significant = 3, finest = 9, ofMillimetres = true)
 
         /**
          * A value someone typed, back as they typed it: 15 significant digits, the most a decimal keeps through a double,

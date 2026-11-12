@@ -6,12 +6,14 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
+import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
@@ -701,6 +703,32 @@ class BlendCorpusTest {
             (r - r * cos(phi)) * 2 * acos(apart / (2 * rho)) * rho * r * cos(phi)
         }
         assertNear(before - 2 * perArc, checkedProperties(filleted).volume, what = "two arcs' fillets meeting in seams")
+    }
+
+    /**
+     * A block's upright edges filleted 3 mm, then its top rim by the same 3 mm: the commonest of orders, refused as "the
+     * radius is too large for these edges: the blend runs past 8 edges beside it". Round each quarter circle the top
+     * ends on, the ball's centre stays on the upright's axis, so the fillet there is an eighth of a ball, between the
+     * straight edges' fillets. It is the solid the two fillets make as one feature: the rounded column, less the rim's
+     * section along the straight 116 mm, less at each corner a quarter column 3 high but for its eighth of a ball.
+     * Shelled with walls thicker than the fillets, its hollow is the block's own.
+     */
+    @Test
+    fun aRimFilletedByAsMuchAsTheUprightsItEndsOnRoundsTheirCornersWithBalls() {
+        val body = block()
+        val uprights = (0..3).flatMap { edge(body, "box.side$it", "box.side${(it + 1) % 4}") }
+        val r = 3.0
+        val column = Blends.fillet(body, uprights, r, "u").orThrow()
+        val rim = column.faceNamed(FaceName("box.top"))!!.edges
+        assertEquals(8, rim.size, "four straight edges and four quarter circles")
+        val rounded = Blends.fillet(column, rim, r, "r").orThrow()
+        val expected = (1200.0 - (4 - PI) * r * r) * 20.0 - (1 - PI / 4) * r * r * 116.0 - 4 * PI * r * r * r / 12
+        assertNear(expected, checkedProperties(rounded).volume, what = "uprights, then the top rim, by 3")
+        val atOnce = Blends.fillet(body, uprights + topEdges(body), r, "f").orThrow()
+        assertNear(expected, checkedProperties(atOnce).volume, what = "uprights and top rim as one blend")
+        assertEquals(4, rounded.faces.count { it.surface is Sphere }, "a ball at each corner")
+        val shelled = Shells.shell(rounded, 3.5, emptySet(), "s").orThrow()
+        assertNear(expected - 33.0 * 23.0 * 13.0, checkedProperties(shelled).volume, what = "shelled 3.5")
     }
 
     /** A box's upright filleted, then only the quarter circle it leaves on the top: that arc runs on smoothly into straight edges. */

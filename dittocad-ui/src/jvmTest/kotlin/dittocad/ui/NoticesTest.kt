@@ -35,9 +35,9 @@ class NoticesTest {
         waitForIdle()
         onNodeWithTag(NOTICE).assertDoesNotExist()
         assertNull(workspace.notices.of(part))
-        val start = workspace.tabs.last()
-        assertEquals(true, workspace.notices.of(start)?.failed, "the start page's still there")
-        workspace.close(start)
-        assertNull(workspace.notices.of(start), "gone with its tab")
+        assertEquals(true, workspace.notices.of(Tab.Start)?.failed, "the start page's still there")
+        workspace.notices.notify(part, Notice("lid.dittocad was saved", failed = false))
+        workspace.close(part)
+        assertNull(workspace.notices.of(part), "gone with its tab")
     }
 }

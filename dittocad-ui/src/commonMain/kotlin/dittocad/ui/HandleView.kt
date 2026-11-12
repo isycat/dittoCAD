@@ -45,13 +45,17 @@ const val DRAG_HANDLE = "drag-handle"
 /**
  * What the handles of one feature do: [set] what a drag changes; [pick] handles to bring to what is clicked next, one
  * arrow, or the move handle's three together; [snap] finds the corner or edge of anything else under the pointer, for
- * the move handle's origin point to drop on; [snapped] hears where handles were let go snapped onto.
+ * the move handle's origin point to drop on; [snapped] hears where handles were let go snapped onto. [model] is offered
+ * a click let go on a handle before the handle picks it, with where and when it was let go and whether Shift was held:
+ * true where the model under the handle took it, as the second click of a double click, or a click in an edit context
+ * on what its feature can take (report 345).
  */
 class HandleActions(
     val set: (List<Change>) -> Unit,
     val pick: (List<Handle>) -> Unit,
     val snap: (Offset) -> SnapTarget? = { null },
     val snapped: (List<Handle>, SnapTarget) -> Unit = { _, _ -> },
+    val model: (Offset, Long, Boolean) -> Boolean = { _, _, _ -> false },
 )
 
 /**
@@ -269,8 +273,16 @@ private suspend fun AwaitPointerEventScope.holdAlong(
         setting.to(if (length == start) null else pressed.drag(length))
     }
     // A click picks the handle for a target; a press held still and let go is no click, and changes nothing.
-    if (!moved && letGo - down.uptimeMillis <= viewConfiguration.longPressTimeoutMillis) actions.pick(listOf(pressed))
+    if (clicked(moved, down, letGo, actions)) actions.pick(listOf(pressed))
 }
+
+/**
+ * Whether a press at [down] let go at [letGo] without having [moved] is a click the handle takes: one quick enough, and
+ * not one the model under it takes first (report 345).
+ */
+private fun AwaitPointerEventScope.clicked(moved: Boolean, down: PointerInputChange, letGo: Long, actions: HandleActions): Boolean =
+    !moved && letGo - down.uptimeMillis <= viewConfiguration.longPressTimeoutMillis &&
+        !actions.model(down.position, letGo, currentEvent.keyboardModifiers.isShiftPressed)
 
 /**
  * Holds the move handle's origin point [grab] pressed at [down]: past [deadZone], the origin goes where the pointer
@@ -312,7 +324,7 @@ private suspend fun AwaitPointerEventScope.holdCentre(
         val unchanged = arrows.zip(lengths).all { (arrow, length) -> length == arrow.length }
         setting.to(if (unchanged) null else arrows.zip(lengths).flatMap { (arrow, length) -> arrow.drag(length, write).orEmpty() })
     }
-    if (!moved && letGo - down.uptimeMillis <= viewConfiguration.longPressTimeoutMillis) now.actions.pick(arrows)
+    if (clicked(moved, down, letGo, now.actions)) now.actions.pick(arrows)
     snappedOnto?.takeIf { moved }?.let { now.actions.snapped(arrows, it) }
 }
 

@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.model.document.Direction
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
@@ -9,15 +10,17 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
+import dittocad.model.document.RevolveFeature
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchDirection
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.SketchPointId
+import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.planeOf
-import dittocad.numbers.Precision
 import kotlin.math.abs
 import kotlin.math.sign
 
@@ -34,7 +37,7 @@ fun Session.newSketch(
 ) {
     val name = freeName("sketch", part.features.map { it.name })
     val definition = SketchDefinition(plane, origin, face, on = on, faceLink = faceLink)
-    val (next, id) = part.adding(name, FeatureDefinition.Sketch(definition), element = view.editing)
+    val (next, id) = part.adding(name, SketchFeature(definition), element = view.editing)
     change(next)
     openSketch(id)
 }
@@ -83,16 +86,16 @@ fun Session.sweepSketch(sketch: FeatureId, sweep: Sweep) {
     view.sketch.open(null)
     val name = freeName(sweep.noun, part.features.map { it.name })
     val feature = part.feature(sketch)
-    val onFace = (feature.definition as? FeatureDefinition.Sketch)?.sketch?.face != null
+    val onFace = (feature.definition as? SketchFeature)?.sketch?.face != null
     val profile = ProfileDefinition.Sketched(sketch, picked.takeIf { it.isNotEmpty() })
     val definition = when (sweep) {
-        Sweep.REVOLVE -> FeatureDefinition.Revolve(
+        Sweep.REVOLVE -> RevolveFeature(
             profile,
             axisLine?.let { RevolveAxis.Line(it) } ?: RevolveAxis.OfSketch(SketchDirection.Y),
         )
-        Sweep.EXTRUDE -> FeatureDefinition.Extrude(profile, DEPTH, operation = Operation.NewBody)
-        Sweep.SWEEP -> FeatureDefinition.Sweep(profile, checkNotNull(path))
-        Sweep.CUT -> FeatureDefinition.Extrude(
+        Sweep.EXTRUDE -> ExtrudeFeature(profile, DEPTH, operation = Operation.NewBody)
+        Sweep.SWEEP -> SweepFeature(profile, checkNotNull(path))
+        Sweep.CUT -> ExtrudeFeature(
             profile,
             DEPTH,
             operation = Operation.Cut(),
@@ -117,7 +120,7 @@ fun Session.sweepSketch(sketch: FeatureId, sweep: Sweep) {
  * start from the shape on screen.
  */
 fun Session.editSketch(feature: FeatureId, change: (SketchDefinition) -> SketchDefinition) = update(feature) { current ->
-    val definition = (current.definition as FeatureDefinition.Sketch).sketch
+    val definition = (current.definition as SketchFeature).sketch
     val geometry = evaluation.sketches[feature]?.geometry
     val settled = if (geometry == null) {
         definition
@@ -127,7 +130,7 @@ fun Session.editSketch(feature: FeatureId, change: (SketchDefinition) -> SketchD
             curves = definition.curves.map { curve -> geometry.radii[curve.id]?.let { curve.withRadius(it) } ?: curve },
         )
     }
-    current.copy(definition = FeatureDefinition.Sketch(change(settled)))
+    current.copy(definition = SketchFeature(change(settled)))
 }
 
 private fun SketchCurve.withRadius(radius: Double): SketchCurve = when (this) {
@@ -179,13 +182,13 @@ private fun refersOnlyTo(constraint: SketchConstraint, points: Set<SketchPointId
     }
 
 /**
- * A size as a dimension or a drag writes it: the length now, to the micrometre, which the solver then holds; the
- * finest a size is shown to, so what is written is what shows (owner report 317).
+ * A size as a dimension or a drag writes it: the length now, to four places of a millimetre, which the solver then
+ * holds; the fewest a size is shown to, so what is written is what shows (owner reports 317 and 353).
  */
-fun startingSize(length: Double): String = WRITTEN.length(length)
+fun startingSize(length: Double): String = Units.written.length(length)
 
-/** An angle as a dimension or a drag writes it: the angle now, to a thousandth of a degree, which the solver then holds. */
-fun startingAngle(radians: Double): String = WRITTEN.angle(radians)
+/** An angle as a dimension or a drag writes it: the angle now, to four places of a degree, which the solver then holds. */
+fun startingAngle(radians: Double): String = Units.written.angle(radians)
 
 // How deep a new extrusion starts, of a sketch or of a face, and the finest step a new dimension starts at, through the
 // one formatter.
@@ -193,7 +196,6 @@ internal const val DEPTH = "10 mm"
 
 // A view this nearly along a sketch's normal looks at it square on.
 private const val SQUARE_ON = 0.97
-private val WRITTEN get() = Units.shown.copy(precision = Precision(decimals = 3, significant = 1, finest = 3, ofMillimetres = true))
 
 /**
  * Everything joined to [start] in [sketch]: the curves that share points with it, or that coincidences join to it, on

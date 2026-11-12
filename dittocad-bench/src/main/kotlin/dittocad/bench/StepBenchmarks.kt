@@ -6,20 +6,60 @@ import dittocad.exchange.step.StepFile
 import dittocad.exchange.step.StepImport
 import dittocad.exchange.step.StepSplit
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import java.io.File
+import java.lang.management.ManagementFactory
+import java.util.IdentityHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
+/** What one solid's reading or meshing took: the processor's time on its thread, and the [Work] asked of its B-splines. */
+private class Taken(val said: String, val cpuMillis: Double, val work: Work)
+
+/** Evaluations of a solid's B-spline curves and of its B-spline surfaces: the same on every machine, however busy. */
+private class Work(val curves: Long, val surfaces: Long) {
+    operator fun plus(other: Work) = Work(curves + other.curves, surfaces + other.surfaces)
+
+    operator fun minus(other: Work) = Work(curves - other.curves, surfaces - other.surfaces)
+
+    companion object {
+        val NONE = Work(0, 0)
+    }
+}
+
+/** Each of these once, the same object counted once however many edges or faces lie on it. */
+private fun <T> List<T>.once(): Set<T> = IdentityHashMap<T, Unit>().also { seen -> forEach { seen[it] = Unit } }.keys
+
+/** The evaluations asked so far of the B-splines [this] solid lies on. */
+private fun Body.work(): Work = Work(
+    edges.map { it.curve }.filterIsInstance<BSplineCurve>().once().sumOf { it.evaluations },
+    faces.map { it.surface }.filterIsInstance<BSplineSurface>().once().sumOf { it.evaluations },
+)
+
+/** [block]'s result with the processor's time this thread spent on it, in milliseconds: time it waited its turn is not counted. */
+private fun <T> onProcessor(block: () -> T): Pair<T, Double> = ManagementFactory.getThreadMXBean().let { threads ->
+    val start = threads.currentThreadCpuTime
+    block() to (threads.currentThreadCpuTime - start) / NANOS
+}
+
+/** What a solid's reading or meshing threw, short enough for a cell of the table. */
+private fun ExecutionException.why(): String? =
+    cause?.let { "${it::class.simpleName}: ${it.message}" }?.take(FINDING_SHOWN)?.replace('|', '/')
+
+/** The cells of the table that say what was [Taken]: empty for a solid still running. */
+private fun Taken?.columns(): String = this?.let { "${"%.0f".format(it.cpuMillis)} | ${it.work.curves} | ${it.work.surfaces}" } ?: "| |"
+
 /**
- * Opening one STEP file timed: the parse, the split into solids, and each distinct solid read on its own, with the faces
- * it read, those it left out and why. A solid that takes longer than [limitSeconds] is named and left running alone in
- * the background, so one slow solid never hides the rest; the report says so, since it then shares the processor.
+ * Opening one STEP file measured: the parse, the split into solids, and each distinct solid read on its own, with the
+ * faces it read, those it left out and why, and the evaluations of its B-splines the reading asked. A solid that takes
+ * longer than [limitSeconds] is named and left running alone in the background, so one slow solid never hides the
+ * rest; the report says so, since it then shares the processor.
  */
 internal fun stepReport(path: String, limitSeconds: Long): String {
     val text = fileText(File(path).readBytes())
@@ -32,26 +72,29 @@ internal fun stepReport(path: String, limitSeconds: Long): String {
     var abandoned = 0
     val rows = solids.entries.mapIndexed { index, (step, usesOfIt) ->
         val start = System.nanoTime()
-        val read = pool.submit<String> {
-            StepImport.read(step).joinToString("; ") { solid ->
+        val read = pool.submit<Taken> {
+            val (solids, cpu) = onProcessor { StepImport.read(step) }
+            val said = solids.joinToString("; ") { solid ->
                 val left = solid.findings.filter { "is not read" in it.message }
                 val first = solid.findings.firstOrNull()?.message?.take(FINDING_SHOWN)?.replace('|', '/').orEmpty()
                 "${solid.body.faces.size} faces read, ${left.size} left out, checked to ${"%.2g".format(solid.accuracy)} mm, " +
                     "colour ${solid.colour?.hex ?: "none"}, ${solid.faceColours.size} faces coloured, " +
                     "${solid.findings.size} findings $first"
             }
+            Taken(said, cpu, solids.fold(Work.NONE) { sum, solid -> sum + solid.body.work() })
         }
-        val said = try {
+        val taken = try {
             read.get(limitSeconds, TimeUnit.SECONDS)
         } catch (expected: TimeoutException) {
             abandoned++
-            "over $limitSeconds s, left running"
+            null
         } catch (failed: ExecutionException) {
-            "failed: ${failed.cause?.let { "${it::class.simpleName}: ${it.message}" }?.take(FINDING_SHOWN)?.replace('|', '/')}"
+            Taken("failed: ${failed.why()}", 0.0, Work.NONE)
         }
+        val said = taken?.said ?: "over $limitSeconds s, left running"
         val millis = (System.nanoTime() - start) / NANOS
         System.err.println("solid ${index + 1}/${solids.size} ${usesOfIt.first().name}: ${"%.0f".format(millis)} ms, $said")
-        "| ${usesOfIt.first().name.replace('|', '/')} | ${usesOfIt.size} | ${"%.0f".format(millis)} | $said |"
+        "| ${usesOfIt.first().name.replace('|', '/')} | ${usesOfIt.size} | ${"%.0f".format(millis)} | ${taken.columns()} | $said |"
     }
     return buildString {
         appendLine("# $title")
@@ -61,8 +104,8 @@ internal fun stepReport(path: String, limitSeconds: Long): String {
         val over = if (abandoned > 0) "; $abandoned solids over the limit kept running" else ""
         appendLine("${solids.size} solids, ${uses.size} uses$over.")
         appendLine()
-        appendLine("| Solid | Uses | Read ms | Result |")
-        appendLine("|---|---:|---:|---|")
+        appendLine("| Solid | Uses | Read ms | Processor ms | Curve evaluations | Surface evaluations | Result |")
+        appendLine("|---|---:|---:|---:|---:|---:|---|")
         rows.forEach(::appendLine)
     }
 }
@@ -83,8 +126,8 @@ private const val CHORD = 4
 private const val ONLY = 5
 
 /**
- * Meshing each distinct solid of one STEP file timed, within [chord] millimetres: the triangles it took, or why it
- * failed. [only], if not empty, names the solids to mesh by their place in the file, from 1. A solid that takes longer
+ * Meshing each distinct solid of one STEP file measured, within [chord] millimetres: the triangles it took and the
+ * evaluations of its B-splines, or why it failed. [only], if not empty, names the solids to mesh by their place in the file, from 1. A solid that takes longer
  * than [limitSeconds] is named and left running in the background.
  */
 internal fun stepMeshReport(path: String, limitSeconds: Long, chord: Double, only: Set<Int>): String {
@@ -93,29 +136,36 @@ internal fun stepMeshReport(path: String, limitSeconds: Long, chord: Double, onl
     val rows = uses.groupBy { it.step }.entries.withIndex().filter { only.isEmpty() || it.index + 1 in only }.map { (index, entry) ->
         val solids = StepImport.read(entry.key)
         val start = System.nanoTime()
-        val meshed = pool.submit<String> {
-            solids.joinToString("; ") { solid ->
-                when (val mesh = Tessellator(chord).mesh(solid.body)) {
-                    is Outcome.Done -> "${solid.body.faces.size} faces, ${mesh.value.faces.sumOf { it.triangles.size / CORNERS }} triangles"
-                    is Outcome.Failed -> "failed: ${mesh.failure.message}"
+        val meshed = pool.submit<Taken> {
+            val before = solids.fold(Work.NONE) { sum, solid -> sum + solid.body.work() }
+            val (said, cpu) = onProcessor {
+                solids.joinToString("; ") { solid ->
+                    when (val mesh = Tessellator(chord).mesh(solid.body)) {
+                        is Outcome.Done -> "${solid.body.faces.size} faces, ${mesh.value.faces.sumOf {
+                            it.triangles.size / CORNERS
+                        }} triangles"
+                        is Outcome.Failed -> "failed: ${mesh.failure.message}"
+                    }
                 }
             }
+            Taken(said, cpu, solids.fold(Work.NONE) { sum, solid -> sum + solid.body.work() } - before)
         }
-        val said = try {
+        val taken = try {
             meshed.get(limitSeconds, TimeUnit.SECONDS)
         } catch (expected: TimeoutException) {
-            "over $limitSeconds s, left running"
+            null
         } catch (failed: ExecutionException) {
-            "threw ${failed.cause?.let { "${it::class.simpleName}: ${it.message}" }?.take(FINDING_SHOWN)}"
+            Taken("threw ${failed.why()}", 0.0, Work.NONE)
         }
+        val said = (taken?.said ?: "over $limitSeconds s, left running").replace('|', '/')
         val millis = (System.nanoTime() - start) / NANOS
-        val row = "| ${index + 1} | ${entry.value.first().name.replace('|', '/')} | ${"%.0f".format(millis)} | ${said.replace('|', '/')} |"
+        val row = "| ${index + 1} | ${entry.value.first().name.replace('|', '/')} | ${"%.0f".format(millis)} | ${taken.columns()} | $said |"
         row.also(System.err::println)
     }
     return (
         listOf(
-            "| Solid | Name | Mesh ms | Result |",
-            "|---:|---|---:|---|",
+            "| Solid | Name | Mesh ms | Processor ms | Curve evaluations | Surface evaluations | Result |",
+            "|---:|---|---:|---:|---:|---:|---|",
         ) + rows
         ).joinToString(System.lineSeparator(), postfix = System.lineSeparator())
 }

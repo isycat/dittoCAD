@@ -1,5 +1,6 @@
 package dittocad.model
 
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
@@ -15,7 +16,7 @@ import kotlin.test.assertIs
 class ProblemSizesTest {
     @Test
     fun aProblemKeepsTheKernelsSizesForTheUsersUnits() {
-        val (document, flat) = Part().adding("flat", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("20 mm", "10 mm"), "0 mm"))
+        val (document, flat) = Part().adding("flat", ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "10 mm"), "0 mm"))
         val problem = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(document).outcomes[flat]).problem
         val inches = Notation(lengthUnit = LengthUnit.INCH)
         assertEquals("an extrusion of 0 mm has no thickness", problem.message, "in millimetres where no reader says")

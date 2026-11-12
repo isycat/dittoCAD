@@ -49,11 +49,20 @@ data class VertexKey(val body: String, val vertex: Vertex, val faces: Set<FaceNa
 
 /** Everything the viewport draws, with every face numbered for the identity buffer (0 is the background). */
 class Scene(val bodies: List<SceneBody>) {
+    /** The faces, corners and pieces of edges indexed and looked up, and what has been asked of them. */
+    val work = Work()
+
     val faces: List<FaceKey> = bodies.flatMap { body -> body.mesh.faces.map { FaceKey(body.id, it.face) } }
 
-    private val ids: Map<FaceKey, Int> by lazy { faces.withIndex().associate { (index, key) -> key to index + 1 } }
+    private val ids: Map<FaceKey, Int> by lazy {
+        work.add(faces.size)
+        faces.withIndex().associate { (index, key) -> key to index + 1 }
+    }
 
-    fun idOf(key: FaceKey): Int = ids[key] ?: 0
+    fun idOf(key: FaceKey): Int {
+        work.add()
+        return ids[key] ?: 0
+    }
 
     fun keyOf(id: Int): FaceKey? = faces.getOrNull(id - 1)
 
@@ -71,11 +80,11 @@ class Scene(val bodies: List<SceneBody>) {
 
     /** Each body's corners, by the body's id, each place once a body: what a pointer snaps to. */
     val corners: List<Pair<String, Vec3>> by lazy {
-        bodies.flatMap { body -> body.body.vertices.map { it.position }.distinct().map { body.id to it } }
+        bodies.flatMap { body -> body.body.vertices.map { it.position }.distinct().map { body.id to it } }.also { work.add(it.size) }
     }
 
     /** The pieces of each body's edges as they are drawn, by the body's id. */
     val segments: List<Pair<String, Pair<Vec3, Vec3>>> by lazy {
-        bodies.flatMap { body -> body.mesh.edges.flatMap { it.points.zipWithNext() }.map { body.id to it } }
+        bodies.flatMap { body -> body.mesh.edges.flatMap { it.points.zipWithNext() }.map { body.id to it } }.also { work.add(it.size) }
     }
 }

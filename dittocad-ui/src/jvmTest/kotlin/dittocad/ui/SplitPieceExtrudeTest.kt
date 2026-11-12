@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import kotlin.test.Test
@@ -20,7 +21,7 @@ class SplitPieceExtrudeTest {
                 val session = fresh()
                 if (movedFirst) {
                     val piece = session.pieces()[index].face.name.value
-                    session.add("extension", FeatureDefinition.FaceMove(FaceReference(piece), "2 mm"))
+                    session.add("extension", FaceMoveFeature(FaceReference(piece), "2 mm"))
                 }
                 val piece = session.pieces()[index]
                 session.extrudeFrom(piece)

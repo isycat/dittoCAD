@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ProfileDefinition
@@ -18,7 +19,7 @@ import dittocad.viewport.Camera
  * it, set in the extrusion. Null for any other feature.
  */
 internal fun Session.sweptSketchSizes(feature: Feature, camera: Camera): List<Pair<DrivenSize, (String) -> Unit>>? {
-    val extrude = feature.definition as? FeatureDefinition.Extrude ?: return null
+    val extrude = feature.definition as? ExtrudeFeature ?: return null
     val profile = extrude.profile as? ProfileDefinition.Sketched ?: return null
     val sketch = sketchOf(this, profile.sketch) ?: return emptyList()
     val solved = evaluation.sketches[profile.sketch] ?: return emptyList()

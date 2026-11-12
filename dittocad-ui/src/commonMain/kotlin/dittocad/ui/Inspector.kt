@@ -47,28 +47,42 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.topology.Body
 import dittocad.model.document.Axis
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
+import dittocad.model.document.CodeFeature
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Cutting
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.Element
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
+import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Keep
 import dittocad.model.document.Link
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.PartId
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
+import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
+import dittocad.model.document.RevolveFeature
+import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDirection
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
+import dittocad.model.document.SweepFeature
 import dittocad.model.document.TargetScope
 import dittocad.model.document.withOperation
 import dittocad.model.evaluation.FeatureOutcome
@@ -243,23 +257,23 @@ private fun FeatureInspector(session: Session, feature: Feature, named: Boolean 
     (session.evaluation.outcomes[feature.id] as? FeatureOutcome.Failed)?.let { ProblemCard(it.problem) }
     if (feature.suppressed) Caption("Suppressed", Modifier.padding(vertical = 4.dp))
     when (val definition = feature.definition) {
-        is FeatureDefinition.Extrude -> ExtrudeEditor(session, feature.id, definition)
-        is FeatureDefinition.Code -> CodeEditor(session, feature.id, definition)
-        is FeatureDefinition.Sketch -> SketchEditor(session, feature.id, definition.sketch)
-        is FeatureDefinition.FaceMove -> FaceMoveEditor(session, feature.id, definition)
-        is FeatureDefinition.Blend -> BlendEditor(session, feature.id, definition)
-        is FeatureDefinition.Revolve -> RevolveEditor(session, feature.id, definition)
-        is FeatureDefinition.Sweep -> SweepEditor(session, feature.id, definition)
-        is FeatureDefinition.Pattern -> PatternEditor(session, feature.id, definition)
-        is FeatureDefinition.Mirror -> MirrorEditor(session, feature.id, definition)
-        is FeatureDefinition.PlaneCut -> PlaneCutEditor(session, feature.id, definition)
-        is FeatureDefinition.Shell -> ShellEditor(session, feature.id, definition)
-        is FeatureDefinition.Draft -> DraftEditor(session, feature.id, definition)
-        is FeatureDefinition.Construction -> ConstructionEditor(session, feature.id, definition)
-        is FeatureDefinition.Imported -> ImportedEditor(session, feature.id, definition)
+        is ExtrudeFeature -> ExtrudeEditor(session, feature.id, definition)
+        is CodeFeature -> CodeEditor(session, feature.id, definition)
+        is SketchFeature -> SketchEditor(session, feature.id, definition.sketch)
+        is FaceMoveFeature -> FaceMoveEditor(session, feature.id, definition)
+        is BlendFeature -> BlendEditor(session, feature.id, definition)
+        is RevolveFeature -> RevolveEditor(session, feature.id, definition)
+        is SweepFeature -> SweepEditor(session, feature.id, definition)
+        is PatternFeature -> PatternEditor(session, feature.id, definition)
+        is MirrorFeature -> MirrorEditor(session, feature.id, definition)
+        is PlaneCutFeature -> PlaneCutEditor(session, feature.id, definition)
+        is ShellFeature -> ShellEditor(session, feature.id, definition)
+        is DraftFeature -> DraftEditor(session, feature.id, definition)
+        is ConstructionFeature -> ConstructionEditor(session, feature.id, definition)
+        is ImportedFeature -> ImportedEditor(session, feature.id, definition)
     }
     // What a feature leaves in pieces that do not touch goes on as one volume, or as one per piece.
-    if (feature.definition !is FeatureDefinition.Sketch && feature.definition !is FeatureDefinition.Construction) {
+    if (feature.definition !is SketchFeature && feature.definition !is ConstructionFeature) {
         // A sweep of separate regions comes apart as a sweep each in a composed element, never as pieces within it (316).
         Choice("Pieces", listOf(false, true), feature.apart, { if (it) "Separate" else "Together" }) { apart ->
             if (apart &&
@@ -282,20 +296,25 @@ private fun FeatureInspector(session: Session, feature: Feature, named: Boolean 
 }
 
 /**
- * The colour of the volumes [feature] makes: the user's choice, or else what a file gave them or the view's own. A
- * feature that makes no volume has none.
+ * The colour of the volumes [feature] makes: the user's choice, or else its group's, what a file gave them or the view's
+ * own. A feature that makes no volume has none.
  */
 @Composable
 private fun VolumeColourRow(session: Session, feature: Feature) {
     val body = session.evaluation.bodies.keys.firstOrNull { it.creator == feature.id } ?: return
-    val given = session.evaluation.givenColours[body]?.body
+    val group = session.painting.groupOf(body)
+    val given = if (group == null) session.evaluation.givenColours[body]?.body else null
     // Where the user chose one, what shows without it matters only to say where it would come from.
-    val shown = given ?: session.scene.body(body.value)?.color?.let { Colour(it.red, it.green, it.blue) } ?: return
+    val shown = given ?: session.painting.paletteOf(body).let { Colour(it.red, it.green, it.blue) }
     ColourRow(
         "Colour",
         feature.colour?.let(Colour::of),
         shown,
-        if (given != null) "from the file" else "automatic",
+        when {
+            group != null -> "the group's"
+            given != null -> "from the file"
+            else -> "automatic"
+        },
         session::beginGesture,
         session::endGesture,
     ) { picked -> session.update(feature.id) { it.copy(colour = picked?.hex) } }
@@ -308,9 +327,8 @@ private fun FaceColourRow(session: Session, face: FaceKey) {
     val maker = session.part.featureOrNull(body.creator) ?: return
     val name = face.face.name
     val chosen = maker.faceColours[name.value]?.let(Colour::of)
-    val fromFile = session.evaluation.givenColours[body]?.faces?.get(name)
-    val volume =
-        session.evaluation.colours[body]?.body ?: session.scene.body(face.body)?.color?.let { Colour(it.red, it.green, it.blue) } ?: return
+    val fromFile = if (session.painting.groupOf(body) == null) session.evaluation.givenColours[body]?.faces?.get(name) else null
+    val volume = session.scene.body(face.body)?.color?.let { Colour(it.red, it.green, it.blue) } ?: return
     ColourRow(
         "Colour",
         chosen,
@@ -382,10 +400,10 @@ private fun directionLabel(direction: Direction): String = when (direction) {
 }
 
 @Composable
-private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Extrude) {
+private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: ExtrudeFeature) {
     val values = session.evaluation.parameters.inScope
     val length = expressionCheck(values, Dimension.LENGTH)
-    fun set(changed: FeatureDefinition.Extrude) = session.update(feature) { it.copy(definition = changed) }
+    fun set(changed: ExtrudeFeature) = session.update(feature) { it.copy(definition = changed) }
     Heading("Extrusion")
     OperationChoice(session, feature, definition.operation)
     when (val profile = definition.profile) {
@@ -474,7 +492,7 @@ private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: Feat
 
 /** A construction plane, line or point: which way it lies, and a point it passes through, or where it is. */
 @Composable
-private fun ConstructionEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Construction) {
+private fun ConstructionEditor(session: Session, feature: FeatureId, definition: ConstructionFeature) {
     val datum = definition.datum
     val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
     fun set(changed: Datum) = session.update(feature) { it.copy(definition = definition.copy(datum = changed)) }
@@ -533,7 +551,7 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, definition:
  * whether pieces that come apart are volumes of their own, and the volumes it splits.
  */
 @Composable
-private fun CuttingEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Construction) {
+private fun CuttingEditor(session: Session, feature: FeatureId, definition: ConstructionFeature) {
     val cutting = definition.cutting
     fun set(changed: Cutting?) = session.update(feature) { it.copy(definition = definition.copy(cutting = changed)) }
     Choice("Kind", listOf(false, true), cutting != null, { if (it) "Cutting" else "Plain" }) { set(if (it) Cutting() else null) }
@@ -552,18 +570,18 @@ internal fun keepLabel(keep: Keep): String = when (keep) {
 
 /** A shell: how thick its walls are, and how many faces it opens. */
 @Composable
-private fun ShellEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Shell) {
+private fun ShellEditor(session: Session, feature: FeatureId, definition: ShellFeature) {
     NumberField("Thickness", definition.thickness, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH), { written ->
         session.update(feature) { it.copy(definition = definition.copy(thickness = written)) }
     })
     ReadOnlyRow("Open faces", "${definition.open.size}")
 }
 
-/** Solids imported from a file: the file's name, the volumes made of them, and what the check found wrong with them. */
+/** A solid read from a file: the file it came from, where it was moved, and what the check found wrong with it. */
 @Composable
-private fun ImportedEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Imported) {
+private fun ImportedEditor(session: Session, feature: FeatureId, definition: ImportedFeature) {
     val outcome = session.evaluation.outcomes[feature]
-    ReadOnlyRow("File", definition.file)
+    ReadOnlyRow("From", definition.file)
     // A placed solid of a file moves by its origin from where the file puts it; a whole file's solids stand as it puts them.
     if (definition.placing != null) {
         val check = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
@@ -578,9 +596,9 @@ private fun ImportedEditor(session: Session, feature: FeatureId, definition: Fea
 
 /** A draft: its angle, the neutral plane it turns faces about, which way the pull runs, and how many faces it tilts. */
 @Composable
-private fun DraftEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Draft) {
+private fun DraftEditor(session: Session, feature: FeatureId, definition: DraftFeature) {
     val scope = session.evaluation.parameters.inScope
-    val set = { changed: FeatureDefinition.Draft -> session.update(feature) { it.copy(definition = changed) } }
+    val set = { changed: DraftFeature -> session.update(feature) { it.copy(definition = changed) } }
     NumberField("Angle", definition.angle, expressionCheck(scope, Dimension.ANGLE), { set(definition.copy(angle = it)) })
     Choice("Neutral plane", SketchPlane.entries, definition.plane, SketchPlane::name) { set(definition.copy(plane = it)) }
     XyzField("Through", definition.origin, expressionCheck(scope, Dimension.LENGTH)) { index, written ->
@@ -597,7 +615,7 @@ private fun DraftEditor(session: Session, feature: FeatureId, definition: Featur
  * two it is, and how far, a length never negative (owner report 283).
  */
 @Composable
-private fun FaceMoveEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.FaceMove) {
+private fun FaceMoveEditor(session: Session, feature: FeatureId, definition: FaceMoveFeature) {
     val values = session.evaluation.parameters.inScope
     val length = expressionCheck(values, Dimension.LENGTH)
     val positive = { text: String ->
@@ -618,7 +636,7 @@ private fun FaceMoveEditor(session: Session, feature: FeatureId, definition: Fea
 
 /** A revolve: what it makes, the axis it turns about, and how far it turns. */
 @Composable
-private fun RevolveEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Revolve) {
+private fun RevolveEditor(session: Session, feature: FeatureId, definition: RevolveFeature) {
     OperationChoice(session, feature, definition.operation)
     val axes = listOf(RevolveAxis.OfSketch(SketchDirection.X), RevolveAxis.OfSketch(SketchDirection.Y)) +
         listOfNotNull(definition.axis as? RevolveAxis.Line)
@@ -633,7 +651,7 @@ private fun RevolveEditor(session: Session, feature: FeatureId, definition: Feat
 
 /** A sweep: what it makes, the sketch it carries and the one whose curves it runs along, and the volumes it acts on. */
 @Composable
-private fun SweepEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Sweep) {
+private fun SweepEditor(session: Session, feature: FeatureId, definition: SweepFeature) {
     OperationChoice(session, feature, definition.operation)
     val profile = (definition.profile as? ProfileDefinition.Sketched)?.sketch
     profile?.let { SketchRow("Profile", session, it) }
@@ -650,7 +668,7 @@ private fun SweepEditor(session: Session, feature: FeatureId, definition: Featur
 
 /** A pattern: what its copies make, how many there are with the source, and how each is placed on from the last. */
 @Composable
-private fun PatternEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Pattern) {
+private fun PatternEditor(session: Session, feature: FeatureId, definition: PatternFeature) {
     val inScope = session.evaluation.parameters.inScope
     val length = expressionCheck(inScope, Dimension.LENGTH)
     val set = { placement: Placement -> session.update(feature) { it.copy(definition = definition.copy(placement = placement)) } }
@@ -659,7 +677,7 @@ private fun PatternEditor(session: Session, feature: FeatureId, definition: Feat
     NumberField("Count", definition.count, expressionCheck(inScope, Dimension.NONE), { written ->
         session.update(feature) { it.copy(definition = definition.copy(count = written)) }
     })
-    val sketches = session.part.features.filter { it.definition is FeatureDefinition.Sketch }
+    val sketches = session.part.features.filter { it.definition is SketchFeature }
     val spreads = listOf(Spread.ALONG, Spread.AROUND) + if (sketches.isEmpty()) emptyList() else listOf(Spread.PATH)
     Choice("Placed", spreads, spreadOf(definition.placement), Spread::label) { chosen ->
         set(
@@ -714,7 +732,7 @@ private fun PickPathButton(session: Session, feature: FeatureId) {
 
 /** A mirror: what its image makes, and the plane it reflects in, a principal plane's origin edited here. */
 @Composable
-private fun MirrorEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Mirror) {
+private fun MirrorEditor(session: Session, feature: FeatureId, definition: MirrorFeature) {
     val set = { plane: PlaneReference -> session.update(feature) { it.copy(definition = definition.copy(plane = plane)) } }
     OperationChoice(session, feature, definition.operation)
     ReadOnlyRow("Reflects", session.repeatedName(definition.source, definition.body))
@@ -737,7 +755,7 @@ private fun spreadOf(placement: Placement): Spread = when (placement) {
 
 /** Along the path sketch [sketch] draws: its lines and arcs meeting end to end, or its circle where it draws only circles. */
 private fun Session.pathAlong(sketch: FeatureId): Placement.Path {
-    val curves = (part.feature(sketch).definition as FeatureDefinition.Sketch).sketch.curves
+    val curves = (part.feature(sketch).definition as SketchFeature).sketch.curves
     return Placement.Path(sketch, curves.filterNot { it is SketchCurve.Circle }.ifEmpty { curves.take(1) }.map { it.id })
 }
 
@@ -746,8 +764,8 @@ private const val PATH_DISTANCE = "10 mm"
 
 /** A cut with a plane: the construction plane it cuts with, the side it keeps, and its targets. */
 @Composable
-private fun PlaneCutEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.PlaneCut) {
-    val set = { next: FeatureDefinition.PlaneCut -> session.update(feature) { it.copy(definition = next) } }
+private fun PlaneCutEditor(session: Session, feature: FeatureId, definition: PlaneCutFeature) {
+    val set = { next: PlaneCutFeature -> session.update(feature) { it.copy(definition = next) } }
     PlaneChoice(session, feature, definition.plane) { set(definition.copy(plane = it)) }
     Choice("Keeps", listOf(false, true), definition.flipped, { if (it) "In front" else "Behind" }) { set(definition.copy(flipped = it)) }
     Targets(session, feature, definition.operation.targets)
@@ -823,7 +841,7 @@ private sealed interface PlaneOption {
 
 /** The part's construction planes of every kind. */
 private fun Session.constructionPlanes() = part.features.filter { feature ->
-    (feature.definition as? FeatureDefinition.Construction)?.datum?.isPlane == true
+    (feature.definition as? ConstructionFeature)?.datum?.isPlane == true
 }
 
 /** What a revolve's axis is called in its choice: the sketch's x or y, or the line picked for it. */
@@ -835,7 +853,7 @@ private fun axisName(axis: RevolveAxis): String = when (axis) {
 
 /** A blend: rounded or flat, and its size, a fillet's radius or a chamfer's distance along each face. */
 @Composable
-private fun BlendEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Blend) {
+private fun BlendEditor(session: Session, feature: FeatureId, definition: BlendFeature) {
     val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
     Choice("Shape", BlendShape.entries, definition.shape, { it.word.replaceFirstChar(Char::uppercase) }) { chosen ->
         session.update(feature) { it.copy(definition = definition.copy(shape = chosen)) }
@@ -870,7 +888,7 @@ private fun OperationChoice(session: Session, feature: FeatureId, operation: Ope
             // What adds has an end: an infinite extrusion made to add runs a distance instead.
             val changed = it.definition.withOperation(next)
             val adds = next == Operation.NewBody || next is Operation.Add
-            val ended = (changed as? FeatureDefinition.Extrude)?.takeIf {
+            val ended = (changed as? ExtrudeFeature)?.takeIf {
                 adds && it.extent is Extent.ThroughAll
             }?.copy(extent = Extent.Distance)
             it.copy(definition = ended ?: changed)
@@ -909,7 +927,7 @@ private fun Targets(session: Session, feature: FeatureId, targets: TargetScope?)
 
 /** A code volume: what it makes and with what, then the controls its code declares, then the code itself. */
 @Composable
-private fun CodeEditor(session: Session, feature: FeatureId, definition: FeatureDefinition.Code) {
+private fun CodeEditor(session: Session, feature: FeatureId, definition: CodeFeature) {
     val source = definition.source
     val drafted = session.drafts[feature]?.takeIf { it.source == source }?.value
     var text by remember(feature, source) { mutableStateOf(drafted ?: TextFieldValue(source)) }
@@ -999,7 +1017,7 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
     val maker = featureOf(selection)?.let { id -> session.part.featureOrNull(id) } ?: return
     val face = selection.faces.singleOrNull() ?: return
     // A code volume is the exception: its face shows all of it, its type, targets, controls and code.
-    if (maker.definition is FeatureDefinition.Code) {
+    if (maker.definition is CodeFeature) {
         FeatureInspector(session, maker, named = false)
     } else {
         val fields = session.faceSizeFields(face)
@@ -1008,7 +1026,7 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
         fields.forEach { (own, driven) ->
             val label = when {
                 // A blend's size is its radius or its distance, as the blend's own inspector calls it.
-                driven != null && maker.definition is FeatureDefinition.Blend -> driven.label
+                driven != null && maker.definition is BlendFeature -> driven.label
                 own is Annotation.Radius -> "Radius"
                 own is Annotation.Span && own.away == null -> "Diameter"
                 // A curved face's other size runs along it: a cylinder's height.

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -26,7 +27,7 @@ class DatumVisibilityTest {
     private val bracket = Session(BracketModel.document(), BracketModel.TITLE)
 
     private fun place(name: String): FeatureId {
-        bracket.add(name, FeatureDefinition.Construction(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "5 mm"))))
+        bracket.add(name, ConstructionFeature(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "5 mm"))))
         return bracket.part.features.last().id
     }
 

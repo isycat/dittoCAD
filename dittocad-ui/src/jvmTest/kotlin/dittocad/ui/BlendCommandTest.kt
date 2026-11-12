@@ -9,9 +9,11 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Part
@@ -27,7 +29,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class BlendCommandTest {
     private val session = Session(
-        Part().adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first,
+        Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first,
         "block",
     )
     private val workspace = Workspace(session)
@@ -45,7 +47,7 @@ class BlendCommandTest {
         assertTrue(workspace.runCommand(Commands.FILLET))
         val blend = session.part.features.last()
         val edge = EdgeReference(FaceReference("F1.side0"), FaceReference("F1.top"))
-        assertEquals(FeatureDefinition.Blend(listOf(edge), "2 mm", BlendShape.FILLET), blend.definition)
+        assertEquals(BlendFeature(listOf(edge), "2 mm", BlendShape.FILLET), blend.definition)
         assertEquals(Selection.Feature(blend.id), session.view.selection, "selected, for its size to be set")
         assertEquals(emptyList(), session.evaluation.problems)
         assertEquals("fillet", kindOf(blend))
@@ -53,19 +55,19 @@ class BlendCommandTest {
         onNode(inInspector("Radius")).performTextReplacement("3")
         onNode(inInspector("Radius")).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        assertEquals("3 mm", (session.part.features.last().definition as FeatureDefinition.Blend).size)
+        assertEquals("3 mm", (session.part.features.last().definition as BlendFeature).size)
         assertEquals(emptyList(), session.evaluation.problems)
         // Its value is the inspector's, one Enter one edit to undo; its face drags it too (report 310).
         assertEquals(listOf(HandleName.RADIUS), handlesShown(session)?.second.orEmpty().map { it.name }, "an arrow on its face")
         session.undo()
-        assertEquals("2 mm", (session.part.features.last().definition as FeatureDefinition.Blend).size, "one undo, back to 2 mm")
+        assertEquals("2 mm", (session.part.features.last().definition as BlendFeature).size, "one undo, back to 2 mm")
     }
 
     @Test
     fun aChamferIsTheSameActionCutFlat() {
         pickTopEdge()
         assertTrue(workspace.runCommand(Commands.CHAMFER))
-        assertEquals(BlendShape.CHAMFER, (session.part.features.last().definition as FeatureDefinition.Blend).shape)
+        assertEquals(BlendShape.CHAMFER, (session.part.features.last().definition as BlendFeature).shape)
         assertEquals(emptyList(), session.evaluation.problems)
     }
 
@@ -75,8 +77,8 @@ class BlendCommandTest {
         session.view.select(Selection.Faces(listOf(FaceKey("F1", top))))
         assertTrue(workspace.available(Commands.FILLET) && workspace.available(Commands.CHAMFER), "a face is blended as its edges are")
         assertTrue(workspace.runCommand(Commands.FILLET))
-        val blend = session.part.features.last().definition as FeatureDefinition.Blend
-        assertEquals(FeatureDefinition.Blend(emptyList(), "2 mm", BlendShape.FILLET, faces = listOf(FaceReference("F1.top"))), blend)
+        val blend = session.part.features.last().definition as BlendFeature
+        assertEquals(BlendFeature(emptyList(), "2 mm", BlendShape.FILLET, faces = listOf(FaceReference("F1.top"))), blend)
         assertEquals(emptyList(), session.evaluation.problems)
         val rounds = session.evaluation.bodies.getValue(BodyId("F1")).faces.count { it.name.value.startsWith("F2[") }
         assertTrue(rounds >= 4, "a round face for each of the top's four edges: $rounds")
@@ -86,7 +88,7 @@ class BlendCommandTest {
     fun aPickedVolumeIsBlendedOnEveryEdge() {
         session.view.select(Selection.Body(BodyId("F1")))
         assertTrue(workspace.runCommand(Commands.CHAMFER))
-        val blend = session.part.features.last().definition as FeatureDefinition.Blend
+        val blend = session.part.features.last().definition as BlendFeature
         assertEquals(listOf(BodyId("F1")), blend.bodies)
         assertEquals(emptyList(), session.evaluation.problems)
         val bands = session.evaluation.bodies.getValue(BodyId("F1")).faces.count { it.name.value.startsWith("F2[") }

@@ -3,15 +3,18 @@ package dittocad.model
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Link
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchPlane
@@ -34,14 +37,14 @@ import kotlin.test.assertTrue
 /** A volume cut by a construction plane, one side kept (owner report 230): volumes and faces exact. */
 class PlaneCutTest {
     /** A 40 x 20 x 10 block from the origin. */
-    private val block = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "20 mm"), "10 mm")
+    private val block = ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "20 mm"), "10 mm")
 
     /** The YZ plane moved 10 mm along X: its normal is +X. */
-    private val atTen = FeatureDefinition.Construction(Datum.Plane(SketchPlane.YZ, listOf("10 mm", "0 mm", "0 mm")))
+    private val atTen = ConstructionFeature(Datum.Plane(SketchPlane.YZ, listOf("10 mm", "0 mm", "0 mm")))
 
     private fun cut(vararg features: FeatureDefinition, flipped: Boolean = false): Pair<Part, FeatureId> {
         val part = features.foldIndexed(Part()) { index, part, definition -> part.adding("f$index", definition).first }
-        return part.adding("cut", FeatureDefinition.PlaneCut(PlaneReference.Construction(FeatureId("F${features.size}")), flipped))
+        return part.adding("cut", PlaneCutFeature(PlaneReference.Construction(FeatureId("F${features.size}")), flipped))
     }
 
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
@@ -70,9 +73,9 @@ class PlaneCutTest {
 
     @Test
     fun aSlantedPlaneCutsACubeAlongItsDiagonalExactly() {
-        val cube = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")
+        val cube = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")
         // Through (10, 0, 0), (10, 10, 0) and (0, 0, 10): the plane x + z = 10, its normal (1, 0, 1) away from the origin.
-        val slant = FeatureDefinition.Construction(
+        val slant = ConstructionFeature(
             Datum.ThroughPoints(
                 listOf(listOf("10 mm", "0 mm", "0 mm"), listOf("10 mm", "10 mm", "0 mm"), listOf("0 mm", "0 mm", "10 mm")),
             ),
@@ -82,8 +85,8 @@ class PlaneCutTest {
 
     @Test
     fun aBodyWhollyInFrontIsUsedUpAndOneWhollyBehindIsLeftAlone() {
-        val far = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("5 mm", "5 mm"), "5 mm", origin = listOf("20 mm", "0 mm", "20 mm"))
-        val near = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("5 mm", "5 mm"), "5 mm", origin = listOf("0 mm", "0 mm", "20 mm"))
+        val far = ExtrudeFeature(ProfileDefinition.Rectangle("5 mm", "5 mm"), "5 mm", origin = listOf("20 mm", "0 mm", "20 mm"))
+        val near = ExtrudeFeature(ProfileDefinition.Rectangle("5 mm", "5 mm"), "5 mm", origin = listOf("0 mm", "0 mm", "20 mm"))
         val (part, plane) = cut(block, far, near, atTen)
         val evaluation = evaluate(part)
         assertEquals(setOf(BodyId("F1"), BodyId("F3")), evaluation.bodies.keys, "the far one cut away whole")
@@ -93,7 +96,7 @@ class PlaneCutTest {
         val listed = Part().adding("block", block).first.adding("far", far).first.adding("plane", atTen).first
             .adding(
                 "cut",
-                FeatureDefinition.PlaneCut(
+                PlaneCutFeature(
                     PlaneReference.Construction(FeatureId("F3")),
                     operation = Operation.Cut(TargetScope(TargetMode.LISTED, include = listOf(BodyId("F1")))),
                 ),
@@ -104,12 +107,12 @@ class PlaneCutTest {
 
     @Test
     fun aFaceCutsWhatStandsBeyondItAndFollowsItsEdits() {
-        val plate = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "thickness")
-        val post = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("10 mm", "10 mm"), "30 mm")
+        val plate = ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "thickness")
+        val post = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "30 mm")
         // The plate's top faces +Z: what stands above it is cut away.
         val top = PlaneReference.Face(FaceLink(BodyId("F1"), "F1.top"))
         val (part, cut) = Part().withParameter("thickness", "10 mm").adding("plate", plate).first.adding("post", post).first
-            .adding("cut", FeatureDefinition.PlaneCut(top))
+            .adding("cut", PlaneCutFeature(top))
         val evaluation = evaluate(part)
         assertNear(10.0 * 10.0 * 10.0, volume(evaluation, "F2"), "the post level with the plate's top")
         assertNear(40.0 * 40.0 * 10.0, volume(evaluation, "F1"), "the plate untouched")
@@ -121,17 +124,17 @@ class PlaneCutTest {
         assertTrue(order.indexOf(cut) > order.indexOf(FeatureId("F1")), "$order")
         // A plane parallel to the model's needs no construction plane: the YZ plane at x = 30.
         val atThirty = PlaneReference.Principal(SketchPlane.YZ, listOf("30 mm", "0 mm", "0 mm"))
-        val principal = evaluate(Part().adding("block", block).first.adding("cut", FeatureDefinition.PlaneCut(atThirty)).first)
+        val principal = evaluate(Part().adding("block", block).first.adding("cut", PlaneCutFeature(atThirty)).first)
         assertNear(30.0 * 20.0 * 10.0, volume(principal, "F1"), "the block behind x = 30")
     }
 
     @Test
     fun aCutsFaceIsALinkThatUnlinksToWhereTheFaceLayAndLinksAgain() {
-        val plate = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "thickness")
-        val post = FeatureDefinition.Extrude(ProfileDefinition.Rectangle("10 mm", "10 mm"), "30 mm")
+        val plate = ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "thickness")
+        val post = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "30 mm")
         val link = Link.Face(FaceLink(BodyId("F1"), "F1.top"))
         val (part, cut) = Part().withParameter("thickness", "10 mm").adding("plate", plate).first.adding("post", post).first
-            .adding("cut", FeatureDefinition.PlaneCut(PlaneReference.Face(link.face)))
+            .adding("cut", PlaneCutFeature(PlaneReference.Face(link.face)))
         assertEquals(listOf<Link>(link), part.linksOf(cut))
         val unlinked = assertNotNull(part.unlinking(cut, link, evaluate(part)))
         assertEquals(listOf<Link>(link), unlinked.frozenOf(cut), "it remembers the face")
@@ -155,7 +158,7 @@ class PlaneCutTest {
         val (part, plane) = Part().adding(
             "block",
             block,
-        ).first.adding("cut", FeatureDefinition.PlaneCut(PlaneReference.Construction(FeatureId("F9"))))
+        ).first.adding("cut", PlaneCutFeature(PlaneReference.Construction(FeatureId("F9"))))
         val problem = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(part).outcomes[plane]).problem
         assertTrue("the construction plane it cuts with is not there" in problem.message, problem.message)
         val (written, _) = cut(block, atTen, flipped = true)

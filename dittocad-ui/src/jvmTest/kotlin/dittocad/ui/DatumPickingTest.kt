@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.FeatureDefinition
@@ -48,7 +49,7 @@ class DatumPickingTest {
 
     /** Adds construction geometry [datum], then picks nothing; its feature. */
     private fun place(datum: Datum): FeatureId {
-        sample.add("datum", FeatureDefinition.Construction(datum))
+        sample.add("datum", ConstructionFeature(datum))
         sample.view.select(Selection.Empty)
         return sample.part.features.last().id
     }
@@ -84,7 +85,7 @@ class DatumPickingTest {
         clickAt(pixel(Vec3(20.0, 20.0, 20.0)))
         assertEquals(Selection.Feature(above), sample.view.selection, "the plane in front is picked")
         sample.update(above) {
-            it.copy(definition = FeatureDefinition.Construction(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "-10 mm"))))
+            it.copy(definition = ConstructionFeature(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "-10 mm"))))
         }
         sample.view.select(Selection.Empty)
         waitForIdle()
@@ -141,7 +142,7 @@ class DatumPickingTest {
         clickAt(pixel(Vec3(55.0, 20.0, 80.0)), MouseButton.Secondary)
         onNodeWithText("Add construction ray").performClick()
         waitForIdle()
-        val made = (sample.part.features.last().definition as FeatureDefinition.Construction).datum
+        val made = (sample.part.features.last().definition as ConstructionFeature).datum
         assertEquals(Datum.Line(runs = Direction.ALONG), made, "a ray from the origin")
         assertEquals(DatumGeometry.Line(Vec3.ZERO, Vec3.Z, ray = true), sample.evaluation.datums[sample.part.features.last().id])
         // A corner picked: there.
@@ -155,7 +156,7 @@ class DatumPickingTest {
         waitForIdle()
         assertEquals(
             Datum.Point(listOf("0 mm", "0 mm", "20 mm")),
-            (sample.part.features.last().definition as FeatureDefinition.Construction).datum,
+            (sample.part.features.last().definition as ConstructionFeature).datum,
         )
         assertEquals(Selection.Feature(sample.part.features.last().id), sample.view.selection, "the new point is selected")
     }

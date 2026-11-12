@@ -32,9 +32,9 @@ sealed interface Conversion {
 class Conversions(private val scripts: Frontend) {
     /** [feature]'s code form; [parameters] are the values in the part's scope, which decide the extrusion's direction. */
     fun toCode(feature: Feature, parameters: Map<String, Quantity>): Conversion {
-        val definition = feature.definition as? FeatureDefinition.Extrude
+        val definition = feature.definition as? ExtrudeFeature
             ?: return Conversion.NotConvertible(
-                if (feature.definition is FeatureDefinition.Code) "the feature is already code" else "a sketch has no code form yet",
+                if (feature.definition is CodeFeature) "the feature is already code" else "a sketch has no code form yet",
             )
         val read = definition.instruction(feature.id.value)
         val refusal = when {
@@ -50,7 +50,7 @@ class Conversions(private val scripts: Frontend) {
     }
 
     /** The visual form of a script that declares one extrusion, with the parameters it declares added to the part. */
-    fun toVisual(definition: FeatureDefinition.Code, parameters: Map<String, Quantity>): Conversion =
+    fun toVisual(definition: CodeFeature, parameters: Map<String, Quantity>): Conversion =
         when (val run = scripts.run(definition.source, parameters)) {
             is Checked.Rejected -> run.diagnostics.first().let { Conversion.NotConvertible(it.message, it.span) }
             is Checked.Accepted -> visualOf(run.value, definition.operation)
@@ -64,8 +64,8 @@ class Conversions(private val scripts: Frontend) {
             } else {
                 val solid = Solid.Moved(extrusion.copy(origin = Point.ORIGIN), extrusion.origin)
                 val body = DeclaredBody(identifier(feature.name), solid, Span(0, 0))
-                val definition = feature.definition as FeatureDefinition.Extrude
-                Conversion.Converted(FeatureDefinition.Code(scripts.write(Declarations(bodies = listOf(body))), definition.operation))
+                val definition = feature.definition as ExtrudeFeature
+                Conversion.Converted(CodeFeature(scripts.write(Declarations(bodies = listOf(body))), definition.operation))
             }
         }
 
@@ -85,7 +85,7 @@ class Conversions(private val scripts: Frontend) {
             is Profile.Circle -> ProfileDefinition.Circle(shape.radius.toMaths())
         }
         return Conversion.Converted(
-            FeatureDefinition.Extrude(
+            ExtrudeFeature(
                 profile,
                 extrusion.distance.toMaths(),
                 origin = origin.coordinates.map {

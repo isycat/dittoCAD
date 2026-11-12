@@ -3,6 +3,7 @@ package dittocad.model
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -23,7 +24,7 @@ import kotlin.test.assertTrue
 class PartsTest {
     private val first = PartId("P1")
 
-    private fun plate(width: String) = FeatureDefinition.Extrude(ProfileDefinition.Rectangle(width, "10 mm"), "thickness")
+    private fun plate(width: String) = ExtrudeFeature(ProfileDefinition.Rectangle(width, "10 mm"), "thickness")
 
     /**
      * A document whose own parameter thickness = 4 mm both its parts read: a 30 mm plate in the first, and in a second

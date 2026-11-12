@@ -51,6 +51,10 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
 
         private val orthographic = camera.orthographic
 
+        // How fast each pixel's depth changes across and down the image there, by the triangle that set it.
+        private val slopeX = DoubleArray(frame.width * frame.height)
+        private val slopeY = DoubleArray(frame.width * frame.height)
+
         private fun project(p: Vec3) = camera.project(p, frame.width, frame.height)
 
         /**
@@ -106,21 +110,48 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
                 frame.depth[index] = depth
                 frame.colors[index] = triangle.argb
                 frame.ids[index] = triangle.id
+                slopeX[index] = abs(depthRate(triangle, depth, b.pixel.y - c.pixel.y, c.pixel.y - a.pixel.y))
+                slopeY[index] = abs(depthRate(triangle, depth, c.pixel.x - b.pixel.x, a.pixel.x - c.pixel.x))
             }
         }
 
-        /** Each pixel along the edge shows it where nothing nearer than the edge covers the pixel. */
+        /**
+         * The edge from [a] to [b], walked in half pixels so it passes through every pixel it crosses. A pixel's depth is
+         * its face's at the pixel's centre, but the edge crosses the pixel elsewhere: where a face slopes away from the
+         * eye, as one seen beside its silhouette does, its depth at the edge differs from that at the centre by its slope
+         * times the way between them. So the edge is compared with the face's depth where the edge crosses, worked out
+         * from the slope of the triangle that set the pixel (report 361: a one-pixel silhouette had gaps wherever the centre fell on the
+         * nearer face beside it).
+         */
         private fun line(a: Projected, b: Projected) {
-            val steps = max(1, ceil(max(abs(b.pixel.x - a.pixel.x), abs(b.pixel.y - a.pixel.y))).toInt())
+            val steps = max(1, ceil(LINE_STEPS * max(abs(b.pixel.x - a.pixel.x), abs(b.pixel.y - a.pixel.y))).toInt())
             for (step in 0..steps) {
                 val t = step.toDouble() / steps
-                val x = (a.pixel.x + (b.pixel.x - a.pixel.x) * t).toInt()
-                val y = (a.pixel.y + (b.pixel.y - a.pixel.y) * t).toInt()
-                val inside = x in 0 until frame.width && y in 0 until frame.height
-                val shown = if (inside) frame.depth[y * frame.width + x] else continue
-                if (between(listOf(a.depth, b.depth), listOf(1 - t, t)) <= shown + abs(shown) * EDGE_BIAS) {
-                    frame.colors[y * frame.width + x] = edgeColor.argb()
+                val px = a.pixel.x + (b.pixel.x - a.pixel.x) * t
+                val py = a.pixel.y + (b.pixel.y - a.pixel.y) * t
+                val (x, y) = floor(px).toInt() to floor(py).toInt()
+                if (x !in 0 until frame.width || y !in 0 until frame.height) continue
+                val index = y * frame.width + x
+                val shown = frame.depth[index]
+                val there = shown + slopeX[index] * abs(px - x - HALF) + slopeY[index] * abs(py - y - HALF)
+                if (between(listOf(a.depth, b.depth), listOf(1 - t, t)) <= there + abs(there) * EDGE_BIAS) {
+                    frame.colors[index] = edgeColor.argb()
                 }
+            }
+        }
+
+        /**
+         * How fast [triangle]'s depth, [depth] where it is worked out, changes per pixel one way across the image: the
+         * corners' weights change by [rateA] and [rateB] over its area per pixel that way. In perspective it is depth's
+         * reciprocal that runs evenly across the image, so depth changes as its square times that.
+         */
+        private fun depthRate(triangle: Triangle, depth: Double, rateA: Double, rateB: Double): Double {
+            val (a, b, c) = triangle.corners
+            val (wa, wb) = rateA / triangle.area to rateB / triangle.area
+            return if (orthographic) {
+                a.depth * wa + b.depth * wb - c.depth * (wa + wb)
+            } else {
+                -depth * depth * (wa / a.depth + wb / b.depth - (wa + wb) / c.depth)
             }
         }
     }
@@ -133,6 +164,9 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
         const val AMBIENT = 0.35
         const val DIFFUSE = 0.65
         const val EDGE_BIAS = 2e-3
+
+        // Samples per pixel along an edge: two, so a line through a pixel's corner still visits both pixels it crosses.
+        const val LINE_STEPS = 2.0
         val BACKGROUND = Rgb(30, 32, 36)
         val EDGES = Rgb(12, 12, 14)
     }

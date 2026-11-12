@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import dittocad.model.document.BlendShape
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
@@ -15,10 +16,10 @@ import kotlin.test.assertEquals
  */
 class NotchedBlendTest {
     private fun notched(): Session {
-        val part = Part().adding("block", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "20 mm")).first
+        val part = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("70 mm", "40 mm"), "20 mm")).first
             .adding(
                 "notch",
-                FeatureDefinition.Extrude(
+                ExtrudeFeature(
                     ProfileDefinition.Circle("8 mm"),
                     "20 mm",
                     origin = listOf("70 mm", "20 mm", "0 mm"),

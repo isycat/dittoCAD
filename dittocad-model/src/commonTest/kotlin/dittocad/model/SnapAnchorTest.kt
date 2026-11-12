@@ -5,6 +5,7 @@ import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
@@ -40,7 +41,7 @@ class SnapAnchorTest {
     private fun part(height: String = "10 mm", x: String = "0 mm"): Part = Part()
         .adding(
             "block",
-            FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "30 mm"), height, origin = listOf(x, "0 mm", "0 mm")),
+            ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), height, origin = listOf(x, "0 mm", "0 mm")),
         ).first
 
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part)
@@ -65,7 +66,7 @@ class SnapAnchorTest {
         val corner = top(evaluate(part()))
         val cut = part().adding(
             "hole",
-            FeatureDefinition.Extrude(
+            ExtrudeFeature(
                 ProfileDefinition.Circle("4 mm"),
                 "-20 mm",
                 origin = listOf("${corner.x} mm", "${corner.y} mm", "${corner.z + 5.0} mm"),

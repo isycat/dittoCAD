@@ -13,8 +13,8 @@ import kotlin.math.pow
 import kotlin.math.round
 
 /**
- * Where construction geometry shows: about the model's [middle], a plane [half] its width each way of its point nearest
- * the middle, fading out towards it, a line [REACH] times that each way.
+ * Where construction geometry shows: about the model's [middle], a plane as a square [half] its width each way of its
+ * point nearest the middle, a line [REACH] times that each way.
  */
 data class DatumReach(val middle: Vec3, val half: Double) {
     /** The point of [plane] the view draws it about: the one nearest the model's middle. */
@@ -23,11 +23,14 @@ data class DatumReach(val middle: Vec3, val half: Double) {
         return middle - normal * ((middle - plane.frame.origin) dot normal)
     }
 
-    /** [plane] as the model view paints it in depth with the model: a sheet about [centreOf], with no edges, fading out. */
-    fun sheetOf(plane: DatumGeometry.Plane): Sheet = Sheet.fading(centreOf(plane), plane.frame.x, plane.frame.y, half)
+    /** [plane] as the model view paints it in depth with the model: a flat square sheet about [centreOf], with no outline. */
+    fun sheetOf(plane: DatumGeometry.Plane): Sheet = Sheet.square(centreOf(plane), plane.frame.x, plane.frame.y, half)
 
-    /** Whether [point], on [plane], is where its sheet shows: where at least [SHOWN] of its opacity is drawn. */
-    fun shows(plane: DatumGeometry.Plane, point: Vec3): Boolean = Sheet.fadeAt((point - centreOf(plane)).length / half) >= SHOWN
+    /** Whether [point], on [plane], is where its sheet shows: within its square, out to its edges. */
+    fun shows(plane: DatumGeometry.Plane, point: Vec3): Boolean {
+        val out = point - centreOf(plane)
+        return abs(out dot plane.frame.x) <= half && abs(out dot plane.frame.y) <= half
+    }
 
     /** How far along [line] from its point the view draws it, from and to: a ray from its point on. */
     fun spanOf(line: DatumGeometry.Line): Pair<Double, Double> {
@@ -57,12 +60,10 @@ data class DatumReach(val middle: Vec3, val half: Double) {
         }
 
         // A plane shows at least this share of the model's size each way, and at least so many millimetres, about a
-        // middle snapped to this share of that; it picks where at least this share of its opacity is drawn, where it
-        // can be seen.
+        // middle snapped to this share of that.
         private const val ACROSS = 0.75
         private const val LEAST = 20.0
         private const val SNAP = 0.25
-        private const val SHOWN = 0.2
     }
 }
 

@@ -6,10 +6,24 @@ import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.model.document.BlendFeature
+import dittocad.model.document.CodeFeature
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.ImportedFeature
+import dittocad.model.document.MirrorFeature
+import dittocad.model.document.PatternFeature
+import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RevolveFeature
+import dittocad.model.document.ShellFeature
+import dittocad.model.document.SketchFeature
+import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.frameOn
 import dittocad.model.evaluation.makerOf
@@ -108,18 +122,18 @@ fun drivenSizes(
     // What sizes stand on: the scene's bodies, and the prism the feature adds or takes away.
     val bodies = scene?.bodies?.map { it.body }.orEmpty() + listOfNotNull(tool)
     return when (val definition = feature.definition) {
-        is FeatureDefinition.Extrude -> extrusionSizes(feature, parameters, bodies, choosing, scope)
-        is FeatureDefinition.FaceMove -> listOfNotNull(movedDistance(definition, parameters, bodies, choosing))
-        is FeatureDefinition.Blend -> scene?.let { blendSizes(feature, parameters, it, view) }.orEmpty()
-        is FeatureDefinition.Revolve -> listOfNotNull(scene?.let { turnSize(feature, parameters, it, sketches) })
-        is FeatureDefinition.Pattern -> scene?.let { repeatSizes(feature, parameters, it, camera) }.orEmpty()
-        is FeatureDefinition.Shell -> listOfNotNull(scene?.let { wallSize(feature, parameters, it, view) })
-        is FeatureDefinition.Draft -> listOfNotNull(scene?.let { draftSize(feature, parameters, it, view) })
+        is ExtrudeFeature -> extrusionSizes(feature, parameters, bodies, choosing, scope)
+        is FaceMoveFeature -> listOfNotNull(movedDistance(definition, parameters, bodies, choosing))
+        is BlendFeature -> scene?.let { blendSizes(feature, parameters, it, view) }.orEmpty()
+        is RevolveFeature -> listOfNotNull(scene?.let { turnSize(feature, parameters, it, sketches) })
+        is PatternFeature -> scene?.let { repeatSizes(feature, parameters, it, camera) }.orEmpty()
+        is ShellFeature -> listOfNotNull(scene?.let { wallSize(feature, parameters, it, view) })
+        is DraftFeature -> listOfNotNull(scene?.let { draftSize(feature, parameters, it, view) })
         // A code volume's sizes are its script's numbers' (codeSizes); a mirror and a cut by a plane have only a plane;
         // a sketch's sizes are its own, construction geometry has a place, not a size, and an import is as its file gives it.
-        is FeatureDefinition.Code, is FeatureDefinition.Mirror, is FeatureDefinition.PlaneCut, is FeatureDefinition.Sketch,
+        is CodeFeature, is MirrorFeature, is PlaneCutFeature, is SketchFeature,
         // A sweep's sizes are its sketches'.
-        is FeatureDefinition.Construction, is FeatureDefinition.Imported, is FeatureDefinition.Sweep,
+        is ConstructionFeature, is ImportedFeature, is SweepFeature,
         -> emptyList()
     }
 }
@@ -135,7 +149,7 @@ private fun extrusionSizes(
     choosing: Choosing,
     scope: Vec3,
 ): List<DrivenSize> {
-    val extrude = feature.definition as FeatureDefinition.Extrude
+    val extrude = feature.definition as ExtrudeFeature
     // Its distance is a size only where it runs its distance: without end, or up to a plane or a face, it has none.
     val runs = extrude.extent == Extent.Distance
     val profile = when (val shape = extrude.profile) {
@@ -160,7 +174,7 @@ internal fun quantityOf(expression: String, parameters: Map<String, Quantity>, d
  * none where its distance does not evaluate or the face is not there.
  */
 private fun movedDistance(
-    definition: FeatureDefinition.FaceMove,
+    definition: FaceMoveFeature,
     parameters: Map<String, Quantity>,
     bodies: List<Body>,
     choosing: Choosing,
@@ -220,7 +234,7 @@ internal class SizeView(val camera: Camera, val onFace: ((Vec3) -> Boolean)?, va
 
 /** Places an extrusion's sizes: each number's value given by [length], as [view] sees it, each on what [choosing] chooses. */
 private class Placing(
-    val extrude: FeatureDefinition.Extrude,
+    val extrude: ExtrudeFeature,
     val length: (String) -> Double,
     val view: SizeView,
     val choosing: Choosing,
@@ -365,7 +379,7 @@ internal fun sizeLabel(expression: String, value: Quantity): String {
 }
 
 /** [definition] with the number [field] stands for written as [expression]. */
-fun FeatureDefinition.Extrude.withSize(field: SizeField, expression: String): FeatureDefinition.Extrude = when (field) {
+fun ExtrudeFeature.withSize(field: SizeField, expression: String): ExtrudeFeature = when (field) {
     SizeField.DISTANCE -> copy(distance = expression)
     SizeField.WIDTH -> copy(profile = (profile as ProfileDefinition.Rectangle).copy(width = expression))
     SizeField.HEIGHT -> copy(profile = (profile as ProfileDefinition.Rectangle).copy(height = expression))

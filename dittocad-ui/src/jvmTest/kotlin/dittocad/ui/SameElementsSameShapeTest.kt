@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
@@ -18,7 +19,7 @@ class SameElementsSameShapeTest {
     private val edge = EdgeReference(FaceReference("F2/block.box0.side0"), FaceReference("F2/block.box0.top"))
 
     private fun Session.chamfer(): FeatureId {
-        add("Chamfer", FeatureDefinition.Blend(listOf(edge), "2 mm", BlendShape.CHAMFER))
+        add("Chamfer", BlendFeature(listOf(edge), "2 mm", BlendShape.CHAMFER))
         return part.features.last().id
     }
 

@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import com.isycat.compose.ui.TitleBarTags
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
@@ -23,8 +24,8 @@ class UndoStepsTest {
     fun eachEditIsNamedForWhatItChanged() {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         session.setParameter("hole", "6 mm")
-        session.update(plate) { it.copy(definition = (it.definition as FeatureDefinition.Extrude).copy(distance = "25 mm")) }
-        session.add("box", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("20 mm", "20 mm"), "20 mm"))
+        session.update(plate) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "25 mm")) }
+        session.add("box", ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), "20 mm"))
         session.update(plate) { it.copy(suppressed = true) }
         session.update(plate) { it.copy(name = "base") }
         session.addPart()

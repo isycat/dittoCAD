@@ -32,7 +32,7 @@ fun Part.splittingByRegions(feature: FeatureId, order: List<String>, groups: Lis
     val pieces = ids.map { BodyId(it.value) }
     return moved.copy(
         features = moved.features.map { other ->
-            if (other.id in ids || other.definition is FeatureDefinition.Code) {
+            if (other.id in ids || other.definition is CodeFeature) {
                 other
             } else {
                 other.copy(definition = withPieces(DocumentFormat.rewritingNames(other.definition, rename), BodyId(feature.value), pieces))
@@ -65,9 +65,9 @@ private fun withPieces(definition: FeatureDefinition, whole: BodyId, pieces: Lis
 
 /** The sketch's regions [definition] sweeps, where it is an extrusion, a revolve or a sweep of them. */
 private fun sketchedProfileOf(definition: FeatureDefinition): ProfileDefinition.Sketched? = when (definition) {
-    is FeatureDefinition.Extrude -> definition.profile
-    is FeatureDefinition.Revolve -> definition.profile
-    is FeatureDefinition.Sweep -> definition.profile
+    is ExtrudeFeature -> definition.profile
+    is RevolveFeature -> definition.profile
+    is SweepFeature -> definition.profile
     else -> null
 } as? ProfileDefinition.Sketched
 
@@ -75,9 +75,9 @@ private fun sketchedProfileOf(definition: FeatureDefinition): ProfileDefinition.
 private fun withRegions(definition: FeatureDefinition, profile: ProfileDefinition.Sketched, regions: List<String>): FeatureDefinition {
     val picked = profile.copy(regions = regions)
     return when (definition) {
-        is FeatureDefinition.Extrude -> definition.copy(profile = picked)
-        is FeatureDefinition.Revolve -> definition.copy(profile = picked)
-        is FeatureDefinition.Sweep -> definition.copy(profile = picked)
+        is ExtrudeFeature -> definition.copy(profile = picked)
+        is RevolveFeature -> definition.copy(profile = picked)
+        is SweepFeature -> definition.copy(profile = picked)
         else -> definition
     }
 }

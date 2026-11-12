@@ -1,8 +1,11 @@
 package dittocad.ui
 
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.MirrorFeature
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.targets
 import dittocad.model.evaluation.linkReads
 import dittocad.model.evaluation.makerOf
@@ -17,7 +20,7 @@ import dittocad.viewport.FaceKey
 fun Session.wholeAt(feature: FeatureId, under: Under): Input? {
     val definition = definitionOf(feature) ?: return null
     val whole = under.curve?.takeIf { pathOf(feature) != null }?.let(Input::Chain)
-        ?: (definition as? FeatureDefinition.Blend)?.let { bodyAt(under.pick) }?.takeIf { toolOf(it.value) == null }?.let(Input::Volume)
+        ?: (definition as? BlendFeature)?.let { bodyAt(under.pick) }?.takeIf { toolOf(it.value) == null }?.let(Input::Volume)
     return acyclic(feature, whole)
 }
 
@@ -41,15 +44,15 @@ internal fun Session.targetAt(pick: Pick?): Input.Target? = when (pick) {
 
 /** What a pattern or a mirror [definition] repeats, as a context picks it; null for any other feature. */
 internal fun sourceOf(definition: FeatureDefinition): Input.Source? = when (definition) {
-    is FeatureDefinition.Pattern -> Input.Source(definition.source, definition.body)
-    is FeatureDefinition.Mirror -> Input.Source(definition.source, definition.body)
+    is PatternFeature -> Input.Source(definition.source, definition.body)
+    is MirrorFeature -> Input.Source(definition.source, definition.body)
     else -> null
 }
 
 /** [definition] repeating [source] instead, where it is a pattern or a mirror; its other choices kept. */
 internal fun withSource(definition: FeatureDefinition, source: Input.Source): FeatureDefinition = when (definition) {
-    is FeatureDefinition.Pattern -> definition.copy(source = source.feature, body = source.body)
-    is FeatureDefinition.Mirror -> definition.copy(source = source.feature, body = source.body)
+    is PatternFeature -> definition.copy(source = source.feature, body = source.body)
+    is MirrorFeature -> definition.copy(source = source.feature, body = source.body)
     else -> definition
 }
 
@@ -63,7 +66,7 @@ internal fun isOf(source: Input.Source, key: FaceKey): Boolean =
  * no targets, the body there whole. Null where it picks no source, for an acting repeat's targets to be picked instead.
  */
 internal fun Session.repeatInputAt(feature: FeatureId, definition: FeatureDefinition, pick: Pick?): Input.Source? {
-    if (definition !is FeatureDefinition.Pattern && definition !is FeatureDefinition.Mirror) return null
+    if (definition !is PatternFeature && definition !is MirrorFeature) return null
     val body = bodyAt(pick) ?: return null
     toolOf(body.value)?.let { return it.takeIf { tool -> tool != feature }?.let(Input::Source) }
     if (definition.targets != null) {

@@ -20,10 +20,13 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SketchFeature
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -42,9 +45,9 @@ class RenameTest {
         val session = checkNotNull(workspace.front)
         session.newSketch()
         session.view.sketch.open(null)
-        session.add("plane", FeatureDefinition.Construction(Datum.Plane()))
-        val sketch = session.part.features.first { it.definition is FeatureDefinition.Sketch }.id
-        val plane = session.part.features.first { it.definition is FeatureDefinition.Construction }.id
+        session.add("plane", ConstructionFeature(Datum.Plane()))
+        val sketch = session.part.features.first { it.definition is SketchFeature }.id
+        val plane = session.part.features.first { it.definition is ConstructionFeature }.id
         listOf(
             Selection.Part(session.active),
             Selection.Element(session.part.elements.first().id),
@@ -86,7 +89,7 @@ class RenameTest {
         onNodeWithTag("$NUMBER_FIELD:Radius").performTextReplacement("9 mm")
         onNodeWithContentDescription("model view").performMouseInput { click(Offset(CORNER, CORNER)) }
         waitForIdle()
-        val circle = (session.part.feature(FeatureId("F3")).definition as FeatureDefinition.Extrude).profile as ProfileDefinition.Circle
+        val circle = (session.part.feature(FeatureId("F3")).definition as ExtrudeFeature).profile as ProfileDefinition.Circle
         assertEquals("9 mm", circle.radius)
         onNodeWithTag(APP_ROOT).assertExists()
     }

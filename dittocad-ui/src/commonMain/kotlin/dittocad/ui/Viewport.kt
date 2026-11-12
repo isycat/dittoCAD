@@ -52,7 +52,9 @@ import dittocad.kernel.mesh.FaceMesh
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.locate
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -117,7 +119,10 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             ordering.run({
                 val order = DepthOrder.of(shown, sheets, last)
                 Ordered(shown, planes.keys.toList(), Painter(order), order)
-            }) { ordered = it }
+            }) {
+                ordered = it
+                session.view.painting = it.scene
+            }
         }
         val painting = ordered
         val painted = painting?.scene ?: shown
@@ -170,9 +175,10 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             ViewportActions(hover = {
                 pointerOn = it
             }, menu = menu, opens = opens, press = { home?.requestFocus() }, sketch = { sketchPointer })
+        val gestures = remember(session) { ViewportGestures(session, { current }, actions) }
         val input = Modifier.pointerInput(session) {
             listenForWheelNotches()
-            ViewportGestures(session, { current }, actions).run(this)
+            gestures.run(this)
         }
         val vertices = remember { Paint() }
         val hidden = hiddenDrawings(session, painted)
@@ -270,6 +276,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
                         ?.let { (point, on) -> SnapTarget(point, on) }
                 },
                 snapped = { arrows, target -> session.offerLink(feature, arrows, target) },
+                model = gestures::clickOnHandle,
             )
             // A picked face's handle and the move handle always show (report 305); a volume's or an element's sizes as
             // the view menu says.
@@ -392,7 +399,7 @@ private fun sizesShown(
     val shown = when {
         face == null -> drivenHere + waitingOrigin(session, aim, labelPixels)
         // A blend's size drawn on the picked face it made: a fillet's radius, a chamfer's distance from its edge.
-        feature?.definition is FeatureDefinition.Blend -> drivenHere
+        feature?.definition is BlendFeature -> drivenHere
         else -> faceDriven(session, face, drivenHere, over)
     }
     // Each where it was dragged to, and dragged on by its text.
@@ -481,8 +488,12 @@ private class ViewportGestures(private val session: Session, private val picture
     // What was selected before the last single click, which a double click's first click changes (owner report 292).
     private var selectedBefore: Selection = Selection.Empty
 
+    // How far apart in time and place two clicks make a double click, as the pointer's own configuration says.
+    private var configuration: ViewConfiguration? = null
+
     @OptIn(ExperimentalComposeUiApi::class)
     suspend fun run(scope: PointerInputScope) = scope.awaitPointerEventScope {
+        configuration = viewConfiguration
         while (true) {
             // A primary press held still lists everything under it once it has been held as long as a long press.
             val waiting = held == PointerButton.Primary && !dragging && !draggingPoint && !heldStill && actions.sketch() == null
@@ -578,6 +589,33 @@ private class ViewportGestures(private val session: Session, private val picture
         }
     }
 
+    /**
+     * A click let go on a handle at [at], at [time], that the model under it takes first, as though no handle were there
+     * (report 345): the second click of a double click, which climbs or opens as one on the model does, the handle's
+     * pick by the first let go; a click in a feature's edit context on what it can take; Shift and a click with a blend,
+     * shell or draft selected. True where the model took it; else the handle picks it.
+     */
+    fun clickOnHandle(at: Offset, time: Long, adding: Boolean): Boolean {
+        val double = configuration?.let { doubles(at, time, it) } == true
+        lastClickWhere = at
+        if (double) {
+            lastClickAt = null
+            session.view.reaching = null
+            session.view.editingSize = null
+            click(PointerButton.Primary, at, adding, double = true)
+            return true
+        }
+        lastClickAt = time
+        if (clickInContext(at, double = false)) return true
+        selectedBefore = session.view.selection
+        return adding && toggleSelected(picture().pickAt(at))
+    }
+
+    /** Whether a click at [at], at [time], is the second of a double click, near enough the last in time and place. */
+    private fun doubles(at: Offset, time: Long, configuration: ViewConfiguration) =
+        lastClickAt?.let { time - it <= configuration.doubleTapTimeoutMillis } == true &&
+            (at - lastClickWhere).getDistance() <= configuration.touchSlop
+
     private fun released(button: PointerButton, at: Offset, adding: Boolean, time: Long, configuration: ViewConfiguration) {
         if (draggingPoint) {
             actions.sketch()?.drop()
@@ -591,9 +629,7 @@ private class ViewportGestures(private val session: Session, private val picture
             // The press listed what is under it; letting go picks nothing.
             heldStill = false
         } else if (!dragging) {
-            val double =
-                lastClickAt?.let { time - it <= configuration.doubleTapTimeoutMillis } == true &&
-                    (at - lastClickWhere).getDistance() <= configuration.touchSlop
+            val double = doubles(at, time, configuration)
             click(button, at, adding, double)
             lastClickAt = if (double) null else time
             lastClickWhere = at
@@ -907,9 +943,9 @@ private fun faceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List
  * the same handle a pick of that face shows.
  */
 private fun movedFaceHandles(session: Session, feature: FeatureId): List<Handle> {
-    val pressing = session.part.featureOrNull(feature)?.takeIf { it.definition is FeatureDefinition.FaceMove }
+    val pressing = session.part.featureOrNull(feature)?.takeIf { it.definition is FaceMoveFeature }
         ?: return emptyList()
-    val definition = pressing.definition as FeatureDefinition.FaceMove
+    val definition = pressing.definition as FaceMoveFeature
     val on = definition.body
     return session.view.shown.faces.filter { it.face.name.value == definition.face.value && (on == null || it.body == on.value) }
         .mapNotNull { face ->
@@ -928,7 +964,7 @@ private fun faceMoveOf(session: Session, face: FaceKey, mesh: FaceMesh?, moving:
     val shown = session.view.shown.body(face.body)?.body ?: return null
     val before = session.evaluation.bodyBeforeFaceMove(session.part, face.face.name, BodyId(face.body), moving?.id)
     // Before the move its face is where it started; as shown, the move has taken it its distance already.
-    val written = (moving?.definition as? FeatureDefinition.FaceMove)?.distance?.let { lengthOf(it, values) } ?: 0.0
+    val written = (moving?.definition as? FaceMoveFeature)?.distance?.let { lengthOf(it, values) } ?: 0.0
     val distance = if (before != null) 0.0 else written
     val bodies = session.view.shown.bodies.map { it.body }
     val reach = session.view.faceReach.of(bodies, session.view.dragging != null, before ?: shown, face.face.name, distance)
@@ -1056,7 +1092,7 @@ private fun facesShow(session: Session, faces: List<FaceKey>, driven: List<Drive
         // Its own sizes, but those a number drives, which are drawn to be edited; and its area.
         1 -> {
             val face = faces.single()
-            val blended = session.part.featureOrNull(makerOf(face.face.name))?.definition is FeatureDefinition.Blend
+            val blended = session.part.featureOrNull(makerOf(face.face.name))?.definition is BlendFeature
             ownSizes(session, face, over).filterNot { size ->
                 driven.any {
                     it.annotation == size ||

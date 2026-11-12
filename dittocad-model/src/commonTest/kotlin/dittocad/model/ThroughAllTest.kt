@@ -7,6 +7,7 @@ import dittocad.model.document.Direction
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -30,14 +31,14 @@ class ThroughAllTest {
     /** A 40 x 40 plate `thickness` thick at the origin, and another 10 mm thick 20 mm above it. */
     private val plates = Part()
         .withParameter("thickness", "10 mm")
-        .adding("lower", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "thickness")).first
+        .adding("lower", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "thickness")).first
         .adding(
             "upper",
-            FeatureDefinition.Extrude(ProfileDefinition.Rectangle("40 mm", "40 mm"), "10 mm", origin = listOf("0 mm", "0 mm", "30 mm")),
+            ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "10 mm", origin = listOf("0 mm", "0 mm", "30 mm")),
         ).first
 
     /** A circle of radius 5 mm at (20, 20) at height [z], run without end in [direction] with [operation]. */
-    private fun hole(z: String, direction: Direction, operation: Operation = Operation.Cut()) = FeatureDefinition.Extrude(
+    private fun hole(z: String, direction: Direction, operation: Operation = Operation.Cut()) = ExtrudeFeature(
         ProfileDefinition.Circle("5 mm"),
         "1 mm",
         origin = listOf("20 mm", "20 mm", z),
@@ -106,7 +107,7 @@ class ThroughAllTest {
         val older = (
             DocumentFormat.decode(
                 DocumentFormat.encode(Document.of(plates)),
-            ).parts.single().feature(FeatureId("F1")).definition as FeatureDefinition.Extrude
+            ).parts.single().feature(FeatureId("F1")).definition as ExtrudeFeature
             )
         assertEquals(Extent.Distance, older.extent)
     }

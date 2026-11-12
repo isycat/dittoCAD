@@ -16,6 +16,8 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.transformed
+import dittocad.model.document.CodeFeature
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
@@ -68,7 +70,7 @@ private fun kernelTimings(): List<Timing> {
 /** Two blocks and one hole through both, as the scenario test checks. */
 private fun scenario(hole: String): Part {
     val block = ProfileDefinition.Rectangle("40 mm", "40 mm")
-    val cut = FeatureDefinition.Extrude(
+    val cut = ExtrudeFeature(
         ProfileDefinition.Circle("hole"),
         "-30 mm",
         origin = listOf("45 mm", "20 mm", "25 mm"),
@@ -76,8 +78,8 @@ private fun scenario(hole: String): Part {
     )
     return Part()
         .withParameter("hole", hole)
-        .adding("left", FeatureDefinition.Extrude(block, "20 mm")).first
-        .adding("right", FeatureDefinition.Extrude(block, "20 mm", origin = listOf("50 mm", "0 mm", "0 mm"))).first
+        .adding("left", ExtrudeFeature(block, "20 mm")).first
+        .adding("right", ExtrudeFeature(block, "20 mm", origin = listOf("50 mm", "0 mm", "0 mm"))).first
         .adding("hole", cut).first
 }
 
@@ -105,11 +107,11 @@ private const val READING_SCRIPT = "volume(\"block\", box(thickness * 2, thickne
 private fun sample(block: String, thickness: String = "20 mm"): Part = Part()
     .withParameter("thickness", thickness)
     .withParameter("hole", "8 mm")
-    .adding("plate", FeatureDefinition.Extrude(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness")).first
-    .adding("block", FeatureDefinition.Code(block)).first
+    .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness")).first
+    .adding("block", CodeFeature(block)).first
     .adding(
         "through hole",
-        FeatureDefinition.Extrude(
+        ExtrudeFeature(
             ProfileDefinition.Circle("hole"),
             "-40 mm",
             origin = listOf("70 mm", "20 mm", "30 mm"),
@@ -246,14 +248,14 @@ private fun generated(size: Int): String = (0 until size).joinToString("\n") { i
 /** [count] blocks in a row, written as code or drawn as extrusions, and a hole of [radius] through the first. */
 private fun blocks(count: Int, code: Boolean, radius: String): Part = (0 until count).fold(Part()) { document, i ->
     val definition = if (code) {
-        FeatureDefinition.Code("volume(\"b\", box(8.mm, 8.mm, 8.mm).move(${i * 10}.mm, 0.mm, 0.mm))")
+        CodeFeature("volume(\"b\", box(8.mm, 8.mm, 8.mm).move(${i * 10}.mm, 0.mm, 0.mm))")
     } else {
-        FeatureDefinition.Extrude(ProfileDefinition.Rectangle("8 mm", "8 mm"), "8 mm", origin = listOf("${i * 10} mm", "0 mm", "0 mm"))
+        ExtrudeFeature(ProfileDefinition.Rectangle("8 mm", "8 mm"), "8 mm", origin = listOf("${i * 10} mm", "0 mm", "0 mm"))
     }
     document.adding("block $i", definition).first
 }.adding(
     "hole",
-    FeatureDefinition.Extrude(
+    ExtrudeFeature(
         ProfileDefinition.Circle(radius),
         "-20 mm",
         origin = listOf("4 mm", "4 mm", "10 mm"),
@@ -346,11 +348,12 @@ fun main(args: Array<String>) {
         }
     }
     val report = buildString {
-        appendLine("| Operation | Runs | Median ms | Best ms | Budget ms |")
-        appendLine("|---|---:|---:|---:|---:|")
+        appendLine("| Operation | Runs | Median ms | Best ms | Work | Most work |")
+        appendLine("|---|---:|---:|---:|---|---:|")
         timings.forEach {
-            val budget = it.budgetMillis?.let { most -> "%.0f".format(most) + if (it.over) " OVER" else "" }.orEmpty()
-            appendLine("| ${it.name} | ${it.runs} | ${"%.3f".format(it.medianMillis)} | ${"%.3f".format(it.bestMillis)} | $budget |")
+            val work = it.work?.let { counted -> "${counted.count} ${counted.what}" }.orEmpty()
+            val most = it.work?.let { counted -> "${counted.ceiling}" + if (it.over) " OVER" else "" }.orEmpty()
+            appendLine("| ${it.name} | ${it.runs} | ${"%.3f".format(it.medianMillis)} | ${"%.3f".format(it.bestMillis)} | $work | $most |")
         }
         appendLine()
         val processors = Runtime.getRuntime().availableProcessors()
@@ -358,10 +361,10 @@ fun main(args: Array<String>) {
     }
     print(report)
     args.firstOrNull()?.let { File(it).apply { parentFile.mkdirs() }.writeText(report) }
-    // A timing past its budget has grown back: the run fails, so it is seen.
+    // Work past its ceiling has grown back: the run fails, so it is seen.
     val over = timings.filter { it.over }
     if (over.isNotEmpty()) {
-        System.err.println("Over budget: ${over.joinToString { it.name }}")
+        System.err.println("More work than allowed: ${over.joinToString { "${it.name} (${it.work?.count} of ${it.work?.ceiling})" }}")
         exitProcess(1)
     }
 }

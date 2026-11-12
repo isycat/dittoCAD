@@ -5,11 +5,13 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchConstraint
+import dittocad.model.document.SketchFeature
 import dittocad.viewport.Camera
 import kotlin.math.PI
 import kotlin.math.abs
@@ -34,7 +36,7 @@ class SketchWorkTest {
         Offset(it.x.toFloat(), it.y.toFloat())
     }
 
-    private fun definition() = (part.part.feature(sketch).definition as FeatureDefinition.Sketch).sketch
+    private fun definition() = (part.part.feature(sketch).definition as SketchFeature).sketch
 
     private fun solved() = part.evaluation.sketches.getValue(sketch)
 
@@ -109,7 +111,7 @@ class SketchWorkTest {
         assertEquals("Encloses 2 regions", regionsText(solved().regions))
         part.sweepSketch(sketch, Sweep.EXTRUDE)
         val extrusion = part.part.features.last()
-        val profile = (extrusion.definition as FeatureDefinition.Extrude).profile as ProfileDefinition.Sketched
+        val profile = (extrusion.definition as ExtrudeFeature).profile as ProfileDefinition.Sketched
         assertEquals(listOf(square), profile.regions)
         val volume = MassProperties.of(part.evaluation.bodies.getValue(BodyId(extrusion.id.value))).volume
         assertTrue(abs(volume - 20.0 * 20.0 * 10.0) < 1.0, "the right region alone, 20 by 20 to the pixel, 10 deep: $volume")
