@@ -54,6 +54,13 @@ sealed interface Surface {
 }
 
 /**
+ * Whether this surface carried along [way] lies where it lay near [at], a point of it: a plane along itself, a
+ * cylinder along its axis.
+ */
+fun Surface.runsAlong(way: Vec3, tolerance: Tolerance, at: Vec3): Boolean =
+    coincidesWith(transformed(Transform.translation(way)), tolerance, at)
+
+/**
  * A bound on the principal curvatures of the surface's points within [reach] of [p]; infinite where none holds. A torus
  * bends most round its tube or along its inner equator, or without bound at the point one as wide as its tube closes
  * to; a cone round its axis, by the cosine of its slope over the

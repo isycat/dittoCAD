@@ -22,23 +22,34 @@ class SelectingFaceFreezesNothingTest {
     fun aFacesReachIsWorkedOutAsideOnceAndReadWhenItComes() {
         val box = Solids.box(Vec3(40.0, 30.0, 20.0), "b", Frame.WORLD).orThrow()
         val top = box.faces.maxBy { it.bounds.center.z }.name
-        assertNull(reach.of(listOf(box), false, box, top, 0.0), "unknown at first: nothing is worked out on the asking thread")
+        assertNull(reach.of(box, top, 0.0, held = false), "unknown at first: nothing is worked out on the asking thread")
         assertEquals(1, aside.size, "asked for aside")
-        assertNull(reach.of(listOf(box), false, box, top, 0.0))
+        assertNull(reach.of(box, top, 0.0, held = false))
         assertEquals(1, aside.size, "asked for once, however often the window draws the handle")
         aside.removeFirst()()
-        val range = assertNotNull(reach.of(listOf(box), false, box, top, 0.0))
+        val range = assertNotNull(reach.of(box, top, 0.0, held = false))
         assertEquals(-20.0, range.start, 0.01, "in as far as the volume is high: $range")
     }
 
     @Test
-    fun aReachForBodiesSinceReplacedIsDropped() {
+    fun aBodysReachIsKeptWhateverElseChanges() {
         val box = Solids.box(Vec3(40.0, 30.0, 20.0), "b", Frame.WORLD).orThrow()
-        val other = Solids.box(Vec3(10.0, 10.0, 10.0), "c", Frame.WORLD).orThrow()
         val top = box.faces.maxBy { it.bounds.center.z }.name
-        reach.of(listOf(box), false, box, top, 0.0)
-        reach.of(listOf(other), false, other, other.faces.first().name, 0.0)
+        reach.of(box, top, 0.0, held = false)
         aside.removeFirst()()
-        assertNull(reach.of(listOf(other), false, box, top, 0.0), "the first box's reach came after it was replaced")
+        // Another volume dragged makes the rest of the scene anew; this one is the same body, its reach the same.
+        repeat(5) { assertNotNull(reach.of(box, top, 0.0, held = false)) }
+        assertEquals(0, aside.size, "nothing worked out again")
+    }
+
+    @Test
+    fun aDragKeepsTheReachItHadAtThePress() {
+        val box = Solids.box(Vec3(40.0, 30.0, 20.0), "b", Frame.WORLD).orThrow()
+        val taller = Solids.box(Vec3(40.0, 30.0, 25.0), "b", Frame.WORLD).orThrow()
+        val top = box.faces.maxBy { it.bounds.center.z }.name
+        reach.of(box, top, 0.0, held = false)
+        aside.removeFirst()()
+        val atPress = reach.of(box, top, 0.0, held = false)
+        assertEquals(atPress, reach.of(taller, top, 5.0, held = true), "the drag's own steps change nothing it stops at")
     }
 }

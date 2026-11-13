@@ -597,7 +597,9 @@ fun FloatingPanels(
 const val DOCK_PLACE = "dock-place"
 
 private val HEADER = 40.dp
-private val BUTTON = 28.dp
+
+/** A panel button's side, and so the room a row keeps at its end for one (report 383). */
+internal val BUTTON = 28.dp
 private val ICON = 18.dp
 private val HANDLE = 6.dp
 

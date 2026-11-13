@@ -22,13 +22,18 @@ private const val BLENDING = "compose.interop.blending"
  * The model shown on the window's own GPU surface: the GPU presents each frame to the window itself, in step with the
  * screen, and the interface, which Compose draws in a layer over the window, is see-through where the viewport is.
  * Nothing is read back, and the window's own thread draws only what lies over the model. [window] is the app's window
- * once it is open. Must be called before the window opens: Compose reads [BLENDING] as it starts.
+ * once it is open, and [background] what the model's place shows until the GPU's first frame. Must be called before the
+ * window opens: Compose reads [BLENDING] as it starts.
  *
  * Measured on the sample model with `--orbit-check` (2026-11-12, a 240 Hz screen): 225 to 240 frames a second with the
  * window filling a 3840 x 2160 screen, where reading each frame back (`--gpu-readback`) showed 98.
  */
-fun surfaceDrawing(window: () -> Window?): ModelSurface {
+fun surfaceDrawing(window: () -> Window?, background: java.awt.Color): ModelSurface {
     System.setProperty(BLENDING, "true")
+    // Until the GPU's first frame the model's place shows what Swing paints there: the panel Compose keeps the
+    // viewport's own in, in Swing's light grey unless told otherwise. A part that took seconds to evaluate showed a
+    // light grey window for as long (owner, 2026-11-13).
+    javax.swing.UIManager.put("Panel.background", background)
     return WindowSurface(window)
 }
 

@@ -61,6 +61,9 @@ class PartView(internal val session: Session) {
     var painting: Scene? by mutableStateOf(null)
         internal set
 
+    /** What the pointer looks things up in for the scene shown, kept while the view is not on the screen. */
+    internal val picks = LastPicks()
+
     /** How many times the pointer's place has been looked up under it, hovering: once a frame at most, however fast it reports. */
     internal var hoverPicks = 0
 

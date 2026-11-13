@@ -102,20 +102,25 @@ class SurfaceView(private val surface: Component) {
 
 /**
  * Frames counted and printed once a second, where the JVM is started with -Ddittocad.frameStats=true: how many frames
- * reached the screen in each second, for measuring a build by hand. Counts nothing and prints nothing otherwise.
+ * reached the screen in each second and the longest wait between two of them, for measuring a build by hand. Counts nothing and prints nothing otherwise.
  */
 class FrameStats private constructor(private val name: String) {
     private var frames = 0
     private var since = System.nanoTime()
+    private var last = since
+    private var longest = 0L
 
-    /** Counts a frame, and prints the count of each second gone by. */
+    /** Counts a frame, and prints the count of each second gone by with the longest wait between two frames in it. */
     @Synchronized
     fun count() {
         frames++
         val now = System.nanoTime()
+        longest = maxOf(longest, now - last)
+        last = now
         if (now - since >= SECOND) {
-            println("frames $name: $frames in ${(now - since) / MILLISECOND} ms")
+            println("frames $name: $frames in ${(now - since) / MILLISECOND} ms, the longest wait ${longest / MILLISECOND} ms")
             frames = 0
+            longest = 0
             since = now
         }
     }

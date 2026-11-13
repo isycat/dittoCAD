@@ -2,10 +2,12 @@ package dittocad.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,13 +23,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import dittocad.code.units.Dimension
 import dittocad.drawing.DrawingEvaluator
 import dittocad.drawing.DrawingProblem
@@ -66,23 +73,77 @@ fun DrawingScreen(workspace: Workspace, tab: Tab.Drawing, modifier: Modifier = M
     editor.drawn = made?.drawn
     editor.accent = MaterialTheme.colorScheme.primary
     val picture = made?.picture ?: blankSheet(drawing)
-    Row(modifier.fillMaxSize()) {
-        Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.width(PANEL_WIDTH).fillMaxHeight()) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp).testTag(DRAWING_PANEL)) {
-                SheetSection(workspace, tab, drawing)
-                ViewsSection(editor, drawing)
-                DimensionsSection(editor, drawing)
+    val places = workspace.panels
+    val area = remember { PanelArea() }
+    CompositionLocalProvider(LocalPanelArea provides area) {
+        BoxWithConstraints(
+            modifier.fillMaxSize().onGloballyPositioned {
+                area.origin = it.positionInWindow()
+                area.size = it.size
+            },
+        ) {
+            // The sheet fits between the panels docked at either side.
+            val density = LocalDensity.current
+            val clear = Side.entries.map { side ->
+                val docked = Panel.entries.filter { places[it].side == side && places[it].at == null }.maxOfOrNull { places[it].width }
+                with(density) { docked?.let { (it + PANEL_GAP * 2).toPx() } ?: 0f }
+            }.let { (left, right) -> left to right }
+            SideEffect { editor.framing.clear = clear }
+            SheetCanvas(picture, editor.framing, editor, Modifier.fillMaxSize())
+            // The part screen's two panels, where the user put them: the drawing and its views where the elements
+            // stand, and what is picked, with the dimensions, where the inspector does.
+            val panel = @Composable { scope: ColumnScope, which: Panel ->
+                with(scope) { DrawingPanel(which, workspace, tab, editor, drawing) }
+            }
+            Row(Modifier.fillMaxSize().padding(PANEL_GAP)) {
+                Side.entries.forEach { side ->
+                    if (side == Side.RIGHT) Spacer(Modifier.weight(1f))
+                    PanelColumn(
+                        side,
+                        places,
+                        Modifier.zIndex(
+                            if (area.moving?.let { places[it].side } ==
+                                side
+                            ) {
+                                1f
+                            } else {
+                                0f
+                            },
+                        ),
+                    ) { panel(this, it) }
+                }
+            }
+            FloatingPanels(places, maxWidth, maxHeight, { _, _ -> 0.dp }) { panel(this, it) }
+            Column(
+                Modifier.align(Alignment.TopCenter).padding(PANEL_GAP),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(PANEL_GAP),
+            ) {
+                PanelButton(Icons.Outlined.FitScreen, "Fit the sheet") { editor.framing.fit() }
+                if (made == null) Caption("Making the drawing…")
+                made?.drawn?.problems.orEmpty().forEach { FailureCard(failureOf(it, drawing)) }
             }
         }
-        Box(Modifier.weight(1f).fillMaxHeight()) {
-            SheetCanvas(picture, editor.framing, editor, Modifier.fillMaxSize())
-            PanelButton(Icons.Outlined.FitScreen, "Fit the sheet", modifier = Modifier.align(Alignment.TopStart).padding(8.dp)) {
-                editor.framing.fit()
+    }
+}
+
+/** One of the drawing's two panels: the drawing and its views, or what is picked and the dimensions. */
+@Composable
+private fun ColumnScope.DrawingPanel(panel: Panel, workspace: Workspace, tab: Tab.Drawing, editor: DrawingEditor, drawing: Drawing) {
+    val share = Modifier.weight(1f, fill = false)
+    val picked = drawing.views.firstOrNull { it.id == editor.selected }
+    when (panel) {
+        Panel.ELEMENTS -> FloatingPanel(panel, workspace.panels, share, title = "Drawing") {
+            HintedColumn(MaterialTheme.colorScheme.surfaceContainer, Modifier.padding(horizontal = 14.dp).testTag(DRAWING_PANEL)) {
+                SheetSection(workspace, tab, drawing)
+                ViewsSection(editor, drawing)
+                TitleBlockSection(drawing) { change -> tab.session.changeDrawing(drawing.id, change) }
             }
-            val problems = made?.drawn?.problems.orEmpty()
-            Column(Modifier.align(Alignment.TopEnd).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (made == null) Caption("Making the drawing…")
-                problems.forEach { FailureCard(failureOf(it, drawing)) }
+        }
+        Panel.INSPECTOR -> FloatingPanel(panel, workspace.panels, share, title = picked?.let(::nameOf) ?: "Dimensions") {
+            HintedColumn(MaterialTheme.colorScheme.surfaceContainer, Modifier.padding(horizontal = 14.dp)) {
+                picked?.let { ViewSettings(editor, drawing, it) }
+                DimensionsSection(editor, drawing)
             }
         }
     }
@@ -122,7 +183,6 @@ private fun sideName(side: ViewSide): String = when (side) {
 private fun SheetSection(workspace: Workspace, tab: Tab.Drawing, drawing: Drawing) {
     val session = tab.session
     val change = { next: (Drawing) -> Drawing -> session.changeDrawing(drawing.id, next) }
-    Heading("Drawing")
     NameField(drawing.name) { name -> change { it.copy(name = name) } }
     session.document.parts.firstOrNull { it.id == drawing.part }?.let { Caption("Of ${it.name}", Modifier.padding(bottom = 4.dp)) }
     Choice("Sheet", SheetSize.entries, drawing.size, { it.name }) { size -> change { it.copy(size = size) } }
@@ -144,6 +204,7 @@ private fun SheetSection(workspace: Workspace, tab: Tab.Drawing, drawing: Drawin
     FlowRow {
         TextButton(onClick = { workspace.runCommand(DrawingCommands.EXPORT_PDF) }) { Text("Export PDF…") }
         TextButton(onClick = { workspace.runCommand(DrawingCommands.EXPORT_DXF) }) { Text("Export DXF…") }
+        TextButton(onClick = { workspace.runCommand(DrawingCommands.EXPORT_SVG) }) { Text("Export SVG…") }
         TextButton(onClick = {
             workspace.close(tab)
             session.removeDrawing(drawing.id)
@@ -181,7 +242,6 @@ private fun ColumnScope.ViewsSection(editor: DrawingEditor, drawing: Drawing) {
             TextButton(onClick = { editor.addBase(direction) }) { Text(entryName(direction.name)) }
         }
     }
-    drawing.views.firstOrNull { it.id == editor.selected }?.let { ViewSettings(editor, drawing, it) }
 }
 
 @Composable
@@ -189,7 +249,6 @@ private fun ViewSettings(editor: DrawingEditor, drawing: Drawing, view: DrawingV
     val parameters = editor.session.resultOf(drawing.part).evaluation.parameters.inScope
     val length = expressionCheck(parameters, Dimension.LENGTH)
     val change = { next: (DrawingView) -> DrawingView -> editor.session.changeView(drawing.id, view.id, next) }
-    Heading(nameOf(view))
     NumberField("Scale", view.scale.orEmpty(), {
         ratioCheck(it, blank = true)
     }, { scale -> change { it.copy(scale = scale.ifBlank { null }) } })
@@ -232,7 +291,8 @@ private fun labelCheck(text: String): FieldCheck =
 
 @Composable
 private fun DimensionsSection(editor: DrawingEditor, drawing: Drawing) {
-    Heading("Dimensions")
+    // Titled by the panel where no view is picked.
+    if (drawing.views.any { it.id == editor.selected }) Heading("Dimensions")
     Choice("Picking", listOf(false, true), editor.measuring, { if (it) "Dimensions" else "Views" }) { editor.measure(it) }
     if (editor.measuring) {
         val asks = if (editor.pending == null) {
@@ -270,5 +330,3 @@ private fun roundName(diameter: Boolean): String = if (diameter) "Diameter" else
 
 /** Marks each view's row in a drawing's panel, by its id. */
 const val VIEW_ROW = "view-row"
-
-private val PANEL_WIDTH = 320.dp

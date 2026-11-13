@@ -1,7 +1,10 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
@@ -37,21 +40,29 @@ internal class ShellChecks(private val thickness: Double, private val tolerance:
             )
         }
         stays.firstOrNull { nothingBehind(it, facesOf, move) }?.let(nothing)
-        val hollow = Resurfacing(body, move, tolerance, { FaceName("$name.${it.value}") }).result()
+        // Walls that have run into each other may leave no sound body to look at: the move then says which two met.
+        val hollow = when (val moved = outcomeOf { Resurfacing(body, move, tolerance, { FaceName("$name.${it.value}") }).result() }) {
+            is Outcome.Done -> moved.value
+            is Outcome.Failed -> moved.failure.takeIf { it.message.startsWith(WallCrossings.RUN_INTO) && it.faces.size == 2 }
+                ?.let { merged(it.at, it.faces, name) } ?: throw FailureException(moved.failure)
+        }
         // The faces beside it may close the hollow below it between them, as three chamfers' walls over a small top.
         stays.firstOrNull { hollow.faceNamed(FaceName("$name.${it.name.value}")) == null }?.let(nothing)
-        wallsCrossing(hollow)?.let { (at, one, other) ->
-            val walls = listOf(one, other).map { FaceName(it.name.value.removePrefix("$name.")) }
-            fail(
-                FailureKind.UNSUPPORTED_GEOMETRY,
-                Message.say("walls {} thick run into each other: the wall behind ${walls[0]} meets ", Length(thickness)) +
-                    "the wall behind ${walls[1]}, and a shell whose walls merge is not built yet",
-                listOf(at),
-                walls,
-                Message.of("use thinner walls"),
-            )
-        }
+        WallCrossings(tolerance).of(hollow)?.let { merged(listOf(it.at), it.walls.map(Face::name), name) }
         return hollow
+    }
+
+    /** The refusal of a shell two of whose walls, the hollow's faces [walls], run into each other at [at]. */
+    private fun merged(at: List<Vec3>, walls: List<FaceName>, name: String): Nothing {
+        val behind = walls.map { FaceName(it.value.removePrefix("$name.")) }
+        fail(
+            FailureKind.UNSUPPORTED_GEOMETRY,
+            Message.say("walls {} thick run into each other: the wall behind ${behind[0]} meets ", Length(thickness)) +
+                "the wall behind ${behind[1]}, and a shell whose walls merge is not built yet",
+            at,
+            behind,
+            Message.of("use thinner walls"),
+        )
     }
 
     /**
@@ -69,19 +80,27 @@ internal class ShellChecks(private val thickness: Double, private val tolerance:
             met?.curves.orEmpty().isNotEmpty()
         }
     }
+}
 
-    /**
-     * Where two walls of [hollow] run into each other: a point of a flat face of it where two of its edges cross, and
-     * the faces that meet the flat one along those edges. A hole's wall moved out and a side's moved in pass through
-     * each other so once the walls between them are thicker than half the gap. Null where no two cross.
-     */
-    private fun wallsCrossing(hollow: Body): Triple<Vec3, Face, Face>? {
-        val facesOf = facesOfEdges(hollow)
+/**
+ * Where two faces of a moved body run into each other, as two walls of a shell's hollow do once the walls between a
+ * hole and a side are thicker than half the gap: told on a flat face of it, where two of its edges that share no
+ * corner cross.
+ */
+internal class WallCrossings(private val tolerance: Tolerance) {
+    /** Two edges of the flat face [on] that cross at [at], and the two faces, [walls], that meet it along them. */
+    class Crossing(val at: Vec3, val on: Face, val walls: List<Face>)
+
+    /** The first crossing of two edges of a flat face of [body]; null where no two cross. */
+    fun of(body: Body): Crossing? {
+        val facesOf = facesOfEdges(body)
         val other = { edge: Edge, face: Face -> facesOf.getValue(edge).first { it !== face } }
-        return hollow.faces.filter { it.surface is Plane }.firstNotNullOfOrNull { face ->
+        return body.faces.filter { it.surface is Plane }.firstNotNullOfOrNull { face ->
             face.edges.firstNotNullOfOrNull { first ->
                 face.edges.filter { second -> second !== first && ends(first).none { it in ends(second) } }.firstNotNullOfOrNull { second ->
-                    crossing(first, second, other(second, face))?.let { Triple(it, other(first, face), other(second, face)) }
+                    crossing(first, second, other(second, face))?.let {
+                        Crossing(it, face, listOf(other(first, face), other(second, face)))
+                    }
                 }
             }
         }
@@ -107,11 +126,14 @@ internal class ShellChecks(private val thickness: Double, private val tolerance:
         }
     }
 
-    private companion object {
+    companion object {
+        /** How a move is refused that makes two of a body's faces run into each other; the two are the failure's faces. */
+        const val RUN_INTO = "faces moved so run into each other"
+
         /** How far from a crossing an edge is looked along, as a share of its span, to tell a crossing from a touch. */
-        const val STEP = 1e-4
+        private const val STEP = 1e-4
 
         /** How near an edge a crossing point lies to count as on it, in tolerances. */
-        const val ON = 100.0
+        private const val ON = 100.0
     }
 }

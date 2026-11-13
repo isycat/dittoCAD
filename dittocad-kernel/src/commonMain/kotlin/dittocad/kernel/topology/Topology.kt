@@ -47,7 +47,7 @@ class Edge(val curve: Curve, val start: Double, val end: Double, val startVertex
 
     /** Tight bounds, from the edge's ends and the curve's axis extremes within its span. */
     val bounds: Aabb by cached {
-        val extremes = listOf(Vec3.X, Vec3.Y, Vec3.Z).flatMap { axis -> withinSpan(curve.extremes(axis)) }
+        val extremes = listOf(Vec3.X, Vec3.Y, Vec3.Z).flatMap(::extremes)
         Aabb.of(listOf(startVertex.position, endVertex.position) + extremes.map(curve::point))
     }
 
@@ -55,6 +55,10 @@ class Edge(val curve: Curve, val start: Double, val end: Double, val startVertex
     internal val endGap: Double by cached {
         maxOf(startVertex.position.distanceTo(curve.point(start)), endVertex.position.distanceTo(curve.point(end)))
     }
+
+    /** The parameters strictly within this edge's span where its curve's height along [axis] has a local extreme. */
+    fun extremes(axis: Vec3): List<Double> =
+        if (curve.period == null) curve.extremes(axis, start, end) else withinSpan(curve.extremes(axis))
 
     /** The parameters among [values], moved by whole periods, that lie strictly within this edge's span. */
     fun withinSpan(values: List<Double>): List<Double> {

@@ -32,7 +32,7 @@ private const val WINDOW_WIDTH = 1443
 private const val WINDOW_HEIGHT = 900
 
 /** Far off every screen: the window is drawn and driven there, and never seen. */
-private const val OFF_SCREEN = -20_000
+internal const val OFF_SCREEN = -20_000
 
 /** How long the window's thread may take to answer after any step before the app counts as frozen. */
 private const val ANSWER_SECONDS = 5L
@@ -62,7 +62,7 @@ private const val ORBIT_Y = 3
 fun windowCheck(files: List<String>): Nothing {
     require(files.isNotEmpty()) { "--window-check needs a file to open" }
     var awtWindow: java.awt.Window? = null
-    val surface = surfaceDrawing { awtWindow }
+    val surface = surfaceDrawing({ awtWindow }, java.awt.Color.BLACK)
     val kept = Files.createTempDirectory("dittocad-window-check")
     val workspace =
         Workspace(null, FilePreferences(kept.resolve("preferences.properties")), DesktopFiles { null }, EngineThread(), null, surface)
@@ -99,7 +99,7 @@ private class WindowCheckFailed(message: String) : Exception(message)
 
 private fun stop(message: String): Nothing = throw WindowCheckFailed(message)
 
-private fun findLayer(component: Component): SkiaLayer? = when (component) {
+internal fun findLayer(component: Component): SkiaLayer? = when (component) {
     is SkiaLayer -> component
     is Container -> component.components.firstNotNullOfOrNull(::findLayer)
     else -> null

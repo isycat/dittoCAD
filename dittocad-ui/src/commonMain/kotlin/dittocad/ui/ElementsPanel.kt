@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -77,6 +78,7 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceMoveFeature
+import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
@@ -245,7 +247,7 @@ private fun PartRow(session: Session, part: Part, editing: Boolean) {
         RowIcon(Icons.Outlined.ViewInAr, if (editing) colors.primary else colors.onSurfaceVariant)
         RowName(session, Selection.Part(part.id), part.name, Modifier.weight(1f), dim = hidden) { session.renamePart(part.id, it) }
         if (!editing) PanelButton(Icons.Outlined.Edit, "Edit") { session.view.enterPart(part.id) }
-        Visibility(session, shown, hidden)
+        RowEnd { Visibility(session, shown, hidden) }
     }
 }
 
@@ -315,7 +317,7 @@ private fun ElementRow(session: Session, element: Element, depth: Int, open: Boo
             session.renameElement(element.id, it)
         }
         PanelButton(Icons.Outlined.Edit, "Edit") { session.view.enter(element.id) }
-        Visibility(session, shown, hidden)
+        RowEnd { Visibility(session, shown, hidden) }
     }
 }
 
@@ -351,9 +353,17 @@ private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
             why?.let { Caption(it, Modifier.padding(bottom = 4.dp)) }
         }
         LinkMark(session.isLinked(feature.id))
-        Caption(kindOf(feature), Modifier.padding(end = if (shown.isEmpty()) 8.dp else 0.dp))
-        // A sketch is no volume: it is drawn while it is edited, and has nothing to hide.
-        if (!sketch) Visibility(session, shown, hidden)
+        Caption(kindOf(feature))
+        RowEnd {
+            val holds = feature.definition as? FaceConstraintFeature
+            when {
+                // What holds faces to each other shows nothing of its own to hide: it leads to the faces it holds.
+                holds != null -> AttachedLink(session, listOf(holds.held, holds.moved))
+                // A sketch is no volume: it is drawn while it is edited, and has nothing to hide.
+                sketch -> Unit
+                else -> Visibility(session, shown, hidden)
+            }
+        }
     }
 }
 
@@ -407,7 +417,7 @@ private fun PieceSide(
         RowLead(depth + 1) { FoldButton(open, toggle) }
         RowIcon(Icons.Outlined.Category, Included)
         RowText(name, Modifier.weight(1f), dim = hidden)
-        Visibility(session, shown, hidden)
+        RowEnd { Visibility(session, shown, hidden) }
     }
     if (open) pieces.forEach { PieceRow(session, it, depth + 1, edits) }
 }
@@ -421,7 +431,7 @@ private fun PieceRow(session: Session, piece: BodyId, depth: Int, edits: List<Fe
         RowLead(depth)
         RowIcon(Icons.Outlined.ViewInAr, Included)
         RowText(bodyName(session, piece.value), Modifier.weight(1f), dim = hidden)
-        Visibility(session, shown, hidden)
+        RowEnd { Visibility(session, shown, hidden) }
     }
     edits.filter { pieceOf(it) == piece }.forEach { VolumeRow(session, it, depth + 1) }
 }
@@ -440,6 +450,25 @@ private fun RowLead(depth: Int, fold: (@Composable () -> Unit)? = null) {
 private fun FoldButton(open: Boolean, toggle: () -> Unit) {
     val chevron = if (open) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight
     PanelButton(chevron, if (open) "Fold" else "Unfold", size = STEP, iconSize = FOLD_ICON, onClick = toggle)
+}
+
+/**
+ * The room every row ends in, the same on every row whatever it holds (owner report 383): a button there, an eye or a
+ * link, stands at the panel's edge in one column down the list, and a row with neither keeps the room empty.
+ */
+@Composable
+private fun RowEnd(content: @Composable () -> Unit) {
+    Box(Modifier.width(BUTTON).testTag(ROW_END), contentAlignment = Alignment.Center) { content() }
+}
+
+/** Selects the faces [faces] name, lit in the viewport and their rows lit, as a click on them there would. */
+@Composable
+private fun AttachedLink(session: Session, faces: List<FaceReference>) {
+    PanelButton(Icons.Outlined.Link, "Show what it holds") {
+        val names = faces.map { it.value }.toSet()
+        val found = session.view.shown.faces.filter { key -> key.face.origins.any { it.value in names } }
+        if (found.isNotEmpty()) session.view.select(Selection.Faces(found))
+    }
 }
 
 /**
@@ -665,3 +694,6 @@ private val PLACE_LINE = 2.dp
 
 // How strongly a row is lit whose volume or element holds what is picked on the model.
 private const val HOLDS_PICK = 0.4f
+
+/** Marks the room each row of the elements panel ends in. */
+const val ROW_END = "row-end"

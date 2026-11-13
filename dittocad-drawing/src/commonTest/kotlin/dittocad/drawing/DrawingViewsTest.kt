@@ -16,6 +16,7 @@ import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.ProjectionAngle
 import dittocad.model.document.SheetPoint
 import dittocad.model.document.UsedEdge
 import dittocad.model.document.ViewDirection
@@ -52,6 +53,64 @@ class DrawingViewsTest {
     private fun xs(lines: List<ViewLine>) = lines.flatMap { it.points }.map { it.x }
 
     @Test
+    fun theStandardViewsStandApartOnTheSheetInEitherProjection() {
+        val evaluation = Evaluator().evaluate(plate)
+        val box = evaluation.bodies.values.map { it.bounds }.reduce(dittocad.kernel.math.Aabb::union)
+        listOf(ProjectionAngle.FIRST, ProjectionAngle.THIRD).forEach { projection ->
+            val drawn = DrawingEvaluator().evaluate(StandardSheet.laidOut(sheet.copy(projection = projection), box), evaluation)
+            assertEquals(4, drawn.views.size)
+            val (width, height) = sheet.sheet
+            drawn.views.forEach { view ->
+                val (low, high) = view.extent
+                assertTrue(low.x > 0 && low.y > 0 && high.x < width && high.y < height, "${view.view.kind} is on the sheet")
+            }
+            drawn.views.forEachIndexed { index, one ->
+                drawn.views.drop(index + 1).forEach { other ->
+                    val (a, b) = one.extent to other.extent
+                    val apart = a.second.x < b.first.x || b.second.x < a.first.x || a.second.y < b.first.y || b.second.y < a.first.y
+                    assertTrue(apart, "${one.view.kind} and ${other.view.kind} overlap in $projection angle")
+                }
+            }
+        }
+    }
+
+    /**
+     * A wall at the back of a plain plate, half hidden from the front by a block before it: the wall's top edge is hidden
+     * exactly as far as the block reaches across, and seen from there on.
+     */
+    @Test
+    fun anEdgeIsHiddenExactlyAsFarAsTheFaceBeforeItReaches() {
+        val stepped = Part()
+            .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("60 mm", "40 mm"), "20 mm")).first
+            .adding(
+                "block",
+                ExtrudeFeature(
+                    ProfileDefinition.Rectangle("30 mm", "10 mm"),
+                    "20 mm",
+                    origin = listOf("0 mm", "0 mm", "20 mm"),
+                    operation = Operation.Add(),
+                ),
+            ).first
+            .adding(
+                "wall",
+                ExtrudeFeature(
+                    ProfileDefinition.Rectangle("60 mm", "10 mm"),
+                    "10 mm",
+                    origin = listOf("0 mm", "30 mm", "20 mm"),
+                    operation = Operation.Add(),
+                ),
+            ).first
+        val (drawing, id) = front()
+        val view = DrawingEvaluator().evaluate(drawing, Evaluator().evaluate(stepped)).views.single { it.view.id == id }
+        // The part's middle is at x 30, z 20: the wall's top, at z 30, is 10 mm up, and the block ends 30 mm in, at 0.
+        val top = view.lines.filter { line -> line.points.all { abs(it.y - 10.0) < 1e-9 } }
+        val hiddenEnd = top.filter { it.kind == LineKind.HIDDEN }.flatMap { it.points }.maxOf { it.x }
+        val seenStart = top.filter { it.kind == LineKind.VISIBLE }.flatMap { it.points }.filter { it.x > -1e-6 }.minOf { it.x }
+        close(0.0, hiddenEnd, 1e-6)
+        close(0.0, seenStart, 1e-6)
+    }
+
+    @Test
     fun aFrontViewShowsTheOutlineAndTheHoleHidden() {
         val (drawing, id) = front()
         val drawn = DrawingEvaluator().evaluate(drawing, Evaluator().evaluate(plate))
@@ -64,12 +123,12 @@ class DrawingViewsTest {
         close(30.0, xs(visible).max())
         close(-10.0, visible.flatMap { it.points }.minOf { it.y })
         close(10.0, visible.flatMap { it.points }.maxOf { it.y })
-        // The hole's outline runs top to bottom, hidden, 8 mm either side of the middle, within the mesh's chord.
+        // The hole's outline runs top to bottom, hidden, 8 mm either side of the middle, found on the exact faces.
         assertTrue(hidden.isNotEmpty(), "no hidden lines")
-        hidden.forEach { line -> line.points.forEach { assertTrue(abs(abs(it.x) - 8.0) < 0.05, "hidden line off the hole at $it") } }
+        hidden.forEach { line -> line.points.forEach { assertTrue(abs(abs(it.x) - 8.0) < 1e-9, "hidden line off the hole at $it") } }
         val hiddenRun = hidden.flatMap { it.points }.map { it.y }
-        close(-10.0, hiddenRun.min(), 1e-3)
-        close(10.0, hiddenRun.max(), 1e-3)
+        close(-10.0, hiddenRun.min(), 1e-6)
+        close(10.0, hiddenRun.max(), 1e-6)
         // On the sheet at 1:1, its middle is where it was placed.
         assertEquals(Vec2(100.0, 200.0), view.onSheet(Vec2(0.0, 0.0)))
     }
@@ -193,13 +252,13 @@ class DrawingViewsTest {
         val drawings = DrawingEvaluator()
         val evaluation = evaluator.evaluate(plate)
         drawings.evaluate(drawing, evaluation)
-        assertEquals(2, drawings.projected)
+        assertEquals(2, drawings.work.projected)
         // Moving a view on the sheet, or evaluating the same part again, projects nothing again.
         drawings.evaluate(drawing.updatingView(frontId) { it.copy(at = SheetPoint(120.0, 210.0)) }, evaluator.evaluate(plate))
-        assertEquals(2, drawings.projected)
+        assertEquals(2, drawings.work.projected)
         // An edit to the part projects both again.
         drawings.evaluate(drawing, evaluator.evaluate(plate.withParameter("thickness", "25 mm")))
-        assertEquals(4, drawings.projected)
+        assertEquals(4, drawings.work.projected)
     }
 
     @Test

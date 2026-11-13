@@ -425,10 +425,10 @@ class Session(document: Document, title: String, place: String? = null, internal
      * [body]'s mesh for the view, and why any face of it, made by [feature], could not be meshed: such a face is left out of
      * the view, the rest drawn, and the window goes on, where one face the mesher refuses once stopped it.
      */
-    private fun meshOf(body: Body, feature: FeatureId? = null): Pair<BodyMesh, List<Problem>> {
+    private fun meshOf(body: Body, feature: FeatureId? = null, previous: BodyMesh? = null): Pair<BodyMesh, List<Problem>> {
         // A mesher of its own: bodies are meshed at once on several threads, and a mesher keeps what it works on.
         val tessellator = Tessellator(CHORD_TOLERANCE, tasks = SideBySide)
-        return when (val whole = tessellator.mesh(body)) {
+        return when (val whole = tessellator.mesh(body, previous)) {
             is Outcome.Done -> whole.value to emptyList()
             is Outcome.Failed -> {
                 val faces = body.faces.map { face -> face to tessellator.mesh(Body(listOf(face))) }
@@ -485,7 +485,11 @@ class Session(document: Document, title: String, place: String? = null, internal
         val meshedSources = inParallel(sourcesWanted) { source ->
             (source to Tessellator(CHORD_TOLERANCE, tasks = SideBySide).mesh(source)).also { counted() }
         }
-        val meshedPlain = inParallel(plain) { (id, body) -> (body to meshOf(body, id.creator)).also { counted() } }.toMap()
+        // A body an edit made anew keeps the meshes of the faces the edit left as they were.
+        val was = previous?.evaluation?.bodies.orEmpty()
+        val meshedPlain = inParallel(plain) { (id, body) ->
+            (body to meshOf(body, id.creator, was[id]?.let { before[it]?.first })).also { counted() }
+        }.toMap()
         bodiesMeshed += sourcesWanted.size + plain.size
         val sources = HashMap<Body, BodyMesh>()
         meshedSources.forEach { (source, mesh) -> (mesh as? Outcome.Done)?.let { sources[source] = it.value } }

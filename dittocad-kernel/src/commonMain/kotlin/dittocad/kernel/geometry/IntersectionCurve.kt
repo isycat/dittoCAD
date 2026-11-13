@@ -7,6 +7,7 @@ import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
@@ -91,18 +92,31 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
      * at most the bend times the axis's part along the plane: none at all when the plane is square to the axis, where the
      * coordinate is the same all along.
      */
-    override fun extremes(axis: Vec3): List<Double> = extremesKnown[axis] ?: extremesAlong(axis).also { extremesKnown += axis to it }
+    override fun extremes(axis: Vec3): List<Double> = extremesWithin(axis, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY)
 
-    /** The extremes along each axis asked for yet: each edge on the curve asks for the whole curve's, along the same three. */
-    private var extremesKnown: Map<Vec3, List<Double>> = emptyMap()
+    /**
+     * Only the stretch of the trace between [from] and [to] is asked. A curve runs on past its surface's border, where
+     * no edge follows it and its tangent's share along an axis may be next to nothing all along: no bend proves such a
+     * stretch free of extremes until it is halved a thousand times.
+     */
+    override fun extremes(axis: Vec3, from: Double, to: Double): List<Double> =
+        if (trace.closed) super.extremes(axis, from, to) else extremesWithin(axis, from, to).filter { it > from && it < to }
 
-    private fun extremesAlong(axis: Vec3): List<Double> {
+    /** The extremes along each axis over each stretch asked for yet: an edge on the curve asks along the same few axes, over its own span. */
+    private var extremesKnown: Map<Triple<Vec3, Double, Double>, List<Double>> = emptyMap()
+
+    private fun extremesWithin(axis: Vec3, from: Double, to: Double): List<Double> = Triple(axis, from, to).let { asked ->
+        extremesKnown[asked] ?: extremesAlong(axis, from, to).also { extremesKnown += asked to it }
+    }
+
+    private fun extremesAlong(axis: Vec3, from: Double, to: Double): List<Double> {
         val along = listOf(first, second).filterIsInstance<Plane>().minOfOrNull { (it.frame.z cross axis).length / axis.length } ?: 1.0
         if (along == 0.0) return emptyList()
-        return trace.pieces.flatMap { piece ->
-            rootsOfRate(piece.from to (piece.start.tangent dot axis), piece.to to (piece.end.tangent dot axis), piece.bend * along) { t ->
-                derivative(t).normalized() dot axis
-            }
+        val rate = { t: Double -> derivative(t).normalized() dot axis }
+        return trace.pieces.filter { it.to > from && it.from < to }.flatMap { piece ->
+            val low = if (from > piece.from) from to rate(from) else piece.from to (piece.start.tangent dot axis)
+            val high = if (to < piece.to) to to rate(to) else piece.to to (piece.end.tangent dot axis)
+            rootsOfRate(low, high, piece.bend * along * (high.first - low.first) / piece.length, rate)
         }
     }
 

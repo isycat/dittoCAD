@@ -172,9 +172,14 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
         }
     }
 
-    /** An open shell by another route: the face pulled out, the longer body moved in whole, and that taken from the body. */
+    /**
+     * An open shell by another route: the face pulled out, the longer body moved in whole, and that taken from the body.
+     * None where the face takes the rounds that run into it out with it: the longer body's hollow then runs straight
+     * through the opening, where a shell's is carried up to it by the outline of its own end.
+     */
     private fun secondRoute(body: Body, walls: Double, face: FaceName): Double? = runCatching {
         val longer = Shells.moveFace(body, face, 3 * walls).orThrow()
+        check(longer.faces.zip(body.faces).count { (now, was) -> now.surface != was.surface } == 1)
         checkedProperties(Booleans.subtract(body, Shells.offset(longer, -walls).orThrow()).orThrow()).volume
     }.getOrNull()
 

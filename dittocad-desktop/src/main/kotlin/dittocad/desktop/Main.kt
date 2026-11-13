@@ -4,6 +4,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
@@ -20,6 +21,7 @@ import dittocad.ui.APP_NAME
 import dittocad.ui.App
 import dittocad.ui.DesktopFiles
 import dittocad.ui.DittoColorScheme
+import dittocad.ui.DrawingCommands
 import dittocad.ui.EngineThread
 import dittocad.ui.FilePreferences
 import dittocad.ui.FileRequest
@@ -49,15 +51,16 @@ fun main(args: Array<String>) {
     launch.snapshot?.let { return writeSnapshots(it, launch.files) }
     val kept = Path.of(System.getProperty("user.home"), ".dittocad")
     val timings = kept.resolve("opening-timings")
-    val card = OpeningCard.show(dittoCard(), cardIcon(), OPENING_STEPS, timings)
+    // The run of a check shows nothing on the screen: no opening card, and its window far off it.
+    val card = if (launch.orbitCheck == null) OpeningCard.show(dittoCard(), cardIcon(), OPENING_STEPS, timings) else null
     // The window file dialogs are modal to, once it is open.
     var frame: java.awt.Window? = null
     val preferences = FilePreferences(kept.resolve("preferences.properties"))
     val engine = EngineThread()
-    val drawing = if (launch.gpuReadback) gpuDrawing() else surfaceDrawing { frame }
+    val drawing = if (launch.gpuReadback) gpuDrawing() else surfaceDrawing({ frame }, java.awt.Color(DittoColorScheme.background.toArgb()))
     val workspace = Workspace(null, preferences, DesktopFiles { frame }, engine, WindowsFileOpeners.here(), drawing)
     launch.files.forEach { workspace.files?.request(FileRequest.OpenAt(File(it).absolutePath)) }
-    card.step(OPENING_WINDOW)
+    card?.step(OPENING_WINDOW)
     application {
         // Where the window was left last time, or centred the first time.
         val state = rememberWindowStateIn(kept.resolve("window"), DpSize(1440.dp, 900.dp))
@@ -67,58 +70,38 @@ fun main(args: Array<String>) {
         // Keys nothing in the window took, should the keyboard rest outside its content, still reach the keymap.
         val keys = { event: KeyEvent -> handleKey(workspace, event) }
         Window(onCloseRequest = close, title = APP_NAME, icon = icon, state = state, onKeyEvent = keys) {
+            // The window's own background shows wherever nothing is drawn yet: all of it until the first frame, and the
+            // model's place, which the interface leaves clear, until the GPU's first. Dark, as the app is, before it shows.
+            window.background = java.awt.Color(DittoColorScheme.background.toArgb())
+            window.contentPane.background = window.background
             SideEffect { frame = window }
             val titleBar = rememberTitleBarWindow(state, close, background = DittoColorScheme.background)
             LaunchedEffect(Unit) {
                 WindowsTitleBar.setDarkMode(window, enabled = true)
                 // The first frame has drawn by the time the second one starts.
                 repeat(2) { withFrameNanos { } }
-                card.close()
+                card?.close()
             }
             launch.orbitCheck?.let { seconds ->
+                // The check's window is never seen and never takes the keyboard: far off every screen.
+                SideEffect {
+                    window.isAutoRequestFocus = false
+                    window.focusableWindowState = false
+                    window.setLocation(OFF_SCREEN, OFF_SCREEN)
+                }
                 LaunchedEffect(Unit) {
-                    orbitCheck(workspace, seconds, window)
-                    exitApplication()
+                    // The window closes however the check ends: one that failed never stays on the screen.
+                    try {
+                        orbitCheck(workspace, seconds, window)
+                    } finally {
+                        exitApplication()
+                    }
                 }
             }
             App(workspace, titleBar, icon, quit = ::exitApplication)
         }
     }
 }
-
-/** How long the orbit check waits for the file to open and be evaluated before it turns the view. */
-private const val ORBIT_SETTLE_MILLIS = 4000L
-
-/** How far the orbit check turns the view each window frame, in radians. */
-private const val ORBIT_STEP = 0.01
-
-/**
- * Turns the view of [workspace]'s front part a step every window frame, for [seconds] seconds with [window] as it
- * opened, as long again with it filling the screen, and as long again with it put back, and prints how many window
- * frames each was; the frames the GPU showed are printed each second (dittocad.frameStats).
- */
-private suspend fun orbitCheck(workspace: Workspace, seconds: Int, window: java.awt.Frame) {
-    kotlinx.coroutines.delay(ORBIT_SETTLE_MILLIS)
-    val session = checkNotNull(workspace.front) { "--orbit-check needs a file to open" }
-    listOf(
-        "as opened" to java.awt.Frame.NORMAL,
-        "filling the screen" to java.awt.Frame.MAXIMIZED_BOTH,
-        "put back" to java.awt.Frame.NORMAL,
-    ).forEach { (name, state) ->
-        window.extendedState = state
-        val start = System.nanoTime()
-        var frames = 0
-        while (System.nanoTime() - start < seconds * NANOS_IN_SECOND) {
-            withFrameNanos { session.view.camera = session.view.camera.orbited(ORBIT_STEP, 0.0) }
-            frames++
-        }
-        println(
-            "orbit check, $name (${window.width} x ${window.height}): $frames window frames in $seconds s, ${frames / seconds} a second",
-        )
-    }
-}
-
-private const val NANOS_IN_SECOND = 1_000_000_000L
 
 /** Opens [files] in a workspace of their own, the last in front, and draws what [snapshot] asks for. */
 private fun writeSnapshots(snapshot: Launch.Snapshot, files: List<String>) {
@@ -128,6 +111,10 @@ private fun writeSnapshots(snapshot: Launch.Snapshot, files: List<String>) {
     writeSnapshot(workspace, File(snapshot.picture))
     snapshot.card?.let { card ->
         check(ImageIO.write(dittoCard().image(cardIcon(), OPENING_WORKSPACE, 0f), "png", File(card))) { "No PNG writer" }
+    }
+    snapshot.drawing?.let { drawing ->
+        check(workspace.runCommand(DrawingCommands.NEW_DRAWING)) { "--drawing needs a file to open" }
+        writeSnapshot(workspace, File(drawing))
     }
 }
 

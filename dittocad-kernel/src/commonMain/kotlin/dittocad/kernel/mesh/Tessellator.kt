@@ -95,14 +95,34 @@ class Tessellator(
     private val maxTurn: Double = PI / DEFAULT_TURN_DIVISOR,
     private val tasks: Tasks = Tasks.ONE_BY_ONE,
 ) {
-    fun mesh(body: Body): Outcome<BodyMesh> = outcomeOf {
+    /**
+     * [body]'s mesh. Given [previous], the mesh of the body an edit made this one from, a face on the same surface with
+     * the same edges, divided at the same points, keeps its mesh from there: a press-pull, a fillet or any edit of one
+     * face meshes that face and the faces round it, never the rest of the body again.
+     */
+    fun mesh(body: Body, previous: BodyMesh? = null): Outcome<BodyMesh> = outcomeOf {
         val rims = Rims(body)
+        val kept = previous?.let(::Kept)
         val faces = tasks.all(
             body.faces.map { face ->
-                { outcomeOf { about(face.name, { face.bounds.center }) { meshFace(face, rims) } } }
+                { outcomeOf { kept?.of(face, rims) ?: about(face.name, { face.bounds.center }) { meshFace(face, rims) } } }
             },
         )
         BodyMesh(faces.map { it.orFail() }, body.edges.map { edge -> EdgePolyline(edge, rims.points(edge)) })
+    }
+
+    /** The face meshes of [previous] by surface, each kept for a face of the same surface and edge points. */
+    private class Kept(previous: BodyMesh) {
+        private val points = previous.edges.associate { it.edge to it.points }
+        private val bySurface = previous.faces.groupBy { it.face.surface }
+
+        /** [face]'s mesh as [previous] had it, or null where no face there was the same. */
+        fun of(face: Face, rims: Rims): FaceMesh? {
+            val alike = bySurface[face.surface] ?: return null
+            val rim = face.edges.map(rims::points).toSet()
+            return alike.firstOrNull { old -> old.face.forward == face.forward && old.face.edges.map { points[it] }.toSet() == rim }
+                ?.let { FaceMesh(face, it.positions, it.normals, it.triangles) }
+        }
     }
 
     /**

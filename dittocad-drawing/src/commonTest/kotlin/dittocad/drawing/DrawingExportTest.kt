@@ -2,6 +2,7 @@ package dittocad.drawing
 
 import dittocad.exchange.dxf.Dxf
 import dittocad.exchange.dxf.DxfCurve
+import dittocad.exchange.sheet.SheetMark
 import dittocad.model.document.BodyId
 import dittocad.model.document.CuttingLine
 import dittocad.model.document.DimensionKind
@@ -17,6 +18,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SheetPoint
+import dittocad.model.document.TitleBlock
 import dittocad.model.document.UsedEdge
 import dittocad.model.document.ViewDirection
 import dittocad.model.document.ViewKind
@@ -26,7 +28,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** A drawing of a plate with a hole, with every kind of view and dimension, written as PDF and as DXF. */
+/** A drawing of a plate with a hole, with every kind of view and dimension, written as PDF, DXF and SVG. */
 class DrawingExportTest {
     private val plate = Part()
         .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("60 mm", "40 mm"), "20 mm")).first
@@ -41,7 +43,8 @@ class DrawingExportTest {
         ).first
 
     private val drawn: DrawnDrawing by lazy {
-        val (withFront, front) = Drawing(DrawingId("D1"), "Plate", PartId("P1"), scale = "2:1")
+        val titled = TitleBlock(number = "PL-001", revision = "A", drawnBy = "A. Drafter", material = "S235 JR")
+        val (withFront, front) = Drawing(DrawingId("D1"), "Plate", PartId("P1"), scale = "2:1", titleBlock = titled)
             .addingView(ViewKind.Base(ViewDirection.FRONT), SheetPoint(110.0, 210.0))
         val (withTop, top) = withFront.addingView(ViewKind.Projected(front, ViewSide.ABOVE), SheetPoint(0.0, 90.0))
         val rim = UsedEdge(BodyId("F1"), EdgeReference(FaceReference("F2.side0"), FaceReference("F1.top")))
@@ -96,5 +99,24 @@ class DrawingExportTest {
         assertTrue("%%c16" in dxf)
         assertTrue("\nHidden\n" in dxf && "\nDASHED\n" in dxf)
         writeOut("plate.dxf", dxf)
+    }
+
+    @Test
+    fun theSvgIsTheSheetInMillimetresEveryMarkOnItsLayer() {
+        val picture = SheetLayout.picture(drawn, "Plate")
+        val svg = SheetLayout.svg(drawn, "Plate")
+        assertTrue(svg.startsWith("<?xml") && svg.trimEnd().endsWith("</svg>"))
+        assertTrue("width=\"420mm\" height=\"297mm\" viewBox=\"0 0 420 297\"" in svg, "an A3 sheet")
+        // Each line, arc and fill one path, each text one text, in the order drawn.
+        val drawnMarks = picture.marks.count { it !is SheetMark.Text && (it !is SheetMark.Path || it.points.size >= 2) }
+        assertEquals(drawnMarks, Regex("<path ").findAll(svg).count())
+        assertEquals(picture.marks.count { it is SheetMark.Text }, Regex("<text ").findAll(svg).count())
+        assertTrue("<path class=\"hidden\"" in svg && "path.hidden { stroke-width: 0.25; stroke-dasharray: 3 0.75 }" in svg)
+        assertTrue(">SECTION A-A</text>" in svg)
+        // The title block says what the user wrote in it, and leaves blank what they did not.
+        listOf(">PL-001<", ">A<", ">A. Drafter<", ">S235 JR<", ">Approved by<").forEach { assertTrue(it in svg, "no $it") }
+        val approved = picture.marks.filterIsInstance<SheetMark.Text>().single { it.text == "Approved by" }
+        assertTrue(picture.marks.filterIsInstance<SheetMark.Text>().none { it.at.x == approved.at.x && it.at.y < approved.at.y })
+        writeOut("plate.svg", svg)
     }
 }

@@ -7,6 +7,7 @@ import dittocad.exchange.archive.ArchiveException
 import dittocad.exchange.fileText
 import dittocad.exchange.sheet.SheetDxf
 import dittocad.exchange.sheet.SheetPdf
+import dittocad.exchange.sheet.SheetSvg
 import dittocad.exchange.step.StepException
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
@@ -41,6 +42,7 @@ enum class FileForm(val extension: String, val kind: String, val media: String, 
     DXF("dxf", "DXF drawings", "image/vnd.dxf"),
     F3D("f3d", "Fusion 360 archives", "application/octet-stream", binary = true),
     PDF("pdf", "PDF documents", "application/pdf", opens = false),
+    SVG("svg", "SVG pictures", "image/svg+xml", opens = false),
     ;
 
     companion object {
@@ -147,7 +149,7 @@ sealed interface FileRequest {
     /** [session]'s sketch [sketch], as solved, saved as a DXF drawing where the user chooses. */
     data class ExportSketch(val session: Session, val sketch: FeatureId) : FileRequest
 
-    /** [session]'s drawing [drawing], as last made, written as [form], PDF or DXF, where the user chooses. */
+    /** [session]'s drawing [drawing], as last made, written as [form], PDF, DXF or SVG, where the user chooses. */
     data class ExportDrawing(val session: Session, val drawing: DrawingId, val form: FileForm) : FileRequest
 }
 
@@ -271,7 +273,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         FileForm.DXF -> error("a sketch, not a part, is saved as DXF")
         // F3D archives are read, never written: a part opened from one is saved where the user says.
         FileForm.F3D -> error("a part is never saved as a Fusion archive")
-        FileForm.PDF -> error("a drawing, not a part, is written as PDF")
+        FileForm.PDF, FileForm.SVG -> error("a drawing, not a part, is written as ${form.extension}")
     }
 
     /**
@@ -312,7 +314,11 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
 
     private suspend fun exportDrawing(request: FileRequest.ExportDrawing) {
         val made = request.session.drawn(request.drawing) ?: return
-        val text = if (request.form == FileForm.PDF) SheetPdf.write(made.picture) else SheetDxf.write(made.picture)
+        val text = when (request.form) {
+            FileForm.PDF -> SheetPdf.write(made.picture)
+            FileForm.SVG -> SheetSvg.write(made.picture)
+            else -> SheetDxf.write(made.picture)
+        }
         files.write(text.encodeToByteArray(), made.drawn.drawing.name, place = null, request.form)
     }
 
@@ -344,7 +350,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
                 opened.document to null
             }
             // A PDF document is written from a drawing, and never offered to open.
-            FileForm.PDF -> error("a PDF document is never opened")
+            FileForm.PDF, FileForm.SVG -> error("a ${file.form.extension} file is never opened")
             FileForm.STEP, FileForm.STEPX -> {
                 var opened = readStep(file)
                 // A .step that carries a document, as one renamed from .stepx to publish it, opens as either (report 299).

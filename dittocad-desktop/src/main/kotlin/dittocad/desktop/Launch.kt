@@ -15,17 +15,20 @@ data class Launch(
     val orbitCheck: Int? = null,
     val windowCheck: Boolean = false,
 ) {
-    /** Pictures drawn off-screen: the window's content to [picture], the opening card's face to [card] where named. */
-    data class Snapshot(val picture: String, val card: String?, val selectHole: Boolean, val palette: Boolean)
+    /**
+     * Pictures drawn off-screen: the window's content to [picture], the opening card's face to [card] where named, and a
+     * new drawing of the part in front, in its tab, to [drawing] where named.
+     */
+    data class Snapshot(val picture: String, val card: String?, val selectHole: Boolean, val palette: Boolean, val drawing: String? = null)
 
     companion object {
-        /** [args] read as `[--gpu-check <png>] [--ui-check <png>] [--snapshot <png> [--card <png>] [--select-hole] [--palette]] [file ...]`. */
+        /** [args] read as `[--gpu-check <png>] [--ui-check <png>] [--snapshot <png> [--card <png>] [--drawing <png>] [--select-hole] [--palette]] [file ...]`. */
         fun of(args: Array<String>): Launch {
             val valued = args.withIndex().filter { (_, arg) -> arg in VALUED }
             valued.forEach { (at, arg) -> require(at + 1 < args.size) { "$arg needs a file after it" } }
             val taken = valued.flatMap { (at, _) -> listOf(at, at + 1) }.toSet()
             fun valueOf(option: String) = valued.firstOrNull { it.value == option }?.let { args[it.index + 1] }
-            val snapshot = valueOf(SNAPSHOT)?.let { Snapshot(it, valueOf(CARD), SELECT_HOLE in args, PALETTE in args) }
+            val snapshot = valueOf(SNAPSHOT)?.let { Snapshot(it, valueOf(CARD), SELECT_HOLE in args, PALETTE in args, valueOf(DRAWING)) }
             val files = args.filterIndexed { at, arg -> at !in taken && !arg.startsWith(OPTION) }
             return Launch(
                 files,
@@ -41,6 +44,7 @@ data class Launch(
         private const val OPTION = "--"
         private const val SNAPSHOT = "--snapshot"
         private const val CARD = "--card"
+        private const val DRAWING = "--drawing"
         private const val SELECT_HOLE = "--select-hole"
         private const val PALETTE = "--palette"
         private const val GPU_CHECK = "--gpu-check"
@@ -62,6 +66,6 @@ data class Launch(
 
         /** Opens the app in a real window off every screen, never focused, driven by events posted inside it. */
         private const val WINDOW_CHECK = "--window-check"
-        private val VALUED = setOf(SNAPSHOT, CARD, GPU_CHECK, UI_CHECK, ORBIT_CHECK)
+        private val VALUED = setOf(SNAPSHOT, CARD, DRAWING, GPU_CHECK, UI_CHECK, ORBIT_CHECK)
     }
 }

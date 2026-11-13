@@ -268,6 +268,17 @@ class ShellOpeningTest {
         assertTrue(merged.at.single().z == HEIGHT, "on the top, where the walls meet: ${merged.at}")
         // Walls of 2.5 mm leave the two apart: 5.24 mm in from the sides against 9.54 mm round the hole.
         checkedProperties(Shells.shell(chamfered, 2.5, setOf(FaceName("box.top")), "s").orThrow())
+        // Chamfered 2.6 mm, the walls' faces cross so far that the moved body is no sound one to find them on, and the
+        // shell was refused as "an offset that closes faces up or turns them inside out is not built yet" (21 shells
+        // of the probe). It says the same of the same two walls: 6.84 mm in from the sides against 11.84 round the hole.
+        val wider = Blends.chamfer(drilled, drilled.faceNamed(FaceName("box.top"))!!.edges, 2.6, "c").orThrow()
+        val crossed = assertIs<Outcome.Failed>(Shells.shell(wider, 3.0, setOf(FaceName("box.top")), "s")).failure
+        assertTrue(crossed.message.startsWith("walls 3 mm thick run into each other: the wall behind "), crossed.message)
+        assertTrue(crossed.message.endsWith(", and a shell whose walls merge is not built yet"), crossed.message)
+        assertEquals("use thinner walls", crossed.remedy)
+        assertTrue(crossed.at.single().z == HEIGHT, "on the top, where the walls meet: ${crossed.at}")
+        // Walls of 1.5 mm leave them apart: 4.72 mm in from the sides against 9.72 mm round the hole.
+        checkedProperties(Shells.shell(wider, 1.5, setOf(FaceName("box.top")), "s").orThrow())
     }
 
     private companion object {

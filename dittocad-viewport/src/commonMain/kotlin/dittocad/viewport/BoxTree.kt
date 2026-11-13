@@ -48,7 +48,8 @@ internal class BoxTree(boxes: List<Aabb>) {
      */
     fun entered(ray: Ray, within: () -> Double, each: (Int) -> Unit): Int {
         if (count == 0) return 0
-        val pending = IntArray(firsts.size)
+        // Nodes waiting are at most two a level, and a halving tree of any size that fits in memory is under 64 deep.
+        val pending = IntArray(minOf(firsts.size, STACK))
         var size = 1
         var visited = 0
         pending[0] = 0
@@ -132,6 +133,7 @@ internal class BoxTree(boxes: List<Aabb>) {
     private companion object {
         const val AXES = 3
         const val LEAF = 4
+        const val STACK = 128
 
         // Rays parallel to a box's sides, to within this, enter it only from within its slab.
         const val PARALLEL = 1e-12

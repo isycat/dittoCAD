@@ -791,8 +791,8 @@ data class Document(
         // on how far parts slide or turn, version 60 joints perpendicular, tangent and fixed, and version 61 drawings: views
         // of a part on a sheet, made again from the part each time, with dimensions naming its edges; version 62
         // joint ends at a part's or an element's origin, version 63 stops held at a size between them, version 64 where
-        // a drawing's dimension was dragged to.
-        const val VERSION = 64
+        // a drawing's dimension was dragged to, version 65 what a drawing's title block says.
+        const val VERSION = 65
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

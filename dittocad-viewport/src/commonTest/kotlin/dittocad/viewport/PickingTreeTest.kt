@@ -24,6 +24,11 @@ class PickingTreeTest {
                 val box = Solids.box(Vec3(1.0, 1.0, 1.0), "b$i$j", frame).orThrow()
                 SceneBody("b$i$j", box, Tessellator().mesh(box).orThrow(), grey)
             }
+        } + (0 until 3).map { k ->
+            // Round volumes, whose faces are many triangles each: a ray finds its triangle among them by their own tree.
+            val frame = Frame(Vec3(1.5 + k * 2.5, 5.0, 1.0), Frame.WORLD.x, Frame.WORLD.y)
+            val round = Solids.cylinder(0.9, 1.2, "c$k", frame).orThrow()
+            SceneBody("c$k", round, Tessellator(chordTolerance = 0.001).mesh(round).orThrow(), grey)
         },
     )
 

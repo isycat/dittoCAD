@@ -5,6 +5,7 @@ import dittocad.exchange.sheet.SheetDxf
 import dittocad.exchange.sheet.SheetMark
 import dittocad.exchange.sheet.SheetPdf
 import dittocad.exchange.sheet.SheetPicture
+import dittocad.exchange.sheet.SheetSvg
 import dittocad.exchange.sheet.TextAlign
 import dittocad.kernel.math.Vec2
 import dittocad.model.document.CuttingLine
@@ -58,29 +59,33 @@ object SheetLayout {
 
     fun dxf(drawn: DrawnDrawing, partName: String): String = SheetDxf.write(picture(drawn, partName))
 
+    fun svg(drawn: DrawnDrawing, partName: String): String = SheetSvg.write(picture(drawn, partName))
+
     private fun frame(width: Double, height: Double): SheetMark = SheetMark.Path(
         listOf(Vec2(BINDING, MARGIN), Vec2(width - MARGIN, MARGIN), Vec2(width - MARGIN, height - MARGIN), Vec2(BINDING, height - MARGIN)),
         Layer.SHEET,
         closed = true,
     )
 
-    /** The title block: the drawing's name, its part, its scale, sheet and projection, and its unit. */
+    /**
+     * The title block, as ISO 7200 lays one out: four rows of three cells, each a label over what it says, the drawing's
+     * name, number and revision; its part, the part's material and the unit lengths are in; its scale, sheet and
+     * projection; and who drew and approved it, and when. What the user has not written is left blank.
+     */
     private fun titleBlock(drawn: DrawnDrawing, partName: String, width: Double): List<SheetMark> {
         val drawing = drawn.drawing
+        val block = drawing.titleBlock
         val right = width - MARGIN
         val left = right - BLOCK_WIDTH
-        val middle = left + BLOCK_WIDTH / 2
         val rows = listOf(
-            listOf("Drawing" to drawing.name),
-            listOf("Part" to partName),
+            listOf("Drawing" to drawing.name, "Number" to block.number, "Revision" to block.revision),
+            listOf("Part" to partName, "Material" to block.material, "Lengths" to "mm"),
             listOf(
                 "Scale" to (DrawingEvaluator.scaleOf(drawing.scale)?.let(DrawingEvaluator::ratioOf) ?: drawing.scale),
                 "Sheet" to "${drawing.size.name} ${if (drawing.landscape) "landscape" else "upright"}",
-            ),
-            listOf(
                 "Projection" to if (drawing.projection == ProjectionAngle.FIRST) "first angle" else "third angle",
-                "Lengths" to "mm",
             ),
+            listOf("Drawn by" to block.drawnBy, "Approved by" to block.approvedBy, "Date" to block.date),
         )
         val top = MARGIN + ROW * rows.size
         val box = SheetMark.Path(
@@ -90,28 +95,19 @@ object SheetLayout {
         )
         return listOf(box) + rows.reversed().flatMapIndexed { index, row ->
             val bottom = MARGIN + ROW * index
+            val across = BLOCK_WIDTH / row.size
             val divider = SheetMark.Path(listOf(Vec2(left, bottom + ROW), Vec2(right, bottom + ROW)), Layer.DIMENSION)
-            val cells = row.mapIndexed { column, (label, value) ->
-                val x = if (row.size == 1) {
-                    left
-                } else if (column == 0) {
-                    left
-                } else {
-                    middle
-                }
-                listOf(
-                    SheetMark.Text(Vec2(x + PADDING, bottom + ROW - LABEL_HEIGHT - PADDING), label, LABEL_HEIGHT),
-                    SheetMark.Text(Vec2(x + PADDING, bottom + PADDING), value, VALUE_HEIGHT),
-                )
-            }.flatten()
-            val split = if (row.size ==
-                2
-            ) {
-                listOf(SheetMark.Path(listOf(Vec2(middle, bottom), Vec2(middle, bottom + ROW)), Layer.DIMENSION))
-            } else {
-                emptyList()
+            val splits = (1 until row.size).map { column ->
+                SheetMark.Path(listOf(Vec2(left + across * column, bottom), Vec2(left + across * column, bottom + ROW)), Layer.DIMENSION)
             }
-            listOf(divider) + split + cells
+            val cells = row.flatMapIndexed { column, (label, value) ->
+                val x = left + across * column + PADDING
+                listOfNotNull(
+                    SheetMark.Text(Vec2(x, bottom + ROW - LABEL_HEIGHT - PADDING), label, LABEL_HEIGHT),
+                    value.takeIf { it.isNotBlank() }?.let { SheetMark.Text(Vec2(x, bottom + PADDING), it, VALUE_HEIGHT) },
+                )
+            }
+            listOf(divider) + splits + cells
         }
     }
 
@@ -329,7 +325,9 @@ object SheetLayout {
 
     private const val MARGIN = 10.0
     private const val BINDING = 20.0
-    private const val BLOCK_WIDTH = 120.0
+
+    // ISO 7200's title block is at most 180 mm wide, as an A4 sheet's frame stood upright is.
+    private const val BLOCK_WIDTH = 180.0
     private const val ROW = 10.0
     private const val PADDING = 1.5
     private const val LABEL_HEIGHT = 2.0

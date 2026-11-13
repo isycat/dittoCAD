@@ -51,3 +51,6 @@ that lands out of order is fine: a reader accepts every version up to the newest
 | 62 | A joint end may be an origin instead of a face: the part's (`origin`) or an element's (`origin:E3`), its plane, Z axis or point as the joint holds it; two origins `fixed` lie as one, their axes running the same way | Assemblies | landed |
 | 63 | Stops held at a size between them (`at`): a hinge set to an angle, a slider to a travel; without it they leave the parts free between them | Assemblies | landed |
 | 64 | Where a drawing's dimension was dragged to: a distance's value slid along its line (`slide`), a radius or diameter's leader turned round its circle (`turn`) | Drawings | landed |
+| 65 | A drawing's title block as the user fills it in (`titleBlock`): its number, revision, date, who drew and approved it, and the part's material, as ISO 7200 asks | Drawings | landed |
+| 66 | Meshes: an imported mesh (STL, OBJ, PLY) kept in the document as given, the regions picked on it, and shapes fitted to them (plane, cylinder, sphere, cone) as references with their fit error | Meshes | reserved |
+| 67 | Code features read sketches: a code feature's `sketches` bind the sketches its script declares with `val outline by sketch()` to sketch elements, and `extrude(outline, 10.mm)` turns their solved regions | Edit the same model in code and visually | reserved |

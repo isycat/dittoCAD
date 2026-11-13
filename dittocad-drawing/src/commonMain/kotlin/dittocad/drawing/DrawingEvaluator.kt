@@ -30,24 +30,16 @@ import kotlin.math.abs
  * Makes drawings from their parts as evaluated. Each body is meshed once, and each view projected again only when what
  * it shows or how changed: the bodies it sees, being the same bodies, are the part's evaluation unchanged where the
  * edit did not reach them. It keeps the meshes of the last bodies it drew and the last projection of each view, nothing
- * more. Meshes are within [chord] millimetres of the faces; lines are split where they are hidden to [step] millimetres
- * of paper, narrowed far finer.
+ * more. Meshes are within [chord] millimetres of the faces, and say where lines run; where they are hidden is decided on
+ * the exact faces.
  */
-class DrawingEvaluator(
-    private val chord: Double = DEFAULT_CHORD,
-    private val step: Double = DEFAULT_STEP,
-    private val tolerance: Tolerance = Tolerance.DEFAULT,
-) {
+class DrawingEvaluator(private val chord: Double = DEFAULT_CHORD, private val tolerance: Tolerance = Tolerance.DEFAULT) {
     private val tessellator = Tessellator(chord)
     private var meshes: Map<Body, BodyMesh> = emptyMap()
-    private var projections: Map<ViewId, Pair<ProjectionKey, Projected>> = emptyMap()
+    private var projections: Map<ViewId, Kept> = emptyMap()
 
-    /** How many views were projected: the work drawings cost, with [tests]. */
-    var projected = 0
-        private set
-
-    /** How many triangles views asked whether they hide a point. */
-    var tests = 0L
+    /** The work the drawings made so far cost, counted. */
+    var work = DrawingWork()
         private set
 
     /**
@@ -78,7 +70,16 @@ class DrawingEvaluator(
         return DrawnDrawing(drawing, views, measured.mapNotNull { it.first }, run.problems + measured.mapNotNull { it.second })
     }
 
-    private fun meshOf(body: Body): BodyMesh? = (tessellator.mesh(body) as? Outcome.Done)?.value
+    private fun meshOf(body: Body): BodyMesh? {
+        work = work.copy(meshed = work.meshed + 1)
+        return (tessellator.mesh(body) as? Outcome.Done)?.value
+    }
+
+    /** Where a body lies from a section's cut: wholly this side, wholly beyond, or across it. */
+    private enum class Side { KEPT, GONE, CROSSED }
+
+    /** A view's projection as last made: what it depended on, what it shows, and each body's lines before they were placed. */
+    private class Kept(val key: ProjectionKey, val shown: Projected, val lines: Map<Body, List<ViewLine>>)
 
     /** What a view's projection depends on: if all of it is the same, so is the projection. */
     private data class ProjectionKey(
@@ -88,7 +89,10 @@ class DrawingEvaluator(
         val scale: Double,
         val hidden: Boolean,
         val cut: Cut?,
-    )
+    ) {
+        /** Whether [other] sees as this does, so the lines of the bodies both see, and nothing near changed, are the same. */
+        infix fun seesAs(other: ProjectionKey): Boolean = frame == other.frame && hidden == other.hidden && cut == null && other.cut == null
+    }
 
     /** One evaluation of [drawing]: the views made so far and the problems found, each view's last projection [kept]. */
     private inner class Run(
@@ -96,7 +100,7 @@ class DrawingEvaluator(
         val evaluation: Evaluation,
         val bodies: List<Body>,
         val middle: Vec3,
-        val kept: Map<ViewId, Pair<ProjectionKey, Projected>>,
+        val kept: Map<ViewId, Kept>,
     ) {
         val views = LinkedHashMap<ViewId, DrawnView>()
         val problems = ArrayList<DrawingProblem>()
@@ -197,44 +201,65 @@ class DrawingEvaluator(
         private fun projectedView(place: ViewPlace, cut: Cut?, title: String?): DrawnView? {
             val hidden = view.hiddenEdges && cut == null
             val key = ProjectionKey(place.frame, place.middle, run.bodies, place.scale, hidden, cut)
-            val shown = run.kept[view.id]?.takeIf { it.first == key }?.second ?: project(place, cut, hidden) ?: return null
-            projections = projections + (view.id to (key to shown))
-            return DrawnView(view, place, shown, title = title, cut = cut)
+            val last = run.kept[view.id]
+            val kept = last?.takeIf { it.key == key } ?: project(key, last?.takeIf { it.key seesAs key }) ?: return null
+            projections = projections + (view.id to kept)
+            return DrawnView(view, place, kept.shown, title = title, cut = cut)
         }
 
-        private fun project(place: ViewPlace, cut: Cut?, hidden: Boolean): Projected? {
-            val seen = if (cut == null) run.bodies else cutBodies(cut) ?: return null
-            val cutFaces = cut?.let { seen.flatMap { it.faces }.filter { face -> onPlane(face, cut) }.toSet() }.orEmpty()
-            val projection =
-                Projection(
-                    seen.mapNotNull {
-                        meshes[it] ?: meshOf(it)
-                    },
-                    place.frame,
-                    place.middle,
-                    chord,
-                    step / place.scale,
-                    hidden,
-                    cutFaces,
-                )
-            val picks = if (cut == null) ViewPicks.of(run.evaluation.bodies, place.frame, place.middle) else ViewPicks.NONE
-            return projection.project().let { Projected(it.lines, it.cuts, picks) }.also {
-                projected++
-                tests += projection.tests
-            }
+        /** The view [key] says, keeping what can be kept of [last], the same view as it was last seen the same way. */
+        private fun project(key: ProjectionKey, last: Kept?): Kept? {
+            val seen = if (key.cut == null) run.bodies else cutBodies(key.cut) ?: return null
+            val cutFaces = key.cut?.let { cut -> seen.flatMap { it.faces }.filter { face -> onPlane(face, cut) }.toSet() }.orEmpty()
+            val meshed = seen.mapNotNull { body -> (meshes[body] ?: meshOf(body))?.let { body to it } }
+            val projection = Projection(meshed, key.frame, tolerance, key.hidden, cutFaces, last?.lines.orEmpty())
+            val made = projection.project()
+            work += projection
+            val by = key.frame.seen(Vec3.ZERO, key.middle)
+            val picks = if (key.cut == null) ViewPicks.of(run.evaluation.bodies, key.frame, key.middle) else ViewPicks.NONE
+            val shown = Projected(
+                made.lines.values.flatten().map { it.moved(by) },
+                made.cuts.map { region -> region.map { loop -> loop.map { it + by } } },
+                picks,
+            )
+            return Kept(key, shown, made.lines)
         }
 
+        /**
+         * The bodies with what lies beyond [cut] taken away. A body wholly this side of it is kept as it is, and one
+         * wholly beyond is gone, without a Boolean: only those the cut crosses are cut.
+         */
         private fun cutBodies(cut: Cut): List<Body>? {
-            val space = when (val made = HalfSpace.beyond(cut.point, cut.away, run.bodies, CUT_NAME, tolerance)) {
+            val sides = run.bodies.groupBy { body ->
+                val reach = corners(body.bounds).map { (it - cut.point) dot cut.away }
+                when {
+                    reach.all { it < -tolerance.linear } -> Side.KEPT
+                    reach.all { it > tolerance.linear } -> Side.GONE
+                    else -> Side.CROSSED
+                }
+            }
+            val crossed = sides[Side.CROSSED].orEmpty()
+            if (crossed.isEmpty()) return sides[Side.KEPT].orEmpty()
+            val space = when (val made = HalfSpace.beyond(cut.point, cut.away, crossed, CUT_NAME, tolerance)) {
                 is Outcome.Done -> made.value
                 is Outcome.Failed -> return problem("the cut could not be made: ${made.failure.message}")
             }
-            val left = run.bodies.map { Booleans.subtract(it, space, tolerance) }
+            work = work.copy(cut = work.cut + crossed.size)
+            val left = crossed.map { Booleans.subtract(it, space, tolerance) }
             val failed = left.filterIsInstance<Outcome.Failed>().firstOrNull()
             return if (failed != null) {
                 problem("the cut could not be made through the part: ${failed.failure.message}")
             } else {
-                left.mapNotNull { it.orNull()?.takeIf { body -> !body.isEmpty } }
+                // In the part's order, so a section lists its bodies as the part does.
+                val made = crossed.zip(left.map { it.orNull() }).toMap()
+                val kept = sides[Side.KEPT].orEmpty().toSet()
+                run.bodies.mapNotNull { body ->
+                    when (body) {
+                        in made -> made[body]?.takeIf { !it.isEmpty }
+                        in kept -> body
+                        else -> null
+                    }
+                }
             }
         }
 
@@ -248,9 +273,6 @@ class DrawingEvaluator(
     companion object {
         /** How far, in millimetres, meshes for drawings stray from the faces at most. */
         const val DEFAULT_CHORD = 0.01
-
-        /** How long, in millimetres of paper, a piece of a line is when finding where it is hidden. */
-        const val DEFAULT_STEP = 0.5
 
         /** How much larger than its view a detail is drawn where it has no scale of its own. */
         const val DETAIL_ENLARGEMENT = 2.0

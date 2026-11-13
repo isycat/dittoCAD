@@ -12,6 +12,7 @@ import dittocad.model.document.PartId
 import dittocad.model.document.ProjectionAngle
 import dittocad.model.document.SheetPoint
 import dittocad.model.document.SheetSize
+import dittocad.model.document.TitleBlock
 import dittocad.model.document.UsedEdge
 import dittocad.model.document.ViewDirection
 import dittocad.model.document.ViewKind
@@ -26,7 +27,13 @@ class DrawingFormatTest {
     fun aDrawingReadsBackAsItWasSaved() {
         val (document, id) = Document.of(Part()).addingDrawing("Plate", PartId("P1"))
         val drawn = document.updatingDrawing(id) { drawing ->
-            val (withFront, front) = drawing.copy(size = SheetSize.A2, projection = ProjectionAngle.THIRD, scale = "1:2")
+            val titled = TitleBlock(number = "WB-0042", revision = "B", date = "2026-11-13", drawnBy = "A. Drafter", material = "S235 JR")
+            val (withFront, front) = drawing.copy(
+                size = SheetSize.A2,
+                projection = ProjectionAngle.THIRD,
+                scale = "1:2",
+                titleBlock = titled,
+            )
                 .addingView(ViewKind.Base(ViewDirection.FRONT), SheetPoint(100.0, 150.5))
             val (withSide, side) = withFront.addingView(ViewKind.Projected(front, ViewSide.LEFT), SheetPoint(250.0, 0.0), "1:1")
             val rim = UsedEdge(BodyId("F1"), EdgeReference(FaceReference("F2.side0"), FaceReference("F1.top")))
@@ -41,6 +48,8 @@ class DrawingFormatTest {
         }
         assertEquals(drawn, DocumentFormat.decode(DocumentFormat.encode(drawn)))
         assertTrue("\"kind\": \"section\"" in DocumentFormat.encode(drawn))
+        // What is left blank is not written.
+        assertTrue("\"approvedBy\"" !in DocumentFormat.encode(drawn) && "\"drawnBy\": \"A. Drafter\"" in DocumentFormat.encode(drawn))
     }
 
     @Test

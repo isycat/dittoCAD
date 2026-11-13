@@ -39,8 +39,15 @@ dependencies {
     testImplementation(libs.compose.ui.test)
 }
 
+// Skia's layer asks for a garbage collection whenever the window has drawn nothing for a while, to free what it holds
+// outside the heap. Asked for the usual way that stops every thread for a whole collection: 90 ms measured on the
+// sample model, more on a larger heap, felt as a hitch the moment the pointer moves again. Collected alongside the app
+// instead, nothing stops.
+val appJvmOptions = listOf("--enable-native-access=ALL-UNNAMED", "-XX:+ExplicitGCInvokesConcurrent")
+
 application {
     mainClass.set(appMain)
+    applicationDefaultJvmArgs = appJvmOptions
 }
 
 // ella's art (branding/icon_2.png) scaled by the app's own code (AppIcon.kt) into the exe's icon and the app's icon. It runs
@@ -86,6 +93,8 @@ val snapshot by tasks.registering(JavaExec::class) {
         "--select-hole",
         "--card",
         folder.resolve("card.png").path,
+        "--drawing",
+        folder.resolve("drawing.png").path,
         rootProject.layout.projectDirectory.file("samples/sample-model.dittocad").asFile.path,
     )
     systemProperty("java.awt.headless", "true")
@@ -162,9 +171,10 @@ val fatJar by tasks.registering(MergeJars::class) {
 // The Java the exe runs on, made with jlink from the build's own JDK and shipped beside it, so nothing is installed. Its
 // modules are those jdeps finds the app's jar using (java.base, java.desktop, java.logging) and jdk.unsupported, which
 // the native libraries (Skia, LWJGL, kool) reach by reflection; user scripts run in kotl, on java.base alone. Its folder
-// is named for the JDK's version: it is made again only when that changes, never under a running app.
+// is named for the JDK's version and how it is made: it is made again only when either changes, never under a running
+// app. It holds the archive of the JDK's own classes that the app's archive (below) is made on.
 val jdk = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(libs.versions.jdk.get().toInt())) }
-val runtimeFolder = jdk.map { "runtime/${it.metadata.javaRuntimeVersion}" }
+val runtimeFolder = jdk.map { "runtime/${it.metadata.javaRuntimeVersion}-cds" }
 val bundledRuntime by tasks.registering(Exec::class) {
     description = "Makes the Java runtime the exe ships with, from the build's JDK"
     val modules = "java.base,java.desktop,java.logging,jdk.unsupported"
@@ -176,6 +186,7 @@ val bundledRuntime by tasks.registering(Exec::class) {
     argumentProviders += CommandLineArgumentProvider {
         listOf(
             "--add-modules", modules, "--strip-debug", "--no-man-pages", "--no-header-files", "--compress", "zip-9",
+            "--generate-cds-archive",
             "--output", target.get().asFile.path,
         )
     }
@@ -222,7 +233,12 @@ tasks.withType<DefaultLaunch4jTask> {
     bundledJrePath = runtimeFolder
     jreMinVersion = libs.versions.jdk.get()
     // kool, Skia and wgpu call native code: allowed, rather than warned about at every start.
-    jvmOptions = setOf("--enable-native-access=ALL-UNNAMED")
+    // The classes a run loaded are kept, as the JVM read them, in an archive the next run maps in instead of reading
+    // them from the jar again: the window's thread stalled 1.0 to 1.3 s as a part first showed, 0.4 to 0.5 s with the
+    // archive (sample model, 2026-11-13). The JVM writes it as the app exits, and again after a new build; where it
+    // cannot be written or does not fit the build, the app starts as it would without one. Launch4j fills in the folder.
+    jvmOptions = appJvmOptions.toSet() +
+        setOf("-XX:+AutoCreateSharedArchive", "-XX:SharedArchiveFile=\"%USERPROFILE%\\.dittocad\\classes.jsa\"")
     productName = rootProject.name
     fileDescription = rootProject.name
     // The jar stays beside the exe, in lib, under its build's own name: the exe only starts it, and a running app never

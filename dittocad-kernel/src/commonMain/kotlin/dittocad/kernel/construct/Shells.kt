@@ -14,6 +14,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.over
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.round
@@ -66,24 +67,40 @@ object Shells {
      * the faces round it stretch or shrink to meet it, no face is added and none is cut, and every face keeps its name.
      */
     fun shiftFace(body: Body, face: FaceName, by: Vec3, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
-        if (body.faces.none { it.name == face }) fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
+        val shifted = body.faces.firstOrNull { it.name == face }
+            ?: fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
+        if (by.length <= tolerance.linear) return@outcomeOf body
+        val carried = carried(body, shifted, by, tolerance)
         // In steps no longer than the face's own size, so each starts its corners' search near where they end.
-        val size = body.faces.first { it.name == face }.bounds.let { (it.max - it.min).length } * SHIFT_STEP
+        val size = shifted.bounds.let { (it.max - it.min).length } * SHIFT_STEP
         val steps = kotlin.math.ceil(by.length / size).toInt().coerceAtLeast(1)
         (1..steps).fold(body) { moved, step ->
-            Resurfacing(moved, ShiftMove(face, by / steps.toDouble(), step < steps), tolerance).result()
+            Resurfacing(moved, ShiftMove(carried, by / steps.toDouble(), tolerance.over(body), step < steps), tolerance).result()
         }
     }
 
+    /** The faces a move of [face] by [by] carries whole ([carriedWith]), by name. */
+    private fun carried(body: Body, face: Face, by: Vec3, tolerance: Tolerance): Set<FaceName> =
+        carriedWith(body, face, by, tolerance.over(body)).map { it.name }.toSet()
+
     /**
      * [body] with its face [face] moved [distance] along its outward normal, out for a positive distance and in for a
-     * negative one, and only it: the faces round it stretch or shrink to meet it where it now lies, no face is added and
-     * none is cut, and every face keeps its name. A move that would close a face up or change how the faces meet is not
-     * built yet; [moveRange] says how far the face goes before that.
+     * negative one: the faces round it stretch or shrink to meet it where it now lies, no face is added and none is
+     * cut, and every face keeps its name. A flat face takes with it the faces that run smoothly into it, as the rounds
+     * of the holes in it, each as it is, and the faces those run into stretch ([carriedWith]). A move that would close
+     * a face up or change how the faces meet is not built yet; [moveRange] says how far the face goes before that.
      */
     fun moveFace(body: Body, face: FaceName, distance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
-        if (body.faces.none { it.name == face }) fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
-        Resurfacing(body, OffsetMove({ if (it.name == face) distance else 0.0 }, tolerance), tolerance).result()
+        val moved = body.faces.firstOrNull { it.name == face }
+            ?: fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
+        val by = (moved.surface as? Plane)?.takeIf { distance != 0.0 }?.let { moved.normalAt(moved.edges.first().midpoint) * distance }
+        val carried = by?.let { carried(body, moved, it, tolerance) }.orEmpty()
+        val move = if (by != null && carried.size > 1) {
+            ShiftMove(carried, by, tolerance.over(body))
+        } else {
+            OffsetMove({ if (it.name == face) distance else 0.0 }, tolerance)
+        }
+        Resurfacing(body, move, tolerance).result()
     }
 
     /**
@@ -128,7 +145,7 @@ object Shells {
      */
     private fun passingsOf(body: Body, face: Face): List<Double> {
         val turns = (face.surface as? Plane)?.frame?.z?.let { normal ->
-            body.edges.flatMap { edge -> edge.withinSpan(edge.curve.extremes(normal)).map(edge.curve::point) }
+            body.edges.flatMap { edge -> edge.extremes(normal).map(edge.curve::point) }
         }.orEmpty()
         val sense = if (face.forward) 1.0 else -1.0
         return (body.vertices.map { it.position } + turns).map { sense * face.surface.signedDistance(it) }

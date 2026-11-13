@@ -15,7 +15,7 @@ here is [`AGENTS.md`](AGENTS.md).
 | `dittocad-code` | The boundary every script language builds against: units, exact literals, maths, the instructions solids are made by, declarations, controls |
 | `dittocad-code-kotlin` | Kotlin scripts: the modelling API on kotl, the Kotlin interpreter, in the app on every platform |
 | `dittocad-model` | Documents, parameters, features, evaluation order, target inference, caching, JSON format |
-| `dittocad-drawing` | Drawings: views of a part made from it as evaluated (base, projected, section, detail) with hidden edges, dimensions that name its edges, the sheet laid out and written as PDF and DXF |
+| `dittocad-drawing` | Drawings: views of a part made from it as evaluated (base, projected, section, detail) with hidden edges, dimensions that name its edges, the sheet laid out and written as PDF, DXF and SVG |
 | `dittocad-constraints` | Assembly relations, the placement solver, freedoms, conflicts, dragging |
 | `dittocad-viewport` | Camera, the CPU reference renderer, picking, the selection's sizes drawn on the model |
 | `dittocad-render` | The model drawn on the GPU with kool (WebGPU, through wgpu on the desktop): faces, edges, sheets, the grid and hidden faces, meshes uploaded once per body, highlights as per-face state; read back into the window on the desktop |
@@ -45,6 +45,7 @@ browser loads the compiler's own ES modules and Wasm, with Skia and js-joda besi
 ./gradlew :dittocad-web:site           the browser app, built into dittocad-web/build/site
 ./gradlew :dittocad-web:serve          that site at http://localhost:8080, through the JDK's own file server
 ./gradlew :dittocad-bench:bench        timings, written to dittocad-bench/build/bench/results.md
+./gradlew :dittocad-bench:stepDrawingBench -Pstep=<file>   the work of drawing a STEP file, counted, into build/bench/step-drawing.md
 ```
 
 Fast rounds while working, with the Gradle daemon (not `--no-daemon`): the first build in a fresh daemon takes 15 to

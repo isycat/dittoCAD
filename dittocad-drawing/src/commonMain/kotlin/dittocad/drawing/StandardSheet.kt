@@ -21,22 +21,26 @@ object StandardSheet {
 
     /**
      * [drawing] with a front view, the views from above and from the side placed as its projection has them, and an
-     * isometric view in the corner left over, for a part [size] millimetres along x, y and z, at the largest of [SCALES]
-     * at which all of them fit inside the frame and clear of the title block.
+     * isometric view in the corner left over, for a part whose volumes lie in [box], at the largest of [SCALES] at which
+     * all of them fit inside the frame and clear of the title block.
      */
-    fun laidOut(drawing: Drawing, size: Vec3): Drawing {
+    fun laidOut(drawing: Drawing, box: Aabb): Drawing {
         val (width, height) = drawing.sheet.let { it.first - SIDES to it.second - TOP_AND_FOOT - BLOCK }
+        val size = box.max - box.min
         val (across, deep, high) = Triple(size.x, size.y, size.z)
-        val fits = { scale: Double -> scale * (across + deep) + 3 * GAP <= width && scale * (high + deep) + 3 * GAP <= height }
+        val iso = sizeOf(box, ViewFrame.of(ViewDirection.ISOMETRIC), 1.0)
+        // Two columns, the front view's as wide as the part across, the other as wide as the side or isometric view.
+        val other = maxOf(deep, iso.x)
+        val first = drawing.projection == ProjectionAngle.FIRST
+        // Two rows: the front view's as high as the part, the other as high as the view from above or the isometric one.
+        val (upper, lower) = if (first) high to maxOf(deep, iso.y) else maxOf(deep, iso.y) to high
+        val fits = { scale: Double -> scale * (across + other) + 3 * GAP <= width && scale * (upper + lower) + 3 * GAP <= height }
         val ratio = SCALES.firstOrNull { DrawingEvaluator.scaleOf(it)?.let(fits) == true } ?: SCALES.last()
         val scale = checkNotNull(DrawingEvaluator.scaleOf(ratio))
-        val first = drawing.projection == ProjectionAngle.FIRST
-        // Two columns, the front view's as wide as the part across; two rows, the front view's as high as the part.
         val left = FRAME_LEFT + GAP + across * scale / 2
-        val right = FRAME_LEFT + 2 * GAP + across * scale + deep * scale / 2
-        val (upper, lower) = if (first) high * scale to deep * scale else deep * scale to high * scale
-        val top = drawing.sheet.second - FRAME - GAP - upper / 2
-        val bottom = top - upper / 2 - GAP - lower / 2
+        val right = FRAME_LEFT + 2 * GAP + across * scale + other * scale / 2
+        val top = drawing.sheet.second - FRAME - GAP - upper * scale / 2
+        val bottom = top - upper * scale / 2 - GAP - lower * scale / 2
         val (frontRow, otherRow) = if (first) top to bottom else bottom to top
         val (withFront, front) = drawing.copy(scale = ratio).addingView(ViewKind.Base(ViewDirection.FRONT), SheetPoint(left, frontRow))
         val side = if (first) ViewSide.LEFT else ViewSide.RIGHT

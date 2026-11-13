@@ -25,7 +25,7 @@ import kotlin.math.abs
 /**
  * What the user is doing in drawing [drawing]'s tab: the view picked, whether clicks put dimensions on views or pick
  * and carry them, and the first point of a distance clicked. A drag on a view carries it, and the views made from it,
- * as one edit.
+ * as one edit; a drag on a cutting line or a detail's circle moves where its section cuts or its detail looks.
  */
 class DrawingEditor(val session: Session, val drawing: DrawingId) : SheetHand {
     /** The drawing as last made, as the tab shows it. */
@@ -94,15 +94,30 @@ class DrawingEditor(val session: Session, val drawing: DrawingId) : SheetHand {
 
     override fun grab(at: Vec2): Boolean {
         if (placingDetail) return false
-        // A dimension's value stands over its view: it is grabbed first, in either mode.
-        val value = drawn?.dimensions.orEmpty().minByOrNull { SheetLayout.valueAt(it).distanceTo(at) }
-            ?.takeIf { SheetLayout.valueAt(it).distanceTo(at) <= VALUE_REACH / scale }
-        val view = if (value == null && !measuring) viewAt(at) else null
-        if (value == null && view == null) return false
-        view?.let { select(it.view.id) }
-        carrying = value?.let { Carried.Value(it, SheetLayout.valueAt(it)) } ?: view?.let { Carried.View(it.view.id) }
+        val carried = carriedAt(at) ?: return false
+        when (carried) {
+            is Carried.View -> select(carried.id)
+            is Carried.Marker -> select(carried.marker.view)
+            is Carried.Value -> Unit
+        }
+        carrying = carried
         session.beginGesture()
         return true
+    }
+
+    /**
+     * What a drag from [at] carries: a dimension's value, which stands over its view, in either mode; else a cutting line
+     * or a detail's circle, which stands over the view it marks; else the view.
+     */
+    private fun carriedAt(at: Vec2): Carried? {
+        val value = drawn?.dimensions.orEmpty().minByOrNull { SheetLayout.valueAt(it).distanceTo(at) }
+            ?.takeIf { SheetLayout.valueAt(it).distanceTo(at) <= VALUE_REACH / scale }
+        return when {
+            value != null -> Carried.Value(value, SheetLayout.valueAt(value))
+            measuring -> null
+            else -> drawn?.let { markerAt(it, at, REACH / scale.toDouble()) }?.let { Carried.Marker(it, Vec2(0.0, 0.0)) }
+                ?: viewAt(at)?.let { Carried.View(it.view.id) }
+        }
     }
 
     override fun carry(by: Vec2) {
@@ -113,6 +128,10 @@ class DrawingEditor(val session: Session, val drawing: DrawingId) : SheetHand {
                 val moved = SheetLayout.dragged(carried.drawn, carried.at)
                 session.changeDrawing(drawing) { it.updatingDimension(moved.id) { moved } }
             }
+            is Carried.Marker -> {
+                carried.by += by
+                session.changeView(drawing, carried.marker.view) { carried.marker.moved(it, carried.by) }
+            }
             null -> Unit
         }
     }
@@ -122,9 +141,14 @@ class DrawingEditor(val session: Session, val drawing: DrawingId) : SheetHand {
         session.endGesture()
     }
 
-    /** What a drag carries: a view, with those made from it, or a dimension's value, its pointer [at] on the sheet. */
+    /**
+     * What a drag carries: a view, with those made from it; a dimension's value, its pointer [at] on the sheet; or the
+     * cutting line or circle that marks a section or a detail, carried [by] millimetres of paper so far.
+     */
     private sealed interface Carried {
         class View(val id: ViewId) : Carried
+
+        class Marker(val marker: SheetMarker, var by: Vec2) : Carried
 
         class Value(val drawn: DrawnDimension, var at: Vec2) : Carried
     }

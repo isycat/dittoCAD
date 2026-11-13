@@ -167,6 +167,7 @@ internal fun stepReportFor(args: Array<String>): String? = when (args.getOrNull(
         report(args[2], args[3].toLong(), args[CHORD].toDouble(), only)
     }
     "stepOpen" -> stepOpenReport(args[2], args[3].toDouble())
+    "stepDrawing" -> stepDrawingReport(args[2], args[3])
     "stepCut" -> stepCutReport(
         args[2],
         args[3].toLong(),
@@ -182,10 +183,13 @@ internal fun stepReportFor(args: Array<String>): String? = when (args.getOrNull(
         args[3].toLong(),
         args.getOrNull(CUT_ONLY).orEmpty().split(',').mapNotNull(String::toIntOrNull).toSet(),
     )
+    // The report named after the solids, as its own task would ask for it, with where the kernel was while it was made.
+    "stepProfile" -> profiled { stepReportFor(args.sliceArray(0 until PROFILED).also { it[1] = args[PROFILED] }).orEmpty() }
     else -> null
 }
 
 private const val DEFAULT_STEP_LIMIT = 120L
+private const val PROFILED = 5
 private const val CHORD = 4
 private const val ONLY = 5
 private const val CUT_ONLY = 4

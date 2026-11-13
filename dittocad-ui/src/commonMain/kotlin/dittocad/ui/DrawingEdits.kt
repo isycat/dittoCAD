@@ -33,7 +33,7 @@ fun Session.boundsOf(part: PartId): Aabb? =
  */
 fun Session.addDrawing(): DrawingId {
     val (added, id) = document.addingDrawing(freeName(DRAWING_NAME, document.drawings.map { it.name }), active)
-    val laid = boundsOf(active)?.let { box -> added.updatingDrawing(id) { StandardSheet.laidOut(it, box.max - box.min) } } ?: added
+    val laid = boundsOf(active)?.let { box -> added.updatingDrawing(id) { StandardSheet.laidOut(it, box) } } ?: added
     changeDocument(laid)
     return id
 }

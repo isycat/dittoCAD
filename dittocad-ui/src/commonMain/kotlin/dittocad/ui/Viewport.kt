@@ -109,9 +109,10 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         SideEffect { session.view.painting = shown }
         val painted = shown
         // Each made from the last, so a change remakes only what it changed: a move, the moved body's alone.
-        val lastPicks = remember { LastPicks() }
-        val picking = remember(shown) { Picking(shown, lastPicks.picking).also { lastPicks.picking = it } }
-        val pickables = remember(shown) { Pickables(shown, lastPicks.pickables).also { lastPicks.pickables = it } }
+        // Kept with the view, not with this place on the screen: coming back from another tab makes nothing again.
+        val lastPicks = session.view.picks
+        val picking = remember(shown) { lastPicks.pickingOf(shown) }
+        val pickables = remember(shown) { lastPicks.pickablesOf(shown) }
         // What the pointer looks things up in, made off the window's thread as the scene arrives.
         LaunchedEffect(pickables) { withContext(Dispatchers.Default) { pickables.warm() } }
         var pointerOn by remember { mutableStateOf<Pick?>(null) }
@@ -1032,9 +1033,8 @@ private fun faceMoveOf(session: Session, face: FaceKey, mesh: FaceMesh?, moving:
     // Before the move its face is where it started; as shown, the move has taken it its distance already.
     val written = (moving?.definition as? FaceMoveFeature)?.distance?.let { lengthOf(it, values) } ?: 0.0
     val distance = if (before != null) 0.0 else written
-    val bodies = session.view.shown.bodies.map { it.body }
     // Unknown while it is worked out aside (report 378): the handle drags freely until then.
-    val reach = session.view.faceReach.of(bodies, session.view.dragging != null, before ?: shown, face.face.name, distance)
+    val reach = session.view.faceReach.of(before ?: shown, face.face.name, distance, session.view.dragging != null)
         ?: Double.NEGATIVE_INFINITY..Double.POSITIVE_INFINITY
     return faceMoveHandleOf(face, mesh, moving, values, reach, on)
 }
@@ -1275,5 +1275,27 @@ private const val FAILED = 0.55
 // How far past the viewport's edges what stands outside it reaches, as sizes see it.
 private const val OUTSIDE = 10_000f
 
-/** The picking structures made for the scene last shown, for the next to take what is unchanged from. */
-private class LastPicks(var picking: Picking? = null, var pickables: Pickables? = null)
+/**
+ * The picking structures made for the scene last shown: the same scene shown again has them as they are, and the next
+ * takes what is unchanged from them.
+ */
+internal class LastPicks {
+    private var picking: Pair<Scene, Picking>? = null
+    private var pickables: Pair<Scene, Pickables>? = null
+
+    /** How many times picking structures have been made for a scene. */
+    var made = 0
+        private set
+
+    fun pickingOf(scene: Scene): Picking = picking?.takeIf { it.first === scene }?.second
+        ?: Picking(scene, picking?.second).also {
+            picking = scene to it
+            made++
+        }
+
+    fun pickablesOf(scene: Scene): Pickables = pickables?.takeIf { it.first === scene }?.second
+        ?: Pickables(scene, pickables?.second).also {
+            pickables = scene to it
+            made++
+        }
+}

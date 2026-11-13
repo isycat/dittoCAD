@@ -2,14 +2,16 @@ package dittocad.ui
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Architecture
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.PictureAsPdf
 
-/** The commands for drawings: a new one of the part being edited, and the drawing in front written as PDF or DXF. */
+/** The commands for drawings: a new one of the part being edited, and the drawing in front written as PDF, DXF or SVG. */
 object DrawingCommands {
     const val NEW_DRAWING = "drawing.new"
     const val EXPORT_PDF = "drawing.export-pdf"
     const val EXPORT_DXF = "drawing.export-dxf"
+    const val EXPORT_SVG = "drawing.export-svg"
 
     private const val FILE = "File"
     private const val PART = "Part"
@@ -34,6 +36,9 @@ object DrawingCommands {
         },
         Command(EXPORT_DXF, "Export drawing as DXF…", FILE, Icons.Outlined.IosShare, available = { it.drawingShown() }) {
             it.exportDrawing(FileForm.DXF)
+        },
+        Command(EXPORT_SVG, "Export drawing as SVG…", FILE, Icons.Outlined.Image, available = { it.drawingShown() }) {
+            it.exportDrawing(FileForm.SVG)
         },
     )
 }

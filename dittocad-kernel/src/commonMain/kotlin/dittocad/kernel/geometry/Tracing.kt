@@ -19,10 +19,27 @@ import kotlin.math.max
  * every piece's bend proven, until the branch closes or leaves the region. A surface with a border is met a little way
  * past it and no further ([Meeting.beyond]): out there it is no surface, only its slope at the border carried on, and
  * where its nearest point jumps to another part of the border ([Meeting.joined]) the curve ends short of the jump.
+ *
+ * The cells the curve crosses are found first, then asked for their seeds in turn. A branch is followed as soon as its
+ * first seed is found, and a cell it runs through after that is not asked for one ([Branches]): a branch crosses dozens
+ * of cells, each of which would find it again. Where a cell is left that the surfaces may touch in, the seeds on the
+ * curves they touch along are told from the rest only once all are known, and every cell is asked for its seeds before
+ * any branch is followed.
  */
 internal fun tracedBranches(a: Surface, b: Surface, region: Aabb): SurfaceIntersection.Curves {
     val meeting = Meeting(a, b)
-    val found = Cover(meeting, region).cells()
+    val cover = Cover(meeting, region)
+    val cells = cover.cells()
+    val crossed = cells.filterIsInstance<Found.Crossing>()
+    if (crossed.size == cells.size) {
+        val branches = Branches(meeting, region)
+        val seeded = crossed.all { cell ->
+            branches.runsThrough(cell.box.center, cell.box.size.length / 2) ||
+                cover.seeds(cell).onEach { (it as? Found.Seed)?.let(branches::take) }.all { it is Found.Seed }
+        }
+        if (seeded) return SurfaceIntersection.Curves(branches.followed, emptyList())
+    }
+    val found = cells.flatMap { if (it is Found.Crossing) cover.seeds(it) else listOf(it) }
     val touches = touchesAmong(meeting, found.filterIsInstance<Found.Unresolved>().map { it.centre })
     // A touching point where the surfaces do not cross is all they share there.
     val crossingTouches = touches.filter { it.directions.isNotEmpty() }
@@ -30,15 +47,47 @@ internal fun tracedBranches(a: Surface, b: Surface, region: Aabb): SurfaceInters
     val onTouching = { seed: Found.Seed ->
         touching.any { branch -> branch.point(branch.parameter(seed.point)).distanceTo(seed.point) <= seed.radius }
     }
-    val plain = found.filterIsInstance<Found.Seed>().filterNot(onTouching).fold(emptyList<IntersectionCurve>()) { traced, seed ->
-        val known = traced.any { curve -> curve.trace.pieces.any { it.chordDistance(seed.point) <= seed.radius / 2 + curve.errorBound } }
-        if (known) traced else traced + listOfNotNull(Marcher(meeting, region).trace(seed.point)?.let { IntersectionCurve(a, b, it) })
-    }
+    val plain = Branches(meeting, region).also { found.filterIsInstance<Found.Seed>().filterNot(onTouching).forEach(it::take) }.followed
     return SurfaceIntersection.Curves(touching + plain, touches.map(Touch::point))
 }
 
-/** What the cover finds in a cell: a seed on an arc that crosses it, or a smallest cell whose normals never separate. */
+/** The branches followed so far in one search of [region], each from the first seed found on it: they grow with the search and end with it. */
+private class Branches(private val meeting: Meeting, private val region: Aabb) {
+    private val traced = ArrayList<IntersectionCurve>()
+
+    val followed: List<IntersectionCurve> get() = traced
+
+    private fun passes(curve: IntersectionCurve, p: Vec3, within: Double): Boolean = curve.trace.pieces.any {
+        it.chordDistance(p) <= within
+    }
+
+    /** Follows the branch through [seed], unless one followed already passes it. */
+    fun take(seed: Found.Seed) {
+        if (traced.any { passes(it, seed.point, seed.radius / 2 + it.errorBound) }) return
+        Marcher(meeting, region).trace(seed.point)?.let { traced += IntersectionCurve(meeting.first, meeting.second, it) }
+    }
+
+    /**
+     * Whether a branch followed already runs through the ball of [radius] about [centre], in and out again: the one arc
+     * a cell there holds, where the surfaces are flat and cross, is that branch's, and a seed on it would start
+     * nothing. A branch that ends within the ball may leave the rest of the arc to another.
+     */
+    fun runsThrough(centre: Vec3, radius: Double): Boolean = traced.any { curve ->
+        passes(curve, centre, radius - curve.errorBound) && (
+            curve.trace.closed ||
+                listOf(curve.trace.points.first(), curve.trace.points.last()).all { it.distanceTo(centre) > radius + curve.errorBound }
+            )
+    }
+}
+
+/**
+ * What the cover finds in a cell: that the curve crosses it, a seed on the arc that does, or a smallest cell whose
+ * normals never separate.
+ */
 private sealed interface Found {
+    /** A cell [box] small enough that both surfaces are nearly flat in it and cross: it holds the curve only as an arc across it. */
+    class Crossing(val box: Aabb) : Found
+
     /** A point of the curve, projected from the centre of a cell of half-diagonal [radius] that the curve crosses. */
     class Seed(val point: Vec3, val radius: Double) : Found
 
@@ -86,7 +135,24 @@ private class Cover(private val meeting: Meeting, private val region: Aabb) {
     private val margin = region.size.length * PAST_BORDER
     private var visited = 0
 
+    /** The cells of the region the curve crosses, and the smallest that it may touch in, none yet asked for a seed. */
     fun cells(): List<Found> = cell(region)
+
+    /**
+     * The seed of the arc across [crossing]: its centre brought onto both surfaces. Where that lands past a border by
+     * less than the cell is wide, the curve may come back onto the surface within the cell, and its halves are asked.
+     */
+    fun seeds(crossing: Found.Crossing): List<Found> {
+        val centre = crossing.box.center
+        val radius = crossing.box.size.length / 2
+        val on = meeting.nearest(centre)?.takeIf { it.distanceTo(centre) <= 2 * radius } ?: return emptyList()
+        return when {
+            followed(on) -> listOf(Found.Seed(on, radius))
+            radius > smallest && meeting.beyond(on) <= 2 * radius ->
+                halves(crossing.box).flatMap(::cell).flatMap { if (it is Found.Crossing) seeds(it) else listOf(it) }
+            else -> emptyList()
+        }
+    }
 
     private fun cell(box: Aabb): List<Found> {
         visited += 1
@@ -103,14 +169,7 @@ private class Cover(private val meeting: Meeting, private val region: Aabb) {
         val angle = acos((a.gradient(centre) dot b.gradient(centre)).coerceIn(-1.0, 1.0))
         val crossing = flat && angle > spread && angle < PI - spread
         return when {
-            crossing -> meeting.nearest(centre)?.takeIf { it.distanceTo(centre) <= 2 * radius }?.let { on ->
-                when {
-                    followed(on) -> listOf(Found.Seed(on, radius))
-                    // Past a border by less than the cell is wide, the curve may come back onto the surface within the cell.
-                    radius > smallest && meeting.beyond(on) <= 2 * radius -> halves(box).flatMap(::cell)
-                    else -> emptyList()
-                }
-            }.orEmpty()
+            crossing -> listOf(Found.Crossing(box))
             // Past a border the surfaces touch nowhere: a point of either within the cell would leave its centre nearer the border.
             radius <= smallest -> listOfNotNull(Found.Unresolved(centre).takeIf { meeting.beyond(centre) <= radius })
             else -> halves(box).flatMap(::cell)

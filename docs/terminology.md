@@ -28,7 +28,7 @@ the distinction matters, never the everyday word.
 - **sketch**: a flat drawing on a plane or face, of curves, points, dimensions and constraints. A sketch may hold
   sketches.
 - **drawing**: a sheet of views of a part, with dimensions, kept in the document and made again from the part as it
-  is; exported as PDF or DXF. Never "drawing file", "layout", "blueprint"; a sketch is never called a drawing.
+  is; exported as PDF, DXF or SVG. Never "drawing file", "layout", "blueprint"; a sketch is never called a drawing.
 - **view**: one picture of the part on a drawing's sheet, seen along one direction. A **base view** looks along the
   part's own axes; a **projected view** is the part turned a quarter from another view, kept in line with it; a
   **section** is the part cut along a line across a view, its cut faces hatched; a **detail** is a circle of a view

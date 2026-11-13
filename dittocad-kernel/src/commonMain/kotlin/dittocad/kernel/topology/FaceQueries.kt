@@ -50,7 +50,7 @@ import kotlin.math.roundToInt
  * along an edge counts exactly as one moved infinitesimally to its positive side.
  */
 internal fun Edge.crossings(scan: Scan): List<Double> {
-    val parameters = listOf(start) + withinSpan(curve.extremes(scan.normal)) + end
+    val parameters = listOf(start) + extremes(scan.normal) + end
     val offsets = parameters.mapIndexed { index, t ->
         scan.offset(
             when (index) {

@@ -30,6 +30,20 @@ class Picking(scene: Scene, previous: Picking? = null) {
     /** A body's faces, bounded, and in a tree a ray finds those it passes through by. */
     private class BodyFaces(val mesh: BodyMesh, val faces: List<Triple<FaceKey, FaceMesh, Aabb>>) {
         val tree = BoxTree(faces.map { it.third })
+
+        // A large face's triangles in a tree of their own, made the first time a ray reaches the face.
+        private val triangleTrees = arrayOfNulls<BoxTree>(faces.size)
+
+        /** The tree of face [index]'s triangles, or null where it has too few for one to help. */
+        fun trianglesOf(index: Int): BoxTree? {
+            val mesh = faces[index].second
+            if (mesh.triangles.size / CORNERS <= FEW) return null
+            triangleTrees[index]?.let { return it }
+            val boxes = (mesh.triangles.indices step CORNERS).map { t ->
+                Aabb.of((t until t + CORNERS).map { mesh.positions[mesh.triangles[it]] })
+            }
+            return BoxTree(boxes).also { triangleTrees[index] = it }
+        }
     }
 
     private fun facesOf(body: SceneBody) = body.mesh.faces.filter { it.positions.isNotEmpty() }.map { face ->
@@ -51,7 +65,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
             val start = first
             val visited = body.tree.entered(ray, { nearest }) { index ->
                 val (key, mesh, _) = body.faces[index]
-                val distance = nearestHit(ray, mesh)
+                val distance = nearestHit(ray, mesh, tree = body.trianglesOf(index))
                 val tieBefore = distance == nearest && start + index < foundAt
                 if (distance < nearest || (tieBefore && distance.isFinite())) {
                     nearest = distance
@@ -73,7 +87,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
         var met = false
         for (body in bodies) {
             val visited = body.tree.entered(ray, { if (met) Double.NEGATIVE_INFINITY else limit }) { index ->
-                if (!met && nearestHit(ray, body.faces[index].second, limit) < limit) met = true
+                if (!met && nearestHit(ray, body.faces[index].second, limit, body.trianglesOf(index)) < limit) met = true
             }
             work.add(visited)
             if (met) return true
@@ -86,27 +100,28 @@ class Picking(scene: Scene, previous: Picking? = null) {
         if (entry(ray, bounds).isInfinite()) null else nearestHit(ray, mesh).takeIf { it.isFinite() }?.let { key to it }
     }.sortedBy { it.second }
 
-    /** How far along [ray] it first meets [mesh], or infinity; any distance below [enough] is answered at once. */
-    private fun nearestHit(ray: Ray, mesh: FaceMesh, enough: Double = Double.NEGATIVE_INFINITY): Double {
+    /**
+     * How far along [ray] it first meets [mesh], or infinity; any distance below [enough] is answered at once. Where [tree]
+     * holds the mesh's triangles, it looks only at those whose boxes the ray enters before the nearest met so far.
+     */
+    private fun nearestHit(ray: Ray, mesh: FaceMesh, enough: Double = Double.NEGATIVE_INFINITY, tree: BoxTree? = null): Double {
         var nearest = Double.POSITIVE_INFINITY
-        work.add(mesh.triangles.size / CORNERS)
-        for (t in mesh.triangles.indices step CORNERS) {
-            // Read one by one: a triple of them would box each, for every triangle of every face a ray passes.
-            val distance =
-                hit(
-                    ray,
-                    mesh.positions[mesh.triangles[t]],
-                    mesh.positions[mesh.triangles[t + 1]],
-                    mesh.positions[
-                        mesh.triangles[
-                            t +
-                                2,
-                        ],
-                    ],
-                )
-            if (distance < nearest) nearest = distance
-            if (nearest < enough) return nearest
+
+        // Read one by one: a triple of them would box each, for every triangle of every face a ray passes.
+        fun at(t: Int) = mesh.positions[mesh.triangles[t]]
+        if (tree == null) {
+            work.add(mesh.triangles.size / CORNERS)
+            for (t in mesh.triangles.indices step CORNERS) {
+                nearest = min(nearest, hit(ray, at(t), at(t + 1), at(t + 2)))
+                if (nearest < enough) return nearest
+            }
+            return nearest
         }
+        val visited = tree.entered(ray, { if (nearest < enough) Double.NEGATIVE_INFINITY else nearest }) { triangle ->
+            val t = triangle * CORNERS
+            nearest = min(nearest, hit(ray, at(t), at(t + 1), at(t + 2)))
+        }
+        work.add(visited)
         return nearest
     }
 
@@ -165,4 +180,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
 
 /** Corners of a triangle, and axes of space. */
 private const val CORNERS = 3
+
+// Faces of no more triangles than this are tested triangle by triangle: a tree would cost more than it saves.
+private const val FEW = 32
 private const val AXES = 3

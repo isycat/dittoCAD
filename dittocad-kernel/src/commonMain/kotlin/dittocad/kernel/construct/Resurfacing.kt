@@ -2,11 +2,13 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.check.boundedArea
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
@@ -21,6 +23,7 @@ import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TouchingBranch
+import dittocad.kernel.geometry.beyond
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.hessian
@@ -63,6 +66,12 @@ internal interface SurfaceMove {
 
     /** [edge]'s curve where its faces [a] and [b] meet smoothly, moved with them to run [start] to [end]. */
     fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve
+
+    /** Where the move takes [p], a corner of [faces], with one of them it carries whole; null where it carries none so. */
+    fun cornerCarried(faces: List<Face>, p: Vec3): Vec3? = null
+
+    /** [edge]'s curve carried whole with its faces [a] and [b]; null where the two meet anew. */
+    fun curveCarried(edge: Edge, a: Face, b: Face): Curve? = null
 }
 
 /**
@@ -166,6 +175,7 @@ internal class Resurfacing(
             // What stopped the body once the change was made is said with it, and where: of changes made one inside
             // another, the first, and what the last of them ran into.
             is Outcome.Failed -> changed.failure.let { inner ->
+                if (inner.message.startsWith(WallCrossings.RUN_INTO)) throw FailureException(inner)
                 val found = generateSequence(inner.message) { said ->
                     REFUSALS.firstNotNullOfOrNull { refusal -> said.removePrefix("$refusal: ").takeIf { it != said } }
                 }.last()
@@ -236,6 +246,18 @@ internal class Resurfacing(
         if (!move.closing && !move.onItsWay) crossed()?.let { fail(FailureKind.UNSUPPORTED_GEOMETRY, CLOSES, listOf(it)) }
         val findings = BodyCheck.findings(moved, tolerance)
         if (findings.isNotEmpty() || MassProperties.of(moved).volume <= 0.0) {
+            // Two faces that have run into each other across a face that stays where it is, as one a shell is opened
+            // through, are named: a shell says of them that its walls merge. Across a face that moves, edges that cross
+            // may as well be that face closing up, and it is said as the check found it.
+            val across = WallCrossings(tolerance).of(moved)?.takeIf { met ->
+                val was = body.faces[moved.faces.indexOf(met.on)]
+                move.distanceOf(was) == 0.0 && standsAsItStood(met.on, was)
+            }
+            across?.let { met ->
+                val (one, other) = met.walls.map { it.name }
+                val said = "${WallCrossings.RUN_INTO}: $one meets $other, and a body whose faces merge is not built yet"
+                fail(FailureKind.UNSUPPORTED_GEOMETRY, said, listOf(met.at), listOf(one, other))
+            }
             // What the check found of the moved body is said, and where: it is what there is to look at.
             val found = findings.firstOrNull()?.message ?: "it encloses no volume"
             fail(
@@ -277,6 +299,17 @@ internal class Resurfacing(
             val beside = tolerance.linear * BESIDE / crossing.curve.derivative(t).length
             met.passing(crossing.curve.point(t), tolerance.linear) != null && side(t - beside) * side(t + beside) < 0.0
         }?.let(crossing.curve::point)
+    }
+
+    /**
+     * Whether flat [moved], two of whose edges cross, stands as [was] stood: each of its loops still runs the way
+     * round it ran, bounding area of the sign it bounded. Then two faces that were apart have run into each other
+     * across it, as the walls of a hole and of a side do. A loop turned inside out is a face that has closed up, its
+     * sides having passed each other, which is a change in how the faces meet and no meeting of walls.
+     */
+    private fun standsAsItStood(moved: Face, was: Face): Boolean = moved.loops.indices.all { index ->
+        val area = { face: Face -> Face(face.surface, face.forward, listOf(face.loops[index]), face.name).boundedArea() }
+        (area(moved) > 0.0) == (area(was) > 0.0)
     }
 
     /**
@@ -399,6 +432,8 @@ internal class Resurfacing(
         val distances = faces.map(move::distanceOf)
         val start = p + leastSquares(normals, distances)
         val moved = faces.map(surfaces::getValue)
+        // A corner of a face carried whole goes with it, where the faces that stay run on along the move.
+        move.cornerCarried(faces, p)?.takeIf { at -> moved.all { abs(it.signedDistance(at)) <= tolerance.linear } }?.let { return it }
         // Faces that all meet smoothly here and move alike carry the corner straight along their shared normal: steps
         // towards where their offsets meet would crawl along the curve those touch on and stop beside it.
         val carried = p + normals.first() * distances.first()
@@ -411,10 +446,13 @@ internal class Resurfacing(
         // within the tolerance, but only roughly along the line they touch on. The corner is moved along that line to
         // where the third face crosses it, if that is a small move and lands on every face.
         val settled = { at: Vec3 -> moved.all { abs(it.signedDistance(at)) <= tolerance.linear } }
+        // Past the border of a B-spline its slope is carried on along the face beside it: the steps may stop anywhere
+        // out there, on every surface and off the face, and the line the two touch on is then all that places the corner.
+        val off = moved.any { it.beyond(stepped) > tolerance.linear }
         val found = touchingMeeting(normals, moved, stepped, carried, smoothToo = false)
             // A try only: where the line they touch on cannot be found, the corner stays where the steps settled.
             ?: runCatching { touchingMeeting(normals, moved, stepped, carried, smoothToo = true) }.getOrNull()
-                ?.takeIf { it.distanceTo(stepped) <= NUDGE && settled(it) }
+                ?.takeIf { (off || it.distanceTo(stepped) <= NUDGE) && settled(it) }
             ?: stepped
         if (moved.any { abs(it.signedDistance(found)) > tolerance.linear }) {
             fail(FailureKind.UNSUPPORTED_GEOMETRY, UNMET, listOf(p))
@@ -467,11 +505,23 @@ internal class Resurfacing(
 
     /** The curve [first] and [second] touch along nearest [near], if they touch. */
     private fun touchingLine(first: Surface, second: Surface, near: Vec3): Curve? {
+        if (first is BSplineSurface || second is BSplineSurface) return edgeBetween(first, second, near)
         val reach = body.bounds.size.length
         val region = Aabb(near - Vec3(reach, reach, reach), near + Vec3(reach, reach, reach))
         val shared = (intersect(first, second, tolerance, region) as? SurfaceIntersection.Curves)?.touching.orEmpty()
         return shared.minByOrNull { it.point(it.parameter(near)).distanceTo(near) }
     }
+
+    /**
+     * The curve of the edge nearest [near] between two faces that stay on [first] and [second], one of them a B-spline.
+     * A B-spline a file brings ends where its face does, and past that rim its slope is carried on, along the face
+     * beside it: the two lie on each other all the way out and touch along no one line a search of the surfaces could
+     * settle on. The line is the edge the file drew between them; where a move parts the two there is none.
+     */
+    private fun edgeBetween(first: Surface, second: Surface, near: Vec3): Curve? = body.edges
+        .filter { edge -> facesOf.getValue(edge).map { it.surface }.let { on -> on.any { it === first } && on.any { it === second } } }
+        .minByOrNull { it.curve.point(it.curve.parameter(near)).distanceTo(near) }
+        ?.curve
 
     /** [edge] moved: on its faces' offsets, between its moved vertices, running the way it ran. */
     private fun moved(edge: Edge): Edge {
@@ -480,13 +530,9 @@ internal class Resurfacing(
         val staying = stays(a) && stays(b)
         if (staying && start === edge.startVertex && end === edge.endVertex) return edge
         val middle = edge.midpoint
-        val (curve, from, to) = (if (staying) kept(edge, start.position, end.position) else null) ?: run {
-            if (smoothAlong(edge, a, b)) {
-                spanOf(move.smooth(edge, a, b, start.position, end.position), start.position, end.position, edge.isClosed)
-            } else {
-                met(edge, a, b, start.position, end.position)
-            }
-        }
+        val (curve, from, to) = (if (staying) kept(edge, start.position, end.position) else null)
+            ?: carried(edge, a, b, start.position, end.position)
+            ?: met(edge, a, b, start.position, end.position)
         val (first, last) = if (edge in backwards) end to start else start to end
         if (curve.point(from).distanceTo(first.position) > tolerance.linear * ENDS ||
             curve.point(to).distanceTo(last.position) > tolerance.linear * ENDS
@@ -496,22 +542,15 @@ internal class Resurfacing(
         return Edge(curve, from, to, first, last)
     }
 
+    private fun smoothAlong(edge: Edge, a: Face, b: Face): Boolean = smoothAlong(edge, a, b, tolerance)
+
     /**
-     * Whether [a] and [b] meet smoothly along [edge]: at its middle their normals are one, or lie so near that either
-     * surface moved by less than the resolution would touch the other and not cross it, as a file's fillet meets the
-     * face it runs out on. Surfaces that cross at a small angle and bend apart across the edge lie within the angle's
-     * square over twice that bend of each other between their two crossings. A surface whose bend is not known crosses.
+     * [edge]'s curve as the move carries it from [start] to [end]: whole with both its faces [a] and [b], or along the
+     * line they meet smoothly on; null where they cross and meet anew.
      */
-    private fun smoothAlong(edge: Edge, a: Face, b: Face): Boolean {
-        val middle = edge.midpoint
-        val (first, second) = a.normalAt(middle) to b.normalAt(middle)
-        val apart = first.distanceTo(second)
-        if (apart <= SMOOTH) return true
-        val across = (way(edge) cross first).normalized()
-        val sense = if ((a.surface.gradient(middle) dot b.surface.gradient(middle)) < 0.0) 1.0 else -1.0
-        val bend = outcomeOf { abs((a.surface.hessian(middle) + b.surface.hessian(middle) * sense).form(across)) }.orNull() ?: return false
-        return apart * apart <= 2.0 * bend * tolerance.linear
-    }
+    private fun carried(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Triple<Curve, Double, Double>? =
+        (move.curveCarried(edge, a, b) ?: if (smoothAlong(edge, a, b)) move.smooth(edge, a, b, start, end) else null)
+            ?.let { spanOf(it, start, end, edge.isClosed) }
 
     /**
      * [edge]'s own curve from [start] to [end], the way it ran; null where the curve does not reach both, or they have
@@ -679,6 +718,23 @@ internal class Resurfacing(
         /** How far, in tolerances, an edge's offset may pass from its corners' offsets. */
         const val ENDS = 10.0
     }
+}
+
+/**
+ * Whether [a] and [b] meet smoothly along [edge]: at its middle their normals are one, or lie so near that either
+ * surface moved by less than the resolution would touch the other and not cross it, as a file's fillet meets the
+ * face it runs out on. Surfaces that cross at a small angle and bend apart across the edge lie within the angle's
+ * square over twice that bend of each other between their two crossings. A surface whose bend is not known crosses.
+ */
+internal fun smoothAlong(edge: Edge, a: Face, b: Face, tolerance: Tolerance): Boolean {
+    val middle = edge.midpoint
+    val (first, second) = a.normalAt(middle) to b.normalAt(middle)
+    val apart = first.distanceTo(second)
+    if (apart <= SMOOTH_NORMALS) return true
+    val across = (edge.curve.derivative((edge.start + edge.end) / 2) cross first).normalized()
+    val sense = if ((a.surface.gradient(middle) dot b.surface.gradient(middle)) < 0.0) 1.0 else -1.0
+    val bend = outcomeOf { abs((a.surface.hessian(middle) + b.surface.hessian(middle) * sense).form(across)) }.orNull() ?: return false
+    return apart * apart <= 2.0 * bend * tolerance.linear
 }
 
 /**

@@ -256,9 +256,24 @@ data class DrawingDimension(
 }
 
 /**
+ * What a drawing's title block says that the user writes, as ISO 7200 asks: the drawing's [number] and [revision], the
+ * [date] it was issued, who it was [drawnBy] and [approvedBy], and the part's [material]. Each is kept as written, and
+ * left blank until it is.
+ */
+@Serializable
+data class TitleBlock(
+    val number: String = "",
+    val revision: String = "",
+    val date: String = "",
+    val drawnBy: String = "",
+    val approvedBy: String = "",
+    val material: String = "",
+)
+
+/**
  * A drawing of part [part]: views of it on a sheet of [size], [landscape] or upright, at [scale] unless a view has its
- * own, with views projected from others placed by [projection], and dimensions on them. Nothing in it is a copy of the
- * part: every view and dimension is made again from the part as it is evaluated.
+ * own, with views projected from others placed by [projection], and dimensions on them, and its [titleBlock]. Nothing in
+ * it is a copy of the part: every view and dimension is made again from the part as it is evaluated.
  */
 @Serializable
 data class Drawing(
@@ -273,6 +288,7 @@ data class Drawing(
     val dimensions: List<DrawingDimension> = emptyList(),
     val nextView: Int = 1,
     val nextDimension: Int = 1,
+    val titleBlock: TitleBlock = TitleBlock(),
 ) {
     /** The sheet's width and height in millimetres, as it is turned. */
     val sheet: Pair<Int, Int> get() = if (landscape) size.height to size.width else size.width to size.height

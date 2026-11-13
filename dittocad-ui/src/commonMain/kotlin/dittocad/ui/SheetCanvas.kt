@@ -40,10 +40,14 @@ import kotlin.math.pow
 /** Marks the sheet a drawing is drawn on in its tab. */
 const val DRAWING_SHEET = "drawing-sheet"
 
-/** How the sheet stands in its canvas: [zoom] times the size that fits it whole, its middle moved [pan] pixels. */
+/**
+ * How the sheet stands in its canvas: [zoom] times the size that fits it whole between the [clear] pixels kept free at
+ * the canvas's left and right, where panels stand, its middle moved [pan] pixels.
+ */
 class SheetFraming {
     var zoom: Float by mutableStateOf(1f)
     var pan: Offset by mutableStateOf(Offset.Zero)
+    var clear: Pair<Float, Float> by mutableStateOf(0f to 0f)
 
     /** Fits the sheet whole in the canvas again. */
     fun fit() {
@@ -55,9 +59,10 @@ class SheetFraming {
 /** Where a point of a sheet [width] by [height] millimetres is in a canvas of [canvas] pixels framed by [framing], and back. */
 class SheetToScreen(private val width: Double, private val height: Double, canvas: IntSize, framing: SheetFraming) {
     /** Pixels to a millimetre of paper. */
-    val scale: Float = min(canvas.width / width.toFloat(), canvas.height / height.toFloat()) * FITS * framing.zoom
+    private val room = (canvas.width - framing.clear.first - framing.clear.second).coerceAtLeast(canvas.width * LEAST_ROOM)
+    val scale: Float = min(room / width.toFloat(), canvas.height / height.toFloat()) * FITS * framing.zoom
     private val origin = Offset(
-        canvas.width / 2f - width.toFloat() * scale / 2 + framing.pan.x,
+        framing.clear.first.coerceAtMost(canvas.width - room) + room / 2f - width.toFloat() * scale / 2 + framing.pan.x,
         canvas.height / 2f - height.toFloat() * scale / 2 + framing.pan.y,
     )
 
@@ -212,6 +217,9 @@ fun SheetToScreen.box(low: Vec2, high: Vec2): Rect = Rect(screen(Vec2(low.x, hig
 // The sheet fills this much of its canvas when fitted, a margin of the desk round it.
 private const val FITS = 0.94f
 private const val ZOOM_STEP = 1.2f
+
+// The least of the canvas's width the sheet is fitted in, however wide the panels beside it.
+private const val LEAST_ROOM = 0.3f
 private const val ZOOM_LEAST = 0.25f
 private const val ZOOM_MOST = 40f
 
