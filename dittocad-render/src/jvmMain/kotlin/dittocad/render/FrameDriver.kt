@@ -8,6 +8,8 @@ package dittocad.render
  * - [worker] runs a task on the thread frames are presented on;
  * - [same] says whether two states draw the same;
  * - [present] draws and presents a state on that thread, and says whether it could (false: nothing to present on yet).
+ *   Where it throws, that state counts as not presented and is tried again when it is shown again; what it threw is
+ *   the worker's to report.
  */
 class FrameDriver<T : Any>(
     private val worker: (Runnable) -> Unit,
@@ -30,6 +32,26 @@ class FrameDriver<T : Any>(
     var presents = 0
         private set
 
+    /** How many frames failed as they were presented since this was made. */
+    var failures = 0
+        private set
+
+    /** [state] failed as it was presented: it counts as not presented, and the states waiting are taken up again. */
+    private fun failed(state: T) {
+        val more = synchronized(this) {
+            failures++
+            if (latest === state) unpresented = true
+            (waiting != null).also { draining = it }
+        }
+        if (more) worker(::drain)
+    }
+
+    /** How long before the state shown last the one before it was given, in nanoseconds: how often the window has news. */
+    @Volatile
+    var changeInterval = 0L
+        private set
+    private var lastChange = 0L
+
     /** How many states differing from the one before them have been given since this was made. */
     var changes = 0
         private set
@@ -42,7 +64,12 @@ class FrameDriver<T : Any>(
         synchronized(this) {
             val shown = latest?.let { same(it, state) } == true
             if (shown && !unpresented) return
-            if (!shown) changes++
+            if (!shown) {
+                changes++
+                val now = System.nanoTime()
+                changeInterval = now - lastChange
+                lastChange = now
+            }
             latest = state
             waiting = state
             if (draining) return
@@ -72,7 +99,15 @@ class FrameDriver<T : Any>(
                     return
                 }
             }
-            val presented = present(state)
+            // A frame that fails is one frame lost, and never the end of all frames after it: what it threw goes on to
+            // end this thread's task, as it did, but it used to leave the driver marked as draining for good, and no state
+            // was presented again (report 398). The driver is left ready, and what waits is taken up by a new task.
+            var done = false
+            val presented = try {
+                present(state).also { done = true }
+            } finally {
+                if (!done) failed(state)
+            }
             synchronized(this) {
                 if (presented) presents++
                 // A newer state may be waiting already: what could not be presented matters only while it is the latest.

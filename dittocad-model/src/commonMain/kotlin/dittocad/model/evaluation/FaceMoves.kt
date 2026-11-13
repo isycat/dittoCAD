@@ -39,11 +39,13 @@ fun Evaluation.bodyBeforeFaceMove(part: Part, face: FaceName, on: BodyId, moving
     } else {
         val maker = part.features.firstOrNull { it.id == makerOf(face) }
         val (with, id) = part.pressingOrPulling(face, "0 mm", maker?.element, on.takeIf { it in derived })
-        val steps = scopeOrder(with, maker?.element) { emptyList() }.first
-        steps.takeWhile { it != Step.Apply(id) }.flatMap { step ->
+        val steps = with.orderOf(maker?.element, this).steps
+        steps.takeWhile { it != OrderStep.Apply(id) }.flatMap { step ->
             when (step) {
-                is Step.Apply -> listOf(step.feature)
-                is Step.Include -> part.within(step.element).let { inside -> part.features.filter { it.element in inside }.map { it.id } }
+                is OrderStep.Apply -> listOf(step.feature)
+                is OrderStep.Include -> part.within(step.element).let { inside ->
+                    part.features.filter { it.element in inside }.map { it.id }
+                }
             }
         }.toSet()
     }
@@ -132,7 +134,7 @@ internal fun Part.movedFaces(
         refuse(
             Problem(
                 "the face it moves, ${Names.ofFace(this, definition.face.value)}, is not there",
-                remedy = "extend or cut a face the part has, or restore the feature that made this one",
+                remedy = "extend or cut a face the part has, or restore the element that made this one",
             ),
         )
     }

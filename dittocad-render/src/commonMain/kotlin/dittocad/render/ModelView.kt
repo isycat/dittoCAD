@@ -7,10 +7,12 @@ import de.fabmax.kool.math.Vec2i
 import de.fabmax.kool.math.Vec3f
 import de.fabmax.kool.math.Vec4f
 import de.fabmax.kool.math.rad
+import de.fabmax.kool.modules.ksl.KslComputeShader
 import de.fabmax.kool.modules.ksl.KslShader
 import de.fabmax.kool.pipeline.AttachmentConfig
 import de.fabmax.kool.pipeline.BufferedImageData2d
 import de.fabmax.kool.pipeline.ClearColorFill
+import de.fabmax.kool.pipeline.ComputePass
 import de.fabmax.kool.pipeline.DrawPipeline
 import de.fabmax.kool.pipeline.MipMapping
 import de.fabmax.kool.pipeline.OffscreenPass2d
@@ -77,8 +79,10 @@ private const val BYTE = 0xff
  * The model on the GPU, drawn as the painter draws it: faces lit and marked, edges and outlines, sheets and see-through
  * bodies blended over what is behind, over the grid, on the background. Each body's meshes are uploaded once, when it first shows,
  * and kept for as long as each frame shows the same body mesh; hovering or selecting changes only the face states.
+ * Opaque bodies are drawn in batches ([Batches]), two draws a batch however many bodies it holds; a body seen through is
+ * drawn alone, in its place in the order of what is seen through.
  */
-class ModelView {
+class ModelView(cullLines: Boolean = true) {
     /** What a context draws: the model's picture, shown on the surface. */
     val kool: KoolScene = KoolScene("model view")
 
@@ -99,18 +103,44 @@ class ModelView {
     private val states = FaceStates()
     private val shaders = BodyShaders(states)
     private val scratch = OutlineScratch()
-    private var bodies: Map<BodyMesh, List<BodyNode>> = emptyMap()
+    private val slots = Slots()
+
+    /** Where lines are culled on the GPU each frame before they are drawn: with [cullLines], else every line is drawn. */
+    private val culling = if (cullLines) LineCulling(ComputePass("line culling").also(kool::addComputePass)) else null
+    private val batches = Batches(model, scratch, culling) { batch ->
+        batch.shade(shaders.batchFaces, shaders.batchLines)
+        batch.faces.drawGroupId = OPAQUE_FACES
+        batch.edges.drawGroupId = OPAQUE_EDGES
+        batch.culler?.let { culler ->
+            culler.lineShader.bind(states)
+            culler.lineShader.bindTexture2d(SLOTS).set(slots.texture)
+            culler.mark.bindTexture2d(SLOTS).set(slots.texture)
+        }
+        shaders.bindSlots(slots.texture)
+    }
+
+    /** The bodies drawn alone, as they are seen through, by mesh. */
+    private var alone: Map<BodyMesh, List<BodyNode>> = emptyMap()
+
+    /** The bodies drawn alone for the last scene and look, by their index in the scene. */
+    private var aloneFor: Triple<Scene, BooleanArray, List<Pair<Int, BodyNode>>>? = null
+    private var aloneUploads = 0
     private var sheets: Pair<List<Sheet>, List<SheetNode>> = emptyList<Sheet>() to emptyList()
     private val grid = GridNode().also { model.addNode(it, 0) }
     private var hidden: List<HiddenNode> = emptyList()
-    private var seenBy: Map<Mesh<*>, BodyNode> = emptyMap()
-    private val seen = SeenFaces(model) { mesh -> seenBy[mesh]?.seenShader(mesh) }.also {
+    private val seen = SeenFaces(model) { mesh -> if (mesh in batches.faces) shaders.batchSeen else null }.also {
         it.isEnabled = false
         kool.addOffscreenPass(it)
     }
 
     // After the pass of the faces seen, which the picture's hidden layers read: passes are drawn in the order added.
-    private var picture = PicturePass(model, Smoothing.OFF).also(kool::addOffscreenPass)
+    private var picture = PicturePass(model, Smoothing.OFF).also(::addPicture)
+
+    /** Adds [pass] to what is drawn each frame, after the lines it draws are culled. */
+    private fun addPicture(pass: PicturePass) {
+        culling?.let { pass.dependsOn(it.pass) }
+        kool.addOffscreenPass(pass)
+    }
 
     init {
         model.addNode(
@@ -126,12 +156,48 @@ class ModelView {
     /** How many times the faces' states have been given to the GPU: once for each change of a colour or a mark. */
     val stateUploads: Int get() = states.uploads
 
+    /** How many faces' states have been written: only those of faces whose colour or mark changed. */
+    val faceStateWrites: Int get() = states.faceWrites
+
     /** How many shaders this view has made for its bodies: the same few however many bodies it draws. */
-    val bodyShaders: Int get() = shaders.made
+    val bodyShaders: Int get() = shaders.count
 
     /** How many body meshes this view has uploaded since it was made: one per body shown, and one per body changed. */
-    var uploads = 0
-        private set
+    val uploads: Int get() = batches.uploads + aloneUploads
+
+    /** How many lines the batches hold. */
+    val linesHeld: Int get() {
+        var held = 0
+        batches.forEach { held += it.lineCount }
+        return held
+    }
+
+    /**
+     * How many lines the batches drew in the frame drawn last: as the culling pass counted them, read back from the GPU;
+     * every line held where lines are not culled.
+     */
+    suspend fun linesDrawn(): Int {
+        var drawn = 0
+        for (batch in batches.each) drawn += batch.culler?.drawn() ?: batch.lineCount
+        return drawn
+    }
+
+    /** How many draws the bodies take a frame, besides those seen through: two a batch. */
+    val bodyDraws: Int get() = 2 * batches.faces.size
+
+    /** Whether the GPU times each of the view's passes, for [gpuNanos]. */
+    private var profiled = false
+
+    /** Has the GPU time each of the view's passes from now on: a few timestamps a frame. */
+    fun profileGpu() {
+        profiled = true
+        listOf(picture, seen, kool.mainRenderPass).forEach { it.isProfileGpu = true }
+    }
+
+    /** The GPU's time for the view's passes, as last read back (a frame or two late); 0 unless [profileGpu] was asked. */
+    val gpuNanos: Long
+        get() = picture.tGpu.inWholeNanoseconds + (if (seen.isEnabled) seen.tGpu.inWholeNanoseconds else 0L) +
+            kool.mainRenderPass.tGpu.inWholeNanoseconds
 
     /** Whether the picture changed size or kind with the frame shown last: such a frame is drawn at the old size. */
     private var unsettled = false
@@ -157,7 +223,7 @@ class ModelView {
         val nodes = sync(frame.scene)
         val rebind = states.show(frame.scene, frame.look)
         syncSheets(frame.sheets)
-        grid.show(frame.backdrop.grid)
+        grid.show(frame.backdrop.grid, frame.smoothing.scale, pictureSize(frame))
         syncHidden(frame.scene, frame.hidden)
         smooth(frame.smoothing)
         look(frame, nodes, rebind)
@@ -174,7 +240,10 @@ class ModelView {
     private fun smooth(smoothing: Smoothing) {
         if (smoothing == picture.smoothing) return
         val before = picture
-        picture = PicturePass(model, smoothing).also(kool::addOffscreenPass)
+        picture = PicturePass(model, smoothing).also {
+            it.isProfileGpu = profiled
+            addPicture(it)
+        }
         unsettled = true
         kool.removeOffscreenPass(before)
         before.isReleaseDrawNode = false
@@ -182,28 +251,29 @@ class ModelView {
     }
 
     /**
-     * One node per body of [scene], each kept from the last frame where it shows the same mesh, or a rigid move of the
-     * same mesh, which only sets its model matrix; made where the mesh is new.
+     * Each body of [scene] in a slot of a batch, kept from the last frame where it shows the same mesh, or a rigid move
+     * of the same mesh, which only sets its slot's placement; built into a new batch where the mesh is new.
      */
-    private fun sync(scene: Scene): List<BodyNode> {
-        val spare = bodies.mapValues { it.value.toMutableList() }
-        val nodes = scene.bodies.map { body ->
-            val placed = body.mesh.placed()
-            val node = spare[placed.source]?.removeFirstOrNull() ?: BodyNode(placed.source, shaders, scratch).also {
-                uploads++
-                model.addNode(it)
+    private fun sync(scene: Scene): Placing {
+        // The scene of the last frame again, as every frame of a view being turned is: nothing to look over, and nothing made.
+        synced?.let { (last, placing) -> if (last === scene) return placing }
+        val placed = scene.bodies.map { it.mesh.placed() }
+        val (held, unused) = batches.hold(placed.map { it.source })
+        if (slots.room(batches.slotsUsed)) {
+            shaders.bindSlots(slots.texture)
+            batches.forEach { batch ->
+                batch.culler?.let { culler ->
+                    culler.lineShader.bindTexture2d(SLOTS).set(slots.texture)
+                    culler.mark.bindTexture2d(SLOTS).set(slots.texture)
+                }
             }
-            node.also { it.place(body, placed.motion) }
         }
-        spare.values.flatten().forEach {
-            model.removeNode(it)
-            seen.forget(it.meshes)
-            it.release()
-        }
-        bodies = nodes.groupBy { it.mesh }
-        seenBy = nodes.flatMap { node -> node.meshes.map { it to node } }.toMap()
-        return nodes
+        unused.forEach(slots::hide)
+        return Placing(held, placed).also { synced = scene to it }
     }
+
+    /** The scene last given its slots, and its bodies' slots and placements. */
+    private var synced: Pair<Scene, Placing>? = null
 
     private fun syncSheets(given: List<Sheet>) {
         if (given == sheets.first) return
@@ -231,7 +301,7 @@ class ModelView {
         }
     }
 
-    private fun look(frame: ModelFrame, nodes: List<BodyNode>, rebind: Boolean) {
+    private fun look(frame: ModelFrame, placing: Placing, rebind: Boolean) {
         val camera = frame.framing.camera
         val eye = camera.eye
         val toEye = camera.facing
@@ -243,26 +313,29 @@ class ModelView {
         val shading = Shading(
             Light(key.toVec3f(), toEye.toVec3f(), (key + toEye).normalized().toVec3f()),
             Sight(eye.toVec3f(), camera.orthographic),
-            // Every edge is the GPU's own line, one pixel wide: the look's line width is not used.
-            EdgeStyle(edgeRgb),
+            // As wide as the look says, in the picture's pixels: more of them where it is drawn larger than the view.
+            EdgeStyle(edgeRgb, (frame.look.lineWidth * frame.smoothing.scale).toFloat(), pictureSize(frame), frame.look.tangentEdges.shows),
         )
         if (seen.isEnabled) {
             seen.drawAt(frame.framing.width * frame.smoothing.scale, frame.framing.height * frame.smoothing.scale, eyes)
             // Resizing makes the pass a new texture: each layer reads the one drawn this frame.
             hidden.forEach { it.read(seen.ids) }
         }
-        if (rebind) shaders.rebind()
-        var first = 1
-        val seeThrough = mutableListOf<Pair<Double, Node>>()
-        nodes.forEachIndexed { index, node ->
-            val body = frame.scene.bodies[index]
-            val count = body.mesh.faces.size
-            val through = (first until first + count).any { (frame.look.marks.getOrNull(it)?.opacity ?: 1.0) < 1.0 }
-            node.show(first, through)
-            if (through) seeThrough += node.distanceFrom(eye, forward) to node else node.drawn(OPAQUE_FACES, OPAQUE_EDGES)
-            first += count
+        if (rebind) {
+            shaders.rebind()
+            batches.forEach { batch -> batch.culler?.lineShader?.bind(states) }
         }
+        val seeThrough = mutableListOf<Pair<Double, Node>>()
+        val throughs = seenThrough(frame)
+        aloneOf(frame.scene, throughs, placing).forEach { (_, node) -> seeThrough += node.distanceFrom(eye, forward) to node }
+        slots.upload()
         shaders.shade(shading, seeThrough.isNotEmpty())
+        batches.forEach { batch ->
+            batch.culler?.let { culler ->
+                culler.lineShader.shadeLines(shading)
+                culler.mark.shadeCulling(shading)
+            }
+        }
         sheets.second.forEachIndexed { index, sheet ->
             sheet.colour(frame.look.sheets.getOrElse(index) { 0 })
             seeThrough += sheet.distanceFrom(eye, forward) to sheet
@@ -270,7 +343,7 @@ class ModelView {
         // Farthest first, so each is blended over what is behind it.
         seeThrough.sortedByDescending { it.first }.forEachIndexed { rank, (_, node) ->
             when (node) {
-                is BodyNode -> node.drawn(SEEN_THROUGH + rank, SEEN_THROUGH + rank)
+                is BodyNode -> node.drawn(SEEN_THROUGH + rank)
                 else -> node.drawGroupId = SEEN_THROUGH + rank
             }
         }
@@ -296,8 +369,76 @@ class ModelView {
         }
     }
 
+    /**
+     * Writes each body's slot where the scene or which bodies are seen through changed, and has a node of its own for
+     * each body seen through, kept from the last frame where it is of the same mesh: the bodies drawn alone, by index.
+     */
+    private fun aloneOf(scene: Scene, throughs: BooleanArray, placing: Placing): List<Pair<Int, BodyNode>> {
+        aloneFor?.let { (lastScene, lastThroughs, nodes) -> if (lastScene === scene && lastThroughs === throughs) return nodes }
+        slotWrites++
+        val spare = alone.mapValues { it.value.toMutableList() }
+        val nodes = ArrayList<Pair<Int, BodyNode>>()
+        var first = 1
+        scene.bodies.forEachIndexed { index, body ->
+            val through = throughs[index]
+            val (source, motion) = placing.placed[index].let { it.source to it.motion }
+            slots.put(placing.slots[index], motion, first, shown = !through)
+            if (through) {
+                val node = spare[source]?.removeFirstOrNull() ?: BodyNode(source, shaders, scratch).also {
+                    aloneUploads++
+                    model.addNode(it)
+                }
+                node.place(body, motion)
+                node.show(first)
+                nodes += index to node
+            }
+            first += body.mesh.faces.size
+        }
+        spare.values.flatten().forEach {
+            model.removeNode(it)
+            seen.forget(it.meshes)
+            it.release()
+        }
+        alone = nodes.map { it.second }.groupBy { it.mesh }
+        aloneFor = Triple(scene, throughs, nodes)
+        return nodes
+    }
+
+    /** The scene and look last asked which bodies are seen through, and the answer, a body's each in the scene's order. */
+    private var throughOf: Triple<Scene, Look, BooleanArray>? = null
+
+    /** Which of [frame]'s bodies have a face its look draws seen through: found once for a scene and a look. */
+    private fun seenThrough(frame: ModelFrame): BooleanArray {
+        throughOf?.let { (scene, look, found) -> if (scene === frame.scene && look === frame.look) return found }
+        val marks = frame.look.marks
+        var first = 1
+        val found = BooleanArray(frame.scene.bodies.size) { index ->
+            val count = frame.scene.bodies[index].mesh.faces.size
+            var through = false
+            for (face in first until first + count) if ((marks.getOrNull(face)?.opacity ?: 1.0) < 1.0) through = true
+            first += count
+            through
+        }
+        // Hovering changes the look and seldom which bodies are seen through: the same answer is the same array, so the
+        // bodies' slots and the nodes of those drawn alone are not looked over again.
+        val same = throughOf?.let { (scene, _, last) -> if (scene === frame.scene && last.contentEquals(found)) last else null }
+        return (same ?: found).also { throughOf = Triple(frame.scene, frame.look, it) }
+    }
+
+    /** How many times the bodies' slots have been written, scene or seen-through bodies changed: never for a hover. */
+    var slotWrites = 0
+        private set
+
     /** The middle and radius of a sphere round everything [frame] shows, or null where it shows nothing. */
     private fun boundsOf(frame: ModelFrame): Pair<Vec3, Double>? {
+        bounded?.let { (scene, sheets, bounds) -> if (scene === frame.scene && sheets === frame.sheets) return bounds }
+        return measured(frame).also { bounded = Triple(frame.scene, frame.sheets, it) }
+    }
+
+    /** The scene and sheets last measured, and the sphere round them: the same for every frame of a view being turned. */
+    private var bounded: Triple<Scene, List<Sheet>, Pair<Vec3, Double>?>? = null
+
+    private fun measured(frame: ModelFrame): Pair<Vec3, Double>? {
         val points = frame.scene.bodies.flatMap { body -> listOf(body.body.bounds.min, body.body.bounds.max) } +
             frame.sheets.flatMap { it.corners }
         if (points.isEmpty()) return null
@@ -307,7 +448,9 @@ class ModelView {
     }
 
     fun release() {
-        bodies.values.flatten().forEach { it.release() }
+        alone.values.flatten().forEach { it.release() }
+        batches.release()
+        slots.release()
         sheets.second.forEach { it.release() }
         grid.release()
         hidden.forEach { it.release() }
@@ -332,14 +475,21 @@ private class Light(val key: Vec3f, val toEye: Vec3f, val halfway: Vec3f)
 /** Where the eye is, and whether the view is [parallel]. */
 private class Sight(val eye: Vec3f, val parallel: Boolean)
 
-/** The edges' colour. */
-private class EdgeStyle(val rgb: Vec3f)
+/** The size in pixels of the picture [frame] is drawn into: the view's, times what its smoothing draws it larger by. */
+private fun pictureSize(frame: ModelFrame) =
+    Vec2f((frame.framing.width * frame.smoothing.scale).toFloat(), (frame.framing.height * frame.smoothing.scale).toFloat())
+
+/** The edges' colour, how wide they are drawn, in pixels of the picture, and the picture's size in them. */
+private class EdgeStyle(val rgb: Vec3f, val width: Float, val picture: Vec2f, val tangentShows: Float)
 
 /** What a frame's bodies are drawn with, as their shaders take it. */
 private class Shading(val light: Light, val sight: Sight, val edges: EdgeStyle)
 
 /** A body's mesh as the GPU holds it: the [source] mesh uploaded, and the rigid [motion] it is drawn under, if any. */
 private class Placed(val source: BodyMesh, val motion: Transform?)
+
+/** A scene's bodies' slots in their batches and their placements, a body's each in the scene's order. */
+private class Placing(val slots: IntArray, val placed: List<Placed>)
 
 /**
  * The mesh this one is a rigid move of, and the whole motion from it; itself where it is no move. A motion that
@@ -356,45 +506,81 @@ private fun BodyMesh.placed(): Placed {
     return Placed(source, whole)
 }
 
+/** Sets what a line shader draws a frame's lines with. */
+private fun KslShader.shadeLines(shading: Shading) {
+    bindUniformFloat3(EDGE_RGB).set(shading.edges.rgb)
+    bindUniformFloat1(EDGE_WIDTH).set(shading.edges.width)
+    bindUniformFloat2(PICTURE_PIXELS).set(shading.edges.picture)
+    bindUniformFloat1(TANGENT_SHOWS).set(shading.edges.tangentShows)
+    bindUniformFloat3(EYE).set(shading.sight.eye)
+    bindUniformFloat3(TO_EYE).set(shading.light.toEye)
+    bindUniformFloat1(PARALLEL).set(if (shading.sight.parallel) 1f else 0f)
+}
+
+/** Sets what the line culling decides a frame's lines by: where the eye is, and how much of a tangent edge shows. */
+private fun KslComputeShader.shadeCulling(shading: Shading) {
+    bindUniformFloat3(EYE).set(shading.sight.eye)
+    bindUniformFloat3(TO_EYE).set(shading.light.toEye)
+    bindUniformFloat1(PARALLEL).set(if (shading.sight.parallel) 1f else 0f)
+    bindUniformFloat1(TANGENT_SHOWS).set(shading.edges.tangentShows)
+}
+
+/** What a body shader draws, so a frame's values go to the shaders that take them. */
+private enum class Drawing { FACES, LINES, SEEN }
+
+/** A shader made for the view's bodies: what it draws, and whether it draws batches, placing bodies by their slots. */
+private class Made(val shader: KslShader, val drawing: Drawing, val batched: Boolean)
+
 /**
- * The shaders every body is drawn with, made once for the view: a body brings its meshes and its own values
- * ([BodyInstance]), never a shader of its own.
+ * The shaders every body is drawn with, each made once for the view, the first time it is needed: a body brings its
+ * meshes and its own values ([BodyInstance], or its slot in a batch), never a shader of its own.
  */
 private class BodyShaders(private val states: FaceStates) {
-    val opaque = faceShader(seeThrough = false).also { it.bind(states) }
-    val through by lazy { faceShader(seeThrough = true).also { it.bind(states) } }
-    val lines = lineShader().also { it.bind(states) }
-    val seen = seenShader()
-    private var throughMade = false
+    private val made = ArrayList<Made>()
+    private var slots: Texture2d? = null
+
+    private fun make(shader: KslShader, drawing: Drawing, batched: Boolean): KslShader {
+        val kept = Made(shader, drawing, batched)
+        made += kept
+        if (drawing != Drawing.SEEN) shader.bind(states)
+        if (batched) slots?.let { shader.bindTexture2d(SLOTS).set(it) }
+        return shader
+    }
+
+    val batchFaces by lazy { make(faceShader(seeThrough = false, batched = true), Drawing.FACES, batched = true) }
+    val batchLines by lazy { make(lineShader(batched = true), Drawing.LINES, batched = true) }
+    val batchSeen by lazy { make(seenShader(batched = true), Drawing.SEEN, batched = true) }
+    val through by lazy { make(faceShader(seeThrough = true), Drawing.FACES, batched = false) }
+    val lines by lazy { make(lineShader(), Drawing.LINES, batched = false) }
 
     /** How many shaders have been made. */
-    val made: Int get() = if (throughMade) ALL else ALL - 1
+    val count: Int get() = made.size
 
-    /** The face states are in another texture: every shader reads the new one. */
-    fun rebind() {
-        opaque.bind(states)
-        lines.bind(states)
-        if (throughMade) through.bind(states)
+    /** The face states are in another texture: every shader that reads them reads the new one. */
+    fun rebind() = made.forEach { if (it.drawing != Drawing.SEEN) it.shader.bind(states) }
+
+    /** The slots are in [texture]: every batch's shader reads it. */
+    fun bindSlots(texture: Texture2d) {
+        slots = texture
+        made.forEach { if (it.batched) it.shader.bindTexture2d(SLOTS).set(texture) }
     }
 
     /** Sets what a frame's bodies are drawn with; [seeThrough] where one of them is seen through. */
     fun shade(shading: Shading, seeThrough: Boolean) {
         val (light, sight) = shading.light to shading.sight
-        throughMade = throughMade || seeThrough
-        listOfNotNull(opaque, if (throughMade) through else null).forEach { shader ->
-            shader.bindUniformFloat3(KEY_LIGHT).set(light.key)
-            shader.bindUniformFloat3(TO_EYE).set(light.toEye)
-            shader.bindUniformFloat3(HALFWAY).set(light.halfway)
+        if (seeThrough) through
+        for (kept in made) {
+            val shader = kept.shader
+            when (kept.drawing) {
+                Drawing.FACES -> {
+                    shader.bindUniformFloat3(KEY_LIGHT).set(light.key)
+                    shader.bindUniformFloat3(TO_EYE).set(light.toEye)
+                    shader.bindUniformFloat3(HALFWAY).set(light.halfway)
+                }
+                Drawing.LINES -> shader.shadeLines(shading)
+                Drawing.SEEN -> Unit
+            }
         }
-        lines.bindUniformFloat3(EDGE_RGB).set(shading.edges.rgb)
-        lines.bindUniformFloat3(EYE).set(sight.eye)
-        lines.bindUniformFloat3(TO_EYE).set(light.toEye)
-        lines.bindUniformFloat1(PARALLEL).set(if (sight.parallel) 1f else 0f)
-    }
-
-    private companion object {
-        /** The opaque faces', the faces' seen through, the lines' and the seen faces'. */
-        const val ALL = 4
     }
 }
 
@@ -417,36 +603,55 @@ private class BodyValues {
 }
 
 /**
- * One body on the GPU: its faces' triangles, and its edges and its curved faces' outlines as lines, of the [mesh] it
- * was made with, drawn under the model matrix of the body's motion from it.
+ * The strip of four corners a body's lines are drawn as, which carries what the mesh says of itself ([LineQuad]):
+ * written again only when that changes.
+ */
+private class LineValues {
+    val strip = IndexedVertexList(LineQuad)
+    private var first = -1
+    private var layer: EdgeLayer? = null
+
+    fun put(first: Int, layer: EdgeLayer) {
+        if (first == this.first && layer == this.layer) return
+        this.first = first
+        this.layer = layer
+        strip.clear()
+        for (corner in 0 until STRIP_CORNERS) {
+            strip.addVertex {
+                set(LineQuad.side, STRIP_SIDES[corner])
+                set(LineQuad.first, first.toFloat())
+                set(LineQuad.layer, layer.code)
+            }
+        }
+        for (corner in STRIP_TRIANGLES) strip.addIndex(corner)
+    }
+}
+
+/**
+ * One body seen through, on the GPU alone: its faces' triangles, blended over what is behind, and its edges and its
+ * curved faces' outlines as lines, of the [mesh] it was made with, drawn under the model matrix of the body's motion
+ * from it. Its edges behind its faces are drawn under them from a second mesh, the rest over them.
  */
 private class BodyNode(val mesh: BodyMesh, private val shaders: BodyShaders, scratch: OutlineScratch) : Node("body") {
     private val placement = MatrixTransformF().also { transform = it }
     private var motion: Transform? = null
     private var centre = Vec3(0.0, 0.0, 0.0)
     private val faceValues = BodyValues()
-    private val edgeValues = BodyValues()
-    private val faces = BodyGeometry.facesOf(mesh, faceValues.list).also { it.shader = shaders.opaque }
-    private val edges = BodyGeometry.edgesOf(mesh, edgeValues.list, scratch).also { it.shader = shaders.lines }
+    private val faces = BodyGeometry.facesOf(mesh, faceValues.list).also { it.shader = shaders.through }
 
-    // A body seen through draws its edges behind its faces from a second mesh, made the first time it is seen through.
-    private val behindValues = BodyValues()
-    private val behind by lazy {
-        Mesh(edges.geometry, behindValues.list, name = "edges behind").also {
-            it.shader = shaders.lines
-            addNode(it, 0)
-        }
-    }
-    private var seenThrough = false
-    private var isSeenThrough = false
+    // The body's lines, each held once; a mesh draws them all as instances of its own strip of four corners.
+    private val lines = BodyGeometry.linesOf(mesh, scratch)
+    private val edgeValues = LineValues()
+    private val edges = Mesh(edgeValues.strip, lines, name = "edges").also { it.shader = shaders.lines }
+
+    private val behindValues = LineValues()
+    private val behind = Mesh(behindValues.strip, lines, name = "edges behind").also { it.shader = shaders.lines }
 
     /** The meshes this body draws with. */
     val meshes: List<Mesh<*>> get() = listOf(faces, edges)
 
-    /** The shader the seen-faces pass draws [mesh] with: its faces' ids, while it is opaque; nothing else. */
-    fun seenShader(mesh: Mesh<*>): KslShader? = shaders.seen.takeIf { mesh === faces && !isSeenThrough }
-
     init {
+        addNode(behind)
         addNode(faces)
         addNode(edges)
     }
@@ -472,23 +677,18 @@ private class BodyNode(val mesh: BodyMesh, private val shaders: BodyShaders, scr
         }
     }
 
-    /** Draws the body with [first] the id of its first face, seen through or not. */
-    fun show(first: Int, seeThrough: Boolean) {
-        faces.shader = if (seeThrough) shaders.through else shaders.opaque
-        seenThrough = seenThrough || seeThrough
-        isSeenThrough = seeThrough
+    /** Draws the body with [first] the id of its first face. */
+    fun show(first: Int) {
         faceValues.put(first, EdgeLayer.ALL)
-        edgeValues.put(first, if (seeThrough) EdgeLayer.IN_FRONT else EdgeLayer.ALL)
-        if (seenThrough) {
-            behind.isVisible = seeThrough
-            behindValues.put(first, EdgeLayer.BEHIND)
-        }
+        edgeValues.put(first, EdgeLayer.IN_FRONT)
+        behindValues.put(first, EdgeLayer.BEHIND)
     }
 
-    fun drawn(facesGroup: Int, edgesGroup: Int) {
-        faces.drawGroupId = facesGroup
-        edges.drawGroupId = edgesGroup
-        if (seenThrough) behind.drawGroupId = facesGroup
+    /** Draws the body in draw group [group]: its edges behind, its faces, then its edges in front. */
+    fun drawn(group: Int) {
+        faces.drawGroupId = group
+        edges.drawGroupId = group
+        behind.drawGroupId = group
     }
 
     fun distanceFrom(eye: Vec3, forward: Vec3): Double = (centre - eye) dot forward
@@ -530,16 +730,18 @@ private class SheetNode(sheet: Sheet) : Node("sheet") {
  */
 private class GridNode : Node("grid") {
     private val shader = gridShader()
-    private val lines = Mesh(IndexedVertexList(GridCorner, primitiveType = PrimitiveType.LINES), name = "grid lines").also {
+    private val lines = Mesh(IndexedVertexList(GridCorner), name = "grid lines").also {
         it.shader = shader
         addNode(it)
     }
     private var shown: List<GridLine>? = null
 
-    /** Draws [grid], or nothing where it is null. */
-    fun show(grid: GridLines?) {
+    /** Draws [grid] in a picture of [picture] pixels, its lines [scale] times as wide as it says, or nothing where it is null. */
+    fun show(grid: GridLines?, scale: Int, picture: Vec2f) {
         isVisible = grid != null
         if (grid == null) return
+        shader.bindUniformFloat1(GRID_WIDTH).set(grid.width * scale)
+        shader.bindUniformFloat2(PICTURE_PIXELS).set(picture)
         shader.bindUniformFloat3(GRID_CENTRE).set(grid.centre.toVec3f())
         shader.bindUniformFloat1(GRID_REACH).set(grid.reach.toFloat())
         if (grid.lines === shown) return
@@ -553,14 +755,18 @@ private class GridNode : Node("grid") {
                 (line.argb and BYTE) / CHANNEL,
                 (line.argb ushr ALPHA_SHIFT and BYTE) / CHANNEL,
             )
-            listOf(line.from, line.to).forEach { end ->
-                geometry.addIndex(
-                    geometry.addVertex {
-                        set(GridCorner.at, end.toVec3f())
-                        set(GridCorner.colour, colour)
-                    },
-                )
+            // A strip the shader widens to the line on the screen: two corners at each end, each with the other end.
+            val first = geometry.numVertices
+            for (corner in 0 until STRIP_CORNERS) {
+                val (at, other) = if (corner < 2) line.from to line.to else line.to to line.from
+                geometry.addVertex {
+                    set(GridCorner.at, at.toVec3f())
+                    set(GridCorner.colour, colour)
+                    set(GridCorner.other, other.toVec3f())
+                    set(GridCorner.side, STRIP_SIDES[corner])
+                }
             }
+            for (corner in STRIP_TRIANGLES) geometry.addIndex(first + corner)
         }
     }
 }
@@ -601,7 +807,7 @@ private class HiddenNode(seen: Texture2d) : Node("hidden") {
             bindUniformFloat1(STRIPE_GAP).set(layer.gap)
             bindUniformFloat1(STRIPE_WIDTH).set(layer.width)
         }
-        mark(layer.faces.map(scene::idOf), (scene.faces.size + 1 + STATE_ROW - 1) / STATE_ROW)
+        mark(layer.faces.map(scene::idOf), (scene.faceCount + 1 + STATE_ROW - 1) / STATE_ROW)
         fill(layer.faces.mapNotNull(scene::meshOf))
     }
 

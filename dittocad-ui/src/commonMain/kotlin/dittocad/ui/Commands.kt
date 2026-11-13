@@ -759,7 +759,7 @@ object Commands {
         Command(viewCommand(view), "${view.title} view", VIEW, Icons.Outlined._3dRotation, available = { it.hasPart() }) {
             it.session.view.turning = view.direction
         }
-    } + SketchCommands.ALL + DrawingCommands.ALL
+    } + SketchCommands.ALL + DrawingCommands.ALL + RowCommands.ALL
 
     /** The menu's groups, in order, a divider between each. */
     val MENU: List<List<String>> = listOf(

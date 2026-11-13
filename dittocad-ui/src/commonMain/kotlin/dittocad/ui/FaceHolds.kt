@@ -1,9 +1,13 @@
 package dittocad.ui
 
+import dittocad.kernel.construct.Rounds
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Face
 import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceConstraintKind
 import dittocad.model.document.FaceReference
@@ -28,9 +32,16 @@ internal fun Session.roundToHold(): Pair<FaceKey, FaceKey>? = (view.selection as
         faces.all { (it.face.surface is Plane || it.face.surface is Cylinder) && toolOf(it.body) == null }
 }?.let { (held, moved) -> held to moved }
 
-/** The one round face picked, where it is not a tool's: to hold at a radius or a diameter. */
+/** The one round face picked, a hole's or a boss's wall or a fillet, where it is not a tool's: to hold at a radius or a diameter. */
 internal fun Session.roundToSize(): FaceKey? = (view.selection as? Selection.Faces)?.faces?.singleOrNull()
-    ?.takeIf { it.face.surface is Cylinder && toolOf(it.body) == null }
+    ?.takeIf { toolOf(it.body) == null && (it.face.surface is Cylinder || isFillet(it)) }
+
+/** Whether [key] is a fillet that runs round a rim, found as one on the solid it is a face of. */
+private fun Session.isFillet(key: FaceKey): Boolean = key.face.surface is Torus &&
+    view.drawing.scene.bodies.firstOrNull { it.id == key.body }?.let { Rounds.roundOf(it.body, key.face.name) } != null
+
+/** How far round [face] lies from its axis, a fillet that runs round a rim from the middle of its own arc. */
+private fun radiusOf(face: Face): Double = (face.surface as? Torus)?.minor ?: (face.surface as Cylinder).radius
 
 /** Whether two round faces' axes run the same way, so one can lie on the other's. */
 internal fun alongAxes(one: FaceKey, other: FaceKey): Boolean {
@@ -47,8 +58,8 @@ internal fun Session.hold(held: FaceKey, moved: FaceKey, holds: FaceConstraintKi
         FaceConstraintKind.DISTANCE -> (moved.face.surface as Plane).let { plane ->
             startingSize(abs((held.face.surface as Plane).signedDistance(plane.frame.origin)))
         }
-        FaceConstraintKind.RADIUS -> startingSize((moved.face.surface as Cylinder).radius)
-        FaceConstraintKind.DIAMETER -> startingSize(2.0 * (moved.face.surface as Cylinder).radius)
+        FaceConstraintKind.RADIUS -> startingSize(radiusOf(moved.face))
+        FaceConstraintKind.DIAMETER -> startingSize(2.0 * radiusOf(moved.face))
         else -> NONE
     }
     add(holds.word, FaceConstraintFeature(referenceOf(held), referenceOf(moved), holds, size))
@@ -94,15 +105,24 @@ internal fun heldSize(definition: FaceConstraintFeature, scene: Scene): DrivenSi
 
 /** A radius drawn from a round face's axis to its rim, or a diameter across a rim, where the face is round. */
 private fun roundSize(definition: FaceConstraintFeature, field: SizeField, face: FaceKey): DrivenSize? {
-    val cylinder = face.face.surface as? Cylinder ?: return null
-    val rim = face.face.edges.firstOrNull { it.curve is Circle }?.curve as? Circle ?: return null
-    val across = rim.frame.x * cylinder.radius
+    val (middle, across) = spokeOf(face.face) ?: return null
     val drawn = if (field == SizeField.RADIUS) {
-        Annotation.Radius(rim.frame.origin, rim.frame.origin + across, "R ${definition.distance}")
+        Annotation.Radius(middle, middle + across, "R ${definition.distance}")
     } else {
-        Annotation.Span(rim.frame.origin - across, rim.frame.origin + across, null, "\u2300 ${definition.distance}")
+        Annotation.Span(middle - across, middle + across, null, "\u2300 ${definition.distance}")
     }
     return DrivenSize(field.label, definition.distance, drawn)
+}
+
+/** A point on round [face]'s axis, a rim fillet's on the middle of its arc, and the way from there out to the face. */
+private fun spokeOf(face: Face): Pair<Vec3, Vec3>? = when (val surface = face.surface) {
+    is Cylinder -> (face.edges.firstOrNull { it.curve is Circle }?.curve as? Circle)?.let { it.frame.origin to it.frame.x * surface.radius }
+    is Torus -> face.edges.firstOrNull()?.midpoint?.let { on ->
+        val out = on - surface.frame.origin
+        val round = (out - surface.frame.z * (out dot surface.frame.z)).normalized()
+        (surface.frame.origin + round * surface.major).let { it to on - it }
+    }
+    else -> null
 }
 
 private fun referenceOf(face: FaceKey) = FaceReference(face.face.name.value)

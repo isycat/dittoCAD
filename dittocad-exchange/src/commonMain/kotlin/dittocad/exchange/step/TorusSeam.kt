@@ -12,9 +12,9 @@ import kotlin.math.PI
  * face lies to the left of its loop, seen from outside, so the side of the angle it lies on is known there. Between two
  * neighbouring sampled angles the face covers the tube or leaves it; the seam goes in the middle of the widest stretch no
  * sample shows the face entering. An edge's ends are corners, where the face's side is that of the next edge as much as
- * this one: they mark angles, never sides. A face round the whole tube leaves no such stretch and is not read.
+ * this one: they mark angles, never sides.
  */
-internal fun seamed(torus: Torus, loops: List<Loop>, forward: Boolean, face: String): Torus {
+internal fun seamed(torus: Torus, loops: List<Loop>, forward: Boolean): Torus {
     val samples = loops.flatMap { it.coedges }.flatMap { coedge ->
         val edge = coedge.edge
         (0..SEAM_SAMPLES).map { k ->
@@ -42,8 +42,9 @@ internal fun seamed(torus: Torus, loops: List<Loop>, forward: Boolean, face: Str
         val end = if (i + 1 < angles.size) to.angle else to.angle + TWO_PI
         Gap(from.angle, end, entered = from.up || to.down)
     }
-    val open = gaps.filter { !it.entered }.maxByOrNull { it.to - it.from }
-        ?: throw StepException("$face runs round the whole tube of its torus, which is not read yet")
+    // A face round the whole tube, as a bent pipe's, leaves no such stretch: its angles run on round the seam, as the
+    // kernel takes them.
+    val open = gaps.filter { !it.entered }.maxByOrNull { it.to - it.from } ?: return torus
     return torus.copy(seam = wrapped((open.from + open.to) / 2, -PI, TWO_PI))
 }
 

@@ -33,7 +33,7 @@ private val RAY_DIRECTIONS = listOf(
 const val LOOSEST_FIT = 1e-3
 
 /** A gap is gauged at a few points of each edge: between them, and where an edge is cut, it may be this many times as wide. */
-private const val FIT_MARGIN = 2.0
+internal const val FIT_MARGIN = 2.0
 
 /**
  * The resolution to work on [bodies] at: this one, or coarser where their own edges stray further from their faces

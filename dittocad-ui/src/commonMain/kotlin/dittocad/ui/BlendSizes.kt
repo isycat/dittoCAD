@@ -18,7 +18,6 @@ import dittocad.model.document.BlendShape
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.evaluation.evaluateExpression
-import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 import dittocad.viewport.Scene
@@ -37,9 +36,7 @@ internal fun blendSizes(feature: Feature, parameters: Map<String, Quantity>, sce
     val blend = feature.definition as? BlendFeature ?: return emptyList()
     val value = evaluateExpression(blend.size, parameters).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH } ?: return emptyList()
     val label = sizeLabel(blend.size, value)
-    val made = scene.bodies.flatMap { body ->
-        body.mesh.faces.filter { makerOf(it.face.name) == feature.id }.map { Made(body.body, it.face, it.positions) }
-    }
+    val made = MadeFaces.of(scene).of(feature.id).map { Made(it.body.body, it.mesh.face, it.mesh.positions) }
     val places = when (blend.shape) {
         BlendShape.FILLET -> made.flatMap { filletPlaces(it, "R $label") }
         BlendShape.CHAMFER -> {

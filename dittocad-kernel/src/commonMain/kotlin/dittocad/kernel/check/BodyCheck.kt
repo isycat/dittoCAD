@@ -4,21 +4,33 @@ import dittocad.kernel.Tasks
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.exact.Predicates
 import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.closings
 import dittocad.kernel.geometry.isSearched
+import dittocad.kernel.geometry.wrapped
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.FIT_MARGIN
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.facesOutwardAt
 import dittocad.kernel.topology.interiorPoints
+import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.parameterArea
+import dittocad.kernel.topology.parameterPolyline
+import dittocad.kernel.topology.windings
 import dittocad.numbers.Message
+import kotlin.math.abs
 
 /** A defect the structural check found, with where it is. */
 data class Finding(val said: Message, val at: Vec3? = null, val faces: List<FaceName> = emptyList()) {
@@ -30,6 +42,12 @@ data class Finding(val said: Message, val at: Vec3? = null, val faces: List<Face
 
 /** Structural and geometric checks every solid must pass. An empty list means the body is a valid closed solid. */
 object BodyCheck {
+    private const val VERTEX_OFF_ITS_CURVE = "vertex is off its curve"
+    private const val EDGE_OFF_A_FACE = "an edge lies "
+
+    /** How near, in tolerances, a result's finding lies to an operand's of the same kind to be that one carried over. */
+    private const val INHERITED_REACH = 10.0
+
     /** What is wrong with [body]. What is checked of each face alone is [tasks]' work: a face's check shares nothing with another's. */
     fun findings(body: Body, tolerance: Tolerance = Tolerance.DEFAULT, tasks: Tasks = Tasks.ONE_BY_ONE): List<Finding> =
         findings(body, tasks) { tolerance }
@@ -38,7 +56,103 @@ object BodyCheck {
      * What is wrong with [body] at the resolution [worked] gives for it once each face's edges are gauged, as one that
      * takes the solid's own [Body.fit] for a file's accuracy: the faces are handed to [tasks] once for both.
      */
-    fun findings(body: Body, tasks: Tasks, worked: (Body) -> Tolerance): List<Finding> {
+    fun findings(body: Body, tasks: Tasks, worked: (Body) -> Tolerance): List<Finding> = findings(body, tasks, crossings = true, worked)
+
+    /**
+     * What is wrong with [result], an operation's, that its [operands] did not already have: a file's edge whose vertex
+     * lies a fraction of a micron off its curve, or that strays from its face as the writer left it, is the operand's,
+     * and a cut elsewhere in the solid carries it over as it is. A finding is the operand's where one of them finds the
+     * same at the same place, no larger. The operands are checked only where the result has findings, so a result that
+     * is clean costs nothing more. [onItsWay] checks a step on the way of a move ([findingsOnItsWay]).
+     */
+    internal fun newFindings(
+        result: Body,
+        operands: List<Body>,
+        tolerance: Tolerance,
+        onItsWay: Boolean = false,
+        loosened: Map<Vertex, Double> = emptyMap(),
+    ): List<Finding> {
+        val check = { body: Body -> findings(body, Tasks.ONE_BY_ONE, crossings = !onItsWay) { tolerance } }
+        val found = check(result)
+        if (found.isEmpty()) return found
+        val before = operands.flatMap(check).filter { it.at != null }.groupBy { it.said.texts.first() }
+        val near = tolerance.linear * INHERITED_REACH
+        val loose = operands.flatMap { it.looseness.entries }
+        return found.filterNot { finding ->
+            val at = finding.at ?: return@filterNot false
+            val carried = before[finding.said.texts.first()].orEmpty().any { old ->
+                old.at!!.distanceTo(at) <= near && finding.said.lengths().zip(old.said.lengths()).all { (now, was) -> now <= was + near }
+            }
+            carried || looselyKnown(finding, at, result, loose, tolerance) || heldLoosely(finding, at, result, loosened, tolerance) ||
+                alongAnOperand(finding, at, result, operands, tolerance)
+        }
+    }
+
+    /**
+     * Whether [finding], an edge off a face at [at], the edge's middle, is a piece of an operand's edge off a face of it
+     * on the same surface: the operand's curve lies as far off its surface there, only not gauged at that point, as a
+     * file's B-spline edge between the points its face's rim was found through.
+     */
+    private fun alongAnOperand(finding: Finding, at: Vec3, result: Body, operands: List<Body>, tolerance: Tolerance): Boolean {
+        if (!finding.said.texts.first().startsWith(EDGE_OFF_A_FACE)) return false
+        val surface = finding.faces.singleOrNull()?.let { name -> result.faces.firstOrNull { it.name == name } }?.surface ?: return false
+        return operands.any { operand ->
+            operand.faces.any { face -> face.surface == surface && face.edges.any { it.distanceTo(at) <= tolerance.linear } }
+        }
+    }
+
+    /**
+     * Whether [finding], a vertex off its edge at [at], is one a cut's curve stopped at as far off as the edge misses it
+     * ([loosened]): a file's loose vertex, held as loosely as the file wrote it.
+     */
+    private fun heldLoosely(finding: Finding, at: Vec3, result: Body, loosened: Map<Vertex, Double>, tolerance: Tolerance): Boolean {
+        if (!finding.said.texts.first().endsWith(VERTEX_OFF_ITS_CURVE)) return false
+        val vertex = result.vertices.firstOrNull { it.position == at } ?: return false
+        if (vertex !in loosened) return false
+        // Each end of each edge there within what its own vertex was held to: the check names an edge by one end alone.
+        val held = { end: Vertex, point: Vec3 -> end.position.distanceTo(point) <= (loosened[end] ?: 0.0) + tolerance.linear }
+        return result.edges.filter { it.startVertex === vertex || it.endVertex === vertex }.all { edge ->
+            held(edge.startVertex, edge.curve.point(edge.start)) && held(edge.endVertex, edge.curve.point(edge.end))
+        }
+    }
+
+    /**
+     * Whether [finding], a vertex off its edge or an edge off its face at [at], is no more than an operand's loose edge
+     * makes it: where a file's edge that lies off its faces is crossed, the crossing is that far off them, and the curve
+     * the cut follows passes the crossing as far off ([Body.looseness]).
+     */
+    private fun looselyKnown(
+        finding: Finding,
+        at: Vec3,
+        result: Body,
+        loose: List<Map.Entry<Edge, Double>>,
+        tolerance: Tolerance,
+    ): Boolean {
+        val text = finding.said.texts.first()
+        val gap = when {
+            text.endsWith(VERTEX_OFF_ITS_CURVE) ->
+                result.edges.filter { it.startVertex.position == at || it.endVertex.position == at }.maxOfOrNull { it.endGap }
+            text.startsWith(EDGE_OFF_A_FACE) -> finding.said.lengths().firstOrNull()
+            else -> null
+        } ?: return false
+        return loose.any { (edge, by) ->
+            gap <= by * FIT_MARGIN + tolerance.linear &&
+                edge.distanceTo(at) <= by * FIT_MARGIN + tolerance.linear
+        }
+    }
+
+    private fun Message.lengths(): List<Double> = sizes.mapNotNull { (it as? Message.Size.Length)?.millimetres }
+
+    /**
+     * What is wrong with [body] as a step on the way of a move made in steps, which is not the move's result and is
+     * never given back: a face carried across a plate passes its edges through others' on the way, as a hole moved
+     * onto another's axis crosses that hole's rim, so edges that cross are not asked of it. They are asked of the
+     * move's last step, as of every body that is a result.
+     */
+    internal fun findingsOnItsWay(body: Body, tolerance: Tolerance): List<Finding> =
+        findings(body, Tasks.ONE_BY_ONE, crossings = false) { tolerance }
+
+    private fun findings(body: Body, tasks: Tasks, crossings: Boolean, worked: (Body) -> Tolerance): List<Finding> {
         if (body.isEmpty) return emptyList()
         val alone = tasks.all(body.faces.map { face -> { face.alone } })
         val tolerance = worked(body)
@@ -47,6 +161,15 @@ object BodyCheck {
             alone.flatMap { offEdges(it.face, it.strays, tolerance) } +
             alone.mapNotNull { it.crossing } +
             alone.mapNotNull { noArea(it.face, it.area, tolerance) } +
+            (
+                if (crossings) {
+                    body.faces.mapNotNull {
+                        it.loopsApart(tolerance) { loopsApart(it, tolerance) }
+                    } + crossedEdges(body, tolerance, tasks)
+                } else {
+                    emptyList()
+                }
+                ) +
             euler(body) +
             orientation(body, tolerance)
     }
@@ -125,6 +248,86 @@ object BodyCheck {
             Finding("the boundary of ${face.name} crosses itself", plane.point((it.from + it.to) * HALF), listOf(face.name))
         }
     }
+
+    /**
+     * No two edges of a face that share no corner cross ([EdgeCrossings]), on any surface: the first that do are said,
+     * with the face they cross on and the faces beside it along the two. The faces are asked through [tasks], side by
+     * side where the platform can: a solid of many curved edges, as a file's, is most of its reading in this.
+     */
+    private fun crossedEdges(body: Body, tolerance: Tolerance, tasks: Tasks): List<Finding> = listOfNotNull(
+        EdgeCrossings(tolerance).of(body, tasks = tasks.takeIf { it !== Tasks.ONE_BY_ONE })?.let { met ->
+            val beside = met.walls.joinToString(" and ") { it.name.value }
+            Finding(
+                "two edges of ${met.on.name} cross: the faces beside it there, $beside, pass through each other",
+                met.at,
+                listOf(met.on.name) + met.walls.map { it.name },
+            )
+        },
+    )
+
+    /**
+     * The loops of a face lie apart: each wholly to one side of what the others bound, a hole within its outline and
+     * clear of the other holes. A loop whose corners lie some inside and some outside the rest crosses one of them, and
+     * the face is no region of its surface, though every edge of it is used rightly and its area is more than nothing:
+     * so a chamfer's cone came out when it was pulled until its rim on the wall had risen past a pocket cut into it, the
+     * pocket's loop left hanging below the rim, and was drawn (owner report 381). Corners that lie on another loop say
+     * nothing. A face of one loop is not asked, nor one on a searched surface, whose points cost a search each.
+     */
+    private fun loopsApart(face: Face, tolerance: Tolerance): Finding? {
+        if (face.loops.size < 2 || face.surface.isSearched) return null
+        val near = nearLoops(face, tolerance)
+        return face.loops.firstNotNullOfOrNull { loop ->
+            val rest = Face(face.surface, face.forward, near(loop), face.name)
+            val sides = loop.coedges.map { it.startVertex.position }.map { it to rest.locate(it, tolerance) }
+                .filter { it.second != Containment.BOUNDARY }
+            sides.firstOrNull { it.second != sides.first().second }?.let { (at, _) ->
+                Finding("a loop of ${face.name} crosses another of its loops: its corners lie either side of it", at, listOf(face.name))
+            } ?: sides.firstOrNull()?.takeIf { it.second == Containment.OUTSIDE && hole(face, loop) }?.let { (at, _) ->
+                Finding("a hole of ${face.name} lies outside what the rest of its boundary bounds", at, listOf(face.name))
+            }
+        }
+    }
+
+    /**
+     * For each loop of [face], the others a point of it may lie within or on: all of them, less those whose box lies
+     * clear of the loop's and that close without a turn round the surface. Such a loop bounds a piece of the surface
+     * that lies within its own edges' box, on a plane, a cylinder or a cone, where no point of the surface lies
+     * further out than the edges round it; a point outside that box is outside what the loop bounds, and a line from
+     * the point crosses the loop an even number of times, so leaving the loop out changes nothing of where the point
+     * lies. A wall with a hundred pockets is then asked about each pocket against its outline alone, and not against
+     * every edge of the other ninety-nine. On other surfaces every loop is kept.
+     */
+    private fun nearLoops(face: Face, tolerance: Tolerance): (Loop) -> List<Loop> {
+        val all = { loop: Loop -> face.loops.filter { it !== loop } }
+        if (face.surface !is Plane && face.surface !is Cylinder && face.surface !is Cone) return all
+        val boxes = face.loops.associateWith { loop -> loop.coedges.map { it.edge.bounds }.reduce(Aabb::union) }
+        val closes = face.loops.associateWith { loop ->
+            outcomeOf { loop.parameterPolyline(face.surface, face.forward).windings(face.surface.periodU) == 0 }.orNull() ?: false
+        }
+        return { loop ->
+            val box = boxes.getValue(loop)
+            all(loop).filter { other -> !closes.getValue(other) || boxes.getValue(other).overlaps(box, tolerance.linear) }
+        }
+    }
+
+    /**
+     * Whether [loop] is a hole of [face]: it runs no whole turn round the surface, and alone bounds less than nothing
+     * of it. A hole lies within what the face's other loops bound; an outline lies outside its holes, and a ring round
+     * a cylinder or a tube has no inside to lie in: neither is asked. A hole left wholly outside its outline passes
+     * every other check: so the same chamfer came out, pulled on until its rim had passed the pocket altogether, the
+     * pocket's loop hanging clear below it.
+     */
+    private fun hole(face: Face, loop: Loop): Boolean = outcomeOf {
+        val drawn = loop.parameterPolyline(face.surface, face.forward)
+        val tubeTurns = face.surface.periodV?.let { period ->
+            drawn.map { it.y }.runningReduce { before, v -> wrapped(v, before - period / 2.0, period) }.let {
+                (it.last() - it.first()) /
+                    period
+            }
+        } ?: 0.0
+        drawn.windings(face.surface.periodU) == 0 && abs(tubeTurns) < HALF &&
+            Face(face.surface, face.forward, listOf(loop), face.name).boundedArea() < 0.0
+    }.orNull() ?: false
 
     /**
      * A face's loops bound an area on its surface. A boundary that runs the wrong way round its face, or the long

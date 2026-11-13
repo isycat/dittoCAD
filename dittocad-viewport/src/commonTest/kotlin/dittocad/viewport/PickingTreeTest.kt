@@ -60,6 +60,21 @@ class PickingTreeTest {
     }
 
     @Test
+    fun aRayAfterWarmingMakesNoTreeOfTriangles() {
+        // Down onto the round volumes, whose faces have trees of their own.
+        val ray = Ray(Vec3(4.0, 5.0, 20.0), Vec3(0.0, 0.0, -1.0))
+        val cold = Picking(scene)
+        val coldBefore = cold.work.count
+        val coldHit = cold.hitAt(ray)
+        val coldWork = cold.work.count - coldBefore
+        val warm = Picking(scene).also { it.warm { true } }
+        val warmBefore = warm.work.count
+        assertEquals(coldHit, warm.hitAt(ray), "the same face found")
+        val warmWork = warm.work.count - warmBefore
+        assertTrue(warmWork < coldWork, "warmed, the ray bounds no triangles: $warmWork against $coldWork")
+    }
+
+    @Test
     fun aRayLooksAtFarFewerPlacesThanThereAreFaces() {
         val picking = Picking(scene)
         val before = picking.work.count

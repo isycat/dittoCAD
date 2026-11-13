@@ -62,6 +62,8 @@ class Workspace(
     val evaluations: Evaluations = EvaluateNow,
     fileOpeners: FileOpeners? = null,
     val modelDrawing: ModelDrawing? = null,
+    /** The platform's six-axis controllers, where it reads them. */
+    val motion: MotionInput? = null,
 ) {
     var tabs: List<Tab> by mutableStateOf(listOfNotNull(Tab.Start, first?.let(Tab::Part)))
         private set
@@ -99,9 +101,13 @@ class Workspace(
     /** What each tab has to tell the user, until it is dismissed or the tab closes. */
     val notices = Notices()
 
+    /** Told how long each file took to open, once its model is handed to the window: the platform keeps the record. */
+    var opened: (OpenTime) -> Unit = {}
+
     val keymap = Keymap(preferences)
     val panels = PanelPlaces(preferences)
     val viewing = Viewing(preferences)
+    val motionSettings = MotionSettings(preferences)
     val modelling = Modelling(preferences)
     val codeThemes = CodeThemeChoice(preferences)
 

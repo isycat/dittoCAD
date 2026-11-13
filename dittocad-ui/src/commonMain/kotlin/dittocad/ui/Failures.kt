@@ -24,8 +24,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.ElementId
+import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Camera
@@ -76,15 +79,45 @@ fun Session.failureOf(problem: Problem, of: Part = part, fixing: Boolean = true)
         problem.parameter != null -> "Parameter ${problem.parameter} has no value"
         else -> "The part failed"
     }
+    val place = placeOf(problem, of)
     return Failure(
         what,
         Units.written(problem.said),
-        problem.faces.toSet(),
-        problem.at,
+        place.faces,
+        place.at,
         problem.fix?.let(Units::written),
         if (fixing) fixesOf(problem) else emptyList(),
         problem.feature,
     )
+}
+
+/**
+ * Where [problem], one of part [of], is on the model: the faces and points it names, else, in the part being edited,
+ * where the element it is about is at work ([workOf]); nowhere for one about no element there.
+ */
+private fun Session.placeOf(problem: Problem, of: Part = part): Work {
+    if (problem.faces.isNotEmpty() || problem.at.isNotEmpty() || of !== part) return Work(problem.faces.toSet(), problem.at)
+    return part.featureOrNull(problem.feature)?.let(::workOf) ?: Work()
+}
+
+/**
+ * What [feature]'s row says failed: its own problem, else that of an edit of its faces, which stands in no row of its
+ * own (report 384) and is named before what it says.
+ */
+internal fun Session.rowProblem(feature: Feature): String? {
+    (evaluation.outcomes[feature.id] as? FeatureOutcome.Failed)?.let { return Units.written(it.problem.said) }
+    return evaluation.problems.firstNotNullOfOrNull { problem ->
+        part.featureOrNull(problem.feature)?.takeIf { editedBy(it) == feature.id }?.let { "${it.name}: ${Units.written(problem.said)}" }
+    }
+}
+
+/** What [element]'s row says failed within it: the first of what it holds that did, named before what it says. */
+internal fun Session.rowProblem(element: ElementId): String? {
+    if (evaluation.problems.isEmpty()) return null
+    val inside = part.within(element)
+    return evaluation.problems.firstNotNullOfOrNull { problem ->
+        part.featureOrNull(problem.feature)?.takeIf { it.element in inside }?.let { "${it.name}: ${Units.written(problem.said)}" }
+    }
 }
 
 /** What may mend [problem]: bring back what made the faces it reads, change its value, edit or suppress it, or undo. */
@@ -118,8 +151,8 @@ fun Session.refuse(problem: Problem) {
 private fun Session.refusedFailure(problem: Problem) = Failure(
     "That was not done",
     Units.written(problem.said),
-    problem.faces.toSet(),
-    problem.at,
+    placeOf(problem).faces,
+    placeOf(problem).at,
     problem.fix?.let(Units::written),
     listOfNotNull(Fix("Dismiss") { view.refused = null }),
     problem.feature,

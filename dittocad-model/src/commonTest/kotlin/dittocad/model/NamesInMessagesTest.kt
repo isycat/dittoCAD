@@ -1,5 +1,8 @@
 package dittocad.model
 
+import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BlendFeature
+import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
@@ -10,6 +13,7 @@ import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImportedFeature
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
@@ -25,6 +29,7 @@ import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Names
+import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.Side
 import dittocad.model.evaluation.pieceId
 import dittocad.numbers.Message
@@ -77,7 +82,8 @@ class NamesInMessagesTest {
         assertEquals(emptyList(), said.filter { ids.containsMatchIn(it) }, "messages naming ids")
         assertTrue(said.any { "\"outline\"" in it }, "a sketch there is named: $said")
         assertTrue(said.any { "\"deck\"" in it }, "a plane there is named: $said")
-        assertTrue(said.any { "\"first\"" in it && "\"second\"" in it }, "a cycle names its features: $said")
+        val round = listOf("first", "second").all { name -> said.any { "acts on \"$name\"" in it } }
+        assertTrue(round, "a loop names its way round: $said")
         assertTrue(said.any { "hole 4 side 1 of \"plate\"" in it }, "a face by its place on its feature: $said")
         assertTrue(said.any { "side 1 of \"can\"" in it && "curved" in it }, "a face the kernel names, by its place: $said")
     }
@@ -101,5 +107,76 @@ class NamesInMessagesTest {
             Names.inMessage(part, kernel).toString(),
             "faces a kernel message names, listed or not",
         )
+    }
+
+    /**
+     * Report 400: a name holds any characters, dots among them. A file's solid `Enlèv. mat.-Extru.19` is named whole in
+     * every message, never cut at its first dot to `Enlèv`; so is a script's volume with dots, spaces and dashes.
+     */
+    @Test
+    fun namesWithDotsSpacesAccentsAndDashesAreNamedWhole() {
+        val solid = "Enlèv. mat.-Extru.19"
+        val (imported, file) = Part().adding(solid, ImportedFeature("wabeco.step", "ISO-10303-21;\nHEADER;"))
+        val face = "${file.value}/$solid.face47"
+        assertEquals("face 48 of \"$solid\"", Names.ofFace(imported, face))
+        assertEquals("face 48 of \"$solid\"", Names.ofFace(imported, "$face~[F3.side1]#0"))
+        assertEquals("other half of face 48 of \"$solid\"", Names.ofFace(imported, "$face.half"))
+        // A face the file named itself, on the feature that read it.
+        assertEquals("\"Face. à droite-2\" of \"$solid\"", Names.ofFace(imported, "${file.value}/Face. à droite-2"))
+        // A whole file's solid, named as the file names it.
+        val whole = Part().adding("assembly.step", ImportedFeature("assembly.step", "")).first
+        assertEquals("face 1 of \"Pièce 1.2\"", Names.ofFace(whole, "F1/Pièce 1.2.face0"))
+        assertEquals("Pièce 1.2", Names.ofBody(whole, BodyId("F1/Pièce 1.2")))
+
+        // A script's volume with dots, spaces and dashes in its name.
+        val part = Part().adding("block", block).first
+        assertEquals("top of \"lid v2.1-b é\"", Names.ofFace(part, "F1/lid v2.1-b é.box0.top"))
+        assertEquals("side 3 of \"lid.2\"", Names.ofFace(part, "F1/lid.2.pattern1.2.lid.2.box0.side2~[F3.side1]#0"))
+
+        // A press of the file's face, evaluated: what it says names the face and the solid whole.
+        val pressed = imported.adding("press", FaceMoveFeature(FaceReference(face), "2 mm")).first
+        val said = Evaluator().evaluate(pressed).problems.flatMap { listOfNotNull(it.message, it.remedy) }
+        assertTrue(said.any { "face 48 of \"$solid\"" in it }, "the face named whole: $said")
+        assertTrue(said.none { "\"Enlèv\"" in it }, "never cut at a dot: $said")
+        val listed = Problem(Message.of("$face cannot move"), FeatureId("F2"), faces = listOf(FaceName(face)))
+        assertEquals("face 48 of \"$solid\" cannot move", Names.inProblem(imported, listed).message)
+
+        // Named in the kernel's own words, listed nowhere: as the window says a face it cannot draw.
+        val drawn = Problem(Message.of("$face~[F3.side1]#0 cannot be drawn: the body's loop meets ${file.value}/$solid.face3"))
+        assertEquals(
+            "face 48 of \"$solid\" cannot be drawn: the volume's loop meets face 4 of \"$solid\"",
+            Names.inProblem(imported, drawn).message,
+        )
+        // A name put in is never read again as a face's: a volume called "P1.2" stays so.
+        val dotted = Part().adding("P1.2", block).first
+        val met = Names.inMessage(dotted, Message.of("F1.top meets nothing"), listOf(FaceName("F1.top")))
+        assertEquals("top of \"P1.2\" meets nothing", met.toString())
+    }
+
+    /**
+     * The kernel's words are said in the user's: a volume, never a body or a solid; a fillet's problem says fillet and a
+     * chamfer's chamfer, never blend; a name in quotes stays as it is.
+     */
+    @Test
+    fun kernelWordsAreSaidInTheUsersWords() {
+        val kernel = "the blend produced an invalid solid: two blends' seam misses a body's face"
+        assertEquals(
+            "the fillet produced an invalid volume: two fillets' seam misses a volume's face",
+            Names.inWords(kernel, BlendShape.FILLET),
+        )
+        assertEquals(
+            "an edge to chamfer is not an edge of the volume",
+            Names.inWords("an edge to blend is not an edge of the body", BlendShape.CHAMFER),
+        )
+        assertEquals(
+            "fillets and chamfers meeting at a corner of three faces; filleted or chamfered edges",
+            Names.inWords("blends of both kinds meeting at a corner of three faces; blended edges", null),
+        )
+        assertEquals("Volumes pass \"Solid body 1\"", Names.inWords("Bodies pass \"Solid body 1\"", null))
+
+        // A fillet the kernel refuses says so in its own words, read through every message a feature's problem is said in.
+        val part = Part().adding("plate", block).first.adding("round", BlendFeature(emptyList(), "1 mm", BlendShape.FILLET)).first
+        val said = Names.inProblem(part, Problem(Message.of("no edge to blend in the body"), FeatureId("F2"))).message
+        assertEquals("no edge to fillet in the volume", said)
     }
 }

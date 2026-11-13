@@ -3,18 +3,24 @@ package dittocad.ui
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
+import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureReference
+import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
 import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
 
+/** What faces deleted from a solid are called where they are listed. */
+private const val DELETED_FACES = "deleted faces"
+
 /**
- * Delete on picked [faces]: where what made a face reads what it stands for, the edge a blend's face rounds or a face
+ * Delete on picked [faces]: on a solid read from a file, the faces go and the gap is healed. Where
+ * what made a face reads what it stands for, the edge a blend's face rounds or a face
  * itself, the feature stops reading that alone, and goes where nothing is left to act on (owner report 364). Otherwise
  * (report 309) the maker stops acting on the volume the face is on, where it acts on other volumes too, as a cut through
  * two blocks stops cutting one; that volume its last, or a feature that acts on none, it goes. One change, one undo step.
@@ -22,6 +28,11 @@ import dittocad.viewport.FaceKey
 fun Session.deleteMakersOf(faces: List<FaceKey>) = change(
     faces.groupBy { makerOf(it.face.name) }.entries.fold(part) { next, (maker, picked) ->
         val feature = next.features.firstOrNull { it.id == maker } ?: return@fold next
+        // A solid read from a file reads nothing to take a face from: the faces go from the solid, the gap healed.
+        if (feature.definition is ImportedFeature) {
+            val deleting = FaceDeleteFeature(picked.map { FaceReference(it.face.name.value) }.distinct())
+            return@fold next.adding(DELETED_FACES, deleting, element = feature.element).first
+        }
         val trimmed = picked.flatMap {
             referencesOf(it.face.name)
         }.fold<FeatureReference, FeatureDefinition?>(feature.definition) { left, reference ->

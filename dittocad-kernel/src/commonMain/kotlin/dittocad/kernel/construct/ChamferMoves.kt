@@ -1,0 +1,671 @@
+package dittocad.kernel.construct
+
+import dittocad.kernel.boolean.BooleanKind
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.orFail
+import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.TWO_PI
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.offset
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Containment
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.interiorPoints
+import dittocad.kernel.topology.locate
+import dittocad.kernel.topology.over
+import dittocad.numbers.Message
+import kotlin.concurrent.Volatile
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.sqrt
+
+/**
+ * A chamfer of a body, however it was made, a file's as well as one of ours: the faces [faces] on one flat or conical
+ * surface, between the faces [first] and the faces [second], which it meets in outside corners along rails that each
+ * keep one distance, [distances], from the line or circle where those two sides would meet were it not cut. A chamfer
+ * a file wrote as several faces, or that notches have cut into pieces, is all of them. Moved [closesAt] out along its
+ * normal, it has closed to that sharp edge.
+ */
+class Chamfer internal constructor(
+    val faces: Set<FaceName>,
+    val first: Set<FaceName>,
+    val second: Set<FaceName>,
+    val distances: Pair<Double, Double>,
+    val closesAt: Double,
+    internal val shape: ChamferShape,
+)
+
+/** A straight line of a section drawing, through [point] along the unit [direction]. */
+internal class Line2(val point: Vec2, val direction: Vec2) {
+    fun meets(other: Line2): Vec2? {
+        val across = direction cross other.direction
+        return if (abs(across) <= PARALLEL) null else point + direction * (((other.point - point) cross other.direction) / across)
+    }
+
+    fun holds(p: Vec2, within: Double): Boolean = abs((p - point) cross direction) <= within
+
+    private companion object {
+        const val PARALLEL = 1e-9
+    }
+}
+
+/**
+ * How a chamfer's section becomes its solid: swept along the straight edge it was cut from, or turned about the axis
+ * of the round one. The section is drawn in a plane across the edge: [at] is where a point of space lies in it, and
+ * [lineOf] the straight line a side's surface cuts it in, where it cuts one the same all along the edge.
+ */
+internal sealed interface Sweep {
+    fun at(p: Vec3): Vec2
+
+    fun lineOf(surface: Surface, tolerance: Tolerance): Line2?
+
+    /** The unit [direction] of space, as it lies in the drawing at [p]. */
+    fun drawn(direction: Vec3, p: Vec3): Vec2
+
+    /** The solid [outline] sweeps over [span], named [name]: for a turn, the whole turn. */
+    fun solid(outline: List<Vec2>, span: ClosedFloatingPointRange<Double>, name: String, tolerance: Tolerance): Body
+
+    /** Along the edge: [frame]'s z runs along it and its x and y span the drawing. */
+    class Along(val frame: Frame) : Sweep {
+        override fun at(p: Vec3): Vec2 = frame.toLocal(p).let { Vec2(it.x, it.y) }
+
+        fun station(p: Vec3): Double = (p - frame.origin) dot frame.z
+
+        fun place(p: Vec2): Vec3 = frame.origin + frame.x * p.x + frame.y * p.y
+
+        override fun drawn(direction: Vec3, p: Vec3): Vec2 = Vec2(direction dot frame.x, direction dot frame.y)
+
+        override fun lineOf(surface: Surface, tolerance: Tolerance): Line2? {
+            val plane = surface as? Plane ?: return null
+            if (abs(plane.frame.z dot frame.z) > ALIGNED) return null
+            val normal = drawn(plane.frame.z, plane.frame.origin)
+            return Line2(at(plane.frame.origin), Vec2(-normal.y, normal.x) * (1.0 / normal.length))
+        }
+
+        override fun solid(outline: List<Vec2>, span: ClosedFloatingPointRange<Double>, name: String, tolerance: Tolerance): Body {
+            val base = Frame(frame.origin + frame.z * span.start, frame.x, frame.y)
+            return Solids.extrude(Profile.polygon(outline), base, span.endInclusive - span.start, name, tolerance).orFail()
+        }
+    }
+
+    /** About the axis: [frame]'s z is the axis, and the drawing holds the distance from it and the height along it. */
+    class Around(val frame: Frame) : Sweep {
+        override fun at(p: Vec3): Vec2 = frame.toLocal(p).let { Vec2(hypot(it.x, it.y), it.z) }
+
+        override fun drawn(direction: Vec3, p: Vec3): Vec2 {
+            val off = (p - frame.origin).let { it - frame.z * (it dot frame.z) }
+            return Vec2(direction dot off.normalized(), direction dot frame.z)
+        }
+
+        private fun coaxial(other: Frame, tolerance: Tolerance): Boolean =
+            (other.z cross frame.z).length <= ALIGNED && ((other.origin - frame.origin) cross frame.z).length <= tolerance.linear
+
+        override fun lineOf(surface: Surface, tolerance: Tolerance): Line2? {
+            val height = { origin: Vec3 -> (origin - frame.origin) dot frame.z }
+            return when (surface) {
+                is Plane -> Line2(Vec2(0.0, height(surface.frame.origin)), Vec2(1.0, 0.0)).takeIf {
+                    (surface.frame.z cross frame.z).length <=
+                        ALIGNED
+                }
+                is Cylinder -> Line2(Vec2(surface.radius, 0.0), Vec2(0.0, 1.0)).takeIf { coaxial(surface.frame, tolerance) }
+                is Cone -> {
+                    // Its radius grows by its slope for each millimetre along its own axis, which may run either way along ours.
+                    val rise = surface.slope * (if ((surface.frame.z dot frame.z) > 0.0) 1.0 else -1.0)
+                    Line2(Vec2(surface.radius, height(surface.frame.origin)), Vec2(rise, 1.0) * (1.0 / sqrt(1.0 + rise * rise)))
+                        .takeIf { coaxial(surface.frame, tolerance) }
+                }
+                else -> null
+            }
+        }
+
+        override fun solid(outline: List<Vec2>, span: ClosedFloatingPointRange<Double>, name: String, tolerance: Tolerance): Body =
+            Solids.revolve(Profile.polygon(outline), Frame(frame.origin, frame.x, frame.z), UPRIGHT, TWO_PI, name, tolerance).orFail()
+    }
+
+    private companion object {
+        /** How far from parallel or square, as a sine or cosine, a side may lie to the edge and still be swept with it. */
+        const val ALIGNED = 1e-9
+    }
+}
+
+/**
+ * A chamfer as its move sees it: its [pieces], the faces of its two sides, and its section, drawn by [sweep]: [corner]
+ * where the two sides would meet, [toFirst] and [toSecond] from there to its rails, and [normal], its outward normal.
+ */
+internal class ChamferShape(
+    val pieces: List<Face>,
+    sides: Pair<List<Face>, List<Face>>,
+    val sweep: Sweep,
+    val corner: Vec2,
+    toRails: Pair<Vec2, Vec2>,
+    val normal: Vec2,
+) {
+    val firsts: List<Face> = sides.first
+    val seconds: List<Face> = sides.second
+    val toFirst: Vec2 = toRails.first
+    val toSecond: Vec2 = toRails.second
+
+    val closesAt: Double get() = -(toFirst dot normal)
+
+    /** The chamfer's two ends in the drawing once it is [scale] times its size: 1 as it is, nothing closed, more when pushed in. */
+    fun rails(scale: Double): Pair<Vec2, Vec2> = corner + toFirst * scale to corner + toSecond * scale
+
+    /** How large the section is, across. */
+    val size: Double get() = maxOf(toFirst.length, toSecond.length)
+}
+
+/**
+ * Chamfers found on any body and moved as chamfers. A chamfer's face moved along its normal is the chamfer cut that
+ * much smaller or larger, at the angle it has: both its distances change together. It is made by adding or cutting
+ * away a wedge, so it goes on through whatever its faces come to meet differently: pulled out past the bottom of a
+ * pocket cut into it, pushed in below a pocket under its rim, a keyway through it all the while.
+ *
+ * Pushed in, the wedge beyond the larger chamfer is cut away, pockets and all. Pulled out, the wedge between the old
+ * chamfer and the new is added, less what crosses it: the pockets, holes, slots and notches that open into the chamfer
+ * go on through the wedge, each by its own faces carried on ([addedLessCrossings]). Pulled out [Chamfer.closesAt] it
+ * closes to the sharp edge it was cut from, and that far is its limit.
+ */
+object ChamferMoves {
+    /**
+     * [face] of [body] as a chamfer, with the other faces of the same chamfer, or null where it is not one: a face
+     * that is not flat or a cone, that runs smoothly into a neighbour, whose two sides would not meet in one line or
+     * circle that its rails keep their distance from, as a cone between two cylinders about one axis, or that fills an
+     * inside corner.
+     */
+    fun chamferOf(body: Body, face: FaceName, tolerance: Tolerance = Tolerance.DEFAULT, work: WedgeWork? = null): Chamfer? {
+        val picked = body.faces.firstOrNull { it.name == face } ?: return null
+        if (picked.surface !is Plane && picked.surface !is Cone) return null
+        val fine = tolerance.over(body)
+        val neighbours = facesOfEdges(body)
+        val pieces = body.faces.filter { it === picked || sameSurface(picked, it, fine) }
+        work?.let { it.faces += body.faces.size }
+        val around = pieces.flatMap { piece ->
+            acrossOf(piece, neighbours).filter { it.second !in pieces }.map { (coedge, other) -> Beside(piece, coedge, other) }
+        }
+        val shape =
+            sweepsOf(picked, around).mapNotNull { shapeOf(picked, pieces, around, it, fine) }.maxByOrNull { it.second }?.first
+                ?: return null
+        // Asked last, of a face that is a chamfer but for this: a neighbour on a fitted surface costs a search to ask.
+        if (around.any { it.meeting == Meeting.SMOOTH }) return null
+        val names = { faces: List<Face> -> faces.mapTo(LinkedHashSet()) { it.name } }
+        return Chamfer(
+            names(shape.pieces),
+            names(shape.firsts),
+            names(shape.seconds),
+            shape.toFirst.length to shape.toSecond.length,
+            shape.closesAt,
+            shape,
+        )
+    }
+
+    /** A face [other] beside a piece of a chamfer, across [coedge], and how the two meet there, found when it is first asked. */
+    private class Beside(val piece: Face, val coedge: Coedge, val other: Face) {
+        val edge: Edge get() = coedge.edge
+        val meeting: Meeting by lazy { meetingOf(piece, coedge, other) }
+    }
+
+    /** Whether [face] lies on [picked]'s surface, facing the same way. */
+    private fun sameSurface(picked: Face, face: Face, tolerance: Tolerance): Boolean {
+        if (face.surface::class != picked.surface::class) return false
+        val points = face.edges.flatMap { listOf(it.startVertex.position, it.midpoint) }
+        return points.all { abs(picked.surface.signedDistance(it)) <= tolerance.linear } &&
+            (picked.normalAt(points.first()) dot face.normalAt(points.first())) > SAME_WAY
+    }
+
+    /** The ways [picked] may have been swept: about its cone's axis, or along each straight edge it has in an outside corner. */
+    private fun sweepsOf(picked: Face, around: List<Beside>): List<Sweep> = when (val surface = picked.surface) {
+        is Cone -> listOf(Sweep.Around(surface.frame))
+        else -> around.filter {
+            it.piece === picked && it.edge.curve is Line && it.other.surface is Plane && it.meeting == Meeting.OUTSIDE
+        }.mapNotNull { (it.edge.curve as? Line)?.direction?.normalized() }
+            .fold(emptyList<Vec3>()) { ways, way -> if (ways.any { (it cross way).length <= SAME_LINE }) ways else ways + way }
+            .map { way ->
+                val x = way.anyPerpendicular()
+                Sweep.Along(Frame(picked.edges.first().startVertex.position, x, way cross x))
+            }
+    }
+
+    private fun sameLine(a: Line2, b: Line2, tolerance: Tolerance): Boolean =
+        a.holds(b.point, tolerance.linear) && abs(a.direction cross b.direction) <= SAME_LINE
+
+    /** Whether [edge] runs as [sweep] sweeps a point: along the edge's way, or round the axis. */
+    private fun sweptBy(sweep: Sweep, edge: Edge, tolerance: Tolerance): Boolean = when (sweep) {
+        is Sweep.Along -> (edge.curve as? Line)?.let { (it.direction.normalized() cross sweep.frame.z).length <= SAME_LINE } ?: false
+        is Sweep.Around -> (edge.curve as? Circle)?.let { circle ->
+            (circle.frame.z cross sweep.frame.z).length <= SAME_LINE &&
+                ((circle.frame.origin - sweep.frame.origin) cross sweep.frame.z).length <= tolerance.linear
+        } ?: false
+    }
+
+    /**
+     * The chamfer [picked] is of, swept as [sweep] sweeps, with how long its rails are; null where it is none that
+     * way. Its section is a straight piece of its own line between two sides' lines: the rails are the swept edges at
+     * the two ends of all its pieces, and the faces across them, each end's on one surface, are its sides.
+     */
+    private fun shapeOf(
+        picked: Face,
+        pieces: List<Face>,
+        around: List<Beside>,
+        sweep: Sweep,
+        tolerance: Tolerance,
+    ): Pair<ChamferShape, Double>? {
+        val own = sweep.lineOf(picked.surface, tolerance) ?: return null
+        val along = { p: Vec3 -> (sweep.at(p) - own.point) dot own.direction }
+        val reach = pieces.flatMap { piece -> piece.edges.flatMap { listOf(it.startVertex.position, it.midpoint) } }.map(along)
+        val rails = around.filter {
+            sweptBy(sweep, it.edge, tolerance) && sweep.lineOf(it.other.surface, tolerance) != null && it.meeting == Meeting.OUTSIDE
+        }
+        // At each end the side is the surface most of the rail there lies on: a pocket whose own face ends on the rail is no side.
+        val ends = listOf(reach.min(), reach.max()).map { end ->
+            val there = rails.filter { abs(along(it.edge.midpoint) - end) <= tolerance.linear * NEAR }
+            val sides = there.fold(emptyList<List<Beside>>()) { sides, rail ->
+                val line = checkNotNull(sweep.lineOf(rail.other.surface, tolerance))
+                val at = sides.indexOfFirst { side ->
+                    sameLine(checkNotNull(sweep.lineOf(side.first().other.surface, tolerance)), line, tolerance)
+                }
+                if (at < 0) sides + listOf(listOf(rail)) else sides.mapIndexed { index, side -> if (index == at) side + rail else side }
+            }
+            sides.maxByOrNull { side -> side.sumOf { it.edge.startVertex.position.distanceTo(it.edge.midpoint) } } ?: return null
+        }
+        val lines = ends.map { side -> checkNotNull(sweep.lineOf(side.first().other.surface, tolerance)) }
+        val corner = lines[0].meets(lines[1])
+        val (onFirst, onSecond) = own.meets(lines[0]) to own.meets(lines[1])
+        if (corner == null || onFirst == null || onSecond == null) return null
+        val at = ends[0].first().edge.midpoint
+        val normal = sweep.drawn(picked.normalAt(at), at)
+        val sides = ends[0].map { it.other }.distinct() to ends[1].map { it.other }.distinct()
+        val shape = ChamferShape(pieces, sides, sweep, corner, onFirst - corner to onSecond - corner, normal)
+        val sized = shape.closesAt > tolerance.linear * NEAR && minOf(shape.toFirst.length, shape.toSecond.length) > tolerance.linear * NEAR
+        val turns = sweep !is Sweep.Around || corner.x > tolerance.linear
+        val railed = (ends[0] + ends[1]).sumOf { it.edge.startVertex.position.distanceTo(it.edge.midpoint) }
+        return (shape to railed).takeIf { sized && turns }
+    }
+
+    /**
+     * [body] with [chamfer] moved [distance] along its outward normal: out, towards the sharp edge it was cut from,
+     * for more than nothing, and in for less. Faces that are left keep their names, the chamfer's among them.
+     */
+    fun moved(
+        body: Body,
+        chamfer: Chamfer,
+        distance: Double,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+        work: WedgeWork = WedgeWork(),
+    ): Outcome<Body> = outcomeOf {
+        val fine = tolerance.over(body)
+        val shape = chamfer.shape
+        when {
+            abs(distance) <= fine.linear -> body
+            distance > shape.closesAt + fine.linear -> fail(
+                FailureKind.INVALID_INPUT,
+                Message.say(
+                    "the chamfer closes to a sharp edge once pulled out {}, and goes no further",
+                    Message.Size.Length(shape.closesAt),
+                ),
+                at = listOf(shape.pieces.first().bounds.center),
+                faces = chamfer.faces.toList(),
+                fix = Message.say("pull it out {} at most", Message.Size.Length(shape.closesAt)),
+            )
+            else -> {
+                rimChamfer(body, shape, fine)?.let { (rim, piece) ->
+                    fail(
+                        FailureKind.UNSUPPORTED_GEOMETRY,
+                        "${rim.name} is itself a chamfer, of the edge where a pocket opens into the chamfer ${piece.name}: " +
+                            "it would have to follow that edge as the chamfer moves, which is not built yet",
+                        at = listOf(rim.bounds.center),
+                        faces = listOf(rim.name, piece.name),
+                    )
+                }
+                Move(body, shape, distance, tolerance, fine, work).let { if (distance > 0.0) it.pulled() else it.pushed() }
+            }
+        }
+    }
+
+    /**
+     * A face beside the chamfer [shape] that is itself a chamfer with a piece of this one for a side, with that
+     * piece: the chamfered rim of a pocket that opens into it. Such a face is cut from the edge between the pocket and
+     * this chamfer, and belongs where that edge is; carried on or cut as it lies, it would be left where the edge was.
+     */
+    private fun rimChamfer(body: Body, shape: ChamferShape, tolerance: Tolerance): Pair<Face, Face>? {
+        val neighbours = facesOfEdges(body)
+        val sides = shape.firsts + shape.seconds
+        return shape.pieces.firstNotNullOfOrNull { piece ->
+            acrossOf(piece, neighbours).map { it.second }.distinct().filter { it !in shape.pieces && it !in sides }.firstOrNull { beside ->
+                chamferOf(body, beside.name, tolerance)?.let { piece.name in it.first || piece.name in it.second } ?: false
+            }?.let { it to piece }
+        }
+    }
+
+    /**
+     * How far [chamfer]'s section lets it move, no move made: in to where it leaves nothing of one of its sides, and
+     * out to where it closes. What crosses it may stop it sooner ([ends]).
+     */
+    fun limits(chamfer: Chamfer): ClosedFloatingPointRange<Double> {
+        val shape = chamfer.shape
+        val sides = listOf(shape.firsts to shape.toFirst, shape.seconds to shape.toSecond)
+        val least = sides.minOf { (faces, to) -> reachOf(shape, faces, to) / to.length }
+        return (shape.closesAt * (1.0 - least))..shape.closesAt
+    }
+
+    /** Whether [chamfer] ends before it has moved [distance], by its section alone: closed, or nothing left of a side. */
+    fun endsBefore(chamfer: Chamfer, distance: Double, tolerance: Tolerance): Boolean =
+        distance > chamfer.closesAt + tolerance.linear || distance <= limits(chamfer).start
+
+    /**
+     * How far [chamfer] of [body] moves in and out, each end as [moved] makes it, or null where the end its section
+     * gives ([limits]) is not made: out to where it closes, and in to a micrometre short of where it leaves nothing of
+     * one of its sides.
+     */
+    fun ends(body: Body, chamfer: Chamfer, tolerance: Tolerance = Tolerance.DEFAULT): Pair<Double?, Double?> {
+        val moves = { distance: Double -> moved(body, chamfer, distance, tolerance) is Outcome.Done }
+        val low = limits(chamfer).start + maxOf(RESOLUTION, tolerance.over(body).linear * NEAR)
+        return low.takeIf { it < 0.0 && it.isFinite() && moves(it) } to chamfer.closesAt.takeIf(moves)
+    }
+
+    /**
+     * How far the side [faces] reaches from the corner along [to], the way to its rail. A side with nothing beyond
+     * its rail lies across the axis it turns about, and reaches to the axis.
+     */
+    private fun reachOf(shape: ChamferShape, faces: List<Face>, to: Vec2): Double {
+        val way = to * (1.0 / to.length)
+        val reached = faces.flatMap { face -> face.edges.flatMap { it.samples(EDGE_SAMPLES) } }
+        val furthest = reached.maxOf { (shape.sweep.at(it) - shape.corner) dot way }
+        val sweep = shape.sweep as? Sweep.Around
+        val toAxis = if (sweep != null && way.x < 0.0) shape.corner.x / -way.x else Double.POSITIVE_INFINITY
+        // Where the side holds the point of the axis it runs to, it goes on across the axis, whatever is cut into it.
+        val onAxis = sweep?.takeIf { toAxis.isFinite() }?.let { it.frame.origin + it.frame.z * (shape.corner + way * toAxis).y }
+        val across = onAxis != null && faces.any { it.locate(onAxis, Tolerance.DEFAULT) != Containment.OUTSIDE }
+        return if (furthest > to.length * (1.0 + BEYOND) && !across) furthest else toAxis
+    }
+
+    /** What the chamfer [pieces] of [body] gains pulled out till it closes, as worked out at [tolerance]. */
+    private class Gain(val body: Body, val pieces: Set<FaceName>, val tolerance: Tolerance, val gain: List<Body>)
+
+    /**
+     * The gain of the chamfer pulled last: a drag pulls one chamfer of one body many times. One is kept, with its
+     * body, until another chamfer is pulled; two threads that pull at once each work theirs out, and either is kept.
+     */
+    @Volatile
+    private var kept: Gain? = null
+
+    /** One move of a chamfer, [shape], of [body], by [distance]. */
+    private class Move(
+        val body: Body,
+        val shape: ChamferShape,
+        val distance: Double,
+        val tolerance: Tolerance,
+        val fine: Tolerance,
+        val work: WedgeWork,
+    ) {
+        private val picked = shape.pieces.first()
+        private val names = shape.pieces.mapTo(HashSet()) { it.name }
+        private val beside = (shape.firsts + shape.seconds).mapTo(HashSet()) { it.name }
+        private val scale = (1.0 - distance / shape.closesAt).let { if (it * shape.size <= fine.linear) 0.0 else it }
+        private val movedSurface = picked.surface.offset(distance * (if (picked.forward) 1.0 else -1.0))
+        private val tag = { role: String -> FaceName("${picked.name}$MARK$role") }
+
+        /**
+         * The wedge between the chamfer as it is and as it will be, added, less what crosses it: all the chamfer
+         * gains pulled out till it closes ([gain]), cut off at the chamfer as it will be.
+         */
+        fun pulled(): Body {
+            val (newFirst, newSecond) = shape.rails(scale)
+            val added = if (scale == 0.0) {
+                gain()
+            } else {
+                val past = wedge(listOf(newFirst, beyond(newFirst, newSecond), newSecond))
+                gain().flatMap { lump -> lumpsOn(work.boolean(BooleanKind.SUBTRACTION, lump, past, tolerance), shape.pieces, fine) }
+            }
+            return finished(added.fold(body) { grown, lump -> work.boolean(BooleanKind.UNION, grown, lump, tolerance) })
+        }
+
+        /**
+         * All the chamfer gains pulled out till it closes: the wedge between it and the sharp edge, less what crosses
+         * it, in lumps. It does not depend on how far the chamfer is pulled, and takes most of a pull's work, the
+         * pockets that cross the chamfer each carried on through the wedge: it is worked out for the first step of a
+         * drag and kept for the rest ([kept]). The wedge starts a little way under the chamfer, within the body, and
+         * not on it: the body's own edges round the chamfer, which in a file lie only as near their faces as the file
+         * put them, then cross faces of the wedge and need match no edge of it.
+         */
+        private fun gain(): List<Body> {
+            kept?.takeIf { it.body === body && it.pieces == names && it.tolerance == tolerance }?.let { return it.gain }
+            val under = maxOf(fine.linear * UNDER, shape.size * UNDER_SHARE)
+            val (first, second) = shape.rails(1.0 + under / shape.closesAt)
+            val gain = keptLessCrossings(body, wedge(listOf(first, shape.corner, second)), names, beside, tolerance, work)
+            kept = Gain(body, names, tolerance, gain)
+            return gain
+        }
+
+        /**
+         * The wedge beyond the chamfer as it will be, cut away: in one Boolean, which also says what it took, lump by
+         * lump. A lump that holds no piece of the chamfer lay under another stretch of the edge it was cut from.
+         */
+        fun pushed(): Body {
+            standing()?.let { (piece, boss) ->
+                fail(
+                    FailureKind.UNSUPPORTED_GEOMETRY,
+                    "${boss.name} stands on the chamfer ${piece.name}: pushing a chamfer in under what stands on it is not built yet",
+                    at = listOf(boss.bounds.center),
+                    faces = listOf(piece.name, boss.name),
+                )
+            }
+            val (newFirst, newSecond) = shape.rails(scale)
+            val toAxis = shape.sweep is Sweep.Around && minOf(newFirst.x, newSecond.x) <= fine.linear
+            if (toAxis) nothingLeft(if (newFirst.x <= newSecond.x) shape.firsts else shape.seconds)
+            val wedge = wedge(listOf(newFirst, beyond(newFirst, newSecond), newSecond))
+            val (made, taken) = work.cutSeeingTaken(body, wedge, tolerance)
+            taken.firstOrNull { lump -> lump.faces.none { face -> face.origins.any { it in names } } }?.let { stray ->
+                val faces = stray.faces.flatMap { it.origins }.filter { name -> body.faces.any { it.name == name } }.distinct()
+                fail(
+                    FailureKind.UNSUPPORTED_GEOMETRY,
+                    "the edge the chamfer was cut from goes on without it beside ${faces.joinToString()}: " +
+                        "pushing in a chamfer that covers only part of its edge is not built yet",
+                    at = listOf(stray.bounds.center),
+                    faces = faces + names,
+                )
+            }
+            val cut = finished(made)
+            listOf(shape.firsts, shape.seconds).firstOrNull { side ->
+                cut.faces.none { face -> side.any { it.name in face.origins } }
+            }?.let(::nothingLeft)
+            return cut
+        }
+
+        private fun nothingLeft(side: List<Face>): Nothing = fail(
+            FailureKind.INVALID_INPUT,
+            "pushed in this far the chamfer leaves nothing of ${side.first().name}",
+            at = listOf(side.first().bounds.center),
+            faces = names.toList() + side.map { it.name },
+            remedy = "push it in less far",
+        )
+
+        /** A face that stands on a piece of the chamfer, meeting it in an inside corner, with the piece. */
+        private fun standing(): Pair<Face, Face>? {
+            val neighbours = facesOfEdges(body)
+            return shape.pieces.firstNotNullOfOrNull { piece ->
+                acrossOf(piece, neighbours)
+                    .firstOrNull { (coedge, other) -> other.name !in names && meetingOf(piece, coedge, other) == Meeting.INSIDE }
+                    ?.let { piece to it.second }
+            }
+        }
+
+        /**
+         * A point of the drawing beyond the corner, outside both sides, to close the cut wedge through: its faces
+         * then pass out through the sides and none lies on one. Towards the axis it stops half way there.
+         */
+        private fun beyond(first: Vec2, second: Vec2): Vec2 {
+            val between = shape.toFirst * (1.0 / shape.toFirst.length) + shape.toSecond * (1.0 / shape.toSecond.length)
+            val out = between * (-1.0 / between.length)
+            val reach = maxOf(first.distanceTo(shape.corner), second.distanceTo(shape.corner)) * HALF
+            val inward = if (shape.sweep is Sweep.Around && out.x < 0.0) shape.corner.x * HALF / -out.x else reach
+            return shape.corner + out * minOf(reach, inward)
+        }
+
+        /** The solid [outline] sweeps, its faces on the chamfer's moved surface and on its sides' named for those roles and given the sides' surfaces. */
+        private fun wedge(outline: List<Vec2>): Body {
+            val swept = shape.sweep.solid(outline, span(outline), tag(OPEN).value, fine)
+            val roles = listOf(movedSurface to NEW, shape.firsts.first().surface to FIRST, shape.seconds.first().surface to SECOND)
+            return roles.fold(Body(swept.faces.map { Face(it.surface, it.forward, it.loops, tag(OPEN)) })) { made, (surface, role) ->
+                Body(
+                    made.faces.map { face ->
+                        val open = face.name == tag(OPEN)
+                        val lying = if (open) Body(listOf(face)).onSurface(surface, tag(role), fine).faces.single() else face
+                        // The chamfer's new face lies on no surface of the body: it keeps the surface it was swept on.
+                        if (role == NEW && lying !== face) Face(face.surface, face.forward, face.loops, tag(role)) else lying
+                    },
+                )
+            }
+        }
+
+        /** How far along its edge a straight chamfer's wedge runs: its pieces' length, and past each end as far as the faces there lean. */
+        private fun span(outline: List<Vec2>): ClosedFloatingPointRange<Double> {
+            val sweep = shape.sweep as? Sweep.Along ?: return 0.0..TWO_PI
+            val stations = shape.pieces.flatMap { piece ->
+                piece.edges.flatMap { listOf(it.startVertex, it.endVertex) }
+            }.map { sweep.station(it.position) }
+            val across = outline.maxOf { a -> outline.maxOf { b -> a.distanceTo(b) } }
+            val pad = maxOf(fine.linear * PAD, across * PAD_SHARE)
+            val neighbours = facesOfEdges(body)
+            val reach = { end: Double, way: Double ->
+                val there = shape.pieces.flatMap { piece -> acrossOf(piece, neighbours) }.filter { (coedge, other) ->
+                    other !in shape.pieces && other.name !in beside &&
+                        listOf(coedge.startVertex, coedge.endVertex).any { abs(sweep.station(it.position) - end) <= fine.linear * NEAR }
+                }.map { it.second }.distinct()
+                val leans = there.map { face ->
+                    val plane = face.surface as? Plane
+                    val along = plane?.let { it.frame.z dot sweep.frame.z } ?: 0.0
+                    if (plane == null || abs(along) <= LEANING) {
+                        across * 2
+                    } else {
+                        outline.maxOf { p ->
+                            (((plane.frame.origin - sweep.place(p)) dot plane.frame.z) / along - end) * way
+                        }.coerceAtLeast(0.0)
+                    }
+                }
+                (leans.maxOrNull() ?: (across * 2)) + pad
+            }
+            return (stations.min() - reach(stations.min(), -1.0))..(stations.max() + reach(stations.max(), 1.0))
+        }
+
+        /**
+         * [made] with its faces named: the body's own keep their names, each where one face is left of it, a side of
+         * the wedge that has become one face with a face of the body takes that face's name, and the chamfer's new
+         * faces take the names of the pieces they lie over. A face of the wedge that should lie within the body or in
+         * the open, and shows, says that something stands where the wedge was to pass.
+         */
+        private fun finished(made: Body): Body {
+            val own = body.faces.mapTo(HashSet()) { it.name }
+            val answering = made.faces.flatMap { face -> face.origins.filter { it in own } }.groupingBy { it }.eachCount()
+            val renamed = made.faces.map { face ->
+                val from = face.origins.filter { it in own }
+                val whole = from.singleOrNull()?.takeIf { answering[it] == 1 }
+                val split = from.any { face.name.value.startsWith(it.value) }
+                when {
+                    face.name in own || from.isEmpty() -> face
+                    // All that is left of a face of the body, cut and joined again on the way, is that face.
+                    whole != null -> Face(face.surface, face.forward, face.loops, whole, face.origins)
+                    split -> face
+                    else -> Face(face.surface, face.forward, face.loops, from.min(), face.origins)
+                }
+            }
+            renamed.firstOrNull { face -> face.origins.none { it in own } && tag(OPEN) in face.origins }?.let { shows ->
+                fail(
+                    FailureKind.UNSUPPORTED_GEOMETRY,
+                    "something stands where the chamfer ${picked.name} is to be cut again: a move through what stands beside a chamfer is not built yet",
+                    at = listOf(shows.bounds.center),
+                    faces = names.toList(),
+                )
+            }
+            val fresh = renamed.filter { face -> face.origins.none { it in own } && tag(NEW) in face.origins }
+            val named = named(fresh)
+            return Body(renamed.map { named[it] ?: it })
+        }
+
+        /**
+         * The chamfer's new faces under the names of the pieces they lie over: one face over a piece takes its name,
+         * and more than one are numbered after the first, in order of where they lie. A piece with no face of its own
+         * left is answered for by the first face.
+         */
+        private fun named(fresh: List<Face>): Map<Face, Face> {
+            val over = fresh.associateWith { face ->
+                val feet = face.interiorPoints().take(FEET).map { picked.surface.point(picked.surface.parameters(it)) }
+                val hits = shape.pieces.associateWith { piece ->
+                    feet.count { piece.locate(it, fine) != Containment.OUTSIDE }
+                }.filterValues {
+                    it >
+                        0
+                }
+                hits.entries.sortedWith(compareBy({ -it.value }, { it.key.name })).firstOrNull()?.key
+                    ?: shape.pieces.minBy { it.bounds.center.distanceTo(face.bounds.center) }
+            }
+            val placed = compareBy<Face>({ it.bounds.min.x }, { it.bounds.min.y }, { it.bounds.min.z })
+            val renamed = fresh.groupBy { over.getValue(it) }.flatMap { (piece, faces) ->
+                faces.sortedWith(placed).mapIndexed { index, face ->
+                    val name = if (index == 0) piece.name else FaceName("${piece.name}#$index")
+                    face to Face(face.surface, face.forward, face.loops, name, setOf(name))
+                }
+            }
+            val gone = names - over.values.mapTo(HashSet()) { it.name }
+            val first = renamed.minByOrNull { it.second.name } ?: return emptyMap()
+            return renamed.associate { (face, named) ->
+                face to
+                    if (face === first.first) Face(named.surface, named.forward, named.loops, named.name, named.origins + gone) else named
+            }
+        }
+    }
+
+    /** How near, as a cosine, two normals are where their faces face the same way. */
+    private const val SAME_WAY = 0.5
+
+    /** How near, as a sine, two directions are where they are one. */
+    private const val SAME_LINE = 1e-9
+
+    /** How many tolerances from an end of the chamfer's section its rails lie, and the least a chamfer measures. */
+    private const val NEAR = 8.0
+
+    /** How much further than its rail a side reaches where it has anything beyond it, as a share. */
+    private const val BEYOND = 1e-9
+
+    /** How finely a chamfer's limit is found, in millimetres: a micrometre. */
+    private const val RESOLUTION = 1e-3
+
+    /** Into how many steps each edge of a side is cut to find how far the side reaches. */
+    private const val EDGE_SAMPLES = 8
+
+    /** How far past its end a straight wedge runs into the open, in tolerances and as a share of its section. */
+    private const val PAD = 1e4
+    private const val PAD_SHARE = 0.05
+
+    /** How nearly along the edge, as a cosine, a face at a chamfer's end may lie before its lean is not reckoned. */
+    private const val LEANING = 1e-6
+
+    /** At how many points a new face is asked which piece it lies over. */
+    private const val FEET = 8
+
+    private const val HALF = 0.5
+
+    /** How far under the chamfer an added wedge starts, in tolerances and as a share of the chamfer's size. */
+    private const val UNDER = 64.0
+    private const val UNDER_SHARE = 0.02
+
+    /** What a wedge's faces are named after, beside the chamfer's face, and their roles. */
+    private const val MARK = "~chamfer."
+    private const val OPEN = "open"
+    private const val NEW = "new"
+    private const val FIRST = "first"
+    private const val SECOND = "second"
+}

@@ -94,8 +94,12 @@ class ImportedVolumesTest {
         val evaluator = Evaluator(tasks = counting)
         val bounds = evaluator.evaluate(part).bodies.mapValues { it.value.bounds }
         evaluator.evaluate(part.copy(elements = part.elements.map { it.copy(origin = listOf("5 mm", "0 mm", "0 mm")) }))
-        val expected = listOf(base.faces.size, block.faces.size, 2)
-        assertEquals(expected, handed, "each solid's faces, then the base and the block together, and nothing when the element moves")
+        val expected = listOf(base.faces.size, base.faces.size, block.faces.size, block.faces.size, 2)
+        assertEquals(
+            expected,
+            handed,
+            "each solid's faces alone and then their edges crossing, then the base and the block together, and nothing when the element moves",
+        )
         assertEquals(2, evaluator.filesRead)
         assertEquals(Evaluator().evaluate(part).bodies.mapValues { it.value.bounds }, bounds)
     }

@@ -3,11 +3,13 @@ package dittocad.kernel
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.check.boundedArea
+import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.transformed
 import kotlin.math.abs
@@ -92,4 +94,21 @@ fun assertSolid(body: Body, volume: Double, area: Double, faces: Int? = null, sh
     faces?.let { assertEquals(it, body.faces.size, "face count: ${body.faces.map { face -> face.name }}") }
     assertEquals(shells, body.shells.size, "shell count")
     centroid?.let { assertNear(it, properties.centroid, what = "centroid") }
+}
+
+/**
+ * Asserts that [moved], [body] with [face] moved [by], is a move that holds: the face moved back by as much gives [body]
+ * again, its faces named as they were, each corner where one of its own was and as many, its volume within [relative].
+ * A move can be wrong and still pass the body's check; there and back says whether it was the move asked for.
+ */
+fun assertMovesBack(body: Body, face: FaceName, by: Double, moved: Body, relative: Double = 1e-9) {
+    val again = Shells.moveFace(moved, face, -by).orThrow()
+    val what = "${face.value} moved $by and back:"
+    assertEquals(body.faces.map { it.name }.toSet(), again.faces.map { it.name }.toSet(), "$what its faces")
+    assertEquals(body.vertices.size, again.vertices.size, "$what its corners")
+    body.vertices.forEach { vertex ->
+        val nearest = again.vertices.minOf { it.position.distanceTo(vertex.position) }
+        assertTrue(nearest <= 1e-7, "$what a corner at ${vertex.position} is $nearest mm from the nearest it has")
+    }
+    assertNear(MassProperties.of(body).volume, MassProperties.of(again).volume, relative, "$what its volume")
 }

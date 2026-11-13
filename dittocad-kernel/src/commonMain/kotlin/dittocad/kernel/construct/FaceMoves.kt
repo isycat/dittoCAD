@@ -1,0 +1,230 @@
+package dittocad.kernel.construct
+
+import dittocad.kernel.boolean.coincident
+import dittocad.kernel.diagnostics.Failure
+import dittocad.kernel.diagnostics.FailureException
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.orFail
+import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.diagnostics.whileWanted
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.over
+import dittocad.numbers.Message
+import kotlin.math.abs
+
+/** One face of a body moved along its outward normal ([Shells.moveFace]): how it is moved, and what a search for how far it goes asks. */
+internal object FaceMoves {
+    /**
+     * [body] with [face] moved [distance], dropped where [going] says it is wanted no more. A fault of the kernel's own
+     * on the way, as a far trial move may drive its geometry into, is a move refused and said as that: whoever asks how
+     * far a face goes is told it does not go there, and is not stopped.
+     */
+    fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, going: () -> Boolean): Body =
+        refusingFaults(face) { movedSo(body, face, distance, tolerance, going) }
+
+    /** What [work] gives, a fault of the kernel's own in it said as a move of [face] refused. */
+    inline fun <T> refusingFaults(face: FaceName, work: () -> T): T = try {
+        work()
+    } catch (fault: IllegalStateException) {
+        faulted(face, fault)
+    } catch (fault: IllegalArgumentException) {
+        faulted(face, fault)
+    } catch (fault: NoSuchElementException) {
+        faulted(face, fault)
+    } catch (fault: ArithmeticException) {
+        faulted(face, fault)
+    }
+
+    fun faulted(face: FaceName, fault: RuntimeException): Nothing = throw FailureException(
+        Failure(
+            FailureKind.INVALID_RESULT,
+            Message.of("$FAULT: ${fault::class.simpleName}, ${fault.message}"),
+            faces = listOf(face),
+            trace = fault.stackTraceToString().lineSequence().take(TRACE_LINES).joinToString("\n"),
+        ),
+    )
+
+    private fun movedSo(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, going: () -> Boolean): Body {
+        if (body.faces.none { it.name == face }) fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
+        // A fillet moved is the fillet whose middle lies where the move takes its middle.
+        Rounds.roundOf(body, face, tolerance.over(body))?.let { round ->
+            return Rounds.resize(body, face, round.radiusMovedBy(distance), tolerance).orFail()
+        }
+        // A chamfer moved is the chamfer cut again that much smaller or larger, through whatever crosses it
+        // ([ChamferMoves]). Where it has closed, or left nothing of a side, it goes no further by any way.
+        val chamfer = ChamferMoves.chamferOf(body, face, tolerance)
+        val recut = chamfer?.let {
+            whileWanted(going)
+            ChamferMoves.moved(body, it, distance, tolerance)
+        }
+        val ended = recut is Outcome.Done || (chamfer != null && ChamferMoves.endsBefore(chamfer, distance, tolerance.over(body)))
+        (recut?.takeIf { ended } ?: Rounds.moveBall(body, face, distance, tolerance))?.let { return it.orFail() }
+        val made = outcomeOf { refusingFaults(face) { movedAlone(body, face, distance, tolerance, going) } }
+        // Where the fillets beside the face keep it from moving with them, they come off and go back round it moved.
+        val around = if (made is Outcome.Done || !besideRounds(body, face, tolerance)) {
+            null
+        } else {
+            Rounds.around(body, setOf(face), tolerance) { sharp ->
+                outcomeOf { moved(sharp, sharp.faceNamed(face)?.name ?: face, distance, tolerance, going) }
+            }
+        }
+        // What cutting a chamfer again could not carry on, the face moved alone may still reach; where neither goes,
+        // the chamfer's refusal names what stood in its way.
+        return made.orNull() ?: around?.orNull() ?: withBoth(recut ?: made, around).orFail()
+    }
+
+    /**
+     * [refused], and what stood in the way with the fillets beside the face off too, where that route was [around] and
+     * said something else: either may be what keeps the face from going.
+     */
+    private fun withBoth(refused: Outcome<Body>, around: Outcome<Body>?): Outcome<Body> {
+        val first = (refused as? Outcome.Failed)?.failure
+        val second = (around as? Outcome.Failed)?.failure?.takeIf { it.said != first?.said }
+        return if (first == null || second == null) {
+            refused
+        } else {
+            Outcome.Failed(
+                first.copy(
+                    said = first.said + AROUND + second.said,
+                    at = first.at + second.at,
+                    faces = (first.faces + second.faces).distinct(),
+                    trace = first.trace ?: second.trace,
+                ),
+            )
+        }
+    }
+
+    /** What joins a move's refusal to the refusal of the same move made with the fillets beside the face taken off. */
+    const val AROUND = "; and with the fillets beside it taken off first, "
+
+    /** How a move the kernel could not work out for a fault of its own is refused. */
+    const val FAULT = "the move could not be worked out, the kernel having stopped on a fault of its own"
+
+    // How many lines of where a fault happened a refusal keeps: the fault and the calls nearest it.
+    private const val TRACE_LINES = 16
+
+    /** Whether a fillet of [body] lies beside [face], to come off for a move of it and go back. */
+    fun besideRounds(body: Body, face: FaceName, tolerance: Tolerance): Boolean =
+        Rounds.of(body, tolerance.over(body)).any { face in it.sides.first || face in it.sides.second }
+
+    /**
+     * [body] with [face] moved [distance] as its faces lie, fillets and all: in one move, or where that is refused,
+     * through each change in how its faces meet in turn ([FaceWalk]).
+     */
+    private fun movedAlone(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, going: () -> Boolean): Body {
+        whileWanted(going)
+        val sign = if (distance < 0.0) -1.0 else 1.0
+        val move = moverOf(body, face, sign, tolerance)(abs(distance))
+        return when (val direct = outcomeOf { Resurfacing(body, move, tolerance, going = going).result() }) {
+            is Outcome.Done -> direct.value
+            is Outcome.Failed ->
+                walked(FaceWalk(body, face, sign, tolerance, going), abs(distance)) ?: throw FailureException(direct.failure)
+        }
+    }
+
+    /**
+     * How a move of [face] of [body] along its outward normal, out for a [sign] of 1 and in for -1, gives each face its
+     * surface, for each distance: the faces it carries are found once, at the first move asked for.
+     */
+    fun moverOf(body: Body, face: FaceName, sign: Double, tolerance: Tolerance): (Double) -> SurfaceMove {
+        val moved = body.faces.firstOrNull { it.name == face }
+            ?: fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
+        val way = (moved.surface as? Plane)?.let { moved.normalAt(moved.edges.first().midpoint) * sign }
+        val carried by lazy { way?.let { carriedWith(body, moved, it, tolerance.over(body)) } }
+        val whole by lazy { carried?.whole?.map(Face::name)?.toSet().orEmpty() }
+        val anew by lazy { carried?.anew.orEmpty() }
+        val pieces by lazy { if (way == null) piecesOf(body, moved, tolerance.over(body)) else setOf(face) }
+        return { by ->
+            if (way != null && by != 0.0 && whole.size + anew.size > 1) {
+                ShiftMove(whole, way * by, tolerance.over(body), anew = anew)
+            } else {
+                OffsetMove({ if (it.name in pieces) sign * by else 0.0 }, tolerance, flips = true, merges = true)
+            }
+        }
+    }
+
+    /**
+     * Curved [face] and every face of [body] that is a piece of it: on its surface, facing its way, and reached from it
+     * across the edges such pieces share. A file writes a hole's wall or a shaft's side as two halves that meet along
+     * two straight seams; moved alone, one half would stand apart from the other where they ran on as one, so they
+     * move as the one face they are. A tube's straights and bends are pieces of it too, met across its sections ([tube]).
+     */
+    private fun piecesOf(body: Body, face: Face, tolerance: Tolerance): Set<FaceName> {
+        val facesOf = facesOfEdges(body)
+        val joined = { piece: Face ->
+            piece.edges.flatMap { edge ->
+                facesOf.getValue(edge).filter { other ->
+                    other !== piece && (coincident(piece, other, tolerance) || tube(edge, piece, other, tolerance)) &&
+                        (piece.normalAt(edge.midpoint) dot other.normalAt(edge.midpoint)) > 0.0
+                }
+            }
+        }
+        val pieces = generateSequence(setOf(face) to setOf(face)) { (known, fresh) ->
+            (fresh.flatMap(joined).toSet() - known).takeIf { it.isNotEmpty() }?.let { (known + it) to it }
+        }.last().first
+        return pieces.mapTo(HashSet()) { it.name }
+    }
+
+    /**
+     * Whether [a] and [b] are pieces of one tube that run on into each other across [edge], one of its sections: a
+     * circle of the tube's radius round where a straight's axis or a bend's middle circle passes, square to it. A wire
+     * bent to shape is a tube of straights and bends, cylinders and tori; made thicker or thinner, it is so all along.
+     */
+    fun tube(edge: Edge, a: Face, b: Face, tolerance: Tolerance): Boolean {
+        val section = edge.curve as? Circle ?: return false
+        return sectionOf(a.surface, section, tolerance) && sectionOf(b.surface, section, tolerance) && smoothAlong(edge, a, b, tolerance)
+    }
+
+    /** Whether [circle] is a section of [surface], a cylinder or a torus: its radius, its centre on the tube's middle, square to it. */
+    private fun sectionOf(surface: Surface, circle: Circle, tolerance: Tolerance): Boolean = when (surface) {
+        is Cylinder -> {
+            val out = (circle.frame.origin - surface.frame.origin).let { it - surface.frame.z * (it dot surface.frame.z) }
+            abs(circle.radius - surface.radius) <= tolerance.linear && out.length <= tolerance.linear &&
+                (circle.frame.z cross surface.frame.z).length <= tolerance.angular
+        }
+        is Torus -> {
+            val from = circle.frame.origin - surface.frame.origin
+            val along = from dot surface.frame.z
+            val out = from - surface.frame.z * along
+            // A circle about the torus's own axis, as a hole's rim the torus rounds, is no section of it.
+            abs(circle.radius - surface.minor) <= tolerance.linear && abs(along) <= tolerance.linear &&
+                abs(out.length - surface.major) <= tolerance.linear && out.length > tolerance.linear &&
+                (circle.frame.z cross (surface.frame.z cross out).normalized()).length <= tolerance.angular
+        }
+        else -> false
+    }
+
+    /**
+     * The body [walk] makes of its face moved [distance] where one move cannot make every change in how the faces meet
+     * on the way. Null where no part of the way is gone so: the changes can all be made in one move, the face does not
+     * go the least way, or the first change and the next lie together.
+     */
+    private fun walked(walk: FaceWalk, distance: Double): Body? {
+        val stand = walk.towards(distance)
+        stand.stopped?.let { throw FailureException(it) }
+        return if (stand.arrives && stand.done > 0.0) walk.moved(stand) else null
+    }
+
+    /**
+     * How far [face] moves along its outward normal to pass through each point its [body] turns at: its vertices and,
+     * for a flat face, where its edges turn back along the normal, as a hole's rim does where the face comes to touch it.
+     */
+    fun passingsOf(body: Body, face: Face): List<Double> {
+        val turns = (face.surface as? Plane)?.frame?.z?.let { normal ->
+            body.edges.flatMap { edge -> edge.extremes(normal).map(edge.curve::point) }
+        }.orEmpty()
+        val sense = if (face.forward) 1.0 else -1.0
+        return (body.vertices.map { it.position } + turns).map { sense * face.surface.signedDistance(it) }
+    }
+}

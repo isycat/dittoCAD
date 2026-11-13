@@ -5,7 +5,10 @@ import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.diagnostics.unlessDropped
+import dittocad.kernel.diagnostics.whileWanted
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
@@ -17,7 +20,6 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.over
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.round
 
 /** Bodies made from others by moving their faces: offsets, shells and drafts. */
 object Shells {
@@ -65,91 +67,79 @@ object Shells {
     /**
      * [body] with its face [face] carried by [by], its surface moved whole and unturned, as a hole moved across a plate:
      * the faces round it stretch or shrink to meet it, no face is added and none is cut, and every face keeps its name.
+     * The faces that run smoothly into it go with it, whole or made anew, as [moveFace] takes them ([carriedWith]).
      */
     fun shiftFace(body: Body, face: FaceName, by: Vec3, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
         val shifted = body.faces.firstOrNull { it.name == face }
             ?: fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
         if (by.length <= tolerance.linear) return@outcomeOf body
-        val carried = carried(body, shifted, by, tolerance)
         // In steps no longer than the face's own size, so each starts its corners' search near where they end.
         val size = shifted.bounds.let { (it.max - it.min).length } * SHIFT_STEP
         val steps = kotlin.math.ceil(by.length / size).toInt().coerceAtLeast(1)
+        val worked = tolerance.over(body)
         (1..steps).fold(body) { moved, step ->
-            Resurfacing(moved, ShiftMove(carried, by / steps.toDouble(), tolerance.over(body), step < steps), tolerance).result()
+            // What goes with the face is found on the body each step leaves: a round made anew lies between its faces there.
+            val carried = carriedWith(moved, moved.faces.first { it.name == face }, by, worked)
+            val whole = carried.whole.map { it.name }.toSet()
+            Resurfacing(moved, ShiftMove(whole, by / steps.toDouble(), worked, step < steps, carried.anew), tolerance).result()
         }
     }
-
-    /** The faces a move of [face] by [by] carries whole ([carriedWith]), by name. */
-    private fun carried(body: Body, face: Face, by: Vec3, tolerance: Tolerance): Set<FaceName> =
-        carriedWith(body, face, by, tolerance.over(body)).map { it.name }.toSet()
 
     /**
      * [body] with its face [face] moved [distance] along its outward normal, out for a positive distance and in for a
      * negative one: the faces round it stretch or shrink to meet it where it now lies, no face is added and none is
      * cut, and every face keeps its name. A flat face takes with it the faces that run smoothly into it, as the rounds
-     * of the holes in it, each as it is, and the faces those run into stretch ([carriedWith]). A move that would close
-     * a face up or change how the faces meet is not built yet; [moveRange] says how far the face goes before that.
+     * of the holes in it, each as it is, and the faces those run into stretch ([carriedWith]). Where the move brings an
+     * edge of a face round it to nothing, the faces round that edge meet as they then do ([EdgeFlips], [EdgeMerges]),
+     * one such change after another ([FaceWalk]): the face goes on until it or a face round it closes up, or it runs
+     * into another, which is not built yet; [moveRange] says how far that is.
      */
-    fun moveFace(body: Body, face: FaceName, distance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
-        val moved = body.faces.firstOrNull { it.name == face }
-            ?: fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
-        val by = (moved.surface as? Plane)?.takeIf { distance != 0.0 }?.let { moved.normalAt(moved.edges.first().midpoint) * distance }
-        val carried = by?.let { carried(body, moved, it, tolerance) }.orEmpty()
-        val move = if (by != null && carried.size > 1) {
-            ShiftMove(carried, by, tolerance.over(body))
-        } else {
-            OffsetMove({ if (it.name == face) distance else 0.0 }, tolerance)
-        }
-        Resurfacing(body, move, tolerance).result()
-    }
+    fun moveFace(body: Body, face: FaceName, distance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
+        outcomeOf { FaceMoves.moved(body, face, distance, tolerance) { true } }
+
+    /**
+     * [moveFace] for as long as [going] says the body is still wanted, asked before each move begun and through each
+     * search for where two faces meet: null where it was dropped, as a move of a face no longer picked.
+     */
+    fun moveFaceWhile(
+        body: Body,
+        face: FaceName,
+        distance: Double,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+        going: () -> Boolean,
+    ): Outcome<Body>? = unlessDropped { outcomeOf { FaceMoves.moved(body, face, distance, tolerance, going) } }
 
     /**
      * How far [face] of [body] moves along its outward normal, in and out, as [moveFace] moves it: the stretch round
      * nothing over which every move succeeds, a move counting only where the moved body passes its checks, which
-     * [moveFace] already asks. Each way it steps out by a [STEPS]th of the body's size, up to the body's size, then
-     * doubles on to [FAR], stops at the first move refused, and halves between that and the last that went to
-     * [RESOLUTION] millimetres, a micrometre, finer than any size is written to. Within that last micrometre it tries,
-     * the furthest first, where the face comes to a point its body turns at ([passingsOf]) and the whole micrometre: the
-     * furthest that goes is the range's end, so a face brought to touch a hole ends exactly where they touch. At most
-     * [STEPS] runs and a few dozen more each way. A way no move is refused up to [FAR] has no end: the body's size is no
-     * limit (report 311). The least move is tried first each way: where it is refused the face does not go that way,
-     * and one move has said so.
+     * [moveFace] already asks ([MoveRange]). A way the face goes without end has no end: the body's size is no limit
+     * (report 311).
      */
-    fun moveRange(body: Body, face: FaceName, tolerance: Tolerance = Tolerance.DEFAULT): ClosedFloatingPointRange<Double> {
-        val size = body.bounds.size.length
-        fun moves(distance: Double) = moveFace(body, face, distance, tolerance) is Outcome.Done
-        val passings by lazy { body.faceNamed(face)?.let { passingsOf(body, it) }.orEmpty() }
-        fun reach(sign: Double): Double {
-            // A face that does not go the least way goes no way: one move says so, not a search for how far.
-            if (!moves(sign * RESOLUTION)) return sign * 0.0
-            val step = size / STEPS
-            val near = (1..STEPS).firstOrNull { !moves(sign * step * it) }?.let { step * (it - 1) to step * it }
-            var (good, bad) = near ?: generateSequence(size) { it * 2 }.takeWhile { it <= FAR }.zipWithNext()
-                .firstOrNull { (_, next) -> !moves(sign * next) } ?: return sign * Double.POSITIVE_INFINITY
-            while (bad - good > RESOLUTION) {
-                val middle = (good + bad) / 2
-                if (moves(sign * middle)) good = middle else bad = middle
-            }
-            // The limit itself is often a move that goes, as a face brought to touch a hole: where it comes to a point of the
-            // body within the last step, and the whole micrometre there, are tried, the furthest first.
-            val whole = round(bad / RESOLUTION) * RESOLUTION
-            val ends = (passings.map { it * sign } + whole).filter { it > good && it <= bad }.distinct().sortedDescending()
-            return sign * (ends.firstOrNull { moves(sign * it) } ?: good)
-        }
-        return reach(-1.0)..reach(1.0)
-    }
+    fun moveRange(body: Body, face: FaceName, tolerance: Tolerance = Tolerance.DEFAULT): ClosedFloatingPointRange<Double> =
+        MoveRange(body, face, tolerance) { true }.found()
 
     /**
-     * How far [face] moves along its outward normal to pass through each point its [body] turns at: its vertices and,
-     * for a flat face, where its edges turn back along the normal, as a hole's rim does where the face comes to touch it.
+     * [moveRange] for as long as [going] says the range is still wanted, asked before each move begun and through each
+     * search for where two faces meet: null where it was dropped, as the range of a face no longer picked.
      */
-    private fun passingsOf(body: Body, face: Face): List<Double> {
-        val turns = (face.surface as? Plane)?.frame?.z?.let { normal ->
-            body.edges.flatMap { edge -> edge.extremes(normal).map(edge.curve::point) }
-        }.orEmpty()
-        val sense = if (face.forward) 1.0 else -1.0
-        return (body.vertices.map { it.position } + turns).map { sense * face.surface.signedDistance(it) }
-    }
+    fun moveRangeWhile(
+        body: Body,
+        face: FaceName,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+        going: () -> Boolean,
+    ): ClosedFloatingPointRange<Double>? = unlessDropped { MoveRange(body, face, tolerance, going).found() }
+
+    /**
+     * How far [face] of [body] goes each way before the faces round it can no longer be made to meet, found from
+     * corners placed alone with no body checked: what a handle can show at once. [moveRange] ends no further unless a
+     * fillet comes off for the move, and sooner where the face runs into its body first. Null where it was dropped.
+     */
+    fun moveHorizon(
+        body: Body,
+        face: FaceName,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+        going: () -> Boolean = { true },
+    ): ClosedFloatingPointRange<Double>? = unlessDropped { MoveRange(body, face, tolerance, going).horizons() }
 
     /** What the walls of a shell's opening through a flat face are named after, beside the face. */
     private const val OPENING = "opening"
@@ -161,13 +151,6 @@ object Shells {
         is Outcome.Done -> outcome.value
         is Outcome.Failed -> throw FailureException(outcome.failure)
     }
-
-    // How finely a face's range is stepped out, as a share of its body's size, and found, in millimetres.
-    private const val STEPS = 32
-    private const val RESOLUTION = 1e-3
-
-    // How far a face's range is looked for beyond its body's size, in millimetres: a kilometre.
-    private const val FAR = 1e6
 
     // A face carried across its body goes a tenth of its own size at a time.
     private const val SHIFT_STEP = 0.1

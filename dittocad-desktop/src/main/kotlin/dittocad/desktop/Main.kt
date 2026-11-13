@@ -10,7 +10,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
 import com.isycat.compose.startup.OpeningCard
 import com.isycat.compose.ui.TitleBarWindow
 import com.isycat.compose.ui.WindowsTitleBar
@@ -25,6 +27,7 @@ import dittocad.ui.DrawingCommands
 import dittocad.ui.EngineThread
 import dittocad.ui.FilePreferences
 import dittocad.ui.FileRequest
+import dittocad.ui.ModelSurface
 import dittocad.ui.Session
 import dittocad.ui.Workspace
 import dittocad.ui.handleKey
@@ -58,12 +61,19 @@ fun main(args: Array<String>) {
     val preferences = FilePreferences(kept.resolve("preferences.properties"))
     val engine = EngineThread()
     val drawing = if (launch.gpuReadback) gpuDrawing() else surfaceDrawing({ frame }, java.awt.Color(DittoColorScheme.background.toArgb()))
-    val workspace = Workspace(null, preferences, DesktopFiles { frame }, engine, WindowsFileOpeners.here(), drawing)
+    val workspace = Workspace(null, preferences, DesktopFiles { frame }, engine, WindowsFileOpeners.here(), drawing, HidMotion.started())
+    workspace.opened = OpenTimes(kept.resolve("open-times"))::record
     launch.files.forEach { workspace.files?.request(FileRequest.OpenAt(File(it).absolutePath)) }
     card?.step(OPENING_WINDOW)
     application {
-        // Where the window was left last time, or centred the first time.
-        val state = rememberWindowStateIn(kept.resolve("window"), DpSize(1440.dp, 900.dp))
+        // Where the window was left last time, or centred the first time; a check's window opens where it is checked,
+        // off every screen, never where a person left the app's window.
+        val state = if (launch.orbitCheck != null) {
+            val (x, y) = checkPlace()
+            rememberWindowState(position = WindowPosition(x.dp, y.dp), size = DpSize(1440.dp, 900.dp))
+        } else {
+            rememberWindowStateIn(kept.resolve("window"), DpSize(1440.dp, 900.dp))
+        }
         val icon = rememberAppIcon()
         // Closing the window asks first when a part has changes not saved.
         val close = { if (workspace.documents.none(Session::dirty)) exitApplication() else workspace.quitting = true }
@@ -79,20 +89,27 @@ fun main(args: Array<String>) {
             LaunchedEffect(Unit) {
                 WindowsTitleBar.setDarkMode(window, enabled = true)
                 // The first frame has drawn by the time the second one starts.
-                repeat(2) { withFrameNanos { } }
+                withFrameNanos { }
+                // As soon as the window is there, while the start page covers the model's place (or before a file named
+                // at launch has opened): the GPU makes ready all a model's first picture and first turns need.
+                (drawing as? ModelSurface)?.warmUp()
+                withFrameNanos { }
                 card?.close()
             }
             launch.orbitCheck?.let { seconds ->
-                // The check's window is never seen and never takes the keyboard: far off every screen.
+                // The check's window is never seen and never takes the keyboard: far off every screen, or where
+                // dittocad.checkAt=x,y puts it, which must be off every screen too (just past the edge of the screen it
+                // is to be paced by: windows are paced by the screen nearest them).
                 SideEffect {
                     window.isAutoRequestFocus = false
                     window.focusableWindowState = false
-                    window.setLocation(OFF_SCREEN, OFF_SCREEN)
+                    val (x, y) = checkPlace()
+                    window.setLocation(x, y)
                 }
                 LaunchedEffect(Unit) {
                     // The window closes however the check ends: one that failed never stays on the screen.
                     try {
-                        orbitCheck(workspace, seconds, window)
+                        orbitCheck(workspace, seconds, window) { (drawing as? ModelSurface)?.warmed ?: true }
                     } finally {
                         exitApplication()
                     }

@@ -16,7 +16,7 @@ import kotlin.test.assertEquals
  */
 @OptIn(ExperimentalTestApi::class)
 class TerminologyTest {
-    private fun misworded(text: String) = NEVER.filter { Regex("\\b$it\\b", RegexOption.IGNORE_CASE).containsMatchIn(text) }
+    private fun misworded(text: String) = NEVER_WORDS.filter { Regex("\\b$it\\b", RegexOption.IGNORE_CASE).containsMatchIn(text) }
 
     /** Every text and content description the window shows now, in every popup too. */
     private fun ComposeUiTest.shown(): List<String> = onAllNodes(isRoot()).fetchSemanticsNodes().flatMap { root ->
@@ -49,13 +49,11 @@ class TerminologyTest {
         }.distinct()
         assertEquals(emptyList(), bad)
     }
-
-    private companion object {
-        // The never-used words of docs/terminology.md that are never right in any sense a user reads.
-        val NEVER = listOf(
-            "body", "bodies", "solid body", "feature", "features", "datum", "datums", "subtract", "subtraction", "union",
-            "join", "merge", "toolbar", "ribbon", "timeline", "history", "workspace", "press-pull", "transform",
-            "translate", "reference geometry", "blend", "error",
-        )
-    }
 }
+
+/** The never-used words of docs/terminology.md that are never right in any sense a user reads. */
+internal val NEVER_WORDS = listOf(
+    "body", "bodies", "solid body", "feature", "features", "datum", "datums", "subtract", "subtraction", "union",
+    "join", "merge", "toolbar", "ribbon", "timeline", "history", "workspace", "press-pull", "transform",
+    "translate", "reference geometry", "blend", "error",
+)

@@ -1,0 +1,33 @@
+package dittocad.ui
+
+import dittocad.model.document.BlendFeature
+import dittocad.model.document.BlendShape
+import dittocad.model.document.EdgeReference
+import dittocad.model.document.FaceReference
+import dittocad.model.document.FeatureId
+
+/**
+ * Drags the press-pull handle the one face picked shows [by] millimetres further, as the pointer dragging it does;
+ * false where the selection shows no such handle.
+ */
+fun Session.dragPickedFace(by: Double): Boolean {
+    val (feature, handles) = handlesShown(this) ?: return false
+    val handle = handles.singleOrNull() ?: return false
+    dragTo(feature, handle.drag(handle.length + by) ?: return false)
+    return true
+}
+
+/**
+ * Chamfers [size] the first edge the one face picked shares with another face of its volume, as the chamfer command
+ * does on a picked edge; its feature, or null where the selection is no face with such an edge.
+ */
+fun Session.chamferPickedEdge(size: String): FeatureId? {
+    val face = (view.selection as? Selection.Faces)?.faces?.singleOrNull() ?: return null
+    val body = view.shown.body(face.body)?.body ?: return null
+    val beside = body.faces.firstOrNull { other -> other !== face.face && other.edges.any { it in face.face.edges } } ?: return null
+    val edge = EdgeReference(FaceReference(face.face.name.value), FaceReference(beside.name.value))
+    // By its own id, never by its place: one that fails as it is made is not kept (report 308), and the part's last
+    // feature is then another (report 406).
+    val made = add("Chamfer", BlendFeature(listOf(edge), size, BlendShape.CHAMFER, chain = true))
+    return made.takeIf { part.featureOrNull(it)?.definition is BlendFeature }
+}

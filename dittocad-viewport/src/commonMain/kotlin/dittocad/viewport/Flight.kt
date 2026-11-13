@@ -1,0 +1,61 @@
+package dittocad.viewport
+
+import dittocad.kernel.math.Vec3
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.sign
+
+/** What pushing a six-axis controller's cap moves: the model, as a mouse drag does, or the camera, the other way. */
+enum class FlightMode { MOVES_MODEL, MOVES_CAMERA }
+
+/**
+ * How a six-axis controller moves the view: [mode], how fast it pans and zooms and how fast it turns, as multiples of
+ * the usual speed, whether only the axis pushed furthest counts, and which motions go the other way.
+ */
+data class Flight(
+    val mode: FlightMode = FlightMode.MOVES_MODEL,
+    val panZoomSpeed: Double = 1.0,
+    val turnSpeed: Double = 1.0,
+    val dominantOnly: Boolean = false,
+    val reversePan: Boolean = false,
+    val reverseZoom: Boolean = false,
+    val reverseTurn: Boolean = false,
+) {
+    companion object {
+        /** At full push and the usual speed: radians turned, view heights panned and e-folds of distance zoomed a second. */
+        const val TURN_RATE = PI
+        const val PAN_RATE = 1.0
+        const val ZOOM_RATE = 1.5
+    }
+}
+
+/**
+ * Moved as [motion], held for [seconds], moves the view, turning and zooming about [pivot], which stays where it is on
+ * the screen. The camera has no roll, so it turns as a turntable does: twisting the cap turns about the vertical,
+ * tilting it towards the user or away tilts the view, and tilting it sideways does nothing. As the model moves: the cap
+ * to the right moves it right, up moves it up, away zooms out, clockwise seen from above turns it clockwise seen from
+ * above, and towards the user tilts its top towards the user.
+ */
+fun Camera.flown(motion: SixAxis, seconds: Double, pivot: Vec3, flight: Flight = Flight()): Camera {
+    val pushed = MotionAxis.entries.fold(SixAxis.STILL) { m, axis -> m.with(axis, beyondDeadZone(motion[axis])) }
+        .let { if (flight.dominantOnly) dominant(it) else it }
+    val sense = if (flight.mode == FlightMode.MOVES_MODEL) 1.0 else -1.0
+    val turn = sense * (if (flight.reverseTurn) -1.0 else 1.0) * Flight.TURN_RATE * flight.turnSpeed * seconds
+    val pan = sense * (if (flight.reversePan) -1.0 else 1.0) * Flight.PAN_RATE * flight.panZoomSpeed * seconds
+    val zoom = sense * (if (flight.reverseZoom) -1.0 else 1.0) * Flight.ZOOM_RATE * flight.panZoomSpeed * seconds
+    val turned = if (pushed.rz == 0.0 && pushed.rx == 0.0) this else orbitedAbout(pivot, pushed.rz * turn, pushed.rx * turn)
+    // Panned in view heights at the target: as a drag in a view one pixel tall.
+    val panned = if (pushed.tx == 0.0 && pushed.tz == 0.0) turned else turned.panned(pushed.tx * pan, pushed.tz * pan, 1)
+    if (pushed.ty == 0.0) return panned
+    val factor = exp(-pushed.ty * zoom)
+    return panned.copy(target = pivot + (panned.target - pivot) * factor, distance = panned.distance * factor)
+}
+
+// Past the dead zone, scaled so a push grows from zero at its edge to one at full push.
+private fun beyondDeadZone(value: Double): Double =
+    if (abs(value) < SixAxis.DEAD_ZONE) 0.0 else sign(value) * (abs(value) - SixAxis.DEAD_ZONE) / (1 - SixAxis.DEAD_ZONE)
+
+// The axis pushed furthest alone; sideways tilt moves nothing, so it never wins.
+private fun dominant(motion: SixAxis): SixAxis =
+    MotionAxis.entries.filter { it != MotionAxis.RY }.maxBy { abs(motion[it]) }.let { SixAxis.STILL.with(it, motion[it]) }

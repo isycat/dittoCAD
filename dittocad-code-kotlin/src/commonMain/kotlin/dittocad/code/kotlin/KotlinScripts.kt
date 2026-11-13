@@ -159,6 +159,9 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
     override fun inputNames(source: String): List<String> =
         ScriptSource.read(source).valueOrNull()?.declarations.orEmpty().filter { it.declarer == Declarer.FACE }.map { it.name }
 
+    override fun sketchNames(source: String): List<String> =
+        ScriptSource.read(source).valueOrNull()?.declarations.orEmpty().filter { it.declarer == Declarer.SKETCH }.map { it.name }
+
     override fun withControl(source: String, id: ControlId, value: ControlValue): Checked<String> {
         val read = when (val checked = ScriptSource.read(source)) {
             is Checked.Rejected -> return checked

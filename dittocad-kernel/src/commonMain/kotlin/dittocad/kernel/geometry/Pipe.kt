@@ -30,6 +30,8 @@ data class Pipe(val spine: Curve, val radius: Double, val reference: Surface, va
 
     override val periodU: Double? get() = spine.period
 
+    override val periodV: Double get() = TWO_PI
+
     /** The ball's radius at [u]. */
     fun radiusAt(u: Double): Double = radius + rate * u
 

@@ -108,6 +108,14 @@ internal fun Session.withInput(definition: FeatureDefinition, input: Input, on: 
  * operation's targets, a blend's, shell's or draft's faces, a blend's volumes and those it made, a repeat's source.
  */
 fun Session.contextFaces(): List<FaceKey> {
+    // Asked each time the viewport composes, as on each frame of a turn: worked out once for the scene, the part, its
+    // evaluation and the context as they are.
+    val key = listOf(view.shown, part, evaluation, view.inContext)
+    view.contextLast?.takeIf { it.first == key }?.let { return it.second }
+    return contextFacesOf().also { view.contextLast = key to it }
+}
+
+private fun Session.contextFacesOf(): List<FaceKey> {
     val feature = view.inContext?.feature ?: return emptyList()
     val definition = definitionOf(feature)
     val targets = definition?.targets?.let { evaluation.targetsOf(feature)?.targets.orEmpty().map { it.value }.toSet() }.orEmpty()

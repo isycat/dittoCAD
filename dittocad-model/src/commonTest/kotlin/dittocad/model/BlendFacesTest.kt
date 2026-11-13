@@ -100,4 +100,27 @@ class BlendFacesTest {
         val outcome = Evaluator().evaluate(missing).outcomes.values.last()
         assertTrue(outcome is FeatureOutcome.Failed, "a blend of no face there fails: $outcome")
     }
+
+    /**
+     * A blend with its tangent chain (format 69) picked on one straight edge of a top rounded at one corner: it goes on
+     * round the corner's arc to the next straight edge, as picking all three would; without it the edge alone is blended
+     * (report 396).
+     */
+    @Test
+    fun aBlendWithItsChainFollowsTheEdgesItRunsOnInto() {
+        val rounded = block.adding(
+            "corner",
+            BlendFeature(listOf(EdgeReference(FaceReference("F1.side0"), FaceReference("F1.side1"))), "5 mm"),
+        ).first
+        val arcFace = evaluate(rounded).bodies.getValue(BodyId("F1")).faces.single { it.name.value.startsWith("F2") }.name.value
+        val first = EdgeReference(FaceReference("F1.side0"), top)
+        val three = listOf(first, EdgeReference(FaceReference("F1.side1"), top), EdgeReference(FaceReference(arcFace), top))
+        val chained = rounded.blending(BlendFeature(listOf(first), "1 mm", chain = true))
+        assertNear(volume(rounded.blending(BlendFeature(three, "1 mm"))), volume(chained), "the edge and those it runs on into")
+        val alone = volume(rounded.blending(BlendFeature(listOf(first), "1 mm")))
+        assertTrue(volume(chained) < alone, "the chain takes more than the edge alone: ${volume(chained)}, $alone")
+        val text = DocumentFormat.encode(Document.of(chained))
+        assertTrue("\"chain\"" in text, "a chain is written")
+        assertEquals(chained, DocumentFormat.decode(text).parts.single())
+    }
 }

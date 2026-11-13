@@ -14,12 +14,33 @@ import kotlin.jvm.JvmInline
 @JvmInline
 value class FeatureId(val value: String) : Comparable<FeatureId> {
     /** The number in the id, so F10 sorts after F9. */
-    private val ordinal: Int get() = value.drop(1).toIntOrNull() ?: Int.MAX_VALUE
+    private val ordinal: Int get() = ordinalIn(value, value.length)
 
-    override fun compareTo(other: FeatureId): Int = compareValuesBy(this, other, { it.ordinal }, { it.value })
+    override fun compareTo(other: FeatureId): Int =
+        ordinal.compareTo(other.ordinal).let { if (it != 0) it else value.compareTo(other.value) }
 
     override fun toString(): String = value
 }
+
+/** Where the id of the element that made the volume named [value] ends: at its first separator, or with it. */
+private fun creatorEnd(value: String): Int = value.indexOf('/').let { if (it < 0) value.length else it }
+
+/**
+ * The number [id] carries after its first letter and before [end], as [String.toIntOrNull] reads it, or the largest
+ * there is where it carries none: read in place where it is plain digits, which ids made here always are.
+ */
+private fun ordinalIn(id: String, end: Int): Int {
+    var number = 0
+    for (index in 1 until end) {
+        val digit = id[index] - '0'
+        if (digit !in 0..9 || index > MOST_DIGITS) return id.substring(1, end).toIntOrNull() ?: Int.MAX_VALUE
+        number = number * TEN + digit
+    }
+    return if (end > 1) number else Int.MAX_VALUE
+}
+
+private const val MOST_DIGITS = 9
+private const val TEN = 10
 
 /** A part's identity in its document: assigned once, never reused, kept through every edit and every save. */
 @Serializable
@@ -70,7 +91,15 @@ val AT_ORIGIN = listOf("0 mm", "0 mm", "0 mm")
 value class BodyId(val value: String) : Comparable<BodyId> {
     val creator: FeatureId get() = FeatureId(value.substringBefore('/'))
 
-    override fun compareTo(other: BodyId): Int = compareValuesBy(this, other, { it.creator }, { it.value })
+    // As its creator's id, then its own: read off the two in place, since volumes are put in order at every step.
+    override fun compareTo(other: BodyId): Int {
+        val end = creatorEnd(value)
+        val otherEnd = creatorEnd(other.value)
+        val byNumber = ordinalIn(value, end).compareTo(ordinalIn(other.value, otherEnd))
+        if (byNumber != 0) return byNumber
+        val byCreator = if (end == value.length && otherEnd == other.value.length) 0 else creator.value.compareTo(other.creator.value)
+        return if (byCreator != 0) byCreator else value.compareTo(other.value)
+    }
 
     override fun toString(): String = value
 
@@ -791,8 +820,10 @@ data class Document(
         // on how far parts slide or turn, version 60 joints perpendicular, tangent and fixed, and version 61 drawings: views
         // of a part on a sheet, made again from the part each time, with dimensions naming its edges; version 62
         // joint ends at a part's or an element's origin, version 63 stops held at a size between them, version 64 where
-        // a drawing's dimension was dragged to, version 65 what a drawing's title block says.
-        const val VERSION = 65
+        // a drawing's dimension was dragged to, version 65 what a drawing's title block says, and version 67 the sketches a
+        // code feature extrudes the regions of, bound to its sketch inputs; version 68 faces deleted from a solid, the gap healed,
+        // and version 69 a blend that follows the edges its edges run on into smoothly.
+        const val VERSION = 69
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

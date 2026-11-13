@@ -1,9 +1,14 @@
 package dittocad.desktop
 
 import androidx.compose.runtime.withFrameNanos
+import dittocad.model.document.BlendFeature
+import dittocad.model.document.FeatureId
 import dittocad.ui.Session
 import dittocad.ui.Tab
 import dittocad.ui.Workspace
+import dittocad.ui.chamferPickedEdge
+import dittocad.ui.update
+import dittocad.viewport.FaceKey
 import kotlinx.coroutines.delay
 import java.awt.Component
 import java.awt.Frame
@@ -12,6 +17,15 @@ import java.awt.event.MouseEvent
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
+
+/** Bodies of a part tried for a chamfer before the next part is. */
+private const val CHAMFER_BODIES = 5
+
+/** The chamfer the check makes, and the sizes it is dragged through, in millimetres. */
+private const val CHAMFER_FIRST = "0.2 mm"
+private const val CHAMFER_SMALLEST = 0.2
+private const val CHAMFER_STEP = 0.05
+private const val CHAMFER_SIZES = 20
 
 /** How long the orbit check waits after its file has opened before it turns the view. */
 private const val SETTLE_MILLIS = 4000L
@@ -56,7 +70,7 @@ private const val LOW_SHARE = 0.99
  * and never takes the keyboard. The frames the GPU showed are printed
  * each second, with the longest wait between two (dittocad.frameStats).
  */
-internal suspend fun orbitCheck(workspace: Workspace, seconds: Int, window: Frame) {
+internal suspend fun orbitCheck(workspace: Workspace, seconds: Int, window: Frame, warmed: () -> Boolean) {
     val limit = seconds * NANOS_IN_SECOND
     // A large file takes long to open: its frames are measured until it has, and what it evaluates has settled.
     val opened = System.nanoTime()
@@ -64,15 +78,23 @@ internal suspend fun orbitCheck(workspace: Workspace, seconds: Int, window: Fram
         (workspace.front == null || workspace.files?.opening == true || workspace.front?.evaluating == true) &&
             System.nanoTime() - opened < OPEN_NANOS
     }
+    // As the app starts on its start page and is warmed up before a file is opened: the file named here opens at once.
+    val warming = System.nanoTime()
+    paced("warming up") { !warmed() && System.nanoTime() - warming < OPEN_NANOS }
     val session = checkNotNull(workspace.front) { "--orbit-check needs a file to open" }
+    // The screen the window is paced by: the one nearest it, off-screen as it is.
+    val output = window.graphicsConfiguration.device
+    println("orbit check: the window is at ${window.x}, ${window.y}, by ${output.iDstring}, ${output.displayMode.refreshRate} Hz")
     val turn = { _: Int -> session.view.camera = session.view.camera.orbited(ORBIT_STEP, 0.0) }
     paced("first turn after opening", limit, turn)
     delay(SETTLE_MILLIS)
     // The window stays off every screen: it is made the size of the screen and put back, never maximised onto it.
     val asOpened = window.size
     val screen = window.graphicsConfiguration.bounds.size
+    // It grows upwards, its bottom edge kept: a window just past a screen's top edge stays off it.
+    val bottom = window.y + window.height
     listOf("as opened" to asOpened, "the size of the screen" to screen, "put back" to asOpened).forEach { (name, size) ->
-        window.size = size
+        window.setBounds(window.x, bottom - size.height, size.width, size.height)
         paced("turning, $name (${window.width} x ${window.height})", limit, turn)
     }
     val target = checkNotNull(findLayer(window)) { "the window has no layer to point at" }.canvas
@@ -80,11 +102,52 @@ internal suspend fun orbitCheck(workspace: Workspace, seconds: Int, window: Fram
         val factor = if (frame / ZOOM_FRAMES % 2 == 0) ZOOM_FACTOR else ZOOM_FACTOR.pow(-1)
         session.view.camera = session.view.camera.zoomed(factor, target.width * HALF, target.height * HALF, target.width, target.height)
     }
-    pointerChecks(workspace, session, target, limit)
+    pointerChecks(workspace, session, target, limit, turn)
+}
+
+/**
+ * A chamfer made as a person makes one: a part opened, a face of it picked and the chamfer asked for on one of its
+ * edges; the first part, body and face that take one. Null where none does.
+ */
+private suspend fun chamferInSomePart(session: Session): FeatureId? {
+    for (part in session.document.parts) {
+        session.view.enterPart(part.id)
+        withFrameNanos { }
+        val scene = session.view.shown
+        for (shown in scene.bodies.filter { session.view.drawing.partOf(it.id) == part.id }.take(CHAMFER_BODIES)) {
+            val faces = shown.body.faces
+            val face = faces.firstOrNull { f -> faces.any { o -> o !== f && o.edges.any { it in f.edges } } } ?: continue
+            session.view.select(FaceKey(shown.id, face))
+            session.chamferPickedEdge(CHAMFER_FIRST)?.let { return it }
+        }
+    }
+    return null
+}
+
+/**
+ * A chamfer on an edge of a face of the model, its size changed every other frame while the view turns, as its
+ * handle is dragged: every frame has something new to show, so a refresh it misses is one the app could not keep up
+ * with. Skipped where the picked face has no edge to chamfer.
+ */
+private suspend fun chamferCheck(session: Session, limit: Long, turn: (Int) -> Unit) {
+    val chamfer = chamferInSomePart(session)
+    if (chamfer == null) {
+        println("orbit check: no chamfer, as no part took one on an edge of its first faces")
+        return
+    }
+    paced("editing a chamfer while turning", limit) { frame ->
+        turn(frame)
+        if (frame % 2 == 0) {
+            val size = CHAMFER_SMALLEST + CHAMFER_STEP * (frame / 2 % CHAMFER_SIZES)
+            session.update(chamfer) { feature ->
+                (feature.definition as? BlendFeature)?.let { feature.copy(definition = it.copy(size = "%.2f mm".format(size))) } ?: feature
+            }
+        }
+    }
 }
 
 /** The checks that move the pointer over [target], and the switch of tab. */
-private suspend fun pointerChecks(workspace: Workspace, session: Session, target: Component, limit: Long) {
+private suspend fun pointerChecks(workspace: Workspace, session: Session, target: Component, limit: Long, turn: (Int) -> Unit) {
     val held = InputEvent.BUTTON1_DOWN_MASK
     val left = MouseEvent.BUTTON1
     val none = MouseEvent.NOBUTTON
@@ -107,6 +170,7 @@ private suspend fun pointerChecks(workspace: Workspace, session: Session, target
             mouse(MouseEvent.MOUSE_CLICKED, at, 0, left)
         }
     }
+    chamferCheck(session, limit, turn)
     val part = workspace.tabs.firstOrNull { it is Tab.Part && it.session === session }
     if (part != null) {
         paced("switching to the start page and back", limit) { frame ->

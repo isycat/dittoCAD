@@ -110,7 +110,7 @@ class CuttingPlaneTest {
         val far = ConstructionFeature(Datum.Plane(SketchPlane.YZ, listOf("50 mm", "0 mm", "0 mm")), Cutting())
         val evaluation = evaluate(part(block(), far))
         assertEquals(setOf(source), evaluation.bodies.keys)
-        assertEquals(listOf(TargetReason.APART), evaluation.targetsOf(FeatureId("F2"))?.decisions?.map { it.reason })
+        assertEquals(emptyList(), evaluation.targetsOf(FeatureId("F2"))?.decisions?.map { it.reason }, "what it passes by is not recorded")
     }
 
     @Test

@@ -25,15 +25,19 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +72,7 @@ import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceConstraintKind
+import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
@@ -101,6 +106,7 @@ import dittocad.model.document.TurnAxis
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.Problem
+import dittocad.model.evaluation.TargetReason
 import dittocad.model.evaluation.cuts
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.length
@@ -135,22 +141,26 @@ const val DOCUMENT = "Document"
 
 /**
  * The inspector: what is selected, or with nothing selected the part. A feature shows its definition, every number in
- * the one number field, its targets and why each was chosen, its order, and what failed; a face shows the feature that
+ * the one number field, the volumes it acts on, and what failed; a face shows the feature that
  * made it; a body, what it is made of.
  */
 @Composable
 fun InspectorContent(session: Session) {
+    SideEffect { PanelWork.seen("InspectorContent") }
     // What was just made opens the value it is made around here, where the model does not show it.
     val opening = session.view.opening?.takeIf {
         it.onModel == false
     }?.let { InspectorOpening(it.field.label) { session.view.opening = null } }
-    CompositionLocalProvider(LocalOpening provides opening) { Inspected(session) }
+    // The model answers a pick in the frame it is made; what is said about it here follows in the next.
+    val selection = aFrameLater { session.view.selection }
+    CompositionLocalProvider(LocalOpening provides opening) { Inspected(session, selection) }
 }
 
 @Composable
-private fun Inspected(session: Session) {
+private fun Inspected(session: Session, selection: Selection) {
+    SideEffect { PanelWork.seen("Inspected") }
     HintedColumn(MaterialTheme.colorScheme.surfaceContainer, Modifier.padding(horizontal = 14.dp)) {
-        when (val selection = session.view.selection) {
+        when (selection) {
             Selection.Empty -> if (session.view.inPart) PartInspector(session, session.active) else DocumentInspector(session)
             is Selection.Part -> PartInspector(session, selection.id)
             is Selection.Feature -> session.part.featureOrNull(selection.id)?.let { FeatureInspector(session, it) }
@@ -283,7 +293,8 @@ private fun ElementInspector(session: Session, element: Element) {
     SnapLinksSection(session, session.active, HandleOwner.Element(element.id))
     Heading("Made of")
     val elements = part.elements.filter { it.parent == element.id }
-    val features = part.features.filter { it.element == element.id }
+    val made = part.features.mapTo(HashSet()) { it.id }
+    val features = part.features.filter { it.element == element.id && editedBy(it) !in made }
     elements.forEach { inner ->
         ContentRow(inner.name, "element") { session.view.select(Selection.Element(inner.id)) }
     }
@@ -306,15 +317,13 @@ private fun ContentRow(name: String, kind: String, onClick: () -> Unit) {
 /** [feature]'s definition to edit; its name too where it is [named]: selected itself, not reached through a face. */
 @Composable
 private fun FeatureInspector(session: Session, feature: Feature, named: Boolean = true) {
-    if (named) NameField(feature.name) { session.update(feature.id) { current -> current.copy(name = it) } }
-    // What can be done to it, small and under its name, before what defines it (report 373).
-    InspectorButtons {
-        // Into the feature's own edit context, as a double click on it goes (report 359).
-        opening(session, Selection.Feature(feature.id))?.let { open -> EditAction(open) }
-        SuppressAction(feature.suppressed) { session.update(feature.id) { it.copy(suppressed = !feature.suppressed) } }
-        DeleteButton { session.delete(feature.id) }
-    }
-    (session.evaluation.outcomes[feature.id] as? FeatureOutcome.Failed)?.let { FailureCard(session.failureOf(it.problem)) }
+    SideEffect { PanelWork.seen("FeatureInspector") }
+    // What stands under here is given the feature's id and the one thing of it each shows, never the feature whole:
+    // a number of it edited every frame, as a drag does, composes again only what shows that number.
+    val id = feature.id
+    if (named) NameField(feature.name) { session.update(id) { current -> current.copy(name = it) } }
+    FeatureButtons(session, id, feature.suppressed)
+    watched(session, id) { session.evaluation.outcomes[id] as? FeatureOutcome.Failed }?.let { FailureCard(session.failureOf(it.problem)) }
     if (feature.suppressed) Caption("Suppressed", Modifier.padding(vertical = 4.dp))
     when (val definition = feature.definition) {
         is ExtrudeFeature -> ExtrudeEditor(session, feature.id, definition)
@@ -333,38 +342,56 @@ private fun FeatureInspector(session: Session, feature: Feature, named: Boolean 
         is FaceConstraintFeature -> FaceConstraintEditor(session, feature.id, definition)
         is ConstructionFeature -> ConstructionEditor(session, feature.id, definition)
         is ImportedFeature -> ImportedEditor(session, feature.id, definition)
+        is FaceDeleteFeature -> FaceDeleteEditor(session, definition)
     }
+    FaceEdits(session, feature.id)
     // What a feature leaves in pieces that do not touch goes on as one volume, or as one per piece.
     if (feature.definition !is SketchFeature && feature.definition !is ConstructionFeature) {
         // A sweep of separate regions comes apart as a sweep each in a composed element, never as pieces within it (316).
-        Choice("Pieces", listOf(false, true), feature.apart, { if (it) "Separate" else "Together" }) { apart ->
-            if (apart &&
-                session.regionGroupsOf(feature.id) != null
-            ) {
-                session.splitByRegions(feature.id)
-            } else {
-                session.setApart(feature.id, apart)
-            }
+        Choice("Pieces", PIECES, feature.apart, { if (it) "Separate" else "Together" }) { apart ->
+            if (apart && session.regionGroupsOf(id) != null) session.splitByRegions(id) else session.setApart(id, apart)
         }
     }
-    VolumeColourRow(session, feature)
-    LinksSection(session, feature.id)
+    VolumeColourRow(session, id, feature.colour)
+    LinksSection(session, id)
 }
+
+/** Whether a feature's pieces stay together or go on apart. */
+private val PIECES = listOf(false, true)
+
+/** What can be done to [feature], small and under its name, before what defines it (report 373). */
+@Composable
+private fun FeatureButtons(session: Session, feature: FeatureId, suppressed: Boolean) {
+    InspectorButtons {
+        // Into the feature's own edit context, as a double click on it goes (report 359).
+        opening(session, Selection.Feature(feature))?.let { open -> EditAction(open) }
+        SuppressAction(suppressed) { session.update(feature) { it.copy(suppressed = !suppressed) } }
+        DeleteButton { session.delete(feature) }
+    }
+}
+
+/**
+ * What [read] finds in [session], read so that only a change of what it finds composes its reader again: an
+ * evaluation made anew every frame of a drag that leaves this as it was composes nothing.
+ */
+@Composable
+private fun <T> watched(session: Session, vararg keys: Any?, read: () -> T): T =
+    remember(session, *keys) { derivedStateOf(structuralEqualityPolicy(), read) }.value
 
 /**
  * The colour of the volumes [feature] makes: the user's choice, or else its group's, what a file gave them or the view's
  * own. A feature that makes no volume has none.
  */
 @Composable
-private fun VolumeColourRow(session: Session, feature: Feature) {
-    val body = session.evaluation.bodies.keys.firstOrNull { it.creator == feature.id } ?: return
+private fun VolumeColourRow(session: Session, feature: FeatureId, colour: String?) {
+    val body = watched(session, feature) { session.evaluation.bodies.keys.firstOrNull { it.creator == feature } } ?: return
     val group = session.painting.groupOf(body)
-    val given = if (group == null) session.evaluation.givenColours[body]?.body else null
+    val given = if (group == null) watched(session, body) { session.evaluation.givenColours[body]?.body } else null
     // Where the user chose one, what shows without it matters only to say where it would come from.
     val shown = given ?: session.painting.paletteOf(body).let { Colour(it.red, it.green, it.blue) }
     ColourRow(
         "Colour",
-        feature.colour?.let(Colour::of),
+        colour?.let(Colour::of),
         shown,
         when {
             group != null -> "the group's"
@@ -373,7 +400,7 @@ private fun VolumeColourRow(session: Session, feature: Feature) {
         },
         session::beginGesture,
         session::endGesture,
-    ) { picked -> session.update(feature.id) { it.copy(colour = picked?.hex) } }
+    ) { picked -> session.update(feature) { it.copy(colour = picked?.hex) } }
 }
 
 /** The colour of [face]: the user's choice, kept by the feature that made its volume, or else its volume's. */
@@ -636,11 +663,12 @@ private fun ShellEditor(session: Session, feature: FeatureId, definition: ShellF
 /** A solid read from a file: the file it came from, where it was moved, and what the check found wrong with it. */
 @Composable
 private fun ImportedEditor(session: Session, feature: FeatureId, definition: ImportedFeature) {
-    val outcome = session.evaluation.outcomes[feature]
+    val outcome = watched(session, feature) { session.evaluation.outcomes[feature] }
     ReadOnlyRow("From", definition.file)
     // A placed solid of a file moves by its origin from where the file puts it; a whole file's solids stand as it puts them.
     if (definition.placing != null) {
-        val check = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
+        val inScope = watched(session) { session.evaluation.parameters.inScope }
+        val check = remember(inScope) { expressionCheck(inScope, Dimension.LENGTH) }
         XyzField("Moved by", definition.origin, check) { index, written ->
             session.dragTo(feature, listOf(Change(Target.Origin(index), written)))
         }
@@ -648,8 +676,8 @@ private fun ImportedEditor(session: Session, feature: FeatureId, definition: Imp
         (outcome as? FeatureOutcome.Done)?.let { ReadOnlyRow("Volumes", "${it.created.size}") }
     }
     if (outcome !is FeatureOutcome.Failed) {
-        session.evaluation.problems.filter {
-            it.feature == feature
+        watched(session, feature) {
+            session.evaluation.problems.filter { it.feature == feature }
         }.forEach { FailureCard(session.failureOf(it)) }
     }
 }
@@ -715,6 +743,35 @@ private fun turnAxisName(session: Session, axis: TurnAxis): String = when (axis)
     is TurnAxis.OfFace -> "Axis of ${Names.ofFace(session.part, axis.face.value)}"
     is TurnAxis.Principal -> axis.axis.name
     is TurnAxis.Construction -> session.part.features.firstOrNull { it.id == axis.feature }?.name ?: axis.feature.value
+}
+
+/**
+ * The edits made in place to the volume [maker] made, each with what defines it: its faces moved, turned or drafted,
+ * the volume changed where it is and listed as itself (report 384).
+ */
+@Composable
+private fun FaceEdits(session: Session, maker: FeatureId) {
+    val edits = session.part.faceEditsOf(maker)
+    if (edits.isEmpty()) return
+    Heading("Face edits")
+    edits.forEach { edit ->
+        (session.evaluation.outcomes[edit.id] as? FeatureOutcome.Failed)?.let { FailureCard(session.failureOf(it.problem)) }
+        when (val definition = edit.definition) {
+            is FaceMoveFeature -> FaceMoveEditor(session, edit.id, definition)
+            is FaceTurnFeature -> FaceTurnEditor(session, edit.id, definition)
+            is DraftFeature -> DraftEditor(session, edit.id, definition)
+            is FaceConstraintFeature -> FaceConstraintEditor(session, edit.id, definition)
+            is FaceDeleteFeature -> FaceDeleteEditor(session, definition)
+            else -> Caption(edit.name)
+        }
+        InspectorButtons { DeleteButton { session.delete(edit.id) } }
+    }
+}
+
+/** Faces deleted from a solid, the gap healed: the faces it took out. */
+@Composable
+private fun FaceDeleteEditor(session: Session, definition: FaceDeleteFeature) {
+    Caption("Deleted ${definition.faces.joinToString { Names.ofFace(session.part, it.value) }}")
 }
 
 /**
@@ -958,7 +1015,10 @@ private fun axisName(axis: RevolveAxis): String = when (axis) {
     is RevolveAxis.Fixed -> "Fixed"
 }
 
-/** A blend: rounded or flat, and its size, a fillet's radius or a chamfer's distance along each face. */
+/**
+ * A blend: rounded or flat, its size, a fillet's radius or a chamfer's distance along each face, and whether it takes
+ * in the edges its edges run on into smoothly.
+ */
 @Composable
 private fun BlendEditor(session: Session, feature: FeatureId, definition: BlendFeature) {
     val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
@@ -968,6 +1028,9 @@ private fun BlendEditor(session: Session, feature: FeatureId, definition: BlendF
     NumberField(if (definition.shape == BlendShape.FILLET) "Radius" else "Distance", definition.size, length, { written ->
         session.update(feature) { it.copy(definition = definition.copy(size = written)) }
     })
+    Choice("Tangent edges", listOf(true, false), definition.chain, { if (it) "Included" else "Left out" }) { chosen ->
+        session.update(feature) { it.copy(definition = definition.copy(chain = chosen)) }
+    }
     // What it blends, each kind always shown, so a pick of one kind moves none of them.
     ReadOnlyRow("Edges", "${definition.edges.size}")
     ReadOnlyRow("Faces", "${definition.faces.size}")
@@ -1003,31 +1066,33 @@ private fun OperationChoice(session: Session, feature: FeatureId, operation: Ope
     }
 }
 
-/** Why each body is or is not a target of [feature]'s [operation]; nothing for one that makes a new body. */
+/** Marks the switch of a volume an element acts on, or is kept from, by the volume's id. */
+const val ACTS_ON = "acts-on"
+
+/**
+ * The volumes [feature] acts on, found from where it stands, each with a switch that keeps it out whatever stands
+ * there; one kept out stays listed, to be let in again. Nothing for an element that makes a volume of its own, nor
+ * for a volume it neither meets nor is kept from: a part of hundreds lists the few it is about.
+ */
 @Composable
 private fun Targets(session: Session, feature: FeatureId, targets: TargetScope?) {
-    val scope = targets ?: return
-    val resolution = session.evaluation.targetsOf(feature)
-    Heading("Targets")
-    if (resolution == null) {
-        Caption("Found from the geometry once the feature applies")
-        return
-    }
-    val excluded = scope.exclude
-    Caption("Found from the geometry")
-    resolution.decisions.forEach { decision ->
+    if (targets == null) return
+    val rows = session.evaluation.targetsOf(feature)?.decisions.orEmpty().filter { it.included || it.reason == TargetReason.EXCLUDED }
+    if (rows.isEmpty()) return
+    Heading("Volumes")
+    rows.forEach { decision ->
         Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
-            val color = if (decision.included) Included else MaterialTheme.colorScheme.onSurfaceVariant
             Text(
                 bodyName(session, decision.body.value),
                 style = MaterialTheme.typography.bodyMedium,
-                color = color,
-                modifier = Modifier.width(LABEL_WIDTH),
+                color = if (decision.included) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
             )
-            Caption(decision.reason.name.lowercase().replace('_', ' '), Modifier.weight(1f))
-            TextButton(onClick = { session.toggleExclude(feature, decision.body) }) {
-                Text(if (decision.body in excluded) "Include" else "Exclude")
-            }
+            Switch(
+                checked = decision.included,
+                onCheckedChange = { session.toggleExclude(feature, decision.body) },
+                modifier = Modifier.pointerTarget().testTag("$ACTS_ON:${decision.body.value}"),
+            )
         }
     }
 }
@@ -1053,6 +1118,7 @@ private fun CodeEditor(session: Session, feature: FeatureId, definition: CodeFea
     }
     Targets(session, feature, definition.operation.targets)
     FaceInputs(session, feature, definition)
+    SketchInputs(session, feature, definition)
     ControlsSection(session, feature)
     Heading("Code")
     ScriptEditor(
@@ -1131,11 +1197,13 @@ private fun BodyInspector(session: Session, body: BodyId) {
             Caption(kindOf(feature))
         }
     }
-    session.part.featureOrNull(body.creator)?.let { VolumeColourRow(session, it) }
+    session.part.featureOrNull(body.creator)?.let { VolumeColourRow(session, it.id, it.colour) }
 }
 
 @Composable
 private fun FacesInspector(session: Session, selection: Selection.Faces) {
+    SideEffect { PanelWork.inspector++ }
+    SideEffect { PanelWork.seen("FacesInspector") }
     val bodies = selection.faces.map { it.body }.distinct()
     // Several faces: what relates two of them, and what they measure together.
     if (selection.faces.size > 1) {
@@ -1155,27 +1223,32 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
             }
         }
         remember(selection.faces) { centroidOf(selection.faces) }?.let { ReadOnlyRow(CENTROID, pointText(it, Units.shown)) }
-        ReadOnlyRow("Total area", Units.shown.area(areaOf(selection.faces)))
-        ReadOnlyRow("Outline", Units.shown.length(outlineOf(selection.faces)))
+        ReadOnlyRow("Total area", Units.shown.area(remember(selection.faces) { areaOf(selection.faces) }))
+        ReadOnlyRow("Outline", Units.shown.length(remember(selection.faces) { outlineOf(selection.faces) }))
         return
     }
-    val maker = featureOf(selection)?.let { id -> session.part.featureOrNull(id) } ?: return
+    // Read so that an edit of another feature, as each frame of a drag elsewhere, composes none of this again.
+    val maker = watched(session, selection) { featureOf(selection)?.let { id -> session.part.featureOrNull(id) } } ?: return
     val face = selection.faces.singleOrNull() ?: return
     // The feature that made the face, whole and to edit, as though it were selected itself (report 358).
     FeatureInspector(session, maker, named = false)
     // Then what the face measures, to read: a number of the feature that drives one of its sizes is edited above.
     Heading("Face")
-    var side = 0
-    session.faceSizeFields(face).filter { (_, driven) -> driven == null }.forEach { (own, _) ->
-        val label = when {
-            own is Annotation.Radius -> "Radius"
-            own is Annotation.Span && own.away == null -> "Diameter"
-            // A curved face's other size runs along it: a cylinder's height.
-            face.face.surface !is Plane -> "Height"
-            else -> FACE_SIDES.getOrElse(side++) { "Size" }
+    // What it shows, its sizes' names and values, read so that an evaluation made anew, as each frame of a drag
+    // elsewhere, composes this again only where they changed.
+    watched(session, face) {
+        var side = 0
+        session.faceSizeFields(face).filter { (_, driven) -> driven == null }.map { (own, _) ->
+            val label = when {
+                own is Annotation.Radius -> "Radius"
+                own is Annotation.Span && own.away == null -> "Diameter"
+                // A curved face's other size runs along it: a cylinder's height.
+                face.face.surface !is Plane -> "Height"
+                else -> FACE_SIDES.getOrElse(side++) { "Size" }
+            }
+            label to own.text
         }
-        ReadOnlyRow(label, own.text)
-    }
+    }.forEach { (label, text) -> ReadOnlyRow(label, text) }
     // A round face: where its centre is and which way its axis runs, against the model's axes.
     remember(face) { roundOf(face) }?.let { round ->
         ReadOnlyRow(CENTRE, pointText(round.centre, Units.shown))
@@ -1183,8 +1256,8 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
     }
     FaceColourRow(session, face)
     // Any face's area and perimeter, to read: too rarely wanted to stand on the model.
-    ReadOnlyRow("Area", Units.shown.area(areaOf(listOf(face))))
-    ReadOnlyRow("Perimeter", Units.shown.length(outlineOf(listOf(face))))
+    ReadOnlyRow("Area", Units.shown.area(remember(face) { areaOf(listOf(face)) }))
+    ReadOnlyRow("Perimeter", Units.shown.length(remember(face) { outlineOf(listOf(face)) }))
 }
 
 /**
@@ -1269,3 +1342,17 @@ private val CODE_HEIGHT = 220.dp
 
 // Sweeps a pair of stops from one to the other and back, the parts moving with it.
 private const val SWEEP = "Sweep between stops"
+
+/**
+ * How often the panels composed what they show: work counted, as a test asks that a drag elsewhere composes none of it
+ * (owner rule: performance is counted in work, never in time).
+ */
+internal object PanelWork {
+    var inspector = 0L
+    var actions = 0L
+    val by = HashMap<String, Int>()
+
+    fun seen(name: String) {
+        by[name] = (by[name] ?: 0) + 1
+    }
+}

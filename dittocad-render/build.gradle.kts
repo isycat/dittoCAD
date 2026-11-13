@@ -35,6 +35,9 @@ kotlin {
 
 tasks.named<Test>("jvmTest") {
     systemProperty("java.awt.headless", "true")
+    // As the app runs: a test JVM has assertions on, and with them coroutines name every thread they resume on, which
+    // FrameAllocationTest would count as a frame's own allocation.
+    systemProperty("kotlinx.coroutines.debug", "off")
     // kool extracts its native libraries here rather than the machine's temp folder.
     systemProperty("org.lwjgl.system.SharedLibraryExtractPath", layout.buildDirectory.dir("native").get().asFile.path)
     jvmArgs("--enable-native-access=ALL-UNNAMED")

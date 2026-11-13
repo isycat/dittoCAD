@@ -85,13 +85,13 @@ class BoxTree(private val boxes: List<Aabb>) {
      * every box finds, from the few leaves that come near. [distance] is never less than the distance from [point] to
      * that box, so a node farther than the nearest found yet holds none nearer.
      */
-    fun nearest(point: Vec3, distance: (Int) -> Double): Int? {
+    fun nearest(point: Vec3, distance: IndexValue): Int? {
         var best = -1
         var bestDistance = Double.POSITIVE_INFINITY
         fun offer(i: Int) {
             // A box farther than the nearest found yet is not asked its distance: asking may cost far more than a box.
             if (gap(boxes[i], point) > bestDistance * (1 + ROUNDING)) return
-            val d = distance(i)
+            val d = distance.of(i)
             if (d < bestDistance || (d == bestDistance && i < best)) {
                 best = i
                 bestDistance = d
@@ -118,21 +118,25 @@ class BoxTree(private val boxes: List<Aabb>) {
      * The largest [value] gives among the boxes holding [point] within [margin], or null where it gives none: no list
      * is made of them, and a search asked thousands of times over finds its few without one.
      */
-    fun largest(point: Vec3, margin: Double, value: (Int) -> Double?): Double? = root?.let { largestIn(it, point, margin, value) }
+    fun largest(point: Vec3, margin: Double, value: IndexValue): Double? =
+        root?.let { largestIn(it, point, margin, value) }?.takeUnless { it.isNaN() }
 
-    private fun largestIn(node: Node, point: Vec3, margin: Double, value: (Int) -> Double?): Double? {
-        if (!node.box.contains(point, margin)) return null
+    private fun largestIn(node: Node, point: Vec3, margin: Double, value: IndexValue): Double {
+        if (!node.box.contains(point, margin)) return Double.NaN
         return when (node) {
-            is Leaf -> node.indices.fold(null) { most: Double?, index ->
-                larger(most, if (boxes[index].contains(point, margin)) value(index) else null)
+            is Leaf -> {
+                var most = Double.NaN
+                for (index in node.indices) if (boxes[index].contains(point, margin)) most = larger(most, value.of(index))
+                most
             }
             is Split -> larger(largestIn(node.low, point, margin, value), largestIn(node.high, point, margin, value))
         }
     }
 
-    private fun larger(a: Double?, b: Double?): Double? = when {
-        b == null -> a
-        a == null || b > a -> b
+    /** The larger of [a] and [b], either not a number where it was given none. */
+    private fun larger(a: Double, b: Double): Double = when {
+        b.isNaN() -> a
+        a.isNaN() || b > a -> b
         else -> a
     }
 
@@ -163,4 +167,9 @@ class BoxTree(private val boxes: List<Aabb>) {
         /** The share by which a gap computed in floating point may exceed the distance it bounds. */
         const val ROUNDING = 1e-12
     }
+}
+
+/** A number for the box of an index, asked with no number boxed: not a number where the box gives none. */
+fun interface IndexValue {
+    fun of(index: Int): Double
 }

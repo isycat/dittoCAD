@@ -13,6 +13,7 @@ import dittocad.model.document.DraftFeature
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
+import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
@@ -139,7 +140,7 @@ fun drivenSizes(
         is FaceTurnFeature,
         is CodeFeature, is MirrorFeature, is PlaneCutFeature, is SketchFeature,
         // A sweep's sizes are its sketches'.
-        is ConstructionFeature, is ImportedFeature, is SweepFeature,
+        is ConstructionFeature, is ImportedFeature, is SweepFeature, is FaceDeleteFeature,
         -> emptyList()
     }
 }

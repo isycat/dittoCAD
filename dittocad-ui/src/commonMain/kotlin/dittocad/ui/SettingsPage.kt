@@ -56,7 +56,6 @@ import com.isycat.compose.components.bringIntoViewClearOfHints
 import com.isycat.compose.ui.AppLayout
 import com.isycat.compose.ui.AppTabItem
 import com.isycat.compose.ui.TabPlacement
-import dittocad.viewport.Smoothing
 import kotlinx.coroutines.launch
 
 /** Marks each command's row in the keys settings, and the place keys are pressed to bind them. */
@@ -108,19 +107,10 @@ private fun SettingsColumn(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 private fun GeneralSettings(workspace: Workspace) = SettingsColumn {
     Heading("View")
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Ortho when orbited face-on", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(
-            checked = workspace.viewing.orthoWhenFaceOn,
-            onCheckedChange = { workspace.viewing.orthoWhenFaceOn(it, workspace.documents) },
-            modifier = Modifier.testTag(ORTHO_LOCK),
-        )
-    }
-    NumberField("Within", workspace.viewing.orthoWithin, ::orthoWithinCheck, { workspace.viewing.orthoWithin(it, workspace.documents) })
-    // How the model's edges are smoothed: off, or one of the ways the renderer has, the cheapest first.
-    PillRow(SMOOTHING_TITLE, Smoothing.entries.map { it to it.title }, workspace.viewing.smoothing, { "$SMOOTHING_TAG:${it.name}" }) {
-        workspace.viewing.smoothing = it
-        workspace.documents.forEach(workspace.viewing::applyTo)
+    ViewSettings(workspace)
+    workspace.motion?.let { input ->
+        Heading("3D mouse", Modifier.padding(top = 24.dp))
+        ThreeDMouseSettings(workspace, input)
     }
     Heading("Code", Modifier.padding(top = 24.dp))
     CodeThemeRow(workspace)
@@ -561,7 +551,3 @@ const val OFFER_FILE_TYPES_SWITCH = "offer-file-types"
 
 /** Marks the switch that locks the view to ortho on coming face-on by orbiting. */
 const val ORTHO_LOCK = "ortho-lock"
-
-/** The setting of how the model's picture is smoothed (anti-aliasing), and the tag its choices are found by. */
-private const val SMOOTHING_TITLE = "Smooth edges"
-const val SMOOTHING_TAG = "settings:smoothing"

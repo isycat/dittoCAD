@@ -1,5 +1,9 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
@@ -180,10 +184,15 @@ internal class Run(private val meeting: Meeting, val knots: List<Passing>) {
  * the three rates, not proven from the bend.
  */
 internal fun rootsOfRate(from: Pair<Double, Double>, to: Pair<Double, Double>, bend: Double, rate: (Double) -> Double): List<Double> {
+    // A turn with no bound prunes no span and ends no halving: the search would not end.
+    if (!bend.isFinite()) {
+        fail(FailureKind.LIMIT_EXCEEDED, "where a curve turns back along a direction is not found where its turning has no bound")
+    }
     val changes = (from.second <= 0.0) != (to.second <= 0.0)
     return when {
         !changes && abs(from.second) + abs(to.second) > bend -> emptyList()
-        bend <= ROOT_BEND -> if (changes) listOf(monotoneRoot(rate, from.first, to.first)) else emptyList()
+        // By the rates the change was read from: read again, a rate of next to nothing may fall the other side of it.
+        bend <= ROOT_BEND -> if (changes) listOf(monotoneRoot(rate, from.first, to.first, from.second, to.second)) else emptyList()
         else -> {
             val middle = (from.first + to.first) / 2
             val atMiddle = middle to rate(middle)
@@ -245,10 +254,22 @@ internal class Trace(val points: List<Vec3>, val tangents: List<Vec3>, val close
         return at to pieces[index]
     }
 
+    /** The chords' boxes, so the pieces near a point are found without reading every one. */
+    private val chords: BoxTree by lazy { BoxTree(pieces.map { Aabb.of(listOf(it.start.point, it.end.point)) }) }
+
     /** The parameter of the point on the polyline nearest [p]. */
-    fun nearest(p: Vec3): Double = pieces.minBy { it.chordDistance(p) }.chordParameter(p)
+    fun nearest(p: Vec3): Double = pieces[chords.nearest(p) { pieces[it].chordDistance(p) } ?: 0].chordParameter(p)
+
+    /** Whether a chord passes within [within] of [p]. */
+    fun passes(p: Vec3, within: Double): Boolean = chords.holding(p, within).any { pieces[it].chordDistance(p) <= within }
 
     fun transformed(transform: Transform) = Trace(points.map(transform::point), tangents.map(transform::direction), closed, curvatures)
+}
+
+/** The work traces are asked for, counted the same on every machine. */
+internal object TraceWork {
+    /** How many times a point has been measured against a chord. */
+    var chordsRead: Long = 0L
 }
 
 /** The sagitta of an arc of [curvature] over a chord of [length]. */
@@ -287,7 +308,10 @@ internal class TracePiece(span: ClosedFloatingPointRange<Double>, val start: Kno
 
     fun chordParameter(p: Vec3): Double = from + (((p - start.point) dot chord) / (length * length)).coerceIn(0.0, 1.0) * length
 
-    fun chordDistance(p: Vec3): Double = (start.point + chord * ((chordParameter(p) - from) / length)).distanceTo(p)
+    fun chordDistance(p: Vec3): Double {
+        TraceWork.chordsRead++
+        return (start.point + chord * ((chordParameter(p) - from) / length)).distanceTo(p)
+    }
 
     private val chord: Vec3 get() = end.point - start.point
 

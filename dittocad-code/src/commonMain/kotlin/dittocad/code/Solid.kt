@@ -12,6 +12,18 @@ sealed interface Profile {
 
     /** A circle centred on the plane's origin. */
     data class Circle(val radius: Expression) : Profile
+
+    /**
+     * The regions of the sketch bound to the script's sketch input [input], those [regions] names or all of them, drawn
+     * where the sketch lies: an extrusion of them sweeps along the sketch's normal, its plane and origin left as they are.
+     */
+    data class Sketched(val input: String, val regions: List<String>? = null) : Profile
+
+    /**
+     * The region of the flat face bound to the script's face input [input], in every piece the model splits it into,
+     * where the face lies: an extrusion of it sweeps along the face's outward normal, as a press-pull does.
+     */
+    data class Faced(val input: String) : Profile
 }
 
 data class Point(val x: Expression, val y: Expression, val z: Expression) {
@@ -41,10 +53,19 @@ sealed interface Solid {
 
     /**
      * [profile] drawn on the XY plane with its origin moved to ([x], [y]), turned [angle] about the Y axis, as a
-     * right hand turns about it: a full turn closes on itself, less leaves the profile as a face at each end. Its faces
-     * are named after [name].
+     * right hand turns about it: a full turn closes on itself, less leaves the profile as a face at each end. A sketch's
+     * regions ([Profile.Sketched]) turn where the sketch lies, about its own [axis] through its origin, X or Y, or about
+     * its line [line], by the line's id in the sketch, taken on without end. Its faces are named after [name].
      */
-    data class Revolution(val name: String, val profile: Profile, val x: Expression, val y: Expression, val angle: Expression) : Solid
+    data class Revolution(
+        val name: String,
+        val profile: Profile,
+        val x: Expression,
+        val y: Expression,
+        val angle: Expression,
+        val axis: Axis = Axis.Y,
+        val line: String? = null,
+    ) : Solid
 
     data class Moved(val solid: Solid, val offset: Point) : Solid
 
@@ -171,11 +192,31 @@ val Profile.sizes: List<Expression>
     get() = when (this) {
         is Profile.Rectangle -> listOf(width, height)
         is Profile.Circle -> listOf(radius)
+        is Profile.Sketched, is Profile.Faced -> emptyList()
     }
+
+/** The input whose outline a profile is drawn as: a sketch's or a face's; null for one the script draws itself. */
+val Profile.outlineInput: String?
+    get() = when (this) {
+        is Profile.Sketched -> input
+        is Profile.Faced -> input
+        is Profile.Rectangle, is Profile.Circle -> null
+    }
+
+/** The sketch and face inputs whose outlines the instruction and its parts sweep. */
+fun Solid.outlinesRead(): Set<String> = when (this) {
+    is Solid.Extrusion -> setOfNotNull(profile.outlineInput)
+    is Solid.Revolution -> setOfNotNull(profile.outlineInput)
+    else -> parts.flatMapTo(HashSet()) { it.outlinesRead() }
+}
 
 /** Every extrusion in the instruction, in the order a reader meets them. */
 val Solid.extrusions: List<Solid.Extrusion>
     get() = if (this is Solid.Extrusion) listOf(this) else parts.flatMap { it.extrusions }
+
+/** Every revolution in the instruction, in the order a reader meets them. */
+val Solid.revolutions: List<Solid.Revolution>
+    get() = if (this is Solid.Revolution) listOf(this) else parts.flatMap { it.revolutions }
 
 /** Names the instruction and its parts read. */
 fun Solid.readNames(): Set<String> = expressions.flatMap { it.readNames() }.toSet() + parts.flatMap { it.readNames() }

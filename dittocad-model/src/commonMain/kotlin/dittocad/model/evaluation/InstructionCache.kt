@@ -7,6 +7,7 @@ import dittocad.code.Plane
 import dittocad.code.Profile
 import dittocad.code.Solid
 import dittocad.code.evaluate
+import dittocad.code.outlinesRead
 import dittocad.code.parts
 import dittocad.code.readNames
 import dittocad.code.toMaths
@@ -31,10 +32,32 @@ import dittocad.kernel.topology.renamed
 import dittocad.kernel.topology.transformed
 import dittocad.numbers.Message
 import kotlin.math.abs
+import kotlin.math.min
 import dittocad.kernel.construct.Profile as KernelProfile
 
-/** One instruction in one scope, with the values of the names it reads: everything that decides its solid. */
-private data class InstructionKey(val scope: String, val solid: Solid, val values: Map<String, Quantity?>)
+/**
+ * One instruction in one scope, with the values of the names it reads and the regions of the sketches it extrudes:
+ * everything that decides its solid.
+ */
+private data class InstructionKey(
+    val scope: String,
+    val solid: Solid,
+    val values: Map<String, Quantity?>,
+    val sketches: Map<String, SketchShape> = emptyMap(),
+)
+
+/**
+ * The regions a sketch bound to a script's sketch input bounds, each with its name, drawn in [frame], as it was solved,
+ * and its [lines] by id, each from its start to its end; or the region of a face bound to a face input, in its pieces.
+ */
+internal data class SketchShape(
+    val frame: Frame,
+    val regions: List<Pair<String, KernelProfile>>,
+    val lines: Map<String, Pair<Vec2, Vec2>> = emptyMap(),
+)
+
+/** What finds the sketch bound to a sketch input where there is none: a failure saying so. */
+internal val NO_SKETCHES: (String) -> SketchShape = { throw InstructionFailure("no sketch is picked for '$it'") }
 
 /** Why an instruction made no solid, [said]: a value it could not evaluate, or the kernel's failure. */
 internal class InstructionFailure(val said: Message, val failure: Failure? = null) : RuntimeException(said.toString()) {
@@ -55,11 +78,14 @@ internal class InstructionCache(private val tolerance: Tolerance) {
     var builds = 0
         private set
 
-    /** The solid [solid] makes, its faces named under [scope], reading names from [values]. */
-    fun build(scope: String, solid: Solid, values: (String) -> Quantity?): Body {
-        val key = InstructionKey(scope, solid, solid.readNames().associateWith(values))
+    /**
+     * The solid [solid] makes, its faces named under [scope], reading names from [values] and the sketches its sketch
+     * inputs are bound to from [sketches].
+     */
+    fun build(scope: String, solid: Solid, values: (String) -> Quantity?, sketches: (String) -> SketchShape = NO_SKETCHES): Body {
+        val key = InstructionKey(scope, solid, solid.readNames().associateWith(values), solid.outlinesRead().associateWith(sketches))
         usedThisRun += key
-        return built[key] ?: make(scope, solid, values).also {
+        return built[key] ?: make(scope, solid, values, sketches).also {
             builds++
             built[key] = it
         }
@@ -78,12 +104,18 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         usedThisRun = HashSet()
     }
 
-    private fun make(scope: String, solid: Solid, values: (String) -> Quantity?): Body {
-        fun part(of: Solid) = build(scope, of, values)
+    private fun make(scope: String, solid: Solid, values: (String) -> Quantity?, sketches: (String) -> SketchShape): Body {
+        fun part(of: Solid) = build(scope, of, values, sketches)
         fun length(expression: Expression, what: String) = measure(expression, Dimension.LENGTH, what, values)
         return when (solid) {
-            is Solid.Extrusion -> extrusion(scope, solid, ::length)
-            is Solid.Revolution -> revolution(scope, solid, ::length) { measure(it, Dimension.ANGLE, "angle", values) }
+            is Solid.Extrusion -> when (val profile = solid.profile) {
+                is Profile.Sketched -> sketched(scope, solid, profile, sketches(profile.input), ::length)
+                is Profile.Faced -> faced(scope, solid, sketches(profile.input), length(solid.distance, "distance"))
+                else -> extrusion(scope, solid, ::length)
+            }
+            is Solid.Revolution -> (solid.profile as? Profile.Sketched)?.let {
+                sketchRevolved(scope, solid, it, sketches(it.input), measure(solid.angle, Dimension.ANGLE, "angle", values))
+            } ?: revolution(scope, solid, ::length) { measure(it, Dimension.ANGLE, "angle", values) }
             is Solid.Moved -> part(solid.solid).transformed(
                 Transform.translation(Vec3(length(solid.offset.x, "x"), length(solid.offset.y, "y"), length(solid.offset.z, "z"))),
             )
@@ -107,6 +139,7 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         val profile = when (val shape = solid.profile) {
             is Profile.Rectangle -> KernelProfile.rectangle(length(shape.width, "width"), length(shape.height, "height"))
             is Profile.Circle -> KernelProfile.circle(length(shape.radius, "radius"))
+            is Profile.Sketched, is Profile.Faced -> error("a sketch's or a face's regions are swept where they lie")
         }
         val origin = Vec3(length(solid.origin.x, "x"), length(solid.origin.y, "y"), length(solid.origin.z, "z"))
         val distance = length(solid.distance, "distance")
@@ -120,6 +153,76 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         return kernel(null, Solids.extrude(profile, start, abs(distance), scope + solid.name, tolerance))
     }
 
+    /**
+     * The regions of [sketch] that [profile] picks, or all, swept [solid]'s distance along the sketch's normal, one solid
+     * of them all: faces named after [solid], or where there are several regions after each one's place among them, as
+     * a visual extrusion of the same regions names its own.
+     */
+    private fun sketched(
+        scope: String,
+        solid: Solid.Extrusion,
+        profile: Profile.Sketched,
+        sketch: SketchShape,
+        length: (Expression, String) -> Double,
+    ): Body {
+        val distance = length(solid.distance, "distance")
+        // A negative distance sweeps the regions, where they are drawn, the other way along the normal.
+        val frame = sketch.frame.let { if (distance >= 0.0) it else it.copy(origin = it.origin + it.z * distance) }
+        return united(scope + solid.name, picked(profile, sketch)) { region, named ->
+            Solids.extrude(region, frame, abs(distance), named, tolerance)
+        }
+    }
+
+    /**
+     * The regions of [sketch] that [profile] picks, or all, turned [angle] about the sketch's own axis that [solid] names,
+     * through its origin: a full turn at most, as a visual revolve of the same regions turns and names them.
+     */
+    private fun sketchRevolved(
+        scope: String,
+        solid: Solid.Revolution,
+        profile: Profile.Sketched,
+        sketch: SketchShape,
+        angle: Double,
+    ): Body {
+        if (angle <= 0.0 || angle > Repeats.FULL_TURN + tolerance.angular) {
+            throw InstructionFailure("the angle '${solid.angle.toMaths()}' turns it ${if (angle <= 0.0) "no way" else "past a full turn"}")
+        }
+        val axis = solid.line?.let { line ->
+            val (start, end) = sketch.lines[line]?.takeIf { (start, end) -> (end - start).length > tolerance.linear }
+                ?: throw InstructionFailure("the sketch bound to '${profile.input}' has no line '$line' to turn about")
+            Axis2(start, end - start)
+        } ?: Axis2(Vec2(0.0, 0.0), if (solid.axis == Axis.X) Vec2(1.0, 0.0) else Vec2(0.0, 1.0))
+        val turn = min(angle, Repeats.FULL_TURN)
+        return united(scope + solid.name, picked(profile, sketch)) { region, named ->
+            Solids.revolve(region, sketch.frame, axis, turn, named, tolerance)
+        }
+    }
+
+    /**
+     * Every piece of the face [face] outlines swept [distance] along its outward normal, one solid of them all, each
+     * piece's faces named after [solid], as a visual extrusion from the same face names its own.
+     */
+    private fun faced(scope: String, solid: Solid.Extrusion, face: SketchShape, distance: Double): Body {
+        val frame = face.frame.let { if (distance >= 0.0) it else it.copy(origin = it.origin + it.z * distance) }
+        return face.regions.map { (_, region) -> kernel(null, Solids.extrude(region, frame, abs(distance), scope + solid.name, tolerance)) }
+            .reduce { sum, next -> kernel("add", Booleans.union(sum, next, tolerance)) }
+    }
+
+    /** The regions of [sketch] that [profile] names, or all; failing where it names none that are there. */
+    private fun picked(profile: Profile.Sketched, sketch: SketchShape): List<KernelProfile> {
+        val picked = profile.regions
+        return sketch.regions.filter { (name, _) -> picked == null || name in picked }.map { it.second }.ifEmpty {
+            throw InstructionFailure(
+                "none of the regions ${picked?.joinToString().orEmpty()} of the sketch bound to '${profile.input}' is there",
+            )
+        }
+    }
+
+    /** One solid of [regions], each made by [made] with its faces named after [name], or after its place among several. */
+    private fun united(name: String, regions: List<KernelProfile>, made: (KernelProfile, String) -> Outcome<Body>): Body =
+        regions.mapIndexed { index, region -> kernel(null, made(region, if (regions.size == 1) name else "$name.r$index")) }
+            .reduce { sum, next -> kernel("add", Booleans.union(sum, next, tolerance)) }
+
     /** [solid]'s profile, drawn on the XY plane at its offset, turned about the Y axis. */
     private fun revolution(
         scope: String,
@@ -131,6 +234,7 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         val profile = when (val shape = solid.profile) {
             is Profile.Rectangle -> KernelProfile.rectangle(length(shape.width, "width"), length(shape.height, "height"), corner = at)
             is Profile.Circle -> KernelProfile.circle(length(shape.radius, "radius"), centre = at)
+            is Profile.Sketched, is Profile.Faced -> throw InstructionFailure("a script turns a profile it draws, or a sketch's regions")
         }
         val yAxis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
         return kernel(null, Solids.revolve(profile, Frame.WORLD, yAxis, angle(solid.angle), scope + solid.name, tolerance))

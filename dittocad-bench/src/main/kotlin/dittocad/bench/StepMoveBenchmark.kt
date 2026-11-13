@@ -42,14 +42,15 @@ private fun reach(body: Body, face: Face): String =
  * smoothly, moved once by [MOVE] millimetres and then asked how far it goes, as picking it asks: each row with how
  * often the solid's B-spline surfaces were evaluated for it, the work whatever else the machine did, and with how far
  * the solid's edges lie off its faces. [only], if not empty, names the solids by their place in the file,
- * from 1. A move or a range that takes longer than [limitSeconds] is named and left running in the background, and
- * goes on counting into the rows after it.
+ * from 1, and those are moved whether they have a B-spline face or none. A move or a range that takes longer than
+ * [limitSeconds] is named and left running in the background, and goes on counting into the rows after it.
  */
 internal fun stepMoveReport(path: String, limitSeconds: Long, only: Set<Int>): String {
     val uses = StepSplit.of(fileText(File(path).readBytes()), File(path).nameWithoutExtension)
     val pool = Executors.newCachedThreadPool { runnable -> Thread(runnable).apply { isDaemon = true } }
     val rows = uses.groupBy { it.step }.entries.withIndex().filter { only.isEmpty() || it.index + 1 in only }.flatMap { (index, entry) ->
-        StepImport.read(entry.key).filter { solid -> solid.body.faces.any { it.surface is BSplineSurface } }.flatMap { solid ->
+        val wanted = { body: Body -> only.isNotEmpty() || body.faces.any { it.surface is BSplineSurface } }
+        StepImport.read(entry.key).filter { wanted(it.body) }.flatMap { solid ->
             val body = solid.body
             body.faces.groupBy { it.moveKind(body) }.entries.flatMap { (kind, faces) ->
                 val face = faces.minBy { it.smoothest(body)?.first ?: Double.MAX_VALUE }

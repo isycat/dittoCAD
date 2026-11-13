@@ -53,10 +53,13 @@ internal class EdgeRegistry(private val tolerance: Tolerance, private val own: T
 
     /**
      * The edge of [curve] from [start] at parameter [from] to [end] at [to], shared with any edge that runs alike. An
-     * edge that is a piece of [solid]'s boundary says so.
+     * edge that is a piece of [solid]'s boundary says so. Where it is the whole of [whole], an edge of that solid, uncut
+     * and between its own vertices, it is that very edge: what is worked out of an edge and of the faces it bounds, and
+     * kept with them, then holds for the result.
      */
-    fun obtain(curve: Curve, from: Double, to: Double, start: Vertex, end: Vertex, solid: Body? = null): Edge {
-        val candidate = Edge(curve, from, to, start, end)
+    fun obtain(curve: Curve, from: Double, to: Double, start: Vertex, end: Vertex, solid: Body? = null, whole: Edge? = null): Edge {
+        val same = whole?.takeIf { it.start == from && it.end == to && it.startVertex === start && it.endVertex === end }
+        val candidate = same ?: Edge(curve, from, to, start, end)
         val bucket = byEnds.getOrPut(setOf(start, end)) { ArrayList() }
         val midpoint = candidate.midpoint
         val quarter = curve.point(from + (to - from) * QUARTER)

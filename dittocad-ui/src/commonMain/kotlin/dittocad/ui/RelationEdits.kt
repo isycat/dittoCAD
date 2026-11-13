@@ -168,7 +168,7 @@ internal fun Session.setFaceSpan(face: FaceKey, size: DrivenSize, expression: St
 
 /** The face of [face]'s body that ends [span] squarely, at its far end or else its near one, and its move there. */
 private fun Session.spanMoveOf(face: FaceKey, span: Annotation.Span): SpanMove? {
-    val others = view.shown.faces.filter { it.body == face.body && it != face && it.face.surface is Plane && toolOf(it.body) == null }
+    val others = view.shown.facesOf(face.body).filter { it != face && it.face.surface is Plane && toolOf(it.body) == null }
     fun at(from: Vec3, to: Vec3) = others.filter { abs((it.face.surface as Plane).signedDistance(to)) <= ON_PLANE }
         .sortedByDescending { other -> other.face.edges.any { it in face.face.edges } }
         .firstNotNullOfOrNull { spanMove(it, from, to) }

@@ -7,7 +7,10 @@ import de.fabmax.kool.pipeline.TexFormat
 import de.fabmax.kool.pipeline.Texture2d
 import de.fabmax.kool.util.Uint8Buffer
 import dittocad.viewport.Look
+import dittocad.viewport.Mark
+import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
+import dittocad.viewport.SceneBody
 import kotlin.math.roundToInt
 
 private const val RGBA = 4
@@ -35,36 +38,59 @@ internal class FaceStates {
     var uploads = 0
         private set
 
+    /** The bodies whose faces the states hold, the id of each one's first face, and the marks they were written with. */
+    private var bodies: List<SceneBody> = emptyList()
+    private var firsts = IntArray(0)
+    private var marks: List<Mark?> = emptyList()
+
+    /** How many faces' states have been written since this was made: those of faces whose colour or mark changed. */
+    var faceWrites = 0
+        private set
+
     /**
      * Writes [scene]'s faces with [look]'s marks, where either changed, and gives them to the GPU where a face's
-     * colour, opacity or mark is another: a scene whose bodies only moved gives it nothing. True where [texture] is a
-     * new one to bind.
+     * colour, opacity or mark is another: a scene whose bodies only moved gives it nothing. Only what changed is
+     * written: a body that is the one held before, at the same first id, keeps its colours, and a face whose mark is the
+     * one it had keeps its mark, so a hover writes the faces it lights and unlights, and an edit the body it changes.
+     * True where [texture] is a new one to bind.
      */
     fun show(scene: Scene, look: Look): Boolean {
         if (shown?.let { it.first === scene && it.second === look } == true) return false
         shown = scene to look
-        val grown = grownTo((scene.faces.size + 1 + FACES_PER_ROW - 1) / FACES_PER_ROW)
+        val grown = grownTo((scene.faceCount + 1 + FACES_PER_ROW - 1) / FACES_PER_ROW)
         write(0, 0, 0, 0, LEVELS)
         writeMark(0, 0, 0, 0, 0)
+        val heldFirsts = IntArray(scene.bodies.size)
         var id = 1
-        scene.bodies.forEach { body ->
+        scene.bodies.forEachIndexed { index, body ->
+            heldFirsts[index] = id
+            // The same body at the same ids, in a texture that kept its texels: its colours are what they were.
+            val kept = !grown && bodies.getOrNull(index) === body && firsts.getOrNull(index) == id
             body.mesh.faces.forEach { face ->
-                val colour = body.colorOf(face.face)
                 val mark = look.marks.getOrNull(id)
-                val opacity = mark?.opacity?.takeIf { it < 1.0 }?.let { (it.coerceAtLeast(0.0) * LEVELS).toInt() } ?: LEVELS
-                write(id, colour.red, colour.green, colour.blue, opacity)
-                writeMark(
-                    id,
-                    mark?.color?.red ?: 0,
-                    mark?.color?.green ?: 0,
-                    mark?.color?.blue ?: 0,
-                    mark?.let { (it.weight.coerceIn(0.0, 1.0) * LEVELS).roundToInt() } ?: 0,
-                )
+                if (!kept || mark !== marks.getOrNull(id)) writeFace(id, body.colorOf(face.face), mark)
                 id++
             }
         }
+        bodies = scene.bodies
+        firsts = heldFirsts
+        marks = look.marks
         upload()
         return grown
+    }
+
+    /** Writes face [id]'s state: its [colour], and its [mark], whose opacity is the face's. */
+    private fun writeFace(id: Int, colour: Rgb, mark: Mark?) {
+        faceWrites++
+        val opacity = mark?.opacity?.takeIf { it < 1.0 }?.let { (it.coerceAtLeast(0.0) * LEVELS).toInt() } ?: LEVELS
+        write(id, colour.red, colour.green, colour.blue, opacity)
+        writeMark(
+            id,
+            mark?.color?.red ?: 0,
+            mark?.color?.green ?: 0,
+            mark?.color?.blue ?: 0,
+            mark?.let { (it.weight.coerceIn(0.0, 1.0) * LEVELS).roundToInt() } ?: 0,
+        )
     }
 
     /** Makes room for [needed] rows of faces; true where that took a new, larger texture. */

@@ -30,7 +30,11 @@ class CheckSideBySideTest {
         val body = longWallPrism(PIECES)
         val tasks = Backwards()
         assertEquals(emptyList(), BodyCheck.findings(body, tasks = tasks))
-        assertEquals(listOf(body.faces.size), tasks.pieces, "one piece of work for each face, in one go")
+        assertEquals(
+            listOf(body.faces.size, body.faces.size),
+            tasks.pieces,
+            "one piece of work for each face, in one go: what it is alone, then whether its edges cross",
+        )
     }
 
     @Test

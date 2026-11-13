@@ -17,8 +17,10 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import kotlin.math.PI
+import kotlin.math.acos
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -99,5 +101,64 @@ class PlacingTest {
         val framed = poled(asWritten, loops, forward = true)
         assertEquals(area, MassProperties.of(face(framed)).area, 1e-6, "the half ball's area")
         assertTrue(Tessellator(0.02).mesh(face(framed)) is dittocad.kernel.diagnostics.Outcome.Done, "it meshes")
+    }
+
+    /**
+     * A band round a sphere between two circles even about its centre, framed with its poles on the band, as balls of a
+     * public RC buggy file are: one pole is moved into a hole, and the band measures its whole area, not its negative.
+     */
+    @Test
+    fun aBandEvenAboutTheCentreIsFramedWithThePolesOff() {
+        val (radius, offset) = 3.4 to 2.0
+        val sphere = Sphere(Frame.WORLD, radius)
+        val across = sqrt(radius * radius - offset * offset)
+        val (east, west) = listOf(offset, -offset).map { x -> ring(Frame(Vec3(x, 0.0, 0.0), Vec3.Y, Vec3.Z), across) }
+        // Each circle runs counterclockwise about +x; seen from outside, the band lies left of the west one and right of the east.
+        val loops = listOf(Loop(listOf(Coedge(east, false))), Loop(listOf(Coedge(west, true))))
+        val face = Face(poled(sphere, loops, true), true, loops, FaceName("band"))
+        val area = 2 * PI * radius * 2 * offset
+        val measured = MassProperties.of(Body(listOf(face))).area
+        assertTrue(kotlin.math.abs(measured - area) <= area * 1e-9, "the band measures $measured, $area")
+        assertTrue(Tessellator(0.02).mesh(Body(listOf(face))) is dittocad.kernel.diagnostics.Outcome.Done, "the band meshes")
+    }
+
+    /**
+     * A ball with a square window either side, each bounded by four arcs of great circles, framed with its poles on the
+     * ball between them, as balls of a public RC buggy file are bounded by splines and ellipses: no window is round, so
+     * the poles go one into each window, and the ball measures and meshes its whole area less the windows, not their
+     * negative.
+     */
+    @Test
+    fun aBallWithAWindowEitherSideIsFramedWithAPoleInEach() {
+        val (radius, half) = 2.0 to 0.4
+        val sphere = Sphere(Frame.WORLD, radius)
+        // Each window's corners counterclockwise about its own middle, seen from outside: run backwards, the ball lies left.
+        val windows = listOf(1.0, -1.0).map { side ->
+            val corners = listOf(half to half, -half to half, -half to -half, half to -half)
+                .map { (y, z) -> Vertex(Vec3(side, y * side, z).normalized() * radius) }
+            val arcs = corners.indices.map { k ->
+                val (from, to) = corners[k] to corners[(k + 1) % corners.size]
+                val x = from.position.normalized()
+                val y = (to.position - x * (to.position dot x)).normalized()
+                Edge(Circle(Frame(Vec3.ZERO, x, y), radius), 0.0, acos(x dot to.position.normalized()), from, to)
+            }
+            Loop(arcs.map { Coedge(it, true) }).reversed()
+        }
+        val face = Face(poled(sphere, windows, true), true, windows, FaceName("ball"))
+        // A spherical square's area is its corners' angles past a full turn, times the radius squared.
+        val corner = listOf(Vec3(1.0, half, half), Vec3(1.0, -half, half), Vec3(1.0, half, -half)).map(Vec3::normalized).let { (v, a, b) ->
+            val (toA, toB) = listOf(a, b).map { (it - v * (it dot v)).normalized() }
+            acos(toA dot toB)
+        }
+        val area = 4 * PI * radius * radius - 2 * (4 * corner - 2 * PI) * radius * radius
+        val measured = MassProperties.of(Body(listOf(face))).area
+        assertTrue(kotlin.math.abs(measured - area) <= area * 1e-9, "the ball measures $measured, $area")
+        val chord = 0.01
+        val mesh = (Tessellator(chord).mesh(Body(listOf(face))) as dittocad.kernel.diagnostics.Outcome.Done).value.faces.single()
+        val meshed = (mesh.triangles.indices step 3).sumOf { i ->
+            val (a, b, c) = (0..2).map { mesh.positions[mesh.triangles[i + it]] }
+            ((b - a) cross (c - a)).length / 2.0
+        }
+        assertTrue(meshed <= area && meshed >= area * (1 - 0.01), "the ball meshes $meshed of $area")
     }
 }

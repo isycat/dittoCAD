@@ -2,6 +2,7 @@ package dittocad.model.evaluation
 
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
+import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Cutting
@@ -11,6 +12,7 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
+import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
@@ -26,6 +28,7 @@ import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
 import dittocad.model.document.TurnAxis
 
@@ -47,7 +50,7 @@ private val Feature.effect: Effect
         when (definition.operation) {
             Operation.NewBody -> Effect.CREATES
             null -> when (definition) {
-                is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature -> Effect.ADDS
+                is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature, is FaceDeleteFeature -> Effect.ADDS
                 is BlendFeature -> Effect.BLENDS
                 is ConstructionFeature -> if (cutting == null) Effect.CREATES else Effect.SPLITS
                 is DraftFeature -> Effect.DRAFTS
@@ -66,6 +69,13 @@ internal val Feature.scope: TargetScope? get() = definition.targets
 /** What makes the feature a cutting plane; null for any other feature. */
 internal val Feature.cutting: Cutting? get() = (definition as? ConstructionFeature)?.cutting
 
+/**
+ * Whether the feature takes a place in the order: a sketch is solved and construction geometry placed before any
+ * feature applies, but for a plane on a face and a cutting plane.
+ */
+internal val Feature.takesAPlace: Boolean
+    get() = definition !is SketchFeature && (definition !is ConstructionFeature || planeOn != null || cutting != null)
+
 /** The face a construction plane lies on, where it is one on a face. */
 internal val Feature.planeOn: FaceLink? get() = ((definition as? ConstructionFeature)?.datum as? Datum.OnFace)?.link
 
@@ -80,36 +90,47 @@ internal val Feature.link: FaceLink? get() = ((definition as? ExtrudeFeature)?.p
  * made and split the faces of the edges it blends, and for an extrusion linked to a face, those that made and split
  * that face and the creator of its body.
  */
-internal fun Feature.dependencies(): Set<FeatureId> = scope?.include?.map {
-    it.creator
-}?.toSet().orEmpty() + (definition as? FaceMoveFeature)?.face?.let(::featuresIn).orEmpty() +
-    (definition as? BlendFeature)?.let { blend ->
-        blend.edges.flatMap { featuresIn(it.first) + featuresIn(it.second) } + blend.faces.flatMap(::featuresIn) +
-            blend.bodies.map { it.creator }
-    }.orEmpty() +
-    faceRead?.let { featuresIn(FaceReference(it.made)) + it.body.creator }.orEmpty() +
-    definition.faceLinksRead.flatMap { featuresIn(FaceReference(it.made)) + it.body.creator } +
-    listOfNotNull(definition.repeated, ((definition as? ExtrudeFeature)?.extent as? Extent.UpTo)?.plane) +
+internal fun Feature.dependencies(): Set<FeatureId> = builds().flatMapTo(HashSet()) { it.second } - id
+
+/** What this feature reads of others, each way it reads them with the features it reads that way ([dependencies]). */
+internal fun Feature.builds(): List<Pair<Builds, Collection<FeatureId>>> = listOfNotNull(
+    scope?.include?.takeIf { it.isNotEmpty() }?.let { listed -> Builds.ACTS_ON to listed.map { it.creator } },
+    faceRead?.let { (if (planeOn != null) Builds.LIES_ON else Builds.EXTRUDES) to featuresIn(FaceReference(it.made)) + it.body.creator },
+    definition.faceLinksRead.takeIf { it.isNotEmpty() }?.let { links ->
+        Builds.READS_FACE to links.flatMap { featuresIn(FaceReference(it.made)) + it.body.creator }
+    },
+    definition.repeated?.let { Builds.COPIES to listOf(it) },
+    ((definition as? ExtrudeFeature)?.extent as? Extent.UpTo)?.let { Builds.RUNS_UP_TO to listOf(it.plane) },
+    planeBuilds(),
+) + faceEditBuilds()
+
+// How an edit of a volume's own faces reads the features that made and split them, or the volumes it edits.
+private fun Feature.faceEditBuilds(): List<Pair<Builds, Collection<FeatureId>>> = when (val definition = definition) {
     // An edit of one piece of a split comes after the plane that made it.
-    listOfNotNull((definition as? FaceMoveFeature)?.body?.creator) +
-    (definition as? ShellFeature)?.let { shell ->
-        shell.open.flatMap(::featuresIn) + shell.bodies.map { it.creator }
-    }.orEmpty() +
-    (definition as? DraftFeature)?.faces?.flatMap(::featuresIn).orEmpty() +
-    (definition as? FaceConstraintFeature)?.let { held ->
-        featuresIn(held.held) + featuresIn(held.moved) + listOfNotNull(held.body?.creator)
-    }.orEmpty() +
-    (definition as? FaceTurnFeature)?.let { turn ->
-        featuresIn(turn.face) + turn.about.faces.flatMap(::featuresIn) +
-            listOfNotNull(turn.body?.creator, (turn.about as? TurnAxis.Construction)?.feature)
-    }.orEmpty() +
-    // What a plane is made from comes first: a face's makers, or a construction plane where it takes a place.
-    when (val plane = planeRead) {
-        is PlaneReference.Face -> featuresIn(FaceReference(plane.link.made)) + plane.link.body.creator
-        is PlaneReference.Construction -> setOf(plane.feature)
-        is PlaneReference.Principal, is PlaneReference.Fixed, null -> emptySet()
-    } -
-    id
+    is FaceMoveFeature -> listOf(Builds.MOVES to featuresIn(definition.face) + listOfNotNull(definition.body?.creator))
+    is BlendFeature -> listOf(
+        (if (definition.shape == BlendShape.CHAMFER) Builds.CHAMFERS else Builds.FILLETS) to
+            definition.edges.flatMap { featuresIn(it.first) + featuresIn(it.second) } + definition.faces.flatMap(::featuresIn) +
+            definition.bodies.map { it.creator },
+    )
+    is ShellFeature -> listOf(Builds.HOLLOWS to definition.open.flatMap(::featuresIn) + definition.bodies.map { it.creator })
+    is DraftFeature -> listOf(Builds.TILTS to definition.faces.flatMap(::featuresIn))
+    is FaceConstraintFeature ->
+        listOf(Builds.MOVES to featuresIn(definition.held) + featuresIn(definition.moved) + listOfNotNull(definition.body?.creator))
+    is FaceTurnFeature -> listOf(
+        Builds.MOVES to featuresIn(definition.face) + listOfNotNull(definition.body?.creator),
+        Builds.TURNS_ABOUT to definition.about.faces.flatMap(::featuresIn) +
+            listOfNotNull((definition.about as? TurnAxis.Construction)?.feature),
+    )
+    else -> emptyList()
+}
+
+// What a plane is made from comes first: a face's makers, or a construction plane where it takes a place.
+private fun Feature.planeBuilds(): Pair<Builds, Collection<FeatureId>>? = when (val plane = planeRead) {
+    is PlaneReference.Face -> featuresIn(FaceReference(plane.link.made)) + plane.link.body.creator
+    is PlaneReference.Construction -> setOf(plane.feature)
+    is PlaneReference.Principal, is PlaneReference.Fixed, null -> null
+}?.let { (if (definition is MirrorFeature) Builds.MIRRORS_IN else Builds.CUTS_ALONG) to it }
 
 /** The plane a mirror reflects in or a cut by a plane cuts with; null for any other feature. */
 internal val Feature.planeRead: PlaneReference?
@@ -120,10 +141,51 @@ internal val Feature.planeRead: PlaneReference?
     }
 
 /** A step of one scope's evaluation: one of its own features applied, or one of its elements taken in, as made on its own. */
-internal sealed interface Step {
-    data class Apply(val feature: FeatureId) : Step
+sealed interface OrderStep {
+    data class Apply(val feature: FeatureId) : OrderStep
 
-    data class Include(val element: ElementId) : Step
+    data class Include(val element: ElementId) : OrderStep
+}
+
+/**
+ * One scope's order: its [steps] as they go, the features of it [cyclic] in a dependency cycle, and what each step
+ * [needs] before it, as dependencies and the faces it reads decide whatever the priorities.
+ */
+class ScopeOrder(
+    val steps: List<OrderStep>,
+    val cyclic: List<FeatureId>,
+    val needs: Map<OrderStep, Set<OrderStep>>,
+    /** How many of [needs] were written out to put the steps in order: the rest are written out only when asked for. */
+    internal val waitsKept: Int = needs.values.sumOf { it.size },
+) {
+    /**
+     * The shortest loop [step] is in: the steps from what it needs back round to itself, each needing the next and the
+     * last needing [step]; null where no needs lead back to it.
+     */
+    fun loopOf(step: OrderStep): List<OrderStep>? = pathFrom(step) { it == step }
+
+    /**
+     * The nearest step in a loop that [step], in none itself, waits for through what it needs; null where it waits for
+     * none.
+     */
+    fun waitsFor(step: OrderStep): OrderStep? = pathFrom(step) { loopOf(it) != null }?.last()
+
+    /** The shortest way from what [start] needs, through needs, to a step [found] accepts, that step last. */
+    private fun pathFrom(start: OrderStep, found: (OrderStep) -> Boolean): List<OrderStep>? {
+        val from = HashMap<OrderStep, OrderStep>()
+        val pending = ArrayDeque(listOf(start))
+        while (pending.isNotEmpty()) {
+            val at = pending.removeFirst()
+            needs[at].orEmpty().forEach { next ->
+                if (found(next)) return generateSequence(at) { from[it] }.takeWhile { it != start }.toList().asReversed() + next
+                if (next != start && next !in from) {
+                    from[next] = at
+                    pending += next
+                }
+            }
+        }
+        return null
+    }
 }
 
 /** The faces a feature reads by link: the face it extrudes, the face it runs up to, the face it reflects in. */
@@ -136,6 +198,13 @@ internal val Feature.faceLinks: List<FaceLink>
     ) + definition.faceLinksRead
 
 /**
+ * The order scope [element] of this part goes in, or would with its priorities as they stand, the faces and planes its
+ * features' sketches lie on as [evaluation] found them.
+ */
+fun Part.orderOf(element: ElementId?, evaluation: Evaluation): ScopeOrder =
+    scopeOrder(this, element) { evaluation.faceMakers[it.id].orEmpty() }
+
+/**
  * The order the steps of scope [element] of [part] go in, and its features caught in a dependency cycle. Dependencies
  * come first; where they leave a choice, lower priority first, an element's as a feature's; at the same priority its
  * elements are taken in first, then its features, and bodies are made before they are added to, added to before they are intersected and intersected before they are cut,
@@ -146,15 +215,13 @@ internal val Feature.faceLinks: List<FaceLink>
  * a linked face reads it as the features made before it leave it: it comes after each of them that could change the
  * face's body, by adding to, cutting, intersecting, moving or blending it, unless that one builds on it.
  */
-internal fun scopeOrder(part: Part, element: ElementId?, alsoNeeds: (Feature) -> List<FeatureId>): Pair<List<Step>, List<FeatureId>> {
+internal fun scopeOrder(part: Part, element: ElementId?, alsoNeeds: (Feature) -> List<FeatureId>): ScopeOrder {
     // Of construction geometry a plane on a face takes a place, where the features before it leave the face, and a
     // cutting plane, which splits the volumes there when it does.
-    val active = part.features.filterNot {
-        it.suppressed || it.definition is SketchFeature ||
-            (it.definition is ConstructionFeature && it.planeOn == null && it.cutting == null)
-    }
+    val active = part.features.filter { !it.suppressed && it.takesAPlace }
     val byId = active.associateBy { it.id }
-    val needs = featureNeeds(part, active, alsoNeeds)
+    val featureNeeds = featureNeeds(part, active, alsoNeeds, element)
+    val needs = featureNeeds.explicit
     val children = part.elements.filter { it.parent == element }.map { it.id }.sorted()
     val childOf = children.flatMap { child -> part.within(child).map { it to child } }.toMap()
     val nodeOf = { id: FeatureId ->
@@ -162,42 +229,132 @@ internal fun scopeOrder(part: Part, element: ElementId?, alsoNeeds: (Feature) ->
             if (feature.element ==
                 element
             ) {
-                Step.Apply(id)
+                OrderStep.Apply(id)
             } else {
-                feature.element?.let(childOf::get)?.let(Step::Include)
+                feature.element?.let(childOf::get)?.let(OrderStep::Include)
             }
         }
     }
     val own = active.filter { it.element == element }
-    val stepNeeds: Map<Step, Set<Step>> = own.associate { feature ->
-        Step.Apply(feature.id) to needs.getValue(feature.id).mapNotNull(nodeOf).toSet() - Step.Apply(feature.id)
+    val stepNeeds: Map<OrderStep, Set<OrderStep>> = own.associate { feature ->
+        OrderStep.Apply(feature.id) to needs.getValue(feature.id).mapNotNull(nodeOf).toSet() - OrderStep.Apply(feature.id)
     } + children.associate { child ->
-        val node = Step.Include(child)
+        val node = OrderStep.Include(child)
         val within = active.filter { feature -> feature.element?.let(childOf::get) == child }
         node to within.flatMap { needs.getValue(it.id) }.mapNotNull(nodeOf).toSet() - node
     }
     val features = compareBy<Feature>({ it.priority }, { it.effect }, { it.id })
     val elementPriority = part.elements.associate { it.id to it.priority }
-    val priorityOf = { step: Step ->
+    val priorityOf = { step: OrderStep ->
         when (step) {
-            is Step.Include -> elementPriority[step.element] ?: 0
-            is Step.Apply -> byId.getValue(step.feature).priority
+            is OrderStep.Include -> elementPriority[step.element] ?: 0
+            is OrderStep.Apply -> byId.getValue(step.feature).priority
         }
     }
-    val precedence = Comparator<Step> { a, b ->
+    val precedence = Comparator<OrderStep> { a, b ->
         when {
             priorityOf(a) != priorityOf(b) -> priorityOf(a).compareTo(priorityOf(b))
-            a is Step.Include && b is Step.Include -> a.element.compareTo(b.element)
-            a is Step.Include -> -1
-            b is Step.Include -> 1
-            else -> features.compare(byId.getValue((a as Step.Apply).feature), byId.getValue((b as Step.Apply).feature))
+            a is OrderStep.Include && b is OrderStep.Include -> a.element.compareTo(b.element)
+            a is OrderStep.Include -> -1
+            b is OrderStep.Include -> 1
+            else -> features.compare(byId.getValue((a as OrderStep.Apply).feature), byId.getValue((b as OrderStep.Apply).feature))
         }
     }
-    val order = kahn(stepNeeds, precedence)
+    val gates = StepGates(featureNeeds, nodeOf)
+    val order = kahn(stepNeeds, precedence, gates)
     val placed = order.toSet()
     // An element caught in a cycle is still taken in, last, so its bodies are there; the cycle is told on the features.
-    val stranded = children.map(Step::Include).filterNot { it in placed }
-    return order + stranded to own.map { it.id }.filterNot { Step.Apply(it) in placed }.sorted()
+    val stranded = children.map(OrderStep::Include).filterNot { it in placed }
+    return ScopeOrder(
+        order + stranded,
+        own.map { it.id }.filterNot { OrderStep.Apply(it) in placed }.sorted(),
+        gates.needs(stepNeeds),
+        stepNeeds.values.sumOf { it.size },
+    )
+}
+
+/**
+ * The gates of [needs] among the steps of one scope, [nodeOf] giving the step each feature is applied or taken in by: a
+ * gated step goes only once every step that holds a feature of the pool its gate takes is placed. The pool's features
+ * are grouped by scope and priority, each group in the order they were made, so a step is held against the first of
+ * each group not yet placed, and looked at again only when that one is.
+ */
+private class StepGates(needs: FeatureNeeds, nodeOf: (FeatureId) -> OrderStep?) {
+    private class Group(val scope: ElementId?, val priority: Int, val members: List<Pair<Int, OrderStep>>) {
+        var at = 0
+
+        // The steps held on this group, the earliest made first: those its first member not placed was made before.
+        val waiting = Heap<Pair<Int, OrderStep>>(compareBy { it.first })
+
+        /** Moves past the members [placed]; the place the first member left was made in, or none past the last. */
+        fun firstLeft(placed: Set<OrderStep>): Int {
+            while (at < members.size && members[at].second in placed) at++
+            return members.getOrNull(at)?.first ?: Int.MAX_VALUE
+        }
+    }
+
+    private val groups: List<Group> = needs.pool.mapNotNull { (feature, made) -> nodeOf(feature.id)?.let { Triple(feature, made, it) } }
+        .groupBy { (feature, _, _) -> feature.element to feature.priority }
+        .map { (key, members) -> Group(key.first, key.second, members.map { it.second to it.third }.sortedBy { it.first }) }
+
+    private val ofNode: Map<OrderStep, List<Group>> =
+        groups.flatMap { group ->
+            group.members.map { it.second to group }
+        }.groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }
+
+    private val held: Map<OrderStep, Pair<Int, List<Group>>> = needs.gates.entries.associate { (id, earlier) ->
+        OrderStep.Apply(id) to (
+            earlier.made to groups.filter { it.scope in earlier.reaching && (earlier.priority == null || it.priority <= earlier.priority) }
+            )
+    }
+
+    private val placed = HashSet<OrderStep>()
+
+    /** Whether [step] may go now; where not, it is held until the step it waits for is placed. */
+    fun open(step: OrderStep): Boolean {
+        val (made, against) = held[step] ?: return true
+        val blocking = against.firstOrNull { group -> group.firstLeft(placed) < made } ?: return true
+        blocking.waiting.push(made to step)
+        return false
+    }
+
+    /** Notes [step] placed; returns the steps held on it that may be looked at again. */
+    fun placing(step: OrderStep): List<OrderStep> {
+        placed += step
+        return ofNode[step].orEmpty().flatMap { group ->
+            val first = group.firstLeft(placed)
+            generateSequence { group.waiting.takeIf { it.isNotEmpty() && it.peek().first <= first }?.pop()?.second }.toList()
+        }
+    }
+
+    /** [explicit] with what each gated step waits for written out, each when it is first asked for. */
+    fun needs(explicit: Map<OrderStep, Set<OrderStep>>): Map<OrderStep, Set<OrderStep>> = if (held.isEmpty()) {
+        explicit
+    } else {
+        GatedNeeds(explicit) { step ->
+            held[step]?.let { (made, against) ->
+                against.flatMap { group -> group.members.takeWhile { it.first < made }.map { it.second } }.toSet() - step
+            }.orEmpty()
+        }
+    }
+}
+
+/** Needs of which some are written out only when asked for, [gated], each once. */
+private class GatedNeeds(private val explicit: Map<OrderStep, Set<OrderStep>>, private val gated: (OrderStep) -> Set<OrderStep>) :
+    AbstractMap<OrderStep, Set<OrderStep>>() {
+    private val written = HashMap<OrderStep, Set<OrderStep>>()
+
+    override fun get(key: OrderStep): Set<OrderStep>? = explicit[key]?.let { needs ->
+        written.getOrPut(key) { gated(key).takeIf { it.isNotEmpty() }?.let { needs + it } ?: needs }
+    }
+
+    override fun containsKey(key: OrderStep): Boolean = key in explicit
+
+    private data class Entry(override val key: OrderStep, override val value: Set<OrderStep>) : Map.Entry<OrderStep, Set<OrderStep>>
+
+    override val entries: Set<Map.Entry<OrderStep, Set<OrderStep>>> by lazy {
+        explicit.keys.mapTo(LinkedHashSet()) { key -> Entry(key, getValue(key)) }
+    }
 }
 
 /**
@@ -222,7 +379,7 @@ private fun placers(active: List<Feature>): (Feature) -> List<FeatureId> {
     }.map { it.first.id }
     return { feature ->
         when (val definition = feature.definition) {
-            is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature -> emptyList()
+            is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature, is FaceDeleteFeature -> emptyList()
             is DraftFeature -> definition.faces.flatMap { of(moves, it.value) }
             is BlendFeature ->
                 definition.edges.flatMap { ofFace(it.first.value) + ofFace(it.second.value) } +
@@ -242,21 +399,61 @@ private fun placers(active: List<Feature>): (Feature) -> List<FeatureId> {
  * blend or hollow, less any that build on it. So a blend, shell or draft picked on the model as it stands applies to
  * what was picked on (owner reports 367, 374); only a lower priority, the user's own say, puts it before one of them.
  */
-private fun featureNeeds(part: Part, active: List<Feature>, alsoNeeds: (Feature) -> List<FeatureId>): Map<FeatureId, Set<FeatureId>> {
+private fun featureNeeds(part: Part, active: List<Feature>, alsoNeeds: (Feature) -> List<FeatureId>, level: ElementId?): FeatureNeeds {
     val ids = active.map { it.id }.toSet()
     val placing = placers(active)
     val base = active.associate { feature ->
         feature.id to (feature.dependencies() + alsoNeeds(feature) + placing(feature)).filter { it in ids && it != feature.id }.toSet()
     }
     val linked = active.filter { it.faceRead != null || it.definition.facesRead.isNotEmpty() || it.definition.bodiesRead.isNotEmpty() }
-    if (linked.isEmpty()) return base
+    if (linked.isEmpty()) return FeatureNeeds(base, emptyMap(), emptyList())
     val neededBy = base.entries.flatMap { (id, needed) -> needed.map { it to id } }.groupBy({ it.first }, { it.second })
     val made = active.withIndex().associate { (index, feature) -> feature.id to index }
     val byId = active.associateBy { it.id }
+    val takenInFirst = takenInFirst(part, active, neededBy)
+    val volumes = Volumes.of(active)
+    // What could change a body a feature reads: all that is not held to volumes of its own, and what is held to its.
+    val changing = active.filter { it.effect != Effect.CREATES }
+    val (held, free) = changing.partition { volumes.of(it) != null }
+    val heldTo = held.flatMap { other -> volumes.of(other).orEmpty().map { it to other } }.groupBy({ it.first }, { it.second })
+    // Where which volume a face lies on is not known, every edit may reach every volume, as every cut may.
+    val pool = if (volumes.known) free else changing
+    val gates = HashMap<FeatureId, Earlier>()
+    val explicit = base + linked.mapNotNull { feature ->
+        val creators = listOfNotNull(feature.faceRead?.body?.creator) + feature.definition.facesRead.flatMap(::featuresIn) +
+            feature.definition.bodiesRead.map { it.creator }
+        val bodyScopes = creators.mapNotNull { byId[it]?.element }
+        val reaching = (bodyScopes + bodyScopes.flatMap(part::ancestors)).toSet<ElementId?>() + null
+        val buildsOnIt = reachable(listOf(feature.id)) { neededBy[it].orEmpty() }
+        // Priority stays the user's say: a blend moved before the shell by priority is not held after it.
+        val earlier = Earlier(made.getValue(feature.id), feature.priority.takeIf { feature.faceRead == null }, reaching)
+        val held = if (volumes.known) volumes.among(creators).flatMap { heldTo[it].orEmpty() } else emptyList()
+        val qualifies = { other: Feature ->
+            earlier.takes(other, made.getValue(other.id)) && other.id !in buildsOnIt && !takenInFirst(feature, other)
+        }
+        // At the level being ordered, what it waits for of the many that may reach any volume is kept as a gate, unless
+        // one of them builds on it, which it then must not wait for.
+        val gated =
+            feature.element == level &&
+                buildsOnIt.none { id -> byId[id]?.let { it in pool && earlier.takes(it, made.getValue(id)) } == true }
+        if (gated) {
+            gates[feature.id] = earlier
+            feature.id to base.getValue(feature.id) + held.filter(qualifies).map { it.id }
+        } else {
+            feature.id to base.getValue(feature.id) + (pool + held).filter(qualifies).map { it.id }
+        }
+    }
+    return FeatureNeeds(explicit, gates, pool.map { it to made.getValue(it.id) })
+}
+
+/**
+ * Whether a feature, within an element, cannot follow another outside it: an element is made on its own and then taken
+ * in, so one within it cannot follow one outside that builds on what the element holds, as a shell at the part's level
+ * of a body the element makes. The element comes first.
+ */
+private fun takenInFirst(part: Part, active: List<Feature>, neededBy: Map<FeatureId, List<FeatureId>>): (Feature, Feature) -> Boolean {
     val buildingOn = HashMap<ElementId, Set<FeatureId>>()
-    // An element is made on its own and then taken in: a feature within it cannot follow one outside it that builds on
-    // what the element holds, as a shell at the part's level of a body the element makes. The element comes first.
-    val takenInFirst = { feature: Feature, other: Feature ->
+    return { feature, other ->
         val around = feature.element?.let { listOf(it) + part.ancestors(it) }.orEmpty()
         val at = around.indexOf(other.element)
         // The element of the other's level that holds the feature: taken in there as one step.
@@ -266,18 +463,68 @@ private fun featureNeeds(part: Part, active: List<Feature>, alsoNeeds: (Feature)
             reachable(active.filter { it.element in inside }.map { it.id }) { neededBy[it].orEmpty() }
         }
     }
-    return base + linked.associate { feature ->
-        val creators = listOfNotNull(feature.faceRead?.body?.creator) + feature.definition.facesRead.flatMap(::featuresIn) +
-            feature.definition.bodiesRead.map { it.creator }
-        val bodyScopes = creators.mapNotNull { byId[it]?.element }
-        val reaching = (bodyScopes + bodyScopes.flatMap(part::ancestors)).toSet<ElementId?>() + null
-        val buildsOnIt = reachable(listOf(feature.id)) { neededBy[it].orEmpty() }
-        // Priority stays the user's say: a blend moved before the shell by priority is not held after it.
-        val earlier = active.filter {
-            made.getValue(it.id) < made.getValue(feature.id) && it.effect != Effect.CREATES && it.element in reaching &&
-                it.id !in buildsOnIt && (feature.faceRead != null || it.priority <= feature.priority) && !takenInFirst(feature, it)
+}
+
+/**
+ * What each feature needs before it, [explicit]ly, and for those [gates] name, also every one of [pool], each with the
+ * place it was made in, that the gate [Earlier.takes]: kept apart, since every edit of a volume's faces may wait for
+ * every cut made before it, which written out grows with the square of the part.
+ */
+private class FeatureNeeds(
+    val explicit: Map<FeatureId, Set<FeatureId>>,
+    val gates: Map<FeatureId, Earlier>,
+    val pool: List<Pair<Feature, Int>>,
+)
+
+/**
+ * What a feature that reads volumes as the features made before it leave them waits for of those that may change any:
+ * those made before it, [made] being its place, in a scope it [reaching]s, at its [priority] or lower where that counts.
+ */
+private class Earlier(val made: Int, val priority: Int?, val reaching: Set<ElementId?>) {
+    fun takes(other: Feature, otherMade: Int): Boolean =
+        otherMade < made && other.element in reaching && (priority == null || other.priority <= priority)
+}
+
+// Whether an add names the volume it joins, one at most, so which volumes are one is known before any is made.
+private val Feature.addsToOneAtMost: Boolean get() = scope?.let { it.mode == TargetMode.LISTED && it.include.size <= 1 } == true
+
+/**
+ * Which volumes the features that edit faces in place are held to, where that is known before anything is made: a
+ * chamfer, a shell, a draft or a move of a face changes only the volumes its faces lie on, so one of another volume
+ * neither waits for it nor is waited for by it. A volume is known by the feature that made it, with every feature added
+ * to it by name. Where anything adds to whatever it meets, splits volumes or copies them, a face's volume is not known
+ * until it is made, and every such feature is taken to reach every volume.
+ */
+private class Volumes(val known: Boolean, private val whole: Map<FeatureId, FeatureId>) {
+    /** The volumes the makers [creators] made, each by the one name its volume goes by; one for all where unknown. */
+    fun among(creators: List<FeatureId>): Set<FeatureId> = if (known) creators.mapTo(HashSet()) { whole[it] ?: it } else EVERY
+
+    /** The volumes [feature] is held to; null for one that may change any volume it meets. */
+    fun of(feature: Feature): Set<FeatureId>? = when (val definition = feature.definition) {
+        is BlendFeature, is ShellFeature, is DraftFeature, is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature,
+        is FaceDeleteFeature,
+        -> among(
+            (definition.facesRead + definition.facesMoved).flatMap(::featuresIn) + definition.bodiesRead.map { it.creator },
+        )
+        else -> null
+    }
+
+    companion object {
+        private val EVERY = setOf(FeatureId(""))
+
+        fun of(active: List<Feature>): Volumes {
+            val unknown = active.any { feature ->
+                feature.effect == Effect.SPLITS || feature.effect == Effect.COPIES ||
+                    (feature.definition.operation is Operation.Add && !feature.addsToOneAtMost) ||
+                    (feature.definition as? FaceMoveFeature)?.body != null
+            }
+            if (unknown) return Volumes(false, emptyMap())
+            // Each feature added to the one volume it lists goes by that volume's name, followed to its end.
+            val joined = active.filter { it.definition.operation is Operation.Add }
+                .mapNotNull { add -> add.scope?.include?.singleOrNull()?.let { add.id to it.creator } }.toMap()
+            fun end(id: FeatureId, seen: Set<FeatureId>): FeatureId = joined[id]?.takeIf { it !in seen }?.let { end(it, seen + id) } ?: id
+            return Volumes(true, joined.keys.associateWith { end(it, emptySet()) })
         }
-        feature.id to base.getValue(feature.id) + earlier.map { it.id }
     }
 }
 
@@ -289,21 +536,25 @@ private fun reachable(start: List<FeatureId>, next: (FeatureId) -> List<FeatureI
     return seen
 }
 
-/** Kahn's order of [needs]' keys: of the steps whose needs are placed, the first by [precedence] goes next. */
-private fun <T> kahn(needs: Map<T, Set<T>>, precedence: Comparator<T>): List<T> {
+/**
+ * Kahn's order of [needs]' keys: of the steps whose needs are placed and whose [gates] are open, the first by
+ * [precedence] goes next.
+ */
+private fun kahn(needs: Map<OrderStep, Set<OrderStep>>, precedence: Comparator<OrderStep>, gates: StepGates): List<OrderStep> {
     val waiting = needs.mapValuesTo(HashMap()) { it.value.size }
     val neededBy = needs.entries.flatMap { (step, needed) -> needed.map { it to step } }.groupBy({ it.first }, { it.second })
     val ready = Heap(precedence)
-    needs.keys.filter { waiting.getValue(it) == 0 }.forEach(ready::push)
-    val order = ArrayList<T>(needs.size)
+    needs.keys.filter { waiting.getValue(it) == 0 && gates.open(it) }.forEach(ready::push)
+    val order = ArrayList<OrderStep>(needs.size)
     while (ready.isNotEmpty()) {
         val next = ready.pop()
         order += next
         neededBy[next].orEmpty().forEach { step ->
             val left = waiting.getValue(step) - 1
             waiting[step] = left
-            if (left == 0) ready.push(step)
+            if (left == 0 && gates.open(step)) ready.push(step)
         }
+        gates.placing(next).filter(gates::open).forEach(ready::push)
     }
     return order
 }
@@ -313,6 +564,8 @@ private class Heap<T>(private val comparator: Comparator<T>) {
     private val items = ArrayList<T>()
 
     fun isNotEmpty(): Boolean = items.isNotEmpty()
+
+    fun peek(): T = items.first()
 
     fun push(item: T) {
         items += item

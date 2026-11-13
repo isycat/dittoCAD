@@ -24,7 +24,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 
 /** A blended circle where a plane square to a cylinder's axis meets it: a fillet sweeps a torus round the axis, a chamfer a cone. */
-internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, private val section: Section, name: String, tolerance: Tolerance) {
+internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: Section, name: String, tolerance: Tolerance) {
     private val circle = edge.curve as Circle
     private val onPlaneUse = uses.single { it.first.surface is Plane }
     private val onWallUse = uses.single { it.first.surface is Cylinder }

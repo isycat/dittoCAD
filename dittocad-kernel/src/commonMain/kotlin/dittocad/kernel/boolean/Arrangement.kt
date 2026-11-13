@@ -20,6 +20,7 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.extent
 import dittocad.kernel.topology.holds
@@ -50,9 +51,38 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
         .groupBy({ it.edge }, { it.vertex to it.at })
         .mapValues { (_, stops) -> stops.toMap() }
     private val pieces = target.edges.associateWith { cutIntoPieces(it, target) } + tool.edges.associateWith { cutIntoPieces(it, tool) }
+
+    /**
+     * The vertices on a file's loose edges ([Body.looseness]): one where such an edge is crossed lies as far off the
+     * faces either side of the edge as the edge does, and a curve where those faces meet another passes it further off
+     * still where they meet at a tangent, as a wall meets its round. A curve stops at one within [LOOSEST_FIT], or
+     * [TANGENT_REACH] times as far as its edge lies off where that is further: a NIST part's round written 27 microns
+     * off its wall is passed 66 microns off where a floor crosses the seam.
+     */
+    private val loose: Map<Vertex, Double> = HashMap<Vertex, Double>().also { loose ->
+        (target.looseness + tool.looseness).forEach { (edge, by) ->
+            // As far as the edge lies off, as a tangent meeting carries it, and no nearer than LOOSEST_FIT.
+            val within = maxOf(LOOSEST_FIT, by * TANGENT_REACH)
+            pieces.getValue(edge).flatMap { listOf(it.startVertex, it.endVertex) }.forEach { loose[it] = maxOf(loose[it] ?: 0.0, within) }
+        }
+    }
+
+    /**
+     * Each vertex a curve stopped at further off than the tolerance, with how far: the cut's edge ends there that far
+     * from its vertex, as a file's tolerant vertex holds the ends of edges that miss it, and the result is checked so.
+     */
+    val loosened: Map<Vertex, Double> get() = stoppedOff
+
+    private val stoppedOff = HashMap<Vertex, Double>()
+
     private val vertexSets = HashMap<Face, List<Vertex>>()
     private val boundaries = HashMap<Face, List<Edge>>()
-    private val cuts = overlapping(target.faces, tool.faces, tolerance.linear, Face::extent, Face::extent)
+    private val met = overlapping(target.faces, tool.faces, tolerance.linear, Face::extent, Face::extent)
+
+    /** How many pairs of faces, one of each solid, have boxes that meet: the pairs looked at. */
+    val pairs: Int get() = met.size
+
+    private val cuts = met
         // What cannot be found of where two faces meet is said of the two, at the middle of what they share.
         .flatMap { (face, other) ->
             about(listOf(face.name, other.name), { overlap(face.extent, other.extent).center }) { imprint(face, other) }
@@ -85,8 +115,12 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
     /** An edge lying inside [face] along which the face is to be cut, where face [by] crosses it. */
     private class Cut(val face: Face, val edge: Edge, val by: FaceName)
 
-    /** The faces [face] falls into once cut by the other solid's boundary. */
+    /**
+     * The faces [face] falls into once cut by the other solid's boundary. A face nothing cuts, whose every edge is
+     * whole and its own, is given back as it is, the very same face.
+     */
     fun split(face: Face): List<Face> {
+        if (face !in interiors && face.edges.all { edge -> pieces.getValue(edge).singleOrNull()?.edge === edge }) return listOf(face)
         val boundary = face.loops.flatMap { loop -> loop.coedges.flatMap(::piecesOf) }
         val regions = about(face.name, { face.bounds.center }) {
             RegionTracer(face.surface, face.forward, tolerance).trace(boundary, interiors[face].orEmpty())
@@ -140,7 +174,7 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
             splits[edge].orEmpty().entries.map { it.value to it.key }.sortedBy { it.first } +
             (edge.end to canonical.getValue(edge.endVertex))
         return stops.zipWithNext { (from, start), (to, end) ->
-            val piece = registry.obtain(edge.curve, from, to, start, end, solid)
+            val piece = registry.obtain(edge.curve, from, to, start, end, solid, edge)
             Coedge(piece, runsAlike(piece, edge, (from + to) / 2, start))
         }
     }
@@ -291,7 +325,10 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
     /** Where [curve] may stop: the vertices of both faces within the bounds they share, the [crossings], and points a surface closes to. */
     private fun stopCandidates(curve: Curve, face: Face, other: Face, crossings: List<Vec3>): List<Vertex> {
         val shared = face.extent.intersection(other.extent)
-        val near = (vertexSet(face) + vertexSet(other)).filter { shared.contains(it.position, tolerance.linear) }
+        // A file's loose vertex lies as far outside the faces' boxes as off their surfaces.
+        val near = (vertexSet(face) + vertexSet(other)).filter {
+            shared.contains(it.position, maxOf(tolerance.linear, loose[it] ?: 0.0))
+        }
         // A curve through a point a surface closes to, as two lines of a cone through its apex, leaves a face holding it
         // there with no edge to say so: it stops there too.
         val closing = (face.surface.closings() + other.surface.closings()).map { it.point }
@@ -305,7 +342,10 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
             .filter { curve.point(it).distanceTo(vertex.position) <= tolerance.linear }
         if (ends.isNotEmpty()) return ends.map { it to vertex }
         val t = curve.parameter(vertex.position)
-        return listOfNotNull((t to vertex).takeIf { curve.point(t).distanceTo(vertex.position) <= tolerance.linear })
+        val off = curve.point(t).distanceTo(vertex.position)
+        val held = off <= tolerance.linear || off <= (loose[vertex] ?: 0.0)
+        if (held && off > tolerance.linear) stoppedOff[vertex] = maxOf(stoppedOff[vertex] ?: 0.0, off)
+        return listOfNotNull((t to vertex).takeIf { held })
     }
 
     /** A closed section curve that meets neither face's boundary lies wholly inside both faces or outside one. */
@@ -384,3 +424,6 @@ private fun disambiguated(faces: List<Face>): List<Face> = faces.groupBy { it.na
             .mapIndexed { index, face -> Face(face.surface, face.forward, face.loops, FaceName("$name#$index"), face.origins) }
     }
 }
+
+/** How many times as far as a file's edge lies off its faces a curve where they meet another passes its crossing. */
+private const val TANGENT_REACH = 4.0

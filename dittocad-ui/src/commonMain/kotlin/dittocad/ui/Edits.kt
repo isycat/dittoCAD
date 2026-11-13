@@ -13,6 +13,7 @@ import dittocad.model.document.DraftFeature
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
+import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceTurnFeature
@@ -216,12 +217,13 @@ fun Part.deleting(feature: FeatureId): Part = copy(features = features.filterNot
  * One that changes bodies where they stand is made at the level where it follows what already acts on them
  * ([levelFor], owner report 374), and that level is opened where it is not the one being edited.
  */
-fun Session.add(base: String, definition: FeatureDefinition) {
+fun Session.add(base: String, definition: FeatureDefinition): FeatureId {
     val level = part.levelFor(definition, view.editing, evaluation)
     val (next, id) = part.adding(freeName(base, part.features.map { it.name }), definition, element = level)
     change(next)
     if (level != view.editing) view.enter(level)
     made(id)
+    return id
 }
 
 /**
@@ -267,7 +269,7 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
         is MirrorFeature -> copy(plane = plane.withOrigin(axis))
         is PlaneCutFeature -> copy(plane = plane.withOrigin(axis))
         is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature, is BlendFeature, is RevolveFeature, is ShellFeature,
-        is SweepFeature,
+        is SweepFeature, is FaceDeleteFeature,
         -> this
     }
 }

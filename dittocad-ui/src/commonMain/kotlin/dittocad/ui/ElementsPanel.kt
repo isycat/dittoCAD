@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,6 +31,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,13 +40,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -63,8 +69,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
 import dittocad.model.document.CodeFeature
@@ -77,6 +85,7 @@ import dittocad.model.document.Element
 import dittocad.model.document.ElementId
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
+import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceTurnFeature
@@ -87,6 +96,7 @@ import dittocad.model.document.ImportedFeature
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PartId
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.RevolveFeature
@@ -95,16 +105,24 @@ import dittocad.model.document.SketchFeature
 import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.Names
+import dittocad.model.evaluation.OrderStep
+import dittocad.model.evaluation.TargetChange
+import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.word
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /** Marks the field a row's name is renamed in, in place. */
 const val ROW_RENAME = "row-rename"
 
 /** Marks where a carried row would go between others in the elements panel. */
 const val ROW_PLACE = "row-place"
+
+/** Marks why a carried row cannot go where the pointer is. */
+const val ROW_HELD = "row-held"
 
 /** Marks each part's row in the elements panel, each element's, and each volume's. */
 const val PART_ROW = "part-row"
@@ -154,6 +172,7 @@ fun kindOf(feature: Feature): String = when (val definition = feature.definition
     is ShellFeature -> "shell"
     is DraftFeature -> "draft"
     is FaceTurnFeature -> "turn"
+    is FaceDeleteFeature -> "deleted faces"
     is FaceConstraintFeature -> definition.holds.word
     // A solid read from a file is a solid, as it is: where it came from is its history, not its kind (owner, 2026-11-12).
     is ImportedFeature -> "solid"
@@ -181,6 +200,7 @@ val LocalRowMenu = staticCompositionLocalOf<(Offset) -> Unit> { {} }
  */
 @Composable
 fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
+    SideEffect { PanelWork.seen("ElementsContent") }
     // Elements stand folded until opened; one something is carried into opens to show it.
     val opened = remember { mutableStateMapOf<ElementId, Boolean>() }
     // What is to be renamed is shown to rename in: every element round it opens.
@@ -198,21 +218,39 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
     CompositionLocalProvider(LocalRowCarry provides carry) {
         Box(Modifier.onGloballyPositioned { origin = it.positionInWindow() }) {
             HintedColumn(MaterialTheme.colorScheme.surfaceContainer, Modifier.padding(horizontal = 6.dp)) {
-                session.document.parts.forEach { part ->
-                    val editing = session.view.inPart && part.id == session.active
-                    PartRow(session, part, editing)
-                    if (editing) ScopeRows(session, session.view.editing, depth = 1, opened)
+                // Read by value: a document made anew, as each step of a drag makes it, composes this list again only when
+                // what it lists changed. Composed again, it would compose each row whose own reads changed as well,
+                // without asking whether what the row shows did.
+                val listing = remember(session) { derivedStateOf(structuralEqualityPolicy()) { session.listing() } }.value
+                listing.parts.forEach { (id, name) ->
+                    val editing = id == listing.editing
+                    PartRow(session, id, name, editing)
+                    if (editing) ScopeRows(session, listing.scope, depth = 1, opened)
                 }
                 // The document's drawings after its parts, each opened in a tab of its own.
-                session.document.drawings.forEach { drawing -> DrawingRow(drawing) { openDrawing(drawing.id) } }
+                listing.drawings.forEach { drawing -> DrawingRow(drawing) { openDrawing(drawing.id) } }
             }
-            // Where a carried row would go between others.
-            val accent = MaterialTheme.colorScheme.primary
+            // Where a carried row would go between others; where what it builds on, or what builds on it, keeps it from
+            // going, the line in the colour of a problem, and why under it.
+            val held = carry.held
+            val accent = if (held == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
             carry.line?.let { (start, length) ->
                 Canvas(Modifier.matchParentSize().testTag(ROW_PLACE)) {
                     val at = start - origin
                     drawLine(accent, at, at + Offset(length, 0f), PLACE_LINE.toPx(), StrokeCap.Round)
                 }
+            }
+            carry.heldAt?.let { place ->
+                val at = place - origin
+                Text(
+                    held.orEmpty(),
+                    Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }
+                        .background(MaterialTheme.colorScheme.errorContainer, MaterialTheme.shapes.small)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .testTag(ROW_HELD),
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.labelSmall,
+                )
             }
         }
     }
@@ -238,71 +276,123 @@ private fun DrawingRow(drawing: Drawing, open: () -> Unit) {
 }
 
 @Composable
-private fun PartRow(session: Session, part: Part, editing: Boolean) {
-    val shown = session.view.shownBy(Selection.Part(part.id))
-    val hidden = session.view.isHidden(shown)
+private fun PartRow(session: Session, id: PartId, name: String, editing: Boolean) {
+    SideEffect { PanelWork.seen("PartRow") }
+    // Read by value, so that the part made anew, as each step of a drag makes it, composes the row again only where what
+    // it shows changed.
+    val (shown, hidden) = remember(session, id) {
+        derivedStateOf(structuralEqualityPolicy()) { session.view.shownBy(Selection.Part(id)).let { it to session.view.isHidden(it) } }
+    }.value
     val colors = MaterialTheme.colorScheme
-    val opens = { session.view.enterPart(part.id) }
-    TreeRow(session, Selection.Part(part.id), PART_ROW, opens = opens, takes = Into(null).takeIf { editing }) {
+    val opens = { session.view.enterPart(id) }
+    TreeRow(session, Selection.Part(id), PART_ROW, opens = opens, takes = Into(null).takeIf { editing }) {
         RowIcon(Icons.Outlined.ViewInAr, if (editing) colors.primary else colors.onSurfaceVariant)
-        RowName(session, Selection.Part(part.id), part.name, Modifier.weight(1f), dim = hidden) { session.renamePart(part.id, it) }
-        if (!editing) PanelButton(Icons.Outlined.Edit, "Edit") { session.view.enterPart(part.id) }
+        RowName(session, Selection.Part(id), name, Modifier.weight(1f), dim = hidden) { session.renamePart(id, it) }
+        if (!editing) PanelButton(Icons.Outlined.Edit, "Edit") { session.view.enterPart(id) }
         RowEnd { Visibility(session, shown, hidden) }
     }
 }
 
 @Composable
 private fun ScopeRows(session: Session, scope: ElementId?, depth: Int, opened: MutableMap<ElementId, Boolean>) {
-    val part = session.part
+    SideEffect { PanelWork.seen("ScopeRows") }
+    // The rows planned by value, so that a part made anew, as each step of a drag makes it, composes the level again
+    // only when the rows it lists changed; each row reads its own feature.
+    val rows = remember(session, scope) { derivedStateOf(structuralEqualityPolicy()) { session.scopeRows(scope) } }.value
+    rows.forEach { row ->
+        when (row) {
+            is ScopeRow.Sketch -> {
+                VolumeRowOf(session, row.id, depth + row.level, null)
+                // The sketch open lists what it is composed of under its own row.
+                SketchElementRows(session, row.id, STEP * (depth + row.level))
+            }
+            is ScopeRow.Element -> ElementRows(session, row.element, depth, opened, row.relation)
+            is ScopeRow.Volume -> {
+                VolumeRowOf(session, row.id, depth, row.relation)
+                SketchElementRows(session, row.id, STEP * depth)
+                // A cutting plane's pieces fork after it: they stand under it, and can never be listed before it.
+                PieceRows(session, row.id, depth + 1, row.pieceEdits)
+            }
+        }
+    }
+}
+
+/** The parts and drawings the elements panel lists, the part being edited and the level of it open; compared by value. */
+private data class Listing(val parts: List<Pair<PartId, String>>, val editing: PartId?, val scope: ElementId?, val drawings: List<Drawing>)
+
+private fun Session.listing(): Listing = Listing(
+    document.parts.map { it.id to it.name },
+    active.takeIf { view.inPart },
+    view.editing,
+    document.drawings,
+)
+
+/** A row a level of the elements panel lists, compared by value. */
+private sealed interface ScopeRow {
+    /** A sketch's row, [level] steps further in than the level for each sketch it stands inside. */
+    data class Sketch(val id: FeatureId, val level: Int) : ScopeRow
+
+    data class Element(val element: dittocad.model.document.Element, val relation: RowRelation?) : ScopeRow
+
+    /** A volume's row, with the edits of single pieces its pieces carry under them. */
+    data class Volume(val id: FeatureId, val relation: RowRelation?, val pieceEdits: List<Feature>) : ScopeRow
+}
+
+/** The rows the level of [scope] lists, in order. */
+private fun Session.scopeRows(scope: ElementId?): List<ScopeRow> {
+    val part = part
     // Sketches first: they are solved before any feature applies, and the features after them sweep them; a sketch inside
     // another stands under it, a step further in. Then the elements and volumes in the order they apply, which dragging
     // their rows sets.
-    val listed = session.listed(scope)
+    val listed = listed(scope)
+    // What the row selected at this level builds on, and what builds on it, marked on their rows.
+    val relations = relations(scope)
     // Looked up by id, never by scanning: a part of thousands of volumes lists them on every edit, as each frame of a drag.
     val sketches = listed.mapNotNull { item -> (item as? Selection.Feature)?.let { part.featureOrNull(it.id) } }
         .filter { it.definition is SketchFeature }
     val sketchIds = sketches.mapTo(HashSet()) { it.id }
     val parentOf = { feature: Feature -> (feature.definition as? SketchFeature)?.sketch?.parent }
-    fun nested(parent: FeatureId?, level: Int): List<Pair<Feature, Int>> =
+    fun nested(parent: FeatureId?, level: Int): List<ScopeRow> =
         sketches.filter { sketch -> parentOf(sketch).let { it == parent || (parent == null && it !in sketchIds) } }
-            .flatMap { listOf(it to level) + nested(it.id, level + 1) }
-    nested(null, 0).forEach { (sketch, level) ->
-        VolumeRow(session, sketch, depth + level)
-        // The sketch open lists what it is composed of under its own row.
-        SketchElementRows(session, sketch.id, STEP * (depth + level))
-    }
+            .flatMap { listOf(ScopeRow.Sketch(it.id, level)) + nested(it.id, level + 1) }
     // An edit of one piece of a split stands under that piece, on its branch of the fork, not among the rest.
-    val pieceEdits = part.features.filter { it.element == scope && pieceOf(it) in session.evaluation.derived }
+    val pieceEdits = part.features.filter { it.element == scope && pieceOf(it) in evaluation.derived }
     val pieceEditIds = pieceEdits.mapTo(HashSet()) { it.id }
-    listed.filterNot { item -> item is Selection.Feature && (item.id in sketchIds || item.id in pieceEditIds) }
-        .forEach { item ->
-            when (item) {
-                is Selection.Element -> part.elementsById[item.id]?.let { ElementRows(session, it, depth, opened) }
-                is Selection.Feature -> part.featureOrNull(item.id)?.let { feature ->
-                    VolumeRow(session, feature, depth)
-                    SketchElementRows(session, feature.id, STEP * depth)
-                    // A cutting plane's pieces fork after it: they stand under it, and can never be listed before it.
-                    PieceRows(session, feature.id, depth + 1, pieceEdits)
-                }
-                else -> Unit
-            }
+    // An edit of a volume's own faces, a face moved or turned, is that volume changed in place: no row of its own (384).
+    val listedIds = listed.mapNotNullTo(HashSet()) { (it as? Selection.Feature)?.id }
+    val faceEditIds = listedIds.filterTo(HashSet()) { id -> part.featureOrNull(id)?.let { editedBy(it) in listedIds } == true }
+    return nested(null, 0) + listed.filterNot { item ->
+        item is Selection.Feature && (item.id in sketchIds || item.id in pieceEditIds || item.id in faceEditIds)
+    }.mapNotNull { item ->
+        when (item) {
+            is Selection.Element -> part.elementsById[item.id]?.let { ScopeRow.Element(it, relations[item]) }
+            is Selection.Feature -> part.featureOrNull(item.id)?.let { ScopeRow.Volume(it.id, relations[item], pieceEdits) }
+            else -> null
         }
+    }
 }
 
 /** [element]'s row, and what it holds below it where it is open. */
 @Composable
-private fun ElementRows(session: Session, element: Element, depth: Int, opened: MutableMap<ElementId, Boolean>) {
+private fun ElementRows(
+    session: Session,
+    element: Element,
+    depth: Int,
+    opened: MutableMap<ElementId, Boolean>,
+    relation: RowRelation? = null,
+) {
     val open = opened[element.id] == true
-    ElementRow(session, element, depth, open) { opened[element.id] = !open }
+    ElementRow(session, element, depth, open, relation) { opened[element.id] = !open }
     if (open) ScopeRows(session, element.id, depth + 1, opened)
 }
 
 @Composable
-private fun ElementRow(session: Session, element: Element, depth: Int, open: Boolean, toggle: () -> Unit) {
-    val shown = session.view.shownBy(Selection.Element(element.id))
-    val hidden = session.view.isHidden(shown)
-    // An element with nothing in it has no effect, and says so as a suppressed volume does.
-    val empty = session.part.within(element.id).let { inside -> session.part.features.none { it.element in inside } }
+private fun ElementRow(session: Session, element: Element, depth: Int, open: Boolean, relation: RowRelation?, toggle: () -> Unit) {
+    SideEffect { PanelWork.seen("ElementRow") }
+    // All the row says of the element, read by value: a part made anew, as each step of a drag, composes the row again
+    // only where what it says changed.
+    val state = remember(session, element.id) { derivedStateOf(structuralEqualityPolicy()) { session.elementRowState(element.id) } }.value
+    val (shown, hidden, empty, problem) = state
     TreeRow(
         session,
         Selection.Element(element.id),
@@ -310,36 +400,65 @@ private fun ElementRow(session: Session, element: Element, depth: Int, open: Boo
         opens = { session.view.enter(element.id) },
         carries = true,
         takes = Into(element.id),
+        relation = relation,
     ) {
         RowLead(depth) { FoldButton(open, toggle) }
-        RowIcon(Icons.Outlined.Category, MaterialTheme.colorScheme.primary)
-        RowName(session, Selection.Element(element.id), element.name, Modifier.weight(1f), dim = hidden || empty) {
-            session.renameElement(element.id, it)
+        // What failed inside it shows on its row, and says why while the row that failed is folded away.
+        if (problem == null) {
+            RowIcon(Icons.Outlined.Category, MaterialTheme.colorScheme.primary)
+        } else {
+            RowIcon(Icons.Outlined.ErrorOutline, MaterialTheme.colorScheme.error)
+        }
+        Column(Modifier.weight(1f)) {
+            RowName(session, Selection.Element(element.id), element.name, dim = hidden || empty) {
+                session.renameElement(element.id, it)
+            }
+            (problem?.takeIf { !open } ?: state.placed)
+                ?.let { Caption(it, Modifier.padding(bottom = 4.dp)) }
         }
         PanelButton(Icons.Outlined.Edit, "Edit") { session.view.enter(element.id) }
         RowEnd { Visibility(session, shown, hidden) }
     }
 }
 
+/**
+ * What an element's row says of it: what it shows and whether that is hidden, whether it holds nothing, its problem, and
+ * where a priority placed it past a row it acts with.
+ */
+private data class ElementRowState(val shown: Showing, val hidden: Boolean, val empty: Boolean, val problem: String?, val placed: String?)
+
+private fun Session.elementRowState(id: ElementId): ElementRowState {
+    val shown = view.shownBy(Selection.Element(id))
+    // An element with nothing in it has no effect, and says so as a suppressed volume does.
+    val empty = part.within(id).let { inside -> part.features.none { it.element in inside } }
+    val placed = part.elementsById[id]?.let { placedWords(OrderStep.Include(id), it.parent) }
+    return ElementRowState(shown, view.isHidden(shown), empty, rowProblem(id), placed)
+}
+
 @Composable
-private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
-    val outcome = session.evaluation.outcomes[feature.id]
-    val why = when {
-        outcome is FeatureOutcome.Failed -> Units.written(outcome.problem.said)
-        feature.suppressed -> "suppressed"
-        outcome == null -> "not applied"
-        else -> null
-    }
-    val shown = session.view.shownBy(Selection.Feature(feature.id))
-    val hidden = session.view.isHidden(shown)
+private fun VolumeRow(session: Session, feature: Feature, depth: Int, relation: RowRelation? = null) =
+    VolumeRowOf(session, feature.id, depth, relation)
+
+/**
+ * The row of the feature [id], read by its id and compared by value: an edit that makes the part anew, as each step of
+ * a drag does, composes again only the rows whose feature changed.
+ */
+@Composable
+private fun VolumeRowOf(session: Session, id: FeatureId, depth: Int, relation: RowRelation?) {
+    val feature = remember(session, id) { derivedStateOf(structuralEqualityPolicy()) { session.part.featureOrNull(id) } }.value ?: return
+    SideEffect { PanelWork.seen("VolumeRow") }
+    // All the row says of the feature, read so that an evaluation made anew, as each step of a drag of another, composes
+    // the row again only where what it says changed.
+    val state = remember(session, feature) { derivedStateOf(structuralEqualityPolicy()) { session.rowState(feature) } }.value
+    val (problem, why, shown, hidden) = state
     val sketch = feature.definition is SketchFeature
     val datum = (feature.definition as? ConstructionFeature)?.datum
-    val opens = opening(session, Selection.Feature(feature.id))
+    val opens: (() -> Unit)? = if (state.opens) ({ opening(session, Selection.Feature(feature.id))?.invoke() }) else null
     // A sketch's row takes another sketch carried to it, to stand inside it.
     val takes = Into(feature.element, feature.id).takeIf { sketch }
-    TreeRow(session, Selection.Feature(feature.id), VOLUME_ROW, opens = opens, carries = true, takes = takes) {
+    TreeRow(session, Selection.Feature(feature.id), VOLUME_ROW, opens = opens, carries = true, takes = takes, relation = relation) {
         RowLead(depth)
-        val failed = outcome is FeatureOutcome.Failed
+        val failed = problem != null
         val tint = when {
             failed -> MaterialTheme.colorScheme.error
             why != null -> MaterialTheme.colorScheme.outline
@@ -350,9 +469,9 @@ private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
             RowName(session, Selection.Feature(feature.id), feature.name, dim = why != null || hidden) { name ->
                 session.update(feature.id) { it.copy(name = name) }
             }
-            why?.let { Caption(it, Modifier.padding(bottom = 4.dp)) }
+            (why ?: state.retargeted ?: state.placed)?.let { Caption(it, Modifier.padding(bottom = 4.dp)) }
         }
-        LinkMark(session.isLinked(feature.id))
+        LinkMark(state.linked)
         Caption(kindOf(feature))
         RowEnd {
             val holds = feature.definition as? FaceConstraintFeature
@@ -365,6 +484,73 @@ private fun VolumeRow(session: Session, feature: Feature, depth: Int) {
             }
         }
     }
+}
+
+/**
+ * Whether [feature] is a cut, an intersection or a cutting plane that meets no volume where it stands, and so changes
+ * nothing: its row says so, as a suppressed one does. An add that meets none is a volume of its own.
+ */
+internal fun Session.meetsNothing(feature: Feature): Boolean = feature.definition.targets != null &&
+    feature.definition.operation !is Operation.Add && evaluation.targetsOf(feature.id)?.targets?.isEmpty() == true
+
+/**
+ * The one volume [feature] edits in place, by the feature that made it, where it changes only the faces that volume's
+ * feature made: a face moved, turned or drafted, all on one volume. Null for anything else.
+ */
+internal fun editedBy(feature: Feature): FeatureId? = feature.definition.facesMoved
+    .takeIf { pieceOf(feature) == null }
+    ?.map { makerOf(FaceName(it.value)) }?.distinct()?.singleOrNull()?.takeIf { it != feature.id }
+
+/** The edits made in place to the volume [maker] made, in the order they were made. */
+internal fun Part.faceEditsOf(maker: FeatureId): List<Feature> = features.filter { editedBy(it) == maker }
+
+/**
+ * What a volume's row says of [feature]: its problem, why it stands dimmed, what it shows and whether that is hidden,
+ * whether it opens and whether it is linked; compared by value.
+ */
+private data class RowState(
+    val problem: String?,
+    val why: String?,
+    val shown: Showing,
+    val hidden: Boolean,
+    val opens: Boolean = false,
+    val linked: Boolean = false,
+    val retargeted: String? = null,
+    val placed: String? = null,
+)
+
+private fun Session.rowState(feature: Feature): RowState {
+    val problem = rowProblem(feature)
+    val why = when {
+        problem != null -> problem
+        feature.suppressed -> "suppressed"
+        evaluation.outcomes[feature.id] == null -> "not applied"
+        meetsNothing(feature) -> "meets no volume"
+        else -> null
+    }
+    val shown = view.shownBy(Selection.Feature(feature.id))
+    val opens = opening(this, Selection.Feature(feature.id)) != null
+    val retargeted = if (why == null) targetChangeOf(feature.id)?.let { retargetedWords(feature, it) } else null
+    val placed = if (why == null && retargeted == null) placedWords(OrderStep.Apply(feature.id), feature.element) else null
+    return RowState(problem, why, shown, view.isHidden(shown), opens, isLinked(feature.id), retargeted, placed)
+}
+
+/**
+ * What a row says of [feature] where an edit elsewhere changed the volumes it acts on, [change]: `now cuts "B" too`,
+ * `no longer cuts "A"`, so a cut that a moved block now meets is never a surprise.
+ */
+internal fun Session.retargetedWords(feature: Feature, change: TargetChange): String {
+    val verb = when (feature.definition.operation) {
+        is Operation.Cut -> "cuts"
+        is Operation.Add -> "adds to"
+        null -> "splits"
+        else -> "acts on"
+    }
+    val names = { bodies: List<BodyId> -> bodies.joinToString { Names.quotedBody(part, it, evaluation.derived) } }
+    return listOfNotNull(
+        change.gained.takeIf { it.isNotEmpty() }?.let { "now $verb ${names(it)} too" },
+        change.lost.takeIf { it.isNotEmpty() }?.let { "no longer $verb ${names(it)}" },
+    ).joinToString("; ")
 }
 
 /** The one piece of a split [feature] acts on alone, if it acts on one alone. */
@@ -497,15 +683,20 @@ private fun TreeRow(
     // Whether the row can be carried to another, and the row it is as a place to carry rows to.
     carries: Boolean = false,
     takes: Into? = null,
+    // How the row stands to the one selected at its level: built on by it, or building on it.
+    relation: RowRelation? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
+    SideEffect { PanelWork.seen("TreeRow") }
     val colors = MaterialTheme.colorScheme
-    val selected = stands in session.view.selection.rows
+    // Read so that the selection found anew, as each step of a drag makes it, composes the row again only where whether it
+    // is selected, or holds what is picked, changed.
+    val selected = remember(session, stands) { derivedStateOf(structuralEqualityPolicy()) { stands in session.view.selection.rows } }.value
     val carry = LocalRowCarry.current
     val carried = carry?.carried == stands
     val target = takes != null && (carry?.over as? Drop.Inside)?.into == takes
     // What is picked on the model lives here: lit faintly, so the row says where (owner report 257).
-    val holds = session.holdsPick(stands)
+    val holds = remember(session, stands) { derivedStateOf(structuralEqualityPolicy()) { session.holdsPick(stands) } }.value
     DisposableEffect(carry, stands, takes) { onDispose { carry?.forget(stands, takes) } }
     DisposableEffect(stands) { onDispose { session.view.shownRows.gone(stands) } }
     // Where the pointer was pressed on the row, as the row stands, not as it is drawn while carried.
@@ -596,6 +787,15 @@ private fun TreeRow(
                 },
                 MaterialTheme.shapes.small,
             )
+            // A bar at its start where the row selected at its level builds on it, or it builds on that row.
+            .drawBehind {
+                val bar = when (relation) {
+                    RowRelation.BUILT_ON -> colors.primary
+                    RowRelation.BUILDS_ON -> colors.tertiary
+                    null -> null
+                }
+                bar?.let { drawRect(it, size = Size(RELATION_BAR.toPx(), size.height)) }
+            }
             .pointerTarget()
             .clickable {
                 renameLater?.cancel()
@@ -691,6 +891,9 @@ private val ROW_ICON = 18.dp
 private val STEP = 22.dp
 private val FOLD_ICON = 16.dp
 private val PLACE_LINE = 2.dp
+
+// The width of the bar marking how a row stands to the one selected.
+private val RELATION_BAR = 3.dp
 
 // How strongly a row is lit whose volume or element holds what is picked on the model.
 private const val HOLDS_PICK = 0.4f

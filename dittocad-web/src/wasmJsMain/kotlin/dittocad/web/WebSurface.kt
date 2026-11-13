@@ -16,6 +16,7 @@ import de.fabmax.kool.pipeline.backend.webgpu.RenderBackendWebGpu
 import de.fabmax.kool.platform.WasmContext
 import dittocad.render.FrameKey
 import dittocad.render.ModelView
+import dittocad.render.emptied
 import dittocad.ui.ModelSurface
 import dittocad.viewport.ModelFrame
 import kotlinx.browser.document
@@ -61,6 +62,13 @@ internal class WebSurface : ModelSurface {
     private var latest: ModelFrame? = null
     private var presented: FrameKey? = null
 
+    /** The scene of the frame presented last, and what is told when another's first frame is. */
+    private var scene: dittocad.viewport.Scene? = null
+    private var ready: () -> Unit = {}
+
+    /** What the frame presented last was a view of. */
+    private var owner: Any? = null
+
     /** The canvas's size on the page when a frame was last drawn. */
     private var sized: Pair<Int, Int>? = null
 
@@ -83,6 +91,7 @@ internal class WebSurface : ModelSurface {
 
     override fun draw(canvas: org.jetbrains.skia.Canvas, frame: ModelFrame, ready: () -> Unit) {
         latest = frame
+        this.ready = ready
         if (presented != FrameKey(frame)) schedule()
     }
 
@@ -108,6 +117,12 @@ internal class WebSurface : ModelSurface {
     private suspend fun present(time: Double) {
         val frame = latest ?: return
         val made = context ?: start()
+        if (frame.owner !== owner) {
+            // Another view's model is on the canvas: it is cleared at once, before this one's is made ready (report 387).
+            owner = frame.owner
+            checkNotNull(view).show(frame.emptied())
+            made.renderOnce(time)
+        }
         checkNotNull(view).show(frame)
         // kool takes a new size with the frame after the one it first sees it in: that frame is drawn and not kept.
         val size = canvas.clientWidth to canvas.clientHeight
@@ -119,6 +134,11 @@ internal class WebSurface : ModelSurface {
         made.renderOnce(time)
         presented = FrameKey(frame)
         presents++
+        // The first frame of a scene to reach the page is told to the interface.
+        if (frame.scene !== scene) {
+            scene = frame.scene
+            ready()
+        }
         // Read by the browser checks: how many frames the GPU has presented.
         canvas.setAttribute(PRESENTS, presents.toString())
     }

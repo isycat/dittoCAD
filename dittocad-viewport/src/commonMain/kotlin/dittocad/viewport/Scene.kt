@@ -52,13 +52,17 @@ class Scene(val bodies: List<SceneBody>) {
     /** The faces, corners and pieces of edges indexed and looked up, and what has been asked of them. */
     val work = Work()
 
-    val faces: List<FaceKey> = bodies.flatMap { body -> body.mesh.faces.map { FaceKey(body.id, it.face) } }
+    /** Every face, in id order: listed only when asked, so a scene made each step of a drag indexes no face it does not draw anew. */
+    val faces: List<FaceKey> by lazy { bodies.flatMap { body -> body.mesh.faces.map { FaceKey(body.id, it.face) } } }
 
     // Where each body's faces start among [faces]: a face's id is found from its body and its place in the body's mesh,
     // which the mesh keeps however many scenes draw it, so a scene with one body changed indexes only that body's faces.
     private val firsts = IntArray(bodies.size).also { firsts ->
         bodies.indices.fold(0) { first, at -> first.also { firsts[at] = it } + bodies[at].mesh.faces.size }
     }
+
+    /** How many faces the scene draws: the highest id a face has. */
+    val faceCount: Int = bodies.sumOf { it.mesh.faces.size }
 
     private val indexById: Map<String, Int> by lazy { bodies.indices.reversed().associateBy { bodies[it].id } }
 
@@ -69,7 +73,26 @@ class Scene(val bodies: List<SceneBody>) {
         return firsts[at] + face + 1
     }
 
-    fun keyOf(id: Int): FaceKey? = faces.getOrNull(id - 1)
+    fun keyOf(id: Int): FaceKey? {
+        if (id < 1 || id > faceCount) return null
+        val face = id - 1
+        // The last body whose faces start at or before the face holds it: every body after that one starts past it.
+        var low = 0
+        var high = firsts.size - 1
+        while (low < high) {
+            val middle = (low + high + 1) / 2
+            if (firsts[middle] <= face) low = middle else high = middle - 1
+        }
+        return FaceKey(bodies[low].id, bodies[low].mesh.faces[face - firsts[low]].face)
+    }
+
+    // Each body id's places among [bodies], in order.
+    private val placesById: Map<String, List<Int>> by lazy { bodies.indices.groupBy { bodies[it].id } }
+
+    /** The faces of the bodies of id [body], in order: looked up, never found by asking every face of the scene. */
+    fun facesOf(body: String): List<FaceKey> = placesById[body].orEmpty().flatMap { at ->
+        faces.subList(firsts[at], firsts[at] + bodies[at].mesh.faces.size)
+    }
 
     /** The first body of id [id], or null where none is. */
     fun body(id: String): SceneBody? = indexById[id]?.let(bodies::get)

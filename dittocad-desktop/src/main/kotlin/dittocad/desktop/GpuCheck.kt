@@ -37,7 +37,7 @@ fun gpuCheck(picture: String, files: List<String>): Nothing {
         val scene = checkNotNull(openedWorkspace(files).front) { "--gpu-check needs a file to open" }.scene
         check(scene.bodies.isNotEmpty()) { "the file opened has no bodies to draw" }
         val camera = Camera.framing(scene.bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) })
-        val look = Look(List(scene.faces.size + 1) { null }, Rgb(30, 32, 36), 1.5)
+        val look = Look(List(scene.faceCount + 1) { null }, Rgb(30, 32, 36), 1.5)
         val frame = ModelFrame(scene, emptyList(), look, Framing(camera, WIDTH, HEIGHT), Backdrop(BACKDROP, null), emptyList())
         val image = ReadbackImage().imageOf(frame)
         File(picture).writeBytes(checkNotNull(image.encodeToData(EncodedImageFormat.PNG)) { "no PNG encoder" }.bytes)

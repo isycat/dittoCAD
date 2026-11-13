@@ -96,7 +96,7 @@ private class Rename(private val from: String, private val to: String, private v
         is PlaneCutFeature -> definition.copy(plane = plane(definition.plane))
         is ConstructionFeature -> definition.copy(datum = datum(definition.datum))
         is SketchFeature -> definition.copy(sketch = sketch(definition.sketch))
-        is ImportedFeature -> definition
+        is ImportedFeature, is FaceDeleteFeature -> definition
     }
 
     private fun script(name: String, source: String): String =

@@ -2,6 +2,7 @@ package dittocad.exchange.step
 
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.clamped
 import dittocad.kernel.math.Vec3
 
 /**
@@ -60,7 +61,8 @@ internal object StepSplines {
         if (weights != null && (weights.size != net.size || weights.any { it.size != columns })) {
             throw StepException("#${entity.id}: a rational B-spline surface's weights are not one for each control point")
         }
-        return BSplineSurface(degreeU, degreeV, knotsU, knotsV, net, weights)
+        // A surface written periodic, its knots running past its domain, is clamped: its closedness is then its net's.
+        return BSplineSurface(degreeU, degreeV, knotsU, knotsV, net, weights).clamped()
     }
 
     /** Whether [entity] is a B-spline surface STEP writes with its knots, the only kind with knots a file can hold. */

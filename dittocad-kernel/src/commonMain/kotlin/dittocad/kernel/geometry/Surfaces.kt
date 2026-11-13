@@ -7,6 +7,7 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -17,6 +18,9 @@ import kotlin.math.sqrt
 sealed interface Surface {
     /** The span of u after which the surface repeats, or null. */
     val periodU: Double?
+
+    /** The span of v after which the surface repeats, as round a torus's tube, or null. */
+    val periodV: Double? get() = null
 
     /**
      * Whether the surface's points are linear in v: it runs straight along v, and what is integrated over it is a
@@ -262,6 +266,8 @@ data class Sphere(val frame: Frame, val radius: Double) : Surface {
 data class Torus(val frame: Frame, val major: Double, val minor: Double, val seam: Double = -PI) : Surface {
     override val periodU: Double get() = TWO_PI
 
+    override val periodV: Double get() = TWO_PI
+
     private fun around(u: Double): Vec3 = frame.x * cos(u) + frame.y * sin(u)
 
     private fun circumferential(u: Double): Vec3 = frame.y * cos(u) - frame.x * sin(u)
@@ -371,12 +377,13 @@ internal fun Surface.ends(): List<Closing> = closings().filter { it.highest != n
  */
 internal fun Surface.closings(): List<Closing> = when (this) {
     is Cone -> if (slope == 0.0) emptyList() else (-radius / slope).let { listOf(Closing(it, frame.origin + frame.z * it, slope < 0.0)) }
-    is Torus -> if (abs(major - minor) <=
-        Tolerance.DEFAULT.linear
-    ) {
-        listOf(Closing(wrapped(PI, seam, TWO_PI), frame.origin))
-    } else {
-        emptyList()
+    is Torus -> when {
+        abs(major - minor) <= Tolerance.DEFAULT.linear -> listOf(Closing(wrapped(PI, seam, TWO_PI), frame.origin))
+        // A tube wider than the axis is far passes through the axis twice, where its width round the axis is nothing.
+        minor > major -> acos(-major / minor).let { angle ->
+            listOf(angle, -angle).map { v -> Closing(wrapped(v, seam, TWO_PI), frame.origin + frame.z * (minor * sin(v))) }
+        }
+        else -> emptyList()
     }
     is Sphere -> listOf(-1.0, 1.0).map { Closing(it * PI / 2, frame.origin + frame.z * (it * radius), it > 0.0) }
     else -> emptyList()

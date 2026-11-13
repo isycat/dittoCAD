@@ -41,12 +41,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -120,6 +122,9 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
         val stop = UndeliveredKeys.take(workspace::runKeys)
         onDispose { stop() }
     }
+    // Made again only when the device or the user's choices change: everything below reads it.
+    val flight = workspace.motionSettings.flight
+    val motion = remember(workspace.motion, flight) { workspace.motion?.let { Motion(it, flight) } }
     DittoTheme {
         CompositionLocalProvider(
             LocalTyping provides typing,
@@ -127,6 +132,7 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
             LocalHome provides home,
             LocalCodeTheme provides workspace.codeThemes.theme,
             LocalModelDrawing provides workspace.modelDrawing,
+            LocalMotion provides motion,
             LocalPopups provides workspace.popups,
         ) {
             val keys = Modifier.onFocusChanged { held = it.hasFocus }.focusRequester(home).focusable()
@@ -145,7 +151,7 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
                             Tab.Settings -> SettingsPage(workspace, Modifier.weight(1f))
                         }
                     }
-                    OpeningBar(workspace, Modifier.align(Alignment.TopCenter))
+                    OpeningBar(workspace, Modifier.align(Alignment.Center))
                     // A part's tab shows its notice over its model, clear of what stands at its foot; the others here.
                     val shown = workspace.shown
                     if (shown !is Tab.Part) NoticeBanner(workspace, shown, Modifier.align(Alignment.BottomCenter).padding(NOTICE_MARGIN))
@@ -224,7 +230,8 @@ private fun keyDown(workspace: Workspace, event: KeyEvent): Boolean {
 @Composable
 private fun ColumnScope.PartScreen(workspace: Workspace, session: Session) {
     // Every size is shown to the places the document shown sets.
-    SideEffect { Units.decimals = session.document.decimals }
+    val decimals = remember(session) { derivedStateOf { session.document.decimals } }.value
+    SideEffect { Units.decimals = decimals }
     var menuAt by remember { mutableStateOf<Offset?>(null) }
     LaunchedEffect(session.view.turning) {
         session.view.turning?.let { direction ->
@@ -249,7 +256,10 @@ private fun ColumnScope.PartScreen(workspace: Workspace, session: Session) {
         }
     }
     val area = remember { PanelArea() }
-    val names = (session.part.parameters + session.document.parameters).map { it.name }.toSet()
+    // Read by value: an edit that names no parameter anew, as each step of a drag, composes none of the part again.
+    val names = remember(session) {
+        derivedStateOf(structuralEqualityPolicy()) { (session.part.parameters + session.document.parameters).map { it.name }.toSet() }
+    }.value
     val rowMenu = { inWindow: Offset -> menuAt = inWindow - area.origin }
     CompositionLocalProvider(
         LocalGoToParameter provides goTo,

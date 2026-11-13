@@ -8,7 +8,9 @@ import kotlinx.serialization.Serializable
  * Rounds or bevels [edges] of the volumes they lie on, every edge round each of [faces], and every edge of each of
  * [bodies]: a fillet of radius [size], or a chamfer [size] back along each face. Each edge is named by the two faces
  * it lies between, so every piece of it those faces share is blended, however the features after them split it; a
- * face and a volume are kept as themselves, so the edges blended follow them as they change (report 287).
+ * face and a volume are kept as themselves, so the edges blended follow them as they change (report 287). With [chain],
+ * every edge one of them runs on into smoothly is blended with it, round a rounded outline to its corners (report 396);
+ * blends saved before format 69 have none.
  */
 @Serializable
 @SerialName("blend")
@@ -18,6 +20,7 @@ data class BlendFeature(
     val shape: BlendShape = BlendShape.FILLET,
     val faces: List<FaceReference> = emptyList(),
     val bodies: List<BodyId> = emptyList(),
+    val chain: Boolean = false,
 ) : FeatureDefinition {
 
     override fun namesRead(scripts: Frontend?): Set<String> = namesIn(size)

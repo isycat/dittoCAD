@@ -1,16 +1,20 @@
 package dittocad.kernel.topology
 
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.Finding
 import dittocad.kernel.check.Integrals
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.check.measureOf
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.concurrent.Volatile
 
 /**
  * The identity of a face across evaluations. A base name says what made the face; a piece of a split face adds what
@@ -30,6 +34,17 @@ enum class Containment { INSIDE, BOUNDARY, OUTSIDE }
  * the same, so no lock is taken.
  */
 internal fun <T> cached(compute: () -> T): Lazy<T> = lazy(LazyThreadSafetyMode.PUBLICATION, compute)
+
+/** How often something kept with an edge was given again where it would have been worked out anew: work saved, counted. */
+internal object Kept {
+    @Volatile
+    var given = 0L
+        private set
+
+    fun count() {
+        given++
+    }
+}
 
 /** A corner of the model. Vertices are compared by identity: two at one position are two until unified. */
 class Vertex(val position: Vec3) {
@@ -54,6 +69,46 @@ class Edge(val curve: Curve, val start: Double, val end: Double, val startVertex
     /** How far the edge's vertices lie from its curve's own ends. */
     internal val endGap: Double by cached {
         maxOf(startVertex.position.distanceTo(curve.point(start)), endVertex.position.distanceTo(curve.point(end)))
+    }
+
+    /** What has been worked out of this edge on the surfaces of the faces it bounds, kept for the faces a cut makes of them. */
+    @Volatile
+    private var drawings: List<Drawing> = emptyList()
+
+    @Volatile
+    private var areas: List<LoopArea> = emptyList()
+
+    private class Drawing(val surface: Surface, val forward: Boolean, val points: List<Vec2>)
+
+    private class LoopArea(val surface: Surface, val forward: Boolean, val uses: Set<Coedge>, val area: Integrals)
+
+    /**
+     * This edge as [draw] draws it in [surface]'s parameters, run [forward] or back: drawn once for that surface and
+     * way, and given again to every face on that very surface the edge comes to bound, as the pieces a cut makes of a
+     * face. Two threads may both draw it; either is the same.
+     */
+    internal fun drawnOn(surface: Surface, forward: Boolean, draw: () -> List<Vec2>): List<Vec2> {
+        drawings.firstOrNull { it.surface === surface && it.forward == forward }?.let {
+            Kept.count()
+            return it.points
+        }
+        return draw().also { drawings = (drawings + Drawing(surface, forward, it)).takeLast(KEPT) }
+    }
+
+    /**
+     * What the loop of [uses], this edge among them, adds to the area of a face on [surface] that faces [forward], as
+     * [integrate] finds it: found once for that loop on that very surface, kept with each of its edges, and given
+     * again to every face that holds the same loop, as a face cut only in its outline holds its holes.
+     */
+    internal fun areaWithin(surface: Surface, forward: Boolean, uses: List<Coedge>, integrate: () -> Integrals): Integrals {
+        val loop = uses.toSet()
+        areas.firstOrNull { it.surface === surface && it.forward == forward && it.uses == loop }?.let {
+            Kept.count()
+            return it.area
+        }
+        val found = LoopArea(surface, forward, loop, integrate())
+        uses.forEach { use -> use.edge.areas = (use.edge.areas + found).takeLast(KEPT) }
+        return found.area
     }
 
     /** The parameters strictly within this edge's span where its curve's height along [axis] has a local extreme. */
@@ -95,6 +150,11 @@ class Edge(val curve: Curve, val start: Double, val end: Double, val startVertex
     }
 
     override fun toString(): String = "Edge(${startVertex.position} -> ${endVertex.position}, $curve)"
+
+    private companion object {
+        /** How many surfaces' worth is kept with an edge: it bounds two faces, and a cut may give it two more. */
+        const val KEPT = 4
+    }
 }
 
 /** One use of an edge by a loop, along the edge when [forward]. */
@@ -141,6 +201,40 @@ class Face(val surface: Surface, val forward: Boolean, val loops: List<Loop>, va
     /** What a check finds of the face alone ([BodyCheck.alone]), found once whichever solids hold it. */
     internal val alone: BodyCheck.Alone by cached { BodyCheck.alone(this) }
 
+    /** What a check last found of how the face's loops lie to each other, with the tolerance it asked at. */
+    @Volatile
+    private var loopsFound: Pair<Tolerance, Finding?>? = null
+
+    /**
+     * What [find] finds of how the face's loops lie to each other, at [tolerance]: found once for a face, whichever
+     * solids hold it, and again only when asked at another tolerance. Two threads may both find it; either is the same.
+     */
+    internal fun loopsApart(tolerance: Tolerance, find: () -> Finding?): Finding? {
+        loopsFound?.takeIf { it.first == tolerance }?.let { return it.second }
+        return find().also { loopsFound = tolerance to it }
+    }
+
+    /** The tolerance and the surfaces beside the face's edges with which a check last found none of its edges crossing. */
+    @Volatile
+    private var uncrossed: Pair<Tolerance, List<Surface?>>? = null
+
+    /**
+     * Whether a check has found that no two of the face's edges cross, at [tolerance], with [walls] the surfaces of the
+     * faces beside its edges, edge by edge. Whether two of its edges cross turns on those edges, which are the face's
+     * for good, and on the surface beside each: so a face a Boolean returns unchanged is not asked again while the
+     * faces beside it lie on the surfaces they lay on, cut or not, whichever solids hold it. Surfaces are kept and no
+     * faces: a face holds nothing of a solid it was asked in. Two threads may both ask and both say; either is the same.
+     */
+    internal fun isUncrossedWith(tolerance: Tolerance, walls: List<Surface?>): Boolean {
+        val (at, with) = uncrossed ?: return false
+        return at == tolerance && with.size == walls.size && with.indices.all { with[it] === walls[it] }
+    }
+
+    /** Keeps that no two of the face's edges cross, at [tolerance], with [walls] beside them ([isUncrossedWith]). */
+    internal fun foundUncrossedWith(tolerance: Tolerance, walls: List<Surface?>) {
+        uncrossed = tolerance to walls
+    }
+
     /** The outward unit normal at [p], a point on the face. */
     fun normalAt(p: Vec3): Vec3 {
         val natural = surface.normal(surface.parameters(p))
@@ -176,6 +270,17 @@ class Body(val faces: List<Face>, val motion: Motion? = null) {
      */
     val fit: Double by cached {
         maxOf(faces.maxOfOrNull { face -> face.strays.values.maxOrNull() ?: 0.0 } ?: 0.0, edges.maxOfOrNull { it.endGap } ?: 0.0)
+    }
+
+    /**
+     * The edges that lie loose as a file's do, each with how far: further from a face than the model's resolution, or
+     * their vertices off them. A point where one is crossed is known only as nearly, as a file's tolerant vertex is:
+     * however far the writer left it, though a solid with an edge beyond [LOOSEST_FIT] is still
+     * worked on at the model's resolution elsewhere.
+     */
+    internal val looseness: Map<Edge, Double> by cached {
+        val strays = faces.flatMap { it.strays.entries }.groupBy({ it.key }, { it.value })
+        edges.associateWith { edge -> maxOf(edge.endGap, strays[edge]?.maxOrNull() ?: 0.0) }.filterValues { it > Tolerance.DEFAULT.linear }
     }
 
     /** The solid's volume, surface area and centroid, integrated once however often they are asked for. */

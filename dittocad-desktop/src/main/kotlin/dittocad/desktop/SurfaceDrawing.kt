@@ -37,6 +37,15 @@ fun surfaceDrawing(window: () -> Window?, background: java.awt.Color): ModelSurf
     return WindowSurface(window)
 }
 
+/**
+ * Has the GPU draw on the window's surface what makes a model's first picture and first turns quick: every pipeline
+ * compiled, every native call linked. Call once the window shows, while nothing of its surface is seen.
+ */
+internal fun ModelSurface.warmUp() = (this as? WindowSurface)?.warmUp()
+
+/** Whether the warm-up has been drawn ([warmUp]); true where the model is not drawn on the window's surface. */
+internal val ModelSurface.warmed: Boolean get() = (this as? WindowSurface)?.warmed ?: true
+
 /** How many frames the GPU has presented on the window's surface: what --window-check counts. */
 internal val ModelSurface.presented: Int get() = (this as? WindowSurface)?.presents ?: 0
 
@@ -48,9 +57,15 @@ private class WindowSurface(private val window: () -> Window?) : ModelSurface {
     /** Where the viewport is in the window, in pixels. */
     private var place: Rectangle? = null
 
+    fun warmUp() {
+        (view ?: window()?.let(::viewOn))?.warmUp()
+    }
+
+    val warmed: Boolean get() = view?.warmed ?: false
+
     override fun draw(canvas: org.jetbrains.skia.Canvas, frame: ModelFrame, ready: () -> Unit) {
         val shown = view ?: window()?.let(::viewOn) ?: return
-        shown.show(frame, place)
+        shown.show(frame, place, ready)
     }
 
     /** The view on [window]'s surface, presenting its last frame again whenever the window is shown or changes size. */

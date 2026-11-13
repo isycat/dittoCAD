@@ -62,7 +62,7 @@ class ReadbackImage {
     }
 
     /**
-     * Draws the frame made last at the canvas's origin, and has [frame] made off the calling thread where it differs,
+     * Draws the frame made last at the canvas's origin, where it is of [frame]'s owner, and has [frame] made off the calling thread where it differs,
      * calling [ready] from that thread when it is. Frames asked for while one is made wait, and only the last of them
      * is made: the caller never waits for the GPU.
      */
@@ -76,7 +76,9 @@ class ReadbackImage {
                     makers.execute(::makeWaiting)
                 }
             }
-            kept.lastOrNull()?.image
+            // The frame made last stands in for this one while it is made, where it is of the same view: another
+            // document's model is never shown in this one's place (report 387).
+            kept.lastOrNull()?.takeIf { it.drawn.owner === frame.owner }?.image
         }
         image?.let { canvas.drawImage(it, 0f, 0f) }
     }

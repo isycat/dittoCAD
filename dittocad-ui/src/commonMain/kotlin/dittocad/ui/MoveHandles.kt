@@ -12,6 +12,7 @@ import dittocad.model.document.DraftFeature
 import dittocad.model.document.Element
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
+import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
@@ -143,6 +144,6 @@ fun originOf(definition: FeatureDefinition): List<String>? = when (definition) {
     is MirrorFeature -> (definition.plane as? PlaneReference.Principal)?.origin
     is PlaneCutFeature -> (definition.plane as? PlaneReference.Principal)?.origin
     is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature, is BlendFeature, is RevolveFeature, is ShellFeature,
-    is SweepFeature,
+    is SweepFeature, is FaceDeleteFeature,
     -> null
 }

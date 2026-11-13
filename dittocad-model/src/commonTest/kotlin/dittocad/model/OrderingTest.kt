@@ -76,9 +76,13 @@ class OrderingTest {
             .adding("b", boss.copy(operation = listing("F2"))).first
         val evaluation = Evaluator().evaluate(document)
         assertEquals(listOf(FeatureId("F1")), evaluation.order)
-        for (member in listOf("F2", "F3")) {
+        for ((member, other) in listOf("F2" to "b", "F3" to "a")) {
             val outcome = evaluation.outcomes.getValue(FeatureId(member))
-            assertTrue(outcome is FeatureOutcome.Failed && "\"a\" and \"b\"" in outcome.problem.message, "$member: $outcome")
+            val loop = "depends on itself: it acts on \"$other\", which acts on it"
+            assertTrue(outcome is FeatureOutcome.Failed && outcome.problem.message == loop, "$member: $outcome")
+            val self = if (other == "a") "b" else "a"
+            val fix = "take \"$other\" out of the volumes \"$self\" acts on, or take \"$self\" out of the volumes \"$other\" acts on"
+            assertEquals(fix, outcome.problem.remedy)
         }
         assertTrue(evaluation.outcomes.getValue(FeatureId("F1")) is FeatureOutcome.Done)
     }

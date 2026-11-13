@@ -117,8 +117,9 @@ internal val Face.extent: Aabb
 /**
  * How far each edge of [face] strays from its surface, in millimetres. On a B-spline surface it is the furthest of the
  * points the edge is drawn through to find the face's rim, their parameters known already; elsewhere it is taken at
- * the edge's middle, and where a file fitted its curve at the middle of each piece of it: a fitted curve passes
- * through the points it was fitted to, where its pieces meet, and lies furthest from the surface between them.
+ * the edge's middle and ends, and where a file fitted its curve at the middle of each piece of it: a fitted curve
+ * passes through the points it was fitted to, where its pieces meet, and lies furthest from the surface between them.
+ * A file's line a few degrees of a micron askew of its wall lies furthest off at its ends, nothing at its middle.
  */
 internal fun straysOf(face: Face): Map<Edge, Double> = if (face.surface is BSplineSurface) {
     face.rim.strays
@@ -128,7 +129,7 @@ internal fun straysOf(face: Face): Map<Edge, Double> = if (face.surface is BSpli
             (edge.curve as? BSplineCurve)?.let { curve ->
                 curve.pieces(edge.start, edge.end).zipWithNext { a, b -> curve.point((a + b) / 2) }
             }
-                ?: listOf(edge.midpoint)
+                ?: listOf(edge.start, (edge.start + edge.end) / 2, edge.end).map(edge.curve::point)
         gauged.maxOf { abs(face.surface.signedDistance(it)) }
     }
 }
@@ -417,7 +418,9 @@ private fun alongEdge(coedge: Coedge, surface: Surface): List<Vec2> {
             listOf(coedge.edge.midpoint),
         )
     }
-    return (0 until steps).map { surface.parameters(coedge.edge.curve.point(coedge.startParameter + span * it / steps)) }
+    return coedge.edge.drawnOn(surface, coedge.forward) {
+        (0 until steps).map { surface.parameters(coedge.edge.curve.point(coedge.startParameter + span * it / steps)) }
+    }
 }
 
 /** How far along an edge, as a share of it, its u is taken where it leaves or reaches a closing point. */

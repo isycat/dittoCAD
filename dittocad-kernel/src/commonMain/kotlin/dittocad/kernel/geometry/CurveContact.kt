@@ -1,5 +1,7 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
 import kotlin.math.abs
@@ -20,6 +22,9 @@ data class CurveContact(val parameters: List<Double>, val liesOnSurface: Boolean
 
 private const val SPAN_SAMPLES = 8
 private const val ROOT_SAMPLES_PER_TURN = 48
+
+/** The most places a curve is asked its distance from a surface at: a line a hundred metres long, by its length. */
+private const val ROOT_SAMPLES_MOST = 1_000_000
 private const val ROOT_STEPS = 80
 private const val EXTREME_STEPS = 60
 private const val GOLDEN = 0.6180339887498949
@@ -52,7 +57,9 @@ fun curveSurfaceContact(curve: Curve, start: Double, end: Double, surface: Surfa
             is SectionAcross, is ConicalSpiral, is Parabola, is BSplineCurve,
             -> null
         }
-        is Torus, is Cone, is Pipe, is Ruled, is SetbackPatch, is BSplineSurface -> null
+        is Cone -> (curve as? Line)?.let { lineConeRoots(it, surface, tolerance) }
+        is Torus -> (curve as? Line)?.let { lineTorusRoots(it, surface, tolerance) }
+        is Pipe, is Ruled, is SetbackPatch, is BSplineSurface -> null
     } ?: numericRoots(curve, start, end, surface, tolerance)
     return CurveContact(withinSpan(roots, curve, start, end, tolerance).sorted(), false)
 }
@@ -212,6 +219,62 @@ private fun lineCylinderRoots(line: Line, cylinder: Cylinder, tolerance: Toleran
     }
 }
 
+/**
+ * Where a line meets a cone, in closed form: along the line the square of the distance from the axis less the square
+ * of the cone's radius at that height is a quadratic. A line touching the cone gives one root; a root beyond the
+ * apex, where the cone is not, gives none.
+ */
+private fun lineConeRoots(line: Line, cone: Cone, tolerance: Tolerance): List<Double> {
+    val way = Vec3(line.direction dot cone.frame.x, line.direction dot cone.frame.y, line.direction dot cone.frame.z)
+    // Measured from the line's point nearest the apex, so a line that starts far off loses nothing to rounding.
+    val apex = Vec3(0.0, 0.0, if (cone.slope == 0.0) 0.0 else -cone.radius / cone.slope)
+    val near = -((cone.frame.toLocal(line.origin) - apex) dot way) / (way dot way)
+    val from = cone.frame.toLocal(line.point(near))
+    val wide = cone.radius + cone.slope * from.z
+    val widening = cone.slope * way.z
+    val square = way.x * way.x + way.y * way.y - widening * widening
+    val linear = 2.0 * (from.x * way.x + from.y * way.y - wide * widening)
+    // Where the quadratic turns the line is nearest the cone or deepest in it: within the tolerance of it there, it touches.
+    val turn = (-linear / (2.0 * square)).takeIf { it.isFinite() && abs(cone.signedDistance(line.point(near + it))) <= tolerance.linear }
+    val roots = turn?.let(::listOf) ?: quadraticRoots(square, linear, from.x * from.x + from.y * from.y - wide * wide)
+    return roots.filter { wide + widening * it >= -tolerance.linear }.map { near + it }
+}
+
+/**
+ * Where a line meets a torus. Along the line the product of its squared distances from the tube's middle circle, on
+ * either side of the axis, each less the tube's radius squared, is a quartic: between two of the up to three places
+ * it turns, the roots of a cubic, it only rises or falls, so each crossing lies between two of them or the ends of
+ * the line's stretch within a ball that holds the torus, and a touch lies at one of them. However long the line, the
+ * torus is asked at no more than five places before its roots are closed in on.
+ */
+private fun lineTorusRoots(line: Line, torus: Torus, tolerance: Tolerance): List<Double> {
+    val way = Vec3(line.direction dot torus.frame.x, line.direction dot torus.frame.y, line.direction dot torus.frame.z)
+    val a = way dot way
+    // Measured from the line's point nearest the torus's middle, so a line that starts far off loses nothing to rounding.
+    val near = -(torus.frame.toLocal(line.origin) dot way) / a
+    val from = torus.frame.toLocal(line.point(near))
+    val reach = BALL * (torus.major + torus.minor)
+    val within = quadraticRoots(a, 0.0, (from dot from) - reach * reach).sorted().takeIf { it.size == 2 } ?: return emptyList()
+    val c = (from dot from) + torus.major * torus.major - torus.minor * torus.minor
+    val around = 4.0 * torus.major * torus.major
+    val (e, f) = (way.x * way.x + way.y * way.y) to 2.0 * (from.x * way.x + from.y * way.y)
+    val quartic = { t: Double -> (a * t * t + c).let { it * it } - around * ((e * t + f) * t + from.x * from.x + from.y * from.y) }
+    val distance = { t: Double -> torus.signedDistance(line.point(near + t)) }
+    val turns = cubicRoots(0.0, (2.0 * a * c - around * e) / (2.0 * a * a), -around * f / (4.0 * a * a))
+        .filter { it > within.first() && it < within.last() }
+    val touches = turns.filter { abs(distance(it)) <= tolerance.linear }
+    // A touch the line passes through the surface at stands for the crossing there.
+    val crossings = (within + turns - touches.toSet()).sorted().map { it to quartic(it) }.zipWithNext().mapNotNull { (low, high) ->
+        val crosses = low.second * high.second < 0.0 && touches.none { it > low.first && it < high.first }
+        if (crosses) monotoneRoot(quartic, low.first, high.first, low.second, high.second) else null
+    }
+    // A spindle's quartic is nothing on its inner lobe too, which is no part of the surface the tube's outside makes.
+    return (touches + crossings.filter { abs(distance(it)) <= tolerance.linear }).sorted().map { near + it }
+}
+
+/** How many times as far as a torus reaches from its middle a line is looked along for it: clear of it at both ends. */
+private const val BALL = 2.0
+
 /** Where a line meets a sphere, in closed form; a line touching it gives one root. */
 private fun lineSphereRoots(line: Line, sphere: Sphere, tolerance: Tolerance): List<Double> {
     val offset = line.origin - sphere.frame.origin
@@ -281,6 +344,13 @@ private fun squareCircleCylinderRoots(circle: Circle, cylinder: Cylinder, tolera
 private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): List<Double> {
     val distance = { t: Double -> surface.signedDistance(curve.point(t)) }
     val rate = { t: Double -> surface.gradient(curve.point(t)) dot curve.derivative(t) }
+    if (curve !is BSplineCurve && (end - start) / TWO_PI * ROOT_SAMPLES_PER_TURN > ROOT_SAMPLES_MOST) {
+        fail(
+            FailureKind.LIMIT_EXCEEDED,
+            "where a ${curve::class.simpleName} meets a ${surface::class.simpleName} is sought at more than $ROOT_SAMPLES_MOST places along it",
+            listOf(curve.point(start), curve.point(end)),
+        )
+    }
     val knots = soughtAt(curve, start, end)
     val steps = knots.lastIndex
     val near = nearSpans(curve, knots, surface, tolerance)

@@ -1,5 +1,6 @@
 package dittocad.model.evaluation
 
+import dittocad.model.document.ElementId
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
@@ -34,3 +35,20 @@ private fun Part.readersOf(feature: FeatureId, links: Map<FeatureId, Set<Feature
 
 /** What [this] feature reads: its dependencies and the makers of every face it reads by link, as one it runs up to. */
 private fun Feature.reads(): Set<FeatureId> = dependencies() + faceLinks.flatMap { featuresIn(FaceReference(it.made)) + it.body.creator }
+
+/**
+ * Each feature of this part that builds on one its level does not hold, with that one: a feature in an element is made
+ * from what the element holds alone, so a chamfer in an element finds no edge of a volume made outside it. What a
+ * feature reads by a link to a face is read from the volumes around its element, and construction geometry and
+ * sketches from anywhere, so neither counts.
+ */
+fun Part.unreached(): Set<Pair<FeatureId, FeatureId>> {
+    val byId = features.associateBy { it.id }
+    val holds = HashMap<ElementId, Set<ElementId>>()
+    return features.filterNot { it.suppressed }.flatMap { feature ->
+        val held = feature.element?.let { holds.getOrPut(it) { within(it) } } ?: return@flatMap emptyList()
+        val linked = feature.faceLinks.flatMapTo(HashSet()) { featuresIn(FaceReference(it.made)) + it.body.creator }
+        (feature.dependencies() - linked).filter { read -> byId[read]?.let { it.takesAPlace && it.element !in held } == true }
+            .map { feature.id to it }
+    }.toSet()
+}

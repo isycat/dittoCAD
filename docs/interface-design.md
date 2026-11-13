@@ -98,8 +98,8 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
   volumes (⊕), subtractive volumes (⊖) and further elements, with each one's state (up to date, evaluating, failed with
   its reason), visibility and lock. Order inside an element comes from dependencies, effects and priority (plan §4);
   where order matters it is shown, never a timeline to roll back.
-- **Inspector** (right): what is selected, or the element being edited: its parameters and expressions, its targets
-  and why each was chosen, its code for a code element, its diagnostics. With nothing selected it shows the part:
+- **Inspector** (right): what is selected, or the element being edited: its parameters and expressions, the volumes
+  it acts on, each with a switch that keeps it out wherever the element stands, its code for a code element, its diagnostics. With nothing selected it shows the part:
   its parameters, units and material.
 - **View cube** (top right): the camera's orientation, with the X, Y and Z axes from its corner at the origin; a
   click turns to a face, an edge or a corner view, and a click on the view already shown turns to the opposite one.
@@ -293,6 +293,16 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
   its faces lit and a marker where it is, and fixes to click (change its value, bring back what made a face it reads,
   suppress it, undo), in one card by its marker and in the inspector. One with nowhere on the model has its card at
   the top of the viewport. An edit refused says so until the next pick.
+- No failure is left without a place or a row. A problem that names no faces or points of its own (a loop, a size
+  with no value, a listed volume that is gone, a row that cannot go where it was put) is shown where its element is
+  at work: the faces it made or changes, else those it reads, else the middle of a volume it names, the sketch it
+  sweeps, or where it is drawn (`workOf`, found once for each evaluation and scene). An edit of a volume's faces has no
+  row of its own, so its failure shows on that volume's row, named; a failure inside an element shows on the
+  element's row, and says why while the row that failed is folded away.
+- A cut, an intersection or a cutting plane that meets no volume where it stands changes nothing, and its row says
+  so ("meets no volume"), dimmed as a suppressed one is. What a failure says uses the words of `terminology.md` as
+  everything else a user reads does (`EveryFailureTest` holds thirteen kinds of failure to that, to a row and to a
+  place).
 
 ## Code
 
@@ -304,6 +314,8 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
 
 - A new tab opens the start page: new part, open, import, recent files, samples. Settings open
   as a tab: units, display, keys.
+- Every choice a user can make lives in Settings, shipped with the feature that brings it (owner report 289). A quicker
+  place, such as the view menu, may offer a choice too, but never instead of Settings.
 
 ## Style
 
@@ -332,5 +344,5 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
 | Sizes edited on the model, the one number field | Built for extrusions: a selected feature shows the sizes its definition drives (width, height or radius on the end of the sweep facing the viewer, and the distance along an edge), each with the expression that drives it; a click opens the one number field there, which checks as it is typed and keeps the expression as typed. The same field holds every number in the inspector. Measured sizes offering to become driven, and angles, are to build; exact values come with exact numbers (plan §2) |
 | Sketches | Built: a new sketch, on the flat face picked or on a plane, opens facing it, with the rest of the part faded; line (chained), rectangle, circle and arc tools snap to points and hold near-level and near-upright lines so; picks take constraints from the bar beside them and dimensions edited on the model; free curves and points show in the accent until fully defined; free points drag; Escape steps back out; the inspector lists constraints, those repeated or in conflict marked; Extrude sweeps the sketch's regions |
 | Start page, settings tab, keybinding editor | Built: a new tab opens on the start page (a new part, the samples); the settings tab lists every command with its keys, rebound by pressing new ones, a clash shown before it is made, kept per user; panel places can be put back. Open, import and recent files come with open and save; units and display settings with the one formatter |
-| Failures in panel, viewport and inspector | Built: a failed feature is marked in the panel with why; the faces a failure names are lit in the error colour and a marker stands where it failed, which says what failed and the fix when pointed at and selects the feature when clicked; the inspector shows the problem and its fix; the status line names the first problem. The last good result drawn faded is to build |
+| Failures in panel, viewport and inspector | Built: a failed feature is marked in the panel with why, a failed edit of a volume's faces on that volume's row and a failure inside an element on the element's row; a problem that names no place is marked where its element is at work; the faces a failure names are lit in the error colour and a marker stands where it failed, which says what failed and the fix when pointed at and selects the feature when clicked; the inspector shows the problem and its fix; the status line names the first problem. The last good result drawn faded is to build |
 | Code element editing | In the inspector: the script, run when asked, and its literals as number fields that rewrite it in place; Kotlin scripts run in the app on every platform (plan §5) |

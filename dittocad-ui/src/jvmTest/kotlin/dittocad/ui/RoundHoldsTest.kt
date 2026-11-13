@@ -36,14 +36,14 @@ class RoundHoldsTest {
     private fun Session.volume() = MassProperties.of(evaluation.bodies.values.single()).volume
 
     @Test
-    fun twoHolesMadeConcentricShareTheFirstOnesAxis() {
+    fun aHoleMadeConcentricWithAWiderHoleItWouldLieInsideSaysWhyAndStaysPut() {
+        // Report 385: the narrow hole on the wide one's axis would hang wholly inside it.
         val session = Session(plate, "plate")
         session.view.select(Selection.Faces(listOf(session.wall(5.0), session.wall(3.0))))
         assertTrue(Workspace(session).runCommand(Commands.MAKE_CONCENTRIC))
-        assertEquals(emptyList(), session.evaluation.problems)
-        val axis = (session.wall(3.0).face.surface as Cylinder).frame.origin
-        assertEquals(20.0, axis.x, 1e-9)
-        assertEquals(20.0, axis.y, 1e-9)
+        assertTrue("wholly inside" in assertNotNull(session.view.refused, "refused, saying why").message, "${session.view.refused}")
+        assertTrue(session.part.features.none { it.definition is FaceConstraintFeature }, "not kept")
+        assertEquals(40.0, (session.wall(3.0).face.surface as Cylinder).frame.origin.x, 1e-9, "left where it was")
     }
 
     @Test

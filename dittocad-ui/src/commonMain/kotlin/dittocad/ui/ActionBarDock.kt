@@ -17,9 +17,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -28,6 +38,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
+import kotlinx.coroutines.flow.conflate
 
 /** Whether the action bar has anything to offer in [session] now: a sketch's tools, what can be made, or the selection's actions. */
 fun actionBarShows(workspace: Workspace, session: Session): Boolean =
@@ -43,7 +54,9 @@ private fun selectionActions(workspace: Workspace) = workspace.commands.filter {
  */
 @Composable
 fun DockedActionBar(workspace: Workspace, session: Session) {
-    if (!actionBarShows(workspace, session)) return
+    SideEffect { PanelWork.seen("DockedActionBar") }
+    // The model answers a pick in the frame it is made; the bar follows in the next.
+    if (!aFrameLater { actionBarShows(workspace, session) }) return
     val place = workspace.panels.bar
     val carrying = rememberAnchorCarrying(Docked.BAR, place, workspace.panels.cube) { anchor, atEdge ->
         workspace.panels.bar = anchor
@@ -64,10 +77,19 @@ fun DockedActionBar(workspace: Workspace, session: Session) {
  */
 @Composable
 private fun RowScope.PartActions(workspace: Workspace, session: Session) {
-    val making = session.view.inPart && session.view.selection == Selection.Empty
+    SideEffect { PanelWork.seen("PartActions") }
+    // Each found by value, so that what it depends on found anew, as the selection is on every step of a drag, composes
+    // the bar again only where what it shows changed.
+    val making = aFrameLater { session.view.inPart && session.view.selection == Selection.Empty }
     if (making) CreateActions(workspace, session)
-    val actions = selectionActions(workspace)
+    val actions = aFrameLater {
+        selectionActions(workspace).map { command ->
+            val look = command.lookIn(workspace)
+            Offered(command.id, checkNotNull(look.icon) { "${command.id} is offered by the selection without an icon" }, look.title)
+        }
+    }
     if (actions.isEmpty()) return
+    SideEffect { PanelWork.actions++ }
     if (making) {
         VerticalDivider(
             Modifier.height(DIVIDER).padding(horizontal = 4.dp),
@@ -75,13 +97,14 @@ private fun RowScope.PartActions(workspace: Workspace, session: Session) {
         )
     }
     Row(Modifier.testTag(SELECTION_ACTIONS), verticalAlignment = Alignment.CenterVertically) {
-        actions.forEach { command ->
-            val look = command.lookIn(workspace)
-            val icon = checkNotNull(look.icon) { "${command.id} is offered by the selection without an icon" }
-            ToolButton(icon, look.title + keysOf(workspace, command.id), lit = false) { workspace.runCommand(command.id) }
+        actions.forEach { offer ->
+            ToolButton(offer.icon, offer.title + keysOf(workspace, offer.id), lit = false) { workspace.runCommand(offer.id) }
         }
     }
 }
+
+/** A command the selection offers, as its button shows it; compared by value. */
+private data class Offered(val id: String, val icon: ImageVector, val title: String)
 
 /** What carries the action bar: pulled past [CARRY_DEAD_ZONE], the bar goes with the pointer. */
 @Composable
@@ -113,6 +136,27 @@ private fun Grip(carry: Carry) {
             Icon(Icons.Outlined.DragIndicator, MOVE, Modifier.size(GRIP_ICON), tint = MaterialTheme.colorScheme.outline)
         }
     }
+}
+
+/**
+ * What [read] finds, as it was a frame ago: what the panels show of a pick follows the model's own answer to it by one
+ * frame, so the frame the model answers in composes nothing of theirs. Composing an inspector's fields in that frame held
+ * the highlight back 15 to 30 ms (2026-11-13). [read] is followed outside composition and compared by value, so what it
+ * reads found anew, as on each step of a drag, composes the caller once, and only when what it finds changed.
+ */
+@Composable
+internal fun <T> aFrameLater(read: () -> T): T {
+    val reading by rememberUpdatedState(read)
+    val shown = remember { mutableStateOf(Snapshot.withoutReadObservation(read)) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { reading() }.conflate().collect { value ->
+            if (shown.value != value) {
+                withFrameNanos { }
+                shown.value = value
+            }
+        }
+    }
+    return shown.value
 }
 
 /** Marks the action bar, its grip, and the selection's actions in it. */

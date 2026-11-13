@@ -8,31 +8,36 @@ import kotlin.math.abs
 /** When the size handles of a selected volume or element show: always, only near the pointer, or never; the move handle always does. */
 enum class HandleShow { ALWAYS, NEAR, OFF }
 
-/** What the view turns about: the middle of what is selected, what is at the view's centre, or what is under the pointer. */
+/** What the view turns about: the middle of what is selected, the view's own centre, or what is under the pointer. */
 enum class OrbitAbout { SELECTION, CENTRE, CURSOR }
 
 /**
- * The point the view turns about, never an empty one: the middle of what is selected where [about] says so and
- * something is; otherwise where a ray meets the model as [aim] shows it, else the XY plane, else the point of the ray
- * nearest the model's middle. The ray is through the pointer at [at] where [about] says so, else through the view's
- * centre.
+ * The point the view turns about. Never a point the user did not point at or look at:
+ *
+ * - the view's centre ([OrbitAbout.CENTRE]) is the camera's own target, the point it looks at and turns about already,
+ *   whatever the model or the pointer;
+ * - the selection ([OrbitAbout.SELECTION]) is the middle of what is selected, and with nothing selected the view's
+ *   centre;
+ * - the pointer ([OrbitAbout.CURSOR]) at [at] is where its ray first meets a volume the view shows, any of them, as
+ *   [aim] has them; over none, where it meets the ground the grid lies on, the XY plane, and no other plane; and over
+ *   neither, as towards the sky, the point under the pointer as far off as the view's centre is.
  */
 fun orbitPivot(session: Session, aim: Aim, about: OrbitAbout, at: Offset? = null): Vec3 {
-    val shown = session.view.shown
-    val picked = pickedPoints(session, session.view.selection)
-    val selected = picked.takeIf { about == OrbitAbout.SELECTION && it.isNotEmpty() }?.map { Aabb(it, it) }?.reduce(Aabb::union)?.center
+    val camera = aim.camera
+    val pointed = at?.takeIf { about == OrbitAbout.CURSOR }
+    if (pointed == null) {
+        val picked = if (about == OrbitAbout.SELECTION) pickedPoints(session, session.view.selection) else emptyList()
+        return picked.takeIf { it.isNotEmpty() }?.map { Aabb(it, it) }?.reduce(Aabb::union)?.center ?: camera.target
+    }
     val (width, height) = aim.size
-    val through = at?.takeIf { about == OrbitAbout.CURSOR }?.let { it.x.toDouble() to it.y.toDouble() } ?: (width / 2.0 to height / 2.0)
-    val ray = aim.camera.ray(through.first, through.second, width, height)
-    val met = aim.picking.hitAt(ray)?.let { (_, distance) -> ray.origin + ray.direction * distance }
-    // The first of the XY, XZ and YZ planes the view's centre meets.
-    val plane = listOf(Vec3.Z, Vec3.Y, Vec3.X).mapNotNull { normal ->
-        val across = ray.direction dot normal
-        (-(ray.origin dot normal) / across).takeIf { abs(across) > GRAZING && it >= ray.from }
-    }.minOrNull()?.let { ray.origin + ray.direction * it }
-    val middle = shown.bodies.map { it.body.bounds }.reduceOrNull(Aabb::union)?.center ?: Vec3.ZERO
-    return selected ?: met ?: plane ?: (ray.origin + ray.direction * ((middle - ray.origin) dot ray.direction))
+    val ray = camera.ray(pointed.x.toDouble(), pointed.y.toDouble(), width, height)
+    aim.picking.hitAt(ray)?.let { (_, distance) -> return ray.origin + ray.direction * distance }
+    val down = ray.direction.z
+    val ground = (-ray.origin.z / down).takeIf { abs(down) > GRAZING && it >= ray.from && it.isFinite() }
+    // As far along the pointer's ray as the view's centre lies from the eye, along the way the view looks.
+    val level = ((camera.target - ray.origin) dot camera.facing) / (ray.direction dot camera.facing)
+    return ray.origin + ray.direction * (ground ?: level)
 }
 
-// A ray this close to running along the XY plane does not meet it within reach.
+// A ray this close to running along the ground does not meet it within reach.
 private const val GRAZING = 1e-9

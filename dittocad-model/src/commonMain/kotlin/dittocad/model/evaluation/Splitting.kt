@@ -75,7 +75,7 @@ internal fun splitting(
             }
         }
     }
-    val targets = TargetResolution(decisions)
+    val targets = TargetResolution(decisions.filter { it.reason.recorded })
     return Outcome.Done(Forked(pieces, targets.targets, derived, targets))
 }
 

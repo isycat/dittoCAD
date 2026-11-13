@@ -126,8 +126,17 @@ internal class Simplifier(private val tolerance: Tolerance) {
     private fun replaceThrough(faces: List<Face>, vertex: Vertex): List<Face> {
         val (loop, at) = faces.asSequence().flatMap { it.loops }.firstNotNullOf { loop -> loop.junctionAt(vertex)?.let { loop to it } }
         val edge = joinedEdge(loop.coedges[at], loop.coedges[(at + 1) % loop.coedges.size])
+        // A face none of whose loops passes through the vertex stays the very same face.
         return faces.map { face ->
-            Face(face.surface, face.forward, face.loops.map { rejoined(it, vertex, edge) }, face.name, face.origins)
+            val loops = face.loops.map { rejoined(it, vertex, edge) }
+            if (loops.indices.all {
+                    loops[it] === face.loops[it]
+                }
+            ) {
+                face
+            } else {
+                Face(face.surface, face.forward, loops, face.name, face.origins)
+            }
         }
     }
 

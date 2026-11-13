@@ -2,9 +2,12 @@ package dittocad.model
 
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.construct.Rounds
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
+import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceConstraintKind
@@ -48,12 +51,42 @@ class RoundFaceConstraintTest {
     private fun volume(evaluation: Evaluation) = MassProperties.of(evaluation.bodies.getValue(BodyId("F1"))).volume
 
     @Test
-    fun aHoleHeldConcentricWithAnotherMovesOntoItsAxis() {
+    fun aHoleHeldConcentricWithAWiderHoleItWouldLieInsideIsRefused() {
+        // Report 385: the narrow hole on the wide one's axis would hang wholly inside it.
         val (big, small) = wall("F2") to wall("F3")
-        val evaluation = evaluate(plate.adding("on axis", FaceConstraintFeature(big, small, FaceConstraintKind.CONCENTRIC)).first)
-        val axis = cylinder(evaluation, small).frame.origin
-        assertEquals(20.0, axis.x, 1e-9)
-        assertEquals(20.0, axis.y, 1e-9)
+        val evaluation = Evaluator().evaluate(
+            plate.adding("on axis", FaceConstraintFeature(big, small, FaceConstraintKind.CONCENTRIC)).first,
+        )
+        val failed = assertIs<FeatureOutcome.Failed>(evaluation.outcomes.values.last())
+        assertTrue("wholly inside" in failed.problem.message, failed.problem.message)
+        assertEquals(40.0, cylinder(evaluation, small).frame.origin.x, 1e-9, "left where it was")
+    }
+
+    @Test
+    fun aHoleHeldConcentricWithAShallowWiderOneBelowItIsRefusedForNow() {
+        // A counterbore: the wide hole 4 deep from the top, the narrow one through, so it runs on below it. The face move
+        // cannot yet carry the narrow wall's loop onto the wide hole's floor, and says so; this changes when it can.
+        val bored = Part()
+            .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("60 mm", "40 mm"), "10 mm")).first
+            .adding(
+                "bore",
+                ExtrudeFeature(
+                    ProfileDefinition.Circle("5 mm"),
+                    "-4 mm",
+                    origin = listOf("20 mm", "20 mm", "10 mm"),
+                    operation = Operation.Cut(),
+                ),
+            ).first
+            .adding("pin", hole("3 mm", "40 mm", "25 mm")).first
+        val walls = Evaluator().evaluate(bored).bodies.getValue(BodyId("F1")).faces.filter { it.surface is Cylinder }
+        val (big, small) = listOf("F2.", "F3.").map { prefix ->
+            FaceReference(walls.single { it.name.value.startsWith(prefix) }.name.value)
+        }
+        val evaluation = Evaluator().evaluate(
+            bored.adding("on axis", FaceConstraintFeature(big, small, FaceConstraintKind.CONCENTRIC)).first,
+        )
+        val failed = assertIs<FeatureOutcome.Failed>(evaluation.outcomes.values.last())
+        assertTrue("a volume whose faces merge is not built yet" in failed.problem.message, failed.problem.message)
     }
 
     @Test
@@ -104,6 +137,21 @@ class RoundFaceConstraintTest {
         val wall = FaceReference(roundOf(evaluate(posted), "F4").name.value)
         val evaluation = evaluate(posted.adding("reach", FaceConstraintFeature(wall, end(), FaceConstraintKind.TANGENT)).first)
         assertEquals(75.0 * 40.0 * 10.0 - PI * (25.0 + 9.0) * 10.0, volume(evaluation), 1e-6, "its end at x = 75")
+    }
+
+    /** A fillet is a round face too: held at a radius it is the fillet of that radius, through a change of the one before it. */
+    @Test
+    fun aFilletHeldAtARadiusIsTheFilletOfThatRadius() {
+        fun rounded(radius: String) = plate.adding(
+            "round",
+            BlendFeature(listOf(EdgeReference(FaceReference("F1.side0"), FaceReference("F1.top"))), radius),
+        ).first
+        val was = evaluate(rounded("3 mm")).bodies.getValue(BodyId("F1"))
+        val fillet = FaceReference(Rounds.of(was).single().face.value)
+        val held = rounded("3 mm").adding("size", FaceConstraintFeature(fillet, fillet, FaceConstraintKind.RADIUS, "1.5 mm")).first
+        assertEquals(volume(evaluate(rounded("1.5 mm"))), volume(evaluate(held)), 1e-9, "as rounded at 1.5")
+        val wider = held.updating(FeatureId("F4")) { it.copy(definition = (it.definition as BlendFeature).copy(size = "2 mm")) }
+        assertEquals(volume(evaluate(rounded("1.5 mm"))), volume(evaluate(wider)), 1e-9, "made again, still 1.5")
     }
 
     @Test

@@ -7,6 +7,7 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
+import dittocad.model.document.BlendFeature
 import dittocad.render.Offscreen
 import dittocad.render.ReadbackImage
 import dittocad.ui.App
@@ -14,10 +15,14 @@ import dittocad.ui.DesktopFiles
 import dittocad.ui.FileRequest
 import dittocad.ui.ModelDrawing
 import dittocad.ui.Workspace
+import dittocad.ui.chamferPickedEdge
+import dittocad.ui.dragPickedFace
+import dittocad.ui.update
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
+import java.awt.EventQueue
 import java.io.File
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -45,6 +50,12 @@ private const val COVERED = 0.01
 /** A pixel is the model's where its colour channels differ by more than this: the window's own chrome is grey. */
 private const val COLOURED = 40
 
+/**
+ * A pixel is the model's, too, where a channel is brighter than this: the viewport's background and grid stay below
+ * 50, and a grey or pale volume, as a STEP file's often is, is lit well above it (NIST's CTC 2 at 105 and up).
+ */
+private const val BRIGHT = 70
+
 private const val HOVERS = 24
 
 /** Where a hover starts and ends, as shares of the window across and down. */
@@ -55,11 +66,19 @@ private const val HOVER_TO = 0.7f
 private const val DRAG_X = 12f
 private const val DRAG_Y = 4f
 
-private const val NANOS_PER_MILLI = 1_000_000L
+internal const val NANOS_PER_MILLI = 1_000_000L
 
 /** Every this many pixels across and down of the window's middle half, one is looked at. */
 private const val LOOK_STEP = 4
 private const val DRAG_STEPS = 12
+
+// The edits after the orbit: steps of each, how far a face is dragged each step and a chamfer's sizes, in millimetres,
+// and how long one may take, its evaluation run where the check runs.
+private const val EDIT_STEPS = 4
+private const val EDIT_DRAG = 0.2
+private const val CHAMFER_SIZE = "0.2 mm"
+private const val CHAMFER_STEP = 0.1
+private const val EDIT_SECONDS = 60L
 
 /**
  * `--ui-check <png> <file> [file ...]`: the app as the window shows it, off-screen and driven by pointer events, for
@@ -104,6 +123,8 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
     private var time = 0L
 
     fun check(picture: File) {
+        val asked = System.nanoTime()
+        workspace.opened = { println("UI check: $it") }
         step("opening", OPEN_SECONDS) {
             val parts = checkNotNull(workspace.files) { "The desktop opens files" }
             runBlocking { parts.perform(FileRequest.OpenAt(File(file).absolutePath)) }
@@ -111,6 +132,7 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
             scene = ImageComposeScene(UI_WIDTH, UI_HEIGHT, Density(1f)) { App(workspace, PictureWindow, rememberAppIcon()) }
         }
         val shown = shows("the model's first frame", SHOW_SECONDS)
+        println("UI check: $name showed its model ${(System.nanoTime() - asked) / NANOS_PER_MILLI} ms after it was asked to open")
         val at = modelPoint(shown) ?: fail("$name: no model pixel to click on")
         step("a click on the model") {
             press(at)
@@ -137,8 +159,44 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
             ?: fail("$name: the view did not change when orbited")
         picture.parentFile?.mkdirs()
         picture.writeBytes(checkNotNull(after.encodeToData(EncodedImageFormat.PNG)) { "no PNG encoder" }.bytes)
-        println("UI check: $name opened, drew ${"%.1f".format(covered(after) * PERCENT)}% coloured, clicked, hovered, orbited")
-        worker.submit { scene.close() }.get(STEP_SECONDS, TimeUnit.SECONDS)
+        val edited = edits()
+        println("UI check: $name opened, drew ${"%.1f".format(covered(after) * PERCENT)}% coloured, clicked, hovered, orbited$edited")
+        step("closing") { scene.close() }
+    }
+
+    /**
+     * What the click picked, edited as a user would: a face's press-pull dragged a few steps, then one of its edges
+     * chamfered and the chamfer's size set again, each followed by its frames, so every path a first edit takes runs
+     * here (and is cached where this run trains the app). Each is skipped where the click picked nothing it applies to;
+     * what it says it did is added to the check's line.
+     */
+    private fun edits(): String {
+        val session = workspace.front ?: return ""
+        var said = ""
+        val dragged = (1..EDIT_STEPS).count { i ->
+            step("face drag step $i of $EDIT_STEPS", EDIT_SECONDS) {
+                session.dragPickedFace(EDIT_DRAG)
+            }.also { if (it) frame("the frame after face drag step $i") }
+        }
+        if (dragged > 0) said += ", dragged a face"
+        val chamfer = step("a chamfer on a picked edge", EDIT_SECONDS) { session.chamferPickedEdge(CHAMFER_SIZE) }
+        if (chamfer != null) {
+            frame("the frame after the chamfer")
+            repeat(EDIT_STEPS) { i ->
+                step("chamfer size ${i + 1} of $EDIT_STEPS", EDIT_SECONDS) {
+                    // Only ever a chamfer's size: the feature is the chamfer's own, by its id.
+                    session.update(chamfer) { feature ->
+                        (feature.definition as? BlendFeature)?.let {
+                            feature.copy(definition = it.copy(size = "${CHAMFER_STEP * (i + 2)} mm"))
+                        }
+                            ?: feature
+                    }
+                }
+                frame("the frame after chamfer size ${i + 1}")
+            }
+            said += ", chamfered an edge"
+        }
+        return said
     }
 
     private fun press(at: Offset) = scene.sendPointerEvent(
@@ -191,13 +249,25 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
         }
     }
 
+    /**
+     * Runs [action] within [seconds], on the window's own thread once the scene is made, as the app runs everything the
+     * window does: what the engine and the work aside hand back comes on that thread too, so it never lands while a
+     * frame is being made (a frame and a handed-back result at once broke the scene's layout).
+     */
     private fun <T> step(what: String, seconds: Long = STEP_SECONDS, action: () -> T): T = try {
-        worker.submit(action).get(seconds, TimeUnit.SECONDS)
+        worker.submit<T> { if (::scene.isInitialized) onWindowThread(action) else action() }.get(seconds, TimeUnit.SECONDS)
     } catch (frozen: TimeoutException) {
         throw UiCheckFailed("$name: $what took over ${seconds}s (frozen)", frozen)
     } catch (failed: ExecutionException) {
         throw failed.cause as? UiCheckFailed ?: UiCheckFailed("$name: $what failed: ${failed.cause}", failed)
     }
+}
+
+/** [action]'s result, run on the window's thread, its failure raised as it was. */
+private fun <T> onWindowThread(action: () -> T): T {
+    var result: Result<T>? = null
+    EventQueue.invokeAndWait { result = runCatching(action) }
+    return checkNotNull(result).getOrThrow()
 }
 
 private fun pixelsOf(image: Image) = Bitmap.makeFromImage(image)
@@ -206,7 +276,7 @@ private fun coloured(argb: Int): Boolean {
     val r = argb shr 16 and 0xFF
     val g = argb shr 8 and 0xFF
     val b = argb and 0xFF
-    return maxOf(r, g, b) - minOf(r, g, b) > COLOURED
+    return maxOf(r, g, b) - minOf(r, g, b) > COLOURED || maxOf(r, g, b) > BRIGHT
 }
 
 /** The middle half of the window, every [LOOK_STEP]th pixel. */

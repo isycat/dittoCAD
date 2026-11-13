@@ -27,8 +27,8 @@ import kotlin.test.assertTrue
 /**
  * Edges at 1920 x 1080, as the owner saw them broken (owner's screenshots of 2026-11-12): a straight edge between two flat
  * faces seen at a shallow angle, the upright edge of a cut cylinder, and an edge along the screen's own axis. Along each,
- * at every pixel step, there is one line of the edges' colour across it, one pixel wide: never a gap, never a second
- * strand beside it, never a wider line.
+ * at every pixel step, there is one line's worth of the edges' colour across it, one pixel wide with soft edges: never a
+ * gap, never a second strand beside it, never a wider line.
  */
 class EdgePictureTest {
     private val width = 1920
@@ -58,39 +58,39 @@ class EdgePictureTest {
         return rgb
     }
 
-    private fun isEdge(rgb: Int) = listOf(16, 8, 0).all { abs((rgb shr it and 0xff) - (edges.argb() shr it and 0xff)) <= 6 }
+    /** How bright a pixel is: the mean of its channels. */
+    private fun light(rgb: Int) = ((rgb shr 16 and 0xff) + (rgb shr 8 and 0xff) + (rgb and 0xff)) / CHANNELS
 
     /**
      * Walks the projected line from [from] to [to], but its ends, a pixel at a time along the screen axis it runs
-     * more along, and at each step counts the edge's pixels across it in that pixel's column (or row), within [reach]
-     * pixel either side (another edge may run a few pixels away). A one-pixel line has one there. Returns the
-     * steps with none (gaps) and with more than
-     * that (a second strand, or a wider line).
+     * more along, and at each step looks across it in that pixel's column (or row), within [REACH] pixels either side,
+     * for the pixels darkened towards the edges' colour by [INKED] or more of the way from the darker of the two faces
+     * beside the line (read [BESIDE] pixels off). A line one pixel wide with soft edges darkens one or two pixels so
+     * wherever it lies between them, three where it runs at a slant to the column. Returns the steps with none (a gap)
+     * and those with more than three (a second strand beside it, or a wider line).
      */
-    private fun walk(rgb: IntArray, camera: Camera, from: Vec3, to: Vec3, reach: Int = 1): Pair<Int, Int> {
+    private fun walk(rgb: IntArray, camera: Camera, from: Vec3, to: Vec3): Pair<Int, Int> {
         val a = checkNotNull(camera.project(from, width, height)).pixel
         val b = checkNotNull(camera.project(to, width, height)).pixel
         val alongX = abs(b.x - a.x) >= abs(b.y - a.y)
         val (start, end) = if (alongX) a.x to b.x else a.y to b.y
+        val dark = light(edges.argb())
         var gaps = 0
         var thick = 0
-        var steps = 0
-        var doubled = 0
         val ends = (abs(end - start) * ENDS).roundToInt()
         for (at in minOf(start, end).roundToInt() + ends until maxOf(start, end).roundToInt() - ends) {
             val t = (at - start) / (end - start)
-            val other = if (alongX) a.y + (b.y - a.y) * t else a.x + (b.x - a.x) * t
-            val across = (-reach..reach).count { k ->
-                val (x, y) = if (alongX) at to other.roundToInt() + k else other.roundToInt() + k to at
-                x in 0 until width && y in 0 until height && isEdge(rgb[y * width + x])
+            val other = (if (alongX) a.y + (b.y - a.y) * t else a.x + (b.x - a.x) * t).roundToInt()
+            val lightAt = { k: Int ->
+                val (x, y) = if (alongX) at to other + k else other + k to at
+                light(rgb[y.coerceIn(0, height - 1) * width + x.coerceIn(0, width - 1)])
             }
-            steps++
-            if (across == 0) gaps++
-            if (across == 2) doubled++
-            if (across > 2) thick++
+            val face = minOf(lightAt(-BESIDE), lightAt(BESIDE))
+            val inked = (-REACH..REACH).count { k -> face > dark && (face - lightAt(k)) / (face - dark) >= INKED }
+            if (inked == 0) gaps++
+            if (inked > MOST_INKED) thick++
         }
-        // Where a slanted line steps to the next row, the GPU may light both rows of one column: a few steps, never most.
-        return gaps to if (doubled * DOUBLED_SHARE > steps) steps else thick
+        return gaps to thick
     }
 
     @Test
@@ -137,7 +137,13 @@ class EdgePictureTest {
         /** The share of an edge left out at each end, where other edges meet it or, far off, run beside it. */
         const val ENDS = 0.15
 
-        /** One step in this many, at most, may have two of the edge's pixels across it. */
-        const val DOUBLED_SHARE = 10
+        /** How far either side of the line its ink is looked for, and how far off the face beside it is read. */
+        const val REACH = 3
+        const val BESIDE = 5
+
+        /** How far towards the edges' colour a pixel is darkened to count as the line's, and how many across a line may be. */
+        const val INKED = 0.3
+        const val MOST_INKED = 3
+        const val CHANNELS = 3.0
     }
 }

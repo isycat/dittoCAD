@@ -50,6 +50,12 @@ internal data class Measure(val expression: Expression, val quantity: Quantity)
 /** The face input [name] with where its face lies: its coordinates read as `name.x`, resolved each evaluation. */
 internal data class BoundFace(val name: String, val value: FaceValue)
 
+/** The sketch input [name], as a script holds it to extrude its regions. */
+internal data class SketchInput(val name: String)
+
+/** The line [line] of the sketch bound to [sketch], by its id in the sketch, as a script holds it to turn about. */
+internal data class SketchLine(val sketch: String, val line: String)
+
 /** The unit normal of the face input it came from, [name] naming it for exactness: `wall.normal`. */
 internal data class BoundDirection(val name: String, val value: FaceNormal)
 
@@ -100,6 +106,15 @@ internal enum class ScriptType(val written: String, val dimension: Dimension? = 
 
     /** The unit normal of a face a script reads, `wall.normal`; its `x`, `y` and `z` are plain numbers. */
     DIRECTION("Direction"),
+
+    /** A sketch of the model a script extrudes, declared `val outline by sketch()` and bound to a sketch outside it. */
+    SKETCH("Sketch"),
+
+    /** What `sketch()` gives: a sketch to declare by delegation, `val outline by sketch()`. */
+    SKETCH_DECLARATION("SketchDeclaration"),
+
+    /** A line of a sketch a script reads, by its id in the sketch, to turn the sketch's regions about: `outline.line("c3")`. */
+    SKETCH_LINE("SketchLine"),
     ;
 
     val clazz = ProvidedClassDefinition(
@@ -134,10 +149,11 @@ internal class ScriptRun(
     private val parameters = ArrayList<DeclaredParameter>()
     private val bodies = ArrayList<DeclaredBody>()
     private val inputs = ArrayList<DeclaredInput>()
+    private val sketches = ArrayList<DeclaredInput>()
     private val roles = HashMap<ControlId, String>()
 
     fun result() = Script(
-        Declarations(withRolesByName(parameters), bodies.toList(), inputs.toList()),
+        Declarations(withRolesByName(parameters), bodies.toList(), inputs.toList(), sketches.toList()),
         source.controls.map { control -> roles[control.id]?.let { control.copy(label = "${control.label} $it") } ?: control },
     )
 
@@ -233,6 +249,20 @@ internal class ScriptRun(
         return BoundFace(name, value)
     }
 
+    /**
+     * Declares the sketch input [name], bound outside the script: what the script extrudes of it is found where the
+     * sketch lies each time the model is made, so the script runs without it.
+     */
+    fun declareSketch(name: String, interpreter: Interpreter): SketchInput {
+        checkName(name, interpreter)
+        if (inputs.any { it.name == name } || sketches.any { it.name == name }) {
+            throw ScriptFailure("'$name' is declared twice", interpreter.providedCallPosition)
+        }
+        val span = source.declaration(Declarer.SKETCH, name)?.span ?: source.spanAt(at(interpreter.providedCallPosition.index))
+        sketches += DeclaredInput(name, span)
+        return SketchInput(name)
+    }
+
     fun declareBody(name: String, solid: Solid, interpreter: Interpreter) {
         checkName(name, interpreter)
         val span = source.declaration(Declarer.VOLUME, name)?.span ?: source.spanAt(at(interpreter.providedCallPosition.index))
@@ -302,6 +332,7 @@ private fun renamedAll(solids: List<Solid>, body: String, first: Int): Pair<List
 internal fun primitiveKind(profile: Profile): String = when (profile) {
     is Profile.Rectangle -> "box"
     is Profile.Circle -> "cylinder"
+    is Profile.Sketched, is Profile.Faced -> "extrude"
 }
 
 /** Where the run under way is, for the modelling API of a script compiled once and run many times. */
@@ -504,7 +535,8 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
             },
             member(s, "on", s, listOf("plane" to ScriptType.PLANE.written)) { i, subject, args ->
                 val facing = facingOf(args[0])
-                val drawn = (solidOf(subject) as? Solid.Extrusion)?.takeIf { it.plane == Plane.XY && !facing.flipped }
+                val drawn = (solidOf(subject) as? Solid.Extrusion)
+                    ?.takeIf { it.plane == Plane.XY && !facing.flipped && it.profile !is Profile.Sketched }
                     ?: throw ScriptFailure("on draws a box or a cylinder as made on XY, XZ or YZ", i.providedCallPosition)
                 solid(drawn.copy(plane = facing.plane), i)
             },
@@ -663,7 +695,7 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
         global(written, ScriptType.LENGTH_PARAMETER.written, listOf("value" to ScriptType.LENGTH.written)) { i, args ->
             parameterOf(ScriptType.LENGTH_PARAMETER, Pending(measure(args[0]), role), i)
         }
-    } + kernelOperations() + faces() + volumes()
+    } + kernelOperations() + faces() + sketches() + volumes()
 
     /**
      * `val wall by face()` declares the face input `wall`, bound to a face of the model outside the script, and reads
@@ -679,6 +711,120 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
             DelegatedValue(run.declareInput(name, i), ScriptType.FACE.clazz, symbolTable = i.symbolTable())
         },
         operator(ScriptType.FACE.written, "getValue", ScriptType.FACE.written, "Any?", "KProperty<*>") { _, subject, _ ->
+            checkNotNull(subject)
+        },
+    )
+
+    /**
+     * `val outline by sketch()` declares the sketch input `outline`, bound to a sketch of the model outside the script;
+     * `extrude(outline, 10.mm)` sweeps its regions, or those named after the distance, where the sketch lies.
+     */
+    private fun sketches(): List<CustomFunctionDefinition> = sketchTypes().let { (sk, an, ax) -> sketchFunctions(sk, an, ax) }
+
+    private fun sketchTypes() = Triple(ScriptType.SKETCH.written, ScriptType.ANGLE.written, ScriptType.AXIS.written)
+
+    /**
+     * The regions of the sketch [sketch] holds, or those [regions] names, turned [angle] about the sketch's own [axis],
+     * X or Y through its origin: `revolve(outline, 360.deg)`, `revolve(outline, X, 90.deg, "r0")`.
+     */
+    private fun sketchRevolved(
+        sketch: RuntimeValue,
+        axis: Axis,
+        angle: RuntimeValue,
+        regions: RuntimeValue,
+        i: Interpreter,
+        line: SketchLine? = null,
+    ): RuntimeValue {
+        if (axis == Axis.Z) throw ScriptFailure("a sketch turns about its own X or Y axis, in its plane", i.providedCallPosition)
+        val input = (sketch as KotlinValueHolder<*>).value as SketchInput
+        if (line != null && line.sketch != input.name) {
+            throw ScriptFailure(
+                "the line is ${line.sketch}'s, not ${input.name}'s: turn a sketch about its own line",
+                i.providedCallPosition,
+            )
+        }
+        val turn = measure(angle).also { run.role(it, "revolve.angle") }
+        val profile = Profile.Sketched(input.name, picks(regions).ifEmpty { null })
+        val zero = Expression.ZERO_LENGTH
+        return solid(Solid.Revolution("", profile, zero, zero, turn.expression, axis, line?.line), i)
+    }
+
+    @Suppress("LongMethod")
+    private fun sketchFunctions(sk: String, an: String, ax: String): List<CustomFunctionDefinition> = listOf(
+        member(sk, "line", ScriptType.SKETCH_LINE.written, listOf("id" to "String")) { i, subject, args ->
+            val input = (subject as KotlinValueHolder<*>).value as SketchInput
+            DelegatedValue(
+                SketchLine(input.name, (args[0] as StringValue).value),
+                ScriptType.SKETCH_LINE.clazz,
+                symbolTable = i.symbolTable(),
+            )
+        },
+        global(
+            "revolve",
+            ScriptType.SOLID.written,
+            listOf("sketch" to sk, "line" to ScriptType.SKETCH_LINE.written, "angle" to an, "regions" to "String"),
+            vararg = true,
+        ) { i, args ->
+            val (sketch, line, angle, regions) = args
+            sketchRevolved(sketch, Axis.Y, angle, regions, i, (line as KotlinValueHolder<*>).value as SketchLine)
+        },
+        global("extrude", ScriptType.SOLID.written, listOf("face" to ScriptType.FACE.written, "distance" to ScriptType.LENGTH.written)) {
+                i,
+                args,
+            ->
+            val face = (args[0] as KotlinValueHolder<*>).value as BoundFace
+            val distance = measure(args[1]).also { run.role(it, "extrude.distance") }
+            solid(Solid.Extrusion("", Profile.Faced(face.name), distance.expression), i)
+        },
+        global(Declarer.SKETCH.written, ScriptType.SKETCH_DECLARATION.written, emptyList()) { i, _ ->
+            DelegatedValue(Unit, ScriptType.SKETCH_DECLARATION.clazz, symbolTable = i.symbolTable())
+        },
+        operator(ScriptType.SKETCH_DECLARATION.written, "provideDelegate", ScriptType.SKETCH.written, "Any?", "KProperty<*>") {
+                i,
+                _,
+                args,
+            ->
+            @Suppress("UNCHECKED_CAST")
+            val name = (args[1] as KotlinValueHolder<String>).value
+            DelegatedValue(run.declareSketch(name, i), ScriptType.SKETCH.clazz, symbolTable = i.symbolTable())
+        },
+        global(
+            "extrude",
+            ScriptType.SOLID.written,
+            listOf(
+                "sketch" to ScriptType.SKETCH.written,
+                "distance" to ScriptType.LENGTH.written,
+                "regions" to "String",
+            ),
+            vararg = true,
+        ) {
+                i,
+                args,
+            ->
+            val input = (args[0] as KotlinValueHolder<*>).value as SketchInput
+            val distance = measure(args[1]).also { run.role(it, "extrude.distance") }
+            val regions = picks(args[2]).ifEmpty { null }
+            solid(Solid.Extrusion("", Profile.Sketched(input.name, regions), distance.expression), i)
+        },
+        global("revolve", ScriptType.SOLID.written, listOf("sketch" to sk, "angle" to an, "regions" to "String"), vararg = true) {
+                i,
+                args,
+            ->
+            sketchRevolved(args[0], Axis.Y, args[1], args[2], i)
+        },
+        global(
+            "revolve",
+            ScriptType.SOLID.written,
+            listOf("sketch" to sk, "axis" to ax, "angle" to an, "regions" to "String"),
+            vararg = true,
+        ) {
+                i,
+                args,
+            ->
+            val (sketch, axis, angle, regions) = args
+            sketchRevolved(sketch, axisOf(axis), angle, regions, i)
+        },
+        operator(ScriptType.SKETCH.written, "getValue", ScriptType.SKETCH.written, "Any?", "KProperty<*>") { _, subject, _ ->
             checkNotNull(subject)
         },
     )

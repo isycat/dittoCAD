@@ -1,0 +1,38 @@
+package dittocad.ui
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
+
+/**
+ * What moves the row picked in the elements panel a place up its level or down, as carrying it there does: where a row
+ * stands is where it applies, wherever what it builds on leaves a choice.
+ */
+object RowCommands {
+    const val MOVE_UP = "element.up"
+    const val MOVE_DOWN = "element.down"
+
+    private const val ELEMENT = "Element"
+
+    /** Whether a part is in front with no sketch open in it, and its picked row has a row [up] its level, or down, to pass. */
+    private fun Workspace.steps(up: Boolean) = front?.let { it.view.sketch.feature == null && it.canStep(up) } == true
+
+    val ALL: List<Command> = listOf(
+        Command(
+            MOVE_UP,
+            "Move up",
+            ELEMENT,
+            Icons.Outlined.ArrowUpward,
+            forSelection = true,
+            available = { it.steps(up = true) },
+        ) { it.front?.step(up = true) },
+        Command(
+            MOVE_DOWN,
+            "Move down",
+            ELEMENT,
+            Icons.Outlined.ArrowDownward,
+            forSelection = true,
+            available = { it.steps(up = false) },
+        ) { it.front?.step(up = false) },
+    )
+}

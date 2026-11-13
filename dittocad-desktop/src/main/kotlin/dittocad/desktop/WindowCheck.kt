@@ -1,11 +1,8 @@
 package dittocad.desktop
 
-import androidx.compose.ui.unit.DpSize
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Window
-import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.awt.ComposeWindow
+import androidx.compose.ui.awt.SwingWindow
 import androidx.compose.ui.window.application
-import androidx.compose.ui.window.rememberWindowState
 import dittocad.ui.APP_NAME
 import dittocad.ui.App
 import dittocad.ui.DesktopFiles
@@ -33,6 +30,11 @@ private const val WINDOW_HEIGHT = 900
 
 /** Far off every screen: the window is drawn and driven there, and never seen. */
 internal const val OFF_SCREEN = -20_000
+
+/** Where a check's window is put: dittocad.checkAt=x,y in the screen's points, else far off every screen. */
+internal fun checkPlace(): Pair<Int, Int> =
+    System.getProperty("dittocad.checkAt")?.split(',')?.mapNotNull { it.trim().toIntOrNull() }?.takeIf { it.size == 2 }
+        ?.let { it[0] to it[1] } ?: (OFF_SCREEN to OFF_SCREEN)
 
 /** How long the window's thread may take to answer after any step before the app counts as frozen. */
 private const val ANSWER_SECONDS = 5L
@@ -80,11 +82,21 @@ fun windowCheck(files: List<String>): Nothing {
         Runtime.getRuntime().halt(code)
     }
     application(exitProcessOnExit = false) {
-        val state =
-            rememberWindowState(position = WindowPosition(OFF_SCREEN.dp, OFF_SCREEN.dp), size = DpSize(WINDOW_WIDTH.dp, WINDOW_HEIGHT.dp))
-        Window(onCloseRequest = {}, title = "$APP_NAME window check", state = state, focusable = false, alwaysOnTop = false) {
-            window.isAutoRequestFocus = false
-            window.focusableWindowState = false
+        // A tool window: no button on the taskbar, never focused, far off every screen, and the app's icon wherever
+        // Windows shows one. Its kind is set as it is made, before Windows creates it, as it is fixed from then on.
+        SwingWindow(
+            create = {
+                ComposeWindow().apply {
+                    type = java.awt.Window.Type.UTILITY
+                    title = "$APP_NAME window check"
+                    iconImage = cardIcon()
+                    isAutoRequestFocus = false
+                    focusableWindowState = false
+                    setBounds(OFF_SCREEN, OFF_SCREEN, WINDOW_WIDTH, WINDOW_HEIGHT)
+                }
+            },
+            dispose = ComposeWindow::dispose,
+        ) {
             awtWindow = window
             layer = findLayer(window)
             App(workspace, PictureWindow, rememberAppIcon())
@@ -123,13 +135,16 @@ private class WindowRun(
     private val name = file.name
 
     fun check() {
+        val asked = System.nanoTime()
+        workspace.opened = { println("Window check: $it") }
         workspace.files?.request(FileRequest.OpenAt(file.absolutePath)) ?: stop("the desktop opens no files")
         val session = waitFor("$name to open", OPEN_LIMIT_SECONDS) { workspace.front?.takeIf { it.title == file.nameWithoutExtension } }
         answers("opening $name")
         presents("$name's model on the window's surface (the viewport stays blank)")
+        println("Window check: $name's model was presented ${(System.nanoTime() - asked) / NANOS_PER_MILLI} ms after it was asked to open")
         val at = clickFace(session)
         hover(at)
-        orbit(at)
+        orbit(session, at)
         startPageAndBack(session, at)
         println(
             "Window check: $name opened and was presented, a click picked a face, hover and orbit answered, after the start page and back an orbit presented it again",
@@ -168,19 +183,33 @@ private class WindowRun(
         answers("hover ${step + 1} of $HOVERS on $name")
     }
 
-    private fun orbit(at: Pair<Int, Int>) {
+    /**
+     * Turns the view by a drag from near [at] and waits for it to be presented. The drag starts where no handle is: a
+     * press on a handle, as a picked face shows one where it was picked, takes hold of the handle and turns nothing, so
+     * nothing new is presented and the check read it as a view that had stopped (report 398). The view must have turned.
+     */
+    private fun orbit(session: Session, at: Pair<Int, Int>) {
+        val from = (0..CLICK_RINGS).map { at.first + it * CLICK_GRID to at.second + it * CLICK_GRID }.firstOrNull { point ->
+            mouse(MouseEvent.MOUSE_MOVED, point, 0)
+            answers("pointing at $point on $name")
+            onWindowThread { session.view.overHandle } == null
+        } ?: stop("$name: a handle under every place tried to turn the view from, near $at")
         val before = presented()
-        mouse(MouseEvent.MOUSE_PRESSED, at, InputEvent.BUTTON1_DOWN_MASK)
+        val camera = onWindowThread { session.view.camera }
+        mouse(MouseEvent.MOUSE_PRESSED, from, InputEvent.BUTTON1_DOWN_MASK)
         repeat(ORBIT_STEPS) { step ->
             mouse(
                 MouseEvent.MOUSE_DRAGGED,
-                at.first + ORBIT_X * (step + 1) to at.second + ORBIT_Y * (step + 1),
+                from.first + ORBIT_X * (step + 1) to from.second + ORBIT_Y * (step + 1),
                 InputEvent.BUTTON1_DOWN_MASK,
             )
             answers("orbit step ${step + 1} on $name")
         }
-        mouse(MouseEvent.MOUSE_RELEASED, at.first + ORBIT_X * ORBIT_STEPS to at.second + ORBIT_Y * ORBIT_STEPS, 0)
+        mouse(MouseEvent.MOUSE_RELEASED, from.first + ORBIT_X * ORBIT_STEPS to from.second + ORBIT_Y * ORBIT_STEPS, 0)
         answers("the end of the orbit on $name")
+        if (onWindowThread { session.view.camera } == camera) {
+            stop("$name: a drag from $from did not turn the view (selection ${onWindowThread { session.view.selection }})")
+        }
         waitFor("$name's orbit to present new frames", SHOW_LIMIT_SECONDS) { presented().takeIf { it > before } }
     }
 
@@ -191,7 +220,7 @@ private class WindowRun(
         onWindowThread { workspace.show(part) }
         answers("showing $name again")
         // The surface keeps its last frame and an unchanged one is not presented again: turning the view must present.
-        orbit(at)
+        orbit(session, at)
     }
 
     /** The window's thread answers within [ANSWER_SECONDS]: else the app is frozen. */

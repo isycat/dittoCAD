@@ -4,22 +4,19 @@ import java.awt.EventQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The engine's thread on the desktop (docs/threads.md): evaluations run there one at a time, so the window never
- * waits on the kernel. The UI thread waits up to [patience] for a result, so an edit that evaluates within a frame
- * shows its result in that frame; a slower result is handed to the UI thread by [deliver] when it comes. A run started
- * later supersedes the earlier ones: one not yet started is skipped, and the result of one under way is dropped. The
- * work runs on [engine], the engine's own thread unless a test steps through it.
+ * waits on the kernel. The UI thread waits for no result, however soon it might come: it keeps drawing the last
+ * result, and [deliver] hands it the new one when it comes. Waiting even part of a frame for a quick result held each
+ * frame of a chamfer edit back about 12 ms while the view turned (2026-11-13). A run started later supersedes the
+ * earlier ones: one not yet started is skipped, and the result of one under way is dropped, so a quick run of edits
+ * evaluates the latest. The work runs on [engine], the engine's own thread unless a test steps through it, when a
+ * result done before the run returns is shown at once.
  */
 class EngineThread(
     private val deliver: (() -> Unit) -> Unit = { EventQueue.invokeLater(it) },
-    private val patience: Duration = PATIENCE,
     private val engine: Executor = Executors.newSingleThreadExecutor { Thread(it, ENGINE).apply { isDaemon = true } },
     private val besides: Executor = Executors.newSingleThreadExecutor {
         Thread(it, BESIDES).apply {
@@ -46,11 +43,7 @@ class EngineThread(
     private fun <T : Any> start(work: () -> T, done: (T) -> Unit, apart: Boolean) {
         val ticket = latest.incrementAndGet()
         val result = CompletableFuture.supplyAsync({ if (latest.get() == ticket) work() else null }, engine)
-        try {
-            if (!apart) result.get(patience.inWholeMicroseconds, TimeUnit.MICROSECONDS)
-        } catch (_: TimeoutException) {
-            // Slower than a frame: handed over when it comes, below.
-        }
+        // Done already only where the engine runs work as it is given it, as a test's does.
         if (!apart && result.isDone) {
             result.join()?.let(done)
             return
@@ -73,8 +66,5 @@ class EngineThread(
 
         /** The name of the thread that works out what the window asks about the model beside the engine. */
         const val BESIDES = "dittoCAD measures"
-
-        // A little under a frame at 60 Hz: an edit that evaluates in this time shows its result in the same frame.
-        private val PATIENCE = 12.milliseconds
     }
 }

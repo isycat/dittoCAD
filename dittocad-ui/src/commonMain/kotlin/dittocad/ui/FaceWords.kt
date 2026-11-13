@@ -18,7 +18,7 @@ fun sideOf(face: FaceKey): String? {
 
 /** The sides of the faces named [names] of [body] in [session]'s scene, as [sideOf] says them, each once, in [SIDES]'s order. */
 internal fun sidesOf(session: Session, body: String, names: Set<FaceName>): List<String> {
-    val sides = session.scene.faces.filter { it.body == body && it.face.name in names }.mapNotNull(::sideOf).toSet()
+    val sides = session.scene.facesOf(body).filter { it.face.name in names }.mapNotNull(::sideOf).toSet()
     return SIDES.map { it.word }.filter { it in sides }
 }
 

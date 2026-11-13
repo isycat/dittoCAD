@@ -28,6 +28,8 @@ internal class OffsetMove(
     private val distances: (Face) -> Double,
     private val tolerance: Tolerance,
     override val closing: Boolean = false,
+    override val flips: Boolean = closing,
+    override val merges: Boolean = false,
 ) : SurfaceMove {
     override fun distanceOf(face: Face): Double = distances(face)
 

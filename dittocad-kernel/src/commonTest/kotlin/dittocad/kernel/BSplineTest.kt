@@ -133,6 +133,28 @@ class BSplineTest {
         assertTrue(curve.extremes(Vec3(1.0, -3.0, 0.0)).single().let { abs(it - 1.0 / 6.0) < 1e-9 }, "t - 3t² turns at a sixth")
     }
 
+    /**
+     * A search for a corner that runs away asks a surface its distance from a point at infinity: a B-spline answers as
+     * every other surface does, with no number, where it stopped the move it was asked in (owner report 388).
+     */
+    @Test
+    fun aPatchIsNoDistanceFromAPointThatIsNowhere() {
+        val (u1, u2) = control(3, CUBIC, mean) to control(3, CUBIC, pairs)
+        val (v1, v2) = control(2, QUADRATIC, mean) to control(2, QUADRATIC, product)
+        val patch =
+            BSplineSurface(3, 2, CUBIC, QUADRATIC, u1.indices.map { i -> v1.indices.map { j -> Vec3(u1[i], v1[j], u2[i] * v2[j]) } })
+        listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY).forEach { nowhere ->
+            assertTrue(patch.signedDistance(Vec3(1.0, nowhere, 0.5)).isNaN(), "from a point at $nowhere")
+            assertTrue(
+                Plane(Frame.WORLD).signedDistance(Vec3(1.0, 0.5, nowhere)).let {
+                    it.isNaN() || it.isInfinite()
+                },
+                "a plane's, from $nowhere",
+            )
+        }
+        assertNear(0.0, patch.signedDistance(Vec3(1.0, 1.0, 1.0)), what = "from a point of it")
+    }
+
     @Test
     fun aPatchIsItsPolynomial() {
         // (u, v, u² v²), cubic along u and quadratic along v.

@@ -48,6 +48,13 @@ enum class TargetReason(val included: Boolean) {
 
     /** The body meets the operation's volume without sharing any of it, or for an add, any face either. */
     TOUCHES_ONLY(false),
+    ;
+
+    /**
+     * Whether a decision for this reason is kept in a [TargetResolution]: not a body the operation lay clear of or does
+     * not list, of which a part has as many as it has volumes, each told again as volumes come and go.
+     */
+    val recorded: Boolean get() = this != APART && this != NOT_LISTED
 }
 
 /** One body considered as a target, with the decision and the evidence for it. */
@@ -55,7 +62,10 @@ data class TargetDecision(val body: BodyId, val reason: TargetReason, val overla
     val included: Boolean get() = reason.included
 }
 
-/** Every body an operation considered when it applied, in body order. */
+/**
+ * The bodies an operation met, listed or was kept from when it applied, in body order: every body it considered but
+ * those it lay clear of or does not list ([TargetReason.recorded]).
+ */
 data class TargetResolution(val decisions: List<TargetDecision>) {
     val targets: List<BodyId> get() = decisions.filter { it.included }.map { it.body }
 }
@@ -201,6 +211,16 @@ class Evaluation(
     val givenColours: Map<BodyId, BodyColours> = emptyMap(),
     /** The colours the user chose for bodies and their faces, without what a file gave them: what was repainted. */
     val repainted: Map<BodyId, BodyColours> = emptyMap(),
+    /**
+     * What each feature comes after besides what it names: the makers of the faces and planes its sketches lie on and
+     * use, and what it reads through links. With the part, what decides its order ([orderOf]).
+     */
+    val faceMakers: Map<FeatureId, List<FeatureId>> = emptyMap(),
+    /**
+     * By scope, the steps a priority put past a step they act with, against what dependencies and kinds alone would do
+     * ([PlacedPast]): their rows say so.
+     */
+    val placed: Map<ElementId?, Map<OrderStep, PlacedPast>> = emptyMap(),
 ) {
     /** This evaluation with [more] problems found after it, as faces the view could not draw. */
     fun withProblems(more: List<Problem>): Evaluation = if (more.isEmpty()) {
@@ -208,7 +228,7 @@ class Evaluation(
     } else {
         Evaluation(
             order, bodies, parameters, outcomes, tools, problems + more, elementBodies, sketches, scripts, featureBodies, datums,
-            scriptHandles, derived, offsets, reads, colours, givenColours, repainted,
+            scriptHandles, derived, offsets, reads, colours, givenColours, repainted, faceMakers, placed,
         )
     }
 

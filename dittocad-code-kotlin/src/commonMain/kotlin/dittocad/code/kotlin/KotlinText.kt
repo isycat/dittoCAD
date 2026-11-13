@@ -12,9 +12,14 @@ import dittocad.code.Profile
 import dittocad.code.Solid
 import dittocad.code.bindsLooser
 
-/** A script that declares [declarations]: each parameter as a property delegated to `param`, then each volume. */
+/**
+ * A script that declares [declarations]: each sketch input as a property delegated to `sketch`, each parameter as one
+ * delegated to `param`, then each volume.
+ */
 internal fun kotlinOf(declarations: Declarations): String =
-    declarations.parameters.joinToString("") { "val ${it.name} by ${declarerOf(it).written}(${kotlinOf(it.value)})\n" } +
+    declarations.sketches.joinToString("") { "val ${it.name} by ${Declarer.SKETCH.written}()\n" } +
+        declarations.inputs.joinToString("") { "val ${it.name} by ${Declarer.FACE.written}()\n" } +
+        declarations.parameters.joinToString("") { "val ${it.name} by ${declarerOf(it).written}(${kotlinOf(it.value)})\n" } +
         declarations.bodies.joinToString("") { volumeOf(it.name, kotlinOf(it.solid)) + "\n" }
 
 /**
@@ -80,6 +85,16 @@ private fun revolutionOf(solid: Solid.Revolution): String {
     val profile = when (val shape = solid.profile) {
         is Profile.Rectangle -> "rectangle(${kotlinOf(shape.width)}, ${kotlinOf(shape.height)})"
         is Profile.Circle -> "circle(${kotlinOf(shape.radius)})"
+        is Profile.Faced -> error("a script turns a sketch's regions, not a face's")
+        is Profile.Sketched -> {
+            val about = when {
+                solid.line != null -> "${shape.input}.line(\"${solid.line}\"), "
+                solid.axis == Axis.Y -> ""
+                else -> "${solid.axis.name}, "
+            }
+            val regions = shape.regions.orEmpty().joinToString("") { ", \"$it\"" }
+            return "revolve(${shape.input}, $about${kotlinOf(solid.angle)}$regions)"
+        }
     }
     val placed = if (solid.x == Expression.ZERO_LENGTH && solid.y == Expression.ZERO_LENGTH) {
         profile
@@ -94,6 +109,9 @@ private fun extrusionOf(solid: Solid.Extrusion): String {
     val made = when (val profile = solid.profile) {
         is Profile.Rectangle -> "box(${kotlinOf(profile.width)}, ${kotlinOf(profile.height)}, ${kotlinOf(solid.distance)})"
         is Profile.Circle -> "cylinder(${kotlinOf(profile.radius)}, ${kotlinOf(solid.distance)})"
+        is Profile.Faced -> "extrude(${profile.input}, ${kotlinOf(solid.distance)})"
+        is Profile.Sketched ->
+            "extrude(${(listOf(profile.input, kotlinOf(solid.distance)) + profile.regions.orEmpty().map { "\"$it\"" }).joinToString()})"
     }
     val drawn = if (solid.plane == Plane.XY) made else "$made.on(${solid.plane.name})"
     return if (solid.origin == Point.ORIGIN) drawn else "$drawn.move(${solid.origin.coordinates.joinToString { kotlinOf(it) }})"

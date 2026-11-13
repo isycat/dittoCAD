@@ -22,6 +22,9 @@ class FaceIdsTest {
         assertEquals((1..scene.faces.size).toList(), ids, "numbered from 1, in the order the faces are listed")
         scene.faces.forEach { key -> assertSame(key.face, scene.meshOf(key)?.face, "each face's own mesh") }
         assertEquals(0, scene.idOf(FaceKey("none", bodies[0].body.faces[0])), "a body the scene has not")
+        assertEquals(scene.faces.size, scene.faceCount)
+        assertEquals(scene.faces, ids.map { checkNotNull(scene.keyOf(it)) }, "each id leads back to its face")
+        assertEquals(listOf(null, null), listOf(scene.keyOf(0), scene.keyOf(scene.faceCount + 1)), "no face past either end")
         // A scene that keeps two bodies' meshes and makes the third anew numbers the same faces the same.
         val moved = Solids.box(Vec3(3.0, 2.0, 3.0), "box2", Frame.WORLD).orThrow()
         val next = Scene(bodies.take(2) + SceneBody("box2", moved, Tessellator().mesh(moved).orThrow(), grey))

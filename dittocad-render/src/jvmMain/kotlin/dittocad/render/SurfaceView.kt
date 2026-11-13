@@ -5,6 +5,7 @@ import de.fabmax.kool.createContext
 import de.fabmax.kool.pipeline.backend.wgpu.RenderBackendWgpu4k
 import de.fabmax.kool.platform.swing.SwingWindowSubsystem
 import dittocad.viewport.ModelFrame
+import dittocad.viewport.Scene
 import kotlinx.coroutines.runBlocking
 import java.awt.Component
 import java.awt.Rectangle
@@ -22,9 +23,25 @@ import java.util.concurrent.Executors
  * showing. A JVM that shows its model this way does not use [Offscreen].
  */
 class SurfaceView(private val surface: Component) {
-    private val thread = Executors.newSingleThreadExecutor { Thread(it, "kool").apply { isDaemon = true } }
+    private val watch = SlowFrames()
+    private val thread = Executors.newSingleThreadExecutor {
+        Thread(it, "kool").apply {
+            isDaemon = true
+            // What a frame throws is told with its trace, never lost: the driver goes on to the next frame (report 398).
+            setUncaughtExceptionHandler { _, thrown ->
+                System.err.println("dittoCAD: a frame failed as it was presented")
+                thrown.printStackTrace()
+            }
+        }
+    }
     private val window = SwingWindowSubsystem(providedCanvas = surface, makeFocusable = false)
     private var view: ModelView? = null
+
+    /** The scene of the frame presented last. */
+    private var scene: Scene? = null
+
+    /** What the frame presented last was a view of. */
+    private var owner: Any? = null
 
     /** The surface's size when a frame was last drawn. */
     private var sized: Pair<Int, Int>? = null
@@ -37,22 +54,75 @@ class SurfaceView(private val surface: Component) {
 
     /**
      * Shows [frame] in the rectangle [at] of the surface, in its pixels, or over all of it where [at] is null: presented
-     * off the calling thread, unless it draws as the frame shown last does in the same place.
+     * off the calling thread, unless it draws as the frame shown last does in the same place. [shown] is called from
+     * that thread once the frame is presented, where it is the first of its scene to be.
      */
-    fun show(frame: ModelFrame, at: Rectangle? = null) = driver.show(Shown(frame, at))
+    fun show(frame: ModelFrame, at: Rectangle? = null, shown: () -> Unit = {}) = driver.show(Shown(frame, at, shown))
+
+    /** Whether the warm-up was asked for and is not done yet: it is done when the surface first shows. */
+    @Volatile private var warmPending = false
+
+    /** Whether the warm-up has been drawn: every pipeline compiled and every native call linked. */
+    @Volatile var warmed = false
+        private set
+
+    /**
+     * Draws the warm-up frames ([warmUpFrames]) on the surface in a corner, then nothing: to be called while nothing of
+     * the surface is seen, as the window's start page covers it, so a model's first picture compiles and links
+     * nothing. Done on the frames' own thread as soon as the surface shows, before any frame shown after it.
+     */
+    fun warmUp() {
+        warmPending = true
+        thread.execute(::warmIfPending)
+    }
+
+    /** Whether the surface shows, with a size: whether anything can be presented on it. */
+    private fun showing() = surface.isShowing && surface.width > 0 && surface.height > 0
+
+    /** Draws the warm-up where it is asked for and the surface shows; else leaves it for the first frame presented. */
+    private fun warmIfPending() {
+        if (!warmPending || !showing()) return
+        warmPending = false
+        watch.over {
+            runBlocking {
+                val model = view ?: start()
+                warmUpFrames().forEach { frame ->
+                    model.show(frame)
+                    model.place(ModelPlace(0, 0, frame.framing.width, frame.framing.height))
+                    // A picture takes a new size or smoothing with the frame after: both are drawn.
+                    window.renderFrame()
+                    window.renderFrame()
+                }
+            }
+        }
+        warmed = true
+    }
 
     /** Presents the frame shown last again: the surface lost what it showed, or has only now come to be. */
     fun again() = driver.again()
 
     /** Draws [shown] and presents it; false where the surface is not showing or has no size yet. */
     private fun present(shown: Shown): Boolean {
-        if (!surface.isShowing || surface.width <= 0 || surface.height <= 0) return false
+        if (!showing()) return false
+        warmIfPending()
+        return watch.over { presentOn(shown) }
+    }
+
+    private fun presentOn(shown: Shown): Boolean {
         runBlocking {
             val model = view ?: start()
+            if (shown.frame.owner !== owner) {
+                // Another view's model is on the surface: it is cleared at once, before this one's is made ready, which
+                // for a large model takes seconds the last document's would stay up for (report 387).
+                owner = shown.frame.owner
+                model.show(shown.frame.emptied())
+                window.renderFrame()
+            }
             model.show(shown.frame)
             // The window may have changed size since the rectangle was laid out: no more of it than the surface has.
             val within = shown.at?.intersection(pixels()) ?: pixels()
-            if (within.isEmpty) return@runBlocking
+            // Nothing of the view's place is on the surface yet: not presented, and tried again when shown again.
+            if (within.isEmpty) return@runBlocking false
             model.place(ModelPlace(within.x, within.y, within.width, within.height))
             // kool takes a new size with the frame after the one it first sees it in, as [Offscreen.render] allows for:
             // that frame is drawn and not kept.
@@ -63,8 +133,13 @@ class SurfaceView(private val surface: Component) {
                 window.renderFrame()
             }
             window.renderFrame()
+            true
+        }.also { if (!it) return false }
+        stats?.count(driver.changeInterval)
+        if (shown.frame.scene !== scene) {
+            scene = shown.frame.scene
+            shown.shown()
         }
-        stats?.count()
         return true
     }
 
@@ -97,7 +172,49 @@ class SurfaceView(private val surface: Component) {
     }
 
     /** A frame and where on the surface it is shown. */
-    private class Shown(val frame: ModelFrame, val at: Rectangle?)
+    private class Shown(val frame: ModelFrame, val at: Rectangle?, val shown: () -> Unit)
+}
+
+/**
+ * Tells of a frame that takes far too long, while it is still being made: once [SLOW_SECONDS] have gone by, where the
+ * thread making it stands is written to the error stream, so a frame that never ends says where it is stuck (report 398:
+ * a drag presented nothing for 30 s once, and nothing said why). It watches from a thread of its own that sleeps between
+ * looks, and writes once a frame.
+ */
+private class SlowFrames {
+    /** The thread making a frame, and when it began, in nanoseconds; null between frames. */
+    @Volatile private var making: Pair<Thread, Long>? = null
+
+    init {
+        Thread({
+            var told: Pair<Thread, Long>? = null
+            while (true) {
+                Thread.sleep(LOOK_MILLIS)
+                val now = making
+                if (now != null && now !== told && System.nanoTime() - now.second > SLOW_SECONDS * NANOS) {
+                    told = now
+                    System.err.println("dittoCAD: a frame has taken over $SLOW_SECONDS s; its thread is at:")
+                    now.first.stackTrace.forEach { System.err.println("    at $it") }
+                }
+            }
+        }, "slow frames").apply { isDaemon = true }.start()
+    }
+
+    /** Runs [frame], watched. */
+    fun <T> over(frame: () -> T): T {
+        making = Thread.currentThread() to System.nanoTime()
+        try {
+            return frame()
+        } finally {
+            making = null
+        }
+    }
+
+    private companion object {
+        const val SLOW_SECONDS = 5L
+        const val LOOK_MILLIS = 1000L
+        const val NANOS = 1_000_000_000L
+    }
 }
 
 /**
@@ -110,17 +227,35 @@ class FrameStats private constructor(private val name: String) {
     private var last = since
     private var longest = 0L
 
+    /** The screen's refresh period, where dittocad.frameStats.hz says it: intervals of more than one are missed refreshes. */
+    private val period = System.getProperty("dittocad.frameStats.hz")?.toDoubleOrNull()?.let { (SECOND / it).toLong() }
+    private var missed = 0
+
+    /** Of [missed], those where the window's new state itself came late: the window's thread, not the GPU's, missed. */
+    private var windowLate = 0
+
     /** Counts a frame, and prints the count of each second gone by with the longest wait between two frames in it. */
     @Synchronized
-    fun count() {
+    fun count(changeInterval: Long = 0L) {
         frames++
         val now = System.nanoTime()
         longest = maxOf(longest, now - last)
+        // An interval of more than one and a half refreshes missed one at least; each further period, one more.
+        period?.let { p ->
+            if (now - last > p + p / 2) {
+                val skipped = ((now - last + p / 2) / p - 1).toInt()
+                missed += skipped
+                if (changeInterval > p + p / 2) windowLate += skipped
+            }
+        }
         last = now
         if (now - since >= SECOND) {
-            println("frames $name: $frames in ${(now - since) / MILLISECOND} ms, the longest wait ${longest / MILLISECOND} ms")
+            val skipped = if (period != null) ", $missed refreshes missed, $windowLate of them waiting for the window" else ""
+            println("frames $name: $frames in ${(now - since) / MILLISECOND} ms, the longest wait ${longest / MILLISECOND} ms$skipped")
             frames = 0
             longest = 0
+            missed = 0
+            windowLate = 0
             since = now
         }
     }

@@ -9,6 +9,9 @@ import org.jetbrains.skia.Canvas
 /**
  * The model drawn by the GPU, where the platform has one: its faces, edges, sheets, the grid under them and hidden
  * faces over them, drawn as one image at the canvas's origin. Where there is none, the viewport paints the model itself.
+ *
+ * `ready` is called, from any thread, when a frame asked for has been made where the last one was drawn in its place,
+ * and by a [ModelSurface] the first time a scene's frame has reached the screen.
  */
 fun interface ModelDrawing {
     /**

@@ -36,6 +36,7 @@ import dittocad.code.units.Dimension
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.viewport.Projection
 import dittocad.viewport.Smoothing
+import dittocad.viewport.TangentEdges
 
 /**
  * How the user chose parts' views to show the model, kept in [preferences]: how they project it, perspective with ortho
@@ -102,6 +103,21 @@ class Viewing(private val preferences: Preferences) {
         preferences[HANDLES] = chosen.name
         parts.forEach(::applyTo)
     }
+
+    private var tangents: TangentEdges by mutableStateOf(
+        preferences[TANGENT_EDGES]?.let { kept -> TangentEdges.entries.firstOrNull { it.name == kept } } ?: TangentEdges.VISIBLE,
+    )
+
+    /**
+     * How the edges between faces that meet smoothly are drawn: as any edge at first. Set, it is kept for the next start;
+     * [applyTo] gives it to a part's view.
+     */
+    var tangentEdges: TangentEdges
+        get() = tangents
+        set(chosen) {
+            tangents = chosen
+            preferences[TANGENT_EDGES] = chosen.name
+        }
 
     private var smoothed: Smoothing by mutableStateOf(
         preferences[SMOOTHING]?.let { kept -> Smoothing.entries.firstOrNull { it.name == kept } } ?: Smoothing.FAST,
@@ -180,6 +196,7 @@ class Viewing(private val preferences: Preferences) {
         session.view.selectionThrough = selectionThrough
         session.view.handleShow = handleShow
         session.view.smoothing = smoothing
+        session.view.tangentEdges = tangentEdges
         session.offerValues = offerValues
     }
 
@@ -193,6 +210,7 @@ class Viewing(private val preferences: Preferences) {
         const val ORTHO_WITHIN = "view.ortho-within"
         const val HANDLES = "view.handles"
         const val SMOOTHING = "view.smoothing"
+        const val TANGENT_EDGES = "view.tangentEdges"
         const val VALUES = "code.values"
     }
 }
@@ -272,6 +290,18 @@ fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
                 workspace.viewing.choose(show, workspace.documents)
                 open = false
             }
+            // How the model's edges are smoothed (anti-aliasing), as Settings has it: tried from here on the model.
+            PillRow(
+                SMOOTHING_TITLE,
+                Smoothing.entries.map {
+                    it to it.title
+                },
+                workspace.viewing.smoothing,
+                { "$VIEW_MENU:SMOOTHING:${it.name}" },
+            ) {
+                workspace.viewing.smoothing = it
+                workspace.documents.forEach(workspace.viewing::applyTo)
+            }
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             Choice("Selection through objects", workspace.viewing.selectionThrough, THROUGH_CHOICE) {
                 workspace.viewing.showSelectionThrough(!workspace.viewing.selectionThrough, workspace.documents)
@@ -298,35 +328,41 @@ private fun Choice(title: String, chosen: Boolean, name: String, onClick: () -> 
     leading = { Box(Modifier.size(MENU_ICON)) { if (chosen) Icon(Icons.Outlined.Check, null, Modifier.size(MENU_ICON)) } },
 )
 
-/** The menu's row for what the view turns about: its title, then one pill of the choices, the one in use filled. */
+/** The menu's row for one of several choices: its title, then one pill of the choices, the one in use filled. */
 @Composable
 internal fun <T> PillRow(title: String, options: List<Pair<T, String>>, chosen: T, tag: (T) -> String, choose: (T) -> Unit) {
-    val colors = MaterialTheme.colorScheme
     Row(
         Modifier.height(MENU_ITEM_HEIGHT).padding(start = MENU_ITEM_PADDING + MENU_ICON_SLOT + MENU_TEXT_GAP, end = MENU_ITEM_PADDING),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, style = MaterialTheme.typography.bodyMedium)
-        Row(
-            Modifier.padding(start = MENU_TEXT_GAP).height(PILL_HEIGHT).clip(MaterialTheme.shapes.small)
-                .border(1.dp, colors.outline, MaterialTheme.shapes.small).selectableGroup(),
-        ) {
-            options.forEachIndexed { index, (option, name) ->
-                if (index > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(colors.outline))
-                val selected = option == chosen
-                Box(
-                    Modifier.fillMaxHeight().background(if (selected) colors.secondaryContainer else Color.Transparent)
-                        .selectable(selected = selected, role = Role.RadioButton, onClick = { choose(option) })
-                        .padding(horizontal = PILL_PADDING).testTag(tag(option)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        name,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (selected) colors.onSecondaryContainer else colors.onSurface,
-                        maxLines = 1,
-                    )
-                }
+        Pills(options, chosen, tag, Modifier.padding(start = MENU_TEXT_GAP), choose)
+    }
+}
+
+/** One pill of [options], the [chosen] one filled, each tagged by [tag]; a click on one [choose]s it. */
+@Composable
+internal fun <T> Pills(options: List<Pair<T, String>>, chosen: T, tag: (T) -> String, modifier: Modifier = Modifier, choose: (T) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier.height(PILL_HEIGHT).clip(MaterialTheme.shapes.small)
+            .border(1.dp, colors.outline, MaterialTheme.shapes.small).selectableGroup(),
+    ) {
+        options.forEachIndexed { index, (option, name) ->
+            if (index > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(colors.outline))
+            val selected = option == chosen
+            Box(
+                Modifier.fillMaxHeight().background(if (selected) colors.secondaryContainer else Color.Transparent)
+                    .selectable(selected = selected, role = Role.RadioButton, onClick = { choose(option) })
+                    .padding(horizontal = PILL_PADDING).testTag(tag(option)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    name,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (selected) colors.onSecondaryContainer else colors.onSurface,
+                    maxLines = 1,
+                )
             }
         }
     }
@@ -343,19 +379,19 @@ const val VIEW_MENU = "view-menu"
 private const val VIEW_TITLE = "View"
 
 // The projections in the order the menu offers them, each with its title.
-private val PROJECTIONS = listOf(
+internal val PROJECTIONS = listOf(
     Projection.ORTHOGRAPHIC to "Orthographic",
     Projection.PERSPECTIVE to "Perspective",
     Projection.PERSPECTIVE_WITH_ORTHO_FACES to "Perspective with Ortho Faces",
 )
 
 // What the view turns about, each with its title, in the order the menu offers them; and the toggle's and reset's names.
-private const val ORBIT_TITLE = "Orbit around"
-private const val HANDLES_TITLE = "Handles"
+internal const val ORBIT_TITLE = "Orbit around"
+internal const val HANDLES_TITLE = "Handles"
 
 // When a selected volume's or element's handles show, each with its title.
-private val HANDLE_SHOWS = listOf(HandleShow.ALWAYS to "Always", HandleShow.NEAR to "Near pointer", HandleShow.OFF to "Off")
-private val ORBITS = listOf(
+internal val HANDLE_SHOWS = listOf(HandleShow.ALWAYS to "Always", HandleShow.NEAR to "Near pointer", HandleShow.OFF to "Off")
+internal val ORBITS = listOf(
     OrbitAbout.CENTRE to "View",
     OrbitAbout.SELECTION to "Selection",
     OrbitAbout.CURSOR to "Cursor",

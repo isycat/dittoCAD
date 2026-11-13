@@ -211,7 +211,7 @@ private class Making(private val feature: Feature, private val scene: Scene) {
             BlendShape.CHAMFER -> HandleName.DISTANCE to SizeField.DISTANCE
         }
         val prefix = "${feature.id.value}["
-        return scene.bodies.flatMap { body -> body.mesh.faces.filter { it.face.name.value.startsWith(prefix) }.map { body.id to it } }
+        return MadeFaces.of(scene).of(feature.id).filter { it.mesh.face.name.value.startsWith(prefix) }.map { it.body.id to it.mesh }
             .mapNotNull { (body, made) ->
                 val (at, normal) = arrowOn(made) ?: return@mapNotNull null
                 val (first, second) = sidesOf(made.face.name.value.removePrefix(prefix))

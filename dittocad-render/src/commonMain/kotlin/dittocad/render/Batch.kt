@@ -1,0 +1,274 @@
+package dittocad.render
+
+import de.fabmax.kool.modules.ksl.KslShader
+import de.fabmax.kool.pipeline.BufferedImageData2d
+import de.fabmax.kool.pipeline.MipMapping
+import de.fabmax.kool.pipeline.SamplerSettings
+import de.fabmax.kool.pipeline.TexFormat
+import de.fabmax.kool.pipeline.Texture2d
+import de.fabmax.kool.scene.Mesh
+import de.fabmax.kool.scene.MeshInstanceList
+import de.fabmax.kool.scene.Node
+import de.fabmax.kool.scene.geometry.IndexedVertexList
+import de.fabmax.kool.util.Float32Buffer
+import dittocad.kernel.math.Transform
+import dittocad.kernel.mesh.BodyMesh
+
+/** Floats a texel holds. */
+private const val TEXEL_FLOATS = 4
+
+/** A slot's texels: the three rows of its placement's matrix, then its own values (first face id, drawn or not). */
+private const val ROW_Y = 1
+private const val ROW_Z = 2
+private const val OWN = 3
+
+/** The fourth of a texel's floats. */
+private const val LAST_FLOAT = 3
+
+/** The lines a batch's list has room for as it is made; it grows as they are added. */
+private const val BATCH_LINES_AT_FIRST = 4096
+
+/** Batches beyond this many are made into one: each costs two draws a frame. */
+private const val MOST_BATCHES = 8
+
+/** Corners of a triangle. */
+private const val TRIANGLE_CORNERS = 3
+
+/**
+ * Each slot's placement and own values on the GPU ([SLOTS]): the rows of its placement's matrix, the id of its body's
+ * first face, and whether its batch draws it. Moving a body writes its slot alone; the texture is given to the GPU once a
+ * frame at most, and only where a slot changed.
+ */
+internal class Slots {
+    var texture: Texture2d = textureOf(1)
+        private set
+    private var rows = 1
+    private var values: Float32Buffer = Float32Buffer(SLOT_ROW * TEXEL_FLOATS)
+    private var changed = true
+
+    /** How many times the slots have been given to the GPU since this was made. */
+    var uploads = 0
+        private set
+
+    /** Makes room for slots up to [slot]; true where that took a new, larger texture. */
+    fun room(slot: Int): Boolean {
+        val needed = slot / SLOTS_PER_ROW + 1
+        if (needed <= rows) return false
+        val grown = Float32Buffer(SLOT_ROW * TEXEL_FLOATS * needed)
+        for (i in 0 until SLOT_ROW * TEXEL_FLOATS * rows) grown[i] = values[i]
+        values = grown
+        rows = needed
+        texture.release()
+        texture = textureOf(rows)
+        changed = true
+        return true
+    }
+
+    /** Slot [slot] holds a body under [motion] (null: as it is), whose first face has id [first], drawn by its batch or not. */
+    fun put(slot: Int, motion: Transform?, first: Int, shown: Boolean) {
+        val at = slot * SLOT_TEXELS * TEXEL_FLOATS
+        if (motion == null) {
+            row(at, 1f, 0f, 0f, 0f)
+            row(at + ROW_Y * TEXEL_FLOATS, 0f, 1f, 0f, 0f)
+            row(at + ROW_Z * TEXEL_FLOATS, 0f, 0f, 1f, 0f)
+        } else {
+            val x = motion.row0
+            val y = motion.row1
+            val z = motion.row2
+            val to = motion.translation
+            row(at, x.x.toFloat(), x.y.toFloat(), x.z.toFloat(), to.x.toFloat())
+            row(at + ROW_Y * TEXEL_FLOATS, y.x.toFloat(), y.y.toFloat(), y.z.toFloat(), to.y.toFloat())
+            row(at + ROW_Z * TEXEL_FLOATS, z.x.toFloat(), z.y.toFloat(), z.z.toFloat(), to.z.toFloat())
+        }
+        row(at + OWN * TEXEL_FLOATS, first.toFloat(), if (shown) 1f else 0f, 0f, 0f)
+    }
+
+    /** Slot [slot]'s batch draws nothing of it. */
+    fun hide(slot: Int) {
+        val at = (slot * SLOT_TEXELS + OWN) * TEXEL_FLOATS + 1
+        changed = changed || values[at] != 0f
+        values[at] = 0f
+    }
+
+    private fun row(at: Int, a: Float, b: Float, c: Float, d: Float) {
+        put(at, a)
+        put(at + 1, b)
+        put(at + 2, c)
+        put(at + LAST_FLOAT, d)
+    }
+
+    private fun put(at: Int, value: Float) {
+        changed = changed || values[at] != value
+        values[at] = value
+    }
+
+    /** Gives the slots to the GPU, where one changed since they were last given. */
+    fun upload() {
+        if (!changed) return
+        changed = false
+        uploads++
+        texture.uploadLazy(BufferedImageData2d(values, SLOT_ROW, rows, TexFormat.RGBA_F32))
+    }
+
+    fun release() = texture.release()
+
+    private companion object {
+        fun textureOf(rows: Int) = Texture2d(
+            TexFormat.RGBA_F32,
+            MipMapping.Off,
+            SamplerSettings().nearest(),
+            "body slots $rows",
+        ).apply { uploadLazy(BufferedImageData2d(Float32Buffer(SLOT_ROW * TEXEL_FLOATS * rows), SLOT_ROW, rows, TexFormat.RGBA_F32)) }
+    }
+}
+
+/**
+ * Bodies drawn together: their faces' triangles in one mesh and their lines in one list, each corner and line with its
+ * body's slot, so the whole batch is two draws however many bodies it holds. Built once; a body that leaves it is left
+ * out by its slot ([Slots.hide]) until the batch is made again.
+ */
+internal class Batch(bodies: List<Pair<BodyMesh, Int>>, scratch: OutlineScratch, culling: LineCulling?) : Node("batch") {
+    /** The slot of each body the batch holds, and the mesh it holds for it. */
+    val held: List<Pair<BodyMesh, Int>> = bodies
+
+    val faces = Mesh(IndexedVertexList(FaceCorner), name = "batch faces").also { mesh ->
+        bodies.forEach { (body, slot) -> BodyGeometry.addFaces(mesh.geometry, body, slot) }
+        mesh.isFrustumChecked = false
+        addNode(mesh)
+    }
+    private val lines = MeshInstanceList(LineCorner, BATCH_LINES_AT_FIRST).also { list ->
+        bodies.forEach { (body, slot) -> BodyGeometry.addLines(list, body, scratch, slot) }
+    }
+
+    /**
+     * Where the view culls lines, this batch's: its lines kept in storage, culled each frame, and only those kept drawn;
+     * else null, and every line is drawn each frame, the lines' list an instance each.
+     */
+    val culler: LineCuller? = culling?.cullerFor(lines)
+
+    /** How many lines the batch holds. */
+    val lineCount: Int = lines.numInstances
+
+    val edges = (if (culler != null) Mesh(stripOfFour(), name = "batch edges") else Mesh(stripOfFour(), lines, name = "batch edges"))
+        .also { mesh ->
+            mesh.isFrustumChecked = false
+            mesh.indirectArgs = culler?.args
+            addNode(mesh)
+        }
+
+    /** Draws the batch's faces with [faceShader], and its lines with [lineShader] where it culls none of them. */
+    fun shade(faceShader: KslShader, lineShader: KslShader) {
+        faces.shader = faceShader
+        edges.shader = culler?.lineShader ?: lineShader
+    }
+
+    override fun doRelease() {
+        culler?.release()
+        super.doRelease()
+    }
+
+    private fun stripOfFour() = IndexedVertexList(LineQuad).apply {
+        for (corner in 0 until STRIP_CORNERS) addVertex { set(LineQuad.side, STRIP_SIDES[corner]) }
+        for (corner in STRIP_TRIANGLES) addIndex(corner)
+    }
+}
+
+/** The triangles of [mesh]. */
+internal fun trianglesOf(mesh: BodyMesh): Int = mesh.faces.sumOf { it.triangles.size / TRIANGLE_CORNERS }
+
+/**
+ * The batches a view's bodies are drawn in, and each body's slot. A scene is given its bodies' meshes in order: each
+ * takes the slot of a body of the same mesh already held, so turning, moving or editing the model keeps what is held;
+ * the meshes none holds are made into one new batch. Batches left with nothing shown are released, and the batches are
+ * made into one where there are many or most of what they hold has left.
+ */
+internal class Batches(
+    private val parent: Node,
+    private val scratch: OutlineScratch,
+    private val culling: LineCulling?,
+    private val made: (Batch) -> Unit,
+) {
+    private val all = mutableListOf<Batch>()
+    private val free = ArrayDeque<Int>()
+    private var next = 0
+
+    /** How many body meshes have been built into batches since this was made. */
+    var uploads = 0
+        private set
+
+    /** The batches' faces meshes, which the seen-faces pass draws. */
+    var faces: Set<Mesh<*>> = emptySet()
+        private set
+
+    /** The highest slot taken so far. */
+    val slotsUsed: Int get() = next
+
+    /**
+     * Slots for [meshes], a body's each in order, and the slots no body has now, whose batches must leave them out.
+     */
+    fun hold(meshes: List<BodyMesh>): Pair<IntArray, List<Int>> {
+        val spare = HashMap<BodyMesh, ArrayDeque<Int>>()
+        all.forEach { batch -> batch.held.forEach { (mesh, slot) -> spare.getOrPut(mesh) { ArrayDeque() }.addLast(slot) } }
+        val slots = IntArray(meshes.size) { -1 }
+        val fresh = ArrayList<Int>()
+        meshes.forEachIndexed { index, mesh ->
+            val slot = spare[mesh]?.removeFirstOrNull()
+            if (slot != null) slots[index] = slot else fresh += index
+        }
+        if (fresh.isNotEmpty()) {
+            val held = fresh.map { index -> meshes[index] to take().also { slots[index] = it } }
+            add(Batch(held, scratch, culling))
+            uploads += held.size
+        }
+        val taken = slots.toHashSet()
+        // A batch none of whose bodies shows any more goes, and its slots are free again.
+        all.filter { batch -> batch.held.none { it.second in taken } }.forEach(::remove)
+        if (all.size > MOST_BATCHES || unshownTriangles(taken) > shownTriangles(taken)) {
+            return remake(meshes)
+        }
+        val unused = all.flatMap { batch -> batch.held.map { it.second }.filter { it !in taken } }
+        return slots to unused
+    }
+
+    /** Makes every batch into one holding [meshes] alone, a body's each in order. */
+    private fun remake(meshes: List<BodyMesh>): Pair<IntArray, List<Int>> {
+        all.toList().forEach(::remove)
+        free.clear()
+        next = 0
+        val slots = IntArray(meshes.size) { take() }
+        if (meshes.isNotEmpty()) add(Batch(meshes.mapIndexed { index, mesh -> mesh to slots[index] }, scratch, culling))
+        uploads += meshes.size
+        return slots to emptyList()
+    }
+
+    private fun shownTriangles(taken: Set<Int>): Long =
+        all.sumOf { batch -> batch.held.sumOf { (mesh, slot) -> if (slot in taken) trianglesOf(mesh).toLong() else 0L } }
+
+    private fun unshownTriangles(taken: Set<Int>): Long =
+        all.sumOf { batch -> batch.held.sumOf { (mesh, slot) -> if (slot !in taken) trianglesOf(mesh).toLong() else 0L } }
+
+    private fun take(): Int = free.removeFirstOrNull() ?: next++
+
+    private fun add(batch: Batch) {
+        all += batch
+        parent.addNode(batch)
+        made(batch)
+        faces = all.map { it.faces }.toSet()
+    }
+
+    private fun remove(batch: Batch) {
+        all -= batch
+        parent.removeNode(batch)
+        batch.held.forEach { (_, slot) -> free.addLast(slot) }
+        batch.release()
+        faces = all.map { it.faces }.toSet()
+    }
+
+    /** Every batch, for setting what they draw with. */
+    fun forEach(block: (Batch) -> Unit) = all.forEach(block)
+
+    /** The batches as they are now. */
+    val each: List<Batch> get() = all
+
+    fun release() = all.toList().forEach(::remove)
+}

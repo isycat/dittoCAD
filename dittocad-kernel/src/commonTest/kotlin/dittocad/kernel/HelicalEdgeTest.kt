@@ -35,7 +35,7 @@ private const val TURNED = 0.3
 private const val CROSSING_ASKS = 8_000L
 
 /** The most the wall is asked by an edge that runs clear of it, a quarter above what it takes. */
-private const val CLEAR_ASKS = 730L
+private const val CLEAR_ASKS = 1_020L
 
 /** Where an edge across the flank starts and ends, as shares of [RADIUS] from the axis. */
 private const val INNER_END = 0.5

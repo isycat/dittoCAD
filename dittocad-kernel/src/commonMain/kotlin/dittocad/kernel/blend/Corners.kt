@@ -142,6 +142,15 @@ internal class Corners(
         if (!curved || faces.size != CORNER_FACES || edges.size != CORNER_FACES) return null
         val (x, y) = sweep.forward to sweep.backward
         val z = faces.single { it !== x && it !== y }
+        if (listOf(x, y).any { (it.normalAt(vertex.position) - z.normalAt(vertex.position)).length <= SMOOTH }) {
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "a blend ending where its edge runs on smoothly into an edge not blended is not built yet",
+                listOf(vertex.position),
+                faces.map(Face::name),
+                remedy = "blend the edges it runs on into as well: the whole tangent chain",
+            )
+        }
         val between = { a: Face, b: Face ->
             edges.single { edge -> turns.count { it.touches(edge) && (it.face === a || it.face === b) } == 2 }
         }
@@ -416,7 +425,7 @@ internal class Corners(
         return when {
             blended.size == 2 -> blended.map(::endingOf).takeIf { (a, b) ->
                 shareOne(a, b)
-            }?.let { (a, b) -> TouchingMitre(vertex, a, b, between, tolerance).joint() }
+            }?.let { (a, b) -> smoothRun(vertex, a, b, between) ?: TouchingMitre(vertex, a, b, between, tolerance).joint() }
             blended.size == CORNER_FACES && cones.size == CORNER_FACES -> SetbackCorner(
                 vertex,
                 cones,
@@ -534,6 +543,45 @@ internal class Corners(
         )
     }
 
+    /**
+     * Two blends of one kind and size sharing face `s`, whose edges run on into each other smoothly at [vertex] while
+     * their other faces `x` and `y` meet there without a crease, as a straight edge runs on into the arc of a rounded
+     * corner: both sweep one section across the vertex, square to their edges, and end on it. That section is a line
+     * between their contacts for chamfers, and for fillets the arc of the ball both roll there. Null where they do not run
+     * on smoothly, or their contacts do not meet on the section.
+     */
+    private fun smoothRun(vertex: Vertex, a: Ending, b: Ending, between: (Face, Face) -> Edge): Joint? {
+        val at = vertex.position
+        val s = listOf(a.first, a.second).single { it === b.first || it === b.second }
+        val x = if (a.first === s) a.second else a.first
+        val y = if (b.first === s) b.second else b.first
+        val t = a.edge.curve.derivative(a.edge.parameterOf(at)).normalized()
+        val runsOn = (t cross b.edge.curve.derivative(b.edge.parameterOf(at)).normalized()).length <= SMOOTH &&
+            (x.normalAt(at) - y.normalAt(at)).length <= SMOOTH
+        if (!runsOn || a.flat != b.flat || abs(a.size - b.size) > tolerance.linear) return null
+        val across = Plane(Frame.fromZ(at, t))
+        val onS = Vertex(crossingNear(a.contactOn(s), across, at, a.size, tolerance))
+        val onSide = Vertex(crossingNear(a.contactOn(x), across, at, a.size, tolerance))
+        val reaches = { curve: Curve, p: Vertex -> curve.point(curve.parameter(p.position)).distanceTo(p.position) <= a.size * SMOOTH }
+        if (!reaches(b.contactOn(s), onS) || !reaches(b.contactOn(y), onSide)) return null
+        val section = if (a.flat) {
+            segment(onS, onSide)
+        } else {
+            val chord = onSide.position - onS.position
+            val middle = onS.position + chord * 0.5
+            val half = chord.length / 2
+            val out = (t cross chord).normalized() * sqrt(maxOf(a.size * a.size - half * half, 0.0))
+            // The ball lies on the far side of the contacts' chord from the edge it rounds.
+            val centre = listOf(middle + out, middle - out).maxBy { it.distanceTo(at) }
+            along(Circle(Frame.fromZ(centre, t), a.size), onS, onSide, at)
+        }
+        return Joint(
+            ends = mapOf(between(x, y) to onSide),
+            contacts = mapOf((a.edge to s) to onS, (a.edge to x) to onSide, (b.edge to s) to onS, (b.edge to y) to onSide),
+            blendEnds = mapOf(a.edge to listOf(section), b.edge to listOf(section)),
+        )
+    }
+
     /** The blend along [edge], whatever its kind, as its end at a corner sees it. */
     private fun endingOf(edge: Edge): Ending = alone[edge] ?: arcs[edge]?.ending ?: sweeps.getValue(edge).ending
 
@@ -559,6 +607,9 @@ internal class Corners(
 
     private companion object {
         const val CORNER_FACES = 3
+
+        /** The sine of the angle under which two edges, or two faces, run on into each other smoothly at a vertex. */
+        const val SMOOTH = 1e-6
         const val ARCS_MEETING = "blends on circular arcs meeting another blend at a corner they do not run smoothly through"
     }
 }

@@ -23,9 +23,15 @@ internal fun wallSize(feature: Feature, parameters: Map<String, Quantity>, scene
     val shell = feature.definition as? ShellFeature ?: return null
     val thickness = quantityOf(shell.thickness, parameters, Dimension.LENGTH) ?: return null
     val prefix = "${feature.id.value}."
-    val faces = scene.bodies.flatMap { body -> body.mesh.faces }
-    val across = faces.filter { it.face.name.value.startsWith(prefix) }.flatMap { inner ->
-        val outer = faces.firstOrNull { it.face.name.value == inner.face.name.value.removePrefix(prefix) }?.face?.surface as? Plane
+    // The hollow's faces found by what made them, and the outside's each looked for on its own body first: never every
+    // face of the model asked, as each frame of a turn would.
+    val across = MadeFaces.of(scene).of(feature.id).filter { it.mesh.face.name.value.startsWith(prefix) }.flatMap { made ->
+        val inner = made.mesh
+        val name = inner.face.name.value.removePrefix(prefix)
+        val outer = (
+            scene.facesOf(made.body.id).firstOrNull { it.face.name.value == name }
+                ?: scene.faces.firstOrNull { it.face.name.value == name }
+            )?.face?.surface as? Plane
         val behind = inner.face.surface as? Plane
         if (outer == null || behind == null) return@flatMap emptyList()
         inner.positions.map { corner -> corner to corner + outer.frame.z * ((outer.frame.origin - corner) dot outer.frame.z) }

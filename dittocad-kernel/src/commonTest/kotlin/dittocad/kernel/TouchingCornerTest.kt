@@ -42,8 +42,11 @@ private const val IN = 1.5
 /** The most the fillet is asked to move the flat face in, a quarter above what it takes. */
 private const val MOVE_ASKS = 63_000L
 
-/** The most the fillet is asked by a move that is refused where the top leaves it, a quarter above what it takes. */
-private const val REFUSAL_ASKS = 1_130L
+/**
+ * The most the fillet is asked by a move that is refused where the top leaves it, a quarter above what it takes, and
+ * by the two looks at whether a part of the way could be gone.
+ */
+private const val REFUSAL_ASKS = 1_500L
 
 /**
  * A corner where two faces meet smoothly and a third crosses them lies on the line the two touch along. A file's

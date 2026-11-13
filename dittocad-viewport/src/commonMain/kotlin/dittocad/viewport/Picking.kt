@@ -35,13 +35,15 @@ class Picking(scene: Scene, previous: Picking? = null) {
         private val triangleTrees = arrayOfNulls<BoxTree>(faces.size)
 
         /** The tree of face [index]'s triangles, or null where it has too few for one to help. */
-        fun trianglesOf(index: Int): BoxTree? {
+        fun trianglesOf(index: Int, work: Work): BoxTree? {
             val mesh = faces[index].second
             if (mesh.triangles.size / CORNERS <= FEW) return null
             triangleTrees[index]?.let { return it }
             val boxes = (mesh.triangles.indices step CORNERS).map { t ->
                 Aabb.of((t until t + CORNERS).map { mesh.positions[mesh.triangles[it]] })
             }
+            // Its triangles bounded, counted as the work it is.
+            work.add(boxes.size)
             return BoxTree(boxes).also { triangleTrees[index] = it }
         }
     }
@@ -49,6 +51,20 @@ class Picking(scene: Scene, previous: Picking? = null) {
     private fun facesOf(body: SceneBody) = body.mesh.faces.filter { it.positions.isNotEmpty() }.map { face ->
         work.add(face.positions.size)
         Triple(FaceKey(body.id, face.face), face, boundsOf(face.positions))
+    }
+
+    /**
+     * Makes the trees of every large face's triangles ahead of the pointer, face by face while [going] says to: the first
+     * ray to reach a large face finds its tree made, rather than making it on the window's thread mid-hover. A body
+     * kept from the scene before keeps its trees.
+     */
+    fun warm(going: () -> Boolean) {
+        for (body in bodies) {
+            for (index in body.faces.indices) {
+                if (!going()) return
+                body.trianglesOf(index, work)
+            }
+        }
     }
 
     /** The face [ray] meets first, or null where it meets none. */
@@ -65,7 +81,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
             val start = first
             val visited = body.tree.entered(ray, { nearest }) { index ->
                 val (key, mesh, _) = body.faces[index]
-                val distance = nearestHit(ray, mesh, tree = body.trianglesOf(index))
+                val distance = nearestHit(ray, mesh, tree = body.trianglesOf(index, work))
                 val tieBefore = distance == nearest && start + index < foundAt
                 if (distance < nearest || (tieBefore && distance.isFinite())) {
                     nearest = distance
@@ -87,7 +103,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
         var met = false
         for (body in bodies) {
             val visited = body.tree.entered(ray, { if (met) Double.NEGATIVE_INFINITY else limit }) { index ->
-                if (!met && nearestHit(ray, body.faces[index].second, limit, body.trianglesOf(index)) < limit) met = true
+                if (!met && nearestHit(ray, body.faces[index].second, limit, body.trianglesOf(index, work)) < limit) met = true
             }
             work.add(visited)
             if (met) return true
@@ -129,10 +145,21 @@ class Picking(scene: Scene, previous: Picking? = null) {
         // Rays parallel to a triangle's plane, to within this, miss it.
         const val PARALLEL = 1e-12
 
-        fun boundsOf(points: List<Vec3>) = Aabb(
-            Vec3(points.minOf { it.x }, points.minOf { it.y }, points.minOf { it.z }),
-            Vec3(points.maxOf { it.x }, points.maxOf { it.y }, points.maxOf { it.z }),
-        )
+        /** The box about [points], found in one pass over them rather than one for each side. */
+        fun boundsOf(points: List<Vec3>): Aabb {
+            var (lowX, lowY, lowZ) = Triple(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY)
+            var (highX, highY, highZ) = Triple(Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY)
+            require(points.isNotEmpty()) { "no points to bound" }
+            for (point in points) {
+                lowX = minOf(lowX, point.x)
+                lowY = minOf(lowY, point.y)
+                lowZ = minOf(lowZ, point.z)
+                highX = maxOf(highX, point.x)
+                highY = maxOf(highY, point.y)
+                highZ = maxOf(highZ, point.z)
+            }
+            return Aabb(Vec3(lowX, lowY, lowZ), Vec3(highX, highY, highZ))
+        }
 
         /** How far along [ray] it enters [box], or infinity where it misses. */
         fun entry(ray: Ray, box: Aabb): Double {

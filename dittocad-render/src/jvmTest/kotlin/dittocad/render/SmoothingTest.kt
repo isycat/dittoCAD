@@ -25,9 +25,8 @@ private const val HEIGHT = 320
 private const val INSIDE = 3
 
 /**
- * The picture's smoothing: with none, every pixel is one of the few colours the faces, the edges and the background
- * have; each way of smoothing leaves the pixels well inside a face or the background exactly as they are and puts
- * colours between along the edges.
+ * The picture's smoothing: with none, every pixel well inside a face or the background is one of their few colours;
+ * each way of smoothing leaves those pixels exactly as they are and changes the picture along the edges.
  */
 class SmoothingTest {
     private val box = Solids.box(Vec3(60.0, 40.0, 20.0), "box").orThrow()
@@ -59,9 +58,9 @@ class SmoothingTest {
     @Test
     fun smoothingSoftensTheEdgesAndLeavesTheFacesAsTheyAre() {
         val plain = drawn(Smoothing.OFF)
-        val colours = plain.toSet().size
-        // Three faces seen, the edges and the background.
-        assertTrue(colours <= 8, "unsmoothed, the picture has $colours colours")
+        // Three faces seen and the background, and nothing between them but along the lines, whose own edges are soft.
+        val colours = inside.map { plain[it] }.toSet().size
+        assertTrue(colours <= 4, "unsmoothed, the picture has $colours colours inside its faces")
         Smoothing.entries.filter { it != Smoothing.OFF }.forEach { smoothing ->
             val smooth = drawn(smoothing)
             assertEquals(
@@ -71,10 +70,9 @@ class SmoothingTest {
                 },
                 "$smoothing: pixels well inside a face or the background that changed",
             )
-            val between = smooth.toSet().size
             assertTrue(
-                between > colours * 2,
-                "$smoothing: the picture has $between colours, edges softened, where unsmoothed it has $colours",
+                smooth.indices.count { smooth[it] != plain[it] } > 0,
+                "$smoothing: the picture differs from the unsmoothed one along its edges",
             )
         }
     }

@@ -4,6 +4,7 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -97,7 +98,8 @@ class SplineEdgeTest {
 
     /**
      * Writers fit an edge as a B-spline less closely than the accuracy they state, by up to a micron: such an
-     * edge is read as lying on its faces, the solid checked to the fit (339); one further off is named.
+     * edge is read as lying on its faces, the solid checked to the fit (339); one further off, as NIST's CTC-01 writes
+     * some, is laid on the curve where its faces meet (389).
      */
     @Test
     fun anEdgeFitWithinAMicronIsReadAsOnItsFaces() {
@@ -105,6 +107,7 @@ class SplineEdgeTest {
         assertEquals(emptyList(), close.findings.map { it.message })
         assertTrue(close.accuracy > 1e-6 && close.accuracy <= StepImport.EDGE_FIT, "checked to ${close.accuracy} mm")
         val loose = read(2e-2)
-        assertTrue(loose.findings.any { "an edge lies" in it.message }, loose.findings.map { it.message }.toString())
+        assertEquals(emptyList(), loose.findings.map { it.message })
+        assertTrue(loose.body.fit <= Tolerance.DEFAULT.linear, "the loose edge lies ${loose.body.fit} mm off its faces")
     }
 }

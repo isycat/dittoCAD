@@ -1,7 +1,11 @@
 package dittocad.model
 
 import dittocad.model.document.Axis
+import dittocad.model.document.BlendFeature
+import dittocad.model.document.BlendShape
+import dittocad.model.document.BodyId
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -9,6 +13,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.ShellFeature
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import kotlin.math.abs
@@ -102,5 +107,63 @@ class IncrementalTest {
         // A plate grown until it reaches the next plate's cuts, which had lain clear of it.
         val grown = part.extrusion(1) { it.copy(profile = ProfileDefinition.Rectangle("34 mm", "45 mm")) }
         assertAsFresh(evaluator, grown, "a plate grown into the next one's cuts")
+    }
+
+    private fun Part.apart(name: String, y: String): Part =
+        adding(name, ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm", origin = listOf("0 mm", y, "0 mm"))).first
+
+    /** Each feature's targets as [evaluation] tells them, by the feature. */
+    private fun targets(evaluation: Evaluation) = evaluation.outcomes.keys.associateWith { evaluation.targetsOf(it)?.decisions }
+
+    @Test
+    fun aVolumeMadeApartComputesItselfAloneAndEveryCutStillTellsOfIt() {
+        val part = plates()
+        val evaluator = Evaluator()
+        evaluator.evaluate(part)
+        val more = part.apart("extra", "-40 mm")
+        assertEquals(1, computed(evaluator, more), "the new volume, and no cut that lies clear of it")
+        assertAsFresh(evaluator, more, "a volume made apart")
+        assertEquals(targets(Evaluator().evaluate(more)), targets(evaluator.evaluate(more)), "each cut lists it, as lying apart")
+        // Taken away again, nothing is computed and no cut lists it.
+        assertEquals(0, computed(evaluator, part), "the volume taken away")
+        assertEquals(targets(Evaluator().evaluate(part)), targets(evaluator.evaluate(part)))
+        // Made in the way of the first plate's holes, they are computed anew and cut it too.
+        val inTheWay = part.apart("in the way", "5 mm")
+        assertAsFresh(evaluator, inTheWay, "a volume made in the way of cuts")
+        assertEquals(targets(Evaluator().evaluate(inTheWay)), targets(evaluator.evaluate(inTheWay)))
+    }
+
+    @Test
+    fun aChangeOfOrderComputesOnlyWhatItPutsInAnotherOrder() {
+        val part = plates()
+        val evaluator = Evaluator()
+        evaluator.evaluate(part)
+        // The first plate after its own hole and pattern: they no longer cut it, and no other cut is touched.
+        val later = part.updating(FeatureId("F1")) { it.copy(priority = 5) }
+        assertEquals(2, computed(evaluator, later), "a plate given a later place")
+        assertAsFresh(evaluator, later, "a plate given a later place")
+        // A plate put in an element of its own is made there first, as it was made before: nothing is computed anew.
+        val (with, element) = part.addingElement("own")
+        val grouped = with.updating(FeatureId("F13")) { it.copy(element = element) }
+        assertEquals(0, computed(evaluator, grouped), "a plate put in an element")
+        assertAsFresh(evaluator, grouped, "a plate put in an element")
+    }
+
+    @Test
+    fun anEditOfOneVolumeLeavesTheChamferShellAndDraftOfOthersAlone() {
+        val chamfer = BlendFeature(emptyList(), "1 mm", BlendShape.CHAMFER, bodies = listOf(BodyId("F16")))
+        val part = plates().apart("block", "-40 mm").apart("cup", "-80 mm")
+            .adding("chamfer", chamfer).first
+            .adding("shell", ShellFeature("1 mm", listOf(FaceReference("F17.top")))).first
+        val evaluator = Evaluator()
+        assertEquals(19, computed(evaluator, part))
+        // The middle plate thicker: itself, its hole and its pattern; the block's chamfer and the cup's shell stand.
+        val thicker = part.extrusion(7) { it.copy(distance = "12 mm") }
+        assertEquals(3, computed(evaluator, thicker), "a plate made thicker beside a chamfered block and a shelled cup")
+        assertAsFresh(evaluator, thicker, "a plate made thicker")
+        // The chamfered block itself edited: it and its chamfer.
+        val wider = thicker.extrusion(16) { it.copy(profile = ProfileDefinition.Rectangle("12 mm", "10 mm")) }
+        assertEquals(2, computed(evaluator, wider), "the chamfered block made wider")
+        assertAsFresh(evaluator, wider, "the chamfered block made wider")
     }
 }

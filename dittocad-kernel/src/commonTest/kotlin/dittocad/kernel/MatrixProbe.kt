@@ -56,8 +56,10 @@ class MatrixProbe(private val shape: String, private val body: Body, private val
 
     /**
      * A shell opened through [face] by another route: the face pulled out, the longer body moved in whole, and that
-     * taken from the body. Null where that route is refused, and where the body goes on past the face's plane, as an
-     * L's arm past its step: the longer body is then another shape.
+     * taken from the body. Null where that route is refused, where the body goes on past the face's plane, as an L's
+     * arm past its step: the longer body is then another shape, and where the face takes the rounds that run into it
+     * out with it: the longer body's hollow then runs straight through the opening, where a shell's is carried up to
+     * it by the outline of its own end.
      */
     private fun secondRoute(made: Body, walls: Double, face: FaceName): Double? = runCatching {
         val opened = made.faceNamed(face)!!
@@ -65,6 +67,7 @@ class MatrixProbe(private val shape: String, private val body: Body, private val
         val out = opened.normalAt(at)
         check(made.vertices.all { ((it.position - at) dot out) <= ON_PLANE })
         val longer = Shells.moveFace(made, face, 3 * walls).orThrow()
+        check(longer.faces.zip(made.faces).count { (now, was) -> now.surface != was.surface } == 1)
         checkedProperties(Booleans.subtract(made, Shells.offset(longer, -walls).orThrow()).orThrow()).volume
     }.getOrNull()
 

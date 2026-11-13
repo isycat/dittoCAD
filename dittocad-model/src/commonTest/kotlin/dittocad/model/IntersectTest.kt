@@ -75,7 +75,7 @@ class IntersectTest {
         val done = assertIs<FeatureOutcome.Done>(evaluation.outcomes[intersect])
         assertEquals(listOf(block), done.modified)
         val reasons = done.targets!!.decisions.associate { it.body to it.reason }
-        assertEquals(mapOf(block to TargetReason.OVERLAPS, apart to TargetReason.APART, beside to TargetReason.APART), reasons)
+        assertEquals(mapOf(block to TargetReason.OVERLAPS), reasons, "what it lies clear of is not recorded")
         assertTrue(evaluation.tools.containsKey(intersect), "the swept volume stays part of the feature")
     }
 

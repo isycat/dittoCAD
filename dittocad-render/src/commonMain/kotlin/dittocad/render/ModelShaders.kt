@@ -7,10 +7,14 @@ import de.fabmax.kool.modules.ksl.blocks.cameraData
 import de.fabmax.kool.modules.ksl.blocks.modelMatrix
 import de.fabmax.kool.modules.ksl.lang.KslColorSampler2d
 import de.fabmax.kool.modules.ksl.lang.KslExprFloat1
+import de.fabmax.kool.modules.ksl.lang.KslExprFloat2
 import de.fabmax.kool.modules.ksl.lang.KslExprFloat3
 import de.fabmax.kool.modules.ksl.lang.KslExprFloat4
 import de.fabmax.kool.modules.ksl.lang.KslExprInt1
+import de.fabmax.kool.modules.ksl.lang.KslExprMat4
 import de.fabmax.kool.modules.ksl.lang.KslExpression
+import de.fabmax.kool.modules.ksl.lang.KslFloat4
+import de.fabmax.kool.modules.ksl.lang.KslInt1
 import de.fabmax.kool.modules.ksl.lang.KslInterStageInterpolation
 import de.fabmax.kool.modules.ksl.lang.KslScopeBuilder
 import de.fabmax.kool.modules.ksl.lang.a
@@ -20,6 +24,8 @@ import de.fabmax.kool.modules.ksl.lang.const
 import de.fabmax.kool.modules.ksl.lang.discard
 import de.fabmax.kool.modules.ksl.lang.div
 import de.fabmax.kool.modules.ksl.lang.dot
+import de.fabmax.kool.modules.ksl.lang.dpdx
+import de.fabmax.kool.modules.ksl.lang.dpdy
 import de.fabmax.kool.modules.ksl.lang.float1Var
 import de.fabmax.kool.modules.ksl.lang.float2Value
 import de.fabmax.kool.modules.ksl.lang.float2Var
@@ -28,6 +34,7 @@ import de.fabmax.kool.modules.ksl.lang.float4Value
 import de.fabmax.kool.modules.ksl.lang.float4Var
 import de.fabmax.kool.modules.ksl.lang.floor
 import de.fabmax.kool.modules.ksl.lang.fract
+import de.fabmax.kool.modules.ksl.lang.get
 import de.fabmax.kool.modules.ksl.lang.gt
 import de.fabmax.kool.modules.ksl.lang.`if`
 import de.fabmax.kool.modules.ksl.lang.int1Var
@@ -40,6 +47,8 @@ import de.fabmax.kool.modules.ksl.lang.interStageFloat4
 import de.fabmax.kool.modules.ksl.lang.interStageInt1
 import de.fabmax.kool.modules.ksl.lang.length
 import de.fabmax.kool.modules.ksl.lang.load
+import de.fabmax.kool.modules.ksl.lang.mat4Value
+import de.fabmax.kool.modules.ksl.lang.mat4Var
 import de.fabmax.kool.modules.ksl.lang.max
 import de.fabmax.kool.modules.ksl.lang.min
 import de.fabmax.kool.modules.ksl.lang.minus
@@ -52,11 +61,13 @@ import de.fabmax.kool.modules.ksl.lang.rgb
 import de.fabmax.kool.modules.ksl.lang.set
 import de.fabmax.kool.modules.ksl.lang.sign
 import de.fabmax.kool.modules.ksl.lang.step
+import de.fabmax.kool.modules.ksl.lang.storage
 import de.fabmax.kool.modules.ksl.lang.texture2d
 import de.fabmax.kool.modules.ksl.lang.texture2dInt
 import de.fabmax.kool.modules.ksl.lang.times
 import de.fabmax.kool.modules.ksl.lang.toInt1
 import de.fabmax.kool.modules.ksl.lang.uniformFloat1
+import de.fabmax.kool.modules.ksl.lang.uniformFloat2
 import de.fabmax.kool.modules.ksl.lang.uniformFloat3
 import de.fabmax.kool.modules.ksl.lang.uniformFloat4
 import de.fabmax.kool.modules.ksl.lang.uniformInt1
@@ -76,12 +87,46 @@ import de.fabmax.kool.util.MemoryLayout
 import de.fabmax.kool.util.Struct
 
 internal const val FACE_STATES = "tFaces"
+
+/**
+ * Where each body of a batch is and what it says of itself, by slot ([Slots]): [SLOT_TEXELS] float texels a slot, the
+ * first three the rows of its placement's matrix, the fourth the id of its first face and whether the batch draws it.
+ */
+internal const val SLOTS = "tSlots"
+internal const val SLOT_TEXELS = 4
+internal const val SLOTS_PER_ROW = 256
+internal const val SLOT_ROW = SLOTS_PER_ROW * SLOT_TEXELS
 internal const val KEY_LIGHT = "uKey"
 internal const val TO_EYE = "uToEye"
 internal const val HALFWAY = "uHalfway"
 internal const val EYE = "uEye"
 internal const val PARALLEL = "uParallel"
 internal const val EDGE_RGB = "uEdges"
+
+/**
+ * The picture's size in pixels, as lines are widened by: the size the view sets it to, not the camera's own viewport,
+ * which a screen scaled above 100% reports larger than the picture is.
+ */
+internal const val PICTURE_PIXELS = "uPicturePixels"
+
+/** How wide an edge is drawn, in pixels of the picture. */
+internal const val EDGE_WIDTH = "uEdgeWidth"
+
+/** The share of a line that shows where it is the edge between two faces that meet smoothly: one, a part or none. */
+internal const val TANGENT_SHOWS = "uTangentShows"
+
+/** [LineCorner.outline] of an edge between two faces that meet smoothly: an edge, and no outline. */
+internal const val TANGENT_EDGE = 2f
+
+/**
+ * A line's end nearer the eye than the camera's near plane, as its clip w, is drawn from where the line passes it: no
+ * nearer than the first of these, and no farther than the second, which a parallel view's every point lies beyond.
+ */
+private const val LINE_NEAR = 1e-3f
+private const val LINE_NEAR_MOST = 0.5f
+
+/** How far past a line's width its strip reaches each side, in pixels: room for its edge to fade over, and to spare. */
+private const val LINE_FADE = 2f
 internal const val SHEET_COLOUR = "uSheet"
 
 /** Which of a body's edges a line mesh draws: all of them, those behind its faces, or those in front. */
@@ -89,6 +134,17 @@ internal enum class EdgeLayer(val code: Float) { ALL(0f), BEHIND(1f), IN_FRONT(2
 internal const val NEAR_PLANE = "uNear"
 internal const val GRID_CENTRE = "uGridCentre"
 internal const val GRID_REACH = "uGridReach"
+
+/** How wide a grid line is drawn, in pixels of the picture. */
+internal const val GRID_WIDTH = "uGridWidth"
+
+/**
+ * A line's strip: four corners, the first two at its start and the last two at its end, each pair one to each side; at
+ * the end the sides are named the other way round, and doubled, as [LineQuad.side] has them. Two triangles of them.
+ */
+internal const val STRIP_CORNERS = 4
+internal val STRIP_SIDES = floatArrayOf(1f, -1f, -2f, 2f)
+internal val STRIP_TRIANGLES = intArrayOf(0, 1, 2, 1, 3, 2)
 
 /** Texels per row of the face-state texture; even, so a face's two texels always share a row. */
 internal const val STATE_ROW = 4096
@@ -106,10 +162,13 @@ private const val LEVELS = 255f
 
 /**
  * The polygon depth offset of faces, in depth-buffer steps and per unit of a triangle's depth slope: faces lie that much
- * farther from the eye than the lines along their edges, so a face never covers its own edge.
+ * farther from the eye than the lines along their edges, so a face never covers its own edge. A line is a strip some
+ * pixels wide at its edge's own depth, and a face that slopes towards the eye comes nearer than its edge within that
+ * width: the slope's share is as many pixels as a line's strip reaches from its middle, so the half of a line lying
+ * over its own face shows as the half beside it does.
  */
 private const val FACE_OFFSET = 1f
-private const val FACE_OFFSET_SLOPE = 1f
+private const val FACE_OFFSET_SLOPE = 3f
 
 /**
  * What a body's meshes are drawn with besides their corners, one value a mesh: the id of the body's first face, and
@@ -126,20 +185,40 @@ internal object FaceCorner : Struct("FaceCorner", MemoryLayout.TightlyPacked) {
     val position = float3("attrPosition")
     val normal = float3("attrNormal")
     val face = float1("attrFace")
+
+    /** The slot of the corner's body in a batch ([SLOTS]); unread where a body is drawn alone. */
+    val slot = float1("attrSlot")
 }
 
 /**
- * An end of an edge piece, drawn as a line one pixel wide: its place, the numbers within the body of the faces the edge
- * bounds (-1 for none), the normals of those faces there, or for an outline between two triangles of a curved face, the
- * triangles' normals, and whether it is such an outline.
+ * A line: its two ends, the numbers within the body of the faces it bounds (-1 for none), the normals of those faces
+ * there, or for an outline between two triangles of one face those triangles' normals, and whether it is such an
+ * outline (1), an edge (0) or an edge between faces that meet smoothly ([TANGENT_EDGE]). Each is held once, as one
+ * instance of the strip of four corners every line is drawn as ([LineQuad]).
  */
-internal object LineCorner : Struct("LineCorner", MemoryLayout.TightlyPacked) {
-    val at = float3("attrPosition")
-    val faceA = float1("attrFaceA")
-    val faceB = float1("attrFaceB")
-    val turnA = float3("attrTurnA")
-    val turnB = float3("attrTurnB")
-    val outline = float1("attrOutline")
+internal object LineCorner : Struct("Line", MemoryLayout.TightlyPacked) {
+    val at = float3("lineAt")
+    val other = float3("lineOther")
+    val faceA = float1("lineFaceA")
+    val faceB = float1("lineFaceB")
+    val turnA = float3("lineTurnA")
+    val turnB = float3("lineTurnB")
+    val outline = float1("lineOutline")
+
+    /** The slot of the line's body in a batch ([SLOTS]); unread where a body is drawn alone. */
+    val slot = float1("lineSlot")
+}
+
+/**
+ * A corner of the strip a body's lines are drawn as, each line an instance of it: which side of the line and which of
+ * its ends the corner stands at (1 or -1 at the line's start, 2 or -2 at its end, where the line is seen to run the
+ * other way), and what the body's meshes say of themselves: the id of the body's first face and the layer of its
+ * edges. Four corners a body, written again when what they say changes.
+ */
+internal object LineQuad : Struct("LineQuad", MemoryLayout.TightlyPacked) {
+    val side = float1("attrSide")
+    val first = float1("attrFirst")
+    val layer = float1("attrLayer")
 }
 
 /** A corner of a sheet: its place. */
@@ -148,10 +227,43 @@ internal object SheetCorner : Struct("SheetCorner", MemoryLayout.TightlyPacked) 
 }
 
 /**
+ * Where a vertex's body is and what it says of itself: its placement as a model matrix, the id of its first face, and
+ * whether it is drawn (1) or left out (0).
+ */
+internal class Placement(val model: KslExprMat4, val first: KslExprInt1, val shown: KslExprFloat1)
+
+/** The placement of the body in slot [slot] of [slots]: a batch's bodies each have their own. */
+internal fun KslScopeBuilder.slotPlacement(slots: KslExpression<KslColorSampler2d>, slot: KslExprFloat1): Placement {
+    val at = int1Var(slot.toInt1() * SLOT_TEXELS.const)
+    val x = int1Var(at % SLOT_ROW.const)
+    val y = int1Var(at / SLOT_ROW.const)
+    val row0 = float4Var(slots.load(int2Value(x, y), 0.const))
+    val row1 = float4Var(slots.load(int2Value(x + 1.const, y), 0.const))
+    val row2 = float4Var(slots.load(int2Value(x + 2.const, y), 0.const))
+    val own = float4Var(slots.load(int2Value(x + 3.const, y), 0.const))
+    val model = mat4Var(
+        mat4Value(
+            float4Value(row0.x, row1.x, row2.x, 0f.const),
+            float4Value(row0.y, row1.y, row2.y, 0f.const),
+            float4Value(row0.z, row1.z, row2.z, 0f.const),
+            float4Value(row0.w, row1.w, row2.w, 1f.const),
+        ),
+    )
+    return Placement(model, own.x.toInt1(), own.y)
+}
+
+/** The placement of a batch's body from its slot ([slot]) where [slots] is given, else of a body drawn [alone]. */
+private fun KslScopeBuilder.placement(
+    slots: KslExpression<KslColorSampler2d>?,
+    slot: () -> KslExprFloat1,
+    alone: () -> Placement,
+): Placement = if (slots != null) slotPlacement(slots, slot()) else alone()
+
+/**
  * Faces lit as the painter lights them, each in its own colour from the face-state texture, blended towards its mark,
  * back faces left out. Opaque faces write depth; [seeThrough] faces are blended over what is behind, by their opacity.
  */
-internal fun faceShader(seeThrough: Boolean) = KslShader(
+internal fun faceShader(seeThrough: Boolean, batched: Boolean = false) = KslShader(
     "dittoCAD faces",
     PipelineConfig(
         blendMode = if (seeThrough) BlendMode.BLEND_PREMULTIPLIED_ALPHA else BlendMode.DISABLED,
@@ -165,20 +277,25 @@ internal fun faceShader(seeThrough: Boolean) = KslShader(
     val toEye = uniformFloat3(TO_EYE)
     val halfway = uniformFloat3(HALFWAY)
     val states = texture2d(FACE_STATES)
+    val slots = if (batched) texture2d(SLOTS, isUnfilterable = true) else null
     val diffuse = interStageFloat1()
     val highlight = interStageFloat1()
     val id = interStageInt1()
     vertexStage {
         main {
-            // A body moved rigidly is its source's mesh under the motion, as the model matrix.
-            val model by modelMatrix().matrix
+            // A body moved rigidly is its source's mesh under the motion: the model matrix, or its slot's in a batch.
+            val placement = placement(slots, { vertexAttrib(FaceCorner.slot) }) {
+                Placement(modelMatrix().matrix, instanceAttribFloat1(BodyInstance.first.name).toInt1(), 1f.const)
+            }
+            val model by placement.model
             val world by model * float4Value(vertexAttrib(FaceCorner.position), 1f.const)
             val normal by (model * float4Value(vertexAttrib(FaceCorner.normal), 0f.const)).xyz
-            id.input set instanceAttribFloat1(BodyInstance.first.name).toInt1() + vertexAttrib(FaceCorner.face).toInt1()
+            id.input set placement.first + vertexAttrib(FaceCorner.face).toInt1()
             diffuse.input set AMBIENT.const + KEY_SHARE.const * max(dot(normal, key), 0f.const) +
                 HEAD_SHARE.const * max(dot(normal, toEye), 0f.const)
             highlight.input set HIGHLIGHT.const * pow(max(dot(normal, halfway), 0f.const), SHARPNESS.const)
-            outPosition set cameraData().viewProjMat * world
+            // A body the batch leaves out covers nothing there: it is drawn alone.
+            outPosition set mix(OUTSIDE.const, cameraData().viewProjMat * world, placement.shown)
         }
     }
     fragmentStage {
@@ -205,46 +322,71 @@ private val OUTSIDE = Vec4f(2f, 2f, 2f, 1f)
  * through. An outline of a curved face shows only where one of its triangles faces the eye and the other faces away.
  * Of a body seen through, the edges between two faces turned away are drawn under its faces ([EdgeLayer.BEHIND]) and
  * the rest over them ([EdgeLayer.IN_FRONT]), as the painter orders them.
+ * [pulled]: a batch whose lines are culled on the GPU draws only those kept, each instance reading its line from the
+ * batch's storage by the index the culling wrote.
  */
-internal fun lineShader() = KslShader(
+internal fun lineShader(batched: Boolean = false, pulled: Boolean = false) = KslShader(
     "dittoCAD edges",
-    PipelineConfig(blendMode = BlendMode.DISABLED, cullMethod = CullMethod.NO_CULLING, isWriteDepth = false),
+    PipelineConfig(blendMode = BlendMode.BLEND_MULTIPLY_ALPHA, cullMethod = CullMethod.NO_CULLING, isWriteDepth = false),
 ) {
     val edges = uniformFloat3(EDGE_RGB)
     val eye = uniformFloat3(EYE)
     val toEye = uniformFloat3(TO_EYE)
     val parallel = uniformFloat1(PARALLEL)
+    val width = uniformFloat1(EDGE_WIDTH)
+    val pixels = uniformFloat2(PICTURE_PIXELS)
+    val tangentShows = uniformFloat1(TANGENT_SHOWS)
     val states = texture2d(FACE_STATES)
+    val slots = if (batched) texture2d(SLOTS, isUnfilterable = true) else null
+    val lines = if (pulled) storage<KslFloat4>(LINES) else null
+    val visible = if (pulled) storage<KslInt1>(VISIBLE) else null
     val idA = interStageInt1()
     val idB = interStageInt1()
+    val shows = interStageFloat1(interpolation = KslInterStageInterpolation.Flat)
+    // Across the strip as the screen has it: a strip as wide in pixels at both ends is no flat strip in space.
+    val across = interStageFloat1(interpolation = KslInterStageInterpolation.NoPerspective)
     vertexStage {
         main {
-            val model by modelMatrix().matrix
-            val placedAt by model * float4Value(vertexAttrib(LineCorner.at), 1f.const)
+            val line = lineOf(this@vertexStage, lines, visible)
+            // A batch's line is placed by its body's slot, and draws every edge (layer 0).
+            val placement = placement(slots, { line.slot }) {
+                Placement(modelMatrix().matrix, vertexAttrib(LineQuad.first).toInt1(), 1f.const)
+            }
+            val model by placement.model
+            // This corner's end of its line, and the line's other end.
+            val side by vertexAttrib(LineQuad.side)
+            val atEnd by step(1.5f.const, abs(side))
+            val placedAt by model * float4Value(mix(line.at, line.other, atEnd), 1f.const)
             val at by placedAt.xyz
-            val turnA by (model * float4Value(vertexAttrib(LineCorner.turnA), 0f.const)).xyz
-            val turnB by (model * float4Value(vertexAttrib(LineCorner.turnB), 0f.const)).xyz
-            val first by instanceAttribFloat1(BodyInstance.first.name).toInt1()
-            val layer by instanceAttribFloat1(BodyInstance.layer.name)
-            idA.input set faceId(first, vertexAttrib(LineCorner.faceA))
-            idB.input set faceId(first, vertexAttrib(LineCorner.faceB))
+            val turnA by (model * float4Value(line.turnA, 0f.const)).xyz
+            val turnB by (model * float4Value(line.turnB, 0f.const)).xyz
+            val layer by if (slots != null) 0f.const else vertexAttrib(LineQuad.layer)
+            idA.input set faceId(placement.first, line.faceA)
+            idB.input set faceId(placement.first, line.faceB)
             val towards by mix(eye - at, toEye, parallel)
-            val placed by cameraData().viewProjMat * placedAt
-            // An outline shows where it outlines its face from the eye; an edge always, in its layer.
+            // An outline shows where it outlines its face begin the eye; an edge always, in its layer.
             val facesA by 1f.const - step(dot(turnA, towards), 0f.const)
             val facesB by 1f.const - step(dot(turnB, towards), 0f.const)
-            val outline by vertexAttrib(LineCorner.outline)
+            // An outline, an edge, or an edge between faces that meet smoothly, which shows as much as the look says.
+            val tangent by step((TANGENT_EDGE - 0.5f).const, line.kind)
+            val outline by line.kind * (1f.const - tangent)
+            shows.input set mix(1f.const, tangentShows, tangent)
             val turns by abs(facesA - facesB)
             val inFront by max(max(facesA, facesB), outline)
             // Layer 0 takes every edge, 1 those behind, 2 those in front.
             val inLayer by 1f.const - step(0.5f.const, layer) * abs(inFront - (layer - 1f.const))
-            val shown by mix(1f.const, turns, outline) * inLayer
-            outPosition set mix(OUTSIDE.const, placed, shown)
+            val shown by mix(1f.const, turns, outline) * inLayer * placement.shown
+            val camera = cameraData()
+            val here by camera.viewProjMat * placedAt
+            val there by camera.viewProjMat * model * float4Value(mix(line.other, line.at, atEnd), 1f.const)
+            val strip = strip(here, there, side, Drawn(width, pixels, camera.clipNear))
+            across.input set strip.across
+            outPosition set mix(OUTSIDE.const, strip.placed, shown * strip.inFront * step(0.001f.const, shows.input))
         }
     }
     fragmentStage {
         main {
-            colorOutput(edgeColour(states, idA.output, idB.output, edges), 1f.const)
+            colorOutput(edgeColour(states, idA.output, idB.output, edges), cover(width, across.output) * shows.output)
         }
     }
 }
@@ -275,11 +417,64 @@ private fun KslScopeBuilder.edgeColour(
 internal object GridCorner : Struct("GridCorner", MemoryLayout.TightlyPacked) {
     val at = float3("attrPosition")
     val colour = float4("attrColour")
+
+    /** The line's other end, and which side of the line this corner stands on, as [LineQuad.side] has it. */
+    val other = float3("attrOther")
+    val side = float1("attrSide")
+}
+
+/** How lines are drawn in a picture: how wide, in its pixels; its size in them; and how far the camera's near plane is. */
+private data class Drawn(val width: KslExprFloat1, val pixels: KslExprFloat2, val nearPlane: KslExprFloat1)
+
+/**
+ * A corner of a line's strip: where it is on the screen, how far across the line, whether the line is in front of the
+ * eye, and how far along the line towards its other end this end was moved to come in front of the eye (0: not at all).
+ */
+private class Strip(val placed: KslExprFloat4, val across: KslExprFloat1, val inFront: KslExprFloat1, val moved: KslExprFloat1)
+
+/**
+ * This corner of the strip of two triangles a line is drawn as: the line from [here], this corner's end, to [there], its
+ * other end, both as the camera places them; [side] as [LineQuad.side] has it; [drawn] how lines are drawn. The strip is the line's width and [LINE_FADE] more each side, square to the line as the
+ * screen has it, so a line is as wide wherever and however it runs.
+ */
+private fun KslScopeBuilder.strip(here: KslExprFloat4, there: KslExprFloat4, side: KslExprFloat1, drawn: Drawn): Strip {
+    val (width, pixels, nearPlane) = drawn
+    // An end behind the eye is drawn from where the line comes in front of it: it has no place on the screen. That is
+    // where the line passes the camera's near plane, no nearer: at the eye itself a strip's width is too small beside
+    // where it is for the numbers to hold, and the line thins away to nothing.
+    val near = float1Var(clamp(nearPlane, LINE_NEAR.const, LINE_NEAR_MOST.const))
+    val apart = float1Var(there.w - here.w)
+    val run = float1Var(apart + step(abs(apart), 1e-9f.const))
+    val moved = float1Var(step(here.w, near) * clamp((near - here.w) / run, 0f.const, 1f.const))
+    val begin = float4Var(mix(here, there, moved))
+    val finish = float4Var(mix(there, here, step(there.w, near) * clamp((there.w - near) / run, 0f.const, 1f.const)))
+    // The line as the screen has it, in pixels, and the way square to it there.
+    val along = float2Var((finish.xy / finish.w - begin.xy / begin.w) * pixels * 0.5f.const)
+    val way = float2Var(along / max(length(along), 1e-6f.const))
+    val reach = float1Var(width * 0.5f.const + LINE_FADE.const)
+    val aside = float2Var(float2Value(0f.const - way.y, way.x) * sign(side) * reach * 2f.const / pixels)
+    return Strip(
+        float4Var(float4Value(begin.xy + aside * begin.w, begin.z, begin.w)),
+        float1Var(sign(side) * (1f.const - 2f.const * step(1.5f.const, abs(side))) * reach),
+        float1Var(1f.const - step(here.w, near) * step(there.w, near)),
+        moved,
+    )
 }
 
 /**
- * The grid's lines, the GPU's own, one pixel wide, drawn before the model and under all of it, fading smoothly to
- * nothing [GRID_REACH] from [GRID_CENTRE].
+ * The share of a pixel a line [width] pixels wide covers, [across] being how far the pixel is across the line's strip
+ * from its middle: whole within the line, fading over a pixel at each edge. How far that is in pixels is read from how
+ * [across] changes from pixel to pixel, so the line is as wide and as soft whatever size the strip came out on the
+ * screen.
+ */
+private fun KslScopeBuilder.cover(width: KslExprFloat1, across: KslExprFloat1): KslExprFloat1 {
+    val perPixel = float1Var(length(float2Value(dpdx(across), dpdy(across))))
+    return float1Var(clamp(width * 0.5f.const + 0.5f.const - abs(across) / max(perPixel, 1e-6f.const), 0f.const, 1f.const))
+}
+
+/**
+ * The grid's lines, each a strip [GRID_WIDTH] pixels wide with soft edges, drawn before the model and under all of it,
+ * fading smoothly to nothing [GRID_REACH] from [GRID_CENTRE].
  */
 internal fun gridShader() = KslShader(
     "dittoCAD grid",
@@ -292,20 +487,31 @@ internal fun gridShader() = KslShader(
 ) {
     val centre = uniformFloat3(GRID_CENTRE)
     val reach = uniformFloat1(GRID_REACH)
+    val width = uniformFloat1(GRID_WIDTH)
+    val pixels = uniformFloat2(PICTURE_PIXELS)
     val place = interStageFloat3()
     val colour = interStageFloat4(interpolation = KslInterStageInterpolation.Flat)
+    // Across the strip as the screen has it: a strip as wide in pixels at both ends is no flat strip in space.
+    val across = interStageFloat1(interpolation = KslInterStageInterpolation.NoPerspective)
     vertexStage {
         main {
             val at by vertexAttrib(GridCorner.at)
-            place.input set at
+            val other by vertexAttrib(GridCorner.other)
             colour.input set vertexAttrib(GridCorner.colour)
-            outPosition set cameraData().viewProjMat * float4Value(at, 1f.const)
+            val camera = cameraData()
+            val here by camera.viewProjMat * float4Value(at, 1f.const)
+            val there by camera.viewProjMat * float4Value(other, 1f.const)
+            val strip = strip(here, there, vertexAttrib(GridCorner.side), Drawn(width, pixels, camera.clipNear))
+            // Where this corner is on the line, which is not its own end where that end lies behind the eye.
+            place.input set mix(at, other, strip.moved)
+            across.input set strip.across
+            outPosition set mix(OUTSIDE.const, strip.placed, strip.inFront)
         }
     }
     fragmentStage {
         main {
             val left by 1f.const - clamp(length(place.output - centre) / reach, 0f.const, 1f.const)
-            val alpha by colour.output.a * left * left * (3f.const - 2f.const * left)
+            val alpha by colour.output.a * left * left * (3f.const - 2f.const * left) * cover(width, across.output)
             colorOutput(colour.output.rgb * alpha, alpha)
         }
     }
@@ -375,13 +581,18 @@ internal const val SEEN = "tSeen"
 internal const val MEMBERS = "tMembers"
 
 /** The opaque faces' ids, nearest the eye at each pixel, into an integer texture: which face is seen where. */
-internal fun seenShader() =
+internal fun seenShader(batched: Boolean = false) =
     KslShader("dittoCAD seen faces", PipelineConfig(blendMode = BlendMode.DISABLED, cullMethod = CullMethod.CULL_BACK_FACES)) {
+        val slots = if (batched) texture2d(SLOTS, isUnfilterable = true) else null
         val id = interStageInt1()
         vertexStage {
             main {
-                id.input set instanceAttribFloat1(BodyInstance.first.name).toInt1() + vertexAttrib(FaceCorner.face).toInt1()
-                outPosition set cameraData().viewProjMat * modelMatrix().matrix * float4Value(vertexAttrib(FaceCorner.position), 1f.const)
+                val placement = placement(slots, { vertexAttrib(FaceCorner.slot) }) {
+                    Placement(modelMatrix().matrix, instanceAttribFloat1(BodyInstance.first.name).toInt1(), 1f.const)
+                }
+                id.input set placement.first + vertexAttrib(FaceCorner.face).toInt1()
+                val placed by cameraData().viewProjMat * placement.model * float4Value(vertexAttrib(FaceCorner.position), 1f.const)
+                outPosition set mix(OUTSIDE.const, placed, placement.shown)
             }
         }
         fragmentStage {

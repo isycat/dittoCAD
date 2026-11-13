@@ -17,13 +17,13 @@ data class Blended(val edges: List<EdgeKey>, val faces: List<FaceKey> = emptyLis
 /**
  * Adds a blend of [shape] on what is [picked], each edge named by the two faces it lies between, each face by its name
  * and each volume as itself, and selects it for its size to be set; an edge that does not lie between two faces is left
- * out.
+ * out. It follows the edges they run on into smoothly.
  */
 fun Session.blend(picked: Blended, shape: BlendShape) {
     val named = picked.edges.mapNotNull(::edgeReferenceOf).distinct()
     val faces = picked.faces.map { FaceReference(it.face.name.value) }.distinct()
     if (named.isEmpty() && faces.isEmpty() && picked.bodies.isEmpty()) return
-    add(shape.word.replaceFirstChar(Char::uppercase), BlendFeature(named, BLEND_SIZE, shape, faces, picked.bodies.distinct()))
+    add(shape.word.replaceFirstChar(Char::uppercase), BlendFeature(named, BLEND_SIZE, shape, faces, picked.bodies.distinct(), chain = true))
 }
 
 /** The edge [key] named by the two faces it lies between, in name order; null for one that does not lie between two. */

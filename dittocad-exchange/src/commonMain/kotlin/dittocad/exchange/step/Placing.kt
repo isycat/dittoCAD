@@ -1,11 +1,17 @@
 package dittocad.exchange.step
 
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Vertex
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -49,7 +55,9 @@ internal fun poled(sphere: Sphere, loops: List<Loop>, forward: Boolean): Sphere 
         }
     }
     val mean = boundary.fold(Vec3.ZERO) { sum, direction -> sum + direction }
-    if (mean.length < EVEN) return sphere
+    // A band even about the centre, as one round the equator of its own circles, may hold the frame's poles: one is
+    // moved into a hole, where there is one.
+    if (mean.length < EVEN) return betweenHoles(sphere, loops) ?: holed(sphere, loops, forward) ?: sphere
     // Which side of its boundary the face lies: a step in from the boundary, to the left of its loop seen from outside.
     val coedge = loops.first().coedges.first()
     val t = (coedge.edge.start + coedge.edge.end) / 2
@@ -59,7 +67,7 @@ internal fun poled(sphere: Sphere, loops: List<Loop>, forward: Boolean): Sphere 
     val inside = ((at - centre).normalized() + (outward cross along) * INWARD).normalized()
     val rim = boundary.minOf { it dot mean.normalized() }
     val middle = if ((inside dot mean.normalized()) > rim) mean.normalized() else -mean.normalized()
-    if (boundary.any { (it dot middle) <= HEMISPHERE }) return holed(sphere, loops, forward) ?: sphere
+    if (boundary.any { (it dot middle) <= HEMISPHERE }) return betweenHoles(sphere, loops) ?: holed(sphere, loops, forward) ?: sphere
     return Sphere(Frame.fromZ(centre, middle.anyPerpendicular(), -middle), sphere.radius)
 }
 
@@ -72,14 +80,7 @@ internal fun poled(sphere: Sphere, loops: List<Loop>, forward: Boolean): Sphere 
  */
 private fun holed(sphere: Sphere, loops: List<Loop>, forward: Boolean): Sphere? {
     val centre = sphere.frame.origin
-    // Each loop's directions in its run, each edge from its start, so the next edge's start is not counted twice.
-    val runs = loops.map { loop ->
-        loop.coedges.flatMap { coedge ->
-            val edge = coedge.edge
-            val (from, to) = if (coedge.forward) edge.start to edge.end else edge.end to edge.start
-            (0 until WINDING_SAMPLES).map { k -> (edge.curve.point(from + (to - from) * k / WINDING_SAMPLES) - centre).normalized() }
-        }
-    }
+    val runs = runsOf(loops, centre)
     val mean = runs.flatten().fold(Vec3.ZERO) { sum, direction -> sum + direction }
     return loops.flatMap { it.coedges }.firstNotNullOfOrNull { coedge ->
         val circle = coedge.edge.curve as? Circle ?: return@firstNotNullOfOrNull null
@@ -94,6 +95,36 @@ private fun holed(sphere: Sphere, loops: List<Loop>, forward: Boolean): Sphere? 
         val axis = (hole * cos(lean) + across * sin(lean)).normalized()
         val seam = -(across - axis * (across dot axis)).normalized()
         Sphere(Frame.fromZ(centre, axis, seam), sphere.radius).takeIf { abs(runs.sumOf { winding(it, axis) }) < HALF_TURN }
+    }
+}
+
+/**
+ * [sphere] with a pole in each of two holes of [loops] that lie either side of its centre, as a ball with a window cut
+ * either side of it has, whatever curves bound them: the axis runs from the middle of one to the middle of the other,
+ * and the face is the band between, which winds round it. Kept only where those two loops each wind round the axis
+ * once and no other does: then each pole is in a hole. Null where no two holes face each other so.
+ */
+private fun betweenHoles(sphere: Sphere, loops: List<Loop>): Sphere? {
+    val centre = sphere.frame.origin
+    val runs = runsOf(loops, centre)
+    val middles = runs.map { run -> run.fold(Vec3.ZERO) { sum, direction -> sum + direction } / run.size.toDouble() }
+    return runs.indices.flatMap { i -> (i + 1 until runs.size).map { i to it } }.firstNotNullOfOrNull { (i, j) ->
+        val (a, b) = middles[i] to middles[j]
+        if (a.length <= SMALL || b.length <= SMALL || (a.normalized() dot b.normalized()) > -FACING) return@firstNotNullOfOrNull null
+        val axis = (a.normalized() - b.normalized()).normalized()
+        val winds = runs.map { abs(winding(it, axis)) > HALF_TURN }
+        Sphere(Frame.fromZ(centre, axis, axis.anyPerpendicular()), sphere.radius).takeIf {
+            winds.withIndex().all { (k, round) -> round == (k == i || k == j) }
+        }
+    }
+}
+
+/** Each loop's directions from [centre] along its run, each edge from its start, so the next edge's start is not counted twice. */
+private fun runsOf(loops: List<Loop>, centre: Vec3): List<List<Vec3>> = loops.map { loop ->
+    loop.coedges.flatMap { coedge ->
+        val edge = coedge.edge
+        val (from, to) = if (coedge.forward) edge.start to edge.end else edge.end to edge.start
+        (0 until WINDING_SAMPLES).map { k -> (edge.curve.point(from + (to - from) * k / WINDING_SAMPLES) - centre).normalized() }
     }
 }
 
@@ -124,6 +155,9 @@ private const val HALF_TURN = PI
 
 private const val POLE_SAMPLES = 16
 
+/** Two holes face each other across a sphere where their middles lie at least this far apart, as a cosine below none. */
+private const val FACING = 0.5
+
 /** A boundary this even all round bounds a hemisphere or more, which no frame keeps both poles off. */
 private const val EVEN = 1e-9
 
@@ -132,3 +166,38 @@ private const val INWARD = 1e-3
 
 /** How far short of a hemisphere a cap must stop for its poles to stand clear, as a cosine. */
 private const val HEMISPHERE = 1e-6
+
+/**
+ * The loops of the two halves of a whole sphere or torus, a face that only seams bound, as a file writes a ball or a
+ * ring of an assembly's parts: the kernel's faces hold no seam and need some edge, so the face is held as two halves
+ * joined along whole circles. A sphere is parted along the great circle through its poles and its frame's x, a torus
+ * along its tube's circles at u = 0 and half a turn on. Each circle bounds one half one way and the other the other
+ * way; a face turned against its surface runs each the other way. Null for any other surface.
+ */
+internal fun halves(surface: Surface, forward: Boolean): List<List<Loop>>? {
+    val ring = { circle: Circle -> Vertex(circle.point(0.0)).let { at -> Edge(circle, 0.0, 2 * PI, at, at) } }
+    return when (surface) {
+        is Sphere -> {
+            val meridian = ring(Circle(Frame(surface.frame.origin, surface.frame.x, surface.frame.z), surface.radius))
+            listOf(forward, !forward).map { along -> listOf(Loop(listOf(Coedge(meridian, along)))) }
+        }
+        is Torus -> {
+            val frame = surface.frame
+            val (start, opposite) = listOf(0.0, PI).map { u ->
+                val out = frame.x * cos(u) + frame.y * sin(u)
+                ring(Circle(Frame(frame.origin + out * surface.major, out, frame.z), surface.minor))
+            }
+            // Round the axis from one circle to the other: the face leaves the first behind and runs on to the second.
+            listOf(start to opposite, opposite to start).map { (from, to) ->
+                listOf(Loop(listOf(Coedge(from, !forward))), Loop(listOf(Coedge(to, forward))))
+            }
+        }
+        else -> null
+    }
+}
+
+/** Whether every row of [surface]'s net ends where it starts, and not every column: closed along v, open along u. */
+internal fun closedAlongVAlone(surface: BSplineSurface): Boolean {
+    val closes = { points: List<Vec3> -> points.first().distanceTo(points.last()) <= Tolerance.DEFAULT.linear }
+    return surface.net.all(closes) && !surface.net.first().indices.all { j -> closes(surface.net.map { it[j] }) }
+}

@@ -253,27 +253,20 @@ class LooseSolidBooleanTest {
     }
 
     /**
-     * Beyond the loosest a file may be, a solid is cut at the tolerance asked, and the fillet's cut ends short of its
-     * edges: the flat faces are parted and the fillet is not, so the pieces either side of each cut were found to lie
-     * alike. That is said, with the fillet and a place its cut should start from, where the whole solid or nothing came back.
+     * Beyond the loosest a file may be, a solid is cut at the tolerance asked, and its fillet's edges are held as loosely
+     * as they lie off it: where the flat faces' cuts reach the fillet's edges,
+     * the fillet's cut carries them on, though it passes their ends that far off. Each part is made, and the two hold
+     * what the block holds (report 405: a NIST part's round lies 27 microns off its wall). Before, the fillet was left
+     * uncut and the cut refused.
      */
     @Test
-    fun aSolidTooLooseToBeRightIsNotCutSilently() {
+    fun aSolidTooLooseToBeRightIsCutHoldingItsFilletAsLooselyAsItLies() {
         val body = roundedBlock(2 * LOOSEST_FIT)
         val tool = halfOver(body, Vec3.X)
-        listOf(Booleans.intersect(body, tool), Booleans.subtract(body, tool)).forEach { made ->
-            val failure = assertIs<Outcome.Failed>(made).failure
-            assertEquals(FailureKind.UNCLASSIFIABLE_REGION, failure.kind, "what it failed for")
-            assertTrue("fillet passes through the other solid and was not cut" in failure.message, "what was found: ${failure.message}")
-            assertEquals(FaceName("fillet"), failure.faces.first(), "the face that was not cut is named first")
-            val off = failure.at.first().let { end -> body.faceNamed(FaceName("fillet"))!!.edges.minOf { it.distanceTo(end) } }
-            assertNear(
-                0.0,
-                off,
-                1e-9,
-                "the first place is on the fillet's edge, where the cut of a flat face ends and the fillet's does not carry it on",
-            )
-        }
+        val (shared, rest) = listOf(Booleans.intersect(body, tool), Booleans.subtract(body, tool))
+            .map { assertIs<Outcome.Done<Body>>(it, "the cut: $it").value.properties.volume }
+        assertNear(body.properties.volume, shared + rest, body.properties.volume * 1e-9, "the parts of the block")
+        assertTrue(shared > 0.0 && rest > 0.0, "both parts hold something: $shared, $rest")
     }
 
     private companion object {

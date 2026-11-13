@@ -1,0 +1,408 @@
+package dittocad.kernel.construct
+
+import dittocad.kernel.blend.Blends
+import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.orFail
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.TWO_PI
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Containment
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.locate
+import kotlin.math.abs
+
+/**
+ * A chain of fillets taken off by filling the space between it and the sharp edge it rounds, or cutting it away in an
+ * inside corner: each straight fillet's wedge a prism between its axis, its rails and the corner, each ball's a box
+ * between its centre and the corner of its three faces, with every hole that crosses the fillet cut through them again.
+ * It holds where the fillet runs between planes, holes or pieces of a face cutting it as they will.
+ */
+internal object Wedges {
+    fun removed(body: Body, rounds: List<Round>, tolerance: Tolerance): Body {
+        val byName = body.faces.associateBy { it.name }
+        val chain = rounds.flatMap { it.chain }.toSet()
+        val convex = convexOf(rounds)
+        val balls = chain.mapNotNull { byName[it] }.filter { it.surface is Sphere }
+        val pieces = rounds.map { round -> prismOf(round, byName, balls.map { (it.surface as Sphere).frame.origin }) } +
+            balls.map { ballOf(it, rounds, byName, convex, tolerance) }
+        val crossing = if (convex) crossingHoles(body, rounds, null, tolerance) else emptyList()
+        val wedge = pieces.map { piece -> crossing.fold(piece) { cut, hole -> Booleans.subtract(cut, hole, tolerance).orFail() } }
+        val made = wedge.fold(body) { made, piece ->
+            (if (convex) Booleans.union(made, piece, tolerance) else Booleans.subtract(made, piece, tolerance)).orFail()
+        }
+        val left = made.faces.filter { it.name in chain }
+        if (left.isNotEmpty()) unsupported(rounds, "the fillet's faces ${left.joinToString { it.name.value }} were left after filling it")
+        val strays = made.faces.filter { it.name.value.startsWith(PREFIX) }
+        if (strays.isNotEmpty()) unsupported(rounds, "filling the fillet left faces of its own where the solid had none")
+        return Body(named(made.faces, body.faces.map { it.name }.filter { it !in chain }, emptyList()), null)
+    }
+
+    /**
+     * [sharp] with the chain [rounds] of [was] put back at [radius] on the edges between the faces each rounds there: the
+     * space between each fillet and its sharp edge cut away round an outside edge, or filled in an inside corner with
+     * every hole that crossed it cut through again. Each face of the chain keeps the name it had in [was].
+     */
+    fun rounded(sharp: Body, was: Body, rounds: List<Round>, radius: Double, tolerance: Tolerance): Body {
+        val convex = convexOf(rounds)
+        val chain = rounds.flatMap { it.chain }.toSet()
+        val byName = sharp.faces.flatMap { face -> face.origins.map { it to face } }.toMap()
+        val holes = if (convex) emptyList() else crossingHoles(was, rounds, radius, tolerance)
+        val wasByName = was.faces.associateBy { it.name }
+        // Pieces of one fillet that holes part it in round one edge: one wedge fills it.
+        val pieces =
+            rounds.distinctBy {
+                it.sides
+            }.map { filletOf(it, Sharp(sharp, byName, tolerance), wasByName[it.face]?.surface as? Torus, radius) } +
+                was.faces.filter { it.name in chain && it.surface is Sphere }.map { ball ->
+                    ballPieceOf(cornerOf(ball, rounds, wasByName, convex), byName, signOf(convex) * radius, ball.name, tolerance)
+                }
+        val made = pieces.fold(sharp) { made, piece ->
+            if (convex) {
+                Booleans.subtract(made, piece.second, tolerance).orFail()
+            } else {
+                val joined = Booleans.union(made, piece.second, tolerance).orFail()
+                holes.fold(joined) { cut, hole ->
+                    val within = Booleans.intersect(piece.first, hole, tolerance).orNull()
+                    within?.let { Booleans.subtract(cut, it, tolerance).orFail() } ?: cut
+                }
+            }
+        }
+        val renamed = named(made.faces, was.faces.map { it.name }.filter { it !in chain }, rounds)
+        if (renamed.any {
+                it.name.value.startsWith(PREFIX)
+            }
+        ) {
+            unsupported(rounds, "rounding it again left faces of its own where the solid had none")
+        }
+        return Body(renamed, null)
+    }
+
+    /** The material [round] adds in an inside corner, or takes off round an outside edge, at [radius] along its sharp edges. */
+    private fun filletOf(round: Round, sharp: Sharp, rim: Torus?, radius: Double): Pair<Body, Body> {
+        val byName = sharp.byName
+        val edges = round.pairs().flatMap { (a, b) -> Blends.edgesBetween(sharp.body, a, b) }
+        if (edges.isEmpty()) unsupported(listOf(round), "the faces it rounded no longer meet")
+        if (rim != null) return ringAt(round, edges, sharp, rim, radius)
+        val sides = listOf(round.sides.first, round.sides.second).map { side ->
+            side.firstNotNullOfOrNull { byName[it]?.takeIf { face -> face.surface is Plane } }
+                ?: unsupported(listOf(round), "a fillet between faces that are not flat")
+        }
+        val start = edges.first().startVertex.position
+        val direction = (edges.first().endVertex.position - start).normalized()
+        val along = edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.map { (it - start) dot direction }
+        val (n1, n2) = sides.map { side ->
+            side.normalAt(side.edges.first().midpoint).let { (it - direction * (it dot direction)).normalized() }
+        }
+        val r = signOf(round.arc.convex) * radius
+        val corner = start + direction * along.min()
+        val centre = corner - (n1 + n2) * (r / (1.0 + (n1 dot n2)))
+        val length = along.max() - along.min()
+        // Somewhere along the edge the fillet touches each face it rounds: a groove may cut the place away elsewhere.
+        val middles = edges.flatMap(::samples).map { it - (n1 + n2) * (r / (1.0 + (n1 dot n2))) }
+        sharp.fits(round, round.sides.first.mapNotNull { byName[it] }, middles.map { it + n1 * r })
+        sharp.fits(round, round.sides.second.mapNotNull { byName[it] }, middles.map { it + n2 * r })
+        val wedge = prism(Span(centre, direction, length), n1 to n2, r, round.face)
+        val axis = Frame(centre - direction * radius, n1, direction cross n1)
+        return wedge to
+            Booleans.subtract(wedge, Solids.cylinder(radius, length + 2 * radius, "$ROUND${round.face.value}", axis).orFail()).orFail()
+    }
+
+    /**
+     * The material a ball adds in an inside corner, or takes off round an outside one, at [r] (negative inside) in the
+     * corner of the [faces] as they lie in [byName]: the cube between its centre and that corner less the ball.
+     */
+    private fun ballPieceOf(
+        faces: List<Pair<Vec3, FaceName>>,
+        byName: Map<FaceName, Face>,
+        r: Double,
+        name: FaceName,
+        tolerance: Tolerance,
+    ): Pair<Body, Body> {
+        val (a, b, c) = faces.map { (n, face) -> n to (n dot byName.getValue(face).edges.first().startVertex.position) }
+        val corner = ((b.first cross c.first) * a.second + (c.first cross a.first) * b.second + (a.first cross b.first) * c.second) /
+            (a.first dot (b.first cross c.first))
+        val axes = faces.map { it.first }
+        val size = abs(r)
+        val centre = corner - (axes[0] + axes[1] + axes[2]) * size
+        val pole = (axes[0] - axes[1]).normalized()
+        val middle = axes[0] + axes[1] + axes[2]
+        val away = -(middle - pole * (middle dot pole)).normalized()
+        val half = Profile(
+            ProfileLoop.Path(
+                Vec2(0.0, -size),
+                listOf(Segment.ArcTo(Vec2(0.0, size), Vec2(0.0, 0.0), true), Segment.LineTo(Vec2(0.0, -size))),
+            ),
+        )
+        val ball = Solids.revolve(
+            half,
+            Frame(centre, away, pole),
+            Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0)),
+            TWO_PI,
+            "$ROUND${name.value}",
+            tolerance,
+        )
+        return box(centre, axes, size, name, tolerance).let { it to Booleans.subtract(it, ball.orFail(), tolerance).orFail() }
+    }
+
+    /**
+     * [faces] under the names the solid had before the wedges of [rounds] were joined to it or cut from it, [kept] those
+     * of its faces outside the chain: a fillet's cylinder or a ball takes its fillet's name, or the next piece's where
+     * holes part the fillet in several; a hole's wall cut through a wedge takes the hole's; a face the wedges trimmed or
+     * merged takes back the name it answers to. No two take one name.
+     */
+    private fun named(faces: List<Face>, kept: List<FaceName>, rounds: List<Round>): List<Face> {
+        val chain = rounds.flatMap { it.chain }.distinct()
+        val pieces = rounds.groupBy { it.sides }.values.map { group -> group.map { it.face } }
+        val taken = faces.mapTo(HashSet()) { it.name }
+        return faces.map { face ->
+            val round = ownName(face, chain, ROUND)
+            val wanted = when {
+                round != null -> pieces.firstOrNull { round in it } ?: listOf(round)
+                face.name in kept -> emptyList()
+                else -> listOfNotNull(ownName(face, kept, HOLE)) + face.origins.filter { it in kept }
+            }
+            wanted.firstOrNull(taken::add)?.let { face.named(it) } ?: face
+        }
+    }
+
+    /** The name among [names] that [face], a face of a tool named [prefix] and one of them, takes: that one. */
+    private fun ownName(face: Face, names: List<FaceName>, prefix: String): FaceName? = face.name.value.takeIf { it.startsWith(prefix) }
+        ?.removePrefix(prefix)?.let { own -> names.firstOrNull { own.startsWith("${it.value}.") } }
+
+    private fun Face.named(name: FaceName) = Face(surface, forward, loops, name, origins + name)
+
+    private fun convexOf(rounds: List<Round>): Boolean = rounds.map { it.arc.convex }.distinct().singleOrNull()
+        ?: unsupported(rounds, "a chain of fillets both round an outside edge and fill an inside corner")
+
+    private fun prismOf(round: Round, byName: Map<FaceName, Face>, balls: List<Vec3>): Body {
+        val face = byName.getValue(round.face)
+        (face.surface as? Torus)?.let { return ringOf(round, it, byName) }
+        val cylinder = face.surface as? Cylinder ?: unsupported(listOf(round), "a fillet round a curved edge")
+        val axis = cylinder.frame
+        val normals = listOf(round.sides.first, round.sides.second).map { side ->
+            val planes = side.mapNotNull { byName[it]?.surface as? Plane }
+            if (planes.size != side.size) unsupported(listOf(round), "a fillet between faces that are not flat")
+            byName.getValue(side.first()).normalAt(
+                round.rails.first { rail ->
+                    side.any { byName.getValue(it).edges.contains(rail) }
+                }.midpoint,
+            )
+        }
+        val (n1, n2) = normals.map { (it - axis.z * (it dot axis.z)).normalized() }
+        val along = face.edges.flatMap(::samples).map { (it - axis.origin) dot axis.z }
+        // Into the cube of each ball it ends at, so the two overlap and no face is left between them.
+        val ends = balls.map { (it - axis.origin) dot axis.z }
+        val from = along.min() - if (ends.any { abs(it - along.min()) <= ON * round.radius }) round.radius else 0.0
+        val to = along.max() + if (ends.any { abs(it - along.max()) <= ON * round.radius }) round.radius else 0.0
+        return prism(Span(axis.origin + axis.z * from, axis.z, to - from), n1 to n2, signOf(round.arc.convex) * round.radius, round.face)
+    }
+
+    /** The ring that fills [round], a fillet all the way round a rim on [torus], out to the sharp edge it rounds. */
+    private fun ringOf(round: Round, torus: Torus, byName: Map<FaceName, Face>): Body {
+        val axis = torus.frame
+        val rails = listOf(round.sides.first, round.sides.second).map { side ->
+            val face = side.firstNotNullOfOrNull { byName[it] } ?: unsupported(listOf(round), "a face it rounded is gone")
+            face to round.rails.first { it in face.edges }
+        }
+        if (rails.any { !it.second.isClosed }) unsupported(listOf(round), "a fillet part of the way round a rim")
+        val radial = across(rails.first().second.midpoint - axis.origin, axis.z).normalized()
+        val (n1, n2) = rails.map { (face, rail) ->
+            val at = rail.midpoint - axis.origin
+            face.normalAt(axis.origin + radial * across(at, axis.z).length + axis.z * (at dot axis.z))
+        }
+        return ring(
+            Frame(axis.origin, radial, axis.z),
+            axis.origin + radial * torus.major,
+            n1 to n2,
+            signOf(round.arc.convex) * round.radius,
+        )
+            .named("$PREFIX${round.face.value}")
+    }
+
+    /**
+     * The material [round], all the way round a rim as [rim] was, adds or takes off at [radius] round the sharp [edges]
+     * between the faces it rounds: the ring out to that edge less the tube of the fillet, with the ring itself.
+     */
+    private fun ringAt(round: Round, edges: List<Edge>, sharp: Sharp, rim: Torus, radius: Double): Pair<Body, Body> {
+        val edge = edges.singleOrNull()?.takeIf { it.isClosed } ?: unsupported(listOf(round), "a fillet part of the way round a rim")
+        val axis = (edge.curve as? Circle)?.frame ?: rim.frame
+        val corner = edge.midpoint
+        val radial = across(corner - axis.origin, axis.z).normalized()
+        val sides = listOf(round.sides.first, round.sides.second).map { side ->
+            side.mapNotNull { sharp.byName[it] }.distinct().ifEmpty { unsupported(listOf(round), "a face it rounded is gone") }
+        }
+        val (n1, n2) = sides.map { it.first().normalAt(corner) }
+        val r = signOf(round.arc.convex) * radius
+        val centre = corner - (n1 + n2) * (r / (1.0 + (n1 dot n2)))
+        sharp.fits(round, sides[0], listOf(centre + n1 * r))
+        sharp.fits(round, sides[1], listOf(centre + n2 * r))
+        val frame = Frame(axis.origin, radial, axis.z)
+        val wedge = ring(frame, centre, n1 to n2, r).named("$PREFIX${round.face.value}")
+        val middle = Vec2((centre - frame.origin) dot frame.x, (centre - frame.origin) dot frame.y)
+        val tube = Solids.revolve(Profile.circle(radius, middle), frame, UPRIGHT, TWO_PI, "$ROUND${round.face.value}").orFail()
+        return wedge to Booleans.subtract(wedge, tube).orFail()
+    }
+
+    /**
+     * The ring turned about [frame]'s y axis whose section, in its xy plane, is the triangle between the corner where the
+     * two faces meet and the places a radius [r] from [centre] where a fillet about it touches them, facing [normals];
+     * [r] is negative in an inside corner.
+     */
+    private fun ring(frame: Frame, centre: Vec3, normals: Pair<Vec3, Vec3>, r: Double): Named {
+        val (n1, n2) = normals
+        fun local(v: Vec3) = Vec2((v - frame.origin) dot frame.x, (v - frame.origin) dot frame.y)
+        val corner = centre + (n1 + n2) * (r / (1.0 + (n1 dot n2)))
+        // From rail to rail, not by way of the tube's middle: a face through that meets the tube along two circles at once.
+        val profile = Profile.polygon(listOf(centre + n1 * r, corner, centre + n2 * r).map(::local))
+        return Named { name -> Solids.revolve(profile, frame, UPRIGHT, TWO_PI, name).orFail() }
+    }
+
+    /** The solid a fillet goes back on, its faces by every name they answer to. */
+    private class Sharp(val body: Body, val byName: Map<FaceName, Face>, val tolerance: Tolerance) {
+        /** Refuses [round] where none of [at], places its fillet would touch one of [faces], lies on any of them: no room for it. */
+        fun fits(round: Round, faces: List<Face>, at: List<Vec3>) {
+            if (at.all { place -> faces.all { it.locate(place, tolerance) == Containment.OUTSIDE } }) {
+                fail(
+                    FailureKind.INVALID_INPUT,
+                    "the radius is too large for ${round.face.value}: the fillet would run past ${faces.first().name.value}",
+                    at.take(1),
+                    listOf(round.face) + faces.map { it.name },
+                    remedy = "use a smaller radius, or move the face less far",
+                )
+            }
+        }
+    }
+
+    /** A solid to be made once its name is known. */
+    private fun interface Named {
+        fun named(name: String): Body
+    }
+
+    private fun across(v: Vec3, axis: Vec3): Vec3 = v - axis * (v dot axis)
+
+    /**
+     * The prism along [axis] whose section runs from the axis out to the two faces, facing
+     * [normals], a radius [r] away, and on to the corner where they meet; [r] is negative in an inside corner.
+     */
+    private fun prism(axis: Span, normals: Pair<Vec3, Vec3>, r: Double, name: FaceName): Body {
+        val (n1, n2) = normals
+        val frame = Frame(axis.from, n1, axis.direction cross n1)
+        fun local(v: Vec3) = Vec2(v dot frame.x, v dot frame.y)
+        val corner = (n1 + n2) * (r / (1.0 + (n1 dot n2)))
+        val profile = Profile.polygon(listOf(Vec2(0.0, 0.0), local(n1 * r), local(corner), local(n2 * r)))
+        return Solids.extrude(profile, frame, axis.length, "$PREFIX${name.value}").orFail()
+    }
+
+    private fun ballOf(ball: Face, rounds: List<Round>, byName: Map<FaceName, Face>, convex: Boolean, tolerance: Tolerance): Body {
+        val sphere = ball.surface as Sphere
+        return box(sphere.frame.origin, cornerOf(ball, rounds, byName, convex).map { it.first }, sphere.radius, ball.name, tolerance)
+    }
+
+    /**
+     * The three faces a ball of [rounds] stands a radius from, each with its normal towards the corner they meet in: out
+     * of the solid round an outside corner, into it in an inside one. They meet square or the ball is refused.
+     */
+    fun cornerOf(ball: Face, rounds: List<Round>, byName: Map<FaceName, Face>, convex: Boolean): List<Pair<Vec3, FaceName>> {
+        val sphere = ball.surface as Sphere
+        val centre = sphere.frame.origin
+        val sign = signOf(convex)
+        val faces = rounds.flatMap { it.sides.first + it.sides.second }.mapNotNull { byName[it] }
+            .filter { it.surface is Plane }
+            .map { side -> side.edges.first().midpoint.let { at -> Triple(side.normalAt(at), at, side.name) } }
+            .filter { (n, at) -> abs(((at - centre) dot n) - sign * sphere.radius) <= ON * maxOf(1.0, sphere.radius) }
+            .map { (n, _, name) -> n * sign to name }
+            .fold(emptyList<Pair<Vec3, FaceName>>()) { found, n ->
+                if (found.any { it.first.distanceTo(n.first) <= SAME }) {
+                    found
+                } else {
+                    found +
+                        n
+                }
+            }
+        if (faces.size != CORNER ||
+            !orthogonal(faces.map { it.first })
+        ) {
+            unsupported(rounds, "a ball where its three faces do not meet square")
+        }
+        return faces
+    }
+
+    /** The cube at [centre] with its edges [size] long along [axes], three square to each other. */
+    private fun box(centre: Vec3, axes: List<Vec3>, size: Double, name: FaceName, tolerance: Tolerance): Body {
+        val (a, b, c) = axes
+        val (x, y) = if (((a cross b) dot c) > 0) a to b else b to a
+        return Solids.box(Vec3(size, size, size), "$PREFIX${name.value}", Frame(centre, x, y), tolerance).orFail()
+    }
+
+    /** A stretch of a line: [length] along [direction] from [from]. */
+    private class Span(val from: Vec3, val direction: Vec3, val length: Double)
+
+    private fun signOf(convex: Boolean) = if (convex) 1.0 else -1.0
+
+    private fun orthogonal(normals: List<Vec3>): Boolean =
+        normals.indices.all { i -> normals.indices.all { j -> i == j || abs(normals[i] dot normals[j]) <= PARALLEL } }
+
+    /**
+     * The holes crossing [chain]: a cylinder facing its axis that meets a fillet of it at a sharp edge, run long. A flat
+     * face there ends the fillet, as its prism ends.
+     */
+    private fun crossingHoles(body: Body, rounds: List<Round>, past: Double?, tolerance: Tolerance): List<Body> {
+        val chain = rounds.flatMap { it.chain }.toSet()
+        val rails = rounds.flatMap(Round::rails).toSet()
+        val neighbours = facesOfEdges(body)
+        return body.faces.filter { it.name in chain }.flatMap { face ->
+            face.edges.filter { it !in rails }.flatMap { edge -> neighbours[edge].orEmpty() }
+        }.filter { it.name !in chain && it.surface !is Plane }.distinct().map { hole ->
+            val cylinder = hole.surface as? Cylinder
+            val point = hole.edges.first().midpoint
+            val axial = cylinder?.let { (point - it.frame.origin) - it.frame.z * ((point - it.frame.origin) dot it.frame.z) }
+            if (cylinder == null || axial == null || (hole.normalAt(point) dot axial) >= 0) {
+                unsupported(rounds, "a face crossing the fillet, ${hole.name.value}, that is not a round hole")
+            }
+            val axis = cylinder.frame
+            val along = hole.edges.flatMap(::samples).map { (it - axis.origin) dot axis.z }
+            val reach = past ?: (body.bounds.let { (it.max - it.min).length } * 2)
+            val from = along.min() - reach
+            Solids.cylinder(
+                cylinder.radius,
+                along.max() + reach - from,
+                "$HOLE${hole.name.value}",
+                Frame(axis.origin + axis.z * from, axis.x, axis.y),
+                tolerance,
+            ).orFail()
+        }
+    }
+
+    private fun samples(edge: Edge): List<Vec3> = (0..SAMPLES).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / SAMPLES) }
+
+    private fun unsupported(rounds: List<Round>, what: String): Nothing = fail(
+        FailureKind.UNSUPPORTED_GEOMETRY,
+        "taking off this fillet is not built yet: $what",
+        faces = rounds.map { it.face },
+    )
+
+    private const val PREFIX = "wedge:"
+    private const val ROUND = "round:"
+    private const val HOLE = "hole:"
+    private const val SAMPLES = 8
+    private const val PARALLEL = 1e-9
+    private const val SAME = 1e-6
+
+    /** How near a face's plane lies to a radius from a ball's centre, as a share of that radius, to be one it rounds. */
+    private const val ON = 1e-6
+
+    private const val CORNER = 3
+    private val UPRIGHT = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+}

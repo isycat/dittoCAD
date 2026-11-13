@@ -17,13 +17,16 @@ import dittocad.model.document.TargetScope
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.TargetChange
 import dittocad.model.evaluation.TargetReason
+import dittocad.model.evaluation.TargetsBefore
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
@@ -135,7 +138,63 @@ class CutterScenarioTest {
         val change = second.targetChangesSince(first).single()
         assertEquals(cut, change.feature)
         assertEquals(listOf(left, right), change.lost)
-        assertTrue(second.targetsOf(cut)!!.decisions.all { it.reason == TargetReason.APART })
+        assertEquals(emptyList(), second.targetsOf(cut)!!.decisions, "what it lies clear of is not recorded")
+    }
+
+    /**
+     * A block moved to where another stood is defined as that one once was: the cache gives it volumes of its own, as a
+     * fresh evaluation does, never the other's result named after the other (found 2026-11-13: the far block vanished,
+     * and the cut cut the block moved away).
+     */
+    @Test
+    fun aFeatureDefinedAsAnotherOnceWasMakesItsOwnVolumes() {
+        val block = ProfileDefinition.Rectangle("40 mm", "40 mm")
+        val cutter = ProfileDefinition.Rectangle("20 mm", "20 mm")
+        fun part(right: String, far: String) = Part().adding("left", ExtrudeFeature(block, "20 mm")).first
+            .adding("right", ExtrudeFeature(block, "20 mm", origin = listOf(right, "0 mm", "0 mm"))).first
+            .adding("far", ExtrudeFeature(block, "20 mm", origin = listOf(far, "0 mm", "0 mm"))).first
+            .adding("cut", ExtrudeFeature(cutter, "20 mm", origin = listOf("35 mm", "0 mm", "0 mm"), operation = Operation.Cut())).first
+        val kept = Evaluator()
+        for ((right, far) in listOf("50 mm" to "200 mm", "120 mm" to "200 mm", "120 mm" to "50 mm")) {
+            val warm = kept.evaluate(part(right, far))
+            val cold = Evaluator().evaluate(part(right, far))
+            assertEquals(cold.bodies.keys, warm.bodies.keys, "right at $right, far at $far")
+            assertEquals(cold.targetsOf(FeatureId("F4"))?.targets, warm.targetsOf(FeatureId("F4"))?.targets, "right at $right, far at $far")
+            cold.bodies.forEach { (id, body) -> assertNear(volume(body), volume(warm.bodies.getValue(id))) }
+        }
+        assertEquals(listOf(BodyId("F1"), BodyId("F3")), kept.evaluate(part("120 mm", "50 mm")).targetsOf(FeatureId("F4"))?.targets)
+    }
+
+    @Test
+    fun aCutsRowSaysWhenAnEditElsewhereChangesWhatItCuts() {
+        val evaluator = Evaluator()
+        val start = document()
+        val first = evaluator.evaluate(start)
+        // The blocks moved apart, a step at a time as a drag moves them: the cut, never edited, meets neither now.
+        val apart = start.withParameter("gap", "20 mm")
+        val further = start.withParameter("gap", "30 mm")
+        val stepped = evaluator.evaluate(apart).let { second ->
+            TargetsBefore().after(start, first, apart, second).after(apart, second, further, evaluator.evaluate(further))
+        }
+        val far = evaluator.evaluate(further)
+        val change = stepped.changeOf(cut, far)
+        assertEquals(TargetChange(cut, gained = emptyList(), lost = listOf(left, right)), change, "held against before the first step")
+        assertEquals(null, stepped.changeOf(FeatureId("F1"), far), "the blocks' own rows say nothing")
+
+        // Moved back, it cuts both again: its row says nothing changed.
+        val back = start.withParameter("gap", "10 mm")
+        assertTrue(stepped.after(further, far, back, evaluator.evaluate(back)).isEmpty(), "back as it was")
+
+        // The cut edited itself: what it cuts is what the user asked for, and its row says nothing of before.
+        val deeper = further.updating(cut) { feature ->
+            feature.copy(definition = (feature.definition as ExtrudeFeature).copy(origin = listOf("45 mm", "20 mm", "0 mm")))
+        }
+        val moved = evaluator.evaluate(deeper)
+        assertTrue(stepped.after(further, far, deeper, moved).isEmpty(), "an edit of the cut itself")
+
+        // An edit that changes no volume a cut acts on, a rename, changes nothing.
+        val renamed = further.updating(FeatureId("F1")) { it.copy(name = "base") }
+        assertEquals(stepped, stepped.after(further, far, renamed, evaluator.evaluate(renamed)))
     }
 
     @Test
@@ -167,8 +226,8 @@ class CutterScenarioTest {
             }
             .updating(FeatureId("F2")) { it.copy(suppressed = true) }
         val evaluation = Evaluator().evaluate(listed)
-        val outcome = evaluation.outcomes.getValue(cut)
-        assertTrue(outcome is FeatureOutcome.Failed && "F2" in outcome.problem.message, "outcome: $outcome")
+        val outcome = assertIs<FeatureOutcome.Failed>(evaluation.outcomes.getValue(cut))
+        assertEquals("\"right block\" is not there for it to act on", outcome.problem.message)
         assertTrue(outcome.problem.remedy != null)
     }
 

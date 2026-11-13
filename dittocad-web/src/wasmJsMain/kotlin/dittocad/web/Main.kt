@@ -21,7 +21,7 @@ import org.w3c.dom.events.MouseEvent
 fun main() {
     // The model is drawn by the GPU on a canvas of its own; a browser without WebGPU is told so where the model would be.
     val surface = if (hasWebGpu() && NO_WEBGPU !in window.location.search) WebSurface() else NoWebGpu()
-    val workspace = Workspace(null, StoragePreferences(), BrowserDocumentFiles(), modelDrawing = surface)
+    val workspace = Workspace(null, StoragePreferences(), BrowserDocumentFiles(), modelDrawing = surface, motion = WebHidMotion.input())
     // Leaving the page asks first, as the browser does, when a part has changes not saved.
     window.addEventListener("beforeunload") { event -> if (workspace.documents.any(Session::dirty)) event.preventDefault() }
     // The mouse's back and forward buttons step through what was picked in the app; the page stays where it is.

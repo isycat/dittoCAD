@@ -8,6 +8,7 @@ import dittocad.model.document.DraftFeature
 import dittocad.model.document.ElementId
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
+import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureDefinition
@@ -64,7 +65,7 @@ internal fun FeatureDefinition.movedBy(by: List<String>): FeatureDefinition = wh
     is ImportedFeature -> copy(origin = plus(origin, by))
     // A turn about a line through a point moves with that point; about the model's geometry, it follows that.
     is FaceTurnFeature -> (about as? TurnAxis.Principal)?.let { copy(about = it.copy(origin = plus(it.origin, by))) } ?: this
-    is FaceMoveFeature, is FaceConstraintFeature, is BlendFeature, is RevolveFeature -> this
+    is FaceMoveFeature, is FaceConstraintFeature, is FaceDeleteFeature, is BlendFeature, is RevolveFeature -> this
 }
 
 private fun Datum.movedBy(by: List<String>): Datum = when (this) {

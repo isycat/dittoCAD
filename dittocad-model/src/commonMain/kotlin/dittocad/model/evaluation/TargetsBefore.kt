@@ -1,0 +1,48 @@
+package dittocad.model.evaluation
+
+import dittocad.model.document.BodyId
+import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
+
+/**
+ * The volumes each feature acted on before an edit elsewhere changed them: a cut that meets another volume once a block
+ * is moved into it, or meets one no more once it is moved away, though nobody edited the cut. Its row says so, until its
+ * volumes are those again or the feature itself is edited. Edits made one after another, as the steps of a drag are,
+ * are held against what the feature acted on before the first of them.
+ */
+data class TargetsBefore(private val before: Map<FeatureId, List<BodyId>> = emptyMap()) {
+    /**
+     * These, after an edit that made [part] of [previousPart] and [now] of [previous]: each feature whose volumes the edit
+     * changed, unless the edit changed the feature itself, keeps what it acted on before; one acting on those again, or
+     * edited, or gone, keeps none.
+     */
+    fun after(previousPart: Part, previous: Evaluation, part: Part, now: Evaluation): TargetsBefore {
+        if (now === previous) return this
+        // Read once per feature, unsorted: each step of a drag asks this.
+        val changed = now.outcomes.keys.filter { feature ->
+            now.targetsOf(feature)?.targets.orEmpty() != previous.targetsOf(feature)?.targets.orEmpty()
+        }
+        if (changed.isEmpty() && before.isEmpty()) return this
+        val next = HashMap(before)
+        for (feature in changed) {
+            if (feature !in next) next[feature] = previous.targetsOf(feature)?.targets.orEmpty()
+        }
+        next.keys.retainAll { feature ->
+            val was = previousPart.featureOrNull(feature)
+            val current = part.featureOrNull(feature)
+            val edited = current == null || was == null || was.definition != current.definition || was.suppressed != current.suppressed
+            !edited && now.targetsOf(feature)?.targets.orEmpty() != next[feature]
+        }
+        return if (next == before) this else TargetsBefore(next)
+    }
+
+    /** How the volumes [feature] acts on in [now] differ from those it acted on before edits elsewhere; null where they do not. */
+    fun changeOf(feature: FeatureId, now: Evaluation): TargetChange? {
+        val was = before[feature] ?: return null
+        val acts = now.targetsOf(feature)?.targets.orEmpty()
+        return TargetChange(feature, acts - was.toSet(), was - acts.toSet()).takeIf { it.gained.isNotEmpty() || it.lost.isNotEmpty() }
+    }
+
+    /** Whether no feature's volumes were changed by an edit elsewhere. */
+    fun isEmpty(): Boolean = before.isEmpty()
+}

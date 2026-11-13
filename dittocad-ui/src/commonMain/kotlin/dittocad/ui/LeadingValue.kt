@@ -10,6 +10,7 @@ import dittocad.model.document.DraftFeature
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
+import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureDefinition
@@ -44,7 +45,7 @@ internal fun leadingSize(definition: FeatureDefinition): SizeField? = when (defi
     is FaceConstraintFeature -> sizeOf(definition.holds)
     is BlendFeature -> if (definition.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
     is CodeFeature, is MirrorFeature, is SweepFeature, is PlaneCutFeature,
-    is ConstructionFeature, is SketchFeature, is ImportedFeature,
+    is ConstructionFeature, is SketchFeature, is ImportedFeature, is FaceDeleteFeature,
     -> null
 }
 

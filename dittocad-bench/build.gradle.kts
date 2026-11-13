@@ -161,6 +161,130 @@ val stepMoveBench by tasks.registering(JavaExec::class) {
 }
 
 /**
+ * Moves every flat face, or every cylinder that is not a fillet, of each solid of one STEP file out and in, by each of a
+ * few distances in turn where the longer is refused, and counts the refusals by solid and by kind:
+ * `gradlew :dittocad-bench:stepMoveAudit -Pstep=<file> [-PauditKind=plane|cylinder] [-PauditBy=0.5,0.05,0.005]
+ * [-PauditSolids=Boitier/25;Ecrou] [-PauditFaces=.face71] [-PauditThreads=4]`.
+ * The file is only read. Results go to build/bench/step-move-audit-<kind>.md.
+ */
+val stepMoveAudit by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Moves every flat face or cylinder of a STEP file's solids and writes build/bench/step-move-audit-<kind>.md."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dittocad.bench.BenchmarksKt")
+    val file = providers.gradleProperty("step")
+    val kind = providers.gradleProperty("auditKind").orElse("plane")
+    val bench = layout.buildDirectory.dir("bench")
+    val output = kind.flatMap { named -> bench.map { it.file("step-move-audit-$named.md") } }
+    val by = providers.gradleProperty("auditBy").orElse("0.5,0.05,0.005")
+    val solids = providers.gradleProperty("auditSolids").orElse("")
+    val faces = providers.gradleProperty("auditFaces").orElse("")
+    val threads = providers.gradleProperty("auditThreads").orElse("1")
+    argumentProviders.add(
+        CommandLineArgumentProvider {
+            listOf(output.get().asFile.path, "stepMoveAudit", file.get(), kind.get(), by.get(), solids.get(), faces.get(), threads.get())
+        },
+    )
+    jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
+    maxHeapSize = "4g"
+    outputs.upToDateWhen { false }
+}
+
+/**
+ * Pulls every flat face of the named solids of one STEP file out and in, and counts what each pull says:
+ * `gradlew :dittocad-bench:stepPullBench -Pstep=<file> -PstepOnly=2,7 [-PstepLimit=<seconds>]`.
+ * The file is only read. Results go to build/bench/step-pull.md.
+ */
+val stepPullBench by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Pulls every flat face of a STEP file's named solids and writes build/bench/step-pull.md."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dittocad.bench.BenchmarksKt")
+    val output = layout.buildDirectory.file("bench/step-pull.md").get().asFile
+    val file = providers.gradleProperty("step")
+    val limit = providers.gradleProperty("stepLimit").orElse("20")
+    val only = providers.gradleProperty("stepOnly").orElse("")
+    argumentProviders.add(CommandLineArgumentProvider { listOf(output.path, "stepPull", file.get(), limit.get(), only.get()) })
+    jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
+    maxHeapSize = "4g"
+    outputs.file(output)
+    outputs.upToDateWhen { false }
+}
+
+/**
+ * Lists every flat face of the named solids of one STEP file that a pull does not move, with what the pull said and the
+ * faces round it: `gradlew :dittocad-bench:stepRefusedBench -Pstep=<file> -PstepOnly=2,7 [-PstepLimit=<seconds>]
+ * [-PstepPull=<millimetres>]`, half a millimetre where no pull is given. The file is only read. Results go to
+ * build/bench/step-refused.md.
+ */
+val stepRefusedBench by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Lists the flat faces of a STEP file's named solids that a pull does not move and writes build/bench/step-refused.md."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dittocad.bench.BenchmarksKt")
+    val output = layout.buildDirectory.file("bench/step-refused.md").get().asFile
+    val file = providers.gradleProperty("step")
+    val limit = providers.gradleProperty("stepLimit").orElse("20")
+    val only = providers.gradleProperty("stepOnly").orElse("")
+    val pull = providers.gradleProperty("stepPull").orElse("0.5")
+    argumentProviders.add(
+        CommandLineArgumentProvider {
+            listOf(output.path, "stepRefused", file.get(), limit.get(), only.get(), pull.get())
+        },
+    )
+    jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
+    maxHeapSize = "4g"
+    outputs.file(output)
+    outputs.upToDateWhen { false }
+}
+
+/**
+ * Moves one face of the named solids of one STEP file a few times over, and counts the time and the bodies built:
+ * `gradlew :dittocad-bench:stepFaceBench -Pstep=<file> -PstepOnly=7 -PstepFace=face121 -PstepPull=-0.5 [-PstepLimit=<seconds>]`.
+ * The file is only read. Results go to build/bench/step-face.md.
+ */
+val stepFaceBench by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Moves one face of a STEP file's named solids a few times over and writes build/bench/step-face.md."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dittocad.bench.BenchmarksKt")
+    val output = layout.buildDirectory.file("bench/step-face.md").get().asFile
+    val file = providers.gradleProperty("step")
+    val limit = providers.gradleProperty("stepLimit").orElse("20")
+    val only = providers.gradleProperty("stepOnly").orElse("")
+    val face = providers.gradleProperty("stepFace")
+    val pull = providers.gradleProperty("stepPull").orElse("0.5")
+    argumentProviders.add(
+        CommandLineArgumentProvider { listOf(output.path, "stepFace", file.get(), limit.get(), only.get(), face.get(), pull.get()) },
+    )
+    jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
+    maxHeapSize = "4g"
+    outputs.file(output)
+    outputs.upToDateWhen { false }
+}
+
+/**
+ * Asks every face of the named solids of one STEP file how far it goes, and counts the time and the bodies built:
+ * `gradlew :dittocad-bench:stepReachBench -Pstep=<file> -PstepOnly=2,7 [-PstepLimit=<seconds>]`.
+ * The file is only read. Results go to build/bench/step-reach.md.
+ */
+val stepReachBench by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Asks every face of a STEP file's named solids how far it goes and writes build/bench/step-reach.md."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dittocad.bench.BenchmarksKt")
+    val output = layout.buildDirectory.file("bench/step-reach.md").get().asFile
+    val file = providers.gradleProperty("step")
+    val limit = providers.gradleProperty("stepLimit").orElse("20")
+    val only = providers.gradleProperty("stepOnly").orElse("")
+    argumentProviders.add(CommandLineArgumentProvider { listOf(output.path, "stepReach", file.get(), limit.get(), only.get()) })
+    jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
+    maxHeapSize = "4g"
+    outputs.file(output)
+    outputs.upToDateWhen { false }
+}
+
+/**
  * Says, curve by curve, what the two faces a failed cut of a STEP file's solid names meet in:
  * `gradlew :dittocad-bench:stepMeetBench -Pstep=<file> [-PstepLimit=<seconds>] [-PstepOnly=4,16]`.
  * The file is only read. Results go to build/bench/step-meet.md.
@@ -183,7 +307,8 @@ val stepMeetBench by tasks.registering(JavaExec::class) {
 
 /**
  * Says where the kernel is while a STEP file's solids are cut or their faces moved, by looking at its threads:
- * `gradlew :dittocad-bench:stepProfileBench -Pstep=<file> [-PstepAsk=stepCut|stepMove] [-PstepLimit=<seconds>] [-PstepOnly=4,16]`.
+ * `gradlew :dittocad-bench:stepProfileBench -Pstep=<file> [-PstepAsk=stepCut|stepMove] [-PstepLimit=<seconds>] [-PstepOnly=4,16]`,
+ * or one face moved with `-PstepAsk=stepFace -PstepOnly=7 -PstepMore=face121,-0.5`: what else the ask takes, between commas.
  * The file is only read. Results go to build/bench/step-profile.md.
  */
 val stepProfileBench by tasks.registering(JavaExec::class) {
@@ -196,9 +321,11 @@ val stepProfileBench by tasks.registering(JavaExec::class) {
     val limit = providers.gradleProperty("stepLimit").orElse("60")
     val only = providers.gradleProperty("stepOnly").orElse("")
     val ask = providers.gradleProperty("stepAsk").orElse("stepCut")
+    val more = providers.gradleProperty("stepMore").orElse("")
     argumentProviders.add(
         CommandLineArgumentProvider {
-            listOf(output.path, "stepProfile", file.get(), limit.get(), only.get(), ask.get())
+            listOf(output.path, "stepProfile", file.get(), limit.get(), only.get(), ask.get()) +
+                more.get().split(',').filter(String::isNotEmpty)
         },
     )
     jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
@@ -222,6 +349,27 @@ val stepCutBench by tasks.registering(JavaExec::class) {
     val limit = providers.gradleProperty("stepLimit").orElse("60")
     val only = providers.gradleProperty("stepOnly").orElse("")
     argumentProviders.add(CommandLineArgumentProvider { listOf(output.path, "stepCut", file.get(), limit.get(), only.get()) })
+    jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
+    maxHeapSize = "4g"
+    outputs.file(output)
+    outputs.upToDateWhen { false }
+}
+
+/**
+ * Meshes every face of one STEP file and lists those whose mesh area differs from the area their loops enclose:
+ * `gradlew :dittocad-bench:stepAuditBench -Pstep=<file> [-PstepLimit=<seconds>] [-PstepChord=<mm>]`.
+ * The file is only read. Results go to build/bench/step-audit.md.
+ */
+val stepAuditBench by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Lists the faces of a STEP file whose mesh does not cover what their loops enclose; writes build/bench/step-audit.md."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dittocad.bench.BenchmarksKt")
+    val output = layout.buildDirectory.file("bench/step-audit.md").get().asFile
+    val file = providers.gradleProperty("step")
+    val limit = providers.gradleProperty("stepLimit").orElse("60")
+    val chord = providers.gradleProperty("stepChord").orElse("0.02")
+    argumentProviders.add(CommandLineArgumentProvider { listOf(output.path, "stepAudit", file.get(), limit.get(), chord.get()) })
     jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
     maxHeapSize = "4g"
     outputs.file(output)
@@ -253,4 +401,20 @@ val stepMeshBench by tasks.registering(JavaExec::class) {
     maxHeapSize = "4g"
     outputs.file(output)
     outputs.upToDateWhen { false }
+}
+
+/**
+ * Installs the kernel comparison's dittoCAD runner, its classes and the JVM that runs them, for
+ * tools/bench-install/run.ps1 to start once per case: `gradlew :dittocad-bench:benchInstall`. Nothing depends on
+ * it; it is run only by hand. Writes build/bench-install/lib and build/bench-install/java.txt.
+ */
+val benchInstall by tasks.registering(Sync::class) {
+    group = "verification"
+    description = "Installs the kernel comparison's dittoCAD runner for tools/bench-install/run.ps1."
+    from(tasks.named("jar"))
+    from(sourceSets["main"].runtimeClasspath.filter { it.isFile })
+    into(layout.buildDirectory.dir("bench-install/lib"))
+    val launcher = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(libs.versions.jdk.get().toInt())) }
+    val java = layout.buildDirectory.file("bench-install/java.txt")
+    doLast { java.get().asFile.writeText(launcher.get().executablePath.asFile.absolutePath) }
 }

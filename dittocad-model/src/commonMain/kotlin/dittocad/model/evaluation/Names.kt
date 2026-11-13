@@ -1,10 +1,13 @@
 package dittocad.model.evaluation
 
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BlendFeature
+import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
 import dittocad.model.document.PartFace
 import dittocad.numbers.Message
@@ -52,12 +55,19 @@ object Names {
         val face = FaceName(made)
         val maker = makerOf(face)
         val rest = baseOf(face).value.removePrefix(maker.value)
-        val declared = rest.takeIf { it.startsWith(BODY) }?.drop(1)?.substringBefore('.')
-        // A script's face: what follows its last primitive's name, `top` of `block.box0.top`.
-        val place = if (declared !=
+        val feature = part.featureOrNull(maker)
+        if (feature?.definition is ImportedFeature && rest.startsWith(BODY)) return ofFileFace(feature.name, rest.drop(1))
+        // A script's volume name may hold dots of its own, `lid.v2`: it runs up to the first of its primitives' names.
+        val words = rest.split('.')
+        val declared = if (rest.startsWith(BODY)) {
+            val first = words.indexOfFirst { NAMED_PRIMITIVE.matches(it) }.takeIf { it > 0 } ?: 1
+            words.take(first).joinToString(".").drop(1)
+        } else {
             null
-        ) {
-            rest.split('.').let { words -> words.drop(words.indexOfLast(PRIMITIVE::matches) + 1) }
+        }
+        // A script's face: what follows its last primitive's name, `top` of `block.box0.top`.
+        val place = if (declared != null) {
+            words.drop(words.indexOfLast(PRIMITIVE::matches) + 1)
         } else {
             rest.removePrefix(".").split('.')
         }
@@ -66,6 +76,18 @@ object Names {
         }
         val owner = (declared ?: of(part, maker))?.let { "\"$it\"" }
         return listOfNotNull(role.ifEmpty { null }, owner).joinToString(" of ").ifEmpty { FACE }
+    }
+
+    /**
+     * A face of a file's solid, [named] as the file names it under feature [feature]: `face 49 of "Enlèv. mat.-Extru.19"`
+     * where the file named it after its solid and its place, counted from 1; the file's own name for it, on the feature,
+     * where the file gave it one. Names in files hold any characters, dots and spaces among them (report 400).
+     */
+    private fun ofFileFace(feature: String, named: String): String {
+        val counted = FILE_FACE.matchEntire(named)
+            ?: return "\"$named\" of \"$feature\""
+        val (solid, index, half) = counted.destructured
+        return "${if (half.isEmpty()) "" else "other half of "}face ${index.toInt() + 1} of \"$solid\""
     }
 
     /**
@@ -88,22 +110,48 @@ object Names {
 
     /**
      * [said] with every face it names by its name in the model, as the kernel says them, `F1.side0~[F3.side1]#0`, named
-     * as a user calls it instead: those [faces] lists, then any other written so.
+     * as a user calls it instead: those [faces] lists, a file's face named after its solid, whatever that name holds
+     * (`F31/Enlèv. mat.-Extru.19.face47`), then any other written so. One pass: a name put in is never read again, so a
+     * volume's name that looks like a face's, `"P1.2"`, stays as it is.
      */
-    fun inMessage(part: Part, said: Message, faces: List<FaceName> = emptyList()): Message {
-        val listed = faces.map { it.value }.distinct().sortedByDescending { it.length }
-        val named = { text: String ->
-            listed.fold(text) { written, face -> written.replace(face, ofFace(part, face)) }
-                .replace(FACE_NAME) { ofFace(part, it.value) }
-        }
+    fun inMessage(part: Part, said: Message, faces: List<FaceName> = emptyList(), blend: BlendShape? = null): Message {
+        val listed = faces.map { it.value }.distinct().sortedByDescending { it.length }.map(Regex::escape)
+        val files = part.features.filter { it.definition is ImportedFeature }.map { fileFace(Regex.escape(it.id.value)) }
+        val faceNames = Regex((listed + files + FACE_NAME.pattern).joinToString("|"))
+        val named = { text: String -> inWords(text.replace(faceNames) { ofFace(part, it.value) }, blend) }
         return said.copy(texts = said.texts.map(named))
     }
 
-    /** [problem] with every face it names named as a user calls it, in what it says and in how to fix it. */
-    fun inProblem(part: Part, problem: Problem): Problem = problem.copy(
-        said = inMessage(part, problem.said, problem.faces),
-        fix = problem.fix?.let { inMessage(part, it, problem.faces) },
-    )
+    /** A face of the file read by feature [id], as the import names it after its solid: `F31/<solid>.face47`, split or not. */
+    private fun fileFace(id: String): String = """\b$id/[^/"\n]+?\.face\d+(?:\.half)?$SPLITS"""
+
+    /**
+     * [problem] with every face it names named as a user calls it, and in the words a user knows, in what it says and in
+     * how to fix it: a fillet's or a chamfer's problem by that word.
+     */
+    fun inProblem(part: Part, problem: Problem): Problem {
+        val blend = (part.featureOrNull(problem.feature)?.definition as? BlendFeature)?.shape
+        return problem.copy(
+            said = inMessage(part, problem.said, problem.faces, blend),
+            fix = problem.fix?.let { inMessage(part, it, problem.faces, blend) },
+        )
+    }
+
+    /**
+     * [text] in the words a user knows, as the kernel's own say it otherwise: a volume, never a body or a solid; a fillet
+     * or a chamfer, as [blend] is, never a blend, which is either; what stands in quotes, a name, as it is.
+     */
+    fun inWords(text: String, blend: BlendShape?): String = text.split('"').mapIndexed { index, part ->
+        if (index % 2 == 1) part else inWordsUnquoted(part, blend)
+    }.joinToString("\"")
+
+    private fun inWordsUnquoted(text: String, blend: BlendShape?): String = WORDS.fold(text) { written, (word, said) ->
+        written.replace(word) { found -> cased(found.value, said(blend)) }
+    }
+
+    /** [said] with its first letter a capital where [found] began with one. */
+    private fun cased(found: String, said: String): String =
+        if (found.first().isUpperCase()) said.replaceFirstChar { it.uppercase() } else said
 
     private const val BODY = '/'
     private const val PIECE = '@'
@@ -111,10 +159,31 @@ object Names {
     private const val FACE = "a face"
 
     // A face as the model names it: its feature's id, its place there, and the cuts that split it, `F1.top~[F3.side0]#0`.
-    private val FACE_NAME = Regex("""\b[A-Z]\d+(?:/[\w-]+)?(?:\.[\w-]+)+(?:~\[[^\]]*](?:#\d+)?|#\d+)*""")
+    private const val SPLITS = """(?:~\[[^\]]*](?:#\d+)?|#\d+)*"""
+    private val FACE_NAME = Regex("""\b[A-Z]\d+(?:/[\w-]+)?(?:\.[\w-]+)+$SPLITS""")
 
     // A script's primitive as its faces' names stem from it, `box0`, and what builds on one, `pattern1`.
     private val PRIMITIVE = Regex("""(box|cylinder|revolve|pattern|mirror|cut)\d+|\d+""")
+
+    // A primitive by its kind's name, where a script's volume name ends: never a bare number, which a name may hold.
+    private val NAMED_PRIMITIVE = Regex("""(box|cylinder|revolve|pattern|mirror|cut)\d+""")
+
+    // A file's face named after its solid and its place there, counted from 0, as a STEP file's import names it.
+    private val FILE_FACE = Regex("""(.+)\.face(\d+)(\.half)?""")
+
+    // The kernel's words and the user's: a blend is a fillet or a chamfer, as the feature that failed is, or either.
+    private fun blendWord(blend: BlendShape?, one: (String) -> String): String =
+        blend?.let { one(it.word) } ?: "${one("fillet")} or ${one("chamfer")}"
+
+    private val WORDS: List<Pair<Regex, (BlendShape?) -> String>> = listOf(
+        Regex("""\bblends of both kinds\b""", RegexOption.IGNORE_CASE) to { _ -> "fillets and chamfers" },
+        Regex("""\b(?:bodies|solids)\b""", RegexOption.IGNORE_CASE) to { _ -> "volumes" },
+        Regex("""\b(?:body|solid)\b""", RegexOption.IGNORE_CASE) to { _ -> "volume" },
+        Regex("""\bblends\b""", RegexOption.IGNORE_CASE) to { blend -> blendWord(blend) { "${it}s" } },
+        Regex("""\bblended\b""", RegexOption.IGNORE_CASE) to { blend -> blendWord(blend) { "${it}ed" } },
+        Regex("""\bblending\b""", RegexOption.IGNORE_CASE) to { blend -> blendWord(blend) { "${it}ing" } },
+        Regex("""\bblend\b""", RegexOption.IGNORE_CASE) to { blend -> blendWord(blend) { it } },
+    )
 
     // A side or a hole counted from 0 in its name, said counted from 1: side0 is side 1.
     private val SIDE = Regex("""(side|hole|r)(\d+)""")

@@ -31,7 +31,8 @@ enum class FailureKind {
 /**
  * A failed operation: [said] says what failed and why, [at] where in model space, and [faces] which faces took part.
  * [fix] says what change would let the operation succeed, where that is known. Both keep their sizes as sizes, for a
- * reader to write in its own units.
+ * reader to write in its own units. [trace] is where in the kernel it stopped, for a failure that is a fault of the
+ * kernel's own: what a report of the fault is made from, and nothing a reader is shown as the reason.
  */
 data class Failure(
     val kind: FailureKind,
@@ -39,6 +40,7 @@ data class Failure(
     val at: List<Vec3> = emptyList(),
     val faces: List<FaceName> = emptyList(),
     val fix: Message? = null,
+    val trace: String? = null,
 ) {
     constructor(
         kind: FailureKind,
@@ -90,6 +92,24 @@ sealed interface Outcome<out T> {
         is Failed -> error("${failure.kind}: ${failure.message}")
     }
 }
+
+/** Carries out of the algorithm's depths that whoever asked for the work wants it no more: no failure, and never an outcome. */
+internal class DroppedException : RuntimeException("the work is wanted no more")
+
+/** Stops the work where [going] says it is wanted no more. */
+internal fun whileWanted(going: () -> Boolean) {
+    if (!going()) throw DroppedException()
+}
+
+/** What [block] gives, or null where it was dropped on the way. */
+internal inline fun <T : Any> unlessDropped(block: () -> T): T? = try {
+    block()
+} catch (expected: DroppedException) {
+    null
+}
+
+/** What [block] gives, or null where it could not be had: a try only, though work dropped on the way stays dropped. */
+internal inline fun <T : Any> tried(block: () -> T?): T? = runCatching(block).onFailure { if (it is DroppedException) throw it }.getOrNull()
 
 internal inline fun <T> outcomeOf(block: () -> T): Outcome<T> = try {
     Outcome.Done(block())

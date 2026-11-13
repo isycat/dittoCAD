@@ -27,7 +27,7 @@ data class DeclaredParameter(val name: String, val value: Expression, val span: 
 /** A body a script adds to the model, made by [solid]; [span] is its declaration in the source. */
 data class DeclaredBody(val name: String, val solid: Solid, val span: Span)
 
-/** A face a script reads, declared as `val wall by face()`; [span] is its declaration in the source. */
+/** A face or a sketch a script reads, declared as `val wall by face()` or `val outline by sketch()`; [span] is its declaration. */
 data class DeclaredInput(val name: String, val span: Span)
 
 /**
@@ -66,6 +66,7 @@ data class Declarations(
     val parameters: List<DeclaredParameter> = emptyList(),
     val bodies: List<DeclaredBody> = emptyList(),
     val inputs: List<DeclaredInput> = emptyList(),
+    val sketches: List<DeclaredInput> = emptyList(),
 )
 
 /** A script's run: what it declares, and every literal of its source as a control. */
@@ -186,6 +187,9 @@ interface Frontend : Assist {
 
     /** The face inputs [source] declares, in order, whether or not a face is bound to each yet: what the inspector offers to pick. */
     fun inputNames(source: String): List<String> = emptyList()
+
+    /** The sketch inputs [source] declares, in order, whether or not a sketch is bound to each yet. */
+    fun sketchNames(source: String): List<String> = emptyList()
 
     /**
      * [source] with control [id] set to [value], written as typed: a number for a measure or a number, an entry for a

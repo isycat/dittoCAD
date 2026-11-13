@@ -17,6 +17,7 @@ import dittocad.kernel.geometry.Run
 import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TouchingBranch
@@ -33,8 +34,10 @@ import dittocad.kernel.topology.Loop
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.round
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -122,11 +125,31 @@ private fun Face.integrands(uv: Vec2): Integrals {
  * a B-spline patch is integrated the way its [crossing] says.
  */
 private fun Face.boundaryIntegral(areaAlone: Boolean): Integrals {
+    (surface as? Torus)?.let { roundTube() }?.let { from ->
+        return loops.flatMap { it.coedges }.fold(Integrals.ZERO) { sum, coedge -> sum + torusAcrossU(from, coedge, areaAlone) }
+    }
     val crossing = (surface as? BSplineSurface)?.let(::crossing)
+    val base = crossing?.base ?: baseLevel()
     return loops.fold(crossing?.takeIf { it.acrossU }?.let(::roundTurns) ?: Integrals.ZERO) { sum, loop ->
-        loop.coedges.fold(sum) { inLoop, coedge -> inLoop + coedgeIntegral(coedge, areaAlone, crossing) } + closedSides(loop)
+        val round = { loop.coedges.fold(Integrals.ZERO) { inLoop, coedge -> inLoop + coedgeIntegral(coedge, areaAlone, crossing, base) } }
+        val own = if (areaAlone && keepsItsArea()) {
+            loop.coedges.first().edge.areaWithin(surface, forward, loop.coedges, round)
+        } else {
+            round()
+        }
+        sum + own + closedSides(loop, base)
     }
 }
+
+/**
+ * Whether what a loop adds to this face's area is the same wherever `H` is integrated from: on a plane. `H` from
+ * another level differs by a constant to each unit of u, and round a closed loop of a plane u comes back to where it
+ * began, so the constant adds nothing. What such a loop adds is then its own, whatever the face's other loops are: it
+ * is kept with the loop's edges ([dittocad.kernel.topology.Edge.areaWithin]), and a face cut only in its outline has
+ * its holes' shares from the face it was cut from. On a cylinder the same holds of a loop that closes without a turn
+ * round it, but to know that of a loop its edges are drawn, which costs more than it saves a face measured once.
+ */
+private fun Face.keepsItsArea(): Boolean = surface is Plane
 
 /**
  * The area of the surface between the levels [base] and [uv]'s own, to each unit of u at [uv], less than nothing below
@@ -148,12 +171,21 @@ private fun Cone.widthsTo(level: Double): Double = (radius + slope * level).let 
 }
 
 /**
- * The v from which `H` is integrated. On a surface that closes nowhere and runs straight along v it is the v of the
- * face's first vertex: `H` is then no larger than the face, however far from it the surface is framed.
+ * The v from which `H` is integrated. On a surface that runs straight along v or round a circle, where the face reaches
+ * no point the surface closes to, it is the v of the face's first vertex: `H` is then no larger than the face, however
+ * far from it the surface is framed or its apex lies. Integrated from a cone's apex half a kilometre away, a small
+ * face's area was the difference of two sums each thousands of times larger, and lost a hundredth of itself; and
+ * integrated from the outside of a torus, a face at its inside one of whose edges stopped a fiftieth of a millimetre
+ * short of its corner lost that gap's width of the whole tube between, a twentieth of itself. Across any other surface
+ * the rule is not the same from every level, and a solid and its mirror image are to measure alike.
  */
 private fun Face.baseLevel(): Double {
     val closings = surface.closings()
-    val own = edges.firstOrNull()?.takeIf { closings.isEmpty() && surface.linearInV }
+    // A face reaches such a point where its edges come to it, or where its rings round the axis leave one unpaired.
+    val reached = {
+        closings.isNotEmpty() && (closings.any { bounds.contains(it.point, Tolerance.DEFAULT.linear) } || turnsRound() != 0)
+    }
+    val own = edges.firstOrNull()?.takeIf { (surface.linearInV || surface is Sphere || surface is Torus) && !reached() }
     return own?.let { surface.parameters(it.startVertex.position).y }
         ?: closings.singleOrNull()?.level
         ?: 0.0
@@ -165,9 +197,8 @@ private fun Face.baseLevel(): Double {
  * loop passes through at a vertex, between two of its edges, or along one edge. A point a step back the way it comes,
  * and one a step on the way it leaves, give those: at the point itself u is anything.
  */
-private fun Face.closedSides(loop: Loop): Integrals {
+private fun Face.closedSides(loop: Loop, base: Double): Integrals {
     val period = surface.periodU ?: return Integrals.ZERO
-    val base = baseLevel()
     val sides = surface.closings().filter { it.level != base }
     val atVertices = loop.coedges.indices.map { index ->
         val (arriving, leaving) = loop.coedges[index] to loop.coedges[(index + 1) % loop.coedges.size]
@@ -193,16 +224,20 @@ private fun Face.pieces(coedge: Coedge): List<Double> {
     val own = if (inRuns(coedge.edge.curve)) listOf(from, to) else breaks(coedge.edge.curve, from, to)
     val passed = surface.closings().mapNotNull { coedge.edge.passing(it.point, Tolerance.DEFAULT.linear) }
     if (passed.isEmpty()) return own
-    return (own + passed).distinct().let { all -> if (from <= to) all.sorted() else all.sortedDescending() }
+    // A break that all but meets a closing is the closing: a piece between the two, rounded apart, would cross the
+    // point where u is anything, and take a turn of u for its length (a ball parted through its poles, framed a
+    // rounding off square, measured a twelfth more on one half and less on the other).
+    val near = abs(to - from) * MEETING
+    val kept = own.filter { t -> t == from || t == to || passed.none { abs(it - t) <= near } }
+    return (kept + passed).distinct().let { all -> if (from <= to) all.sorted() else all.sortedDescending() }
 }
 
 /** The way [coedge] travels at parameter [t] of its curve. */
 private fun travel(coedge: Coedge, t: Double): Vec3 = coedge.edge.curve.derivative(t).let { if (coedge.forward) it else -it }
 
-private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Crossing?): Integrals {
+private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Crossing?, base: Double): Integrals {
     if (crossing != null && crossing.acrossU) return patchAcrossU(crossing, coedge)
     val curve = coedge.edge.curve
-    val base = crossing?.base ?: baseLevel()
     return pieces(coedge).zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
         sum + along(curve, a, b, areaAlone) { passing ->
             val uv = surface.parameters(passing.point)
@@ -221,20 +256,33 @@ private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Cr
 private fun Face.across(base: Double, uv: Vec2, patch: BSplineSurface?): Integrals = when {
     surface.linearInV -> gauss(base, uv.y, TWO_POINT) { v -> integrands(Vec2(uv.x, v)) }
     patch != null -> between(patch.breaksV, base, uv.y).zipWithNext()
-        .fold(Integrals.ZERO) { sum, (low, high) -> sum + acrossPiece(patch.polynomialAlongV, low, high) { v -> Vec2(uv.x, v) } }
+        .fold(Integrals.ZERO) { sum, (low, high) -> sum + acrossPiece(patch.exactAlongV, low, high) { v -> Vec2(uv.x, v) } }
     else -> acrossFrom(base, uv.y, EIGHT_POINT) { v -> integrands(Vec2(uv.x, v)) }
 }
 
 /**
+ * Whether the 8-point rule sums a piece of the patch exactly along u: where it is a polynomial that way of degree q,
+ * the moment's integrand has degree 4q - 1, which that rule sums exactly up to q = 4. A file's free-form patch of
+ * degree 5 to 10 in one piece was summed by it as if exact, and its area was out by three parts in a hundred thousand.
+ */
+private val BSplineSurface.exactAlongU: Boolean get() = polynomialAlongU && degreeU <= EIGHT_POINT_EXACT_DEGREE
+
+/** Whether the 8-point rule sums a piece of the patch exactly along v ([exactAlongU]). */
+private val BSplineSurface.exactAlongV: Boolean get() = polynomialAlongV && degreeV <= EIGHT_POINT_EXACT_DEGREE
+
+/** The highest degree of a polynomial patch whose moments the 8-point rule sums exactly: 4q - 1 at most 15. */
+private const val EIGHT_POINT_EXACT_DEGREE = 4
+
+/**
  * The integrands summed from [low] to [high] within one piece of a patch, at the parameters [at] gives. Where the patch
- * is a [polynomial] that way the 8-point rule sums the volume and the moment exactly. Elsewhere it is a quotient of
- * two, and that rule is a millionth out across a half circle in one piece: it is halved until two rules agree to
- * [HALF_AGREED].
+ * is a [polynomial] of low degree that way the 8-point rule sums the volume and the moment exactly. Elsewhere it is a
+ * quotient of two, or of a degree too high for that rule, which is a millionth out across a half circle in one piece:
+ * it is halved until two rules agree to [HALF_AGREED].
  */
 private fun Face.acrossPiece(polynomial: Boolean, low: Double, high: Double, at: (Double) -> Vec2): Integrals =
     pieceSum(polynomial, low, high) { integrands(at(it)) }
 
-/** [f] summed from [low] to [high] within one piece of a patch: by the 8-point rule where the patch is a [polynomial] that way. */
+/** [f] summed from [low] to [high] within one piece of a patch: by the 8-point rule where it sums the patch exactly that way. */
 private fun pieceSum(polynomial: Boolean, low: Double, high: Double, f: (Double) -> Integrals): Integrals =
     if (polynomial) gauss(low, high, EIGHT_POINT, f) else settled(low, high, ACROSS, f = f)
 
@@ -262,11 +310,32 @@ private class Crossing(
 private fun Face.crossing(patch: BSplineSurface): Crossing {
     val (low, high) = rim.reach
     val turned = rim.closes.filter { it.second != 0 }
+    // A face that comes to the one side where its patch closes to a point is integrated from that side, along which u or
+    // v is anything and no edge runs: what lies across from it then needs no side of its own.
+    apexOf(patch, low, high)?.takeIf { turned.isEmpty() }?.let { (acrossU, level) -> return Crossing(patch, acrossU, level) }
     val fromStart = turned.sumOf { it.second } != 0
     val alongFrom = if (fromStart) patch.spanV.start else low.y
     val level = if (fromStart) patch.spanV.start else turned.firstOrNull()?.first ?: low.y
     val fewerAcrossU = between(patch.breaksU, low.x, high.x, patch.periodU).size < between(patch.breaksV, alongFrom, high.y).size
     return if (fewerAcrossU) Crossing(patch, acrossU = true, low.x, turned, level) else Crossing(patch, acrossU = false, alongFrom)
+}
+
+/**
+ * The one side of [patch]'s parameters where its net closes to a point, a writer's apex, that the face reaching from
+ * [low] to [high] comes to, with whether it lies at a level of u; null where it comes to no such side, or to two.
+ */
+private fun apexOf(patch: BSplineSurface, low: Vec2, high: Vec2): Pair<Boolean, Double>? {
+    val net = patch.net
+    val oneRow = { points: List<Vec3> -> points.all { it.distanceTo(points.first()) <= Tolerance.DEFAULT.linear } }
+    val (spanU, spanV) = patch.spanU to patch.spanV
+    val (nearU, nearV) = (spanU.endInclusive - spanU.start) * APEX_REACH to (spanV.endInclusive - spanV.start) * APEX_REACH
+    val sides = listOf(
+        Triple(true, spanU.start, oneRow(net.first()) && low.x - spanU.start <= nearU),
+        Triple(true, spanU.endInclusive, oneRow(net.last()) && spanU.endInclusive - high.x <= nearU),
+        Triple(false, spanV.start, oneRow(net.map { it.first() }) && low.y - spanV.start <= nearV),
+        Triple(false, spanV.endInclusive, oneRow(net.map { it.last() }) && spanV.endInclusive - high.y <= nearV),
+    ).filter { it.third }
+    return sides.singleOrNull()?.let { (acrossU, level) -> acrossU to level }
 }
 
 /**
@@ -279,9 +348,9 @@ private fun Face.crossing(patch: BSplineSurface): Crossing {
 private fun Face.roundTurns(crossing: Crossing): Integrals = crossing.turned.fold(Integrals.ZERO) { sum, (closes, turns) ->
     val patch = crossing.patch
     sum + between(patch.breaksV, crossing.level, closes).zipWithNext().fold(Integrals.ZERO) { along, (low, high) ->
-        along + pieceSum(patch.polynomialAlongV, low, high) { v ->
+        along + pieceSum(patch.exactAlongV, low, high) { v ->
             patch.breaksU.zipWithNext().fold(Integrals.ZERO) { round, (from, to) ->
-                round + acrossPiece(patch.polynomialAlongU, from, to) { u -> Vec2(u, v) }
+                round + acrossPiece(patch.exactAlongU, from, to) { u -> Vec2(u, v) }
             }
         }
     } * turns.toDouble()
@@ -322,8 +391,84 @@ private fun Face.patchAcrossU(crossing: Crossing, coedge: Coedge): Integrals {
             } else {
                 between(patch.breaksU, crossing.base, drawn(passing.t, uv.x), patch.periodU).zipWithNext()
                     .fold(Integrals.ZERO) { inner, (low, high) ->
-                        inner + acrossPiece(patch.polynomialAlongU, low, high) { u -> Vec2(u, uv.y) }
+                        inner + acrossPiece(patch.exactAlongU, low, high) { u -> Vec2(u, uv.y) }
                     } * -vRate
+            }
+        }
+    }
+}
+
+/** How many times this face's loops run round its surface along u, all told: none for a face bounded on every side. */
+private fun Face.turnsRound(): Int {
+    if (surface.periodU == null) return 0
+    val climb = sampled().sumOf { uvs -> (uvs + uvs.first()).zipWithNext { a, b -> wrapped(b.x - a.x, -PI, TWO_PI) }.sum() }
+    return round(climb / TWO_PI).toInt()
+}
+
+/** Each loop's points in the surface's parameters, [TUBE_SAMPLES] to an edge, in the loop's direction. */
+private fun Face.sampled(): List<List<Vec2>> = loops.map { loop ->
+    loop.coedges.flatMap { coedge ->
+        val edge = coedge.edge
+        val ts = List(TUBE_SAMPLES) { edge.start + (edge.end - edge.start) * it / TUBE_SAMPLES }
+        (if (coedge.forward) ts else ts.map { edge.start + edge.end - it }).map { surface.parameters(edge.curve.point(it)) }
+    }
+}
+
+/**
+ * Where a face on a torus goes round its tube, the u from which it is integrated across u: the middle of the widest
+ * stretch of u its boundary leaves out, where the face is not. Null for a face that goes round the tube nowhere: across v serves it.
+ * Round the tube v comes back to where it began, and `∮ H du` along such a loop, at one u, is nothing, where across u
+ * each point of it takes the band's width ([torusAcrossU]).
+ */
+private fun Face.roundTube(): Double? {
+    val sampled = sampled()
+    val round = sampled.any { uvs ->
+        abs((uvs + uvs.first()).zipWithNext { a, b -> wrapped(b.y - a.y, -PI, TWO_PI) }.sum()) > PI
+    }
+    if (!round) return null
+    return emptiestGap(sampled.map { uvs -> uvs.map { Vec2(wrapped(it.x, 0.0, TWO_PI), it.y) } }, TWO_PI, forward)
+}
+
+/**
+ * The middle of the widest stretch of u, round a [turn], that the face whose boundary [loops] are, in u along x and v
+ * along y, leaves out, where it goes round its surface along v: away from every point of the boundary. A loop that
+ * climbs v leaves the face behind it, toward less u, where the face is [forward], so the stretch past it is empty; a
+ * face more than half way round has its widest stretch inside it. Shared by the measure and the mesh of such a face.
+ */
+internal fun emptiestGap(loops: List<List<Vec2>>, turn: Double, forward: Boolean): Double {
+    val behind = loops.map { uvs ->
+        val climb = (uvs + uvs.first()).zipWithNext { a, b -> wrapped(b.y - a.y, -PI, TWO_PI) }.sum()
+        abs(climb) > PI && (climb > 0.0) == forward
+    }
+    val points = loops.flatMapIndexed { index, uvs -> uvs.map { it.x to index } }.sortedBy { it.first }
+    val gaps = points.indices.map { i ->
+        Triple(points[i].first, if (i + 1 < points.size) points[i + 1].first else points.first().first + turn, behind[points[i].second])
+    }
+    // The middle of the gap: a point at the start of a turn rounds to either end.
+    return (gaps.filter { it.third }.ifEmpty { gaps }).maxBy { (from, to) -> to - from }.let { (from, to) -> (from + to) / 2 }
+}
+
+/**
+ * `-∮ K dv` along [coedge] of a face round a torus's tube, with `K(u, v) = ∫ g(s, v) ds` from [from] to u, u taken
+ * within a turn on from [from]: by Green's theorem the same integral over the face's parameters as `∮ H du`.
+ */
+private fun Face.torusAcrossU(from: Double, coedge: Coedge, areaAlone: Boolean): Integrals {
+    val torus = surface as Torus
+    val curve = coedge.edge.curve
+    return pieces(coedge).zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
+        sum + along(curve, a, b, areaAlone) { passing ->
+            val uv = torus.parameters(passing.point)
+            val (du, dv) = torus.derivatives(uv)
+            val normal = du cross dv
+            val vRate = ((du cross passing.rate) dot normal) / (normal dot normal)
+            val u = wrapped(uv.x, from, TWO_PI)
+            when {
+                vRate == 0.0 -> Integrals.ZERO
+                areaAlone -> {
+                    val width = torus.minor * (torus.major + torus.minor * cos(uv.y)) * (u - from)
+                    Integrals(0.0, (if (forward) width else -width) * -vRate, Vec3.ZERO)
+                }
+                else -> acrossFrom(from, u, EIGHT_POINT) { s -> integrands(Vec2(s, uv.y)) } * -vRate
             }
         }
     }
@@ -517,6 +662,9 @@ private fun sized(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: (Do
     }.let { (sum, sizes) -> sum * half to sizes * abs(half) }
 }
 
+/** A face comes to a side of its patch's parameters where it reaches this share of their span from it. */
+private const val APEX_REACH = 1e-6
+
 /** Two rules this near, as a share of what a face could add, have converged: rounding alone leaves them a thousandth of this apart. */
 private const val AGREED = 1e-12
 
@@ -535,6 +683,12 @@ private const val ON_BREAK = 1e-9
 private const val SPACE_DIMENSIONS = 3.0
 private const val CONTACT_PIECES_PER_TURN = 64.0
 private const val MAX_PIECE_ANGLE = PI / 4.0
+
+/** How near, as a share of a coedge's span, a break lies to where its edge passes a closing to be taken as the closing. */
+private const val MEETING = 1e-9
+
+/** Points of each edge a face's boundary is sampled at to count how it runs round its surface. */
+private const val TUBE_SAMPLES = 8
 
 /**
  * The integral of [f] from [from] to [to] by [rule], in pieces of at most [MAX_PIECE_ANGLE]: a torus's tube angle or a

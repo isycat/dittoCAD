@@ -47,7 +47,7 @@ class MadeAfterShellTest {
         val (shell, fillet) = session.part.features.takeLast(2).map { Selection.Feature(it.id) }
         session.change(checkNotNull(session.placing(fillet, Drop.Beside(shell, after = false))))
         assertEquals(listOf("block", "Fillet", "Shell"), order(), "the fillet's row above the shell's")
-        assertEquals(listOf(0, 2, 1), session.part.features.map { it.priority }, "each row given its place")
+        assertEquals(listOf(0, 0, -1), session.part.features.map { it.priority }, "the fillet alone given a place of its own")
 
         pickEdge("F1.bottom", "F1.side2")
         assertTrue(workspace.runCommand(Commands.CHAMFER))

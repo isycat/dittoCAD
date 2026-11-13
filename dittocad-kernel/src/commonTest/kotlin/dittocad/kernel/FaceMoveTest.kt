@@ -1,8 +1,11 @@
 package dittocad.kernel
 
+import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.area
+import dittocad.kernel.construct.FaceMoves
 import dittocad.kernel.construct.Shells
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
@@ -18,6 +21,9 @@ import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+
+/** The most a range asks of a fillet its face comes to at its end, a quarter above what it takes. */
+private const val RANGE_ASKS = 11_000L
 
 /**
  * One face moved along its normal, its neighbours stretching to meet it (owner report 272): no face added, none cut,
@@ -40,7 +46,8 @@ class FaceMoveTest {
     /**
      * A face moved asks nothing of what it leaves in place. A file's solid kept the press-pull handle busy for minutes:
      * every edge of it was met again for each move tried, and a fillet a file brings, which no move offsets, refused
-     * them all. The front of a block moves in as far as its top allows with the fillet at its back asked nothing.
+     * them all. The front of a block moves in as far as its top allows with the fillet at its back asked nothing, and
+     * its range asks the fillet only whether the front could go on where it comes to it, the top closed up.
      */
     @Test
     fun aFaceMovedAsksNothingOfAFilletItDoesNotTouch() {
@@ -52,8 +59,10 @@ class FaceMoveTest {
         val range = Shells.moveRange(block, front.name)
         assertEquals(Double.POSITIVE_INFINITY, range.endInclusive, "out without end")
         assertTrue(abs(range.start + 5.0) <= 1e-3, "in until the top closes up at the fillet: $range")
+        val ranged = (fillet.surface as BSplineSurface).evaluations - asked
+        assertTrue(ranged <= RANGE_ASKS, "the range asked $ranged evaluations of the fillet")
         val moved = Shells.moveFace(block, front.name, 2.0).orThrow()
-        assertEquals(asked, (fillet.surface as BSplineSurface).evaluations, "what the moves asked of the fillet's surface")
+        assertEquals(asked + ranged, (fillet.surface as BSplineSurface).evaluations, "what the move asked of the fillet's surface")
         assertTrue(moved.faces.any { it === fillet }, "the fillet is the face it was")
         assertNear(volume + 2.0 * front.area(), checkedProperties(moved).volume, 1e-9, "deeper by 2")
     }
@@ -123,6 +132,22 @@ class FaceMoveTest {
         val touching = Shells.moveFace(plate, piece.name, range.start).orThrow()
         val quarter = (radius * 20.0 - PI * radius * radius / 4.0) * 20.0
         assertNear(checkedProperties(plate).volume - quarter, checkedProperties(touching).volume, 1e-9, "the strip up to the hole's side")
+    }
+
+    /**
+     * A face pressed in past where the fillet beside it has room is tried with the fillet off as well, and the refusal
+     * says what stood in the way of each: that the fillet no longer fits is the one a reader can act on.
+     */
+    @Test
+    fun aMoveRefusedWithItsFilletsOnAndOffSaysWhatStoodInTheWayOfEach() {
+        val box = box(10.0, 10.0, 10.0)
+        val (bottom, side) = FaceName("box.bottom") to FaceName("box.side0")
+        val rounded = Blends.fillet(box, Blends.edgesBetween(box, bottom, side), 2.0, "f").orThrow()
+        val refused = (Shells.moveFace(rounded, bottom, -8.5) as Outcome.Failed).failure
+        val (on, off) = refused.message.split(FaceMoves.AROUND).also { assertEquals(2, it.size, refused.message) }
+        assertTrue("do not meet at one point" in on, "with the fillet on: $on")
+        assertTrue("the radius is too large for these edges" in off, "with the fillet off: $off")
+        assertTrue(side in refused.faces, "the faces of both: ${refused.faces}")
     }
 
     private companion object {

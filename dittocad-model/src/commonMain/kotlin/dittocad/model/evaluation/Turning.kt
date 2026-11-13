@@ -44,7 +44,7 @@ internal class Turning(
             refuse(
                 Problem(
                     "the face it turns, ${faceName(definition.face)}, is not there",
-                    remedy = "turn a face the part has, or restore the feature that made this one",
+                    remedy = "turn a face the part has, or restore the element that made this one",
                 ),
             )
         }

@@ -37,7 +37,7 @@ import kotlin.test.assertTrue
 class ElementOrderTest {
     private val boss = ElementId("E1")
 
-    private fun ComposeUiTest.row(tag: String, name: String) = onNode(hasTestTag(tag) and hasText(name, substring = true))
+    private fun ComposeUiTest.row(tag: String, name: String) = onNode(hasTestTag(tag) and hasText(name, substring = false))
 
     /** Carries [from]'s row to [onto]'s, near its top where [top], else near its bottom, and lets go. */
     private fun ComposeUiTest.carry(from: SemanticsNodeInteraction, onto: SemanticsNodeInteraction, top: Boolean) {

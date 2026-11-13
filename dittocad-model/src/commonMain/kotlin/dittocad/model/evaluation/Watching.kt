@@ -12,26 +12,83 @@ internal sealed interface Seen {
     /** Whether this still holds of [bodies], each with its cache identity in [identities]; boxes are compared within [linear]. */
     fun holds(bodies: Map<BodyId, Body>, identities: Map<BodyId, String>, linear: Double): Boolean
 
+    /**
+     * Whether this still holds of [bodies], given that it held of them as they were but for those named [changed], which
+     * may have changed, come or gone since: only those need be looked at, where what was seen can be told of each alone.
+     */
+    fun holdsBeside(bodies: Map<BodyId, Body>, identities: Map<BodyId, String>, linear: Double, changed: Set<BodyId>): Boolean =
+        holds(bodies, identities, linear)
+
     /** Body [id] was read, as the body of cache identity [identity]; or was found not to be there, where that is null. */
     data class Is(val id: BodyId, val identity: String?) : Seen {
         override fun holds(bodies: Map<BodyId, Body>, identities: Map<BodyId, String>, linear: Double) = identities[id] == identity
+
+        override fun holdsBeside(bodies: Map<BodyId, Body>, identities: Map<BodyId, String>, linear: Double, changed: Set<BodyId>) =
+            id !in changed || identities[id] == identity
     }
 
     /** The bodies there were those named [ids], whatever their shapes. */
     data class Ids(val ids: Set<BodyId>) : Seen {
         override fun holds(bodies: Map<BodyId, Body>, identities: Map<BodyId, String>, linear: Double) = bodies.keys == ids
+
+        override fun holdsBeside(bodies: Map<BodyId, Body>, identities: Map<BodyId, String>, linear: Double, changed: Set<BodyId>) =
+            changed.all { (it in bodies) == (it in ids) }
     }
 
-    /** Body [id] lay clear of [box], so whatever fills the box left it alone. */
-    data class Clear(val id: BodyId, val box: Aabb) : Seen {
+    /**
+     * Every body but those named [met] lay clear of [box], so whatever fills the box left them alone: they may change,
+     * come and go, as long as none reaches into the box.
+     */
+    data class Apart(val box: Aabb, val met: Set<BodyId>) : Seen {
         override fun holds(bodies: Map<BodyId, Body>, identities: Map<BodyId, String>, linear: Double) =
-            bodies[id]?.let { !it.bounds.overlaps(box, linear) } ?: false
+            bodies.all { (id, body) -> id in met || !body.bounds.overlaps(box, linear) }
+
+        override fun holdsBeside(bodies: Map<BodyId, Body>, identities: Map<BodyId, String>, linear: Double, changed: Set<BodyId>) =
+            changed.all { id -> id in met || bodies[id]?.bounds?.overlaps(box, linear) != true }
+    }
+
+    /**
+     * Of the bodies there, only those named [took] had what was looked for, [what]: each of the rest was [passed] as it
+     * was then, by its cache identity, and holds no more of it now, changed or new, as [has] tells.
+     */
+    class Only(
+        private val what: String,
+        private val took: Set<BodyId>,
+        private val passed: Map<BodyId, String?>,
+        private val has: (BodyId, Body) -> Boolean,
+    ) : Seen {
+        override fun holds(bodies: Map<BodyId, Body>, identities: Map<BodyId, String>, linear: Double) =
+            bodies.all { (id, body) -> passes(id, body, identities) }
+
+        override fun holdsBeside(bodies: Map<BodyId, Body>, identities: Map<BodyId, String>, linear: Double, changed: Set<BodyId>) =
+            changed.all { id -> bodies[id]?.let { passes(id, it, identities) } != false }
+
+        private fun passes(id: BodyId, body: Body, identities: Map<BodyId, String>) =
+            id in took || (id in passed && identities[id] == passed[id]) || !has(id, body)
+
+        // What names a result in the cache: the bodies passed by are no part of it, since they are no part of the result.
+        override fun toString() = "Only($what, $took)"
+    }
+
+    /**
+     * Of all the bodies there together, only what [measure] makes of the box they lie in was read, [what] naming it and
+     * [value] what it came to: how far they reach along a line, say. Any of them may change, come or go while it comes
+     * to the same; and where that box is kept as they do ([Reach]), no volume is looked at to tell ([holdsIn]).
+     */
+    class Measured(private val what: String, private val value: Any, private val measure: (Aabb?) -> Any) : Seen {
+        override fun holds(bodies: Map<BodyId, Body>, identities: Map<BodyId, String>, linear: Double) = holdsIn(boxOf(bodies.values))
+
+        /** Whether it still holds of bodies that lie together in [box]; of none, where that is null. */
+        fun holdsIn(box: Aabb?): Boolean = measure(box) == value
+
+        override fun toString() = "Measured($what, $value)"
     }
 }
 
 /**
  * The bodies a feature's computation is given, noting in [seen] what it reads of them: a body it takes, which bodies
- * there are, or all of them where it goes through them one by one. [clearOf] asks the least: that a body keeps out of a box.
+ * there are, or all of them where it goes through them one by one. [apartFrom] and [having] ask the least: that the
+ * bodies it did not take keep out of a box, or still have nothing it looks for.
  */
 internal class Watched(private val bodies: Map<BodyId, Body>, private val identities: Map<BodyId, String>, private val linear: Double) :
     Map<BodyId, Body> {
@@ -58,13 +115,73 @@ internal class Watched(private val bodies: Map<BodyId, Body>, private val identi
         bodies.keys.forEach { seen += Seen.Is(it, identities[it]) }
     }
 
-    /** Whether body [id] keeps clear of [box]; noted as that alone, so the body may change as long as it still does. */
-    fun clearOf(id: BodyId, box: Aabb): Boolean {
-        val clear = bodies[id]?.let { !it.bounds.overlaps(box, linear) } ?: return false
-        if (clear) seen += Seen.Clear(id, box)
-        return clear
+    /** The names of the bodies there, noting nothing: what is made of each is noted as it is read, or by [apartFrom]. */
+    val named: Set<BodyId> get() = bodies.keys
+
+    /** Whether body [id] keeps clear of [box], noting nothing: [apartFrom] notes it of all such bodies at once. */
+    fun clearOf(id: BodyId, box: Aabb): Boolean = bodies[id]?.let { !it.bounds.overlaps(box, linear) } ?: false
+
+    /**
+     * Notes that every body [decided] to lie apart from [box] keeps clear of it, and no other: so each may change, and
+     * others come, as long as none reaches into the box.
+     */
+    fun apartFrom(box: Aabb, decided: List<TargetDecision>) {
+        seen += Seen.Apart(box, bodies.keys - decided.filter { it.reason == TargetReason.APART }.mapTo(HashSet()) { it.body })
     }
+
+    /**
+     * The bodies that have what [has] looks for, [what] naming it in the cache: each noted as read, and of the rest
+     * only that they have none of it, so one of them changed is looked at again and nothing more is computed anew.
+     */
+    fun having(what: String, has: (BodyId, Body) -> Boolean): Map<BodyId, Body> {
+        val took = bodies.filter { (id, body) -> has(id, body) }
+        took.keys.forEach { seen += Seen.Is(it, identities[it]) }
+        seen += Seen.Only(what, took.keys.toSet(), (bodies.keys - took.keys).associateWith { identities[it] }, has)
+        return took
+    }
+
+    /** What [measure] makes of the box all the bodies there lie in together, [what] naming it in the cache: noted as that value alone. */
+    fun <T : Any> measured(what: String, measure: (Aabb?) -> T): T =
+        measure(boxOf(bodies.values)).also { seen += Seen.Measured(what, it, measure) }
 }
 
+/** The bodies of these that have what [has] looks for; noted as [Watched.having] notes it where they are watched. */
+internal fun Map<BodyId, Body>.having(what: String, has: (BodyId, Body) -> Boolean): Map<BodyId, Body> =
+    (this as? Watched)?.having(what, has) ?: filter { (id, body) -> has(id, body) }
+
+/** What [measure] makes of the box these bodies lie in together; noted as [Watched.measured] notes it where they are watched. */
+internal fun <T : Any> Map<BodyId, Body>.measured(what: String, measure: (Aabb?) -> T): T =
+    (this as? Watched)?.measured(what, measure) ?: measure(boxOf(values))
+
 /** What a feature's computation made, with all it saw of the bodies it was given; [key] names it in the cache. */
-internal class Remembered<T>(val key: String, val seen: List<Seen>, val made: T)
+internal class Remembered<T>(val key: String, val seen: List<Seen>, val made: T) {
+    /** Where it was last found to hold, and what it left there. */
+    val leads = Leads()
+}
+
+/**
+ * Which state of the volumes a result was last applied in and the state it left them in, states told apart by number:
+ * what it does to them follows from them and from it alone, so met in that state again it holds as it did, without
+ * another look at any volume, and leaves the same state behind. An evaluation that changes nothing before a step
+ * so looks at no volume for it, however many there are.
+ */
+internal class Leads {
+    private var from = NOWHERE
+    private var to = NOWHERE
+
+    /** Whether [state] is the one it was last applied in. */
+    fun from(state: Int): Boolean = from == state
+
+    /** The state it leaves [state] in: the one it left it in last time, else a [fresh] one. */
+    fun on(state: Int, fresh: () -> Int): Int {
+        if (from != state) {
+            from = state
+            to = fresh()
+        }
+        return to
+    }
+
+    private companion object {
+        const val NOWHERE = -1
+    }
+}

@@ -1,6 +1,7 @@
 package dittocad.kernel.mesh
 
 import dittocad.kernel.Tasks
+import dittocad.kernel.check.emptiestGap
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.about
@@ -28,6 +29,8 @@ import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.SectionAcross
 import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TorusSection
@@ -56,6 +59,7 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.round
 import kotlin.math.sqrt
+import kotlin.math.tan
 
 /** Triangles of one face in model space; triangles wind counterclockwise about the outward normal. */
 class FaceMesh(val face: Face, val positions: List<Vec3>, val normals: List<Vec3>, val triangles: IntArray)
@@ -136,7 +140,7 @@ class Tessellator(
          * there, so the face's chart has the point, which has no u of its own, among its points.
          */
         private val passed: Map<Edge, List<Double>> = body.faces.flatMap { face ->
-            val closings = face.surface.closings()
+            val closings = meshClosings(face.surface)
             face.edges.flatMap { edge -> closings.mapNotNull { edge.passing(it.point, Tolerance.DEFAULT.linear) }.map { edge to it } }
         }.groupBy({ it.first }, { it.second })
 
@@ -200,13 +204,14 @@ class Tessellator(
         }
     }
 
-    /** How many chords within the tolerance an arc of [length] bending by [curvature] takes. */
-    private fun chordsFor(length: Double, curvature: Double): Double = if (curvature <=
-        0.0
-    ) {
+    /**
+     * How many chords within the tolerance an arc of [length] bending by [curvature] takes: none shorter than a
+     * [FINEST_CHORD] of the tolerance, since an arc lies within half its length of its chord however it bends.
+     */
+    private fun chordsFor(length: Double, curvature: Double): Double = if (curvature <= 0.0) {
         1.0
     } else {
-        length / ((1.0 / curvature) * turnFor(1.0 / curvature))
+        minOf(length / ((1.0 / curvature) * turnFor(1.0 / curvature)), length / (chordTolerance * FINEST_CHORD))
     }
 
     /**
@@ -220,10 +225,9 @@ class Tessellator(
         apexFan(face, edges)?.let { return it }
         requireWithinBudget(face, face.edges.sumOf(edges::steps), "on its boundary")
         val rims = face.loops.map { loop -> loop.coedges.flatMap { coedgePoints(it, edges) } }
-        val chart = Chart.of(face, chordTolerance, rims.flatten()) { bend -> reachAt(1.0 / bend) }
-        val unwrapped = rims.map(chart::unwrap)
+        val (chart, unwrapped) = charted(face, rims)
         val loops = unwrapped.map { it.loop }
-        val polygons = chart.polygons(loops, face, chordTolerance)
+        val polygons = untangled(chart.polygons(loops, face, chordTolerance), chordTolerance, chart::point)
         val refinement = if (chart.curved) refinement(chart, polygons) else null
         firstCrossing(polygons)?.let { crossing ->
             fail(
@@ -243,7 +247,8 @@ class Tessellator(
         triangulation.removeOutside()
         val placed = Placed(triangulation, chart, unwrapped)
         refinement?.let { refine(placed, it.limit, seeded(placed, polygons, it.bound * SEED_SIDE)) }
-        val triangles = triangulation.faces.map { if (face.forward) it.asList() else listOf(it[0], it[2], it[1]) }
+        // A chart drawn with its axes swapped is the parameters seen in a mirror: its triangles wind the other way.
+        val triangles = triangulation.faces.map { if (face.forward != chart.swapped) it.asList() else listOf(it[0], it[2], it[1]) }
         val used = triangles.flatten().distinct()
         val renumbered = used.withIndex().associate { (index, point) -> point to index }
         val welds = Welds(rims.flatten(), unwrapped.maxOfOrNull { it.gap } ?: 0.0)
@@ -256,6 +261,13 @@ class Tessellator(
             positions.map(face::normalAt)
         }
         return FaceMesh(face, positions, normals, indices)
+    }
+
+    /** [face]'s chart and its loops, [rims], laid in it: drawn again with v along x where the loops go round a torus's tube. */
+    private fun charted(face: Face, rims: List<List<Vec3>>): Pair<Chart, List<Unwrapped>> {
+        val drawn = Chart.of(face, chordTolerance, rims.flatten(), chordTolerance / tan(maxTurn)) { bend -> reachAt(1.0 / bend) }
+        val laid = rims.map(drawn::unwrap)
+        return drawn.roundTube(laid)?.let { across -> across to rims.map(across::unwrap) } ?: (drawn to laid)
     }
 
     /**
@@ -481,6 +493,9 @@ class Tessellator(
 
         /** A chord's stray is its arc's radius times twice the squared sine of a quarter of its turn. */
         const val QUARTERS = 4.0
+
+        /** The shortest chord an edge is ever divided into, as a share of the tolerance. */
+        const val FINEST_CHORD = 1.0 / 64.0
         const val HALF = 0.5
         const val REFINEMENT_ALLOWANCE = 4.0
 
@@ -650,6 +665,52 @@ private class Segment(val from: Vec2, val to: Vec2) {
 }
 
 /**
+ * The points [surface] closes to whatever its u, as its mesh takes them: a cone's apex and the like ([closings]), and
+ * each end of a B-spline patch's v along which it is one point. In the chart such a point is the side of the parameters
+ * there, from the u a loop comes to it by to the u it leaves by: held as one point of the chart it had one u for every
+ * triangle round it, and none of them came within the tolerance of a patch that bends.
+ */
+private fun meshClosings(surface: Surface): List<Closing> = (surface as? BSplineSurface)?.pointSides ?: surface.closings()
+
+/**
+ * [polygons], each with each loop it ties in itself narrower than [width] cut away at the crossing: a hole with a sliver's tail,
+ * two arcs a two-thousandth of a millimetre apart running from it, drawn in chords crosses itself (four plates of a public
+ * KR600 file). A crossing that parts two loops each wider than that is left, for the mesh to refuse.
+ */
+private fun untangled(polygons: List<List<Vec2>>, width: Double, placed: (Vec2) -> Vec3): List<List<Vec2>> =
+    if (firstCrossing(polygons) == null) polygons else polygons.map { untangledLoop(it, width, placed) }
+
+private fun untangledLoop(polygon: List<Vec2>, width: Double, placed: (Vec2) -> Vec3): List<Vec2> {
+    var loop = polygon
+    while (loop.size > CORNERS) {
+        val segment = { i: Int -> Segment(loop[i], loop[(i + 1) % loop.size]) }
+        val crossing = loop.indices.asSequence().flatMap { i ->
+            (i + 2 until loop.size).asSequence().filter { j -> (j + 1) % loop.size != i }.map { j -> i to j }
+        }.firstOrNull { (i, j) -> segment(i).crosses(segment(j)) } ?: return loop
+        val (i, j) = crossing
+        val at = segment(i).meeting(segment(j))
+        val (outside, inside) = (loop.subList(0, i + 1) + at + loop.subList(j + 1, loop.size)) to (listOf(at) + loop.subList(i + 1, j + 1))
+        loop = when {
+            narrower(inside, width, placed) -> outside
+            narrower(outside, width, placed) -> inside
+            else -> return loop
+        }
+    }
+    return loop
+}
+
+/**
+ * Whether [loop], a chart's, is narrower than [width] all along where it is [placed] on the surface: twice the area it
+ * spans over its length, its mean width, is no more. The area is that of the loop as it stands in space, its two sides
+ * taken against each other, so a sliver bent round a surface is as narrow as it is flat.
+ */
+private fun narrower(loop: List<Vec2>, width: Double, placed: (Vec2) -> Vec3): Boolean {
+    val at = loop.map(placed)
+    val area = at.indices.fold(Vec3.ZERO) { sum, i -> sum + ((at[i] - at.first()) cross (at[(i + 1) % at.size] - at.first())) }.length / 2
+    return 2 * area <= width * at.indices.sumOf { at[(it + 1) % at.size].distanceTo(at[it]) }
+}
+
+/**
  * A point where two segments of [polygons] cross, or null where none do: the triangulation needs boundaries that only
  * meet at their points. Segments are sorted by their left ends, so each is checked only against those it overlaps in x,
  * with the boundary turned to lie its longer way along x: the long sides of a narrow face overlap one another across it.
@@ -726,7 +787,16 @@ private class Chart(
     val reach: Double = Double.POSITIVE_INFINITY,
     /** The surface's parameters at points of the boundary found before the chart was drawn, which are not searched for again. */
     private val known: Map<Vec3, Vec2> = emptyMap(),
+    /**
+     * Where v is laid along the chart's x and u along its y, for a face that goes round a torus's tube: the place along
+     * u that the face's u is laid within a turn on from, the middle of the widest stretch the face leaves out. Null
+     * where u lies along x.
+     */
+    private val fromU: Double? = null,
 ) {
+    /** Whether v is laid along the chart's x and u along its y. */
+    val swapped: Boolean get() = fromU != null
+
     constructor(face: Face, scaleU: Double, period: Double?, scaleV: Double = 1.0, curved: Boolean = period != null) :
         this(face, Axis(scaleU), period, Axis(scaleV), curved)
 
@@ -735,11 +805,34 @@ private class Chart(
 
     /** The surface's point nearest [p], and its place in the chart. */
     private fun foot(p: Vec3): Pair<Vec2, Vec3> = (known[p] ?: face.surface.parameters(p)).let { uv ->
-        Vec2(alongU.place(uv.x), alongV.place(uv.y)) to face.surface.point(uv)
+        val place = Vec2(alongU.place(uv.x), alongV.place(uv.y))
+        (fromU?.let { from -> Vec2(place.y, wrapped(place.x, from, alongU.scale * TWO_PI)) } ?: place) to face.surface.point(uv)
     }
 
     /** The surface's parameters at a chart point. */
-    private fun parameters(chart: Vec2): Vec2 = Vec2(alongU.parameter(chart.x), alongV.parameter(chart.y))
+    private fun parameters(chart: Vec2): Vec2 = (if (swapped) Vec2(chart.y, chart.x) else chart).let {
+        Vec2(alongU.parameter(it.x), alongV.parameter(it.y))
+    }
+
+    /**
+     * This face's chart drawn with v along its x, where [loops], laid in this chart, go round a torus's tube and none
+     * round its axis: the loops then wind round the chart's period as rings round a cylinder do, and are joined the
+     * same way. Null where they do not.
+     */
+    fun roundTube(loops: List<Unwrapped>): Chart? {
+        val torus = face.surface as? Torus ?: return null
+        if (swapped || torus.closings().isNotEmpty() || loops.any { turns(it.loop) != 0 }) return null
+        val tube = alongV.scale * TWO_PI
+        val round = loops.any { unwrapped ->
+            val loop = unwrapped.loop
+            val climb = (loop + loop.first()).zipWithNext { a, b -> wrapped(b.y - a.y, -tube / 2, tube) }.sum()
+            abs(round(climb / tube)) >= 1.0
+        }
+        if (!round) return null
+        val turn = alongU.scale * TWO_PI
+        val from = emptiestGap(loops.map { it.loop.map { p -> Vec2(wrapped(p.x, 0.0, turn), p.y / alongV.scale) } }, turn, face.forward)
+        return Chart(face, alongU, tube, alongV, curved, reach, known, fromU = from)
+    }
 
     fun point(chart: Vec2): Vec3 = face.surface.point(parameters(chart))
 
@@ -756,7 +849,7 @@ private class Chart(
      * the point after, run the way that keeps the face on the loop's left ([closedSideSweep]).
      */
     fun unwrap(points: List<Vec3>): Unwrapped {
-        val closings = face.surface.closings()
+        val closings = meshClosings(face.surface)
         val closed = points.map { point -> closings.firstOrNull { point.distanceTo(it.point) <= Tolerance.DEFAULT.linear } }
         val open = points.indices.filter { closed[it] == null }
         val feet = open.map { foot(points[it]) }
@@ -804,8 +897,10 @@ private class Chart(
     /** The loops as closed polygons; two rings around a periodic surface become one polygon joined by a cut. */
     fun polygons(loops: List<List<Vec2>>, face: Face, chordTolerance: Double): List<List<Vec2>> {
         val found = loops.filter { turns(it) != 0 }
-        val patches = loops.filter { turns(it) == 0 }
-        if (found.isEmpty()) return aligned(patches)
+        val outer = loops.filter { turns(it) == 0 }.maxByOrNull { abs(enclosed(it)) }?.takeIf { found.isEmpty() }
+        // A hole narrower than the chords that draw it, whose sides drawn so cross each other, is a file's sliver.
+        val patches = loops.filter { turns(it) == 0 && (it === outer || !sliver(it, chordTolerance)) }
+        if (found.isEmpty()) return aligned(patches, outer?.let(::middle))
         // One ring round a cone's apex bounds the face with the apex: the apex is its other ring, a line in the chart.
         val rings = found.singleOrNull()?.let { ring -> apexRing(ring)?.let { listOf(ring, it) } } ?: found
         if (rings.size != 2 || period == null || rings.any { abs(turns(it)) != 1 }) {
@@ -827,14 +922,31 @@ private class Chart(
         return ring.map { Vec2(it.x, apex) }
     }
 
-    /** Moves every loop to the period that starts at [from], so loops on one face share coordinates. */
-    private fun aligned(loops: List<List<Vec2>>, from: Double? = loops.firstOrNull()?.minOf { it.x }): List<List<Vec2>> {
-        if (period == null || from == null) return loops
+    /**
+     * Moves every loop by whole periods so the middle of its run along u lies within half a period of [centre]: the
+     * middle of the face's outer loop, the loop that encloses the most, so every hole lands inside it whatever order
+     * the face lists its loops in and wherever each starts, as on a seam (SolidCore's `holes_beside_outer`, Apache-2.0).
+     */
+    private fun aligned(loops: List<List<Vec2>>, centre: Double?): List<List<Vec2>> {
+        if (period == null || centre == null) return loops
         return loops.map { loop ->
-            val shift = wrapped(loop.first().x, from, period) - loop.first().x
+            val shift = -round((middle(loop) - centre) / period) * period
             loop.map { Vec2(it.x + shift, it.y) }
         }
     }
+
+    /** The middle of [loop]'s run along u. */
+    private fun middle(loop: List<Vec2>): Double = (loop.minOf { it.x } + loop.maxOf { it.x }) * HALF
+
+    /**
+     * Whether [loop] crosses itself in the chart and is narrower than [width] all along on the surface. Its width is
+     * gauged on the surface, not in the chart, which is drawn many times shorter along a way the surface runs straight:
+     * a window four millimetres by one in a cylinder's side is a line's width in its chart, and was left out of the mesh.
+     */
+    private fun sliver(loop: List<Vec2>, width: Double): Boolean = narrower(loop, width, ::point) && firstCrossing(listOf(loop)) != null
+
+    /** The area [loop] encloses in the chart, positive where it runs counterclockwise. */
+    private fun enclosed(loop: List<Vec2>): Double = loop.indices.sumOf { loop[it] cross loop[(it + 1) % loop.size] } * HALF
 
     /** The band between rings [a] and [b], cut open into one polygon, followed by [patches] moved into its period. */
     private fun joined(rings: Rings, patches: List<List<Vec2>>, face: Face, chordTolerance: Double): List<List<Vec2>> =
@@ -850,7 +962,7 @@ private class Chart(
         val bStart = b.indices.minBy { abs(nearest(b[it].x, p.x) - p.x) }
         val ringB = rotated(b, bStart, nearest(b[bStart].x, p.x) - b[bStart].x)
         val q = ringB.first()
-        val holes = aligned(patches, p.x)
+        val holes = aligned(patches, p.x + period * HALF)
         val endA = Vec2(p.x + period, p.y)
         val endB = Vec2(q.x + period, q.y)
         val obstacles = holes + listOf(ringA + endA, ringB + endB)
@@ -911,42 +1023,46 @@ private class Chart(
          * The chart of [face]'s surface. Cylinders and cones are straight along v, so a triangle there may run far along
          * v and still keep to the surface: their charts are drawn shortened along v, which lets triangles grow long
          * along the rulings instead of being refined as if the surface curved that way too. [reach] gives the length a
-         * chord may have on a surface bending so much, within [tolerance]; [rim] is the points of the face's boundary.
+         * chord may have on a surface bending so much, within [tolerance]; [rim] is the points of the face's boundary, and
+         * [narrowest] the narrowest triangle a chord sagging the tolerance may run along ([shortening]).
          */
-        fun of(face: Face, tolerance: Double, rim: List<Vec3>, reach: (Double) -> Double): Chart = when (val surface = face.surface) {
-            is Plane -> Chart(face, 1.0, null)
-            is Cylinder -> Chart(face, surface.radius, surface.radius * surface.periodU, RULED_SHORTENING)
-            is Sphere -> Chart(face, surface.radius, surface.radius * surface.periodU, surface.radius)
-            // Round its axis a torus bends least where it is widest, and round its tube as the tube: the chart is drawn
-            // shortened along the way a chord may be longer, so its triangles are as long each way as the tolerance allows.
-            is Torus -> {
-                val (round, across) = surface.major * reach(1.0 / (surface.major + surface.minor)) / (surface.major + surface.minor) to
-                    reach(1.0 / surface.minor)
-                val (scaleU, scaleV) = surface.major * shortening(round, across) to surface.minor * shortening(across, round)
-                Chart(face, scaleU, scaleU * surface.periodU, scaleV)
+        fun of(face: Face, tolerance: Double, rim: List<Vec3>, narrowest: Double, reach: (Double) -> Double): Chart =
+            when (val surface = face.surface) {
+                is Plane -> Chart(face, 1.0, null)
+                is Cylinder -> Chart(face, surface.radius, surface.radius * surface.periodU, RULED_SHORTENING)
+                is Sphere -> Chart(face, surface.radius, surface.radius * surface.periodU, surface.radius)
+                // Round its axis a torus bends least where it is widest, and round its tube as the tube: the chart is drawn
+                // shortened along the way a chord may be longer, so its triangles are as long each way as the tolerance allows.
+                is Torus -> {
+                    val (round, across) = surface.major * reach(1.0 / (surface.major + surface.minor)) / (surface.major + surface.minor) to
+                        reach(1.0 / surface.minor)
+                    val (scaleU, scaleV) = surface.major * shortening(round, across, narrowest) to
+                        surface.minor * shortening(across, round, narrowest)
+                    Chart(face, scaleU, scaleU * surface.periodU, scaleV)
+                }
+                // Measured at its own radius, or, where that is its apex, at the face's widest.
+                is Cone -> (surface.radius.takeIf { abs(it) > 0.0 } ?: widestAbout(face, surface)).let { scale ->
+                    Chart(face, scale, scale * surface.periodU, RULED_SHORTENING)
+                }
+                is Ruled -> {
+                    val speed = face.edges.maxOf { edge -> edge.curve.derivative((edge.start + edge.end) / 2).length }
+                    val width = surface.first.point(0.0).distanceTo(surface.second.point(0.0))
+                    Chart(face, speed, surface.periodU?.let { it * speed }, width, curved = true)
+                }
+                // A pipe bends round its balls as they do, and along its spine as the spine does on the side it turns towards.
+                is Pipe -> {
+                    val speed = face.edges.maxOf { edge -> edge.curve.derivative((edge.start + edge.end) / 2).length }
+                    val radii = if (surface.rate == 0.0) listOf(surface.radius) else widthsAlong(face, surface)
+                    val spineBend = surface.spine.curvatureBound()
+                    val along = if (spineBend * radii.max() < 1.0) spineBend / (1.0 - spineBend * radii.max()) else Double.POSITIVE_INFINITY
+                    val (alongU, across) = reach(along) to reach(1.0 / radii.min())
+                    val scaleU = speed * shortening(alongU, across, narrowest)
+                    val scaleV = surface.radius * shortening(across, alongU, narrowest)
+                    Chart(face, scaleU, surface.periodU?.let { it * scaleU }, scaleV, curved = true)
+                }
+                is SetbackPatch -> Chart(face, surface.scale, null, surface.scale, curved = true)
+                is BSplineSurface -> fitted(face, surface, tolerance, rim, reach)
             }
-            // Measured at its own radius, or, where that is its apex, at the face's widest.
-            is Cone -> (surface.radius.takeIf { abs(it) > 0.0 } ?: widestAbout(face, surface)).let { scale ->
-                Chart(face, scale, scale * surface.periodU, RULED_SHORTENING)
-            }
-            is Ruled -> {
-                val speed = face.edges.maxOf { edge -> edge.curve.derivative((edge.start + edge.end) / 2).length }
-                val width = surface.first.point(0.0).distanceTo(surface.second.point(0.0))
-                Chart(face, speed, surface.periodU?.let { it * speed }, width, curved = true)
-            }
-            // A pipe bends round its balls as they do, and along its spine as the spine does on the side it turns towards.
-            is Pipe -> {
-                val speed = face.edges.maxOf { edge -> edge.curve.derivative((edge.start + edge.end) / 2).length }
-                val radii = if (surface.rate == 0.0) listOf(surface.radius) else widthsAlong(face, surface)
-                val spineBend = surface.spine.curvatureBound()
-                val along = if (spineBend * radii.max() < 1.0) spineBend / (1.0 - spineBend * radii.max()) else Double.POSITIVE_INFINITY
-                val (alongU, across) = reach(along) to reach(1.0 / radii.min())
-                val scaleU = speed * shortening(alongU, across)
-                Chart(face, scaleU, surface.periodU?.let { it * scaleU }, surface.radius * shortening(across, alongU), curved = true)
-            }
-            is SetbackPatch -> Chart(face, surface.scale, null, surface.scale, curved = true)
-            is BSplineSurface -> fitted(face, surface, tolerance, rim, reach)
-        }
 
         /**
          * The chart of a face on a B-spline [surface]. A fillet or a sweep bends across itself and hardly along, and a
@@ -980,10 +1096,16 @@ private class Chart(
 
         /**
          * How much shorter a chart is drawn along the way a chord may be [own] long, the other way's chords [other] long:
-         * not at all where the other way's bend has no bound, and its chords no length.
+         * not at all where the other way's bend has no bound, and its chords no length. A chord sagging the tolerance tilts
+         * a triangle narrower than [narrowest] across it by more than the turn a piece may make, so along a way much
+         * longer than the other it is shortened until its sag, which goes with its square, keeps that turn. A B-spline's
+         * chart, drawn stride by stride against its tightest bend anywhere, is not: there [narrowest] is nothing.
          */
-        private fun shortening(own: Double, other: Double): Double =
-            if (own <= other || other <= 0.0) 1.0 else maxOf(RULED_SHORTENING, other / own)
+        private fun shortening(own: Double, other: Double, narrowest: Double = 0.0): Double {
+            if (own <= other || other <= 0.0) return 1.0
+            val longest = own * sqrt(minOf(1.0, other / narrowest))
+            return if (longest <= other) 1.0 else maxOf(RULED_SHORTENING, other / longest)
+        }
 
         /** The radii of a pipe's balls where the face's edges run, at their ends and middles. */
         private fun widthsAlong(face: Face, pipe: Pipe): List<Double> = face.edges.flatMap { edge ->
@@ -1005,3 +1127,6 @@ private class Chart(
         const val LEAST_STRIDE = 1e-12
     }
 }
+
+/** The fewest corners a loop has. */
+private const val CORNERS = 3

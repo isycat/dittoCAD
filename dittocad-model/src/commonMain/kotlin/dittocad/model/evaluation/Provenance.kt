@@ -11,6 +11,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BodyId
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
 
@@ -66,6 +67,15 @@ fun planeOf(reference: FaceReference, bodies: Collection<Body>): Frame? {
         ?: return null
     val frame = (face.surface as? Plane)?.frame ?: return null
     return if (face.forward) frame else Frame(frame.origin, frame.x, -frame.y)
+}
+
+/**
+ * [planeOf] the face [reference] names among [bodies], reading only the bodies that hold it, or a piece of it: of the
+ * rest it is noted that they hold none of it, so one of them changed leaves what stands on the face as it is.
+ */
+internal fun planeAmong(reference: FaceReference, bodies: Map<BodyId, Body>): Frame? {
+    val whole = baseOf(FaceName(reference.value))
+    return planeOf(reference, bodies.having("face ${reference.value}") { _, body -> body.faces.any { baseOf(it.name) == whole } }.values)
 }
 
 /** What the maths [expression] evaluates to with [parameters], or why it cannot be evaluated, as a feature's expressions are. */

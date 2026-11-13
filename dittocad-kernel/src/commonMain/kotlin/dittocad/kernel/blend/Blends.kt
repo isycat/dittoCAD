@@ -30,31 +30,47 @@ import dittocad.numbers.Rational
 import dittocad.numbers.Real
 import kotlin.math.round
 
-/** Chamfers and fillets on any straight edges between planar faces, swept along the edges as they are now, built from exact pieces. */
+/**
+ * Chamfers and fillets on any straight edges between planar faces, swept along the edges as they are now, built from exact
+ * pieces. With `chain`, a chamfer or fillet of an edge takes with it every edge the edge runs on into smoothly
+ * ([tangentChains]), as picking each of them would.
+ */
 object Blends {
-    fun chamfer(body: Body, edges: List<Edge>, distance: Double, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
-        outcomeOf {
-            if (distance <= 0.0) {
-                fail(
-                    FailureKind.INVALID_INPUT,
-                    "a chamfer of no distance removes nothing",
-                    remedy = "use a positive distance",
-                )
-            }
-            blended(body, edges, Section.Flat(distance), name, tolerance)
+    fun chamfer(
+        body: Body,
+        edges: List<Edge>,
+        distance: Double,
+        name: String,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+        chain: Boolean = false,
+    ): Outcome<Body> = outcomeOf {
+        if (distance <= 0.0) {
+            fail(
+                FailureKind.INVALID_INPUT,
+                "a chamfer of no distance removes nothing",
+                remedy = "use a positive distance",
+            )
         }
+        blended(body, if (chain) tangentChains(body, edges) else edges, Section.Flat(distance), name, tolerance)
+    }
 
-    fun fillet(body: Body, edges: List<Edge>, radius: Double, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
-        outcomeOf {
-            if (radius <= 0.0) {
-                fail(
-                    FailureKind.INVALID_INPUT,
-                    "a fillet of no radius removes nothing",
-                    remedy = "use a positive radius",
-                )
-            }
-            blended(body, edges, Section.Round(radius), name, tolerance)
+    fun fillet(
+        body: Body,
+        edges: List<Edge>,
+        radius: Double,
+        name: String,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+        chain: Boolean = false,
+    ): Outcome<Body> = outcomeOf {
+        if (radius <= 0.0) {
+            fail(
+                FailureKind.INVALID_INPUT,
+                "a fillet of no radius removes nothing",
+                remedy = "use a positive radius",
+            )
         }
+        blended(body, if (chain) tangentChains(body, edges) else edges, Section.Round(radius), name, tolerance)
+    }
 
     /**
      * Fillets whose radius runs linearly along each edge, from [from] at its start vertex to [to] at its end; on a
@@ -185,31 +201,35 @@ private class BlendBuild(
         val corners = Corners(sweeps, arcs, alone, name, tolerance)
         vertices.associateWith { corners.joint(it, turns.getValue(it)) }
     }
-    private val contactEdges = sweeps.values.flatMap { sweep ->
-        listOf(sweep.forward, sweep.backward).map { face -> (sweep.edge to face) to contactEdge(sweep, face) }
+    private val contacts: Map<Pair<Edge, Face>, Stretch> = sweeps.values.flatMap { sweep ->
+        listOf(sweep.forward, sweep.backward).map { face -> (sweep.edge to face) to contactStretch(sweep, face) }
     }.toMap() + arcs.values.flatMap { arc ->
         listOf(arc.plane to arc.planeCircle, arc.wall to arc.wallCircle).map { (face, circle) ->
             val from = joints.getValue(arc.edge.startVertex).contacts.getValue(arc.edge to face)
             val to = joints.getValue(arc.edge.endVertex).contacts.getValue(arc.edge to face)
             val start = circle.parameter(from.position)
-            (arc.edge to face) to Edge(circle, start, start + wrapped(circle.parameter(to.position) - start, 0.0, TWO_PI), from, to)
+            (arc.edge to face) to Stretch(circle, start, start + wrapped(circle.parameter(to.position) - start, 0.0, TWO_PI), from, to)
         }
     }.toMap() +
         (openBalls.values.map { it.ending } + openBands.values.map { it.ending } + varyingRims.values.map { it.ending }).flatMap { ending ->
             listOf(ending.first, ending.second).map { face ->
                 val from = joints.getValue(ending.edge.startVertex).contacts.getValue(ending.edge to face)
                 val to = joints.getValue(ending.edge.endVertex).contacts.getValue(ending.edge to face)
-                (ending.edge to face) to along(ending.contactOn(face), from, to, ending.edge.midpoint)
+                (ending.edge to face) to Stretch(along(ending.contactOn(face), from, to, ending.edge.midpoint))
             }
         }.toMap() + varying.values.flatMap { cone ->
             listOf(cone.forward, cone.backward).map { face ->
                 val from = joints.getValue(cone.edge.startVertex).contacts.getValue(cone.edge to face)
                 val to = joints.getValue(cone.edge.endVertex).contacts.getValue(cone.edge to face)
                 val line = cone.contact(face)
-                (cone.edge to face) to Edge(line, line.parameter(from.position), line.parameter(to.position), from, to)
+                (cone.edge to face) to Stretch(line, line.parameter(from.position), line.parameter(to.position), from, to)
             }
         }.toMap()
-    private val reEnded = joints.values.flatMap { it.ends.keys }.distinct().associateWith(::reEnd)
+    private val reEndings: Map<Edge, Stretch> = joints.values.flatMap { it.ends.keys }.distinct().associateWith(::reEnd)
+
+    /** The edges of [contacts] and [reEndings], made once every one has been found to keep a length ([requireRoom]). */
+    private val contactEdges by lazy { contacts.mapValues { edgeOf(it.value) } }
+    private val reEnded by lazy { reEndings.mapValues { edgeOf(it.value) } }
 
     fun result(): Body {
         requireRoom()
@@ -226,7 +246,7 @@ private class BlendBuild(
         val canals = varyingRims.values.map { sweptFace(it.edge, it.plane, it.wall, it.surface, it.surfaceForward) }
         val swept = named(straight + round + rolled + conical + chamfered + canals + closed)
         val blended = Body(faces + swept + joints.values.flatMap(Joint::corners))
-        val findings = BodyCheck.findings(blended, tolerance)
+        val findings = BodyCheck.newFindings(blended, listOf(body), tolerance)
         if (findings.isNotEmpty()) {
             fail(
                 FailureKind.INVALID_RESULT,
@@ -338,41 +358,62 @@ private class BlendBuild(
         face.loops.any { loop -> loop.coedges.any { it.endVertex in joints || it.edge in rims || it.edge in curved } }
 
     /** The contact line of [sweep] on [face], between where the joints at the edge's two ends stop it. */
-    private fun contactEdge(sweep: Sweep, face: Face): Edge {
+    private fun contactStretch(sweep: Sweep, face: Face): Stretch {
         val from = joints.getValue(sweep.edge.startVertex).contacts.getValue(sweep.edge to face)
         val to = joints.getValue(sweep.edge.endVertex).contacts.getValue(sweep.edge to face)
         val line = sweep.contact(face)
-        return Edge(line, line.parameter(from.position), line.parameter(to.position), from, to)
+        return Stretch(line, line.parameter(from.position), line.parameter(to.position), from, to)
+    }
+
+    /**
+     * The edge along [stretch]. One that ends before it starts is no edge: the blend's ends have passed each other
+     * there, which is said, of that place, wherever [requireRoom] has not said it of the whole blend already.
+     */
+    private fun edgeOf(stretch: Stretch): Edge {
+        if (stretch.curve.period == null && stretch.length < 0.0) {
+            fail(
+                FailureKind.INVALID_INPUT,
+                "the ${section.noun} is too large for this edge: its two ends would pass each other",
+                listOf(stretch.curve.point((stretch.start + stretch.end) / 2)),
+                remedy = "use a smaller ${section.noun}",
+            )
+        }
+        return stretch.edge()
     }
 
     /** An unblended edge with its ends moved to where the joints at them put them. */
-    private fun reEnd(edge: Edge): Edge {
+    private fun reEnd(edge: Edge): Stretch {
         val from = joints[edge.startVertex]?.ends?.get(edge) ?: edge.startVertex
         val to = joints[edge.endVertex]?.ends?.get(edge) ?: edge.endVertex
         val period =
-            edge.curve.period ?: return Edge(edge.curve, edge.curve.parameter(from.position), edge.curve.parameter(to.position), from, to)
+            edge.curve.period
+                ?: return Stretch(edge.curve, edge.curve.parameter(from.position), edge.curve.parameter(to.position), from, to)
         // Round a closed curve the span runs on from its start the way the edge did, through zero if the edge did.
         val start = wrapped(edge.curve.parameter(from.position), edge.start - period / 2, period)
-        return Edge(edge.curve, start, start + wrapped(edge.curve.parameter(to.position) - start, 0.0, period), from, to)
+        return Stretch(edge.curve, start, start + wrapped(edge.curve.parameter(to.position) - start, 0.0, period), from, to)
     }
 
-    /** Every shortened edge keeps a length; lengths fall linearly with the blend's size, so the largest size that fits is exact. */
+    /**
+     * Every shortened edge keeps a length; lengths fall linearly with the blend's size, so the largest size that fits is
+     * exact. Asked of the stretches, before an edge is made of any: one whose ends have passed each other has a
+     * negative length to read here, and an [Edge] so made would fault when asked for a point's parameter.
+     */
     private fun requireRoom() {
         val spans =
-            contactEdges.filterKeys { it.first !in openBalls && it.first !in varying && it.first !in openBands && it.first !in varyingRims }
-                .map { (key, edge) -> key.first to edge } +
-                reEnded.toList()
-        val crowded = spans.filter { (_, now) -> now.end - now.start <= tolerance.linear }
+            contacts.filterKeys { it.first !in openBalls && it.first !in varying && it.first !in openBands && it.first !in varyingRims }
+                .map { (key, stretch) -> key.first to stretch } +
+                reEndings.toList()
+        val crowded = spans.filter { (_, now) -> now.length <= tolerance.linear }
         val rimLimits = rims.values.associateWith { it.limit(chosen.toSet()) }
         val crowdedRims = rimLimits.filterValues { it - section.size <= tolerance.linear }.keys
         if (crowded.isEmpty() && crowdedRims.isEmpty()) return
-        val largest = spans.map { (was, now) -> (was.end - was.start) to (now.end - now.start) }
+        val largest = spans.map { (was, now) -> (was.end - was.start) to now.length }
             .filter { (was, now) -> was > now }
             .map { (was, now) -> section.size * was / (was - now) } + rimLimits.values
         fail(
             FailureKind.INVALID_INPUT,
             Message.of(
-                "the ${section.noun} is too large for these edges: the blend runs past ${crowded.size + crowdedRims.size} edges beside it",
+                "the ${section.noun} is too large for these edges: it runs past ${crowded.size + crowdedRims.size} edges beside it",
             ),
             crowded.map { it.first.midpoint } + crowdedRims.map { it.edge.midpoint },
             fix =

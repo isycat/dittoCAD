@@ -20,6 +20,7 @@ import dittocad.model.document.DraftFeature
 import dittocad.model.document.ElementId
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
+import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureDefinition
@@ -79,6 +80,14 @@ sealed interface Selection {
  * those the features of an element and the elements in it made, or a part's.
  */
 fun highlightedFaces(session: Session, selection: Selection): List<FaceKey> {
+    // Asked several times a frame, as the marks, the sizes and the layers are drawn: worked out once for the scene, the
+    // part and the selection as they are.
+    val key = Triple(session.view.shown, session.part, selection)
+    session.view.highlightedLast?.takeIf { it.first == key }?.let { return it.second }
+    return highlightedFacesOf(session, selection).also { session.view.highlightedLast = key to it }
+}
+
+private fun highlightedFacesOf(session: Session, selection: Selection): List<FaceKey> {
     val faces = session.view.shown.faces
     return when (selection) {
         Selection.Empty, is Selection.Edges, is Selection.Vertices -> emptyList()
@@ -86,15 +95,21 @@ fun highlightedFaces(session: Session, selection: Selection): List<FaceKey> {
         is Selection.Mixed -> selection.faces
         is Selection.Body -> faces.filter { it.body == selection.id.value }
         is Selection.Bodies -> selection.ids.mapTo(HashSet()) { it.value }.let { bodies -> faces.filter { it.body in bodies } }
-        is Selection.Feature -> session.part.features.firstOrNull {
-            it.id == selection.id
-        }?.definition?.changesInPlace().orEmpty().let { changed ->
-            faces.filter { face ->
-                makerOf(face.face.name) == selection.id || face.face.name.value in changed || face.face.origins.any { it.value in changed }
+        is Selection.Feature -> session.part.featureOrNull(selection.id)?.definition?.changesInPlace().orEmpty().let { changed ->
+            // What it made found by its index, read once a mesh; only a feature that changes faces in place asks them all.
+            if (changed.isEmpty()) {
+                MadeFaces.of(session.view.shown).of(selection.id).map { it.key }
+            } else {
+                faces.filter { face ->
+                    makerOf(face.face.name) == selection.id || face.face.name.value in changed ||
+                        face.face.origins.any { it.value in changed }
+                }
             }
         }
         is Selection.Element -> session.part.within(selection.id).let { inside ->
-            faces.filter { session.part.features.firstOrNull { feature -> feature.id == makerOf(it.face.name) }?.element in inside }
+            // The features made within it, found once: each face asks of its own maker, never of every feature.
+            val makers = session.part.features.filter { it.element in inside }.mapTo(HashSet()) { it.id }
+            MadeFaces.of(session.view.shown).of(makers).map { it.key }
         }
         is Selection.Part -> faces.filter { session.view.drawing.partOf(it.body) == selection.id }
         is Selection.Rows -> selection.rows.flatMap { highlightedFaces(session, it) }.distinct()
@@ -201,6 +216,7 @@ internal fun FeatureDefinition.changesInPlace(): Set<String> = when (this) {
     is FaceMoveFeature -> setOf(face.value)
     is FaceTurnFeature -> setOf(face.value)
     is FaceConstraintFeature -> setOf(moved.value)
+    is FaceDeleteFeature -> faces.map { it.value }.toSet()
     is ExtrudeFeature, is CodeFeature, is PatternFeature, is MirrorFeature,
     is RevolveFeature, is BlendFeature, is ShellFeature, is PlaneCutFeature,
     is ImportedFeature, is ConstructionFeature, is SketchFeature, is SweepFeature,

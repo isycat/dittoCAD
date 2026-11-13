@@ -24,6 +24,8 @@ kotlin {
         commonTest.dependencies {
             implementation(kotlin("test"))
             implementation(project(":dittocad-model"))
+            // The model's serializable types, which the tests name, are read with their serializers' supertypes.
+            implementation(libs.kotlinx.serialization.json)
         }
     }
 }

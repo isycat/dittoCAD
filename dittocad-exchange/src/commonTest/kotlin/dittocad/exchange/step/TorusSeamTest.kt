@@ -42,7 +42,7 @@ class TorusSeamTest {
         val rising = across(b, c) { s -> (1.0 + 0.3 * s) to (low + (high - low) * s * s) }
         val falling = across(d, a) { s -> (-0.3 + 0.3 * s) to (low + (high - low) * (1 - s) * (1 - s)) }
         val loop = Loop(listOf(Coedge(lowRim, true), Coedge(rising, true), Coedge(highRim, false), Coedge(falling, true)))
-        val seam = seamed(torus, listOf(loop), forward = true, "fillet").seam
+        val seam = seamed(torus, listOf(loop), forward = true).seam
         assertTrue(seam < low || seam > high, "the seam at $seam is off the quarter from $low to $high")
     }
 

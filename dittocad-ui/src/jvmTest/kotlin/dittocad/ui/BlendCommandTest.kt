@@ -46,7 +46,7 @@ class BlendCommandTest {
         assertTrue(workspace.runCommand(Commands.FILLET))
         val blend = session.part.features.last()
         val edge = EdgeReference(FaceReference("F1.side0"), FaceReference("F1.top"))
-        assertEquals(BlendFeature(listOf(edge), "2 mm", BlendShape.FILLET), blend.definition)
+        assertEquals(BlendFeature(listOf(edge), "2 mm", BlendShape.FILLET, chain = true), blend.definition, "following its tangent chain")
         assertEquals(Selection.Feature(blend.id), session.view.selection, "selected, for its size to be set")
         assertEquals(emptyList(), session.evaluation.problems)
         assertEquals("fillet", kindOf(blend))
@@ -77,7 +77,7 @@ class BlendCommandTest {
         assertTrue(workspace.available(Commands.FILLET) && workspace.available(Commands.CHAMFER), "a face is blended as its edges are")
         assertTrue(workspace.runCommand(Commands.FILLET))
         val blend = session.part.features.last().definition as BlendFeature
-        assertEquals(BlendFeature(emptyList(), "2 mm", BlendShape.FILLET, faces = listOf(FaceReference("F1.top"))), blend)
+        assertEquals(BlendFeature(emptyList(), "2 mm", BlendShape.FILLET, faces = listOf(FaceReference("F1.top")), chain = true), blend)
         assertEquals(emptyList(), session.evaluation.problems)
         val rounds = session.evaluation.bodies.getValue(BodyId("F1")).faces.count { it.name.value.startsWith("F2[") }
         assertTrue(rounds >= 4, "a round face for each of the top's four edges: $rounds")

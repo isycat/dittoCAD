@@ -28,7 +28,10 @@ import dittocad.model.document.SnapLink
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.Problem
+import dittocad.model.evaluation.TargetChange
+import dittocad.model.evaluation.TargetsBefore
 import dittocad.numbers.Message
 import dittocad.numbers.Notation
 import dittocad.viewport.Rgb
@@ -51,7 +54,13 @@ fun Session.change(next: Part) = changeDocument(document.updatingPart(active) { 
  * edit's own comes. The state is Compose state, so whatever reads it redraws when it changes, whoever changed it.
  */
 @OptIn(ExperimentalAtomicApi::class)
-class Session(document: Document, title: String, place: String? = null, internal val evaluations: Evaluations = EvaluateNow) {
+class Session(
+    document: Document,
+    title: String,
+    place: String? = null,
+    internal val evaluations: Evaluations = EvaluateNow,
+    opening: OpenStart? = null,
+) {
     /** A document of [part] alone. */
     constructor(part: Part, title: String, place: String? = null, evaluations: Evaluations = EvaluateNow) :
         this(Document.of(part), title, place, evaluations)
@@ -75,6 +84,9 @@ class Session(document: Document, title: String, place: String? = null, internal
     internal var bodiesMeshed = 0
         private set
     internal val featuresComputed: Int get() = evaluator.computations
+
+    /** Where on the model each element that failed, or was refused, was found at work ([workOf]). */
+    internal val works = Works()
     internal val filesRead: Int get() = evaluator.filesRead
 
     // There is no element outside a part: a document without one gets an empty part to work in.
@@ -188,6 +200,10 @@ class Session(document: Document, title: String, place: String? = null, internal
         val notation = Units.onModel
         evaluations.run({ evaluate(opened, previous = null, emptySet(), notation) }) { result ->
             if (asked != revision) return@run
+            opening?.let { open ->
+                val volumes = result.parts.values.sumOf { it.meshes.byBody.size }
+                open.done(OpenTime(open.name, open.read, result.making, result.time - result.making, volumes, open.asked.elapsedNow()))
+            }
             evaluated = result
             evaluating = false
             loading = null
@@ -226,7 +242,9 @@ class Session(document: Document, title: String, place: String? = null, internal
     private var words: Pair<List<String>, List<String>> = emptyList<String>() to emptyList()
 
     private fun worded(): Pair<List<String>, List<String>> {
-        val (before, after, now) = Triple(past, future, here)
+        // A drag under way is no edit yet: the history is worded as it stood when the drag began, so that each step of
+        // the drag words nothing anew.
+        val (before, after, now) = Triple(past, future, gestureStart?.let { Step(it, view.hiding) } ?: here)
         if (wordedFor?.isFor(before, after, now) == true) return words
         words = before.indices.reversed().take(STEPS_LISTED).map { at -> before[at].changeTo(before.getOrNull(at + 1) ?: now) } to
             after.indices.reversed().take(STEPS_LISTED).map { at -> (after.getOrNull(at + 1) ?: now).changeTo(after[at]) }
@@ -396,6 +414,7 @@ class Session(document: Document, title: String, place: String? = null, internal
         val notation = Units.onModel
         running({ evaluate(next, before, drawn, notation) }) { result ->
             if (asked != revision) return@running
+            targetsBefore = targetsAfter(targetsBefore, evaluated.parts, result.parts)
             evaluated = result
             evaluating = false
             if (refusedMaking()) return@running
@@ -417,6 +436,13 @@ class Session(document: Document, title: String, place: String? = null, internal
         set(next) {
             if (next != document) show(next)
         }
+
+    /**
+     * For each part, what its features acted on before edits elsewhere changed it: a cut a moved block now meets, or meets
+     * no more, though nobody edited the cut. Its row says so.
+     */
+    internal var targetsBefore: Map<PartId, TargetsBefore> by mutableStateOf(emptyMap())
+        private set
 
     /** What evaluating part [part] found, and its bodies as the viewport draws them. */
     fun resultOf(part: PartId): PartResult = evaluated.parts[part] ?: unevaluated
@@ -460,7 +486,7 @@ class Session(document: Document, title: String, place: String? = null, internal
             val partName = next.parts.firstOrNull { it.id == drawing.part }?.name ?: drawing.part.value
             drawing.id to MadeDrawing(drawn, SheetLayout.picture(drawn, partName))
         }
-        return Evaluated(parts, start.elapsedNow(), made)
+        return Evaluated(parts, start.elapsedNow(), made, parts.values.fold(Duration.ZERO) { sum, part -> sum + part.making })
     }
 
     /**
@@ -469,7 +495,9 @@ class Session(document: Document, title: String, place: String? = null, internal
      * so an edit meshes only what it changed.
      */
     private fun evaluatePart(document: Document, part: Part, colours: Int, previous: PartResult? = null): PartResult {
+        val making = TimeSource.Monotonic.markNow()
         val evaluated = evaluator.evaluate(document, part.id)
+        val made = making.elapsedNow()
         val before = previous?.meshes?.byBody.orEmpty()
         val kept = previous?.meshes?.sources.orEmpty()
         // What is meshed anew: each body moved from another as that other, once, and each other body itself; all of it
@@ -502,8 +530,18 @@ class Session(document: Document, title: String, place: String? = null, internal
         // Each part's colours start further along the palette, so parts side by side tell apart.
         val painting = Painting(part, evaluated, colours, PALETTE)
         val scene = Scene(evaluated.bodies.entries.map { (id, body) -> painting.sceneBody(id, body, meshes.getValue(body).first) })
-        val refused = meshes.values.flatMap { it.second }
-        return PartResult(part, document.parameters, evaluated.withProblems(refused), scene, colours, Meshes(meshes, sources), painting)
+        // A face that cannot be drawn is named as the user calls it, in the user's words, as every problem is.
+        val refused = meshes.values.flatMap { it.second }.map { Names.inProblem(part, it) }
+        return PartResult(
+            part,
+            document.parameters,
+            evaluated.withProblems(refused),
+            scene,
+            colours,
+            Meshes(meshes, sources),
+            painting,
+            made,
+        )
     }
 
     /**
@@ -533,6 +571,8 @@ class Session(document: Document, title: String, place: String? = null, internal
         internal val meshes: Meshes = Meshes(emptyMap(), emptyMap()),
         /** The colours its volumes are drawn in. */
         internal val painting: Painting = Painting(part, evaluation, colours, PALETTE),
+        /** How long evaluating the part took, its meshing apart. */
+        internal val making: Duration = Duration.ZERO,
     ) {
         internal val inPlace = HashMap<ElementId, Scene>()
         internal val inOperation = HashMap<FeatureId, Scene>()
@@ -562,8 +602,13 @@ class Session(document: Document, title: String, place: String? = null, internal
     /** A drawing as made from its part, [drawn], and as it lies on its sheet, [picture]. */
     class MadeDrawing(val drawn: DrawnDrawing, val picture: SheetPicture)
 
-    /** Every part's result, and how long the run that made them took. */
-    private class Evaluated(val parts: Map<PartId, PartResult>, val time: Duration, val drawings: Map<DrawingId, MadeDrawing> = emptyMap())
+    /** Every part's result, how long the run that made them took, and how much of it went on evaluating them, meshing apart. */
+    private class Evaluated(
+        val parts: Map<PartId, PartResult>,
+        val time: Duration,
+        val drawings: Map<DrawingId, MadeDrawing> = emptyMap(),
+        val making: Duration = Duration.ZERO,
+    )
 
     companion object {
         /** The meshes' chord tolerance in millimetres: how far a drawn surface may stray from the exact one. */
@@ -601,3 +646,17 @@ data class Loading(val meshed: Int, val of: Int?) {
     /** The share done, 0 to 1, or null while there is nothing yet to count. */
     val share: Float? get() = of?.takeIf { it > 0 }?.let { meshed.toFloat() / it }
 }
+
+/** How the volumes [feature] of the part being edited acts on changed with edits elsewhere; null where they did not. */
+internal fun Session.targetChangeOf(feature: FeatureId): TargetChange? = targetsBefore[active]?.changeOf(feature, evaluation)
+
+/** [held], what each part's features acted on before edits elsewhere, after the edit that made [shown] into [next]. */
+private fun targetsAfter(
+    held: Map<PartId, TargetsBefore>,
+    shown: Map<PartId, Session.PartResult>,
+    next: Map<PartId, Session.PartResult>,
+): Map<PartId, TargetsBefore> = next.mapNotNull { (id, now) ->
+    val was = shown[id] ?: return@mapNotNull null
+    val after = (held[id] ?: TargetsBefore()).after(was.part, was.evaluation, now.part, now.evaluation)
+    (id to after).takeUnless { after.isEmpty() }
+}.toMap()

@@ -23,6 +23,7 @@ import dittocad.model.exchange.ReadSketch
 import dittocad.model.exchange.SketchDxf
 import kotlinx.coroutines.channels.Channel
 import kotlin.time.Clock
+import kotlin.time.TimeSource
 
 /** The extension a part's file has. */
 const val PART_EXTENSION = "dittocad"
@@ -179,6 +180,10 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     var opening: Boolean by mutableStateOf(false)
         private set
 
+    /** The name of the file being opened, once it is known, until its tab opens; null otherwise. */
+    var openingName: String? by mutableStateOf(null)
+        private set
+
     fun request(request: FileRequest) {
         if (opening && request.opens) return
         requests.trySend(request)
@@ -194,18 +199,20 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
             performing(request)
         } finally {
             opening = false
+            openingName = null
         }
     }
 
     private suspend fun performing(request: FileRequest) {
+        val asked = TimeSource.Monotonic.markNow()
         // Opening shows it is under way from the moment it is asked for.
         if (request.opens) opening = true
         try {
             when (request) {
-                FileRequest.Open -> files.pick()?.let { show(it) }
-                is FileRequest.OpenRecent -> openRecent(request.place)
-                is FileRequest.OpenAt -> openAt(request.place)
-                is FileRequest.OpenFrom -> show(files.fetch(request.url))
+                FileRequest.Open -> files.pick()?.let { show(it, TimeSource.Monotonic.markNow()) }
+                is FileRequest.OpenRecent -> openRecent(request.place, asked)
+                is FileRequest.OpenAt -> openAt(request.place, asked)
+                is FileRequest.OpenFrom -> show(files.fetch(request.url), asked)
                 is FileRequest.Save -> if (save(request.session, request.ask, request.form, request.withDocument) &&
                     request.thenClose
                 ) {
@@ -220,9 +227,9 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         }
     }
 
-    private suspend fun openRecent(place: String) {
+    private suspend fun openRecent(place: String, asked: TimeSource.Monotonic.ValueTimeMark) {
         try {
-            openAt(place)
+            openAt(place, asked)
         } catch (failed: FileFailure) {
             remember(place, keep = false)
             throw failed
@@ -230,10 +237,10 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     }
 
     /** The file at [place], shown in its tab where it is open already. */
-    private suspend fun openAt(place: String) {
+    private suspend fun openAt(place: String, asked: TimeSource.Monotonic.ValueTimeMark) {
         val placed = files as? PlacedFiles ?: return
         workspace.documents.firstOrNull { it.place == place }?.let { open -> return workspace.show(Tab.Part(open)) }
-        show(placed.read(place))
+        show(placed.read(place), asked)
     }
 
     private suspend fun save(session: Session, ask: Boolean, form: FileForm?, withDocument: Boolean = false): Boolean {
@@ -328,7 +335,9 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         throw FileFailure("$name could not be read as DXF: ${unreadable.message}", unreadable)
     }
 
-    private suspend fun show(file: OpenedFile) {
+    /** [file] opened in a tab of its own, as asked for at [asked]: the workspace is told how long it took ([Workspace.opened]). */
+    private suspend fun show(file: OpenedFile, asked: TimeSource.Monotonic.ValueTimeMark) {
+        openingName = file.name
         var notice: String? = null
         val (document, place) = when (file.form) {
             FileForm.PART -> try {
@@ -365,7 +374,9 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         }
         // The new tab shows how its making and meshing go from here.
         opening = false
-        val session = Session(document, file.name, place, workspace.evaluations)
+        openingName = null
+        val opening = OpenStart(file.name, asked, asked.elapsedNow(), workspace.opened)
+        val session = Session(document, file.name, place, workspace.evaluations, opening)
         // A document of several parts opens as a whole; one of a single part opens in that part.
         if (session.document.parts.size > 1) session.view.enterPart(null)
         workspace.open(session)

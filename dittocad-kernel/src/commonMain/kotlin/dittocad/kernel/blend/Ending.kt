@@ -22,7 +22,10 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
 import kotlin.math.PI
 
-/** What a blend along [edge] between [first] and [second] offers its ends: its contact on each face, its surface and its size. */
+/**
+ * What a blend along [edge] between [first] and [second] offers its ends: its contact on each face, its surface and its
+ * size, and whether it is [flat], a chamfer, or round.
+ */
 internal class Ending(
     val edge: Edge,
     val first: Face,
@@ -30,17 +33,26 @@ internal class Ending(
     val contactOn: (Face) -> Curve,
     val surface: Surface,
     val size: Double,
+    val flat: Boolean = false,
 )
 
-internal val Rim.ending: Ending get() = Ending(edge, plane, wall, { if (it === plane) planeCircle else wallCircle }, surface, size)
+internal val Rim.ending: Ending get() = Ending(edge, plane, wall, {
+    if (it ===
+        plane
+    ) {
+        planeCircle
+    } else {
+        wallCircle
+    }
+}, surface, size, section is Section.Flat)
 
 internal val RollingBall.ending: Ending get() = Ending(edge, first, second, ::contactOn, surface, size)
 
-internal val Sweep.ending: Ending get() = Ending(edge, forward, backward, ::contact, surface, section.size)
+internal val Sweep.ending: Ending get() = Ending(edge, forward, backward, ::contact, surface, section.size, section is Section.Flat)
 
 internal val VaryingSweep.ending: Ending get() = Ending(edge, forward, backward, ::contact, surface, size)
 
-internal val ChamferBand.ending: Ending get() = Ending(edge, first, second, ::contactOn, surface, distance)
+internal val ChamferBand.ending: Ending get() = Ending(edge, first, second, ::contactOn, surface, distance, flat = true)
 
 internal val VaryingRim.ending: Ending get() = Ending(edge, plane, wall, ::contactOn, surface, size)
 
@@ -69,6 +81,7 @@ internal fun cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: Li
             "a blend ending where its edge runs on smoothly into an edge not blended is not built yet",
             listOf(vertex.position),
             faces.map(Face::name),
+            remedy = "blend the edges it runs on into as well: the whole tangent chain",
         )
     }
     val between = { a: Face, b: Face ->
@@ -111,7 +124,7 @@ private fun capCurve(ending: Ending, cutter: Surface, ends: Pair<Vec3, Vec3>, to
 }
 
 /** Where [curve] crosses [surface] nearest [near]: over a whole turn of a closed curve, or within [size] times a reach of [near]. */
-private fun crossingNear(curve: Curve, surface: Surface, near: Vec3, size: Double, tolerance: Tolerance): Vec3 {
+internal fun crossingNear(curve: Curve, surface: Surface, near: Vec3, size: Double, tolerance: Tolerance): Vec3 {
     val reach = curve.parameter(near).let { it - size * CROSSING_REACH to it + size * CROSSING_REACH }
     // A contact round a spiral of centres runs only as far as the spiral does.
     val spiral = ((curve as? ContactCurve)?.spine as? ConicalSpiral)?.span

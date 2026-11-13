@@ -9,7 +9,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration
 
 /**
  * The desktop's engine thread: the UI thread never waits longer than a frame, and only the latest result is shown. The
@@ -20,7 +19,7 @@ class EngineThreadTest {
     // What the engine hands to the UI thread, and the engine's work not yet run: each runs when the test says.
     private val handed = ArrayDeque<() -> Unit>()
     private val waiting = ArrayDeque<Runnable>()
-    private val engine = EngineThread(deliver = handed::addLast, patience = Duration.ZERO, engine = Executor(waiting::addLast))
+    private val engine = EngineThread(deliver = handed::addLast, engine = Executor(waiting::addLast))
 
     /** Runs the engine's work in the order it was asked for, and what that work asks for in turn. */
     private fun runEngine() {
@@ -33,8 +32,8 @@ class EngineThreadTest {
     }
 
     @Test
-    fun aResultReadyWithinThePatienceIsShownBeforeTheEditReturns() {
-        val atOnce = EngineThread(deliver = handed::addLast, patience = Duration.ZERO, engine = Executor(Runnable::run))
+    fun aResultDoneBeforeTheRunReturnsIsShownAtOnce() {
+        val atOnce = EngineThread(deliver = handed::addLast, engine = Executor(Runnable::run))
         var shown: Int? = null
         atOnce.run({ 42 }) { shown = it }
         assertEquals(42, shown)
@@ -43,7 +42,7 @@ class EngineThreadTest {
 
     @Test
     fun aDragsStepNeverHoldsTheUiThreadEvenWhenItsResultIsReadyAtOnce() {
-        val atOnce = EngineThread(deliver = handed::addLast, patience = Duration.ZERO, engine = Executor(Runnable::run))
+        val atOnce = EngineThread(deliver = handed::addLast, engine = Executor(Runnable::run))
         var shown: Int? = null
         atOnce.runApart({ 42 }) { shown = it }
         assertNull(shown, "handed over, not waited for")

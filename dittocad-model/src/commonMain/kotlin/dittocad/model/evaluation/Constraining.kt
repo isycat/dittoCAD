@@ -1,5 +1,6 @@
 package dittocad.model.evaluation
 
+import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Cylinder
@@ -40,8 +41,8 @@ internal class Constraining(private val part: Part, private val tolerance: Toler
                 FaceConstraintKind.COINCIDENT -> apart(definition, body, flat(face), flat(held), 0.0)
                 FaceConstraintKind.CONCENTRIC -> concentric(definition, body, round(face), round(held))
                 FaceConstraintKind.TANGENT -> tangent(definition, body, face, held)
-                FaceConstraintKind.RADIUS -> sized(body, round(face), size)
-                FaceConstraintKind.DIAMETER -> sized(body, round(face), size / 2.0)
+                FaceConstraintKind.RADIUS -> sized(body, face, size)
+                FaceConstraintKind.DIAMETER -> sized(body, face, size / 2.0)
             }
         }
     }
@@ -50,6 +51,30 @@ internal class Constraining(private val part: Part, private val tolerance: Toler
     private fun concentric(definition: FaceConstraintFeature, body: Body, face: Face, held: Face): Body {
         val (axis, heldAxis) = (face.surface as Cylinder).frame to (held.surface as Cylinder).frame
         if (!along(axis.z, heldAxis.z)) notParallel(definition, face, held, "so no one axis runs through both")
+        // Two holes of one body on one axis, the narrower running no further along it than the wider: it would lie
+        // wholly inside the other, its wall hanging in the other's space (report 385).
+        val (narrow, wide) = listOf(face, held).sortedBy { (it.surface as Cylinder).radius }
+        fun isHole(wall: Face) = wall.edges.first().midpoint.let { at ->
+            val axisOf = (wall.surface as Cylinder).frame
+            wall.normalAt(at) dot across(at - axisOf.origin, axisOf.z) < 0.0
+        }
+        fun reach(wall: Face) = wall.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.map { it dot axis.z }
+        val within = reach(narrow).let { inner ->
+            reach(wide).let {
+                inner.min() >= it.min() - tolerance.linear &&
+                    inner.max() <= it.max() + tolerance.linear
+            }
+        }
+        val holes = isHole(face) && isHole(held)
+        if (body.faces.any { it.name == held.name } && holes && within) {
+            refuse(
+                Problem(
+                    "${name(definition.moved)} on the axis of ${name(definition.held)} would lie wholly inside the wider hole",
+                    faces = listOf(face.name, held.name),
+                    remedy = "hold it on another axis, or remove the narrower hole",
+                ),
+            )
+        }
         return shifted(body, face, across(heldAxis.origin - axis.origin, axis.z))
     }
 
@@ -113,12 +138,24 @@ internal class Constraining(private val part: Part, private val tolerance: Toler
         return shifted(body, face, apart.normalized() * (cylinder.radius + heldCylinder.radius - apart.length))
     }
 
-    /** Round [face] of [body] made [radius] across from its axis: its wall moved out or in, the way that takes. */
+    /**
+     * Round [face] of [body] made [radius]: a fillet, found as one on any solid, made anew at it with the chain it runs on
+     * into; any other round face, a hole's or a boss's wall, moved out or in from its axis, the way that takes.
+     */
     private fun sized(body: Body, face: Face, radius: Double): Body {
-        val cylinder = face.surface as Cylinder
         if (radius <= tolerance.linear) {
             refuse(Problem("a round face needs a size above nothing", faces = listOf(face.name), remedy = "ask for a size above 0"))
         }
+        Rounds.roundOf(body, face.name, tolerance)?.let { fillet ->
+            return if (abs(radius - fillet.radius) <=
+                tolerance.linear
+            ) {
+                body
+            } else {
+                kernel(face, Rounds.resize(body, face.name, radius, tolerance))
+            }
+        }
+        val cylinder = round(face).surface as Cylinder
         val on = face.edges.first().midpoint
         val outward = across(on - cylinder.frame.origin, cylinder.frame.z).normalized()
         // A hole's wall faces its axis, a boss's away from it: moved out, the one grows and the other narrows.
@@ -204,7 +241,7 @@ internal class Constraining(private val part: Part, private val tolerance: Toler
         Problem(
             "${name(FaceReference(face.name.value))} is not round: this holds round faces",
             faces = listOf(face.name),
-            remedy = "pick a round face, a hole or a boss",
+            remedy = "pick a round face: a hole, a boss or a fillet",
         ),
     )
 
@@ -226,4 +263,4 @@ private fun side(value: Double): Double = if (value < 0.0) -1.0 else 1.0
 
 private fun dittocad.kernel.topology.Edge.direction(): Vec3 = (endVertex.position - startVertex.position).normalized()
 
-private const val RESTORE = "constrain faces the part has, or restore the feature that made this one"
+private const val RESTORE = "constrain faces the part has, or restore the element that made this one"

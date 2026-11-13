@@ -2,6 +2,7 @@ package dittocad.model.document
 
 import dittocad.code.Frontend
 import dittocad.code.extrusions
+import dittocad.code.revolutions
 import dittocad.code.units.Quantity
 
 /** A part with one feature converted between its visual and its code form, or why it was not. */
@@ -25,8 +26,8 @@ fun Part.converting(feature: FeatureId, scripts: Frontend, values: Map<String, Q
     }
     val clash = converted.parameters.firstOrNull { added -> parameters.any { it.name == added.name } }
     val code = converted.definition as? CodeFeature ?: original.definition as CodeFeature
-    val volume = scripts.run(code.source, values).valueOrNull()?.declarations?.bodies?.singleOrNull()
-    val made = volume?.solid?.extrusions?.singleOrNull()?.name
+    val volume = scripts.structureOf(code.source, values).valueOrNull()?.declarations?.bodies?.singleOrNull()
+    val made = volume?.solid?.let { solid -> (solid.extrusions.map { it.name } + solid.revolutions.map { it.name }).singleOrNull() }
     return when {
         clash != null -> FeatureConversion.Refused("the part already has a parameter named ${clash.name}")
         volume == null || made == null -> FeatureConversion.Refused("the script does not run as one volume")
@@ -40,7 +41,6 @@ fun Part.converting(feature: FeatureId, scripts: Frontend, values: Map<String, Q
 private fun otherFormOf(original: Feature, scripts: Frontend, values: Map<String, Quantity>): Conversion =
     when (val definition = original.definition) {
         is CodeFeature -> when {
-            definition.inputs.isNotEmpty() -> Conversion.NotConvertible("a script that reads faces has no visual form")
             definition.origin != AT_ORIGIN -> Conversion.NotConvertible("a script placed at an origin of its own has no visual form yet")
             else -> Conversions(scripts).toVisual(definition, values)
         }

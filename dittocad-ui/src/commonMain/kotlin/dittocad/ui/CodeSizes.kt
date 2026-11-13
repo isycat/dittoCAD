@@ -82,7 +82,7 @@ internal fun Session.codeFaceHandlesOf(feature: FeatureId): List<Handle> {
     val script = evaluation.scripts[feature] ?: return emptyList()
     val dragged = evaluation.scriptHandles[feature].orEmpty().mapNotNull { it.control }.toSet()
     val exact = evaluation.parameters.exact
-    return view.shown.faces.filter { makerOf(it.face.name) == feature && toolOf(it.body) == null }.mapNotNull { face ->
+    return MadeFaces.of(view.shown).of(feature).map { it.key }.filter { toolOf(it.body) == null }.mapNotNull { face ->
         val extrusion = extrusionOf(face, feature, script)
         val middle = view.shown.meshOf(face)?.let { middleOf(face.face, it) } ?: return@mapNotNull null
         val (size, axis) = extrusion?.let { sizeMovedBy(face, it.plane, face.face.normalAt(middle)) } ?: return@mapNotNull null
@@ -140,7 +140,7 @@ private fun measureOf(size: Annotation, axes: Triple<Vec3, Vec3, Vec3>): Pair<Si
 internal fun Session.codeSizes(feature: FeatureId, ownOf: (FaceKey) -> List<Annotation>, visible: (Vec3) -> Boolean): List<DrivenSize> {
     if (evaluation.scripts[feature] == null) return emptyList()
     val towards = view.camera.facing
-    val faces = view.shown.faces.filter { makerOf(it.face.name) == feature && toolOf(it.body) == null }
+    val faces = MadeFaces.of(view.shown).of(feature).map { it.key }.filter { toolOf(it.body) == null }
     val found = faces.flatMap { face ->
         ownOf(face).mapNotNull { size -> codeDriven(face, size)?.let { it to face } }
     }

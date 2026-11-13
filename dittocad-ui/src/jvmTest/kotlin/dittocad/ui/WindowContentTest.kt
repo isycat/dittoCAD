@@ -14,6 +14,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -132,12 +133,13 @@ class WindowContentTest {
     }
 
     @Test
-    fun selectingAVolumeShowsItsDefinitionAndWhyEachBodyIsATarget() = uiTest {
+    fun selectingACutShowsItsDefinitionAndASwitchForEachVolumeItCuts() = uiTest {
         val workspace = workspace()
         setContent { App(workspace) }
         onAllNodesWithTag(VOLUME_ROW)[2].performClick()
         assertEquals(Selection.Feature(FeatureId("F3")), workspace.front?.view?.selection)
-        onAllNodesWithText("overlaps").assertCountEquals(2)
+        onNodeWithTag("$ACTS_ON:F1").assertIsOn()
+        onNodeWithTag("$ACTS_ON:F2/block").assertIsOn()
         onNodeWithTag("$NUMBER_FIELD:Radius").assertTextContains("hole", substring = true)
         onNodeWithTag("$NUMBER_FIELD:Radius").assertTextContains("= 8 mm", substring = true)
     }
@@ -280,7 +282,8 @@ class WindowContentTest {
         waitForIdle()
         val listed = checkNotNull(session.view.through).picks
         assertTrue(listed.size >= 2, "the top and what is under it: $listed")
-        assertEquals(Selection.Empty, session.view.selection, "letting go picks nothing")
+        // Letting go is a click as any other (owner report 394): the top is picked, and the list stays to pick through.
+        assertEquals(selectionOf(listed[0]), session.view.selection, "letting go picks what a click picks")
         onNodeWithTag("$THROUGH:1").performMouseInput { moveTo(center) }
         assertEquals(selectionOf(listed[1]), session.view.pointing, "pointing at an entry lights it")
         onNodeWithTag("$THROUGH:1").performClick()

@@ -190,7 +190,7 @@ data class Projected(val pixel: Vec2, val depth: Double)
 /**
  * As it is, or locked to look straight along the axis nearest the way it looks, turned about [pivot]: where, with ortho
  * faces, coming face-on by orbiting makes the view parallel and it looks no further than [Camera.faceOnWithin] off that
- * axis. The pivot stays where it is on the screen but for the change to a parallel view.
+ * axis. The pivot stays where it is on the screen and as large as it was.
  */
 fun Camera.lockedAbout(pivot: Vec3): Camera {
     val locks = projection == Projection.PERSPECTIVE_WITH_ORTHO_FACES && orthoWhenFaceOn && offAxis <= faceOnWithin
@@ -198,7 +198,13 @@ fun Camera.lockedAbout(pivot: Vec3): Camera {
     val square = turnedTo(nearestAxis(facing))
     // The shorter way round to the axis's bearing.
     val yawBy = (square.yaw - yaw).let { it - FULL_TURN * round(it / FULL_TURN) }
-    return orbitedAbout(pivot, yawBy, square.pitch - pitch)
+    val locked = orbitedAbout(pivot, yawBy, square.pitch - pitch)
+    // A parallel view shows everything at the size the view in perspective shows what lies as far off as its target.
+    // The target may lie far before or behind what is turned about, as after zooming towards the pointer, and the model
+    // would jump to another size as the view locks (owner report 393). From the same eye, looking the same way, the
+    // target is taken as far off as the pivot: in perspective nothing changes, and locked the pivot keeps its size.
+    val depth = (pivot - locked.eye) dot locked.forward
+    return if (depth > 0.0) locked.copy(target = locked.eye + locked.forward * depth, distance = depth) else locked
 }
 
 private const val FULL_TURN = 2 * PI

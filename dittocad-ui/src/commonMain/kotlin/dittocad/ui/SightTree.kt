@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import dittocad.kernel.math.Vec3
+import dittocad.viewport.Halving
 import dittocad.viewport.Ray
 import kotlin.math.max
 import kotlin.math.min
@@ -95,18 +96,12 @@ internal class SightTree(private val lows: DoubleArray, private val highs: Doubl
         if (until - from > LEAF) {
             // Halved along its longest side, by the items' middles.
             val axis = (0 until AXES).maxBy { box.second[it] - box.first[it] }
-            val middle = { item: Int -> lows[item * AXES + axis] + highs[item * AXES + axis] }
-            order.sortRange(from, until, middle)
+            Halving(lows, highs).halve(order, from, until, axis)
             val half = (from + until) / 2
             build(from, half)
             growingSeconds[node] = build(half, until)
         }
         return node
-    }
-
-    private fun IntArray.sortRange(from: Int, until: Int, key: (Int) -> Double) {
-        val sorted = copyOfRange(from, until).sortedBy(key)
-        sorted.forEachIndexed { index, item -> this[from + index] = item }
     }
 
     private fun square(x: Double) = x * x

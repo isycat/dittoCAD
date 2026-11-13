@@ -72,7 +72,7 @@ data class Parabola(val start: Vec3, val control: Vec3, val end: Vec3) : Curve {
 }
 
 /** The real roots of t³ + a t² + b t + c, by the trigonometric method where there are three and Cardano's where there is one. */
-private fun cubicRoots(a: Double, b: Double, c: Double): List<Double> {
+internal fun cubicRoots(a: Double, b: Double, c: Double): List<Double> {
     val shift = a / 3.0
     val p = b - a * a / 3.0
     val q = 2.0 * a * a * a / 27.0 - a * b / 3.0 + c

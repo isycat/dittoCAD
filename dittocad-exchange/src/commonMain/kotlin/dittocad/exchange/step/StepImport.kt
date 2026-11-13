@@ -16,6 +16,7 @@ import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.transposed
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -28,6 +29,7 @@ import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.transformed
+import dittocad.kernel.topology.withEdgesOnTheirFaces
 import dittocad.numbers.Message
 import kotlin.math.abs
 import kotlin.math.tan
@@ -50,8 +52,8 @@ class ImportedSolid(
 /**
  * Reads the solids of a STEP file (AP203, AP214 or AP242): every manifold B-rep, with its voids, in millimetres whatever
  * unit the file was written in. Faces on planes, cylinders, cones, spheres and tori are read as they are; an edge on a
- * line, circle or ellipse too, and an edge on a B-spline between two such faces as the curve where their surfaces meet,
- * the branch the B-spline follows. Geometry the kernel cannot hold yet, B-spline surfaces among it, fails with the entity
+ * line, circle, ellipse or B-spline too, and a B-spline between two such faces that strays from them further than
+ * [LOOSEST_FIT] as the curve where their surfaces meet, the branch the B-spline follows. Geometry the kernel cannot hold yet, B-spline surfaces among it, fails with the entity
  * it is in named.
  */
 object StepImport {
@@ -91,7 +93,7 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
     private var accuracy = 0.0
     private val vertices = HashMap<Int, Vertex>()
     private val edges = HashMap<Int, Edge>()
-    private val surfaces = HashMap<Int, Surface>()
+    private val surfaces = HashMap<Int, StepSwept.Swept>()
 
     /** The file's solids, in the order it numbers them; a file of none says what it holds instead. */
     private fun solidEntities(): List<StepEntity> {
@@ -125,7 +127,8 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
             } else {
                 emptyList()
             }
-            val body = Body(outer + voids)
+            // A writer's loose fit of an edge where two faces meet is laid on the curve they meet in, as another kernel's import fixes it.
+            val body = Body(outer + voids).withEdgesOnTheirFaces(tolerance)
             // A solid's own accuracy is known once its faces' edges are gauged, which the check does on its way.
             val worked = { read: Body ->
                 Tolerance(
@@ -178,24 +181,32 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
      */
     private fun shell(shell: StepEntity, solid: String, turned: Boolean): List<Face> {
         val names = HashSet<String>()
-        return shell.attributes()[1].items().mapIndexedNotNull { index, reference ->
+        return shell.attributes()[1].items().flatMapIndexed { index, reference ->
             try {
-                face(file[reference], solid, index, names, turned)
+                faces(file[reference], solid, index, names, turned)
             } catch (unreadable: StepException) {
                 unread.getOrPut(solid) { ArrayList() } += Finding(Message.of("a face is not read: ") + unreadable.said)
-                null
+                emptyList()
             } catch (failed: IllegalArgumentException) {
                 // The kernel refused what the face asked of it: the face is not read, and the kernel's words say why.
                 val id = (reference as? StepValue.Reference)?.id
                 unread.getOrPut(solid) { ArrayList() } += Finding("face #$id is not read: ${failed.message}")
-                null
+                emptyList()
             }
         }
     }
 
-    private fun face(face: StepEntity, solid: String, index: Int, names: MutableSet<String>, turned: Boolean): Face {
+    /**
+     * [read], or where it is a B-spline surface closed along v alone, it turned closed along u, where the kernel follows a
+     * face round, and whether it was: turned so, its normal runs the other way, and the face with it.
+     */
+    private fun turnedRound(read: Surface): Pair<Surface, Boolean> =
+        if (read is BSplineSurface && closedAlongVAlone(read)) read.transposed() to true else read to false
+
+    private fun faces(face: StepEntity, solid: String, index: Int, names: MutableSet<String>, turned: Boolean): List<Face> {
         val (nameValue, bounds, surfaceValue, sense) = face.attributes("ADVANCED_FACE")
-        val shared = surfaces.getOrPut(file[surfaceValue].id) { surface(file[surfaceValue]) }
+        val read = surfaces.getOrPut(file[surfaceValue].id) { surface(file[surfaceValue]) }
+        val (shared, across) = turnedRound(read.surface)
         val bounded = bounds.items().mapNotNull { reference ->
             val bound = file[reference]
             val (_, loopValue, orientation) = bound.attributes()
@@ -208,16 +219,24 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
             if (orientation.flag() != turned) loop else loop.reversed()
         }
         val name = nameValue.label().ifBlank { "$solid.face$index" }.let { unique(it, names) }
-        val forward = sense.flag() != turned
+        val forward = ((sense.flag() != turned) != across) != read.turned
         // The kernel's B-spline faces keep a seam used both ways, as the file writes it; its analytic faces hold none.
         val loops = if (shared is BSplineSurface) bounded else withoutSeams(bounded)
-        val surface = when (shared) {
-            is Torus -> seamed(shared, loops, forward, "$name of $solid")
-            is Sphere -> poled(shared, loops, forward)
-            else -> shared
+        val colour = colours[face.id]
+        // A whole sphere or torus, its seams or a lone point at its pole all its bounds, is held as two halves, the second
+        // named after the first: the kernel's faces hold no seam, and a face with no loop at all is no face.
+        val parts = loops.takeIf { it.isEmpty() }?.let { halves(shared, forward) }?.let { two ->
+            two.mapIndexed { half, halfLoops -> (if (half == 0) name else unique("$name.half", names)) to halfLoops }
         }
-        colours[face.id]?.let { faceColours.getOrPut(solid) { HashMap() }[FaceName(name)] = it }
-        return Face(surface, forward, loops, FaceName(name))
+        return (parts ?: listOf(name to loops)).map { (partName, partLoops) ->
+            val surface = when (shared) {
+                is Torus -> if (parts == null) seamed(shared, partLoops, forward) else shared
+                is Sphere -> if (parts == null) poled(shared, partLoops, forward) else shared
+                else -> shared
+            }
+            colour?.let { faceColours.getOrPut(solid) { HashMap() }[FaceName(partName)] = it }
+            Face(surface, forward, partLoops, FaceName(partName))
+        }
     }
 
     /**
@@ -262,15 +281,28 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
             period != null && start === end -> curve.parameter(start.position).let { Edge(curve, it, it + period, start, end) }
             // A closed B-spline runs once round its knots' span, from where it starts to where it ends, the same point.
             curve is BSplineCurve && start === end -> Edge(curve, curve.from, curve.to, start, end)
-            else -> upFrom(start, end).let { (from, to) ->
-                if (to >=
-                    from
-                ) {
-                    Edge(curve, from, to, start, end)
-                } else {
-                    Edge(curve, to, from, end, start)
-                }
+            else -> upFrom(start, end).let { roundTheJoin(curve, start, end, it) }.let { (from, to) ->
+                if (to >= from) Edge(curve, from, to, start, end) else Edge(curve, to, from, end, start)
             }
+        }
+    }
+
+    /**
+     * [found], the parameters of [start] and [end] on [curve], with a vertex where a B-spline ends where it starts read
+     * at the end the edge's sense says: the curve's start for the edge's first vertex, its end for the last. The point is
+     * at both, and the nearer parameter is either: an edge up the last eighth of a hole's rim to that point, read as
+     * coming down from it, ran the other seven eighths, the wrong way round the hole.
+     */
+    private fun roundTheJoin(curve: Curve, start: Vertex, end: Vertex, found: Pair<Double, Double>): Pair<Double, Double> {
+        val (from, to) = found
+        if (curve !is BSplineCurve || to >= from) return found
+        val near = maxOf(tolerance.linear, accuracy)
+        val join = curve.point(curve.from)
+        return when {
+            join.distanceTo(curve.point(curve.to)) > near -> found
+            end.position.distanceTo(join) <= near -> from to curve.to
+            start.position.distanceTo(join) <= near -> curve.from to to
+            else -> found
         }
     }
 
@@ -292,7 +324,43 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
         else -> throw StepException("#${entity.id}: an edge on a ${described(entity)} is not read yet")
     }
 
-    private fun surface(entity: StepEntity): Surface {
+    /** The surface [entity] is, with whether its normal runs against the one the file defines ([StepSwept.Swept]). */
+    private fun surface(entity: StepEntity): StepSwept.Swept = when (entity.type) {
+        "SURFACE_OF_LINEAR_EXTRUSION" -> sweptAttributes(entity).let { (_, profile, vector) ->
+            val (_, orientation, magnitude) = file[vector].attributes("VECTOR")
+            StepSwept.extrusion(curve(file[profile], entity), direction(file[orientation]) * length(magnitude), reach)
+        }
+        "SURFACE_OF_REVOLUTION" -> sweptAttributes(entity).let { (_, profile, axis) ->
+            val (_, location, along) = file[axis].attributes("AXIS1_PLACEMENT")
+            val direction = along.takeUnless { it == StepValue.Unset }?.let { direction(file[it]) } ?: Vec3.Z
+            StepSwept.revolution(curve(file[profile], entity), point(file[location]), direction, reach)
+        }
+        else -> StepSwept.Swept(elementary(entity), false)
+    }
+
+    /** A swept surface's name, the curve it sweeps and how: refused, named, where the file writes fewer. */
+    private fun sweptAttributes(entity: StepEntity): List<StepValue> = entity.attributes().also {
+        if (it.size < SWEPT_ATTRIBUTES) {
+            throw StepException("#${entity.id}: a ${entity.type.lowercase()} with ${it.size} attributes, not $SWEPT_ATTRIBUTES")
+        }
+    }
+
+    /**
+     * How far the file's solids reach along a line: between the parameters of the line where its vertices lie, and as
+     * far again each way, at least a millimetre: no face passes that, however its edges bulge between its vertices.
+     */
+    private val reach = StepSwept.Reach { origin, direction ->
+        val unit = direction dot direction
+        val along = vertexPoints.map { ((it - origin) dot direction) / unit }
+        val (low, high) = (along.minOrNull() ?: 0.0) to (along.maxOrNull() ?: 0.0)
+        val margin = maxOf((high - low) / 2, 1.0 / kotlin.math.sqrt(unit))
+        (low - margin)..(high + margin)
+    }
+
+    /** Every vertex the file places, in the units of the solid being read. */
+    private val vertexPoints: List<Vec3> by lazy { file.ofType("VERTEX_POINT").map { point(file[it.attributes("VERTEX_POINT")[1]]) } }
+
+    private fun elementary(entity: StepEntity): Surface {
         if (StepSplines.isSurface(entity)) return StepSplines.surface(entity, file, scale)
         if (entity.records.size > 1) throw StepException("#${entity.id}: a face on a ${described(entity)} is not read yet")
         val attributes = entity.attributes()
@@ -430,6 +498,9 @@ private const val ORIENTED_ORIENTATION = 4
 /** An elementary surface's size after its name and placement (a radius), and its second (a minor radius, a cone's angle). */
 private const val SIZE = 2
 private const val SECOND_SIZE = 3
+
+/** A swept surface's name, its curve and its vector or axis. */
+private const val SWEPT_ATTRIBUTES = 3
 
 /** A representation's name, items and context. */
 private const val REPRESENTATION_ATTRIBUTES = 3

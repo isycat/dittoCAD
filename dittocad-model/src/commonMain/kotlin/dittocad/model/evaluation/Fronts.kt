@@ -1,0 +1,80 @@
+package dittocad.model.evaluation
+
+import dittocad.model.document.ElementId
+import dittocad.model.document.Extent
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.Feature
+import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
+import dittocad.model.document.SketchDefinition
+
+/**
+ * What was last made of what an element or a level holds, kept while it is asked of the same again, which is told by
+ * looking at the thing itself before anything is read out of it: asked again of the same, nothing is made.
+ */
+internal class Kept<K : Any, V : Any> {
+    private class Entry<K, V>(val of: K, val made: V)
+
+    private val last = HashMap<Any, Entry<K, V>>()
+
+    /** How many times it was made anew rather than kept, over this one's life. */
+    var made = 0
+        private set
+
+    /** What [make] makes of [of] for [owner]: what it made last time where [of] is what it was then. */
+    fun of(owner: Any, of: K, make: () -> V): V {
+        last[owner]?.takeIf { it.of == of }?.let { return it.made }
+        made++
+        return make().also { last[owner] = Entry(of, it) }
+    }
+
+    /** Forgets every owner but those [kept], once they are most of what is held. */
+    fun keepFor(count: Int, kept: (Any) -> Boolean) {
+        if (last.size > 2 * count + SPARE) last.keys.retainAll(kept)
+    }
+
+    private companion object {
+        const val SPARE = 16
+    }
+}
+
+/** The key written out from [parts] for [owner], each as it prints with a bar between: the one kept where they are what they were. */
+internal fun Kept<List<Any?>, String>.written(owner: Any, parts: List<Any?>): String = of(owner, parts) { parts.joinToString("|") }
+
+/**
+ * What a part's evaluator reads off its elements before it can look anything up, kept between evaluations: the names
+ * each definition's sizes read, what each element depends on, and the cache keys of every sketch, element and level,
+ * each kept with the parts it was built from. An evaluation builds a key again only where one of its parts is another,
+ * so what an edit costs before anything is computed does not grow with how long every other definition is written out
+ * (owner report 276): a key is the whole definition as text, and building and hashing one for each element was most of
+ * what was left of an evaluation that changes nothing.
+ */
+internal class Fronts {
+    val names = Kept<FeatureDefinition, Set<String>>()
+    val sketchNames = Kept<SketchDefinition, Set<String>>()
+    private val read = Kept<FeatureDefinition, List<FeatureId>>()
+    val sketchKeys = Kept<List<Any?>, String>()
+    val stepKeys = Kept<List<Any?>, String>()
+    val levelKeys = Kept<List<Any?>, String>()
+
+    /**
+     * The names, among [features], of what [feature] reads and so names in what it says, in the order of their ids: what
+     * it depends on, the sketches it sweeps and the plane it runs up to. A part of its key, so a rename of one of them
+     * computes it again and what it says names that one as the user now calls it.
+     */
+    fun namesOf(features: Map<FeatureId, Feature>, feature: Feature): List<String?> = read.of(feature.id, feature.definition) {
+        val upTo = ((feature.definition as? ExtrudeFeature)?.extent as? Extent.UpTo)?.plane
+        (feature.dependencies() + feature.definition.sketchesRead + listOfNotNull(upTo)).sorted()
+    }.map { features[it]?.name }
+
+    /** How many cache keys were built rather than kept, over this one's life. */
+    val keysBuilt: Int get() = sketchKeys.made + stepKeys.made + levelKeys.made
+
+    /** Forgets what [part] no longer holds, once that is most of what is kept. */
+    fun keepFor(part: Part) {
+        val steps = { owner: Any -> owner is FeatureId && part.featureOrNull(owner) != null }
+        listOf(names, sketchNames, read, sketchKeys, stepKeys).forEach { it.keepFor(part.features.size, steps) }
+        levelKeys.keepFor(part.elements.size) { owner -> owner is ElementId && owner in part.elementsById }
+    }
+}

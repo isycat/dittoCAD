@@ -78,6 +78,7 @@ import dittocad.viewport.Scene
 import dittocad.viewport.annotate
 import dittocad.viewport.lockedAbout
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.exp
@@ -91,6 +92,7 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection) -> Unit, modifier: Modifier = Modifier) {
+    SideEffect { PanelWork.seen("Viewport") }
     val colors = MaterialTheme.colorScheme
     val grips = remember(session) { HandleGrips() }
     FlushEachFrame(session.view.handleFrames)
@@ -115,6 +117,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val pickables = remember(shown) { lastPicks.pickablesOf(shown) }
         // What the pointer looks things up in, made off the window's thread as the scene arrives.
         LaunchedEffect(pickables) { withContext(Dispatchers.Default) { pickables.warm() } }
+        LaunchedEffect(picking) { withContext(Dispatchers.Default) { picking.warm { isActive } } }
         var pointerOn by remember { mutableStateOf<Pick?>(null) }
         // What the list under a held press points at is lit as the pointer on the model lights it.
         val hovered = session.view.through?.pointed ?: pointerOn
@@ -142,10 +145,13 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val sheetColours = planes.keys.map {
             sheetColour(it == pickedFeature || it == (hovered as? Pick.OnDatum)?.feature, colors)
         }
-        val look = remember(painted, picked, whole, pointed, colors, editing, sketching, part, inPart, failed, lineWidth, sheetColours) {
-            val marks = marksOf(painted, Highlights(picked, pointed, failed, whole), reach, colors, session.view.drawing::seeThrough)
-            Look(marks, EDGES, lineWidth, sheetColours)
-        }
+        val tangentEdges = session.view.tangentEdges
+        val drawnAs = Triple(lineWidth, sheetColours, tangentEdges)
+        val look =
+            remember(painted, picked, whole, pointed, colors, editing, sketching, part, inPart, failed, drawnAs) {
+                val marks = marksOf(painted, Highlights(picked, pointed, failed, whole), reach, colors, session.view.drawing::seeThrough)
+                Look(marks, EDGES, lineWidth, sheetColours, tangentEdges)
+            }
         val corner = with(density) { CORNER_SNAP.toPx() }
         val aim = remember(shown, picking, camera, width, height, corner) { Aim(shown, picking, camera, width to height, corner) }
         val reaches = with(density) { VERTEX_REACH.toPx() to EDGE_REACH.toPx() }
@@ -159,12 +165,18 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             },
         )
         val home = LocalHome.current
+        val motion = LocalMotion.current
         val actions =
             ViewportActions(hover = {
                 pointerOn = it
-            }, menu = menu, opens = opens, press = { home?.requestFocus() }, sketch = { sketchPointer })
+            }, menu = menu, opens = opens, press = { home?.requestFocus() }, sketch = { sketchPointer }, flying = {
+                motion?.input?.moving == true
+            })
         val gestures = remember(session) { ViewportGestures(session, { current }, actions) }
         FlushEachFrame(gestures.perFrame)
+        motion?.let { motion ->
+            FlyEachFrame(session, motion) { orbitPivot(session, current.aim, session.view.orbitAbout, session.view.pointer) }
+        }
         val input = Modifier.pointerInput(session) {
             listenForWheelNotches()
             gestures.run(this)
@@ -190,9 +202,17 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             val (w, h) = size.width.roundToInt().coerceAtLeast(1) to size.height.roundToInt().coerceAtLeast(1)
             val framing = Framing(session.view.camera, w, h)
             val grid = if (session.view.grid) grids.of(framing, gridStyle) else null
-            val frame = ModelFrame(painted, sheets, look, framing, Backdrop(background, grid), hiddenLayers, session.view.smoothing)
+            val frame =
+                ModelFrame(painted, sheets, look, framing, Backdrop(background, grid), hiddenLayers, session.view.smoothing, session.view)
             // Read here, so a frame made has the canvas draw again.
-            if (made >= 0) drawIntoCanvas { drawing.draw(it.skiaCanvas, frame) { made++ } }
+            if (made >= 0) {
+                drawIntoCanvas {
+                    drawing.draw(it.skiaCanvas, frame) {
+                        made++
+                        session.view.presented = true
+                    }
+                }
+            }
         }
         if (sketching == null) PickedEdges(session, pickables, aim, hovered)
         SketchOverlay(session, camera, width, height)
@@ -437,6 +457,8 @@ private class ViewportActions(
     val opens: (Pick?, Selection) -> Unit,
     val press: () -> Unit,
     val sketch: () -> SketchPointer?,
+    /** Whether a 3D mouse's cap is pushed. */
+    val flying: () -> Boolean,
 )
 
 /** A press held still at a place: the list of everything under it, to pick one through the others. */
@@ -678,10 +700,10 @@ private class ViewportGestures(private val session: Session, private val picture
             if (dragging) session.offerJoint(it.part)
         }
         draggingPart = null
-        if (heldStill) {
-            // The press listed what is under it; letting go picks nothing.
-            heldStill = false
-        } else if (!dragging) {
+        // A press held still and let go where it went down is a click as any other, to every tool (owner report 394);
+        // the list of what was under it stays open, to pick something else there.
+        heldStill = false
+        if (!dragging) {
             val double = doubles(at, time, configuration)
             click(button, at, adding, double)
             lastClickAt = if (double) null else time
@@ -838,6 +860,8 @@ private class ViewportGestures(private val session: Session, private val picture
     }
 
     private fun zoom(wheel: Float, at: Offset, width: Int, height: Int) {
+        // 3DxWare turns a cap tilted in an app it has no profile for into wheel notches too: the cap moves the view already.
+        if (actions.flying()) return
         session.view.camera = session.view.camera.zoomed(exp(wheel.toDouble() * ZOOM_RATE), at.x.toDouble(), at.y.toDouble(), width, height)
     }
 }
@@ -887,23 +911,43 @@ private fun marksOf(
     val faded = Mark(colors.background.toRgb(), FADED)
     val failure = Mark(colors.error.toRgb(), FAILED)
     // Which faces are picked and pointed at, by id, in flat arrays: asked of every face, they box no number.
-    val pickedIds = BooleanArray(scene.faces.size + 1).also { ids -> highlights.picked.forEach { ids[scene.idOf(it)] = true } }
-    val pointedIds = BooleanArray(scene.faces.size + 1).also { ids -> highlights.pointed.forEach { ids[scene.idOf(it)] = true } }
+    val pickedIds = BooleanArray(scene.faceCount + 1).also { ids -> highlights.picked.forEach { ids[scene.idOf(it)] = true } }
+    val pointedIds = BooleanArray(scene.faceCount + 1).also { ids -> highlights.pointed.forEach { ids[scene.idOf(it)] = true } }
     // Asked once a body, not once a face.
     val clear = scene.bodies.mapNotNullTo(HashSet()) { body -> body.id.takeIf(seeThrough) }
     val (pickedMark, pointedMark) = Mark(accent, if (highlights.whole) WHOLE else PICKED) to Mark(accent, HOVERED)
     val both = Mark(accent, if (highlights.whole) WHOLE_AND_HOVERED else PICKED_AND_HOVERED)
-    return List(scene.faces.size + 1) { id ->
-        val mark = when {
-            id == 0 -> null
+    val failing = highlights.failed.isNotEmpty()
+    val marks = MutableList(scene.faceCount + 1) { id ->
+        val face = if (id == 0) null else scene.faces[id - 1]
+        when {
+            face == null -> null
             pickedIds[id] && pointedIds[id] -> both
             pickedIds[id] -> pickedMark
             pointedIds[id] -> pointedMark
-            !reach(scene.faces[id - 1]) -> faded
-            scene.faces[id - 1].face.name in highlights.failed -> failure
+            !reach(face) -> faded
+            failing && face.face.name in highlights.failed -> failure
             else -> null
         }
-        if (id > 0 && scene.faces[id - 1].body in clear) (mark ?: Mark(accent, 0.0)).copy(opacity = SEE_THROUGH) else mark
+    }
+    if (clear.isNotEmpty()) seeThroughIn(scene, clear, marks, accent)
+    return marks
+}
+
+/**
+ * The faces of the bodies in [clear] made see-through in [marks]. A body is asked once for its run of faces, which stand
+ * together: never a set looked up once a face.
+ */
+private fun seeThroughIn(scene: Scene, clear: Set<String>, marks: MutableList<Mark?>, accent: Rgb) {
+    var body: String? = null
+    var seeThrough = false
+    for (id in 1 until marks.size) {
+        val face = scene.faces[id - 1]
+        if (face.body != body) {
+            body = face.body
+            seeThrough = face.body in clear
+        }
+        if (seeThrough) marks[id] = (marks[id] ?: Mark(accent, 0.0)).copy(opacity = SEE_THROUGH)
     }
 }
 
@@ -1014,7 +1058,8 @@ private fun movedFaceHandles(session: Session, feature: FeatureId): List<Handle>
         ?: return emptyList()
     val definition = pressing.definition as FaceMoveFeature
     val on = definition.body
-    return session.view.shown.faces.filter { it.face.name.value == definition.face.value && (on == null || it.body == on.value) }
+    val among = on?.let { session.view.shown.facesOf(it.value) } ?: session.view.shown.faces
+    return among.filter { it.face.name.value == definition.face.value }
         .mapNotNull { face ->
             val mesh = session.view.shown.meshOf(face)
             faceMoveOf(session, face, mesh, pressing, on)
@@ -1156,7 +1201,7 @@ internal fun annotationsOf(
     // A length or a distance typed where it is drawn is drawn once, as the size to type.
     is Selection.Edges -> edgeSizes(
         picked.edges,
-        { key -> session.view.shown.faces.filter { it.body == key.body && it.face.name in key.faces } },
+        { key -> session.view.shown.facesOf(key.body).filter { it.face.name in key.faces } },
         session.view.camera.facing,
         Units.onModel,
     ).filterNot { size -> driven.any { it.annotation == size } }.let { shown ->

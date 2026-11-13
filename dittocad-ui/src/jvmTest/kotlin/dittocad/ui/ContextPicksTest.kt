@@ -27,6 +27,7 @@ import dittocad.model.document.SketchPlane
 import dittocad.model.document.SketchPoint
 import dittocad.model.document.SketchPointId
 import dittocad.model.document.SweepFeature
+import dittocad.viewport.EdgeKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -65,6 +66,53 @@ class ContextPicksTest {
     }
 
     private fun Session.blend(id: FeatureId) = part.feature(id).definition as BlendFeature
+
+    /** A press held still at the model point (x, y, z), long past a long press, then let go where it went down. */
+    private fun ComposeUiTest.holdClick(session: Session, x: Double, y: Double, z: Double) {
+        val view = onNodeWithContentDescription("model view")
+        val size = view.fetchSemanticsNode().size
+        val at = assertNotNull(session.view.camera.project(Vec3(x, y, z), size.width, size.height)).pixel.let {
+            Offset(it.x.toFloat(), it.y.toFloat())
+        }
+        mainClock.advanceTimeBy(CLICKS_APART)
+        view.performMouseInput { moveTo(at) }
+        waitForIdle()
+        view.performMouseInput { press() }
+        mainClock.advanceTimeBy(HELD)
+        waitForIdle()
+        view.performMouseInput { release() }
+        waitForIdle()
+    }
+
+    @Test
+    fun aHeldClickAddsAnEdgeAsAClickDoes() = uiTest {
+        // Owner report 394: a click held a while before it is let go is a click to every tool, a chamfer's edges too.
+        val (part, chamfer) = Part().adding("block", block).first.adding(
+            "chamfer",
+            BlendFeature(listOf(EdgeReference(FaceReference("F1.bottom"), FaceReference("F1.side0"))), "2 mm", BlendShape.CHAMFER),
+        )
+        val session = Session(part, "blend")
+        open(session, chamfer)
+        holdClick(session, 20.0, 0.0, 20.0)
+        assertEquals(2, session.blend(chamfer).edges.size, "a held click on an edge adds it: ${session.blend(chamfer).edges}")
+        assertTrue(session.view.through != null, "and what was under it is listed, to pick something else there")
+    }
+
+    @Test
+    fun anEdgePickedFromWhatAHeldPressListsIsAddedAsAClickAddsIt() {
+        val (part, chamfer) = Part().adding("block", block).first.adding(
+            "chamfer",
+            BlendFeature(listOf(EdgeReference(FaceReference("F1.bottom"), FaceReference("F1.side0"))), "2 mm", BlendShape.CHAMFER),
+        )
+        val session = Session(part, "blend")
+        session.view.enter(null, chamfer)
+        val shown = session.view.shown.bodies.first()
+        val (top, side) = listOf("F1.top", "F1.side0").map { name -> shown.body.faces.single { it.name.value == name } }
+        val edge = top.edges.single { it in side.edges }
+        val key = EdgeKey(shown.id, edge, setOf(top.name, side.name))
+        session.pickThrough(Pick.OnEdge(key), adding = false)
+        assertEquals(2, session.blend(chamfer).edges.size, "picked from the list, as a click on it: ${session.blend(chamfer).edges}")
+    }
 
     @Test
     fun aBlendsEdgesArePickedInItsContextAndItsRoundStandsForTheEdge() = uiTest {
@@ -198,3 +246,6 @@ internal fun lines(corners: List<Pair<Double, Double>>, closed: Boolean = false,
 
 /** Time enough between two clicks for the second not to make a double click. */
 internal const val CLICKS_APART = 1_000L
+
+// Longer than any long press.
+private const val HELD = 2_000L

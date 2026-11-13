@@ -8,6 +8,7 @@ import de.fabmax.kool.modules.ksl.lang.KslExprFloat3
 import de.fabmax.kool.modules.ksl.lang.KslExpression
 import de.fabmax.kool.modules.ksl.lang.KslScopeBuilder
 import de.fabmax.kool.modules.ksl.lang.abs
+import de.fabmax.kool.modules.ksl.lang.and
 import de.fabmax.kool.modules.ksl.lang.clamp
 import de.fabmax.kool.modules.ksl.lang.const
 import de.fabmax.kool.modules.ksl.lang.div
@@ -128,7 +129,8 @@ private const val STEADY_LEAST = 1f / 128f
 /**
  * The colour of [picture] at [at], softened where an edge crosses it: fast approximate anti-aliasing (FXAA, after
  * Timothy Lottes), from the finished picture alone. The pixel's and its four diagonal neighbours' brightness tell
- * whether an edge is there and which way it runs; along it the picture is averaged from two or four more samples.
+ * whether an edge is there and which way it runs; along it the picture is averaged from two or four more samples. A
+ * pixel on a line is left as it is.
  * [texel] is one pixel of the picture in its own coordinates.
  */
 private fun KslScopeBuilder.smoothed(picture: KslExpression<KslColorSampler2d>, at: KslExprFloat2, texel: KslExprFloat2): KslExprFloat3 {
@@ -141,7 +143,15 @@ private fun KslScopeBuilder.smoothed(picture: KslExpression<KslColorSampler2d>, 
     val least = float1Var(min(centre, min(min(northWest, northEast), min(southWest, southEast))))
     val most = float1Var(max(centre, max(max(northWest, northEast), max(southWest, southEast))))
     val result = float3Var(middle)
-    `if`((most - least) gt max(EDGE_LEAST.const, most * EDGE_SHARE.const)) {
+    // A pixel darker or lighter than both of its neighbours across it is on a line, which is drawn soft-edged already:
+    // averaged along a direction guessed from a line a pixel wide, it would come out in dashes.
+    val onLine = float1Var(
+        max(
+            max(min(northWest, southEast) - centre, centre - max(northWest, southEast)),
+            max(min(northEast, southWest) - centre, centre - max(northEast, southWest)),
+        ),
+    )
+    `if`(((most - least) gt max(EDGE_LEAST.const, most * EDGE_SHARE.const)) and (onLine lt EDGE_LEAST.const)) {
         // The way the edge runs: square to the way the brightness changes.
         val across = float2Var(
             float2Value(

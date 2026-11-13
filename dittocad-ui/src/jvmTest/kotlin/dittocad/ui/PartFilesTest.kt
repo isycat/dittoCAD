@@ -181,6 +181,19 @@ class PartFilesTest {
         assertEquals("gone.dittocad is not there any more", partFiles.failure)
     }
 
+    /** Each file opened tells the workspace how long it took, step by step, once its model is handed to the window. */
+    @Test
+    fun aFileOpenedSaysHowLongEachStepTook() = runBlocking {
+        val times = mutableListOf<OpenTime>()
+        workspace.opened = { times += it }
+        files.stored["lid.dittocad"] = DocumentFormat.encode(Document.of(SampleModel.document()))
+        partFiles.perform(FileRequest.OpenAt("lid.dittocad"))
+        val time = times.single()
+        assertEquals("lid", time.name)
+        assertEquals(workspace.front?.scene?.bodies?.size, time.volumes, "every volume meshed counted")
+        assertTrue(time.read + time.made + time.meshed <= time.total, "the steps lie within the whole: $time")
+    }
+
     @Test
     fun aFileThatIsGoneOrUnreadableIsReportedAndAGoneOneForgotten() = runBlocking {
         files.stored["gone.dittocad"] = DocumentFormat.encode(Document.of(SampleModel.document()))

@@ -5,6 +5,7 @@ import dittocad.exchange.step.SolidUse
 import dittocad.exchange.step.StepFile
 import dittocad.exchange.step.StepImport
 import dittocad.exchange.step.StepSplit
+import dittocad.kernel.check.area
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
@@ -18,6 +19,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import kotlin.math.abs
 
 /**
  * What one solid's reading or meshing took: the processor's time on its thread, the [Work] asked of its B-splines, and
@@ -166,6 +168,7 @@ internal fun stepReportFor(args: Array<String>): String? = when (args.getOrNull(
         val report = if (args.getOrNull(ONLY + 1) == "faces") ::stepFaceReport else ::stepMeshReport
         report(args[2], args[3].toLong(), args[CHORD].toDouble(), only)
     }
+    "stepAudit" -> stepAuditReport(args[2], args[3].toLong(), args[CHORD].toDouble())
     "stepOpen" -> stepOpenReport(args[2], args[3].toDouble())
     "stepDrawing" -> stepDrawingReport(args[2], args[3])
     "stepCut" -> stepCutReport(
@@ -178,13 +181,40 @@ internal fun stepReportFor(args: Array<String>): String? = when (args.getOrNull(
         args[3].toLong(),
         args.getOrNull(CUT_ONLY).orEmpty().split(',').mapNotNull(String::toIntOrNull).toSet(),
     )
+    "stepMoveAudit" -> stepMoveAuditReport(AuditAsk.of(args.drop(2)))
+    "stepPull" -> stepPullReport(
+        args[2],
+        args[3].toLong(),
+        args.getOrNull(CUT_ONLY).orEmpty().split(',').mapNotNull(String::toIntOrNull).toSet(),
+    )
+    "stepRefused" -> stepRefusedReport(
+        args[2],
+        args[3].toLong(),
+        args.getOrNull(CUT_ONLY).orEmpty().split(',').mapNotNull(String::toIntOrNull).toSet(),
+        args.getOrNull(CUT_ONLY + 1)?.toDoubleOrNull(),
+    )
+    "stepReach" -> stepReachReport(
+        args[2],
+        args[3].toLong(),
+        args.getOrNull(CUT_ONLY).orEmpty().split(',').mapNotNull(String::toIntOrNull).toSet(),
+    )
     "stepMeet" -> stepMeetReport(
         args[2],
         args[3].toLong(),
         args.getOrNull(CUT_ONLY).orEmpty().split(',').mapNotNull(String::toIntOrNull).toSet(),
     )
-    // The report named after the solids, as its own task would ask for it, with where the kernel was while it was made.
-    "stepProfile" -> profiled { stepReportFor(args.sliceArray(0 until PROFILED).also { it[1] = args[PROFILED] }).orEmpty() }
+    "stepFace" -> stepFaceReport(
+        args[2],
+        args[3].toLong(),
+        args.getOrNull(CUT_ONLY).orEmpty().split(',').mapNotNull(String::toIntOrNull).toSet(),
+        args.getOrNull(CUT_ONLY + 1).orEmpty(),
+        args.getOrNull(CUT_ONLY + 2)?.toDoubleOrNull() ?: 0.0,
+    )
+    // The report named after the solids, as its own task would ask for it and with what else it is asked, with where the kernel
+    // was while it was made.
+    "stepProfile" -> profiled {
+        stepReportFor((args.take(PROFILED) + args.drop(PROFILED + 1)).toTypedArray().also { it[1] = args[PROFILED] }).orEmpty()
+    }
     else -> null
 }
 
@@ -268,6 +298,76 @@ internal fun stepFaceReport(path: String, limitSeconds: Long, chord: Double, onl
     return rows.joinToString(System.lineSeparator(), postfix = System.lineSeparator())
 }
 
+/**
+ * Each face of every solid of one STEP file meshed within [chord] millimetres, its mesh's area set beside the area its
+ * boundary encloses on its surface: a face whose mesh covers what its loops cut away, or leaves out what they keep, or
+ * that fails, is listed. The mesh's chords lie inside a curved surface, so a little less area is no fault.
+ */
+internal fun stepAuditReport(path: String, limitSeconds: Long, chord: Double): String {
+    val uses = StepSplit.of(fileText(File(path).readBytes()), File(path).nameWithoutExtension)
+    val pool = Executors.newCachedThreadPool { runnable -> Thread(runnable).apply { isDaemon = true } }
+    val solids = uses.groupBy { it.step }.entries.withIndex().toList()
+    var faces = 0
+    val rows = solids.flatMap { (index, entry) ->
+        val audited = pool.submit<Pair<Int, List<String>>> {
+            val read = StepImport.read(entry.key).flatMap { it.body.faces }
+            read.size to read.mapNotNull { face -> audited(index + 1, face, chord) }
+        }
+        try {
+            audited.get(limitSeconds, TimeUnit.SECONDS).let { (count, listed) -> listed.also { faces += count } }
+        } catch (expected: TimeoutException) {
+            listOf("| ${index + 1} | | | | over $limitSeconds s, left running |")
+        } catch (failed: ExecutionException) {
+            listOf("| ${index + 1} | | | | threw ${failed.why()} |")
+        }.onEach(System.err::println)
+    }
+    return (
+        listOf(
+            "${File(
+                path,
+            ).name}: ${solids.size} solids, $faces faces read, ${rows.size} listed (mesh area off by more than its chords allow, or failed)",
+            "",
+            "| Solid | Face | Exact area | Mesh area | Face |",
+            "|---:|---|---:|---:|---|",
+        ) + rows
+        ).joinToString(System.lineSeparator(), postfix = System.lineSeparator())
+}
+
+/** The row for [face] meshed alone within [chord], where its mesh fails or covers other than what its loops enclose. */
+private fun audited(solid: Int, face: Face, chord: Double): String? {
+    val said = { exact: String, meshed: String, why: String ->
+        "| $solid | ${face.name} | $exact | $meshed | ${why.replace('|', '/').take(FINDING_SHOWN)}; ${described(face)} |"
+    }
+    val exact = runCatching { face.area() }
+    val mesh = runCatching { Tessellator(chord).mesh(Body(listOf(face))) }
+    return when (val done = mesh.getOrNull()) {
+        null -> said(exact.text(), "", "threw ${mesh.exceptionOrNull()}")
+        is Outcome.Failed -> said(exact.text(), "", "failed: ${done.failure.message}")
+        is Outcome.Done -> {
+            val meshed = meshArea(done.value.faces.single())
+            val rim = done.value.edges.sumOf { line -> line.points.zipWithNext { a, b -> a.distanceTo(b) }.sum() }
+            val area = exact.getOrNull()
+            // A chord cuts off at most its sag times its length. Flat pieces lie inside a curved surface and cover less
+            // of it, by a share its bend sets: a mesh that covers more than its loops allow, or far less, is wrong.
+            val slack = rim * chord
+            if (area != null && meshed - area <= slack + area * AREA_SHARE &&
+                area - meshed <= slack + area * SAG_SHARE
+            ) {
+                null
+            } else {
+                said(exact.text(), "%.4g".format(meshed), "")
+            }
+        }
+    }
+}
+
+private fun Result<Double>.text(): String = fold({ "%.4g".format(it) }, { "threw ${it::class.simpleName}" })
+
+private fun meshArea(mesh: dittocad.kernel.mesh.FaceMesh): Double = (mesh.triangles.indices step CORNERS).sumOf { i ->
+    val (a, b, c) = Triple(mesh.positions[mesh.triangles[i]], mesh.positions[mesh.triangles[i + 1]], mesh.positions[mesh.triangles[i + 2]])
+    ((b - a) cross (c - a)).length / 2.0
+}
+
 private fun described(face: Face): String {
     val surface = face.surface
     val own = if (surface is BSplineSurface) {
@@ -289,3 +389,5 @@ private const val CORNERS = 3
 private const val NANOS = 1e6
 private const val BYTES_PER_MB = 1_000_000
 private const val FINDING_SHOWN = 200
+private const val AREA_SHARE = 0.002
+private const val SAG_SHARE = 0.05

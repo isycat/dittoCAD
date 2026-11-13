@@ -15,7 +15,6 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchDirection
 import dittocad.model.evaluation.SolvedSketch
-import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Annotation
 import dittocad.viewport.Scene
 import kotlin.math.abs
@@ -35,7 +34,7 @@ internal fun turnSize(feature: Feature, parameters: Map<String, Quantity>, scene
     val revolve = feature.definition as? RevolveFeature ?: return null
     val angle = quantityOf(revolve.angle, parameters, Dimension.ANGLE) ?: return null
     val (frame, axis) = axisOf(revolve, sketches) ?: return null
-    val made = scene.bodies.flatMap { body -> body.mesh.faces.filter { makerOf(it.face.name) == feature.id }.flatMap { it.positions } }
+    val made = MadeFaces.of(scene).of(feature.id).flatMap { it.mesh.positions }
     return arcRound(made, frame, axis, angle.value.coerceAtMost(FULL_TURN), sizeLabel(revolve.angle, angle))
         ?.let { DrivenSize(SizeField.ANGLE.label, revolve.angle, it, dimension = Dimension.ANGLE) }
 }

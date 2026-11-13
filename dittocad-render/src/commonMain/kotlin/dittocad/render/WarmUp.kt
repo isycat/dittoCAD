@@ -1,0 +1,55 @@
+package dittocad.render
+
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.Tessellator
+import dittocad.viewport.Backdrop
+import dittocad.viewport.Camera
+import dittocad.viewport.Framing
+import dittocad.viewport.GridLine
+import dittocad.viewport.GridLines
+import dittocad.viewport.HiddenLayer
+import dittocad.viewport.Look
+import dittocad.viewport.Mark
+import dittocad.viewport.ModelFrame
+import dittocad.viewport.Rgb
+import dittocad.viewport.Scene
+import dittocad.viewport.SceneBody
+import dittocad.viewport.Smoothing
+
+/** The size the warm-up frames are drawn at: small, as only what they make ready matters. */
+private const val WARM_SIZE = 64
+
+/** The warm-up model: a box whose first face is seen through, and whose second is in a hidden layer. */
+private const val BOX = 10.0
+private val WARM_COLOUR = Rgb(205, 209, 238)
+private val WARM_EDGES = Rgb(14, 15, 18)
+private val WARM_BACKGROUND = Rgb(30, 32, 36)
+private const val HIDDEN_ARGB = 0xff4c8dff.toInt()
+private const val GRID_ARGB = 0x60ffffff
+private const val SEEN_THROUGH = 0.5
+private const val LAYER_BEHIND = 0.08f
+private const val LAYER_STRIPE = 0.3f
+private const val LAYER_GAP = 7f
+private const val LAYER_WIDTH = 2f
+
+/**
+ * Frames that draw with every shader and pass a view has, once in each smoothing, for a view to draw before it is
+ * shown anything: a box with a face seen through (drawn alone) and one in a hidden layer (the seen-faces pass), its
+ * lines culled, over a grid. Drawn while nothing of the view is seen, they leave its pipelines compiled, its native calls
+ * linked and its code compiled, so a model's first picture and first turns wait for none of it. The last is the
+ * smoothing a view starts with, emptied.
+ */
+fun warmUpFrames(last: Smoothing = Smoothing.FAST): List<ModelFrame> {
+    val box = Solids.box(Vec3(BOX, BOX, BOX), "warm-up box").orThrow()
+    val scene = Scene(listOf(SceneBody("warm-up", box, Tessellator(0.01).mesh(box).orThrow(), WARM_COLOUR)))
+    val faces = scene.faces
+    val look = Look(List(faces.size + 1) { id -> if (id == 1) Mark(WARM_COLOUR, 0.0, SEEN_THROUGH) else null }, WARM_EDGES, 1.0)
+    val hidden = listOf(HiddenLayer(listOf(faces[1]), HIDDEN_ARGB, LAYER_BEHIND, LAYER_STRIPE, LAYER_GAP, LAYER_WIDTH))
+    val grid = GridLines(listOf(GridLine(Vec3(-BOX, 0.0, 0.0), Vec3(BOX, 0.0, 0.0), GRID_ARGB)), Vec3.ZERO, BOX, 1f)
+    val framing = Framing(Camera.framing(box.bounds), WARM_SIZE, WARM_SIZE)
+    val frames = (Smoothing.entries - last + last).map { smoothing ->
+        ModelFrame(scene, emptyList(), look, framing, Backdrop(WARM_BACKGROUND, grid), hidden, smoothing)
+    }
+    return frames + frames.last().emptied()
+}

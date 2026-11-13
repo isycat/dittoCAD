@@ -17,6 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.structuralEqualityPolicy
@@ -41,6 +42,7 @@ const val APP_NAME = "dittoCAD"
  */
 @Composable
 fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?) {
+    SideEffect { PanelWork.seen("DittoTitleBar") }
     val front = workspace.document
     // What the bar shows of each session, read through states that tell it only when what it shows changes: an edit
     // that changes nothing shown, as each frame of a drag, does not draw the bar again.
@@ -63,7 +65,7 @@ fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?)
                 icon = { Icon(symbol, null) },
                 tooltip = (tab as? Tab.Part)?.session?.place ?: (tab as? Tab.Drawing)?.let { "$title, of ${it.session.title}" } ?: title,
                 dirty = (tab as? Tab.Part)?.session?.let { session ->
-                    remember(session) { derivedStateOf { session.dirty } }.value
+                    remember(session) { derivedStateOf(structuralEqualityPolicy()) { session.dirty } }.value
                 } == true,
                 // The start page's tab is just its icon, and never closes.
                 onClose = if (tab == Tab.Start) null else ({ workspace.requestClose(tab) }),

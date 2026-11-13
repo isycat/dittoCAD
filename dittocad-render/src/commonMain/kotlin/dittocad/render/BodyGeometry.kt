@@ -3,7 +3,7 @@ package dittocad.render
 import de.fabmax.kool.scene.Mesh
 import de.fabmax.kool.scene.MeshInstanceList
 import de.fabmax.kool.scene.geometry.IndexedVertexList
-import de.fabmax.kool.scene.geometry.PrimitiveType
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.FaceMesh
@@ -11,6 +11,12 @@ import kotlin.math.sqrt
 
 /** Neighbouring triangles of one face turned by less than this, as a cosine, are flat: no outline between them. */
 private const val FLAT_TURN = 1.0 - 1e-9
+
+/** Two faces whose normals at their edge are within this of one another, as a cosine (about a degree), meet smoothly there. */
+private const val SMOOTH_TURN = 0.99985f
+
+/** The lines a body's list has room for as it is made; it grows as they are added. */
+private const val LINES_AT_FIRST = 1024
 
 /** Corners of a triangle, and the numbers a direction is held in. */
 private const val CORNERS = 3
@@ -29,58 +35,85 @@ private const val SLOTS_PER_PLACE = 2
 internal object BodyGeometry {
     /** [mesh]'s faces' triangles, each corner with its face's number within the body. */
     fun facesOf(mesh: BodyMesh, values: MeshInstanceList<BodyInstance>): Mesh<FaceCorner> =
-        Mesh(IndexedVertexList(FaceCorner), values, name = "faces").apply {
-            mesh.faces.forEachIndexed { number, face ->
-                val first = geometry.numVertices
-                for (index in face.positions.indices) {
-                    val place = face.positions[index]
-                    val normal = face.normals[index]
-                    geometry.addVertex {
-                        set(FaceCorner.position, place.x.toFloat(), place.y.toFloat(), place.z.toFloat())
-                        set(FaceCorner.normal, normal.x.toFloat(), normal.y.toFloat(), normal.z.toFloat())
-                        set(FaceCorner.face, number.toFloat())
-                    }
+        Mesh(IndexedVertexList(FaceCorner), values, name = "faces").apply { addFaces(geometry, mesh, 0) }
+
+    /** Adds [mesh]'s faces' triangles to [geometry], each corner with its face's number within the body and [slot]. */
+    fun addFaces(geometry: IndexedVertexList<FaceCorner>, mesh: BodyMesh, slot: Int) {
+        val inSlot = slot.toFloat()
+        mesh.faces.forEachIndexed { number, face ->
+            val first = geometry.numVertices
+            for (index in face.positions.indices) {
+                val place = face.positions[index]
+                val normal = face.normals[index]
+                geometry.addVertex {
+                    set(FaceCorner.position, place.x.toFloat(), place.y.toFloat(), place.z.toFloat())
+                    set(FaceCorner.normal, normal.x.toFloat(), normal.y.toFloat(), normal.z.toFloat())
+                    set(FaceCorner.face, number.toFloat())
+                    set(FaceCorner.slot, inSlot)
                 }
-                for (corner in face.triangles) geometry.addIndex(first + corner)
             }
+            for (corner in face.triangles) geometry.addIndex(first + corner)
         }
+    }
 
     /**
-     * [mesh]'s edges, each piece one of the GPU's lines, tinted by the faces it bounds; and the outlines of its curved
-     * faces, a line between each two neighbouring triangles of one face that turn, shown where one faces the eye and the
-     * other faces away.
+     * [mesh]'s lines, each held once: each piece of its edges, tinted by the faces it bounds; and the outlines of its
+     * curved faces, a line between each two neighbouring triangles of one face that turn, shown where one faces the eye
+     * and the other faces away.
      */
-    fun edgesOf(mesh: BodyMesh, values: MeshInstanceList<BodyInstance>, scratch: OutlineScratch = OutlineScratch()): Mesh<LineCorner> =
-        Mesh(
-            IndexedVertexList(LineCorner, primitiveType = PrimitiveType.LINES),
-            values,
-            name = "edges",
-        ).apply {
-            edges(mesh, scratch.line)
-            mesh.faces.forEachIndexed { number, face -> outlines(face, number, scratch) }
-        }
+    fun linesOf(mesh: BodyMesh, scratch: OutlineScratch = OutlineScratch()): MeshInstanceList<LineCorner> =
+        MeshInstanceList(LineCorner, LINES_AT_FIRST).apply { addLines(this, mesh, scratch, 0) }
 
-    /** Each piece of each of [mesh]'s edges, with the faces it bounds and their normals at its start, which stand for it. */
-    private fun Mesh<LineCorner>.edges(mesh: BodyMesh, sides: LineSides) {
+    /** Adds [mesh]'s lines, as [linesOf] has them, to [lines], each with [slot]. */
+    fun addLines(lines: MeshInstanceList<LineCorner>, mesh: BodyMesh, scratch: OutlineScratch, slot: Int) {
+        scratch.line.slot = slot.toFloat()
+        lines.edges(mesh, scratch.line)
+        mesh.faces.forEachIndexed { number, face -> lines.outlines(face, number, scratch) }
+    }
+
+    /**
+     * Each piece of each of [mesh]'s edges, with the faces it bounds and their normals at its start, which stand for it;
+     * but the edges between pieces of one curved surface ([seam]).
+     */
+    private fun MeshInstanceList<LineCorner>.edges(mesh: BodyMesh, sides: LineSides) {
         val bounded = EdgeFaces(mesh)
         sides.outline = false
         mesh.edges.forEach { edge ->
             val a = bounded.first(edge.edge)
             val b = bounded.second(edge.edge)
+            // Where one curved surface is held as several faces, as a cylinder's wall in halves, the edges between
+            // them are no edges of the shape: the wall is one, and shows no line down it (owner, 2026-11-13). Such an
+            // edge is an outline, as the sides between the wall's triangles are: shown only where the wall turns away
+            // from the eye there.
+            if (a >= 0 && b >= 0 && seam(mesh.faces[a], mesh.faces[b])) {
+                for (index in 0 until edge.points.size - 1) {
+                    val (from, to) = edge.points[index] to edge.points[index + 1]
+                    val first = bounded.triangleNormal(a, from, to) ?: continue
+                    val second = bounded.triangleNormal(b, from, to) ?: continue
+                    sides.between(a, first, second)
+                    line(from, to, sides)
+                }
+                sides.outline = false
+                return@forEach
+            }
             for (index in 0 until edge.points.size - 1) {
                 val from = edge.points[index]
                 sides.a(a, bounded.normalAt(a, from))
                 sides.b(b, bounded.normalAt(b, from))
                 line(from, edge.points[index + 1], sides)
             }
+            sides.smooth = false
         }
     }
+
+    /** Whether [a] and [b] are pieces of one curved surface, so the edge between them is only where it is held in pieces. */
+    private fun seam(a: FaceMesh, b: FaceMesh): Boolean = a.face.surface !is Plane && a.face.surface == b.face.surface
 
     /**
      * A line along each side two triangles of [face] share, where they turn from one another. Triangles' normals are
      * held as numbers in [scratch], and the sides in its table, so nothing is made per triangle or per face.
      */
-    private fun Mesh<LineCorner>.outlines(face: FaceMesh, number: Int, scratch: OutlineScratch) {
+    private fun MeshInstanceList<LineCorner>.outlines(face: FaceMesh, number: Int, scratch: OutlineScratch) {
         val triangles = face.triangles
         val count = triangles.size / CORNERS
         scratch.room(count)
@@ -121,18 +154,24 @@ internal object BodyGeometry {
         }
     }
 
-    /** One of the GPU's lines from [from] to [to]: its two ends, each with what lies either side of it ([sides]). */
-    private fun Mesh<LineCorner>.line(from: Vec3, to: Vec3, sides: LineSides) {
-        for (end in 0 until 2) {
-            val at = if (end == 0) from else to
-            geometry.addIndex(
-                geometry.addVertex {
-                    set(LineCorner.at, at.x.toFloat(), at.y.toFloat(), at.z.toFloat())
-                    set(LineCorner.faceA, sides.faceA)
-                    set(LineCorner.faceB, sides.faceB)
-                    set(LineCorner.turnA, sides.turnA[0], sides.turnA[1], sides.turnA[2])
-                    set(LineCorner.turnB, sides.turnB[0], sides.turnB[1], sides.turnB[2])
-                    set(LineCorner.outline, if (sides.outline) 1f else 0f)
+    /** A line from [from] to [to], with what lies either side of it ([sides]): one instance of the strip lines are drawn as. */
+    private fun MeshInstanceList<LineCorner>.line(from: Vec3, to: Vec3, sides: LineSides) {
+        addInstance {
+            set(LineCorner.at, from.x.toFloat(), from.y.toFloat(), from.z.toFloat())
+            set(LineCorner.other, to.x.toFloat(), to.y.toFloat(), to.z.toFloat())
+            set(LineCorner.faceA, sides.faceA)
+            set(LineCorner.faceB, sides.faceB)
+            set(LineCorner.turnA, sides.turnA[0], sides.turnA[1], sides.turnA[2])
+            set(LineCorner.turnB, sides.turnB[0], sides.turnB[1], sides.turnB[2])
+            set(LineCorner.slot, sides.slot)
+            set(
+                LineCorner.outline,
+                if (sides.outline) {
+                    1f
+                } else if (sides.smooth) {
+                    TANGENT_EDGE
+                } else {
+                    0f
                 },
             )
         }
@@ -153,6 +192,12 @@ internal class LineSides {
     val turnB = FloatArray(AXES)
     var outline = false
 
+    /** The slot of the body the lines are of, in a batch. */
+    var slot = 0f
+
+    /** Whether the two faces of the edge last given meet smoothly there: their normals the same, within [SMOOTH_TURN]. */
+    var smooth = false
+
     /** The first face is number [face], its normal there [normal]; none where [face] is negative or it has no normal there. */
     fun a(face: Int, normal: Vec3?) {
         faceA = face.toFloat()
@@ -163,6 +208,8 @@ internal class LineSides {
     fun b(face: Int, normal: Vec3?) {
         faceB = face.toFloat()
         put(turnB, normal)
+        smooth = faceA >= 0f && face >= 0 && normal != null &&
+            turnA[0] * turnB[0] + turnA[1] * turnB[1] + turnA[2] * turnB[2] >= SMOOTH_TURN
     }
 
     /** An outline of face number [face], between triangles [first] and [second] whose normals are in [normals]. */
@@ -174,6 +221,15 @@ internal class LineSides {
             turnA[axis] = normals[first * AXES + axis].toFloat()
             turnB[axis] = normals[second * AXES + axis].toFloat()
         }
+    }
+
+    /** An outline of face number [face], between two triangles whose normals are [first] and [second]. */
+    fun between(face: Int, first: Vec3, second: Vec3) {
+        outline = true
+        faceA = face.toFloat()
+        faceB = -1f
+        put(turnA, first)
+        put(turnB, second)
     }
 
     private fun put(into: FloatArray, normal: Vec3?) {
@@ -209,6 +265,34 @@ private class EdgeFaces(private val mesh: BodyMesh) {
 
     /** The number of the second face [edge] bounds, or -1. */
     fun second(edge: Any): Int = seconds[edge] ?: -1
+
+    // Each face's triangles by the two corners of each of their sides, made for a face the first time a seam asks.
+    private val sides = arrayOfNulls<HashMap<Long, Int>>(mesh.faces.size)
+
+    /**
+     * The normal of the triangle of face number [face] that has the side from [from] to [to], or null where it has none
+     * such, or that triangle has no area.
+     */
+    fun triangleNormal(face: Int, from: Vec3, to: Vec3): Vec3? {
+        val of = mesh.faces[face]
+        val known = corners[face] ?: PlaceIndex(of.positions).also { corners[face] = it }
+        val (p, q) = known.at(from) to known.at(to)
+        if (p < 0 || q < 0) return null
+        val bySide = sides[face] ?: HashMap<Long, Int>().also { made ->
+            for (t in 0 until of.triangles.size / CORNERS) {
+                for (which in 0 until CORNERS) {
+                    made[sideKey(of.triangles[t * CORNERS + which], of.triangles[t * CORNERS + (which + 1) % CORNERS])] = t
+                }
+            }
+            sides[face] = made
+        }
+        val t = bySide[sideKey(p, q)] ?: return null
+        val a = of.positions[of.triangles[t * CORNERS]]
+        val normal = (of.positions[of.triangles[t * CORNERS + 1]] - a) cross (of.positions[of.triangles[t * CORNERS + 2]] - a)
+        return if (normal.length <= 0.0) null else normal.normalized()
+    }
+
+    private fun sideKey(a: Int, b: Int): Long = (minOf(a, b).toLong() shl INDEX_BITS) or maxOf(a, b).toLong()
 
     /** Face number [face]'s normal at [place], or null where it is no face or has no corner there. */
     fun normalAt(face: Int, place: Vec3): Vec3? {

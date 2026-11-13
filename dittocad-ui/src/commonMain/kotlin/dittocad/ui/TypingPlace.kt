@@ -9,7 +9,6 @@ import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 
@@ -34,19 +33,21 @@ fun Modifier.typingField(focused: (FocusState) -> Boolean = { it.isFocused }): M
     val typing = LocalTyping.current
     val place = LocalTypingPlace.current
     val owner = remember { Any() }
-    val laid = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    // Where the field was laid out last, measured as it was laid out: a press never measures a node, which may by then
+    // be on its way out of the layout (measuring one then broke the window: LayoutNode not found in RectList).
+    val laid = remember { arrayOfNulls<Rect>(1) }
     fun release() {
         if (place.owner !== owner) return
         place.owner = null
         place.at = null
     }
     DisposableEffect(place) { onDispose(::release) }
-    return onGloballyPositioned { laid[0] = it }.onFocusChanged { state ->
+    return onGloballyPositioned { laid[0] = it.boundsInWindow() }.onFocusChanged { state ->
         val has = focused(state)
         typing(has)
         if (has) {
             place.owner = owner
-            place.at = { laid[0]?.takeIf { it.isAttached }?.boundsInWindow() }
+            place.at = { laid[0] }
         } else {
             release()
         }

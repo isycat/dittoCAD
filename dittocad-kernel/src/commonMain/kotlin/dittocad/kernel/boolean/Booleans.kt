@@ -20,6 +20,7 @@ import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
 import dittocad.kernel.topology.touches
 import dittocad.numbers.Message
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 
 enum class BooleanKind { UNION, SUBTRACTION, INTERSECTION }
@@ -40,9 +41,36 @@ object Booleans {
     fun apply(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
         outcomeOf { BooleanOperation(kind, target, tool, tolerance.over(target, tool), tolerance).run() }
 
+    /**
+     * [target] less [tool], with what the tool took of it: each lump of the target that lay within the tool, closed
+     * by the tool's faces that parted it from the rest, its faces of the target answering to their names. Both come of
+     * the one arrangement of the two solids: asking what a cut takes costs no second Boolean.
+     */
+    internal fun subtractSeeingTaken(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Pair<Body, List<Body>>> =
+        outcomeOf {
+            val cut = BooleanOperation(BooleanKind.SUBTRACTION, target, tool, tolerance.over(target, tool), tolerance)
+            cut.run() to cut.taken
+        }
+
     /** The Boolean with every split face classified by a point of its own, to check that spreading changes nothing. */
     internal fun classifyingEachFace(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
         outcomeOf { BooleanOperation(kind, target, tool, tolerance.over(target, tool), tolerance, spreading = false).run() }
+}
+
+/** The Booleans run and the pairs of faces, one of each solid, whose boxes met in them: work, counted and never timed. */
+internal object BooleanWork {
+    @Volatile
+    var runs = 0L
+        private set
+
+    @Volatile
+    var pairs = 0L
+        private set
+
+    fun count(met: Int) {
+        runs++
+        pairs += met
+    }
 }
 
 /** Where a split face of one operand lies relative to the other operand. */
@@ -56,13 +84,21 @@ private class BooleanOperation(
     val asked: Tolerance,
     val spreading: Boolean = true,
 ) {
+    /** What the tool holds of the target, lump by lump, each closed by the tool's faces within the target. Known once [run]. */
+    var taken: List<Body> = emptyList()
+        private set
+
     fun run(): Body {
         if (target.isEmpty || tool.isEmpty || !target.bounds.overlaps(tool.bounds, tolerance.linear)) return disjoint()
         val arrangement = Arrangement(target, tool, tolerance, asked)
+        BooleanWork.count(arrangement.pairs)
         val targetPieces = target.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }
         val toolPieces = tool.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }
         val targetSides = sides(targetPieces.map { it.first }, target, tool, arrangement)
         val toolSides = sides(toolPieces.map { it.first }, tool, target, arrangement)
+        val within = (targetPieces.map { it.first }.filter { targetSides.getValue(it) == Side.INSIDE }) +
+            toolPieces.map { it.first }.filter { toolSides.getValue(it) == Side.INSIDE }
+        taken = Body(within).shells.filter { lump -> lump.any { targetSides[it] == Side.INSIDE } }.map(::Body)
         val fromTarget = targetPieces.filter { (piece, _) -> keepsTargetFace(targetSides.getValue(piece)) }
         val fromTool = toolPieces.mapNotNull { (piece, parent) -> toolFace(piece, toolSides.getValue(piece))?.let { it to parent } }
         val kept = withParentNames(fromTarget + fromTool)
@@ -70,7 +106,7 @@ private class BooleanOperation(
         val manifold = separateAtSharedEdges(kept)
         requireManifold(manifold)
         val body = separateShellVertices(Body(Simplifier(tolerance).run(manifold)))
-        val findings = BodyCheck.findings(body, tolerance)
+        val findings = BodyCheck.newFindings(body, listOf(target, tool), tolerance, loosened = arrangement.loosened)
         if (findings.isNotEmpty()) {
             fail(
                 FailureKind.INVALID_RESULT,

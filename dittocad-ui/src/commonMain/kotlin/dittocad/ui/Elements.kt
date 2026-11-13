@@ -5,6 +5,7 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
 
@@ -25,12 +26,13 @@ fun Session.newElement() {
 
 /**
  * Makes [feature] an element of its own where it was, and selects that element. The element is named for itself, not
- * after the feature: nothing in an element is its primary part.
+ * after the feature: nothing in an element is its primary part. What the feature builds on goes into the element with it.
  */
 fun Session.makeElementOf(feature: FeatureId) {
     val made = part.feature(feature)
-    val (next, id) = part.addingElement(freeName(ELEMENT, part.elements.map { it.name }), made.element)
-    change(next.updating(feature) { it.copy(element = id) })
+    val (added, id) = part.addingElement(freeName(ELEMENT, part.elements.map { it.name }), made.element)
+    val alone = added.updating(feature) { it.copy(element = id) }
+    change(withinReach(alone, id) ?: return refuse(checkNotNull(unreachedProblem(alone))))
     view.select(Selection.Element(id))
 }
 

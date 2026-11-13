@@ -704,14 +704,54 @@ class BlendCorpusTest {
         assertNear(before - 2 * perArc, checkedProperties(filleted).volume, what = "two arcs' fillets meeting in seams")
     }
 
-    /** A box's upright filleted, then only the quarter circle it leaves on the top: that arc runs on smoothly into straight edges. */
+    /**
+     * A box's upright filleted, then only the quarter circle it leaves on the top: the arc runs on smoothly into the two
+     * straight edges beside it. Alone it is not built; with its tangent chain the fillet follows them to the box's
+     * corners, as picking all three would (396b).
+     */
     @Test
-    fun aFilletAcrossAnEarlierFilletEndingAtASmoothJoinIsNotBuiltYet() {
+    fun aFilletOnAnArcFollowsTheEdgesItRunsOnIntoSmoothly() {
+        val (r1, r2) = 5.0 to 2.0
         val body = block()
-        val rounded = Blends.fillet(body, edge(body, "box.side0", "box.side1"), 5.0, "v").orThrow()
-        val arc = rounded.faceNamed(FaceName("box.top"))!!.edges.filter { it.curve !is Line }
+        val rounded = Blends.fillet(body, edge(body, "box.side0", "box.side1"), r1, "v").orThrow()
+        val top = rounded.faceNamed(FaceName("box.top"))!!.edges
+        val arc = top.filter { it.curve !is Line }
         assertEquals(1, arc.size)
-        assertNotBuiltYet(Blends.fillet(rounded, arc, 2.0, "t"), "runs on smoothly")
+        val chain = arc + edge(rounded, "box.top", "box.side0") + edge(rounded, "box.top", "box.side1")
+        val before = 24000.0 - filletSection(r1, PI / 2) * 20.0
+        val path = (40.0 - r1) + (30.0 - r1) + PI / 2 * (r1 - sectionCentroid(r2))
+        assertNotBuiltYet(Blends.fillet(rounded, arc, r2, "t"), "runs on smoothly")
+        val picked = checkedProperties(Blends.fillet(rounded, arc, r2, "t", chain = true).orThrow())
+        assertNear(before - filletSection(r2, PI / 2) * path, picked.volume, what = "the arc and the straight edges it runs on into")
+        assertNear(checkedProperties(Blends.fillet(rounded, chain, r2, "t").orThrow()).volume, picked.volume)
+        // A chain ends at a corner: the top's other edges, square to these, are not blended.
+        val chamfered = Blends.chamfer(rounded, edge(rounded, "box.top", "box.side0"), 1.0, "c", chain = true).orThrow()
+        assertEquals(3, chamfered.faces.count { it.name.value.startsWith("c") }, "the straight edge, the arc and the edge after it")
+    }
+
+    /**
+     * A box's top front edge runs on in line into the front edge of a ramp beside it, whose top slopes away from it: the
+     * edges continue, the faces beside them do not, so the chain stops there and the fillet is the edge's alone (report
+     * 396a's Wabeco solid ran a chain on past such a vertex, into a groove).
+     */
+    @Test
+    fun aChainStopsWhereTheFacesBesideItsEdgesTurn() {
+        val ramp = Profile(
+            ProfileLoop.Path(
+                Vec2(0.0, 0.0),
+                listOf(Vec2(30.0, 0.0), Vec2(30.0, 10.0), Vec2(0.0, 20.0), Vec2(0.0, 0.0)).map(Segment::LineTo),
+            ),
+        )
+        val beside = Solids.extrude(ramp, Frame(Vec3(40.0, 0.0, 0.0), Vec3.Y, Vec3.Z), 20.0, "ramp").orThrow()
+        val body = Booleans.union(block(), beside).orThrow()
+        val inLine = body.edges.filter { edge ->
+            edge.curve is Line && edge.midpoint.let { abs(it.y) < 1e-9 && abs(it.z - 20.0) < 1e-9 }
+        }
+        assertEquals(2, inLine.size, "the box's top front edge, and the ramp's front edge in line with it beyond x = 40")
+        val front = inLine.filter { it.midpoint.x < 40.0 }
+        val alone = Blends.fillet(body, front, 1.0, "f")
+        val chained = Blends.fillet(body, front, 1.0, "f", chain = true)
+        assertEquals(properties(alone).volume, properties(chained).volume, "the chain is the edge alone")
     }
 
     /** Round a whole circle a radius running from 1 to 2 would have to jump back to 1 where it started. */

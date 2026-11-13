@@ -73,7 +73,7 @@ class BoxTreeTest {
                 val margin = random.nextDouble(0.0, 30.0)
                 val near = points.indices.filter { Aabb(points[it], points[it]).contains(at, margin) }
                 val asked = ArrayList<Int>()
-                val found = tree.largest(at, margin) { index -> sizes[index].takeIf { index % 3 != 0 }.also { asked += index } }
+                val found = tree.largest(at, margin) { index -> (if (index % 3 != 0) sizes[index] else Double.NaN).also { asked += index } }
                 assertEquals(near.filter { it % 3 != 0 }.maxOfOrNull { sizes[it] }, found, "the largest near $at")
                 assertEquals(near, asked.sorted(), "the boxes asked near $at")
             }

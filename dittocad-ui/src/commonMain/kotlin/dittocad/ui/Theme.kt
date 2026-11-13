@@ -6,6 +6,7 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -58,7 +59,9 @@ private val DittoShapes = Shapes(small = RoundedCornerShape(8.dp), medium = Roun
 /** The theme: the colours, the shapes, and every text style in the title bar's bundled Roboto. */
 @Composable
 fun DittoTheme(content: @Composable () -> Unit) {
-    val typography = Typography().inFamily(TitleBarDefaults.fontFamily())
+    // Made once: a typography made anew would compose every text under the theme again.
+    val family = TitleBarDefaults.fontFamily()
+    val typography = remember(family) { Typography().inFamily(family) }
     MaterialTheme(colorScheme = DittoColorScheme, shapes = DittoShapes, typography = typography, content = content)
 }
 

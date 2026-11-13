@@ -54,7 +54,7 @@ fun ThroughList(session: Session, through: Through) {
                 MenuRow(
                     names[index],
                     onClick = {
-                        session.view.select(pick, adding)
+                        session.pickThrough(pick, adding)
                         close()
                     },
                     modifier = Modifier.testTag("$THROUGH:$index").pointerInput(pick) {
@@ -79,6 +79,16 @@ fun ThroughList(session: Session, through: Through) {
             }
         }
     }
+}
+
+/**
+ * [pick] picked from the list as a click on it would pick it: in an edit context, added to what the feature acts on or
+ * taken away where it has it, as a click there does (owner report 394); elsewhere selected, Shift [adding] it.
+ */
+internal fun Session.pickThrough(pick: Pick, adding: Boolean) {
+    val feature = view.inContext?.takeIf { view.sketch.feature == null }?.feature
+    val input = feature?.let { inputAt(it, Under(pick)) }
+    if (feature != null && input != null) toggleInput(feature, input) else view.select(pick, adding)
 }
 
 /** What picking [pick] selects. */

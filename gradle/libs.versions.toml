@@ -28,6 +28,7 @@ compose-icons = { module = "org.jetbrains.compose.material:material-icons-extend
 compose-lib = { module = "com.github.isycat:compose-lib", version = "v1.0.2" }
 # The registry on Windows, at the version compose-lib uses.
 jna-platform = { module = "net.java.dev.jna:jna-platform", version = "5.14.0" }
+hid4java = { module = "org.hid4java:hid4java", version = "0.8.0" }
 # kotl, the Kotlin interpreter scripts run on, built from the kotl submodule (settings.gradle.kts substitutes it).
 kotl-interpreter = { module = "com.github.isycat.kotl:interpreter", version = "0.1.0" }
 kotl-stdlib = { module = "com.github.isycat.kotl:stdlib", version = "0.1.0" }

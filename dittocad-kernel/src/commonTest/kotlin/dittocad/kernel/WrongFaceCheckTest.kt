@@ -1,12 +1,15 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
@@ -62,6 +65,33 @@ class WrongFaceCheckTest {
     }
 
     /**
+     * A block with a hole down through it that lies wholly outside the block: its top and bottom keep the hole's rims
+     * as loops, clear of their outlines, and its wall stands beside it. So a chamfer came out, pulled on until its rim
+     * had passed a pocket cut into it altogether (owner report 381): no two edges cross, every face bounds area, and
+     * each face with such a hole is found.
+     */
+    @Test
+    fun aHoleLeftOutsideItsFacesOutlineIsFound() {
+        val hole = cylinder(2.0, 30.0, Frame.WORLD.copy(origin = Vec3(30.0, 5.0, -10.0)))
+        val plate = Booleans.subtract(box(40.0, 10.0, 10.0), hole).orThrow()
+        assertEquals(emptyList(), BodyCheck.findings(plate), "the plate with its hole")
+        val block = box(20.0, 10.0, 10.0)
+        val faces = { up: Double -> { face: Face -> face.surface is Plane && face.normalAt(face.edges.first().midpoint).z * up > LEVEL } }
+        val flat = { body: Body, up: Double -> body.faces.single(faces(up)) }
+        val rim = { face: Face -> face.loops.single { loop -> loop.coedges.any { it.edge.curve is Circle } } }
+        val holed = listOf(1.0, -1.0).associate { up -> flat(block, up) to rim(flat(plate, up)) }
+        val wrong = Body(
+            block.faces.map { face -> holed[face]?.let { Face(face.surface, face.forward, face.loops + it, face.name) } ?: face } +
+                plate.faces.single { it.surface is Cylinder },
+        )
+        val findings = BodyCheck.findings(wrong)
+        holed.keys.forEach { face ->
+            val found = findings.any { face.name in it.faces && "lies outside what the rest of its boundary bounds" in it.message }
+            assertTrue(found, "the hole of ${face.name} is found: $findings")
+        }
+    }
+
+    /**
      * A face on a B-spline surface, whose area is read in the surface's parameters: its boundary the right way round
      * bounds it, and the same edges the other way round bound nothing.
      */
@@ -85,5 +115,8 @@ class WrongFaceCheckTest {
 
     private companion object {
         val STRAIGHT = listOf(0.0, 0.0, 1.0, 1.0)
+
+        // How far along z the normal of a face that lies level points, at least.
+        const val LEVEL = 0.5
     }
 }

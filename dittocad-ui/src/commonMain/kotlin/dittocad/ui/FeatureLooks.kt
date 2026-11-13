@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Details
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.JoinInner
@@ -23,6 +24,7 @@ import dittocad.model.document.BlendShape
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.FaceConstraintFeature
+import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
@@ -46,6 +48,7 @@ fun iconOf(feature: Feature): ImageVector = when (val definition = feature.defin
     is ShellFeature -> Glyphs.Shell
     is DraftFeature -> Icons.Outlined.Details
     is FaceTurnFeature -> Icons.Outlined.Rotate90DegreesCcw
+    is FaceDeleteFeature -> Icons.Outlined.DeleteSweep
     is FaceConstraintFeature -> Icons.Outlined.PushPin
     is BlendFeature -> if (definition.shape == BlendShape.CHAMFER) Glyphs.Chamfer else Icons.Outlined.RoundedCorner
     is ImportedFeature -> Icons.Outlined.ViewInAr

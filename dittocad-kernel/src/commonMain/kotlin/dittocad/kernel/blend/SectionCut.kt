@@ -33,6 +33,7 @@ import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.renamed
+import dittocad.numbers.Message
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -282,7 +283,10 @@ internal class SectionCut private constructor(
         val balled = corners.entries.fold(body) { cut, (vertex, three) -> cut.less(cornerCutter(vertex, three)) }
         val arced = wedges.filter(::isBallArc).fold(balled) { cut, arc -> cut.less(arcCutter(arc)) }
         val cornered = wedges.filter(::isConeArc).fold(arced) { cut, arc -> cut.less(coneCutter(arc)) }
-        val less = runs.fold(cornered) { cut, pieces -> cutters(cut, pieces).fold(cut) { left, cutter -> left.less(cutter) } }
+        // Whole rims first, their rings together; then each line's pieces and the arcs between straight edges.
+        val (rims, rest) = runs.partition { pieces -> pieces.first().edge.curve is Circle && !pieces.all(::runsOnBothWays) }
+        val ringed = lessRings(cornered, rims)
+        val less = rest.fold(ringed) { cut, pieces -> cutters(cut, pieces).fold(cut) { left, cutter -> left.less(cutter) } }
         // A concave edge's blend is added: its section, between the edge and the blend's line or arc, along the edge.
         return wedges.filter { it.concave }.fold(less) { filled, wedge -> made(Booleans.union(filled, fill(wedge), tolerance)) }
     }
@@ -358,11 +362,117 @@ internal class SectionCut private constructor(
     }
 
     /**
+     * [cut] less the ring of each of [rims], a circle's pieces each: the section turned the whole way round the
+     * circle's axis. Rings that lie apart are one tool, cut in one Boolean however many they are, which also says
+     * what it took: a plate with a hundred holes had its rims cut one whole-body Boolean after another, two a rim.
+     * Rings that touch or pass through each other, as the blends of two holes no further apart than their blends are
+     * wide, go into different passes, so the later one is cut from what the earlier left and ends on its edges: a
+     * row of such rims takes two passes, whatever its length.
+     */
+    private fun lessRings(cut: Body, rims: List<List<Wedge>>): Body {
+        if (rims.isEmpty()) return cut
+        val rings = rims.map { ring(it.first()) }
+        val gap = { i: Int, j: Int -> gapBetween(rims[i].first(), rings[i], rims[j].first(), rings[j]) }
+        if (radius != null) {
+            rims.indices.forEach { i ->
+                val j = (i + 1 until rims.size).firstOrNull { gap(i, it) == Gap.THROUGH }
+                if (j != null) overlapping(rims[i].first(), rings[i], rims[j].first(), rings[j])
+            }
+        }
+        // Each rim goes into the first pass whose rims it lies apart from, every one.
+        val passes = rims.indices.fold(emptyList<List<Int>>()) { passes, rim ->
+            val at = passes.indexOfFirst { pass -> pass.all { gap(it, rim) == Gap.APART } }
+            if (at < 0) passes + listOf(listOf(rim)) else passes.mapIndexed { index, pass -> if (index == at) pass + rim else pass }
+        }
+        return passes.fold(cut) { left, pass -> lessRing(left, pass.map(rims::get), pass.map(rings::get)) }
+    }
+
+    /** How two rims' rings lie to each other: apart, touching and no more, or passing through each other. */
+    private enum class Gap { APART, TOUCHING, THROUGH }
+
+    /**
+     * How two rims' rings lie to each other, read off the rings' own circles with nothing intersected: apart where
+     * their boxes are, or, about parallel axes, where the axes are further apart than the two rings reach from them
+     * together or one ring ends along the axes before the other begins; touching where the nearer of those holds
+     * exactly; else through each other, as rings about axes that are not parallel are taken to be where their boxes
+     * meet.
+     */
+    private fun gapBetween(a: Wedge, ringOfA: Body, b: Wedge, ringOfB: Body): Gap {
+        if (!ringOfA.bounds.overlaps(ringOfB.bounds, tolerance.linear)) return Gap.APART
+        val (first, second) = (a.edge.curve as Circle).frame to (b.edge.curve as Circle).frame
+        if ((first.z cross second.z).length > tolerance.angular) return Gap.THROUGH
+        val reach = { ring: Body -> ring.edges.mapNotNull { (it.curve as? Circle)?.radius }.max() }
+        val along = { ring: Body -> ring.vertices.map { (it.position - first.origin) dot first.z }.let { it.min() to it.max() } }
+        val (spanOfA, spanOfB) = along(ringOfA) to along(ringOfB)
+        // The most room between the two: across the axes, or along them.
+        val room = maxOf(
+            ((second.origin - first.origin) cross first.z).length - reach(ringOfA) - reach(ringOfB),
+            spanOfB.first - spanOfA.second,
+            spanOfA.first - spanOfB.second,
+        )
+        return when {
+            room > tolerance.linear -> Gap.APART
+            room >= -tolerance.linear -> Gap.TOUCHING
+            else -> Gap.THROUGH
+        }
+    }
+
+    /**
+     * Two fillets that pass through each other, round rims about parallel axes, meet in a curve of two tori that has
+     * no formula here yet: followed step by step it takes minutes. It is refused at once, from the rims' own circles,
+     * saying which and how large a radius keeps them apart; fillets about axes that are not parallel are cut one
+     * after the other as before.
+     */
+    private fun overlapping(a: Wedge, ringOfA: Body, b: Wedge, ringOfB: Body) {
+        val (first, second) = (a.edge.curve as Circle).frame to (b.edge.curve as Circle).frame
+        if ((first.z cross second.z).length > tolerance.angular) return
+        val reach = { ring: Body -> ring.edges.mapNotNull { (it.curve as? Circle)?.radius }.max() }
+        val apart = ((second.origin - first.origin) cross first.z).length
+        val room = (apart - (reach(ringOfA) - a.size) - (reach(ringOfB) - b.size)) / 2
+        fail(
+            FailureKind.UNSUPPORTED_GEOMETRY,
+            Message.say(
+                "the fillets between ${a.first.name} and ${a.second.name} and between ${b.first.name} and ${b.second.name} " +
+                    "run into each other: fillets of neighbouring edges that overlap are not built yet",
+            ),
+            at = listOf((a.edge.midpoint + b.edge.midpoint) * HALF),
+            faces = listOf(a.first.name, a.second.name, b.first.name, b.second.name).distinct(),
+            fix = Message.say("use a radius of {} at most, at which they meet", Message.Size.Length(room)).takeIf {
+                room > tolerance.linear
+            },
+        )
+    }
+
+    /**
+     * [cut] less [rings], the rings of [rims], in one Boolean. Every lump taken must be one a piece of a rim lies on,
+     * and each circle must leave the body wherever no piece runs along it: a ring that would also cut a part of the
+     * body no chosen edge lies on is not built yet.
+     */
+    private fun lessRing(cut: Body, rims: List<List<Wedge>>, rings: List<Body>): Body {
+        val wedge = rims.first().first()
+        if (cut.isEmpty) fail(FailureKind.INVALID_INPUT, "the ${wedge.noun} leaves nothing of the volume", listOf(wedge.edge.midpoint))
+        val (less, taken) = made(Booleans.subtractSeeingTaken(cut, Body(rings.flatMap { it.faces }), tolerance))
+        val on = lumpsOn(taken, rims.flatten())
+        if (on.flatten().distinct().size != taken.size || rims.any { meetsBodyElsewhere(cut, it) }) {
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "a chamfer of part of a circular edge whose circle meets the body elsewhere too is not built yet",
+                listOf(wedge.edge.midpoint),
+                listOf(wedge.first.name, wedge.second.name),
+            )
+        }
+        return less
+    }
+
+    /**
      * The lumps of [held], and for each of [pieces] the lumps it lies on, at any of a few points along it: a corner's
      * ball may already have taken the edge's middle and left its far end. A piece on none has been cut away whole.
      */
-    private fun lumpsOf(held: Body, pieces: List<Wedge>): Pair<List<Body>, List<List<Int>>> {
-        val lumps = held.shells.map { shell -> Body(shell) }
+    private fun lumpsOf(held: Body, pieces: List<Wedge>): Pair<List<Body>, List<List<Int>>> =
+        held.shells.map { shell -> Body(shell) }.let { lumps -> lumps to lumpsOn(lumps, pieces) }
+
+    /** For each of [pieces] the [lumps] it lies on, at any of a few points along it; a piece on none has been cut away whole. */
+    private fun lumpsOn(lumps: List<Body>, pieces: List<Wedge>): List<List<Int>> {
         val on = pieces.map { piece ->
             val along = piece.edge.samples(EDGE_SAMPLES).drop(1).dropLast(1)
             lumps.indices.filter { lump -> along.any { lumps[lump].locate(it, tolerance) != Containment.OUTSIDE } }
@@ -377,7 +487,7 @@ internal class SectionCut private constructor(
                 remedy = "use a smaller ${wedge.noun}",
             )
         }
-        return lumps to on
+        return on
     }
 
     /**

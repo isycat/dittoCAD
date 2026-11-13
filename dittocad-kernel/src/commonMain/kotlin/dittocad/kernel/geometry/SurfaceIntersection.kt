@@ -39,26 +39,42 @@ private fun touchingAlong(curve: Curve) = SurfaceIntersection.Curves(listOf(curv
 
 /**
  * The intersection of two surfaces: in closed form where one exists, otherwise as traced branches, found within
- * [region], the box where the curves are wanted.
+ * [region], the box where the curves are wanted. A trace is dropped where [going] says it is wanted no more.
  */
-fun intersect(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb? = null): SurfaceIntersection = when {
-    b is Plane && a !is Plane -> intersect(b, a, tolerance, region)
-    a is Plane -> withPlane(a, b, tolerance, region)
-    a is Cylinder && b is Cylinder -> cylinderCylinder(a, b, tolerance)
-    a is Sphere && b is Sphere -> sphereSphere(a, b, tolerance)
-    a is Sphere && b is Cylinder -> cylinderSphere(b, a, tolerance)
-    a is Cylinder && b is Sphere -> cylinderSphere(a, b, tolerance)
+fun intersect(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb? = null, going: () -> Boolean = { true }): SurfaceIntersection =
+    when {
+        b is Plane && a !is Plane -> intersect(b, a, tolerance, region, going)
+        a is Plane -> withPlane(a, b, tolerance, region, going)
+        a is Cylinder && b is Cylinder -> cylinderCylinder(a, b, tolerance)
+        a is Sphere && b is Sphere -> sphereSphere(a, b, tolerance)
+        a is Sphere && b is Cylinder -> cylinderSphere(b, a, tolerance)
+        a is Cylinder && b is Sphere -> cylinderSphere(a, b, tolerance)
+        else -> aboutATorusAxis(a, b, tolerance) ?: aboutAConesAxis(a, b, tolerance) ?: traced(a, b, tolerance, region, going)
+    }
+
+/** Where a torus meets a cylinder, a cone or another torus about its own axis, in closed form; null for any other pair. */
+private fun aboutATorusAxis(a: Surface, b: Surface, tolerance: Tolerance): SurfaceIntersection? = when {
     a is Cylinder && b is Torus && sharesAxis(a, b, tolerance) -> cylinderTorus(a, b, tolerance)
     a is Torus && b is Cylinder && sharesAxis(b, a, tolerance) -> cylinderTorus(b, a, tolerance)
+    a is Cone && b is Torus && sharesAxis(a.frame, b, tolerance) -> coneTorus(a, b, tolerance)
+    a is Torus && b is Cone && sharesAxis(b.frame, a, tolerance) -> coneTorus(b, a, tolerance)
     a is Torus && b is Torus && sharesAxis(a, b, tolerance) && !a.coincidesWith(b, tolerance, a.frame.origin) -> torusTorus(a, b, tolerance)
-    else -> traced(a, b, tolerance, region)
+    else -> null
+}
+
+/** Where a cone meets a cylinder or a cone about its own axis, in closed form; null for any other pair. */
+private fun aboutAConesAxis(a: Surface, b: Surface, tolerance: Tolerance): SurfaceIntersection? = when {
+    a is Cone && b is Cylinder && sharesAxis(a.frame, b.frame, tolerance) -> coneCylinder(a, b, tolerance)
+    a is Cylinder && b is Cone && sharesAxis(b.frame, a.frame, tolerance) -> coneCylinder(b, a, tolerance)
+    a is Cone && b is Cone && sharesAxis(a.frame, b.frame, tolerance) -> coneCone(a, b, tolerance)
+    else -> null
 }
 
 /** Branches traced within [region], for a pair with no closed form. */
-private fun traced(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?): SurfaceIntersection = when {
+private fun traced(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?, going: () -> Boolean): SurfaceIntersection = when {
     region == null -> SurfaceIntersection.Unsupported("a curve with no closed form is traced only within the region where it is wanted")
     a.coincidesWith(b, tolerance, region.center) -> SurfaceIntersection.Coincident
-    else -> intersectionOrGap { tracedBySmoothPieces(a, b, tolerance, region) }
+    else -> intersectionOrGap { tracedBySmoothPieces(a, b, tolerance, region, going) }
 }
 
 /**
@@ -68,11 +84,17 @@ private fun traced(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?):
  * as crossings, so a curve is parted there and only its stretch on the surface is kept. Each pair of pieces is traced
  * where both reach ([sharedReach]).
  */
-private fun tracedBySmoothPieces(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb): SurfaceIntersection.Curves {
+private fun tracedBySmoothPieces(
+    a: Surface,
+    b: Surface,
+    tolerance: Tolerance,
+    region: Aabb,
+    going: () -> Boolean,
+): SurfaceIntersection.Curves {
     val (inA, inB) = smoothPieces(a) to smoothPieces(b)
-    if (inA.size == 1 && inB.size == 1) return tracedBranches(a, b, region)
+    if (inA.size == 1 && inB.size == 1) return tracedBranches(a, b, region, going)
     val found = inA.flatMap { pieceOfA ->
-        inB.mapNotNull { pieceOfB -> sharedReach(region, pieceOfA, pieceOfB)?.let { tracedBranches(pieceOfA, pieceOfB, it) } }
+        inB.mapNotNull { pieceOfB -> sharedReach(region, pieceOfA, pieceOfB)?.let { tracedBranches(pieceOfA, pieceOfB, it, going) } }
     }
     val atCreases = creasePoints(a, b, tolerance) + creasePoints(b, a, tolerance)
     return SurfaceIntersection.Curves(
@@ -110,22 +132,23 @@ private fun intersectionOrGap(find: () -> SurfaceIntersection.Curves): SurfaceIn
     is Outcome.Failed -> SurfaceIntersection.Unsupported(found.failure.message)
 }
 
-private fun withPlane(plane: Plane, other: Surface, tolerance: Tolerance, region: Aabb?): SurfaceIntersection = when (other) {
-    is Plane -> planePlane(plane, other, tolerance)
-    is Cylinder -> planeCylinder(plane, other, tolerance)
-    is Sphere -> planeSphere(plane, other, tolerance)
-    is Torus -> when {
-        square(plane, other.frame.z, tolerance) -> planeTorus(plane, other, tolerance)
-        holdsAxis(plane, other.frame, tolerance) -> torusAcross(plane, other)
-        else -> traced(plane, other, tolerance, region)
+private fun withPlane(plane: Plane, other: Surface, tolerance: Tolerance, region: Aabb?, going: () -> Boolean): SurfaceIntersection =
+    when (other) {
+        is Plane -> planePlane(plane, other, tolerance)
+        is Cylinder -> planeCylinder(plane, other, tolerance)
+        is Sphere -> planeSphere(plane, other, tolerance)
+        is Torus -> when {
+            square(plane, other.frame.z, tolerance) -> planeTorus(plane, other, tolerance)
+            holdsAxis(plane, other.frame, tolerance) -> torusAcross(plane, other)
+            else -> traced(plane, other, tolerance, region, going)
+        }
+        is Cone -> when {
+            square(plane, other.frame.z, tolerance) -> planeCone(plane, other, tolerance)
+            throughApex(plane, other, tolerance) -> apexLines(plane, other, tolerance)
+            else -> traced(plane, other, tolerance, region, going)
+        }
+        is Pipe, is Ruled, is SetbackPatch, is BSplineSurface -> traced(plane, other, tolerance, region, going)
     }
-    is Cone -> when {
-        square(plane, other.frame.z, tolerance) -> planeCone(plane, other, tolerance)
-        throughApex(plane, other, tolerance) -> apexLines(plane, other, tolerance)
-        else -> traced(plane, other, tolerance, region)
-    }
-    is Pipe, is Ruled, is SetbackPatch, is BSplineSurface -> traced(plane, other, tolerance, region)
-}
 
 /** Whether the plane is square to [axis]. */
 private fun square(plane: Plane, axis: Vec3, tolerance: Tolerance) = (plane.frame.z cross axis).length <= tolerance.angular
@@ -361,6 +384,32 @@ private fun cylinderTorus(cylinder: Cylinder, torus: Torus, tolerance: Tolerance
     }
 }
 
+private fun sharesAxis(axis: Frame, torus: Torus, tolerance: Tolerance): Boolean =
+    (axis.z cross torus.frame.z).length <= tolerance.angular && ((torus.frame.origin - axis.origin) cross axis.z).length <= tolerance.linear
+
+/**
+ * A cone round a torus's axis cuts its tube in up to two circles, one where it touches, as a fillet round a countersink's
+ * rim does: in a plane through the axis the cone is a line and the tube a circle.
+ */
+private fun coneTorus(cone: Cone, torus: Torus, tolerance: Tolerance): SurfaceIntersection {
+    // The cone's radius at a height above the torus's middle, the way the torus's axis points.
+    val rise = cone.slope * (cone.frame.z dot torus.frame.z)
+    val reach = cone.radius + cone.slope * ((torus.frame.origin - cone.frame.origin) dot cone.frame.z) - torus.major
+    val steep = 1.0 + rise * rise
+    val gap = abs(reach) / sqrt(steep) - torus.minor
+    val circle = { height: Double ->
+        Circle(Frame(torus.frame.origin + torus.frame.z * height, torus.frame.x, torus.frame.y), torus.major + reach + rise * height)
+    }
+    val nearest = -rise * reach / steep
+    return when {
+        gap > tolerance.linear -> NO_CURVES
+        gap >= -tolerance.linear -> touchingAlong(circle(nearest))
+        else -> (sqrt(steep * torus.minor * torus.minor - reach * reach) / steep).let { half ->
+            SurfaceIntersection.Curves(listOf(nearest - half, nearest + half).map(circle).filter { it.radius > tolerance.linear })
+        }
+    }
+}
+
 private fun sharesAxis(a: Torus, b: Torus, tolerance: Tolerance): Boolean = (a.frame.z cross b.frame.z).length <= tolerance.angular &&
     ((b.frame.origin - a.frame.origin) cross a.frame.z).length <= tolerance.linear
 
@@ -387,6 +436,55 @@ private fun torusTorus(a: Torus, b: Torus, tolerance: Tolerance): SurfaceInterse
             SurfaceIntersection.Curves(crossings.filter { a.major + it.x > tolerance.linear }.map(circle))
         }
     }
+}
+
+/** Whether two surfaces of revolution turn about one axis, either way along it. */
+private fun sharesAxis(a: Frame, b: Frame, tolerance: Tolerance): Boolean =
+    (a.z cross b.z).length <= tolerance.angular && ((b.origin - a.origin) cross a.z).length <= tolerance.linear
+
+/** The circle of [cone] at [height] along its axis; none where it is no wider than a point there. */
+private fun circleOf(cone: Cone, height: Double, tolerance: Tolerance): Circle? {
+    val radius = abs(cone.radius + cone.slope * height)
+    return if (radius <=
+        tolerance.linear
+    ) {
+        null
+    } else {
+        Circle(Frame(cone.frame.origin + cone.frame.z * height, cone.frame.x, cone.frame.y), radius)
+    }
+}
+
+/**
+ * A cone and a cylinder about its axis meet in a circle on each side of the cone's apex, where the cone is as wide as
+ * the cylinder. A cone that does not widen is a cylinder itself: the same one, or one that meets the other nowhere.
+ */
+private fun coneCylinder(cone: Cone, cylinder: Cylinder, tolerance: Tolerance): SurfaceIntersection {
+    if (abs(cone.slope) <= tolerance.angular) {
+        return if (abs(abs(cone.radius) - cylinder.radius) <= tolerance.linear) SurfaceIntersection.Coincident else NO_CURVES
+    }
+    val heights = listOf(cylinder.radius, -cylinder.radius).map { (it - cone.radius) / cone.slope }
+    return SurfaceIntersection.Curves(heights.mapNotNull { circleOf(cone, it, tolerance) })
+}
+
+/**
+ * Two cones about one axis meet in circles, where they are as wide as each other: one where each widens the way the
+ * other does there, and one where they widen opposite ways. Cones of one slope with their apexes apart meet in the one
+ * circle between the apexes only; with one apex they are the same cone.
+ */
+private fun coneCone(a: Cone, b: Cone, tolerance: Tolerance): SurfaceIntersection {
+    // The second cone's radius as the first measures height: along the first's axis, from the first's origin.
+    val turned = if ((a.frame.z dot b.frame.z) > 0.0) 1.0 else -1.0
+    val slope = b.slope * turned
+    val radius = b.radius - slope * ((b.frame.origin - a.frame.origin) dot a.frame.z)
+    val circles = listOf(1.0, -1.0).mapNotNull { sign ->
+        val (steeper, wider) = a.slope - sign * slope to sign * radius - a.radius
+        when {
+            abs(steeper) > tolerance.angular -> circleOf(a, wider / steeper, tolerance)
+            abs(wider) <= tolerance.linear -> return SurfaceIntersection.Coincident
+            else -> null
+        }
+    }
+    return SurfaceIntersection.Curves(circles)
 }
 
 /** A plane square to a cone's axis cuts it in a circle. */

@@ -1,0 +1,131 @@
+package dittocad.kernel.topology
+
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.IntersectionCurve
+import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.SurfaceIntersection
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.TouchingBranch
+import dittocad.kernel.geometry.intersect
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Vec3
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.round
+
+/** How many pieces a written edge is gauged in, to tell which branch of its faces' meeting it follows. */
+private const val GAUGES = 8
+
+/** The box a meeting is sought in reaches past the edge's own by this share of its size, and by [REACH] at least. */
+private const val PAST = 0.1
+
+/** The least reach of that box past the edge's, in millimetres. */
+private const val REACH = 1.0
+
+/**
+ * This solid with each edge that a writer fitted as a B-spline between two faces on surfaces of closed form, and that
+ * strays from them further than [LOOSEST_FIT], laid on the curve where the two surfaces meet: the branch through its
+ * vertices that the B-spline follows, kept within twice as far of it as the B-spline strays from its faces. A writer's
+ * coarse fit is so read as the edge it stands for, on both faces exactly, and the solid is worked on at the model's resolution like one dittoCAD made. An edge no branch
+ * follows is kept as it is written, and the check says how far off it lies.
+ */
+fun Body.withEdgesOnTheirFaces(tolerance: Tolerance): Body {
+    val facesOf = faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
+    val laid = facesOf.mapNotNull { (edge, on) ->
+        val surfaces = on.map(Face::surface)
+        val loose = edge.curve is BSplineCurve && surfaces.size == 2 && surfaces.none { it is BSplineSurface }
+        if (!loose || surfaces.maxOf { strayOf(edge, it) } <= LOOSEST_FIT) return@mapNotNull null
+        laidOn(edge, surfaces[0], surfaces[1], surfaces.maxOf { strayOf(edge, it) }, tolerance)?.let { edge to it }
+    }.toMap()
+    if (laid.isEmpty()) return this
+    return Body(
+        faces.map { face ->
+            if (face.edges.none(laid::containsKey)) return@map face
+            val loops = face.loops.map { loop ->
+                Loop(loop.coedges.map { use -> laid[use.edge]?.let { (edge, turned) -> Coedge(edge, use.forward != turned) } ?: use })
+            }
+            Face(face.surface, face.forward, loops, face.name, face.origins)
+        },
+    )
+}
+
+/** How far the B-spline [edge] strays from [surface]: at the middle of each piece, where a fit lies furthest off. */
+private fun strayOf(edge: Edge, surface: Surface): Double {
+    val curve = edge.curve as BSplineCurve
+    return curve.pieces(edge.start, edge.end).zipWithNext { a, b -> abs(surface.signedDistance(curve.point((a + b) / 2))) }.maxOrNull()
+        ?: 0.0
+}
+
+/**
+ * [edge] laid on the branch of the curve where [a] and [b] meet that it follows within twice its [stray], and whether
+ * the branch runs against it; null where none does. A pair is asked both ways round: a closed form may part branches
+ * where the surfaces touch from one side and not from the other.
+ */
+private fun laidOn(edge: Edge, a: Surface, b: Surface, stray: Double, tolerance: Tolerance): Pair<Edge, Boolean>? {
+    val gauges = (0..GAUGES).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / GAUGES) }
+    val box = edge.bounds
+    val past = Vec3(1.0, 1.0, 1.0) * maxOf(box.size.length * PAST, REACH)
+    val region = Aabb(box.min - past, box.max + past)
+    val within = 2 * stray + tolerance.linear
+    return listOf(a to b, b to a).firstNotNullOfOrNull { (first, second) ->
+        val met = outcomeOf { intersect(first, second, tolerance, region) }
+        val curves = ((met as? Outcome.Done)?.value as? SurfaceIntersection.Curves)?.curves.orEmpty()
+        curves.firstNotNullOfOrNull { curve -> outcomeOf { stretch(edge, curve, gauges, within) }.let { (it as? Outcome.Done)?.value } }
+    }
+}
+
+/**
+ * The stretch of [curve] that [gauges], points along [edge] from its start to its end, follow within [within], as an
+ * edge between the same vertices, and whether it runs against [edge]; null where the curve strays from a gauge, or
+ * the gauges do not run one way along it, or it passes no nearer either vertex.
+ */
+private fun stretch(edge: Edge, curve: Curve, gauges: List<Vec3>, within: Double): Pair<Edge, Boolean>? {
+    val along = alongOf(curve, gauges.subList(1, gauges.size - 1), within) ?: return null
+    val period = curve.period
+    val rising = along.last() > along.first()
+    val ends = endsOf(curve)
+    // The parameter of a vertex on the side of the gauges it lies past: before the first going up, after the last coming back.
+    val at = { vertex: Vertex, beside: Double, before: Boolean ->
+        val t = curve.parameter(vertex.position)
+        if (period != null) {
+            t + period * if (before) floor((beside - t) / period) else ceil((beside - t) / period)
+        } else {
+            val candidates = listOf(t) + ends.filter { curve.point(it).distanceTo(vertex.position) <= within }
+            if (before) candidates.filter { it <= beside }.maxOrNull() else candidates.filter { it >= beside }.minOrNull()
+        }
+    }
+    val from = at(edge.startVertex, along.first(), rising) ?: return null
+    val to = at(edge.endVertex, along.last(), !rising) ?: return null
+    val meets =
+        curve.point(from).distanceTo(edge.startVertex.position) <= within && curve.point(to).distanceTo(edge.endVertex.position) <= within
+    return when {
+        !meets -> null
+        rising -> Edge(curve, from, to, edge.startVertex, edge.endVertex) to false
+        else -> Edge(curve, to, from, edge.endVertex, edge.startVertex) to true
+    }
+}
+
+/**
+ * The parameters of [curve] at [points], taken on round its period where it has one, where it passes within [within] of
+ * each and they run one way along it; null where it does not or they do not.
+ */
+private fun alongOf(curve: Curve, points: List<Vec3>, within: Double): List<Double>? {
+    if (points.any { it.distanceTo(curve.point(curve.parameter(it))) > within }) return null
+    val raw = points.map(curve::parameter)
+    val along =
+        curve.period?.let { period -> raw.drop(1).runningFold(raw.first()) { last, t -> t + period * round((last - t) / period) } } ?: raw
+    val steps = along.zipWithNext { p, q -> q - p }
+    return along.takeIf { steps.all { it > 0.0 } || steps.all { it < 0.0 } }
+}
+
+/** The parameters a branch of a meeting starts and ends at, where it does: one that touches the other surface may end where it began. */
+private fun endsOf(curve: Curve): List<Double> = when (curve) {
+    is TouchingBranch -> listOf(0.0, curve.span)
+    is IntersectionCurve -> if (curve.period == null) listOf(0.0, curve.knots.last()) else emptyList()
+    else -> emptyList()
+}

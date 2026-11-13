@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.whileWanted
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.numbers.Message
@@ -26,9 +27,9 @@ import kotlin.math.max
  * curves they touch along are told from the rest only once all are known, and every cell is asked for its seeds before
  * any branch is followed.
  */
-internal fun tracedBranches(a: Surface, b: Surface, region: Aabb): SurfaceIntersection.Curves {
+internal fun tracedBranches(a: Surface, b: Surface, region: Aabb, going: () -> Boolean = { true }): SurfaceIntersection.Curves {
     val meeting = Meeting(a, b)
-    val cover = Cover(meeting, region)
+    val cover = Cover(meeting, region, going)
     val cells = cover.cells()
     val crossed = cells.filterIsInstance<Found.Crossing>()
     if (crossed.size == cells.size) {
@@ -57,13 +58,9 @@ private class Branches(private val meeting: Meeting, private val region: Aabb) {
 
     val followed: List<IntersectionCurve> get() = traced
 
-    private fun passes(curve: IntersectionCurve, p: Vec3, within: Double): Boolean = curve.trace.pieces.any {
-        it.chordDistance(p) <= within
-    }
-
     /** Follows the branch through [seed], unless one followed already passes it. */
     fun take(seed: Found.Seed) {
-        if (traced.any { passes(it, seed.point, seed.radius / 2 + it.errorBound) }) return
+        if (traced.any { it.trace.passes(seed.point, seed.radius / 2 + it.errorBound) }) return
         Marcher(meeting, region).trace(seed.point)?.let { traced += IntersectionCurve(meeting.first, meeting.second, it) }
     }
 
@@ -73,7 +70,7 @@ private class Branches(private val meeting: Meeting, private val region: Aabb) {
      * nothing. A branch that ends within the ball may leave the rest of the arc to another.
      */
     fun runsThrough(centre: Vec3, radius: Double): Boolean = traced.any { curve ->
-        passes(curve, centre, radius - curve.errorBound) && (
+        curve.trace.passes(centre, radius - curve.errorBound) && (
             curve.trace.closed ||
                 listOf(curve.trace.points.first(), curve.trace.points.last()).all { it.distanceTo(centre) > radius + curve.errorBound }
             )
@@ -128,7 +125,16 @@ private const val TOUCH_STEPS = 12
 private const val TOUCHING_GAP = 1e-12
 private const val SAME_TOUCH = 1e-9
 
-private class Cover(private val meeting: Meeting, private val region: Aabb) {
+/**
+ * How many cells the searches for where two surfaces meet have looked at since the kernel was loaded: what a test
+ * counts that work by, whatever else the machine does. Read between two points of one thread's work.
+ */
+object TracingWork {
+    var cells: Long = 0L
+        internal set
+}
+
+private class Cover(private val meeting: Meeting, private val region: Aabb, private val going: () -> Boolean) {
     private val a = meeting.first
     private val b = meeting.second
     private val smallest = region.size.length * SMALLEST_CELL
@@ -155,7 +161,9 @@ private class Cover(private val meeting: Meeting, private val region: Aabb) {
     }
 
     private fun cell(box: Aabb): List<Found> {
+        whileWanted(going)
         visited += 1
+        TracingWork.cells += 1
         if (visited > MAX_CELLS) fail(FailureKind.UNSUPPORTED_GEOMETRY, "two surfaces meet in too intricate a curve", listOf(box.center))
         val centre = box.center
         val radius = box.size.length / 2
@@ -254,7 +262,7 @@ internal class Marcher(private val meeting: Meeting, region: Aabb) {
             points += next
             curvatures += curvature
             ahead = meeting.tangentAt(next, ahead)
-            if (left(next) || stop(next)) return points to curvatures
+            if (left(next, points[points.size - 2]) || stop(next)) return points to curvatures
         }
         fail(FailureKind.UNSUPPORTED_GEOMETRY, "a curve where two surfaces meet does not close or leave its region", listOf(start))
     }
@@ -274,7 +282,7 @@ internal class Marcher(private val meeting: Meeting, region: Aabb) {
             points += next
             curvatures += curvature
             heading = meeting.tangentAt(next, heading)
-            if (left(next)) return Walk(points, curvatures, false)
+            if (left(next, here)) return Walk(points, curvatures, false)
         }
         fail(FailureKind.UNSUPPORTED_GEOMETRY, "a curve where two surfaces meet does not close or leave its region", listOf(seed))
     }
@@ -288,8 +296,19 @@ internal class Marcher(private val meeting: Meeting, region: Aabb) {
         return meeting.pieceCurvature(here, seed)?.takeIf { along > 0.0 && aside <= along * CLOSING_SLANT }
     }
 
-    /** Whether a walk that has come to [p] has left where the curve is wanted: the region, or a surface by more than a little past its border. */
-    private fun left(p: Vec3): Boolean = !bounds.contains(p) || meeting.beyond(p) > margin
+    /**
+     * Whether a walk that has come to [p] from [from] has left where the curve is wanted: a surface by more than a
+     * little past its border, or the region. A seed is the point of the curve nearest a cell's centre, which lies
+     * outside a region much longer than it is wide; a walk from there has not left the region while it comes nearer.
+     */
+    private fun left(p: Vec3, from: Vec3): Boolean = meeting.beyond(p) > margin || outside(p).let { it > 0.0 && it >= outside(from) }
+
+    /** How far [p] lies outside the bounds: nothing within them. */
+    private fun outside(p: Vec3): Double = Vec3(
+        max(max(bounds.min.x - p.x, p.x - bounds.max.x), 0.0),
+        max(max(bounds.min.y - p.y, p.y - bounds.max.y), 0.0),
+        max(max(bounds.min.z - p.z, p.z - bounds.max.z), 0.0),
+    ).length
 
     /**
      * The longest step, halving from an eighth of the region, whose bend is proven and whose end turns little from here;

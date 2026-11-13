@@ -33,7 +33,7 @@ internal fun pickedSpan(size: DrivenSize): Boolean = size.key == PICKED_SPAN
 /** The body and the span drawn for what is picked, where it is one straight edge or two corners of one body. */
 private fun Session.pickedSpan(): Pair<String, Annotation.Span>? = when (val picked = view.selection) {
     is Selection.Edges -> picked.edges.singleOrNull()?.takeIf { it.edge.curve is Line }?.let { key ->
-        val faces = view.shown.faces.filter { it.body == key.body && it.face.name in key.faces }
+        val faces = view.shown.facesOf(key.body).filter { it.face.name in key.faces }
         (edgeSizes(listOf(key), { faces }, view.camera.facing, Units.onModel).singleOrNull() as? Annotation.Span)?.let { key.body to it }
     }
     is Selection.Vertices -> picked.vertices.takeIf { it.size == 2 && it[0].body == it[1].body }?.let { corners ->
@@ -45,7 +45,7 @@ private fun Session.pickedSpan(): Pair<String, Annotation.Span>? = when (val pic
 /** The flat face of [body] that ends [span] squarely, at its far end or else its near one, and its move there. */
 private fun Session.spanEnd(body: String, span: Annotation.Span): SpanMove? {
     if (toolOf(body) != null) return null
-    val faces = view.shown.faces.filter { it.body == body && it.face.surface is Plane }
+    val faces = view.shown.facesOf(body).filter { it.face.surface is Plane }
     fun at(from: dittocad.kernel.math.Vec3, to: dittocad.kernel.math.Vec3) =
         faces.filter { abs((it.face.surface as Plane).signedDistance(to)) <= ON_END }.firstNotNullOfOrNull { spanMove(it, from, to) }
     return at(span.from, span.to) ?: at(span.to, span.from)

@@ -11,8 +11,12 @@ import de.fabmax.kool.platform.headless.HeadlessPixelFormat
 import de.fabmax.kool.platform.headless.HeadlessWindowSubsystem
 import dittocad.viewport.Framing
 import dittocad.viewport.ModelFrame
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.lwjgl.system.MemoryUtil
 import java.util.concurrent.Executors
 import de.fabmax.kool.scene.Scene as KoolScene
@@ -78,8 +82,8 @@ object Offscreen {
  * The [ModelView] drawn off-screen and read back into memory its caller owns: a frame is drawn only when asked, each
  * mesh uploaded once, and the pixels copied once, from the GPU's readback buffer into the caller's.
  */
-class OffscreenView {
-    private val view: ModelView by lazy { Offscreen.on { ModelView() } }
+class OffscreenView(private val cullLines: Boolean = true) {
+    private val view: ModelView by lazy { Offscreen.on { ModelView(cullLines) } }
     private var target = 0L
     private var targetStride = 0
     private val copy: (HeadlessFrame) -> Unit = { frame ->
@@ -95,8 +99,61 @@ class OffscreenView {
         }
     }
 
+    /** Has the view draw in the rectangle [place] of its surface, or over all of it where null, as a window's view is placed. */
+    internal fun place(place: ModelPlace?) {
+        val model = view
+        Offscreen.on { model.place(place) }
+    }
+
     /** How many body meshes have been uploaded since this was made. */
     val uploads: Int get() = view.uploads
+
+    /** Has the GPU time the view's passes from now on. */
+    internal fun profileGpu() {
+        val model = view
+        Offscreen.on { model.profileGpu() }
+    }
+
+    /** The GPU's time for the view's passes, as last read back. */
+    internal val gpuNanos: Long get() = view.gpuNanos
+
+    /** What the GPU has been given to build since this JVM's context was made: pipelines, shader modules and uploads. */
+    internal val gpuWork: GpuWork
+        get() = Offscreen.on {
+            val backend = it.backend as RenderBackendWgpu4k
+            GpuWork(
+                backend.pipelineManager.pipelinesMade,
+                backend.pipelineManager.shaderModulesMade,
+                backend.bufferUploads,
+                backend.bufferUploadBytes,
+            )
+        }
+
+    /** How many times the render thread has waited for the GPU to map a buffer, in this JVM's context. */
+    internal val waitingMaps: Int get() = Offscreen.on { (it.backend as RenderBackendWgpu4k).waitingMaps }
+
+    /** How many faces' states the view has written. */
+    val faceStateWrites: Int get() = view.faceStateWrites
+
+    /** How many times the view has written its bodies' slots. */
+    val slotWrites: Int get() = view.slotWrites
+
+    /** How many lines the batches hold, and how many the frame drawn last drew of them (read back from the GPU). */
+    val linesHeld: Int get() = view.linesHeld
+    val linesDrawn: Int get() = Offscreen.on {
+        coroutineScope {
+            // A buffer is read back with the frame after it is asked for: frames are drawn, of nothing, until it is.
+            val drawn = async(start = CoroutineStart.UNDISPATCHED) { view.linesDrawn() }
+            while (!drawn.isCompleted) {
+                Offscreen.window.renderFrame()
+                yield()
+            }
+            drawn.await()
+        }
+    }
+
+    /** How many draws the opaque bodies take a frame. */
+    val bodyDraws: Int get() = view.bodyDraws
 
     /** How many shaders have been made for bodies since this was made. */
     val bodyShaders: Int get() = view.bodyShaders
@@ -127,6 +184,23 @@ class OffscreenView {
         }
     }
 
+    /** Draws [frame] at whatever size the window has meanwhile, as a window's surface is drawn, without resizing it. */
+    internal fun drawAsSized(frame: ModelFrame) {
+        val model = view
+        Offscreen.on { ctx ->
+            model.show(frame)
+            ctx.scenes += model.kool
+            try {
+                Offscreen.window.renderFrame()
+            } finally {
+                ctx.scenes -= model.kool
+            }
+        }
+    }
+
+    /** Draws the warm-up frames ([warmUpFrames]): what a view does before it is first shown anything. */
+    fun warmUp() = warmUpFrames().forEach(::drawOnly)
+
     /** Draws [frame] without reading it back: the GPU's own time, for measuring. */
     fun drawOnly(frame: ModelFrame) {
         val model = view
@@ -136,4 +210,10 @@ class OffscreenView {
             Offscreen.render(ctx, model.kool, frame.framing.width, frame.framing.height)
         }
     }
+}
+
+/** Work given to the GPU, counted: pipelines and shader modules it compiled, and buffer uploads and their bytes. */
+internal data class GpuWork(val pipelines: Int, val shaderModules: Int, val uploads: Long, val bytes: Long) {
+    operator fun minus(before: GpuWork) =
+        GpuWork(pipelines - before.pipelines, shaderModules - before.shaderModules, uploads - before.uploads, bytes - before.bytes)
 }

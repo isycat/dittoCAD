@@ -1,0 +1,401 @@
+package dittocad.kernel.construct
+
+import dittocad.kernel.blend.Blends
+import dittocad.kernel.boolean.coincident
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.orFail
+import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.ContactCurve
+import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.over
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.cos
+import kotlin.math.sqrt
+
+/**
+ * A fillet of a body, however it was made, a file's as well as one of ours: the face [face] rounding the edge between
+ * its two [sides], running smoothly into each along its rails, its cross-section an arc of [radius]. A side is the faces
+ * on one surface it runs into, several where holes cut that surface in pieces. [chain] is every face of the fillet it
+ * runs on into, a ball where three meet among them: they come off and go back together.
+ */
+class Round(
+    val face: FaceName,
+    val sides: Pair<Set<FaceName>, Set<FaceName>>,
+    val arc: Arc,
+    val rails: Set<Edge>,
+    val chain: Set<FaceName>,
+) {
+    val radius: Double get() = arc.radius
+
+    /**
+     * The radius at which this fillet's middle lies [distance] out along its outward normal from where it lies now: its
+     * middle stands a radius times `1 / cos(sweep / 2) - 1` from the sharp edge it rounds, nearer it for a smaller round
+     * on an outside edge and further for a smaller one in an inside corner.
+     */
+    fun radiusMovedBy(distance: Double): Double = radius + (if (arc.convex) -distance else distance) / (1.0 / cos(arc.sweep / 2) - 1.0)
+}
+
+/** Each face on one side of [this] fillet with each on the other: the edges it rounds lie between such pairs. */
+internal fun Round.pairs(): List<Pair<FaceName, FaceName>> = sides.first.flatMap { a -> sides.second.map { b -> a to b } }
+
+/** A fillet's cross-section: an arc of [radius] turning through [sweep] radians, round an outside edge where [convex]. */
+data class Arc(val radius: Double, val sweep: Double, val convex: Boolean)
+
+/**
+ * Fillets found on any body and edited as fillets: taken off, the faces they rounded meeting again in the sharp edge
+ * they rounded, and put back at another radius. A fillet is a cylinder whose rails run along its axis or a torus whose
+ * rails run round its axis, each meeting one other face smoothly along each of its two rails; fillets of one radius that
+ * run smoothly into each other, and the balls of that radius where they meet, are one chain.
+ */
+object Rounds {
+    /** The fillets of [body]. */
+    fun of(body: Body, tolerance: Tolerance = Tolerance.DEFAULT): List<Round> =
+        facesOfEdges(body).let { neighbours -> body.faces.mapNotNull { roundOf(neighbours, it, tolerance) } }
+
+    /** [face] of [body] as a fillet, or null where it is not one. */
+    fun roundOf(body: Body, face: FaceName, tolerance: Tolerance = Tolerance.DEFAULT): Round? =
+        body.faces.firstOrNull { it.name == face }?.let { roundOf(facesOfEdges(body), it, tolerance) }
+
+    private fun roundOf(neighbours: Map<Edge, List<Face>>, face: Face, tolerance: Tolerance): Round? {
+        val chain = chainOf(neighbours, face, tolerance)
+        return roundIn(neighbours, face, chain, tolerance)?.takeIf { face in chain }
+    }
+
+    /** [face] as a fillet of the faces [chain] it runs on into: rails on the faces outside it alone. */
+    private fun roundIn(neighbours: Map<Edge, List<Face>>, face: Face, chain: Set<Face>, tolerance: Tolerance): Round? {
+        val radius = radiusOf(face.surface) ?: return null
+        val railed = face.edges.mapNotNull { edge ->
+            neighbours[edge]?.firstOrNull { it !== face && it !in chain }
+                ?.takeIf { smooth(face, it, edge) && runsAlong(face.surface, edge.curve) }
+                ?.let { edge to it }
+        }
+        val (near, far) = sidesOf(face, railed) ?: return null
+        val sides = near.map { it.second.name }.toSet() to far.map { it.second.name }.toSet()
+        val supports = sides.first + sides.second
+        // A face across the edge from both rails' faces is a hole or a pin's own wall between two rounds, not a round.
+        val across = face.edges.filter { edge -> neighbours[edge]?.none { it !== face && (it.name in supports || it in chain) } ?: true }
+        val sweep = acos((sectionOf(face, near.first().first) dot sectionOf(face, far.first().first)).coerceIn(-1.0, 1.0))
+        // An outside edge's round faces away from the axis its arc turns about: its own surface's normal, unturned.
+        return Round(face.name, sides, Arc(radius, sweep, face.forward), railed.map { it.first }.toSet(), chain.names()).takeIf {
+            sides.first.none { it in sides.second } && across.none { it.curve is Line && radius > it.length(tolerance) }
+        }
+    }
+
+    /**
+     * [railed] parted into the fillet's two sides, each where the arc of its section ends on that side, its normal there
+     * the same along every rail of it; null where they are not two.
+     */
+    private fun sidesOf(face: Face, railed: List<Pair<Edge, Face>>): Pair<List<Pair<Edge, Face>>, List<Pair<Edge, Face>>>? {
+        val first = railed.firstOrNull()?.let { sectionOf(face, it.first) } ?: return null
+        val (near, far) = railed.partition { (edge, _) -> sectionOf(face, edge).distanceTo(first) <= SIDE }
+        val other = far.firstOrNull()?.let { sectionOf(face, it.first) }
+        return (near to far).takeIf { other != null && far.all { (edge, _) -> sectionOf(face, edge).distanceTo(other) <= SIDE } }
+    }
+
+    /**
+     * Where along its section [face]'s rail [edge] lies: its normal there, in the frame that turns with the section, so
+     * that every rail on one side has the same.
+     */
+    private fun sectionOf(face: Face, edge: Edge): Vec3 {
+        val at = edge.midpoint
+        val normal = face.normalAt(at)
+        return when (val surface = face.surface) {
+            // Round a torus's axis: the normal's rise along the axis and its share outward.
+            is Torus -> {
+                val outward = (at - surface.frame.origin).let { it - surface.frame.z * (it dot surface.frame.z) }.normalized()
+                Vec3(normal dot surface.frame.z, normal dot outward, 0.0)
+            }
+            else -> normal
+        }
+    }
+
+    private fun Set<Face>.names(): Set<FaceName> = mapTo(LinkedHashSet()) { it.name }
+
+    /**
+     * The faces of the fillet [face] runs on into, itself among them: fillets of its radius it meets, smoothly or in a
+     * mitre, and the balls of that radius where three meet, each fillet a round of the faces outside them and each ball wholly among them. [face]
+     * alone where they are not one fillet.
+     */
+    private fun chainOf(neighbours: Map<Edge, List<Face>>, face: Face, tolerance: Tolerance): Set<Face> {
+        val radius = radiusOf(face.surface) ?: return setOf(face)
+        val sameRadius = { other: Face ->
+            (radiusOf(other.surface) ?: (other.surface as? Sphere)?.radius)?.let {
+                abs(it - radius) <=
+                    RADII * radius
+            } ==
+                true
+        }
+        val chain = generateSequence(setOf(face)) { found ->
+            found + found.flatMap { member ->
+                member.edges.flatMap { edge ->
+                    // Fillets meet each other smoothly at a ball, or at a mitre where an edge between them stays sharp:
+                    // a hole of their radius crossing one is no fillet, and no part of them.
+                    neighbours[edge].orEmpty().filter {
+                        it !in found && sameRadius(it) &&
+                            (smooth(member, it, edge) || (it.surface !is Sphere && roundIn(neighbours, it, found + it, tolerance) != null))
+                    }
+                }
+            }
+        }.zipWithNext().first { (before, after) -> before.size == after.size }.first
+        val whole = chain.all { member ->
+            if (member.surface is Sphere) {
+                member.edges.all { edge -> neighbours[edge].orEmpty().all { it === member || it in chain } }
+            } else {
+                roundIn(neighbours, member, chain, tolerance) != null
+            }
+        }
+        return if (whole) chain else setOf(face)
+    }
+
+    private fun radiusOf(surface: Surface): Double? = when (surface) {
+        is Cylinder -> surface.radius
+        is Torus -> surface.minor
+        else -> null
+    }
+
+    /** Whether [curve] runs the way a fillet's rail does on [surface]: along a cylinder's axis, round a torus's. */
+    private fun runsAlong(surface: Surface, curve: Curve): Boolean = when (surface) {
+        is Cylinder -> curve is Line && abs(abs(curve.direction.normalized() dot surface.frame.z) - 1.0) <= PARALLEL
+        is Torus -> roundAxis(curve, surface.frame)
+        else -> false
+    }
+
+    /** Whether [curve] is a circle round [axis]: one written so, or where a ball rolling round it touches a face turned about it. */
+    private fun roundAxis(curve: Curve, axis: Frame): Boolean = when (curve) {
+        is Circle -> coaxial(curve.frame, axis)
+        is ContactCurve -> (curve.spine as? Circle)?.let { spine ->
+            val places = TURNS.map { curve.point(it) - axis.origin }.map { (it dot axis.z) to (it - axis.z * (it dot axis.z)).length }
+            coaxial(spine.frame, axis) &&
+                places.all { abs(it.first - places.first().first) + abs(it.second - places.first().second) <= AXIS }
+        } == true
+        else -> false
+    }
+
+    private fun coaxial(circle: Frame, axis: Frame): Boolean =
+        abs(abs(circle.z dot axis.z) - 1.0) <= PARALLEL && ((circle.origin - axis.origin) cross axis.z).length <= AXIS
+
+    private fun smooth(a: Face, b: Face, edge: Edge): Boolean = a.normalAt(edge.midpoint).distanceTo(b.normalAt(edge.midpoint)) <= SMOOTH
+
+    private fun Edge.length(tolerance: Tolerance): Double =
+        startVertex.position.distanceTo(endVertex.position).takeIf { it > tolerance.linear }
+            ?: Double.POSITIVE_INFINITY
+
+    /**
+     * [body] with the fillets [faces] taken off, each with the whole chain it runs on into: the faces each rounded meeting
+     * again, as sharp as before it was rounded, every other face as it was and keeping its name. A face that is no fillet
+     * is refused, saying which.
+     */
+    fun remove(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
+        removed(body, chainsOf(body, faces, tolerance).flatten(), tolerance)
+    }
+
+    /** The fillets of [body] named [faces], each as the rounds of its whole chain; a face that is no fillet is refused. */
+    private fun chainsOf(body: Body, faces: Set<FaceName>, tolerance: Tolerance): List<List<Round>> {
+        val rounds = of(body, tolerance)
+        val notRounds = faces.filter { name -> rounds.none { it.face == name } }
+        if (notRounds.isNotEmpty()) {
+            fail(
+                FailureKind.INVALID_INPUT,
+                "only a fillet comes off this way: ${notRounds.joinToString { it.value }} rounds no edge between two faces",
+                faces = notRounds,
+            )
+        }
+        return rounds.filter { it.face in faces }.map { it.chain }.distinct().map { chain -> rounds.filter { it.face in chain } }
+    }
+
+    private fun removed(body: Body, rounds: List<Round>, tolerance: Tolerance): Body {
+        val rails = rounds.flatMap { it.rails }.toSet()
+        val closing = rounds.flatMap { it.chain }.toSet()
+        // A hole or pocket opening in a fillet would close to a point with it: the fillet's wedge is filled instead, the hole cut through it.
+        val opened = body.faces.any { face ->
+            face.name in closing && face.surface !is Sphere && face.loops.any { loop -> loop.coedges.none { it.edge in rails } }
+        }
+        if (opened) return Wedges.removed(body, rounds, tolerance)
+        val closed = outcomeOf { Resurfacing(body, Unrounding(closing, rails), tolerance).result() }
+        return closed.orNull() ?: outcomeOf { Wedges.removed(body, rounds, tolerance) }.orNull() ?: closed.orFail()
+    }
+
+    /**
+     * [body] with its fillet [face] at [radius], with the whole chain it runs on into: taken off and put back, the faces
+     * it rounds trimmed back to it anew, each face of it keeping its name.
+     */
+    fun resize(body: Body, face: FaceName, radius: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
+        val chains = piecesOf(body, chainsOf(body, setOf(face), tolerance).single(), tolerance)
+        rounded(removed(body, chains.flatten(), tolerance), body, chains, radius, tolerance)
+    }
+
+    /**
+     * [chain] and every other chain of [body] that is a piece of the same fillet: one of its faces lies on the surface of
+     * one of [chain]'s, between the same two surfaces, as either side of a slot cut through a fillet. They are one fillet
+     * and are resized as one, whichever piece is asked for.
+     */
+    private fun piecesOf(body: Body, chain: List<Round>, tolerance: Tolerance): List<List<Round>> {
+        val byName = body.faces.associateBy { it.name }
+        val worked = tolerance.over(body)
+        val same = { a: Round, b: Round -> abs(a.radius - b.radius) <= worked.linear }
+        val others = of(body, tolerance).filter { it.face !in chain.first().chain }
+        val pieces = others.filter { other ->
+            chain.any { round -> same(round, other) && coincident(byName.getValue(round.face), byName.getValue(other.face), worked) }
+        }.map { it.chain }.distinct().map { names -> others.filter { it.face in names } }
+        return listOf(chain) + pieces
+    }
+
+    /**
+     * [body] with the ball [face], where three of its fillets meet at a square corner, moved [distance] along its outward
+     * normal at its middle: the whole chain at the radius whose ball lies there, its middle standing a radius times
+     * `sqrt(3) - 1` from the corner. Null where [face] is no ball of a chain of fillets.
+     */
+    fun moveBall(body: Body, face: FaceName, distance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body>? {
+        val ball = body.faces.firstOrNull { it.name == face && it.surface is Sphere } ?: return null
+        val chain = of(body, tolerance.over(body)).filter { face in it.chain }.takeIf { it.isNotEmpty() } ?: return null
+        return outcomeOf {
+            val convex = chain.first().arc.convex
+            Wedges.cornerOf(ball, chain, body.faces.associateBy { it.name }, convex)
+            val radius = chain.first().radius + (if (convex) -distance else distance) / (sqrt(SQUARE_CORNER) - 1.0)
+            resize(body, chain.first().face, radius, tolerance).orFail()
+        }
+    }
+
+    /**
+     * [body] with every fillet beside [faces] taken off, [edit] made to what is left, and the fillets put back as they
+     * were on the edges between the faces they rounded, each keeping its name: a hole widened under the fillet round its
+     * rim, the fillet rounding the wider rim.
+     */
+    fun around(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT, edit: (Body) -> Outcome<Body>): Outcome<Body> =
+        outcomeOf {
+            val beside = of(body, tolerance).filter { round ->
+                faces.any { it in round.sides.first || it in round.sides.second }
+            }.map { it.face }.toSet()
+            val chains = chainsOf(body, beside, tolerance)
+            val sharp = removed(body, chains.flatten(), tolerance)
+            rounded(edit(sharp).orFail(), body, chains, null, tolerance)
+        }
+
+    /**
+     * [body] with each of [chains] put back on the edges between the faces its fillets round, at [radius] or its own,
+     * each face under the name it had in [was]: a fillet's by the faces it rounds, a ball's by those its fillets round.
+     */
+    private fun rounded(body: Body, was: Body, chains: List<List<Round>>, radius: Double?, tolerance: Tolerance): Body =
+        merged(chains).fold(body) { made, chain ->
+            val size = radius ?: chain.first().radius
+            // A body read from a file is made as closely as the file says, and what is put back on it is held to no more.
+            val worked = tolerance.over(was)
+            val blended = outcomeOf { blended(made, was, chain, size, worked) }
+            blended.orNull() ?: outcomeOf { Wedges.rounded(made, was, chain, size, worked) }.orNull() ?: blended.orFail()
+        }
+
+    /**
+     * [chains] with those that round edges between the same two faces taken as one: the pieces of a fillet a slot or
+     * a hole parts, whose edges are all rounded in the one go.
+     */
+    private fun merged(chains: List<List<Round>>): List<List<Round>> = chains.fold(emptyList()) { groups, chain ->
+        val pairs = chain.flatMap { it.pairs() }.toSet()
+        val (same, others) = groups.partition { group -> group.any { round -> round.pairs().any { it in pairs } } }
+        others + listOf(same.flatten() + chain)
+    }
+
+    /** [body] with [chain] put back by blending the edges between the faces its fillets round, named as in [was]. */
+    private fun blended(made: Body, was: Body, chain: List<Round>, radius: Double, tolerance: Tolerance): Body {
+        val edges = chain.flatMap { round ->
+            round.pairs().flatMap { (a, b) -> Blends.edgesBetween(made, a, b) }.ifEmpty {
+                val beside = (round.sides.first + round.sides.second).toList()
+                fail(
+                    FailureKind.UNSUPPORTED_GEOMETRY,
+                    "the faces ${beside.joinToString { it.value }} no longer meet, so ${round.face.value} has no edge to round",
+                    faces = listOf(round.face) + beside,
+                )
+            }
+        }.distinct()
+        val name = chain.first().face.value
+        val before = made.faces.mapTo(HashSet()) { it.name }
+        val filleted = Blends.fillet(made, edges, radius, name, tolerance).orFail()
+        val namesBy = namesBy(was, chain)
+        val places = was.faces.associate { it.name to it.bounds.center }
+        val taken = HashSet<FaceName>()
+        return Body(
+            filleted.faces.map { face ->
+                if (face.name in before) {
+                    face
+                } else {
+                    val between = face.name.value.removePrefix("$name[").substringBefore("]").split(SEPARATOR).toSet()
+                    // Of the pieces of one fillet, each new face is the one that lay nearest where it lies.
+                    val named = namesBy[between].orEmpty().filter { it !in taken }
+                        .minByOrNull { places.getValue(it).distanceTo(face.bounds.center) }?.also(taken::add)
+                    Face(face.surface, face.forward, face.loops, named ?: face.name)
+                }
+            },
+            filleted.motion,
+        )
+    }
+
+    /** The name each face of [chain] had in [body], by the names of the faces it rounds: a ball's, those its fillets round. */
+    private fun namesBy(body: Body, chain: List<Round>): Map<Set<String>, List<FaceName>> {
+        val neighbours = facesOfEdges(body)
+        val members = chain.associateBy { it.face }
+        val balls = body.faces.filter { it.name in chain.first().chain && it.name !in members }.associate { ball ->
+            val beside = ball.edges.flatMap { edge -> neighbours[edge].orEmpty() }.mapNotNull { members[it.name] }
+            beside.flatMap { it.sides.first + it.sides.second }.map { it.value }.toSet() to listOf(ball.name)
+        }
+        val fillets = chain.flatMap { round -> round.pairs().map { (a, b) -> setOf(a.value, b.value) to round.face } }
+        return fillets.groupBy({ it.first }, { it.second }) + balls
+    }
+
+    /** How far apart the normals of two rails on one side of a fillet may be, as unit vectors. */
+    private const val SIDE = 1e-6
+
+    /** The square of how far a ball's centre stands from a square corner, in radii. */
+    private const val SQUARE_CORNER = 3.0
+
+    /** Where round its spine a contact curve is asked for its place, to tell a circle round the axis from any other. */
+    private val TURNS = listOf(0.0, 1.0, 2.0, 4.0)
+
+    /** What separates the faces a blend's own name says it lies between. */
+    private const val SEPARATOR = "|"
+
+    /** How far apart two radii may be, as a share of either, for their fillets to be one. */
+    private const val RADII = 1e-9
+
+    /** How far apart two unit normals may be along an edge for its faces to run smoothly into each other. */
+    private const val SMOOTH = 1e-4
+
+    /** How far from parallel a rail may lie, as the cosine's shortfall. */
+    private const val PARALLEL = 1e-9
+
+    /** How far off a torus's axis a rail's centre may lie, in millimetres. */
+    private const val AXIS = 1e-6
+}
+
+/**
+ * The fillets [faces] closed up along their [rails], every face keeping its surface: the faces each rounded meet again
+ * where it was.
+ */
+internal class Unrounding(private val faces: Set<FaceName>, private val rails: Set<Edge>) : SurfaceMove {
+    override val railOf: (Face, Edge) -> Boolean get() = { _, edge -> edge in rails }
+
+    override fun surfaceOf(face: Face): Surface = face.surface
+
+    override fun distanceOf(face: Face): Double = 0.0
+
+    override fun closesUp(face: Face): Boolean = face.name in faces
+
+    override val closing: Boolean get() = true
+
+    /** A smooth edge between faces that keep their surfaces keeps its curve. */
+    override fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve = edge.curve
+}

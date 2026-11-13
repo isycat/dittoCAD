@@ -112,8 +112,7 @@ internal class BoxTree(boxes: List<Aabb>) {
         if (until - from > LEAF) {
             // Halved along its longest side, by the items' middles.
             val axis = (0 until AXES).maxBy { high[it] - low[it] }
-            val sorted = order.copyOfRange(from, until).sortedBy { lows[it * AXES + axis] + highs[it * AXES + axis] }
-            sorted.forEachIndexed { index, item -> order[from + index] = item }
+            Halving(lows, highs).halve(order, from, until, axis)
             val half = (from + until) / 2
             build(from, half, growing)
             growing.seconds[node] = build(half, until, growing)

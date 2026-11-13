@@ -62,6 +62,9 @@ private fun writeImage(name: String, pixels: Pixels, over: Int = 0xff1e2024.toIn
     ImageIO.write(image, "png", File(reports, "$name.png"))
 }
 
+/** How far from another face a pixel is to count as inside its own. */
+private const val INSIDE = 3
+
 /** A premultiplied pixel drawn over an opaque one. */
 private fun onto(pixel: Int, under: Int): Int {
     val alpha = pixel ushr 24
@@ -94,9 +97,24 @@ class ModelViewTest {
 
     private val reference = Rasterizer().render(scene, camera, width, height)
 
-    /** The pixels a whole pixel inside one face, or inside the background, as the reference rasterizer has them. */
-    private fun inside(): List<Pair<Int, Int>> = (1 until height - 1).flatMap { y -> (1 until width - 1).map { x -> x to y } }
-        .filter { (x, y) -> (-1..1).all { dy -> (-1..1).all { dx -> reference.idAt(x + dx, y + dy) == reference.idAt(x, y) } } }
+    /**
+     * The pixels well inside one face, or inside the background, as the reference rasterizer has them: [INSIDE] pixels
+     * from any other, past where an edge's line and its soft edges reach.
+     */
+    private fun inside(): List<Pair<Int, Int>> = (INSIDE until height - INSIDE).flatMap { y ->
+        (INSIDE until width - INSIDE).map { x ->
+            x to
+                y
+        }
+    }
+        .filter { (x, y) ->
+            (-INSIDE..INSIDE).all { dy ->
+                (-INSIDE..INSIDE).all { dx ->
+                    reference.idAt(x + dx, y + dy) ==
+                        reference.idAt(x, y)
+                }
+            }
+        }
 
     private val background = 0xff000000.toInt() or (BACKGROUND.red shl 16) or (BACKGROUND.green shl 8) or BACKGROUND.blue
 
@@ -106,7 +124,7 @@ class ModelViewTest {
         val gpu = drawn("model-plain", Look(List(scene.faces.size + 1) { null }, edges, 1.5))
         val compared = inside()
         val covered = compared.count { (x, y) -> reference.idAt(x, y) != 0 }
-        assertTrue(covered > 15_000, "the model covers too little: $covered pixels")
+        assertTrue(covered > 14_000, "the model covers too little: $covered pixels")
         val differing = compared.count { (x, y) -> (reference.idAt(x, y) != 0) != (gpu[x, y] != background) }
         assertTrue(
             differing * 1000 < compared.size,

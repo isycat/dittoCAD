@@ -31,6 +31,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.swing)
     // The registry, to tell whether this dittoCAD opens its files on a double click; compose-lib writes it with the same.
     implementation(libs.jna.platform)
+    // Six-axis controllers (3D mice) over HID: hidapi, its natives for every desktop platform inside.
+    implementation(libs.hid4java)
     runtimeOnly(libs.skiko.windows)
     runtimeOnly(libs.skiko.linux)
     runtimeOnly(libs.skiko.macos.x64)
@@ -149,13 +151,30 @@ abstract class BuildStamp : ValueSource<String, ValueSourceParameters.None> {
 // One stamp for the whole build, so the jar and the folder it goes in agree.
 val buildStamp = providers.of(BuildStamp::class) {}
 
+// The JDK the build compiles with: the exe's runtime is made from it, unless -PruntimeJdk names another.
+val jdk = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(libs.versions.jdk.get().toInt())) }
+
+// wgpu4k's native memory, aligned for the pointers written into it: from JDK 28 the JVM refuses an unaligned pointer and
+// the GPU never starts (ffi-align/FfiAlign.java). Its classes go first in the exe's jar, ahead of wgpu4k's own.
+val ffiAligned by tasks.registering(Exec::class) {
+    description = "Makes wgpu4k's memory allocator align what it allocates for pointers"
+    val native = configurations.runtimeClasspath.map { jars -> jars.single { it.name.startsWith("wgpu4k-native-jvm-") } }
+    val patcher = layout.projectDirectory.file("ffi-align/FfiAlign.java")
+    val out = layout.buildDirectory.file("ffi-align/ffi-aligned.jar")
+    inputs.file(native)
+    inputs.file(patcher)
+    outputs.file(out)
+    executable = jdk.get().executablePath.asFile.path
+    argumentProviders += CommandLineArgumentProvider { listOf(patcher.asFile.path, native.get().path, out.get().asFile.path) }
+}
+
 // The jar Launch4j wraps into the standalone .exe: the app and every runtime library, Skia in its Windows build only.
 val fatJar by tasks.registering(MergeJars::class) {
     description = "Merges the app and its runtime libraries into the jar the exe wraps"
     val windowsOnly = configurations.runtimeClasspath.map { jars ->
         jars.filter { "skiko-awt-runtime-" !in it.name || "windows" in it.name }
     }
-    jars.from(tasks.jar, windowsOnly)
+    jars.from(ffiAligned, tasks.jar, windowsOnly)
     mainClass.set(appMain)
     commit.set(providers.exec { commandLine("git", "rev-parse", "HEAD") }.standardOutput.asText.map { it.trim() })
     // Named for what went into it, so each build's jar is a file of its own: an app already running keeps reading the
@@ -172,17 +191,22 @@ val fatJar by tasks.registering(MergeJars::class) {
 // modules are those jdeps finds the app's jar using (java.base, java.desktop, java.logging) and jdk.unsupported, which
 // the native libraries (Skia, LWJGL, kool) reach by reflection; user scripts run in kotl, on java.base alone. Its folder
 // is named for the JDK's version and how it is made: it is made again only when either changes, never under a running
-// app. It holds the archive of the JDK's own classes that the app's archive (below) is made on.
-val jdk = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(libs.versions.jdk.get().toInt())) }
-val runtimeFolder = jdk.map { "runtime/${it.metadata.javaRuntimeVersion}-cds" }
+// app. It holds the archive of the JDK's own classes that the app's archive (below) is made on. `-PruntimeJdk=<folder>`
+// makes it from that JDK instead, as one newer than the build's whose AOT cache keeps compiled code (JDK 28 on).
+val runtimeJdk: Provider<Directory> = providers.gradleProperty("runtimeJdk").map { layout.projectDirectory.dir(it) }
+    .orElse(jdk.map { it.metadata.installationPath })
+val runtimeVersion = runtimeJdk.map { home ->
+    home.file("release").asFile.readLines().first { it.startsWith("JAVA_RUNTIME_VERSION=") }.substringAfter('=').trim('"')
+}
+val runtimeFolder = runtimeVersion.map { "runtime/$it-cds" }
 val bundledRuntime by tasks.registering(Exec::class) {
-    description = "Makes the Java runtime the exe ships with, from the build's JDK"
+    description = "Makes the Java runtime the exe ships with, from the build's JDK or -PruntimeJdk"
     val modules = "java.base,java.desktop,java.logging,jdk.unsupported"
     val target = layout.buildDirectory.dir(runtimeFolder.map { "launch4j/$it" })
     inputs.property("modules", modules)
-    inputs.property("jdk", jdk.map { it.metadata.javaRuntimeVersion })
+    inputs.property("jdk", runtimeVersion)
     outputs.dir(target)
-    executable = jdk.get().metadata.installationPath.file("bin/jlink").asFile.path
+    executable = runtimeJdk.get().file("bin/jlink").asFile.path
     argumentProviders += CommandLineArgumentProvider {
         listOf(
             "--add-modules", modules, "--strip-debug", "--no-man-pages", "--no-header-files", "--compress", "zip-9",
@@ -222,6 +246,44 @@ val runtimeCheck by tasks.registering(Exec::class) {
 }
 tasks.named("check") { dependsOn(runtimeCheck) }
 
+// `gradlew :dittocad-desktop:appImage [-PruntimeJdk=<jdk>]`: the app as jpackage lays it out, in build/app-image/dittoCAD:
+// dittoCAD.exe, the runtime and, in app, the merged jar. Its launcher starts any runtime, an early-access one too, which
+// Launch4j's crashes on (a JDK 28 runtime is the one whose AOT cache keeps compiled code). It names an AOT cache beside
+// the jar, app\dittoCAD.aot, trained by the deploy on this very jar: without one the JVM says so and starts as usual.
+val appImage by tasks.registering(Exec::class) {
+    description = "Lays the app out with jpackage's launcher, its runtime and its jar"
+    dependsOn(bundledRuntime, appIcons)
+    val app = fatJar.flatMap { it.archiveFile }
+    val runtime = layout.buildDirectory.dir(runtimeFolder.map { "launch4j/$it" })
+    val staging = layout.buildDirectory.dir("app-input")
+    val target = layout.buildDirectory.dir("app-image")
+    val icon = iconFolder.map { it.file("dittoCAD.ico") }
+    // Plain values, so the configuration cache keeps no reference to this script.
+    val name = rootProject.name
+    val main = appMain
+    val options = (appJvmOptions + "-XX:AOTCache=\$APPDIR\\dittoCAD.aot").flatMap { listOf("--java-options", it) }
+    inputs.file(app)
+    inputs.dir(runtime)
+    outputs.dir(target)
+    executable = runtimeJdk.get().file("bin/jpackage").asFile.path
+    // jpackage takes a folder of the jars to ship and writes only where nothing is yet.
+    doFirst {
+        staging.get().asFile.run {
+            deleteRecursively()
+            mkdirs()
+            app.get().asFile.copyTo(resolve(app.get().asFile.name))
+        }
+        target.get().asFile.deleteRecursively()
+    }
+    argumentProviders += CommandLineArgumentProvider {
+        listOf(
+            "--type", "app-image", "--name", name, "--dest", target.get().asFile.path,
+            "--input", staging.get().asFile.path, "--main-jar", app.get().asFile.name, "--main-class", main,
+            "--runtime-image", runtime.get().asFile.path, "--icon", icon.get().asFile.path,
+        ) + options
+    }
+}
+
 // `gradlew :dittocad-desktop:createExe`: Launch4j wraps the merged jar into build/launch4j/dittoCAD.exe, as for cardSTUDIO.
 tasks.withType<DefaultLaunch4jTask> {
     dependsOn(fatJar, appIcons, bundledRuntime)
@@ -230,15 +292,13 @@ tasks.withType<DefaultLaunch4jTask> {
     outfile = "${rootProject.name}.exe"
     mainClassName = appMain
     // The runtime beside the exe; no other Java is looked for, and an older one could not load the app's classes.
+    // Launch4j's own launcher crashes on an early-access runtime (28-ea), with or without this least version.
     bundledJrePath = runtimeFolder
     jreMinVersion = libs.versions.jdk.get()
-    // kool, Skia and wgpu call native code: allowed, rather than warned about at every start.
-    // The classes a run loaded are kept, as the JVM read them, in an archive the next run maps in instead of reading
-    // them from the jar again: the window's thread stalled 1.0 to 1.3 s as a part first showed, 0.4 to 0.5 s with the
-    // archive (sample model, 2026-11-13). The JVM writes it as the app exits, and again after a new build; where it
-    // cannot be written or does not fit the build, the app starts as it would without one. Launch4j fills in the folder.
-    jvmOptions = appJvmOptions.toSet() +
-        setOf("-XX:+AutoCreateSharedArchive", "-XX:SharedArchiveFile=\"%USERPROFILE%\\.dittocad\\classes.jsa\"")
+    // kool, Skia and wgpu call native code: allowed, rather than warned about at every start. No class-data archive is
+    // named here: the deploy trains a JDK AOT cache (the classes loaded and linked, and method profiles) beside the jar
+    // and names it in dittoCAD.l4j.ini once checked. The JVM refuses to start given both an AOT cache and a CDS archive.
+    jvmOptions = appJvmOptions.toSet()
     productName = rootProject.name
     fileDescription = rootProject.name
     // The jar stays beside the exe, in lib, under its build's own name: the exe only starts it, and a running app never

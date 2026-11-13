@@ -30,6 +30,7 @@ import dittocad.viewport.FaceKey
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 import dittocad.viewport.Smoothing
+import dittocad.viewport.TangentEdges
 
 /**
  * How [session]'s document is looked at and what in it is picked: whether a part is being edited, and the element of it
@@ -59,6 +60,13 @@ class PartView(internal val session: Session) {
 
     /** The scene the viewport shows; null until it has shown one. */
     var painting: Scene? by mutableStateOf(null)
+        internal set
+
+    /**
+     * Whether a frame of this view's model has reached the screen: set by what draws the model, off the window's thread,
+     * the first time it has shown one. Until then a file just opened is not yet to be seen, though it is meshed.
+     */
+    var presented: Boolean by mutableStateOf(false)
         internal set
 
     /** What the pointer looks things up in for the scene shown, kept while the view is not on the screen. */
@@ -240,14 +248,38 @@ class PartView(internal val session: Session) {
             val scene = session.scene
             reachFor?.takeIf { it.first === scene }?.let { return it.second }
             // From the meshes' boxes, kept with each mesh: a moved body's is its source's, moved, never measured again.
-            return DatumReach.around(scene.bodies.mapNotNull { it.mesh.box }.reduceOrNull(Aabb::union)).also {
+            return DatumReach.around(boundsOf(scene)).also {
                 reachHeld = it
                 reachFor = scene to it
             }
         }
 
+    // The box about every body's, in one pass over them: a box made for each body joined would be thousands made.
+    private fun boundsOf(scene: Scene): Aabb? {
+        val low = DoubleArray(3) { Double.POSITIVE_INFINITY }
+        val high = DoubleArray(3) { Double.NEGATIVE_INFINITY }
+        var any = false
+        for (body in scene.bodies) {
+            val box = body.mesh.box ?: continue
+            any = true
+            low[0] = minOf(low[0], box.min.x)
+            low[1] = minOf(low[1], box.min.y)
+            low[2] = minOf(low[2], box.min.z)
+            high[0] = maxOf(high[0], box.max.x)
+            high[1] = maxOf(high[1], box.max.y)
+            high[2] = maxOf(high[2], box.max.z)
+        }
+        return if (any) Aabb(Vec3(low[0], low[1], low[2]), Vec3(high[0], high[1], high[2])) else null
+    }
+
     // The reach worked out last, with the scene it was worked out for.
     private var reachFor: Pair<Scene, DatumReach>? = null
+
+    /** The faces an open edit context lights as last worked out, with the scene, part, evaluation and context. */
+    internal var contextLast: Pair<List<Any?>, List<FaceKey>>? = null
+
+    /** The faces a selection lights as last worked out, with the scene, part and selection they were worked out for. */
+    internal var highlightedLast: Pair<Triple<Scene, Part, Selection>, List<FaceKey>>? = null
 
     /** A picked face's own sizes as last worked out, with what they were worked out for: see `ownSizes`. */
     internal var ownSizesLast: Pair<List<Any>, List<Annotation>>? = null
@@ -297,6 +329,9 @@ class PartView(internal val session: Session) {
 
     /** Whether what is selected shows through what is in front of it. */
     var selectionThrough: Boolean by mutableStateOf(true)
+
+    /** How the edges between faces that meet smoothly are drawn. */
+    var tangentEdges: TangentEdges by mutableStateOf(TangentEdges.VISIBLE)
 
     /** How the model's picture is smoothed. */
     var smoothing: Smoothing by mutableStateOf(Smoothing.FAST)

@@ -1,10 +1,16 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.boolean.coincident
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.runsAlong
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -12,74 +18,266 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import kotlin.math.abs
 
 /**
  * The faces [shifted] carried by [by], their surfaces moved whole and unturned, every other face keeping its surface
  * and meeting them anew: a hole moved across the plate it goes through, or a flat face pulled with the rounds that run
- * into it. A shift made in steps is [onItsWay] at all but the last: a hole on its way across another crosses its rim,
- * and only where it comes to rest is asked for.
+ * into it. Each of [anew] is a round made anew beside them where it cannot be carried ([RoundAnew]). A shift made in
+ * steps is [onItsWay] at all but the last: a hole on its way across another crosses its rim, and only where it comes
+ * to rest is asked for.
  */
 internal class ShiftMove(
     private val shifted: Set<FaceName>,
     private val by: Vec3,
     private val tolerance: Tolerance,
     override val onItsWay: Boolean = false,
+    private val anew: List<RoundAnew> = emptyList(),
 ) : SurfaceMove {
     private val shift = Transform.translation(by)
+
+    private val rounds: Map<FaceName, RoundAnew> = anew.associateBy { it.face }
+
+    // Each in turn, a round that runs between rounds made anew being made after them.
+    private val made: Map<FaceName, RoundAnew.Made> by lazy {
+        anew.fold(emptyMap()) { done, round -> done + (round.face to round.made(Placed(done))) }
+    }
+
+    /** Where the faces lie with the rounds [done] made anew: a face carried goes whole, and one that stays goes no way. */
+    private inner class Placed(private val done: Map<FaceName, RoundAnew.Made>) : RoundAnew.Placing {
+        override fun surfaceOf(face: Face): Surface = if (carries(face)) {
+            face.surface.transformed(shift)
+        } else {
+            done[face.name]?.surface
+                ?: face.surface
+        }
+
+        override fun gone(face: Face, p: Vec3): Vec3 = if (carries(face)) by else done[face.name]?.gone(p) ?: Vec3.ZERO
+    }
+
+    /** A face of [faces] made anew with one of them it runs into along its length, where there is such a pair. */
+    private fun touching(faces: List<Face>): Pair<Face, Face>? = faces.filter { it.name in rounds }.firstNotNullOfOrNull { round ->
+        faces.firstOrNull { it !== round && rounds.getValue(round.name).touches(it) }?.let { round to it }
+    }
+
+    override val flips: Boolean get() = true
+
+    override val merges: Boolean get() = true
 
     private fun carries(face: Face) = face.name in shifted
 
     // How far the face goes along its own normal at its middle, where the search for its corners starts.
-    override fun distanceOf(face: Face): Double = if (carries(face)) face.normalAt(face.edges.first().midpoint) dot by else 0.0
+    override fun distanceOf(face: Face): Double = when {
+        carries(face) -> face.normalAt(face.edges.first().midpoint) dot by
+        else -> made[face.name]?.distance ?: 0.0
+    }
 
-    override fun surfaceOf(face: Face): Surface = if (carries(face)) face.surface.transformed(shift) else face.surface
+    override fun surfaceOf(face: Face): Surface = when {
+        carries(face) -> face.surface.transformed(shift)
+        else -> made[face.name]?.surface ?: face.surface
+    }
 
-    override fun cornerCarried(faces: List<Face>, p: Vec3): Vec3? = (p + by).takeIf { faces.any(::carries) }
+    /**
+     * A corner on a round made anew lies where the round, at that place along it, touches a face there that it runs
+     * between, and one where its own pieces part lies where the round takes it.
+     */
+    override fun cornerCarried(faces: List<Face>, p: Vec3): Vec3? {
+        touching(faces)?.let { (round, beside) ->
+            val other = faces.filter { it !== round && it !== beside && smoothAt(round, it, p) }.firstNotNullOfOrNull(::spineOf)
+            return made.getValue(round.name).footNear(p, surfaceOf(beside), other)
+        }
+        return if (faces.any(::carries)) p + by else faces.firstNotNullOfOrNull { made[it.name] }?.let { p + it.gone(p) }
+    }
 
     override fun curveCarried(edge: Edge, a: Face, b: Face): Curve? = edge.curve.transformed(shift).takeIf { carries(a) && carries(b) }
 
     /**
      * A smooth edge between faces the shift leaves as they were stays. One between a carried face and a face that runs
-     * on along the shift, as a round and the wall it runs into, is carried: the two still touch along it there.
+     * on along the shift, as a round and the wall it runs into, is carried: the two still touch along it there. One
+     * between a round made anew and a face it runs between is the line the two now touch along.
      */
     override fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve {
         val staying = listOf(a, b).filterNot(::carries)
-        if (staying.size == 2) return edge.curve
-        if (staying.all { it.surface.runsAlong(by, tolerance, edge.midpoint) }) return edge.curve.transformed(shift)
-        fail(FailureKind.UNSUPPORTED_GEOMETRY, "moving a face that meets another smoothly is not built yet", listOf(edge.midpoint))
+        val anew = touching(listOf(a, b))?.let { (round, beside) -> made.getValue(round.name).touching(edge, beside, surfaceOf(beside)) }
+            ?: listOf(a, b).firstOrNull { it.name in rounds }?.let { ended(edge, made.getValue(it.name), a, b) }
+        return when {
+            anew != null -> anew
+            staying.size == 2 -> edge.curve
+            staying.all { it.surface.runsAlong(by, tolerance, edge.midpoint) } -> edge.curve.transformed(shift)
+            else -> fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "moving a face that meets another smoothly is not built yet",
+                listOf(edge.midpoint),
+            )
+        }
+    }
+
+    /**
+     * The middle line of [face] where it is a round: of the round made anew, or of a cylinder or torus that stays, its
+     * axis or the circle its tube's middle runs round.
+     */
+    private fun spineOf(face: Face): Curve? = made[face.name]?.spine ?: when (val surface = surfaceOf(face)) {
+        is Cylinder -> Line(surface.frame.origin, surface.frame.z)
+        is Torus -> Circle(surface.frame.copy(), surface.major)
+        else -> null
+    }
+
+    /** Whether [a] and [b] run smoothly into each other at [p], a point of both. */
+    private fun smoothAt(a: Face, b: Face, p: Vec3): Boolean = a.normalAt(p).distanceTo(b.normalAt(p)) <= SMOOTH
+
+    /**
+     * The curve of [edge] where a round made [anew] ends smoothly beside a face it does not run between, one of [a] and
+     * [b]: another round made anew, or one carried whole or left, where the two still lie on one curve there.
+     */
+    private fun ended(edge: Edge, anew: RoundAnew.Made, a: Face, b: Face): Curve {
+        val other = listOf(a, b).first { made[it.name] !== anew }
+        val lies = { curve: Curve ->
+            listOf(edge.start, (edge.start + edge.end) / 2, edge.end).map(curve::point).all { at ->
+                listOf(a, b).all { abs(surfaceOf(it).signedDistance(at)) <= tolerance.linear }
+            }
+        }
+        // A round left as it was beside one made anew parts from it where its middle line touches the new one's.
+        val curve = when {
+            a.name in rounds && b.name in rounds -> anew.section(edge, spineOf(other))
+            carries(a) || carries(b) -> edge.curve.transformed(shift)
+            else -> edge.curve.takeIf(lies) ?: spineOf(other)?.let { anew.section(edge, it) } ?: edge.curve
+        }
+        if (!lies(curve)) {
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "a round made anew beside a face it ran smoothly into and no longer would is not built yet",
+                listOf(edge.midpoint),
+                listOf(a.name, b.name),
+            )
+        }
+        return curve
+    }
+
+    private companion object {
+        /** How far apart two unit normals may be at a point for their faces to run smoothly into each other there. */
+        const val SMOOTH = 1e-4
     }
 }
 
+/** What a move of a face carries: the faces carried [whole], and the rounds beside them made [anew] ([RoundAnew]), each after those it runs between. */
+internal class Carried(val whole: Set<Face>, val anew: List<RoundAnew>)
+
 /**
- * The faces of [body] a move of [face] by [by] carries whole: the face, and the faces round it that run smoothly into
- * it or into one another and would not lie where they lay once carried too, as the round of a hole in a flat face
- * pulled, and the ball where two such rounds meet at a corner. A face that runs on along the move, as the hole's wall
- * does, stays, and the round still runs smoothly into it. A round that runs on into a face the move would part it
- * from, as one between the face and a slanted wall, would have to be made anew: not built yet.
+ * What a move of [face] of [body] by [by] carries: whole, the face and the faces round it that run smoothly into it or
+ * into one another and would not lie where they lay once carried too, as the round of a hole in a flat face pulled,
+ * and the ball where two such rounds meet at a corner. A face that runs on along the move, as the hole's wall does,
+ * stays, and the round still runs smoothly into it. A round that runs on into a face the move would part it from, as
+ * one between the face and a slanted wall, is made anew between the two ([RoundAnew]), and so is one that runs along
+ * a round made anew. Where grooves cut the face in pieces, every piece on its surface is carried with what runs
+ * smoothly into it, and a round in pieces goes piece and all.
  */
-internal fun carriedWith(body: Body, face: Face, by: Vec3, tolerance: Tolerance): Set<Face> {
+internal fun carriedWith(body: Body, face: Face, by: Vec3, tolerance: Tolerance): Carried {
     val facesOf = facesOfEdges(body)
-    val corners = face.edges.flatMap { listOf(it.startVertex, it.endVertex) }.toSet()
-    val around = body.faces.filter { other -> other.edges.any { it.startVertex in corners || it.endVertex in corners } }.toSet()
     // Judged over the body's whole size, so that the same faces are carried however short the move.
     val along = by.normalized() * body.bounds.size.length
     val beside = { carried: Face -> carried.edges.flatMap { edge -> facesOf.getValue(edge).filter { it !== carried }.map { edge to it } } }
     val parted = { edge: Edge, other: Face -> !other.surface.runsAlong(along, tolerance, edge.midpoint) }
+    // The face may lie in pieces, as a wall grooves cut through: each piece on its surface is the face too.
+    val outward = face.normalAt(face.edges.first().midpoint)
+    val pieces = body.faces.filter { piece ->
+        piece === face || (coincident(piece, face, tolerance) && (piece.normalAt(piece.edges.first().midpoint) dot outward) > 0.0)
+    }.toSet()
+    val corners = pieces.flatMap { piece -> piece.edges.flatMap { listOf(it.startVertex, it.endVertex) } }.toSet()
+    val around = body.faces.filter { other -> other.edges.any { it.startVertex in corners || it.endVertex in corners } }.toSet()
     val joins = { carried: Face, edge: Edge, other: Face ->
-        other in around && smoothAlong(edge, carried, other, tolerance) && parted(edge, other)
+        (other in around || coincident(carried, other, tolerance)) && smoothAlong(edge, carried, other, tolerance) && parted(edge, other)
     }
     val carried = generateSequence(setOf(face) to setOf(face)) { (known, fresh) ->
         val joined = fresh.flatMap { from -> beside(from).filter { (edge, other) -> joins(from, edge, other) } }.map { it.second }.toSet()
         (joined - known).takeIf { it.isNotEmpty() }?.let { (known + it) to it }
     }.last().first
-    val left = { round: Face -> beside(round).firstOrNull { (edge, other) -> other !in carried && parted(edge, other) } }
-    (carried - face).firstNotNullOfOrNull(left)?.let { (edge, other) ->
-        fail(
-            FailureKind.UNSUPPORTED_GEOMETRY,
-            "a face that runs smoothly into the one moved runs on into one the move would part it from: making it anew is not built yet",
-            listOf(edge.midpoint),
-            facesOf.getValue(edge).filter { it in carried }.map { it.name } + other.name,
-        )
+    return Remaking(carried, pieces, beside, parted, tolerance).carried()
+}
+
+/**
+ * Which of the faces [carried] with a face moved, itself in [pieces], go whole and which are made anew. A round is held
+ * by the faces it runs into along its length, the two it runs between: what it meets at an angle, or ends beside, is
+ * met anew where the round then lies. One with such a face that stays where the move would part them, or that is
+ * itself made anew, is made anew between the two.
+ */
+private class Remaking(
+    private val carried: Set<Face>,
+    private val pieces: Set<Face>,
+    private val beside: (Face) -> List<Pair<Edge, Face>>,
+    private val parted: (Edge, Face) -> Boolean,
+    private val tolerance: Tolerance,
+) {
+    private val rounds: List<Face> = (carried - pieces).toList()
+
+    /** Each round with the faces it runs between and an edge it runs into each along, its own pieces left out. */
+    private val sides: Map<Face, List<Pair<Edge, Face>>> = rounds.associateWith { round ->
+        val whole = rounds.filter { it === round || coincident(it, round, tolerance) }
+        whole.flatMap { piece ->
+            beside(piece).filter { (edge, other) -> other !in whole && lengthwise(edge, piece, other) }
+        }.distinctBy { it.second }
     }
-    return carried
+
+    /** Whether [round] runs smoothly into [other] along [edge] and along its own length there, not across its end. */
+    private fun lengthwise(edge: Edge, round: Face, other: Face): Boolean {
+        if (!smoothAlong(edge, round, other, tolerance)) return false
+        val uv = round.surface.parameters(edge.midpoint)
+        val runs = when (val surface = round.surface) {
+            is Cylinder -> surface.frame.z
+            is Cone -> surface.derivatives(uv).second.normalized()
+            is Torus -> surface.derivatives(uv).first.normalized()
+            else -> return true
+        }
+        return abs(edge.curve.derivative((edge.start + edge.end) / 2).normalized() dot runs) > LENGTHWISE
+    }
+
+    /** The rounds that cannot go whole: those a face that stays holds where the move would part them, and those that run along such a round. */
+    private val held: Set<Face> = generateSequence(
+        rounds.filter { round ->
+            sides.getValue(round).any { (edge, other) ->
+                other !in carried &&
+                    parted(edge, other)
+            }
+        }.toSet(),
+    ) { known ->
+        (known + rounds.filter { round -> sides.getValue(round).any { it.second in known } }).takeIf { it.size > known.size }
+    }.last()
+
+    fun carried(): Carried = Carried(carried - held, ordered(emptyList(), held).map(::anew))
+
+    /** [left] after [placed], each after the rounds made anew that it runs between. */
+    private tailrec fun ordered(placed: List<Face>, left: Set<Face>): List<Face> {
+        if (left.isEmpty()) return placed
+        val next = left.filter { round -> sides.getValue(round).none { it.second in left } }
+        if (next.isEmpty()) notBuilt(left.first())
+        return ordered(placed + next, left - next.toSet())
+    }
+
+    /** [round] made anew between the two faces it runs between, each perhaps in pieces. */
+    private fun anew(round: Face): RoundAnew {
+        val between = sides.getValue(round).map { it.second }.fold(emptyList<List<Face>>()) { groups, side ->
+            groups.indexOfFirst { coincident(it.first(), side, tolerance) }.let { at ->
+                if (at <
+                    0
+                ) {
+                    groups.plusElement(listOf(side))
+                } else {
+                    groups.mapIndexed { index, group -> if (index == at) group + side else group }
+                }
+            }
+        }
+        if (between.size != 2) notBuilt(round)
+        return RoundAnew.of(round, between[0] to between[1], tolerance)
+    }
+
+    private fun notBuilt(round: Face): Nothing = fail(
+        FailureKind.UNSUPPORTED_GEOMETRY,
+        "a face that runs smoothly into the one moved runs on into one the move would part it from: making it anew is not built yet",
+        listOf(round.edges.first().midpoint),
+        listOf(round.name) + sides.getValue(round).map { it.second.name },
+    )
+
+    private companion object {
+        // The cosine of half a right angle: an edge nearer a round's length than its girth runs along it.
+        const val LENGTHWISE = 0.7071067811865476
+    }
 }

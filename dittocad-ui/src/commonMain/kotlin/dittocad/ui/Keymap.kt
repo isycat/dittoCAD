@@ -244,6 +244,8 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             Commands.EDIT_ELEMENT to "Enter",
             Commands.GROUP to "Ctrl+G",
             Commands.UNGROUP to "Ctrl+Shift+G",
+            RowCommands.MOVE_UP to "Alt+Up",
+            RowCommands.MOVE_DOWN to "Alt+Down",
             Commands.RENAME to "F2",
             Commands.HIDE to "H",
             Commands.ISOLATE to "I",

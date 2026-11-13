@@ -112,6 +112,16 @@ class StepRoundTripTest {
         roundTrip("half", narrowing.orThrow())
     }
 
+    /** A bent pipe: its wall goes round the torus's tube, bounded by the tube's circles at its ends (as robots' and piping files' do). */
+    @Test
+    fun aBentPipeComesBackWithItsVolume() {
+        val yAxis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+        val bend = Solids.revolve(Profile(ProfileLoop.Round(Vec2(10.0, 0.0), 3.0)), Frame.WORLD, yAxis, PI / 2, "bend").orThrow()
+        val volume = PI * 3.0 * 3.0 * 10.0 * PI / 2
+        assertTrue(abs(MassProperties.of(bend).volume - volume) <= 1e-9 * volume, "the bend: ${MassProperties.of(bend).volume}, $volume")
+        roundTrip("bend", bend)
+    }
+
     @Test
     fun theFileIsPlainAp242InMillimetres() {
         val text = StepExport.write("block", listOf(StepSolid("block", box(1.0, 2.0, 3.0))), "2026-11-10T00:00:00")
@@ -158,9 +168,23 @@ class StepRoundTripTest {
     @Test
     fun whatCannotBeReadIsNamed() {
         val text = StepExport.write("block", listOf(StepSolid("block", box(1.0, 2.0, 3.0))), "2026-11-10T00:00:00")
+        val read = StepImport.read(text.replaceFirst("=PLANE(", "=SURFACE_REPLICA(")).single()
+        val findings = read.findings.map { it.message }
+        assertTrue(findings.any { "a face is not read" in it && "surface_replica is not read yet" in it }, findings.toString())
+        assertEquals(5, read.body.faces.size, "the other five faces are read")
+    }
+
+    @Test
+    fun aMalformedSweptFaceIsNamedNotFatal() {
+        val text = StepExport.write("block", listOf(StepSolid("block", box(1.0, 2.0, 3.0))), "2026-11-10T00:00:00")
         val read = StepImport.read(text.replaceFirst("=PLANE(", "=SURFACE_OF_LINEAR_EXTRUSION(")).single()
         val findings = read.findings.map { it.message }
-        assertTrue(findings.any { "a face is not read" in it && "surface_of_linear_extrusion is not read yet" in it }, findings.toString())
+        assertTrue(
+            findings.any {
+                "a face is not read" in it && "surface_of_linear_extrusion with 2 attributes" in it
+            },
+            findings.toString(),
+        )
         assertEquals(5, read.body.faces.size, "the other five faces are read")
     }
 
