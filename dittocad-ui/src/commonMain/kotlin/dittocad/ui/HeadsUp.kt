@@ -56,6 +56,7 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
         reaching?.handle?.ring == true -> Readout(PICK_TURN_LINE, null, modifier)
         view.cut?.let { it.cutter == null } == true -> Readout(PICK_CUTTER, null, modifier)
         view.tool?.settingPivot == true -> Readout(PICK_PIVOT, null, modifier)
+        view.tool?.waitingFor == Waiting.AXIS -> Readout(PICK_AXIS_LINE, null, modifier)
         view.tool?.pointing == true -> Readout(if (view.tool?.from == null) PICK_FROM else PICK_TO, null, modifier)
         reaching != null -> reaching.toward?.takeIf { it.reachable }?.let { reach ->
             // The origin's three arrows together say where all three coordinates would go.
@@ -74,6 +75,9 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
 
 /** What a ring of the move tool clicked waits for, with its angle open to type. */
 const val PICK_TURN_LINE = "Pick an edge, a round face or a construction line to rotate about, or type the angle"
+
+/** What the rotate tool says while it waits for the line to rotate about. */
+const val PICK_AXIS_LINE = "Click an edge, a round face or a construction line to rotate about"
 
 /** What point to point waits for: the point to move, then where it goes. */
 const val PICK_FROM = "Pick the point to move"

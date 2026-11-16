@@ -78,7 +78,8 @@ const val SIZE_EDITOR = "size-editor"
  * click on one opens the one number field there, with its expression as written, which [check] checks as it is typed
  * and Enter gives to [onSet]; Escape leaves it. A size that [DrivenSize.stands] for an item, a sketch's dimension, is
  * that item as [items] says: a click picks it as it opens, the right button picks it and opens the menu on it, and
- * Delete removes it, its field open or not.
+ * Delete removes it, its field open or not. While [passive], as a constraint waits for its picks, the sizes are only drawn and
+ * every click goes through them to the geometry beneath.
  */
 @Composable
 fun Dimensions(
@@ -94,6 +95,7 @@ fun Dimensions(
     editing: String? = null,
     edit: (String?) -> Unit = {},
     items: SizeItems = SizeItems.NONE,
+    passive: Boolean = false,
 ) {
     SideEffect { PanelWork.seen("Dimensions") }
     val measurer = rememberTextMeasurer()
@@ -126,6 +128,12 @@ fun Dimensions(
         Centred(place.centre) {
             if (editing == size.key) {
                 SizeEditor(size, check(size), onSet = { onSet(size, it) }, close = { edit(null) }, remove = { items.remove(size) })
+            } else if (passive) {
+                Text(
+                    size.annotation.text,
+                    style = styles[annotations.size + index].text,
+                    modifier = Modifier.rotate(place.angle).testTag("$DRIVEN_SIZE:${size.key}").padding(horizontal = 2.dp),
+                )
             } else {
                 Text(
                     size.annotation.text,

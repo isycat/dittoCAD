@@ -6,6 +6,7 @@ import dittocad.kernel.diagnostics.whileWanted
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.numbers.Message
+import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -28,6 +29,7 @@ import kotlin.math.max
  * any branch is followed.
  */
 internal fun tracedBranches(a: Surface, b: Surface, region: Aabb, going: () -> Boolean = { true }): SurfaceIntersection.Curves {
+    RegionTraces.count()
     val meeting = Meeting(a, b)
     val cover = Cover(meeting, region, going)
     val cells = cover.cells()
@@ -50,6 +52,28 @@ internal fun tracedBranches(a: Surface, b: Surface, region: Aabb, going: () -> B
     }
     val plain = Branches(meeting, region).also { found.filterIsInstance<Found.Seed>().filterNot(onTouching).forEach(it::take) }.followed
     return SurfaceIntersection.Curves(touching + plain, touches.map(Touch::point))
+}
+
+/** How many regions have been covered in cells to find every branch two surfaces meet in there ([tracedBranches]): counted work. */
+internal object RegionTraces {
+    @Volatile
+    var covered = 0L
+        private set
+
+    fun count() {
+        covered++
+    }
+}
+
+/**
+ * The one branch of the curve where [a] and [b] meet that passes nearest [near], followed through [region] from there
+ * without covering the region in cells: as a file's edge between them is laid on the branch it stands for. Null where
+ * no point of the curve is settled on near [near], or the branch cannot be followed from it.
+ */
+internal fun branchNear(a: Surface, b: Surface, near: Vec3, region: Aabb): IntersectionCurve? {
+    val meeting = Meeting(a, b)
+    val seed = meeting.nearest(near) ?: return null
+    return Marcher(meeting, region).trace(seed)?.let { IntersectionCurve(a, b, it) }
 }
 
 /** The branches followed so far in one search of [region], each from the first seed found on it: they grow with the search and end with it. */

@@ -9,8 +9,8 @@ import dittocad.model.document.snapLinksOf
 import dittocad.model.document.unlinkingSnap
 import dittocad.model.evaluation.frozenOf
 import dittocad.model.evaluation.linksOf
-import dittocad.model.evaluation.relinking
 import dittocad.model.evaluation.unlinked
+import dittocad.model.evaluation.unlinkingCopy
 
 /** Whether [feature] follows other geometry: a sketch, a face or a construction plane, or what a handle of it was snapped to. */
 fun Session.isLinked(feature: FeatureId): Boolean = has(feature) && (part.linksOf(feature).isNotEmpty() || snapLinked(feature))
@@ -25,7 +25,7 @@ fun Session.hasLinks(element: ElementId): Boolean = isInstance(element) || insid
 
 /** Whether [feature]'s links can be cut now: what one of them reads is there, to be kept where it is. */
 fun Session.canUnlink(feature: FeatureId): Boolean =
-    snapLinked(feature) || (isLinked(feature) && part.unlinked(feature, evaluation) != null)
+    snapLinked(feature) || (isLinked(feature) && part.unlinked(feature, evaluation) != null) || unlinkableCopies(feature).isNotEmpty()
 
 /** Whether a link of [element]'s, or of an element inside it, can be cut now. */
 fun Session.canUnlink(element: ElementId): Boolean = canUnlinkInstance(element) || inside(element).any(::canUnlink)
@@ -35,17 +35,18 @@ fun Session.canRelink(element: ElementId): Boolean = inside(element).any(::isFro
 
 private fun Session.has(feature: FeatureId) = part.featureOrNull(feature) != null
 
-private fun Session.inside(element: ElementId): List<FeatureId> {
+internal fun Session.inside(element: ElementId): List<FeatureId> {
     val within = part.within(element)
     return part.features.filter { it.element in within }.map { it.id }
 }
 
 /**
- * Cuts [feature]'s links: it keeps what each reads now, where it is, and no longer follows it. A link whose geometry is
- * gone stays: there is nothing to keep.
+ * Cuts [feature]'s links: it keeps what each reads now, where it is, and no longer follows it; a pattern's copies each
+ * become a feature of their own. A link whose geometry is gone stays: there is nothing to keep.
  */
-fun Session.unlink(feature: FeatureId) =
-    changeDocument(unsnapped(document.updatingPart(active) { part.unlinked(feature, evaluation) ?: it }, listOf(feature)))
+fun Session.unlink(feature: FeatureId) = changeDocument(
+    unsnapped(document.updatingPart(active) { copiesUnlinked(part.unlinked(feature, evaluation) ?: it, listOf(feature)) }, listOf(feature)),
+)
 
 /**
  * Cuts the links of every feature in [element] and the elements inside it, each keeping what it reads now; an instance
@@ -54,19 +55,22 @@ fun Session.unlink(feature: FeatureId) =
 fun Session.unlink(element: ElementId) = if (isInstance(element)) {
     unlinkInstance(element)
 } else {
-    changeDocument(unsnapped(document.updatingPart(active) { part.unlinked(element, evaluation) }, inside(element)))
+    changeDocument(
+        unsnapped(
+            document.updatingPart(active) {
+                copiesUnlinked(part.unlinked(element, evaluation), inside(element))
+            },
+            inside(element),
+        ),
+    )
+}
+
+/** [unlinked] with every copy each pattern among [features] made unlinked into a feature of its own. */
+private fun Session.copiesUnlinked(unlinked: Part, features: List<FeatureId>): Part = features.fold(unlinked) { next, pattern ->
+    unlinkableCopies(pattern).fold(next) { held, place -> held.unlinkingCopy(pattern, place, evaluation)?.first ?: held }
 }
 
 /** [document] without the links made by snapping handles of [features]. */
 private fun Session.unsnapped(document: Document, features: List<FeatureId>): Document = features.fold(document) { next, feature ->
     document.snapLinksOf(active, HandleOwner.Feature(feature)).fold(next, Document::unlinkingSnap)
 }
-
-/** Links [feature] again through every link it was cut from, what it froze dropped. */
-fun Session.relink(feature: FeatureId) = change(relinked(part, feature))
-
-/** Links every feature in [element] and the elements inside it again, as [relink] does one. */
-fun Session.relink(element: ElementId) = change(inside(element).fold(part, ::relinked))
-
-private fun relinked(part: Part, feature: FeatureId): Part =
-    part.frozenOf(feature).fold(part) { next, link -> next.relinking(feature, link) ?: next }

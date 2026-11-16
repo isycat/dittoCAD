@@ -5,8 +5,10 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceReference
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.ShellFeature
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import kotlin.math.PI
@@ -73,7 +75,7 @@ class MadeAfterShellTest {
     }
 
     /**
-     * The same report from inside an element: the block is an element's, the shell made at the part's level, and the
+     * The same report from inside an element: the block is an element's, a shell at the part's level, and the
      * element then opened for editing. A chamfer, fillet or draft made there cannot follow the shell from inside the
      * element, which is made before what is outside it applies (it was a problem, "depends on itself through Shell"):
      * each is made at the part's level, where the shell is, after it, and that level is opened.
@@ -89,8 +91,8 @@ class MadeAfterShellTest {
             val faces = { names: List<String> ->
                 Selection.Faces(names.map { name -> FaceKey("F1", body().faces.single { it.name == FaceName(name) }) })
             }
-            inside.view.select(faces(listOf("F1.top")))
-            assertTrue(commands.runCommand(Commands.SHELL))
+            // Made on the element's block the shell would go in with it; one at the part's level is put there.
+            inside.change(inside.part.adding("Shell", ShellFeature("2 mm", open = listOf(FaceReference("F1.top")))).first)
             val shelled = MassProperties.of(body()).volume
             inside.view.enter(element)
             if (command == Commands.DRAFT) {

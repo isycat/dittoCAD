@@ -253,7 +253,8 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             SketchCommands.constraintCommand(ConstraintKind.DIMENSION) to "D",
             Commands.EDIT_ELEMENT to "Enter",
             Commands.GROUP to "Ctrl+G",
-            Commands.UNGROUP to "Ctrl+Shift+G",
+            Commands.UNGROUP to "Ctrl+Alt+G",
+            Commands.UNLINK to "Ctrl+Shift+G",
             RowCommands.MOVE_UP to "Alt+Up",
             RowCommands.MOVE_DOWN to "Alt+Down",
             Commands.RENAME to "F2",
@@ -290,12 +291,13 @@ fun Keymap.reset(command: String) {
 
 /**
  * Where [command]'s keys act unless a scheme says otherwise: a sketch's own commands in a sketch, the move tool's while
- * it is open, Move and Rotate while something they move is picked, any other everywhere.
+ * it is open, Move while something it moves is picked, Rotate and Scale while something they turn or grow is picked, any other everywhere.
  */
 fun defaultScopesOf(command: String): Set<KeyScope> = when (command) {
     in SketchCommands.IN_SKETCH -> setOf(KeyScope.SKETCH)
     in IN_MOVE_TOOL -> setOf(KeyScope.MOVE_TOOL)
-    MoveCommands.MOVE, MoveCommands.ROTATE, MoveCommands.SCALE -> setOf(KeyScope.MOVABLE_PICKED)
+    MoveCommands.MOVE -> setOf(KeyScope.MOVABLE_PICKED)
+    MoveCommands.ROTATE, MoveCommands.SCALE -> setOf(KeyScope.ROTATABLE_PICKED)
     else -> setOf(KeyScope.ALL)
 }
 

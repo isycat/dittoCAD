@@ -30,6 +30,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.facingIn
 import dittocad.kernel.topology.transformed
 import dittocad.kernel.topology.withEdgesOnTheirFaces
 import dittocad.numbers.Message
@@ -124,7 +125,8 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
                 attributes[2].items().flatMap { void ->
                     val oriented = file[void]
                     val turned = oriented.attributes()[3].flag()
-                    shell(file[oriented.attributes()[2]], name, turned = !turned)
+                    // Some writers write a void's shell facing into the void already and turn it all the same.
+                    facingIn(shell(file[oriented.attributes()[2]], name, turned = !turned))
                 }
             } else {
                 emptyList()

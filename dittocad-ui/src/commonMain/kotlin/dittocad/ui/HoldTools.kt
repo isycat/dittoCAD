@@ -31,11 +31,38 @@ class HoldTool(val tool: String, val ways: List<Way>) {
 
 /** The tools with hold menus, and the commands of their ways. */
 object HoldTools {
+    const val LINE_FROM_POINTS = "create.line-from-points"
+    const val RAY_FROM_POINTS = "create.ray-from-points"
+    const val PLANE_THROUGH_LINE_AND_POINT = "create.plane-through-line-and-point"
+    const val PLANE_THROUGH_LINES = "create.plane-through-lines"
+    const val PLANE_NORMAL_TO_LINE = "create.plane-normal-to-line"
+    const val PLANE_PARALLEL_THROUGH_POINT = "create.plane-parallel-through-point"
+    const val PLANE_MIDWAY = "create.plane-midway"
+    const val POINT_WHERE_LINE_MEETS_PLANE = "create.point-where-line-meets-plane"
+    const val POINT_WHERE_PLANES_MEET = "create.point-where-planes-meet"
+
     val PLANE = HoldTool(
         Commands.ADD_PLANE,
         listOf(
             Way(Commands.PLANE_ON_FACE, "Plane on &face", PLANE_BASE) { it.pickedFace()?.let(ConstructionPicks::planeOn) },
-            Way(Commands.PLANE_THROUGH_POINTS, "Plane from &3 points", PLANE_BASE) { ConstructionPicks.planeThrough(it.pickedPoints()) },
+            Way(Commands.PLANE_THROUGH_POINTS, "Plane from &3 points", PLANE_BASE) { session ->
+                session.constructionInputs().takeIf { it.only(points = 3) }?.points?.let(ConstructionPicks::planeThrough)
+            },
+            Way(
+                PLANE_THROUGH_LINE_AND_POINT,
+                "Plane through &line and point",
+                PLANE_BASE,
+                ConstructionWays::planeThroughLineAndPoint,
+            ),
+            Way(PLANE_THROUGH_LINES, "Plane through &2 lines", PLANE_BASE, ConstructionWays::planeThrough2Lines),
+            Way(PLANE_NORMAL_TO_LINE, "Plane &normal to line at point", PLANE_BASE, ConstructionWays::planeNormalToLine),
+            Way(
+                PLANE_PARALLEL_THROUGH_POINT,
+                "Plane parallel through &point",
+                PLANE_BASE,
+                ConstructionWays::planeParallelThroughPoint,
+            ),
+            Way(PLANE_MIDWAY, "Plane &midway between 2 planes", PLANE_BASE, ConstructionWays::planeMidway),
         ),
     )
 
@@ -50,6 +77,7 @@ object HoldTools {
                 Commands.LINE_WHERE_PLANES_MEET,
                 Commands.LINE_FROM_CYLINDER,
                 Commands.LINE_FROM_CIRCLE,
+                LINE_FROM_POINTS,
             ),
             ray = false,
         ),
@@ -66,6 +94,7 @@ object HoldTools {
                 Commands.RAY_WHERE_PLANES_MEET,
                 Commands.RAY_FROM_CYLINDER,
                 Commands.RAY_FROM_CIRCLE,
+                RAY_FROM_POINTS,
             ),
             ray = true,
         ),
@@ -86,6 +115,12 @@ object HoldTools {
             Way(Commands.POINT_AT_CENTROID, "Point at c&entroid", POINT_BASE) {
                 ConstructionPicks.centroidOf(it)?.let(ConstructionPicks::pointAt)
             },
+            Way(POINT_WHERE_LINE_MEETS_PLANE, "Point where &line meets plane", POINT_BASE) {
+                ConstructionWays.pointWhereLineMeetsPlane(it)?.let(ConstructionPicks::pointAt)
+            },
+            Way(POINT_WHERE_PLANES_MEET, "Point where &3 planes meet", POINT_BASE) {
+                ConstructionWays.pointWhere3PlanesMeet(it)?.let(ConstructionPicks::pointAt)
+            },
         ),
     )
 
@@ -105,7 +140,7 @@ object HoldTools {
         }
     }
 
-    /** A line's ways, or a ray's from its point, by [ids]: along an edge, through a point, where two planes meet, on a round axis. */
+    /** A line's ways, or a ray's from its point, by [ids]: along an edge, through a point or two, where two planes meet, on a round axis. */
     private fun linesNamed(word: String, base: String, ids: LineIds, ray: Boolean): List<Way> {
         val runs: (Datum) -> Datum = { line ->
             when {
@@ -117,10 +152,15 @@ object HoldTools {
             }
         }
         return listOf(
-            Way(ids.alongEdge, "$word along &edge", base) { session -> session.pickedEdge()?.let(ConstructionPicks::lineAlong)?.let(runs) },
-            Way(ids.throughPoint, "$word through &point", base) { session ->
-                session.pickedPoints().singleOrNull()?.let(ConstructionPicks::lineThrough)?.let(runs)
+            Way(ids.alongEdge, "$word along &edge", base) { session ->
+                session.pickedEdge()?.let { ConstructionPicks.lineAlong(it, if (ray) Direction.ALONG else Direction.BOTH) }
             },
+            Way(ids.throughPoint, "$word through &point", base) { session ->
+                session.constructionInputs().takeIf {
+                    it.only(points = 1)
+                }?.points?.single()?.let(ConstructionPicks::lineThrough)?.let(runs)
+            },
+            Way(ids.fromPoints, "$word from &2 points", base) { session -> ConstructionWays.lineThrough2(session, ray) },
             Way(ids.wherePlanesMeet, "$word where 2 planes &meet", base) { session -> ConstructionPicks.lineWhereMeet(session)?.let(runs) },
             Way(ids.fromCylinder, "$word from &cylinder", base) { session -> session.lineFromRoundFace()?.let(runs) },
             Way(ids.fromCircle, "$word from ci&rcle", base) { session -> session.lineFromCircle()?.let(runs) },
@@ -143,6 +183,7 @@ private class LineIds(
     val wherePlanesMeet: String,
     val fromCylinder: String,
     val fromCircle: String,
+    val fromPoints: String,
 )
 
 /** Whether [way] places something from what is picked in the part in front, outside a sketch. */

@@ -8,6 +8,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
+import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -16,9 +17,11 @@ import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.OrderStep
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.ScopeOrder
+import dittocad.model.evaluation.buildsOn
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.orderOf
 import dittocad.model.evaluation.reparentingSketch
+import dittocad.model.evaluation.solvedFirst
 import dittocad.model.evaluation.unreached
 
 /**
@@ -173,8 +176,8 @@ class RowCarry(private val session: Session, private val opened: (ElementId) -> 
     }
 
     private companion object {
-        // An element's row's top and bottom quarters place a row beside it rather than in it.
-        const val EDGE_SHARE = 4f
+        // A row's top and bottom thirds place a row beside it rather than in it: only its middle takes it in.
+        const val EDGE_SHARE = 3f
     }
 
     /**
@@ -232,26 +235,6 @@ fun Session.holdsPick(item: Selection): Boolean {
     }
 }
 
-/**
- * What stands at level [scope] in the elements panel, in its order: the sketches first, then the elements and volumes in
- * the order they apply, an element where it is taken in, then those that do not apply, by priority.
- */
-fun Session.listed(scope: ElementId?): List<Selection> {
-    val children = part.elements.filter { it.parent == scope }
-    val childOf = children.flatMap { child -> part.within(child.id).map { it to child.id } }.toMap()
-    val own = part.features.filter { it.element == scope }
-    val (sketches, volumes) = own.partition { it.definition is SketchFeature }
-    val applied = evaluation.order.mapNotNull { id ->
-        part.featureOrNull(id)?.let { feature ->
-            if (feature.element == scope) Selection.Feature(id) else feature.element?.let(childOf::get)?.let(Selection::Element)
-        }
-    }.distinct()
-    val rest = children.sortedWith(compareBy({ it.priority }, { it.id })).map { Selection.Element(it.id) } +
-        volumes.sortedWith(compareBy({ it.priority }, { it.id })).map { Selection.Feature(it.id) }
-    val appliedSet = applied.toHashSet()
-    return sketches.map { Selection.Feature(it.id) } + applied + rest.filterNot { it in appliedSet }
-}
-
 /** Where a carried row would go beside another: the part as it would then be, or why it cannot go there. */
 sealed interface RowPlace {
     data class To(val part: Part) : RowPlace
@@ -274,29 +257,13 @@ fun Session.placing(item: Selection, drop: Drop.Beside): Part? = (place(item, dr
  */
 fun Session.place(item: Selection, drop: Drop.Beside): RowPlace? {
     val into = part.levelOf(drop.beside) ?: return null
-    val moved = (if (part.levelOf(item) == into) part else part.movingInto(item, into.element)) ?: return null
-    if (part.isSketch(item)) return moved.takeIf { it != part }?.let(RowPlace::To)
-    unreachedIn(moved)?.let { return RowPlace.Held(it) }
+    val moved = part.movedBeside(item, into, evaluation) ?: return null
     val wanted = orderAt(into.element, item, drop) ?: return null
-    val (placed, order) = moved.leastRanked(item, wanted, into.element, evaluation, placings)
-    val got = order.steps.map(::rowOf).filter { it in wanted }
-    val before = wanted.takeWhile { it != item }.toSet()
-    val lands = got.takeWhile { it != item }.toSet()
+    val held = unreachedIn(moved) ?: moved.heldFrom(into.element, item, wanted)
     return when {
-        item !in got || lands == before -> placed.takeIf { it != part }?.let(RowPlace::To)
-        // Kept further down than it was let go: by what it builds on, the nearest above it named.
-        (lands - before).isNotEmpty() -> {
-            val needed = reached(stepOf(item)) { order.needs[it].orEmpty() }
-            val by = got.takeWhile { it != item }.lastOrNull { it in lands - before && stepOf(it) in needed } ?: (lands - before).last()
-            RowPlace.Held("${placed.nameOf(item)} comes after ${placed.nameOf(by)}, which it builds on")
-        }
-        // Kept further up: by what builds on it, the nearest below it named.
-        else -> {
-            val by = got.dropWhile { it != item }.firstOrNull { other ->
-                other in before - lands && stepOf(item) in reached(stepOf(other)) { order.needs[it].orEmpty() }
-            } ?: (before - lands).first()
-            RowPlace.Held("${placed.nameOf(by)} builds on ${placed.nameOf(item)}, so it comes after it")
-        }
+        held != null -> RowPlace.Held(held)
+        part.solvedFirst(item) -> placeSolvedFirst(moved, into.element, item, wanted)
+        else -> placeOrdered(moved, into.element, item, wanted)
     }
 }
 
@@ -323,8 +290,8 @@ internal fun Session.stepped(up: Boolean): Pair<Selection, RowPlace?>? =
 /** The one row selected, with the row listed a place [up] its level, or down, that it would go past; null where none is. */
 private fun Session.neighbour(up: Boolean): Pair<Selection, Selection>? {
     val item = view.selection.rows.singleOrNull()?.takeIf { it is Selection.Feature || it is Selection.Element } ?: return null
-    val level = part.levelOf(item)?.takeIf { !part.isSketch(item) } ?: return null
-    val rows = listed(level.element).filterNot(part::isSketch).let { all ->
+    val level = part.levelOf(item) ?: return null
+    val rows = listed(level.element).filter { part.levelOf(it) == level }.let { all ->
         // An edit of a volume's own faces is listed with that volume, in no row of its own to stand beside.
         val ids = all.mapNotNullTo(HashSet()) { (it as? Selection.Feature)?.id }
         all.filterNot { row -> row is Selection.Feature && part.featureOrNull(row.id)?.let { editedBy(it) in ids } == true }
@@ -353,25 +320,19 @@ fun Session.step(up: Boolean) {
     }
 }
 
-private fun stepOf(item: Selection): OrderStep = when (item) {
-    is Selection.Feature -> OrderStep.Apply(item.id)
-    is Selection.Element -> OrderStep.Include(item.id)
-    else -> error("only volumes and elements are ordered")
-}
-
-/** The name [item], a volume or an element, is listed by, quoted. */
-private fun Part.nameOf(item: Selection): String = when (item) {
-    is Selection.Feature -> featureOrNull(item.id)?.name
-    is Selection.Element -> elementsById[item.id]?.name
-    else -> null
-}.orEmpty().let { "\"$it\"" }
-
-/** Level [scope]'s elements and volumes as the list would show them with [item] put where [drop] says; null where unchanged. */
+/**
+ * Level [scope]'s rows as the list would show them with [item], and what lies in it, put where [drop] says, after what
+ * lies in the row it goes after; null where unchanged.
+ */
 private fun Session.orderAt(scope: ElementId?, item: Selection, drop: Drop.Beside): List<Selection>? {
-    val shown = listed(scope).filterNot(part::isSketch)
-    val others = shown.filterNot { it == item }
+    val shown = listed(scope)
+    val carried = part.featuresIn(item).takeIf { item is Selection.Feature }.orEmpty()
+    val going = listOf(item) + shown.filter { it is Selection.Feature && it != item && it.id in carried }
+    val others = shown.filterNot(going::contains)
     val at = others.indexOf(drop.beside).takeIf { it >= 0 } ?: return null
-    return others.toMutableList().apply { add(if (drop.after) at + 1 else at, item) }.takeIf { it != shown }
+    val beside = part.featuresIn(drop.beside).takeIf { drop.beside is Selection.Feature }.orEmpty()
+    val end = if (drop.after) others.indexOfLast { it == drop.beside || (it is Selection.Feature && it.id in beside) } + 1 else at
+    return others.toMutableList().apply { addAll(end, going) }.takeIf { it != shown }
 }
 
 /**
@@ -381,7 +342,7 @@ private fun Session.orderAt(scope: ElementId?, item: Selection, drop: Drop.Besid
  * decide between them, and between them and what is made later, rather than the order they stood in when a row was
  * dragged.
  */
-private fun Part.leastRanked(
+internal fun Part.leastRanked(
     item: Selection,
     wanted: List<Selection>,
     scope: ElementId?,
@@ -437,42 +398,10 @@ internal class Placings {
     }
 }
 
-// The priority [item], a volume or an element, stands at.
-private fun Part.priorityOf(item: Selection): Int = when (item) {
-    is Selection.Feature -> featureOrNull(item.id)?.priority
-    is Selection.Element -> elementsById[item.id]?.priority
-    else -> null
-} ?: 0
-
-private fun Part.withPriority(item: Selection, priority: Int): Part = when (item) {
-    is Selection.Feature -> updating(item.id) { it.copy(priority = priority) }
-    is Selection.Element -> copy(elements = elements.map { if (it.id == item.id) it.copy(priority = priority) else it })
-    else -> this
-}
-
 // The part with each of [rows] moved [by] priorities up, keeping their order among themselves.
 private fun Part.shifting(rows: Set<Selection>, by: Int): Part = rows.fold(this) { part, row ->
     part.withPriority(
         row,
         part.priorityOf(row) + by,
     )
-}
-
-/** The part with each of [order]'s elements and volumes given the priority of its place there. */
-private fun Part.ranked(order: List<Selection>): Part {
-    val rank = order.withIndex().associate { (index, item) -> item to index }
-    return copy(
-        features = features.map { feature -> rank[Selection.Feature(feature.id)]?.let { feature.copy(priority = it) } ?: feature },
-        elements = elements.map { element -> rank[Selection.Element(element.id)]?.let { element.copy(priority = it) } ?: element },
-    )
-}
-
-// A sketch, which no order touches.
-private fun Part.isSketch(item: Selection): Boolean = item is Selection.Feature && featureOrNull(item.id)?.definition is SketchFeature
-
-/** The level [item] stands at: the element it is in, or the part's own. */
-private fun Part.levelOf(item: Selection): Into? = when (item) {
-    is Selection.Feature -> featureOrNull(item.id)?.let { Into(it.element) }
-    is Selection.Element -> elements.firstOrNull { it.id == item.id }?.let { Into(it.parent) }
-    else -> null
 }

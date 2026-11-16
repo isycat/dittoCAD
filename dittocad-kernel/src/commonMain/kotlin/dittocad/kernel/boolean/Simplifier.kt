@@ -108,23 +108,42 @@ internal class Simplifier(
         return if (room <= tolerance.angular) null else own.copy(seam = wrapped(far + room / 2, -TWO_PI, TWO_PI))
     }
 
-    /** Joins edges until no vertex joins two of one curve. Each join takes one use of an edge away, so it stops within as many. */
+    /**
+     * Joins edges until no vertex joins two of one curve. Each pass finds every such vertex at once and joins those whose
+     * edges no join of the same pass has replaced; the rest wait for the next pass, which sees the edges as they are now.
+     * A chamfer's Boolean that leaves a few hundred such vertices joins them in a few passes, not one pass each (report
+     * 404). Each join takes one use of an edge away, so it stops within as many.
+     */
     private fun joinEdges(faces: List<Face>): List<Face> {
         val uses = faces.sumOf { face -> face.loops.sumOf { it.coedges.size } }
-        val (joins, joined) = generateSequence(faces, ::joinOnce).withIndex().take(uses + 1).last()
-        if (joins == uses) fail(FailureKind.LIMIT_EXCEEDED, "merging edges did not finish within the faces' $uses edge uses")
-        return joined
+        var current = faces
+        repeat(uses + 1) {
+            SimplifierWork.count()
+            val (next, joined) = joinPass(current)
+            if (joined == 0) return next
+            current = next
+        }
+        fail(FailureKind.LIMIT_EXCEEDED, "merging edges did not finish within the faces' $uses edge uses")
     }
 
-    /** Joins the edges at one vertex where two edges of one curve meet, or returns null when there is none. */
-    private fun joinOnce(faces: List<Face>): List<Face>? {
+    /** One pass of [joinEdges]: the faces with every vertex joined whose edges no join of this pass has replaced, and how many. */
+    private fun joinPass(faces: List<Face>): Pair<List<Face>, Int> {
         val uses = usesOf(faces)
         val edgesAt = uses.keys
             .flatMap { edge -> listOf(edge.startVertex to edge, edge.endVertex to edge) }
             .groupBy({ it.first }, { it.second })
             .mapValues { (_, edges) -> edges.toSet() }
-        val vertex = edgesAt.entries.firstOrNull { (vertex, edges) -> joinable(edges, uses, vertex) }?.key ?: return null
-        return replaceThrough(faces, vertex)
+        val replaced = HashSet<Edge>()
+        var joined = 0
+        var current = faces
+        edgesAt.forEach { (vertex, edges) ->
+            if (edges.none { it in replaced } && joinable(edges, uses, vertex)) {
+                current = replaceThrough(current, vertex)
+                replaced += edges
+                joined++
+            }
+        }
+        return current to joined
     }
 
     private fun joinable(edges: Set<Edge>, uses: Map<Edge, List<Pair<Face, Coedge>>>, vertex: Vertex): Boolean {
@@ -227,5 +246,16 @@ internal class UnionFind(size: Int) {
 
     fun union(a: Int, b: Int) {
         parent[find(a)] = find(b)
+    }
+}
+
+/** The passes [Simplifier] makes over a Boolean's faces joining edges of one curve: work, counted and never timed. */
+internal object SimplifierWork {
+    @kotlin.concurrent.Volatile
+    var passes = 0L
+        private set
+
+    fun count() {
+        passes++
     }
 }

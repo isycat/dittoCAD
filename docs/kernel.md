@@ -153,7 +153,12 @@ model. Three rules apply this in a Boolean or a face edit:
   (`BodyCheck.newFindings`). The operands are checked only where the result has findings, so a clean result costs
   nothing more. A new finding is the operation's fault, and the operation fails with it.
 
-`InheritedDefectTest`, `LooseSeamCutTest` and `LooseSolidBooleanTest` test these rules. §8 and §9 give their effect on
+A face edit (`Resurfacing`) follows the same rules. An edge of the solid the edit began on that stays at rest is kept
+as the file wrote it, whether or not its vertices lie on its curve's ends. An edge carried on to a new corner ends at
+a file's loose vertex within the reach a cut's curve has there (the larger of `LOOSEST_FIT` and four times the stray).
+That reach is read from the solid the edit began on, not from the solids its changes pass through.
+
+`InheritedDefectTest`, `LooseSeamCutTest`, `LooseSolidBooleanTest` and `TooLooseSolidEditTest` test these rules. §8 and §9 give their effect on
 real files.
 
 Decisions are made exactly where they are built so far:
@@ -227,11 +232,20 @@ fillets and chamfers a body has, whatever made them, so that they can be taken o
 that moves. A face moved along its normal goes onto its surface's offset, and every vertex and edge round it is found
 again where the moved surfaces meet (`Resurfacing`). Where the move changes how the faces meet (a face closes up, an
 edge flips, a corner splits) it is taken through each change in turn (`FaceWalk`). Deleting faces (`Heals`) closes the
-gap with the faces round it: a fillet gives back its sharp edge, a hole or pocket is filled. What comes of a delete is
-checked: it is a whole solid or a refusal. A face that cannot go alone is offered with what it is part of
-(`Heals.wholeOf`): the faces round it are taken a ring at a time, never crossing the rim of an opening into the face it
-opens in, each ring with whatever it cuts off from the rest (`Neighbours`), until the gap heals and no other face goes
-with them. One wall of a pocket goes with the pocket, a boss's cap with the boss and what stands on it.
+gap with the faces round it, by the first of four ways that gives a whole solid. A fillet gives back its sharp edge
+(`Rounds.remove`). Where the gap needs no new corner it is filled as it stands (`Fills`): a loop of its rim that is a
+hole in a face that stays goes, and where the rim cuts across an edge between two faces that stay, as a pocket open to
+the side does, the two pieces of that edge become one edge on the curve they share. Any other faces close to a point
+where the faces round them meet, or, a strip between two sides such as a chamfer, along the edge those sides meet on
+(`Strips`, `Resurfacing`). A closing face may have its rail on one side in pieces, a face beside it having cut into it
+across that rail alone, as a pocket in a wall that breaks into the fillet above it: the wall goes on past the rail, and
+what the pocket cut of the fillet joins the pocket's rim in the wall (`Collapse`). What comes of a delete is checked
+against the solid it was made from: it is a whole solid or a refusal, and what a file left loose in that solid is not
+held against it. A face that cannot go alone is offered with what it is part of (`Heals.wholeOf`): a face of a strip
+with the strip it runs on into, as a piece of a chamfer with its turns round rounded corners; otherwise the faces
+round it are taken a ring at a time, never crossing the rim of an opening into the face it opens in, each ring with
+whatever it cuts off from the rest (`Neighbours`), until the gap heals and no other face goes with them. One wall of a
+pocket goes with the pocket, a boss's cap with the boss and what stands on it.
 
 Corners on the curves two faces touch along are placed on those curves (`TouchingCorners`), and a split's short edge
 closes again where a move brings its corners together (`EdgeCollapses`). Where a corner changes more than a split in two
@@ -313,6 +327,10 @@ No loop runs without end: each has a limit its input gives, and past it the oper
 Work that is no longer wanted (an evaluation an edit superseded) is dropped where it stands. A fault of the kernel's
 own, an exception it did not raise as a failure, is turned into a failure at the operation's boundary with where it
 stopped, so one face that cannot be meshed or moved is that face's problem and not the document's.
+
+Geometry a STEP file defines is never invalid input: an edit of it that fails is the kernel's to build. An operation is
+refused only where it can be shown that no valid solid exists for what was asked (a size that leaves nothing of a face,
+say), and its message says why none can exist.
 
 Performance tests count work (surface pairs intersected, traces marched, bodies built, faces meshed) and never time
 it, so they give the same answer on every machine.

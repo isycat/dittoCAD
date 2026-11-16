@@ -6,6 +6,7 @@ import dittocad.code.Plane
 import dittocad.code.Point
 import dittocad.code.Profile
 import dittocad.code.Solid
+import dittocad.code.Span
 import dittocad.code.checked
 import dittocad.code.parseMaths
 import dittocad.code.sourceError
@@ -42,8 +43,9 @@ fun ExtrudeFeature.instruction(name: String): Checked<Solid.Extrusion>? {
     }
 }
 
-/** The instruction this ball stands for, its faces named after [name]: a script's `sphere(...)` moved to its origin. */
-fun SphereFeature.instruction(name: String): Checked<Solid.Sphere> = checked {
+/** The instruction this solid's shape stands for, its faces named after [name]: a script's `sphere(...)` moved to its origin. */
+fun ImportedFeature.instruction(name: String): Checked<Solid.Sphere> = checked {
+    val radius = (shape as? SolidShape.Sphere)?.radius ?: sourceError("a solid read from a file has no shape to build", Span(0, 0))
     fun maths(text: String, what: String): Expression = when (val parsed = parseMaths(text)) {
         is Checked.Accepted -> parsed.value
         is Checked.Rejected -> parsed.diagnostics.first().let { sourceError("$what '$text': ${it.message}", it.span) }

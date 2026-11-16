@@ -12,6 +12,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.round
 import kotlin.math.sqrt
 
@@ -605,7 +606,9 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
         private val asked = Asked()
 
         /** Each stretch as its spread of parameters, with what the curve asks for between each and the next. */
-        private val stretches: List<Pair<List<Double>, List<Double>>> = (listOf(from) + basis.creases.filter { it > from && it < to } + to)
+        private val stretches: List<Pair<List<Double>, List<Double>>> = basis.creases
+            .filter { it > min(from, to) && it < max(from, to) }
+            .let { creases -> listOf(from) + (if (from <= to) creases else creases.asReversed()) + to }
             .zipWithNext { a, b -> cuts(a, b).let { it to needs(it, perPiece, asked) } }
 
         /** How many chords [division] makes, counted before any is made: a count past any mesh's use is refused, not built. */
@@ -663,11 +666,12 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
         fun at(t: Double): Bent = known.getOrPut(t) { bent(jet(t)) }
 
         /**
-         * The curve where a piece ends at [t]: at a crease as it arrives there, not as it leaves. What leaves is the
-         * next stretch's, and a writer's hook of a tenth of a micron past the end of an arc bends a million times more
-         * than the arc that ends where it starts.
+         * The curve at [t], an end of a piece that lies [below] it in the parameter or above: at a crease as the piece
+         * meets it, not as the curve goes on past. What lies past is the next stretch's, and a writer's hook of a tenth
+         * of a micron past the end of an arc bends a million times more than the arc that ends where it starts, whichever
+         * way the arc is run.
          */
-        fun ending(t: Double): Bent = if (basis.multiplicity(t) < degree) {
+        fun end(t: Double, below: Boolean): Bent = if (!below || basis.multiplicity(t) < degree) {
             at(t)
         } else {
             arriving.getOrPut(t) { bent(jet(t, before = true)) }
@@ -676,7 +680,7 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
 
     /** What [perPiece] counts for the curve between each of [cuts] and the next, from what was [asked] at their ends and middles. */
     private fun needs(cuts: List<Double>, perPiece: (Double, Double) -> Double, asked: Asked): List<Double> = cuts.zipWithNext { a, b ->
-        val (start, middle, end) = Triple(asked.at(a), asked.at((a + b) / 2), asked.ending(b))
+        val (start, middle, end) = Triple(asked.end(a, below = b < a), asked.at((a + b) / 2), asked.end(b, below = a < b))
         val chord = start.point.distanceTo(end.point)
         // An end where the curve all but stops, as a cubic whose last two control points are one, bends without bound
         // over a length that shrinks to nothing: its bend there is nothing over nothing. The piece is measured by the
@@ -1178,12 +1182,26 @@ data class BSplineSurface(
 
     private fun found(p: Vec3): Found = last?.takeIf { it.p == p } ?: nearest(p).also { last = it }
 
+    /** How many nearest points have been searched for from the whole spread: the work [parametersNear] spares. */
+    internal var searches = 0L
+        private set
+
+    /**
+     * The parameters of [p], searched for first from [near], as a point beside it along an edge has them: where that
+     * comes to a point of the surface [within] of [p], that is taken, and the spread is not read. A file's edge lies off
+     * its face by up to its writer's fit, and a sheet of the surface nearer still than that is the same place at that
+     * fit. Else as [parameters] finds them.
+     */
+    internal fun parametersNear(p: Vec3, near: Vec2, within: Double): Vec2 =
+        searchedFrom(p, near).takeIf { point(it).distanceTo(p) <= within } ?: found(p).uv
+
     /**
      * The nearest searched for from the nearest of the spread, and where that is further than nothing could lie, from
      * every other of the spread that may lie nearer still ([dips]): a wall that doubles back holds a nearest on each of
      * its turns, and the spread's nearest may stand on the wrong one.
      */
     private fun nearest(p: Vec3): Found {
+        searches++
         val seed = nearestSeed(p)
         val first = searchedFrom(p, seed.uv)
         val gap = settledLast?.takeIf { it.first == first }?.second ?: point(first).distanceTo(p)

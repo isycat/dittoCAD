@@ -199,6 +199,9 @@ private fun holds(constraint: SketchConstraint, line: SketchCurve.Line): Boolean
         is SketchConstraint.Equal -> line.id in setOf(constraint.a, constraint.b)
         is SketchConstraint.Angle -> line.id in setOf(constraint.a, constraint.b)
         is SketchConstraint.Tangent -> constraint.line == line.id
+        is SketchConstraint.PointGap -> constraint.curve == line.id || constraint.point in ends
+        is SketchConstraint.CurveGap -> line.id in setOf(constraint.a, constraint.b)
+        is SketchConstraint.RoundsTouching, is SketchConstraint.Concentric -> false
         is SketchConstraint.Offset -> line.id in setOf(constraint.curve, constraint.from)
         is SketchConstraint.Symmetric -> constraint.line == line.id
         is SketchConstraint.UsesEdge -> constraint.curve == line.id
@@ -225,6 +228,8 @@ private fun valueOf(constraint: SketchConstraint): String? = when (constraint) {
     is SketchConstraint.Radius -> constraint.value
     is SketchConstraint.Angle -> constraint.value
     is SketchConstraint.Offset -> constraint.value
+    is SketchConstraint.PointGap -> constraint.value
+    is SketchConstraint.CurveGap -> constraint.value
     else -> null
 }
 
@@ -370,11 +375,9 @@ private class Setup(
             val middle = point(constraint.point, index)
             listOf(SketchRelation.OnLine(middle, a, b), SketchRelation.EqualLength(a, middle, middle, b))
         }
-        is SketchConstraint.Tangent -> {
-            val (a, b) = line(constraint.line, index)
-            val (centre, radius) = round(constraint.curve, index)
-            listOf(SketchRelation.Tangent(a, b, centre, radius, left = Predicates.orient2d(drawn[a], drawn[b], drawn[centre]) >= 0))
-        }
+        is SketchConstraint.Tangent, is SketchConstraint.RoundsTouching, is SketchConstraint.Concentric, is SketchConstraint.PointGap,
+        is SketchConstraint.CurveGap,
+        -> betweenCurves(constraint, index)
         is SketchConstraint.Fixed -> point(constraint.point, index).let { listOf(SketchRelation.Pinned(it, drawn[it])) }
         is SketchConstraint.Distance -> listOf(
             SketchRelation.Distance(point(constraint.a, index), point(constraint.b, index), size(constraint.value, index)),
@@ -455,6 +458,96 @@ private class Setup(
                     outward = drawnRadius(outer) >= drawnRadius(inner),
                 )
             }
+        }
+    }
+
+    /** The relations of a constraint between curves, or a point and a curve: touching, concentric, or a gap. */
+    private fun betweenCurves(constraint: SketchConstraint, index: Int): List<SketchRelation> = when (constraint) {
+        is SketchConstraint.Tangent -> {
+            val (a, b) = line(constraint.line, index)
+            val (centre, radius) = round(constraint.curve, index)
+            val end = constraint.at?.let { point(it, index) }
+            if (end != null && end != a && end != b) {
+                throw SketchSetupFailure(Problem("constraint #${index + 1} touches at a point that does not end its line"))
+            }
+            listOfNotNull(
+                SketchRelation.Tangent(a, b, centre, radius, left = Predicates.orient2d(drawn[a], drawn[b], drawn[centre]) >= 0),
+                end?.let { SketchRelation.OnCircle(it, centre, radius) },
+            )
+        }
+        is SketchConstraint.RoundsTouching -> listOf(roundGap(constraint.a, constraint.b, 0.0, index))
+        is SketchConstraint.Concentric -> listOf(
+            SketchRelation.Coincident(round(constraint.a, index).first, round(constraint.b, index).first),
+        )
+        is SketchConstraint.PointGap -> listOf(pointGap(constraint, index))
+        is SketchConstraint.CurveGap -> listOf(curveGap(constraint, index))
+        else -> emptyList()
+    }
+
+    /** Rounds [a] and [b] [gap] apart where nearest: one inside the other where it was drawn so, else outside each other. */
+    private fun roundGap(a: SketchCurveId, b: SketchCurveId, gap: Double, index: Int): SketchRelation {
+        val (first, second) = round(a, index) to round(b, index)
+        val (outer, inner) = if (drawnRadius(a) >= drawnRadius(b)) first to second else second to first
+        val inside = drawn[first.first].distanceTo(drawn[second.first]) < abs(drawnRadius(a) - drawnRadius(b))
+        return if (inside) {
+            // Held round one centre, they are read as one point, so only their radii differ.
+            val centre = if (heldConcentric(a, b)) outer.first else inner.first
+            SketchRelation.RoundGap(outer.first, outer.second, centre, inner.second, gap, inside = true)
+        } else {
+            SketchRelation.RoundGap(first.first, first.second, second.first, second.second, gap, inside = false)
+        }
+    }
+
+    /** Whether rounds [a] and [b] are held round one centre: they share it, or a constraint holds them so. */
+    private fun heldConcentric(a: SketchCurveId, b: SketchCurveId): Boolean {
+        val (ca, cb) = curves[a]?.centre to curves[b]?.centre
+        return ca == cb || sketch.constraints.any {
+            (it is SketchConstraint.Concentric && setOf(it.a, it.b) == setOf(a, b)) ||
+                (it is SketchConstraint.Coincident && setOf(it.a, it.b) == setOf(ca, cb))
+        }
+    }
+
+    private fun drawnRadius(curve: SketchCurveId): Double = (curves[curve] as? SketchCurve.Round)?.radius ?: 0.0
+
+    /** A point that far from a line, on its side as drawn, or from a round, outside or inside it as drawn. */
+    private fun pointGap(constraint: SketchConstraint.PointGap, index: Int): SketchRelation {
+        val point = point(constraint.point, index)
+        val distance = size(constraint.value, index)
+        return when (curves[constraint.curve]) {
+            is SketchCurve.Line -> line(constraint.curve, index).let { (a, b) ->
+                SketchRelation.OnSide(point, a, b, distance, left = Predicates.orient2d(drawn[a], drawn[b], drawn[point]) >= 0)
+            }
+            else -> round(constraint.curve, index).let { (centre, radius) ->
+                val inside = drawn[point].distanceTo(drawn[centre]) < drawnRadius(constraint.curve)
+                SketchRelation.RoundGap(centre, radius, point, null, distance, inside)
+            }
+        }
+    }
+
+    /** Two curves that far apart where nearest: lines parallel, a line clear of a round, or two rounds. */
+    private fun curveGap(constraint: SketchConstraint.CurveGap, index: Int): SketchRelation {
+        val distance = size(constraint.value, index)
+        val (first, second) = curves[constraint.a] to curves[constraint.b]
+        return when {
+            first is SketchCurve.Line && second is SketchCurve.Line -> {
+                val (a, b) = line(constraint.a, index)
+                val (p, q) = line(constraint.b, index)
+                SketchRelation.OffsetLine(p, q, a, b, distance, left = Predicates.orient2d(drawn[a], drawn[b], drawn[p]) >= 0)
+            }
+            first is SketchCurve.Line || second is SketchCurve.Line -> {
+                val (lineId, roundId) = if (first is SketchCurve.Line) constraint.a to constraint.b else constraint.b to constraint.a
+                val (a, b) = line(lineId, index)
+                val (centre, radius) = round(roundId, index)
+                SketchRelation.Tangent(
+                    a,
+                    b,
+                    centre,
+                    radius,
+                    left = Predicates.orient2d(drawn[a], drawn[b], drawn[centre]) >= 0,
+                    gap = distance,
+                )
+            }
+            else -> roundGap(constraint.a, constraint.b, distance, index)
         }
     }
 

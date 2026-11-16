@@ -1,13 +1,17 @@
 package dittocad.ui
 
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
@@ -17,6 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * docs/ux-standards.md §3 and §5: a tap on a tool with a hold menu runs the one way the selection allows and pulses its
@@ -83,6 +88,26 @@ class HoldToolsTest {
         workspace.tapTool(tool) { error("the selection allows two ways") }
         workspace.holdMenus.keys(workspace, "Enter")
         assertEquals(before + 2, sample.part.features.size, "Enter runs the lit row")
+    }
+
+    @Test
+    fun theHoldMarkIsATinyDimTickOnTheButtonsEdgeApartFromItsIcon() = uiTest {
+        val border = DittoColorScheme.outlineVariant
+        val icon = DittoColorScheme.onSurface
+        setContent { App(workspace) }
+        val plane = workspace.commands.first { it.id == Commands.ADD_PLANE }
+        val button = onNodeWithContentDescription(plane.title + keysOf(workspace, plane.id)).fetchSemanticsNode().boundsInRoot
+        val marks = onAllNodesWithTag(HOLD_MARK, useUnmergedTree = true)
+        val mark = marks.fetchSemanticsNodes().map { it.boundsInRoot }.single { button.overlaps(it) }
+        with(density) {
+            assertTrue(mark.width <= 4.dp.toPx() + 0.5f, "tiny, not ${mark.width}px")
+            assertTrue(button.right - mark.right <= 2.dp.toPx() && button.bottom - mark.bottom <= 2.dp.toPx(), "at the edge")
+        }
+        // The tick is drawn in the border's tone, and nowhere in the icon's.
+        val image = marks[0].captureToImage().toPixelMap()
+        val pixels = (0 until image.width).flatMap { x -> (0 until image.height).map { y -> image[x, y].toArgb() } }.toSet()
+        assertTrue(border.toArgb() in pixels, "in the border's tone")
+        assertTrue(icon.toArgb() !in pixels, "not the icon's")
     }
 
     @Test

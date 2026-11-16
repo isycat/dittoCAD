@@ -34,12 +34,14 @@ import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
-import dittocad.model.document.SphereFeature
+import dittocad.model.document.SolidShape
 import dittocad.model.document.SweepFeature
 import dittocad.model.document.TurnAxis
 import dittocad.model.document.VolumePlacement
+import dittocad.model.document.sphere
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.faceMoving
+import dittocad.model.evaluation.isWithin
 import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.made
 import dittocad.model.evaluation.makerOf
@@ -132,7 +134,8 @@ private fun FeatureDefinition.withVolumeSize(field: SizeField, expression: Strin
     is ExtrudeFeature -> withSize(field, expression)
     // A blend has one size, a fillet's radius or a chamfer's distance, whichever its size is drawn as.
     is BlendFeature -> copy(size = expression)
-    is SphereFeature -> if (field == SizeField.RADIUS) copy(radius = expression) else this
+    // A solid made as a sphere has one size, its radius; one read from a file has none.
+    is ImportedFeature -> if (field == SizeField.RADIUS && sphere != null) copy(shape = SolidShape.Sphere(expression)) else this
     is RevolveFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
     is FaceMoveFeature -> if (field == SizeField.DISTANCE) copy(distance = expression) else this
     is PatternFeature -> withSize(field, expression)
@@ -246,15 +249,15 @@ fun Session.delete(feature: FeatureId) = change(part.deleting(feature))
 fun Part.deleting(feature: FeatureId): Part = copy(features = features.filterNot { it.id == feature })
 
 /**
- * Adds a feature named after [base], numbered past those already named so, to the element being edited, and selects it.
- * One that changes bodies where they stand is made at the level where it follows what already acts on them
- * ([levelFor], owner report 374), and that level is opened where it is not the one being edited.
+ * Adds a feature named after [base], numbered past those already named so, and selects it. It is made in the innermost
+ * element holding everything it acts on and depends on ([levelFor], owner reports 374, 450), which is opened where it is
+ * outside the one being edited.
  */
 fun Session.add(base: String, definition: FeatureDefinition): FeatureId {
     val level = part.levelFor(definition, view.editing, evaluation)
     val (next, id) = part.adding(freeName(base, part.features.map { it.name }), definition, element = level)
     change(next)
-    if (level != view.editing) view.enter(level)
+    if (!part.isWithin(level, view.editing)) view.enter(level)
     made(id)
     return id
 }
@@ -293,7 +296,6 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
             },
         )
         is CodeFeature -> copy(origin = origin.with(axis))
-        is SphereFeature -> copy(origin = origin.with(axis))
         is ImportedFeature -> copy(origin = origin.with(axis))
         is DraftFeature -> copy(origin = origin.with(axis))
         is PatternFeature -> copy(

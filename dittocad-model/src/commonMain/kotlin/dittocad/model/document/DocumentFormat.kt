@@ -45,8 +45,8 @@ object DocumentFormat {
         val turned = if (written < TURN_AXES) turnsAboutEdges(planed) as JsonObject else planed
         // A feature kept a colour for its volumes and its faces before version MATERIALS; each is a material of that base.
         val coloured = if (written < MATERIALS) materialsOf(turned) as JsonObject else turned
-        // Volumes were moved by move elements before version PLACEMENTS; each stands where its maker's placement says now.
-        val read = if (written < PLACEMENTS) MovesFolded.of(coloured) else coloured
+        // Move elements and spheres were kinds of their own before; each is folded into what it is now.
+        val read = folded(coloured, written)
         // An instance was a feature of its own before version LINKED; it is an element linked to its source now.
         val instances = if (written < LINKED) OldInstances.taken(read) else null
         val unlinked = instances?.json ?: read
@@ -66,8 +66,11 @@ object DocumentFormat {
         val scripted = if (ScriptTypeNames.renames(written)) document.withScripts { ScriptTypeNames.renamed(it, written) } else document
         // An element saved before Combine children kept its volumes apart, and goes on doing so.
         val typed = if (written < COMBINE_CHILDREN) scripted.copy(parts = scripted.parts.map { it.withElementsApart() }) else scripted
+        // Circles and arcs shared a centre point for good where one was drawn on another's centre, until files of
+        // version 85 written before that ended: each now has its own, held concentric by a constraint.
+        val apart = typed.copy(parts = typed.parts.map { it.withCentresApart() })
         // A document never shows fewer places than the fewest a document may set, whatever a file says (report 353).
-        return typed.copy(version = Document.VERSION, decimals = typed.decimals.coerceIn(Document.DECIMALS, Document.MOST_DECIMALS))
+        return apart.copy(version = Document.VERSION, decimals = apart.decimals.coerceIn(Document.DECIMALS, Document.MOST_DECIMALS))
     }
 
     /** [this] with the source of every code feature of every part made by [rewrite]. */
@@ -124,6 +127,15 @@ object DocumentFormat {
         else -> element
     }
 
+    /**
+     * [tree], written at version [written], with what was a kind of its own folded in: move elements into their makers'
+     * placements before version PLACEMENTS, spheres into solids made as spheres before version SPHERE_SOLIDS.
+     */
+    private fun folded(tree: JsonObject, written: Int): JsonObject {
+        val placed = if (written < PLACEMENTS) MovesFolded.of(tree) else tree
+        return if (written < SPHERE_SOLIDS) SpheresFolded.of(placed) as JsonObject else placed
+    }
+
     /** [definition] with every text it holds, the names of the faces and volumes it reads among them, made by [rewrite]. */
     fun rewritingNames(definition: FeatureDefinition, rewrite: (String) -> String): FeatureDefinition = json.decodeFromJsonElement(
         FeatureDefinition.serializer(),
@@ -166,13 +178,16 @@ object DocumentFormat {
     private const val MATERIALS = 70
 
     /** The version whose instances are elements linked to their source. */
-    private const val LINKED = 83
+    private const val LINKED = 85
 
     /** The version whose elements add their volumes together, unless turned off. */
     private const val COMBINE_CHILDREN = 71
 
     /** The version whose volumes stand where their maker's placement puts them, with no move elements. */
     private const val PLACEMENTS = 82
+
+    /** The version whose spheres are solids made as spheres, no kind of their own. */
+    private const val SPHERE_SOLIDS = 84
 
     private const val DEFINITION = "definition"
     private const val COLOUR = "colour"

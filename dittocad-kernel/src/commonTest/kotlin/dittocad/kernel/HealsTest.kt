@@ -2,12 +2,16 @@ package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Heals
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -50,10 +54,109 @@ class HealsTest {
         assertNear(60.0 * 40.0 * 10.0, checkedProperties(Heals.deleteFaces(rounded, setOf(round)).orThrow()).volume, 1e-9)
     }
 
+    /**
+     * A pocket cut across the edge between the front and the top, open to both: its wall and floor deleted, the two
+     * pieces of that edge become one edge again and the plate is whole (owner report 425: a magnet's pocket that
+     * broke through the fillet above it could not be deleted).
+     */
+    @Test
+    fun aPocketOpenAcrossAnEdgeDeletedLeavesTheEdgeWhole() {
+        val along = Frame(Vec3(30.0, -10.0, 7.0), Vec3.Z, Vec3.X)
+        val notched = Booleans.subtract(plate, cylinder(6.0, 15.0, along, "pocket")).orThrow()
+        val pocket = notched.faces.filter { it.name.value.startsWith("pocket") }.map { it.name }.toSet()
+        assertEquals(2, pocket.size, "its wall and its floor")
+        val healed = Heals.deleteFaces(notched, pocket).orThrow()
+        assertNear(60.0 * 40.0 * 10.0, checkedProperties(healed).volume, 1e-9, "the plate whole")
+        assertEquals(plateFaces, healed.faces.map { it.name }.toSet())
+        assertEquals(plate.edges.size, healed.edges.size, "the edge in one piece")
+    }
+
+    /** A notch in a disc's rim, wherever round it: deleted, the rim's circle closes again, across its own vertex too. */
+    @Test
+    fun aNotchInARimDeletedLeavesTheRimWhole() {
+        val disc = cylinder(20.0, 10.0, name = "disc")
+        listOf(-23.0, 17.0).forEach { x ->
+            val notched = Booleans.subtract(disc, box(6.0, 6.0, 6.0, Vec3(x, -3.0, 7.0), "notch")).orThrow()
+            val notch = notched.faces.filter { it.name.value.startsWith("notch") }.map { it.name }.toSet()
+            val healed = Heals.deleteFaces(notched, notch).orThrow()
+            assertNear(PI * 400.0 * 10.0, checkedProperties(healed).volume, 1e-9, "the disc whole, the notch at $x")
+            assertEquals(disc.faces.map { it.name }.toSet(), healed.faces.map { it.name }.toSet())
+        }
+    }
+
+    /**
+     * A fillet round a disc's rim with a pocket in the wall below that breaks into it: the fillet deleted, the wall goes
+     * on up to the sharp rim and the pocket's rim lies whole in it, as the disc drilled before it was rounded (owner
+     * report 425: the fillet round the top of the owner's part, a magnet's pocket cutting into it, would not come off).
+     */
+    @Test
+    fun aFilletComesOffWhereAPocketBesideItCutsIntoIt() {
+        val disc = cylinder(20.0, 10.0, name = "disc")
+        val pocket = cylinder(3.5, 15.0, Frame(Vec3(-30.0, 0.0, 5.0), Vec3.Y, Vec3.Z), "pocket")
+        val rim = Blends.edgesBetween(disc, FaceName("disc.top"), FaceName("disc.side0"))
+        val cut = Booleans.subtract(Blends.fillet(disc, rim, 2.0, "rim").orThrow(), pocket).orThrow()
+        val round = cut.faces.single { it.name.value.startsWith("rim") }
+        val cutsIn = round.edges.any { edge -> cut.faces.any { it.name.value.startsWith("pocket") && edge in it.edges } }
+        assertTrue(cutsIn, "the pocket cuts into the fillet")
+        val sharp = Heals.deleteFaces(cut, setOf(round.name)).orThrow()
+        val drilled = Booleans.subtract(disc, pocket).orThrow()
+        assertNear(drilled.properties.volume, checkedProperties(sharp).volume, 1e-9, "the disc drilled, its rim sharp")
+        assertEquals(drilled.faces.map { it.name }.toSet(), sharp.faces.map { it.name }.toSet())
+    }
+
+    /** The same along a straight edge, the pocket parting the fillet's edge on the wall in two pieces either side of it. */
+    @Test
+    fun aStraightFilletComesOffWhereAPocketBesideItCutsIntoIt() {
+        val front = plate.faces.first { it.surface is Plane && it.bounds.max.y < 1e-9 }.name
+        val pocket = cylinder(3.5, 15.0, Frame(Vec3(30.0, -10.0, 5.0), Vec3.Z, Vec3.X), "pocket")
+        val rounded = Blends.fillet(plate, Blends.edgesBetween(plate, front, FaceName("plate.top")), 2.0, "edge").orThrow()
+        val cut = Booleans.subtract(rounded, pocket).orThrow()
+        val round = cut.faces.single { it.name.value.startsWith("edge") }
+        assertEquals(6, round.edges.size, "two ends, the edge on the top, and the edge on the wall in two pieces with the pocket's between")
+        val sharp = Heals.deleteFaces(cut, setOf(round.name)).orThrow()
+        assertNear(60.0 * 40.0 * 10.0 - PI * 3.5 * 3.5 * 5.0, checkedProperties(sharp).volume, 1e-9, "the plate drilled, its edge sharp")
+        assertEquals(plateFaces + cut.faces.map { it.name }.filter { it.value.startsWith("pocket") }, sharp.faces.map { it.name }.toSet())
+    }
+
+    /** A chamfer deleted closes along the edge its two sides meet on, as a fillet does, and not to a point. */
+    @Test
+    fun aChamferDeletedLeavesTheSharpEdge() {
+        val front = plate.faces.first { it.surface is Plane && it.bounds.max.y < 1e-9 }.name
+        val cut = Blends.chamfer(plate, Blends.edgesBetween(plate, front, FaceName("plate.top")), 3.0, "edge").orThrow()
+        val chamfer = cut.faces.single { it.name.value.startsWith("edge") }.name
+        val sharp = Heals.deleteFaces(cut, setOf(chamfer)).orThrow()
+        assertNear(60.0 * 40.0 * 10.0, checkedProperties(sharp).volume, 1e-9, "the plate whole")
+        assertEquals(plateFaces, sharp.faces.map { it.name }.toSet())
+    }
+
     /** A face whose neighbours cannot close over it is refused, saying so, the solid left as it was. */
     @Test
     fun aFaceNothingCanCloseOverIsRefused() {
         val failed = Heals.deleteFaces(plate, setOf(FaceName("plate.top")))
         assertTrue(failed is Outcome.Failed, "a block's top: its sides never meet above it")
+    }
+
+    /**
+     * Sides a hair off parallel, as a file writes them, meet too far off for any corner to be known to lie there: the
+     * face between them is refused as the block's top is, and no solid is made with corners out where numbers are
+     * spaced wider than the tolerance (owner report 425: the bottom of a block of the owner's file, its two walls
+     * written a sixteenth decimal apart, was closed into a solid of no volume).
+     */
+    @Test
+    fun aFaceWhoseSidesMeetOnlyImmeasurablyFarOffIsRefused() {
+        val hair = 1e-15
+        val leaning = Body(
+            plate.faces.map { face ->
+                val frame = (face.surface as Plane).frame
+                val lean = { v: Vec3 -> v + (Vec3.Z cross v) * hair }
+                val leant = Plane(Frame(frame.origin, lean(frame.x), lean(frame.y)))
+                if (face.name == FaceName("plate.side0")) Face(leant, face.forward, face.loops, face.name) else face
+            },
+        )
+        assertEquals(emptyList(), BodyCheck.findings(leaning).map { it.message }, "the block, one side a hair off square:")
+        leaning.faces.forEach { face ->
+            val made = Heals.deleteFaces(leaning, setOf(face.name))
+            assertTrue(made is Outcome.Failed, "${face.name.value} of a block: its sides meet nowhere a corner could be told to lie")
+        }
     }
 }

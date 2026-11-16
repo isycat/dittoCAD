@@ -10,6 +10,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.TouchingBranch
+import dittocad.kernel.geometry.branchNear
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.math.Aabb
@@ -72,10 +73,26 @@ private fun laidOn(edge: Edge, a: Surface, b: Surface, stray: Double, tolerance:
     val past = Vec3(1.0, 1.0, 1.0) * maxOf(box.size.length * PAST, REACH)
     val region = Aabb(box.min - past, box.max + past)
     val within = 2 * stray + tolerance.linear
+    val laid = { curves: List<Curve> ->
+        curves.firstNotNullOfOrNull { curve -> outcomeOf { stretch(edge, curve, gauges, within) }.orNull() }
+    }
     return listOf(a to b, b to a).firstNotNullOfOrNull { (first, second) ->
-        val met = outcomeOf { intersect(first, second, tolerance, region) }
-        val curves = ((met as? Outcome.Done)?.value as? SurfaceIntersection.Curves)?.curves.orEmpty()
-        curves.firstNotNullOfOrNull { curve -> outcomeOf { stretch(edge, curve, gauges, within) }.let { (it as? Outcome.Done)?.value } }
+        // A pair with a closed form is met so; one without is followed from the edge's middle along the branch there,
+        // and only where the edge does not follow that is the region covered for every branch.
+        val closed = outcomeOf { intersect(first, second, tolerance) }.orNull() as? SurfaceIntersection.Curves
+        closed?.let { laid(it.curves) }
+            ?: if (closed != null) {
+                null
+            } else {
+                outcomeOf { branchNear(first, second, gauges[GAUGES / 2], region) }.orNull()?.let { laid(listOf(it)) }
+                    ?: laid(
+                        (
+                            outcomeOf {
+                                intersect(first, second, tolerance, region)
+                            }.orNull() as? SurfaceIntersection.Curves
+                            )?.curves.orEmpty(),
+                    )
+            }
     }
 }
 

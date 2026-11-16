@@ -35,23 +35,53 @@ internal class Collapse(private val body: Body, private val closing: Set<Face>, 
     /** A fillet's second rail, given up for its first: the rail kept, and whether the two run the same way. */
     private val rails = HashMap<Edge, Pair<Edge, Boolean>>()
 
+    /**
+     * The further pieces of a rail a face beside the closing one cuts into from one side, as a pocket does that breaks
+     * through a wall into the fillet above it: given up with the rail's first piece.
+     */
+    private val spared = HashSet<Edge>()
+
+    /**
+     * What such a face cut into the closing one, by the piece of the rail before each cut: the closing face's edges
+     * with it, which the face that goes on past the rail takes over, a loop of its own with the edges it already had
+     * between the two pieces, the pocket's whole rim.
+     */
+    private val cuts = HashMap<Edge, List<Coedge>>()
+
     fun result(): Body {
         if (closing.isEmpty()) return body
         closing.forEach(::close)
         val placed = HashMap<Edge, Edge>()
+        val standing = { edge: Edge -> placed.getOrPut(edge) { between(edge) } }
         val faces = body.faces.filterNot { it in closing }.mapNotNull { face ->
-            val loops = face.loops.map { loop ->
-                Loop(
-                    loop.coedges.filterNot { it.edge in shrunk }.map { coedge ->
-                        val rail = rails[coedge.edge]
-                        val edge = placed.getOrPut(rail?.first ?: coedge.edge) { between(rail?.first ?: coedge.edge) }
-                        Coedge(edge, if (rail == null) coedge.forward else coedge.forward == rail.second)
-                    },
-                )
+            val loops = face.loops.flatMap { loop ->
+                val left = loop.coedges.filterNot { it.edge in shrunk }.flatMap { coedge ->
+                    val rail = rails[coedge.edge]
+                    val cut = cuts[coedge.edge].orEmpty().map { Coedge(standing(it.edge), it.forward) }
+                    when {
+                        coedge.edge in spared -> cut
+                        rail == null -> cut + Coedge(standing(coedge.edge), coedge.forward)
+                        else -> cut + Coedge(standing(rail.first), coedge.forward == rail.second)
+                    }
+                }
+                if (loop.coedges.any { it.edge in spared || it.edge in cuts }) cycles(left) else listOf(Loop(left))
             }.filter { it.coedges.isNotEmpty() }
             if (loops.isEmpty()) null else Face(face.surface, face.forward, loops, face.name, face.origins)
         }
         return Body(faces)
+    }
+
+    /** [coedges] as the loops they close into: each stretch that comes back to the corner it left is cut out as its own. */
+    private fun cycles(coedges: List<Coedge>): List<Loop> {
+        val (loops, rest) = coedges.fold(emptyList<Loop>() to emptyList<Coedge>()) { (loops, path), coedge ->
+            val from = path.indexOfFirst { it.startVertex === coedge.endVertex }
+            when {
+                coedge.startVertex === coedge.endVertex -> loops.plusElement(Loop(listOf(coedge))) to path
+                from < 0 -> loops to path + coedge
+                else -> loops.plusElement(Loop(path.drop(from) + coedge)) to path.take(from)
+            }
+        }
+        return loops + listOfNotNull(rest.takeIf { it.isNotEmpty() }?.let(::Loop))
     }
 
     private fun standingFor(vertex: Vertex): Vertex = generateSequence(vertex) { standIn[it] }.last()
@@ -89,24 +119,68 @@ internal class Collapse(private val body: Body, private val closing: Set<Face>, 
         // face that stays and fillets that close.
         val along = coedges.filter { coedge -> railOf?.invoke(face, coedge.edge) ?: isRail(face, coedge.edge) }
             .let { rails -> if (rails.size == 1) emptyList() else rails }
-        coedges.filterNot { it in along }.forEach { coedge ->
+        val sides = if (along.isEmpty()) null else sides(face, along) ?: refuse(face, along.size)
+        val cut = sides?.cuts.orEmpty().values.flatten().toSet()
+        coedges.filterNot { it in along || it in cut }.forEach { coedge ->
             shrunk += coedge.edge
             join(coedge.startVertex, coedge.endVertex)
         }
-        if (along.isEmpty()) return
-        if (along.size != 2) {
-            fail(
-                FailureKind.UNSUPPORTED_GEOMETRY,
-                "a move that closes up a face running smoothly into the faces beside it along ${along.size} edges is not built yet",
-                listOf(face.bounds.center),
-                listOf(face.name),
-                remedy = "use a distance smaller than the face's radius",
-            )
+        val (kept, given) = sides?.let { it.kept to it.given } ?: return
+        rails[given.first().edge] = kept.edge to (kept.forward != given.first().forward)
+        spared += given.drop(1).map { it.edge }
+        sides.cuts.forEach { (piece, stretch) -> cuts[piece.edge] = stretch }
+        // Rails in one loop are joined end to end by what closes between them; a rail in a loop of its own, where the other's pieces meet.
+        if (sides.apart) {
+            (given + given.first()).zipWithNext().filter { (piece, _) -> piece !in sides.cuts }.forEach { (piece, _) ->
+                join(kept.startVertex, piece.endVertex)
+            }
+        } else {
+            join(kept.startVertex, given.last().endVertex)
+            join(kept.endVertex, given.first().startVertex)
         }
-        val (kept, given) = along
-        rails[given.edge] = kept.edge to (kept.forward != given.forward)
-        join(kept.startVertex, given.endVertex)
-        join(kept.endVertex, given.startVertex)
+    }
+
+    private fun refuse(face: Face, rails: Int): Nothing = fail(
+        FailureKind.UNSUPPORTED_GEOMETRY,
+        "a move that closes up a face running smoothly into the faces beside it along $rails edges is not built yet",
+        listOf(face.bounds.center),
+        listOf(face.name),
+        remedy = "use a distance smaller than the face's radius",
+    )
+
+    /**
+     * The rails of a closing face: the one [kept], and the one [given] up for it, in pieces, in the order their loop
+     * runs them, where a face beside the closing one [cuts] into it across that rail alone: what it cut, by the piece
+     * before each cut. The two are [apart] where each runs a loop of its own.
+     */
+    private class Sides(val kept: Coedge, val given: List<Coedge>, val cuts: Map<Coedge, List<Coedge>>, val apart: Boolean)
+
+    /** The [Sides] of [face], whose rails are [along]: the two of a fillet, or one and the pieces of the other. Null where they are neither. */
+    private fun sides(face: Face, along: List<Coedge>): Sides? {
+        val across = { rail: Coedge -> facesOf.getValue(rail.edge).firstOrNull { it !== face } }
+        val cuts = face.loops.flatMap { loop -> cutsOf(loop, along, across) }.toMap()
+        if (cuts.isEmpty()) return Sides(along.first(), along.drop(1), cuts, false).takeIf { along.size == 2 }
+        val bySide = along.groupBy(across)
+        val uncut = bySide.values.singleOrNull { side -> side.none { it in cuts } }
+        val kept = uncut?.singleOrNull()?.takeIf { bySide.size == 2 } ?: return null
+        val loop = face.loops.single { loop -> cuts.keys.first() in loop.coedges }.coedges
+        val from = loop.indexOf(kept)
+        val given = (loop.drop(from + 1) + loop.take(from + 1)).filter { it in along && it != kept }
+        return Sides(kept, given, cuts, from < 0).takeIf { given.size == along.size - 1 }
+    }
+
+    /**
+     * What a face beside cut into the closing one in [loop], by the rail before each cut: a stretch of the loop that is
+     * no rail, between two rails on the one face, or from a rail round to itself. What lies between rails on two faces
+     * is the closing face's end.
+     */
+    private fun cutsOf(loop: Loop, along: List<Coedge>, across: (Coedge) -> Face?): List<Pair<Coedge, List<Coedge>>> {
+        val uses = loop.coedges
+        val rails = uses.indices.filter { uses[it] in along }
+        return (rails + rails.take(1).map { it + uses.size }).zipWithNext().mapNotNull { (before, after) ->
+            val stretch = (before + 1 until after).map { uses[it % uses.size] }
+            (uses[before] to stretch).takeIf { stretch.isNotEmpty() && across(uses[before]) === across(uses[after % uses.size]) }
+        }
     }
 
     private companion object {

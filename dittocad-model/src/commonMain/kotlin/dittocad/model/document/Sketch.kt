@@ -207,10 +207,41 @@ sealed interface SketchConstraint {
     @SerialName("midpoint")
     data class Midpoint(val point: SketchPointId, val line: SketchCurveId) : SketchConstraint
 
-    /** [line] touching [curve], a circle or an arc, on the side of the line it is drawn on. */
+    /**
+     * [line] touching [curve], a circle or an arc, on the side of the line it is drawn on; with [at], at that end of
+     * the line, which lies on the curve.
+     */
     @Serializable
     @SerialName("tangent")
-    data class Tangent(val line: SketchCurveId, val curve: SketchCurveId) : SketchConstraint
+    data class Tangent(val line: SketchCurveId, val curve: SketchCurveId, val at: SketchPointId? = null) : SketchConstraint
+
+    /** Circles or arcs [a] and [b] touching: outside each other, or one inside the other, as they are drawn. */
+    @Serializable
+    @SerialName("rounds-touching")
+    data class RoundsTouching(val a: SketchCurveId, val b: SketchCurveId) : SketchConstraint
+
+    /** Circles or arcs [a] and [b] round one centre. */
+    @Serializable
+    @SerialName("concentric")
+    data class Concentric(val a: SketchCurveId, val b: SketchCurveId) : SketchConstraint
+
+    /**
+     * [point] [value] from [curve], on the side it is drawn on: square to a line, or from a circle's or an arc's round,
+     * outside or inside it as drawn. Its size is shown at [shownAt].
+     */
+    @Serializable
+    @SerialName("point-gap")
+    data class PointGap(val point: SketchPointId, val curve: SketchCurveId, val value: String, val shownAt: ShownAt? = null) :
+        SketchConstraint
+
+    /**
+     * Curves [a] and [b] [value] apart where they are nearest, as drawn: two lines held parallel that far apart, a line
+     * and a circle or an arc, or two circles or arcs, outside each other or one inside the other (round one centre, the
+     * gap between their radii). Its size is shown at [shownAt].
+     */
+    @Serializable
+    @SerialName("curve-gap")
+    data class CurveGap(val a: SketchCurveId, val b: SketchCurveId, val value: String, val shownAt: ShownAt? = null) : SketchConstraint
 
     /** [point] staying where it is. */
     @Serializable

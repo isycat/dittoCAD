@@ -212,10 +212,13 @@ object Joining {
         return document.copy(places = document.places.filterNot { it.part in moved } + moved.map { (part, at) -> placeOf(part, at) })
     }
 
-    private fun transformOf(place: PartPlace): Transform {
-        val (origin, x, y) = listOf(place.origin, place.x, place.y).map { Vec3(it[0], it[1], it[2]) }
-        val z = x cross y
-        return Transform(Vec3(x.x, y.x, z.x), Vec3(x.y, y.y, z.y), Vec3(x.z, y.z, z.z), origin)
+    private fun transformOf(place: PartPlace): Transform = transformOf(place.origin, place.x, place.y)
+
+    /** The placement that puts an origin at [origin], its X along [x] and its Y along [y], each three numbers. */
+    fun transformOf(origin: List<Double>, x: List<Double>, y: List<Double>): Transform {
+        val (at, xAxis, yAxis) = listOf(origin, x, y).map { Vec3(it[0], it[1], it[2]) }
+        val z = xAxis cross yAxis
+        return Transform(Vec3(xAxis.x, yAxis.x, z.x), Vec3(xAxis.y, yAxis.y, z.y), Vec3(xAxis.z, yAxis.z, z.z), at)
     }
 
     /** Why a joint holds nothing, thrown where that is found. */

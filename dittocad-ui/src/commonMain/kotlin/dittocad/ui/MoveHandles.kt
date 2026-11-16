@@ -29,7 +29,6 @@ import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
-import dittocad.model.document.SphereFeature
 import dittocad.model.document.SweepFeature
 
 /**
@@ -139,7 +138,6 @@ fun originOf(definition: FeatureDefinition): List<String>? = when (definition) {
     }?.origin
     // A script's volumes stand at its origin, the script's own zero; an imported solid where its file puts it, moved by its origin.
     is CodeFeature -> definition.origin
-    is SphereFeature -> definition.origin
     is ImportedFeature -> definition.origin
     // A draft's neutral plane, a pattern's centre, a principal plane a mirror or a cut names: each stands at its origin.
     is DraftFeature -> definition.origin

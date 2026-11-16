@@ -51,8 +51,14 @@ class PartView(internal val session: Session) {
         private set
 
     /** The feature being edited in its own context, inside [editing]: an operation, or any volume; null where none is. */
-    var operation: FeatureId? by mutableStateOf(null)
-        private set
+    var operation: FeatureId?
+        get() = operationOpen
+        private set(next) {
+            // Opened, it notes where the history stood, for Cancel to take back all done in it.
+            if (next != operationOpen) session.operationFrom = next?.let { session.historyLength }
+            operationOpen = next
+        }
+    private var operationOpen: FeatureId? by mutableStateOf(null)
 
     /** The feature whose edit context is open, with what of it the pointer is on, for a click to add or take away. */
     val inContext: ContextPicking? by derivedStateOf { operation?.takeIf { inPart }?.let(::ContextPicking) }
@@ -203,6 +209,9 @@ class PartView(internal val session: Session) {
 
     /** What is being renamed in place, in its row in the elements panel; null where nothing is. */
     var renaming: Selection? by mutableStateOf(null)
+
+    /** Whether Unlink's list of the selection's links is open, to pick which to cut. */
+    var choosingLink: Boolean by mutableStateOf(false)
 
     /** A view to turn to, which the viewport eases towards and then lets go of. */
     var turning: Vec3? by mutableStateOf(null)
@@ -462,6 +471,7 @@ class PartView(internal val session: Session) {
             adding -> picked(if (key in now.faces) now.faces - key else now.faces + key, now.edges, now.vertices, session.pickedDatums())
             else -> Selection.Faces(listOf(key))
         }
+        session.retargetTool()
     }
 
     fun select(picked: Selection) = steps.taking {
@@ -469,6 +479,7 @@ class PartView(internal val session: Session) {
         refused = null
         jointOffer = null
         selection = picked
+        session.retargetTool()
     }
 
     /**
@@ -550,6 +561,7 @@ class PartView(internal val session: Session) {
         hiding = hiding.within(bodies, session.evaluation.datums.keys)
         selection = stillThere(selection, scene, bodies)
         groups.follow(session.active) { stillThere(it, scene, bodies) }
+        findGroups()
         pointing = null
     }
 

@@ -49,7 +49,12 @@ class SketchNames(private val sketch: SketchDefinition, private val solved: Solv
         is SketchConstraint.Equal -> "${curve(constraint.a)} equal to ${lower(curve(constraint.b))}"
         is SketchConstraint.OnCurve -> "${point(constraint.point)} on ${lower(curve(constraint.curve))}"
         is SketchConstraint.Midpoint -> "${point(constraint.point)} halfway along ${lower(curve(constraint.line))}"
-        is SketchConstraint.Tangent -> "${curve(constraint.line)} touching ${lower(curve(constraint.curve))}"
+        is SketchConstraint.Tangent -> "${curve(constraint.line)} touching ${lower(curve(constraint.curve))}" +
+            constraint.at?.let { " at ${lower(point(it))}" }.orEmpty()
+        is SketchConstraint.RoundsTouching -> "${curve(constraint.a)} touching ${lower(curve(constraint.b))}"
+        is SketchConstraint.Concentric -> "${curve(constraint.a)} round the centre of ${lower(curve(constraint.b))}"
+        is SketchConstraint.PointGap -> "${constraint.value} from ${lower(point(constraint.point))} to ${lower(curve(constraint.curve))}"
+        is SketchConstraint.CurveGap -> "${constraint.value} between ${lower(curve(constraint.a))} and ${lower(curve(constraint.b))}"
         is SketchConstraint.Fixed -> "${point(constraint.point)} fixed"
         is SketchConstraint.Distance -> lineBetween(constraint.a, constraint.b)?.let { "Length ${constraint.value} of ${lower(curve(it))}" }
             ?: "${constraint.value} from ${lower(point(constraint.a))} to ${lower(point(constraint.b))}"

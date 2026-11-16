@@ -12,6 +12,7 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Operation
 import dittocad.model.document.Parameter
 import dittocad.model.document.Part
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Names
@@ -64,9 +65,21 @@ private fun parametersChange(before: List<Parameter>, after: List<Parameter>, wh
     }
 }
 
-/** The name of the one instance [after] unlinked of [before]'s, where it did. */
+/** The name of the one instance [after] unlinked of [before]'s, or the copies it unlinked of one pattern, where it did. */
 private fun unlinkedIn(before: Part, after: Part): String? =
     after.elements.filter { it.link == null && before.elementsById[it.id]?.link != null }.singleOrNull()?.name
+        ?: unlinkedCopies(before, after)
+
+/** The copies [after] unlinked of one pattern of [before]'s: "copy 3 of row", or "4 copies of row". */
+private fun unlinkedCopies(before: Part, after: Part): String? {
+    val grown = after.features.mapNotNull { feature ->
+        val now = (feature.definition as? PatternFeature)?.unlinked.orEmpty()
+        val was = (before.featureOrNull(feature.id)?.definition as? PatternFeature)?.unlinked.orEmpty()
+        (now - was.toSet()).takeIf { it.isNotEmpty() }?.let { feature.name to it }
+    }
+    val (name, places) = grown.singleOrNull() ?: return null
+    return if (places.size == 1) "copy ${places.single()} of $name" else "${places.size} copies of $name"
+}
 
 private fun elementsChange(before: List<Element>, after: List<Element>): String {
     val olds = before.asReversed().associateBy { it.id }

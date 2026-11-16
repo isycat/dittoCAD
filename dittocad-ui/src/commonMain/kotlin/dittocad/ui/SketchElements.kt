@@ -96,13 +96,15 @@ internal fun kindOf(constraint: SketchConstraint): ConstraintKind = when (constr
     is SketchConstraint.Symmetric -> ConstraintKind.SYMMETRIC
     is SketchConstraint.Perpendicular -> ConstraintKind.PERPENDICULAR
     is SketchConstraint.Equal -> ConstraintKind.EQUAL
-    is SketchConstraint.Tangent -> ConstraintKind.TANGENT
+    is SketchConstraint.Tangent, is SketchConstraint.RoundsTouching -> ConstraintKind.TANGENT
+    is SketchConstraint.Concentric -> ConstraintKind.CONCENTRIC
     is SketchConstraint.Coincident -> ConstraintKind.COINCIDENT
     is SketchConstraint.OnCurve -> ConstraintKind.ON_CURVE
     is SketchConstraint.Midpoint -> ConstraintKind.MIDPOINT
     is SketchConstraint.Fixed, is SketchConstraint.UsesEdge -> ConstraintKind.FIXED
     is SketchConstraint.Distance, is SketchConstraint.HorizontalDistance,
     is SketchConstraint.VerticalDistance, is SketchConstraint.Radius, is SketchConstraint.Angle, is SketchConstraint.Offset,
+    is SketchConstraint.PointGap, is SketchConstraint.CurveGap,
     -> ConstraintKind.DIMENSION
 }
 

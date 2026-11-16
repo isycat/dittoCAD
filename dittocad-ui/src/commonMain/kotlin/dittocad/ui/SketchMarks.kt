@@ -34,11 +34,14 @@ class ConstraintMark(val index: Int, val kind: ConstraintKind, val at: Vec2)
 
 /**
  * Where [sketch]'s constraints stand on its drawing: a level or upright line's at its middle, those between two curves
- * at each curve, a point's at the point. Sizes are drawn as dimensions instead, so they have no mark.
+ * at each curve but touching, where they touch, and concentric, at the centre; a point's at the point. Sizes are drawn as dimensions instead, so they have no mark.
  */
 fun constraintMarks(sketch: SketchDefinition, solved: SolvedSketch): List<ConstraintMark> {
     val points = solved.geometry.points
     val curveAt = { id: SketchCurveId -> sketch.curves.firstOrNull { it.id == id }?.let { markOn(it, solved) } }
+    val touchOf = { a: SketchCurveId, b: SketchCurveId ->
+        sketch.curveOf(a)?.let { first -> sketch.curveOf(b)?.let { Nearest.between(first, it, solved) } }?.let { (p, q) -> (p + q) * HALF }
+    }
     return sketch.constraints.flatMapIndexed { index, constraint ->
         val (kind, places) = when (constraint) {
             is SketchConstraint.Horizontal -> ConstraintKind.HORIZONTAL to listOf(curveAt(constraint.line))
@@ -48,7 +51,11 @@ fun constraintMarks(sketch: SketchDefinition, solved: SolvedSketch): List<Constr
             is SketchConstraint.Symmetric -> ConstraintKind.SYMMETRIC to listOf(points[constraint.a], points[constraint.b])
             is SketchConstraint.Perpendicular -> ConstraintKind.PERPENDICULAR to listOf(curveAt(constraint.a), curveAt(constraint.b))
             is SketchConstraint.Equal -> ConstraintKind.EQUAL to listOf(curveAt(constraint.a), curveAt(constraint.b))
-            is SketchConstraint.Tangent -> ConstraintKind.TANGENT to listOf(curveAt(constraint.line))
+            // Touching stands where the curves touch; concentric at the centre they share.
+            is SketchConstraint.Tangent -> ConstraintKind.TANGENT to listOf(touchOf(constraint.line, constraint.curve))
+            is SketchConstraint.RoundsTouching -> ConstraintKind.TANGENT to listOf(touchOf(constraint.a, constraint.b))
+            is SketchConstraint.Concentric ->
+                ConstraintKind.CONCENTRIC to listOf(sketch.curveOf(constraint.a)?.centre?.let(points::get))
             is SketchConstraint.Coincident -> ConstraintKind.COINCIDENT to listOf(points[constraint.a])
             is SketchConstraint.OnCurve -> ConstraintKind.ON_CURVE to listOf(points[constraint.point])
             is SketchConstraint.Midpoint -> ConstraintKind.MIDPOINT to listOf(points[constraint.point])
@@ -56,6 +63,7 @@ fun constraintMarks(sketch: SketchDefinition, solved: SolvedSketch): List<Constr
             is SketchConstraint.UsesEdge -> ConstraintKind.FIXED to listOf(curveAt(constraint.curve))
             is SketchConstraint.Distance, is SketchConstraint.HorizontalDistance,
             is SketchConstraint.VerticalDistance, is SketchConstraint.Radius, is SketchConstraint.Angle, is SketchConstraint.Offset,
+            is SketchConstraint.PointGap, is SketchConstraint.CurveGap,
             -> return@flatMapIndexed emptyList()
         }
         places.filterNotNull().map { ConstraintMark(index, kind, it) }

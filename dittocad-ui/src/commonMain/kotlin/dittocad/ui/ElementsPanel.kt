@@ -110,8 +110,8 @@ import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
-import dittocad.model.document.SphereFeature
 import dittocad.model.document.SweepFeature
+import dittocad.model.document.sphere
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Names
@@ -188,7 +188,8 @@ fun kindOf(feature: Feature): String = when (val definition = feature.definition
     is FaceDeleteFeature -> "deleted faces"
     is FaceConstraintFeature -> definition.holds.word
     // A solid read from a file is a solid, as it is: where it came from is its history, not its kind (owner, 2026-11-12).
-    is ImportedFeature -> "solid"
+    // One made as a sphere is a solid too, still called a sphere.
+    is ImportedFeature -> if (definition.sphere != null) "sphere" else "solid"
     // A cut with a plane is a cut, as any is.
     is PlaneCutFeature -> "cut"
     is ConstructionFeature -> when (definition.datum) {
@@ -199,7 +200,6 @@ fun kindOf(feature: Feature): String = when (val definition = feature.definition
     }
     // An extrusion that cuts, adds or intersects is an extrusion all the same (owner report 215); its icon says which.
     is ExtrudeFeature -> "extrude"
-    is SphereFeature -> "sphere"
 }
 
 /** Opens the part's right-button menu at a place in the window, for what was just picked. */
@@ -215,20 +215,10 @@ val LocalRowMenu = staticCompositionLocalOf<(Offset) -> Unit> { {} }
 @Composable
 fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
     SideEffect { PanelWork.seen("ElementsContent") }
-    // Elements stand folded until opened; one something is carried into opens to show it. A split's side of several
-    // pieces stands open until folded.
+    // Elements stand folded until opened; one something is carried into, or one holding what is picked, opens to show
+    // it. A split's side of several pieces stands open until folded.
     val opened = remember { mutableStateMapOf<ElementId, Boolean>() }
     val folded = remember { mutableStateMapOf<String, Boolean>() }
-    // What is to be renamed is shown to rename in: every element round it opens.
-    LaunchedEffect(session.view.renaming) {
-        val part = session.part
-        val around = when (val renaming = session.view.renaming) {
-            is Selection.Element -> part.ancestors(renaming.id)
-            is Selection.Feature -> part.features.firstOrNull { it.id == renaming.id }?.element?.let { listOf(it) + part.ancestors(it) }
-            else -> null
-        }
-        around?.forEach { opened[it] = true }
-    }
     val carry = remember(session) { RowCarry(session) { opened[it] = true } }
     var origin by remember { mutableStateOf(Offset.Zero) }
     // Listed by value: a document made anew, as each step of a drag makes it, composes this list again only when what it
@@ -245,6 +235,16 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
         derivedStateOf { (session.view.renaming ?: session.view.selection.rows.lastOrNull())?.takeIf { it.hasRow } }
     }.value
     val faded = with(LocalDensity.current) { ScrollHintDefaults.FadeHeight.roundToPx() }
+    // What is to be renamed, or was picked or made last, is shown: every element round it opens (owner report 450).
+    LaunchedEffect(wanted) {
+        val part = session.part
+        val around = when (wanted) {
+            is Selection.Element -> part.elementsById[wanted.id]?.let { part.ancestors(wanted.id) }
+            is Selection.Feature -> part.featureOrNull(wanted.id)?.element?.let { listOf(it) + part.ancestors(it) }
+            else -> null
+        }
+        around?.forEach { opened[it] = true }
+    }
     LaunchedEffect(wanted) {
         if (wanted != null) list.reveal(snapshotFlow { listed.value.indexOfFirst { it.stands == wanted } }.first { it >= 0 }, faded)
     }
@@ -438,7 +438,6 @@ private fun Session.listRows(opened: Map<ElementId, Boolean>, folded: Map<String
         }
     fun level(scope: ElementId?, depth: Int): List<ListRow> = scopeRows(scope).flatMap { row ->
         when (row) {
-            is ScopeRow.Sketch -> listOf(ListRow.OfVolume(row.id, depth + row.level, null))
             is ScopeRow.Element -> (opened[row.element.id] == true).let { open ->
                 // An instance lists all its source holds, however deep, as the source does.
                 val source = row.element.link?.source?.takeIf { it in part.elementsById && row.element.id !in part.within(it) }
@@ -449,7 +448,8 @@ private fun Session.listRows(opened: Map<ElementId, Boolean>, folded: Map<String
                 }
             }
             // A cutting plane's pieces fork after it: they stand under it, and can never be listed before it.
-            is ScopeRow.Volume -> listOf(ListRow.OfVolume(row.id, depth, row.relation)) + piecesOf(row.id, depth + 1, row.pieceEdits)
+            is ScopeRow.Volume ->
+                listOf(ListRow.OfVolume(row.id, depth + row.inset, row.relation)) + piecesOf(row.id, depth + row.inset + 1, row.pieceEdits)
         }
     }
     return listing.parts.flatMap { (id, name) ->
@@ -470,44 +470,39 @@ private fun Session.listing(): Listing = Listing(
 
 /** A row a level of the elements panel lists, compared by value. */
 private sealed interface ScopeRow {
-    /** A sketch's row, [level] steps further in than the level for each sketch it stands inside. */
-    data class Sketch(val id: FeatureId, val level: Int) : ScopeRow
-
     data class Element(val element: dittocad.model.document.Element, val relation: RowRelation?) : ScopeRow
 
-    /** A volume's row, with the edits of single pieces its pieces carry under them. */
-    data class Volume(val id: FeatureId, val relation: RowRelation?, val pieceEdits: List<Feature>) : ScopeRow
+    /**
+     * A row of a feature, with the edits of single pieces its pieces carry under them, [inset] steps further in than the
+     * level for each row it lies inside, as a sketch in a sketch.
+     */
+    data class Volume(val id: FeatureId, val relation: RowRelation?, val pieceEdits: List<Feature>, val inset: Int = 0) : ScopeRow
 }
 
 /** The rows the level of [scope] lists, in order. */
 private fun Session.scopeRows(scope: ElementId?): List<ScopeRow> {
     val part = part
-    // Sketches first: they are solved before any feature applies, and the features after them sweep them; a sketch inside
-    // another stands under it, a step further in. Then the elements and volumes in the order they apply, which dragging
-    // their rows sets.
+    // In the order the list shows them, a row lying inside another, as a sketch in a sketch, right after it a step further in.
     val listed = listed(scope)
     // What the row selected at this level builds on, and what builds on it, marked on their rows.
     val relations = relations(scope)
+    val listedIds = listed.mapNotNullTo(HashSet()) { (it as? Selection.Feature)?.id }
     // Looked up by id, never by scanning: a part of thousands of volumes lists them on every edit, as each frame of a drag.
-    val sketches = listed.mapNotNull { item -> (item as? Selection.Feature)?.let { part.featureOrNull(it.id) } }
-        .filter { it.definition is SketchFeature }
-    val sketchIds = sketches.mapTo(HashSet()) { it.id }
-    val parentOf = { feature: Feature -> (feature.definition as? SketchFeature)?.sketch?.parent }
-    val inside = sketches.groupBy { sketch -> parentOf(sketch)?.takeIf { it in sketchIds } }
-    fun nested(parent: FeatureId?, level: Int): List<ScopeRow> =
-        inside[parent].orEmpty().flatMap { listOf(ScopeRow.Sketch(it.id, level)) + nested(it.id, level + 1) }
+    val parentOf = { id: FeatureId -> (part.featureOrNull(id)?.definition as? SketchFeature)?.sketch?.parent?.takeIf(listedIds::contains) }
+    val levelOf = { id: FeatureId -> generateSequence(parentOf(id), parentOf).count() }
     // An edit of one piece of a split stands under that piece, on its branch of the fork, not among the rest.
     val pieceEdits = part.features.filter { it.element == scope && pieceOf(it) in evaluation.derived }
     val pieceEditIds = pieceEdits.mapTo(HashSet()) { it.id }
     // An edit of a volume's own faces, a face moved or turned, is that volume changed in place: no row of its own (384).
-    val listedIds = listed.mapNotNullTo(HashSet()) { (it as? Selection.Feature)?.id }
     val faceEditIds = listedIds.filterTo(HashSet()) { id -> part.featureOrNull(id)?.let { editedBy(it) in listedIds } == true }
-    return nested(null, 0) + listed.filterNot { item ->
-        item is Selection.Feature && (item.id in sketchIds || item.id in pieceEditIds || item.id in faceEditIds)
+    return listed.filterNot { item ->
+        item is Selection.Feature && (item.id in pieceEditIds || item.id in faceEditIds)
     }.mapNotNull { item ->
         when (item) {
             is Selection.Element -> part.elementsById[item.id]?.let { ScopeRow.Element(it, relations[item]) }
-            is Selection.Feature -> part.featureOrNull(item.id)?.let { ScopeRow.Volume(it.id, relations[item], pieceEdits) }
+            is Selection.Feature -> part.featureOrNull(item.id)?.let { feature ->
+                ScopeRow.Volume(feature.id, relations[item], pieceEdits, levelOf(feature.id))
+            }
             else -> null
         }
     }

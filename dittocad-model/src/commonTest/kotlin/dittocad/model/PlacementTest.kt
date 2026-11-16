@@ -10,11 +10,11 @@ import dittocad.model.document.DocumentFormat
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceReference
-import dittocad.model.document.MoveFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.TurnAxis
+import dittocad.model.document.VolumePlacement
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
@@ -23,8 +23,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-/** Volumes moved whole by a move element: rotated about a line, carried by three lengths, in the part's order. */
-class MoveTest {
+/**
+ * Where volumes stand: a value of the feature that made them, never an element of its own (owner, 2026-11-16) — grown
+ * about a pivot, rotated about a line and carried by three lengths from where its own numbers made them.
+ */
+class PlacementTest {
     private val block = BodyId("F1")
 
     // A 40 x 30 x 20 block from the origin.
@@ -43,11 +46,11 @@ class MoveTest {
 
     private fun assertNear(expected: Vec3, actual: Vec3) = assertTrue(expected.distanceTo(actual) <= 1e-9, "$expected, not $actual")
 
-    private fun moved(move: MoveFeature, on: Part = part) = on.adding("move", move).first
+    private fun moved(placement: VolumePlacement, on: Part = part) = on.updating(block.creator) { it.copy(placement = placement) }
 
     @Test
     fun aMoveCarriesTheVolumeByItsLengthsKeepingItsFaces() {
-        val evaluation = evaluate(moved(MoveFeature(listOf(block), by = listOf("5 mm", "-10 mm", "2.5 mm"))))
+        val evaluation = evaluate(moved(VolumePlacement(by = listOf("5 mm", "-10 mm", "2.5 mm"))))
         val (low, high) = corners(evaluation)
         assertNear(Vec3(5.0, -10.0, 2.5), low)
         assertNear(Vec3(45.0, 20.0, 22.5), high)
@@ -57,7 +60,7 @@ class MoveTest {
     @Test
     fun aQuarterTurnAboutZThroughACornerSwingsTheBlockRound() {
         val about = TurnAxis.Principal(Axis.Z, listOf("40 mm", "0 mm", "0 mm"))
-        val evaluation = evaluate(moved(MoveFeature(listOf(block), about = about, angle = "90 deg")))
+        val evaluation = evaluate(moved(VolumePlacement(about = about, angle = "90 deg")))
         val (low, high) = corners(evaluation)
         assertNear(Vec3(10.0, -40.0, 0.0), low)
         assertNear(Vec3(40.0, 0.0, 20.0), high)
@@ -67,7 +70,7 @@ class MoveTest {
     @Test
     fun aScaleGrowsAboutThePivotBeforeTheTurnAndTheCarry() {
         val pivot = listOf("40 mm", "30 mm", "0 mm")
-        val evaluation = evaluate(moved(MoveFeature(listOf(block), by = listOf("0 mm", "0 mm", "5 mm"), pivot = pivot, scale = "0.5")))
+        val evaluation = evaluate(moved(VolumePlacement(by = listOf("0 mm", "0 mm", "5 mm"), pivot = pivot, scale = "0.5")))
         val (low, high) = corners(evaluation)
         assertNear(Vec3(20.0, 15.0, 5.0), low)
         assertNear(Vec3(40.0, 30.0, 15.0), high)
@@ -77,13 +80,13 @@ class MoveTest {
 
     @Test
     fun aScaleOfNothingOrLessIsRefused() {
-        val evaluation = Evaluator().evaluate(moved(MoveFeature(listOf(block), scale = "0")))
+        val evaluation = Evaluator().evaluate(moved(VolumePlacement(scale = "0")))
         assertIs<FeatureOutcome.Failed>(evaluation.outcomes.values.last())
     }
 
     @Test
     fun theTurnComesBeforeTheCarry() {
-        val evaluation = evaluate(moved(MoveFeature(listOf(block), by = listOf("100 mm", "0 mm", "0 mm"), angle = "180 deg")))
+        val evaluation = evaluate(moved(VolumePlacement(by = listOf("100 mm", "0 mm", "0 mm"), angle = "180 deg")))
         val (low, high) = corners(evaluation)
         assertNear(Vec3(60.0, -30.0, 0.0), low)
         assertNear(Vec3(100.0, 0.0, 20.0), high)
@@ -93,7 +96,7 @@ class MoveTest {
     fun aTurnAboutAnEdgeOfTheVolumeFollowsTheEdge() {
         // The front bottom edge, along x at y = 0, z = 0: a quarter turn stands the block up behind or in front of it.
         val edge = TurnAxis.Edge(EdgeReference(FaceReference("F1.bottom"), FaceReference("F1.side0")))
-        val evaluation = evaluate(moved(MoveFeature(listOf(block), about = edge, angle = "90 deg")))
+        val evaluation = evaluate(moved(VolumePlacement(about = edge, angle = "90 deg")))
         val (low, high) = corners(evaluation)
         assertEquals(0.0, low.x, 1e-9)
         assertEquals(40.0, high.x, 1e-9)
@@ -102,8 +105,9 @@ class MoveTest {
     }
 
     @Test
-    fun aCutMadeBeforeTheMoveMovesWithTheVolume() {
-        val (withHole, _) = part.adding(
+    fun aCutMadeInTheVolumeMovesWithItWhereverItsOwnNumbersPutIt() {
+        // Owner, 2026-11-16, in the exe: the plate moved without its through hole. The volume moves whole.
+        val (withHole, _) = moved(VolumePlacement(by = listOf("0 mm", "0 mm", "50 mm"))).adding(
             "hole",
             ExtrudeFeature(
                 ProfileDefinition.Circle("5 mm"),
@@ -112,23 +116,31 @@ class MoveTest {
                 operation = Operation.Cut(),
             ),
         )
-        val evaluation = evaluate(moved(MoveFeature(listOf(block), by = listOf("0 mm", "0 mm", "50 mm")), withHole))
+        val evaluation = evaluate(withHole)
         val volume = MassProperties.of(evaluation.bodies.getValue(block)).volume
         assertTrue(volume < 40.0 * 30.0 * 20.0 - 1000.0, "the hole went with it: $volume")
         assertNear(Vec3(0.0, 0.0, 50.0), corners(evaluation).first)
     }
 
     @Test
-    fun aMoveIsSavedAndReadBackAsItWasWritten() {
-        val written = moved(MoveFeature(listOf(block), by = listOf("width / 2", "0 mm", "1 mm"), angle = "30 deg"))
+    fun aPlacementIsSavedAndReadBackAsItWasWritten() {
+        val written = moved(VolumePlacement(by = listOf("width / 2", "0 mm", "1 mm"), angle = "30 deg"))
         val read = DocumentFormat.decode(DocumentFormat.encode(Document.of(written))).parts.single()
-        assertEquals(written.features.last().definition, read.features.last().definition)
+        assertEquals(written.features.single().placement, read.features.single().placement)
     }
 
     @Test
-    fun aMoveOfAVolumeThatIsGoneSaysSo() {
-        val evaluation = Evaluator().evaluate(moved(MoveFeature(listOf(BodyId("F9")), by = listOf("1 mm", "0 mm", "0 mm"))))
-        val failed = assertIs<FeatureOutcome.Failed>(evaluation.outcomes.values.last())
-        assertTrue("none of the volumes it moves" in failed.problem.said.toString(), failed.problem.said.toString())
+    fun aMoveElementOfAnOlderFileIsFoldedIntoThePlacementOfWhatItMoved() {
+        val text = """
+            {"format":"dittocad","version":81,"parts":[{"id":"P1","name":"Part 1","nextFeature":3,"features":[
+              {"id":"F1","name":"block","definition":{"kind":"extrude",
+                "profile":{"kind":"rectangle","width":"40 mm","height":"30 mm"},"distance":"20 mm"}},
+              {"id":"F2","name":"Move","definition":{"kind":"move","bodies":["F1"],"by":["5 mm","0 mm","0 mm"]}}
+            ]}]}
+        """.trimIndent()
+        val read = DocumentFormat.decode(text).parts.single()
+        assertEquals(listOf("F1"), read.features.map { it.id.value }, "no move element is left")
+        assertEquals(listOf("5 mm", "0 mm", "0 mm"), read.features.single().placement?.by)
+        assertNear(Vec3(5.0, 0.0, 0.0), corners(evaluate(read)).first)
     }
 }

@@ -2,6 +2,7 @@ package dittocad.kernel.topology
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.CurveContact
 import dittocad.kernel.geometry.Line
@@ -45,6 +46,15 @@ internal const val FIT_MARGIN = 2.0
 fun Tolerance.over(vararg bodies: Body): Tolerance {
     val fit = bodies.maxOf { it.fit }
     return if (fit > linear && fit <= LOOSEST_FIT) copy(linear = fit * FIT_MARGIN) else this
+}
+
+/**
+ * The faces of a void's shell facing into the void, the way the solid's material lies: turned where the volume they
+ * bound is more than nothing, so that they face out of it; as they are where it cannot be measured.
+ */
+fun facingIn(faces: List<Face>): List<Face> {
+    val volume = outcomeOf { Body(faces).properties.volume }.orNull() ?: return faces
+    return if (volume > 0.0) faces.map { Face(it.surface, !it.forward, it.loops.map(Loop::reversed), it.name) } else faces
 }
 
 /** Whether [p] lies inside this solid, on its boundary or outside it. */

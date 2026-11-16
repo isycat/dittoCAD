@@ -99,6 +99,24 @@ class ContextPicksTest {
     }
 
     @Test
+    fun aFilletJustMadeTakesTheEdgesClickedNextAsItWaits() = uiTest {
+        // Owner, 2026-11-16: a face picked, Fillet, and then no other face or edge could be clicked into it.
+        val session = Session(Part().adding("block", block).first, "blend")
+        val shown = session.view.shown.bodies.first()
+        val (bottom, side) = listOf("F1.bottom", "F1.side0").map { name -> shown.body.faces.single { it.name.value == name } }
+        val edge = bottom.edges.single { it in side.edges }
+        session.blend(Blended(listOf(EdgeKey(shown.id, edge, setOf(bottom.name, side.name)))), BlendShape.FILLET)
+        val fillet = (session.view.selection as Selection.Feature).id
+        session.view.camera = session.view.camera.turnedTo(Vec3(1.0, -1.0, 1.0).normalized())
+        setContent { App(Workspace(session)) }
+        waitForIdle()
+        click(session, 20.0, 0.0, 20.0)
+        assertEquals(2, session.blend(fillet).edges.size, "the edge clicked is added to it: ${session.blend(fillet).edges}")
+        click(session, 20.0, 0.0, 20.0)
+        assertEquals(1, session.blend(fillet).edges.size, "and clicked again, taken from it")
+    }
+
+    @Test
     fun anEdgePickedFromWhatAHeldPressListsIsAddedAsAClickAddsIt() {
         val (part, chamfer) = Part().adding("block", block).first.adding(
             "chamfer",

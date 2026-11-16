@@ -72,10 +72,18 @@ class DatumHit(val feature: FeatureId, val depth: Double, val sheet: Boolean)
 
 /**
  * The construction geometry of [datums] the pointer at [pixel] is on, as [aim] shows it and [reach] draws it: a point,
- * else a line or ray, within [near] pixels of where it is drawn, where it is seen, before a plane; else the nearest
- * plane the pointer's ray meets where its sheet shows ([DatumReach.shows]).
+ * else a line or ray, within [near] pixels of where it is drawn and where it is seen, or also where it is hidden behind
+ * the model with [hidden] (a held press's list); else the nearest plane the pointer's ray meets where its sheet shows
+ * ([DatumReach.shows]).
  */
-fun datumAt(datums: Map<FeatureId, DatumGeometry>, reach: DatumReach, aim: Aim, pixel: Offset, near: Float): DatumHit? {
+fun datumAt(
+    datums: Map<FeatureId, DatumGeometry>,
+    reach: DatumReach,
+    aim: Aim,
+    pixel: Offset,
+    near: Float,
+    hidden: Boolean = false,
+): DatumHit? {
     val (width, height) = aim.size
     val ray = aim.camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), width, height)
     fun onScreen(point: Vec3) = aim.camera.project(point, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
@@ -94,8 +102,9 @@ fun datumAt(datums: Map<FeatureId, DatumGeometry>, reach: DatumReach, aim: Aim, 
             is DatumGeometry.Plane -> null
         } ?: return@mapNotNull null
         val off = onScreen(point)?.let { (it - pixel).getDistance() }?.takeIf { it <= near } ?: return@mapNotNull null
-        val first = if (geometry is DatumGeometry.Point) 0 else 1
-        Triple(id, point, off + first * near).takeIf { aim.visible(point) }
+        // A point before a line it lies on.
+        val isPoint = geometry is DatumGeometry.Point
+        Triple(id, point, off + (if (isPoint) 0 else 1) * near).takeIf { hidden || aim.visible(point) }
     }.minByOrNull { it.third }
     if (lines != null) return DatumHit(lines.first, (lines.second - ray.origin) dot ray.direction, sheet = false)
     return datums.mapNotNull { (id, geometry) ->

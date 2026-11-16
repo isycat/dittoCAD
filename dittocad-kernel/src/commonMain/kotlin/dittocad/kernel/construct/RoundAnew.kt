@@ -2,6 +2,7 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
@@ -12,14 +13,17 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.bending
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.offset
+import dittocad.kernel.geometry.written
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.LOOSEST_FIT
 import kotlin.math.abs
 
 /**
@@ -47,6 +51,9 @@ internal interface RoundAnew {
     /** A round made anew. */
     interface Made {
         val surface: Surface
+
+        /** The cylinder, torus or other surface [surface] is, where it is written as a B-spline to face its way. */
+        val standsFor: Surface get() = surface
 
         /** How far the point of the round nearest [p] goes with it. */
         fun gone(p: Vec3): Vec3
@@ -138,17 +145,25 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
     private val radius: Double = when (val surface = round.surface) {
         is Torus -> surface.minor
         is Cylinder -> surface.radius
+        // A file's round written as a B-spline is rolled at the radius it bends at across its length.
+        is BSplineSurface -> 1.0 / abs(surface.bending(middle).sharpest)
         else -> notBuilt(
             "a ${surface::class.simpleName} that runs smoothly from the face moved into a face the move parts it from is not made anew yet",
         )
     }
 
     /** A point of the round's middle line, and how far it lies from each of the two faces, by their own normals. */
-    private val centre: Vec3 = middle - round.surface.gradient(middle) * radius
+    private val centre: Vec3 = when (val surface = round.surface) {
+        is BSplineSurface -> middle - surface.gradient(middle).normalized() / surface.bending(middle).sharpest
+        else -> middle - surface.gradient(middle) * radius
+    }
+
+    /** How near its radius the round's middle lies from each face it runs between: a file's own fit for a file's round. */
+    private val within: Double = if (round.surface is BSplineSurface) maxOf(tolerance.linear, LOOSEST_FIT) else tolerance.linear
 
     private val apart: Pair<Double, Double> =
         (sides.first.first().surface.signedDistance(centre) to sides.second.first().surface.signedDistance(centre)).also {
-            if (abs(abs(it.first) - radius) > tolerance.linear || abs(abs(it.second) - radius) > tolerance.linear) {
+            if (abs(abs(it.first) - radius) > within || abs(abs(it.second) - radius) > within) {
                 notBuilt("a round whose middle is not its radius from both faces it runs between is not made anew yet")
             }
         }
@@ -176,17 +191,40 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
 
         private val at: Vec3 = spine.point(spine.parameter(centre + gone(centre)))
 
-        override val surface: Surface = round.surface.let { was ->
+        override val standsFor: Surface = round.surface.let { was ->
             when {
                 was is Torus && spine is Circle && (spine.frame.z cross was.frame.z).length <= tolerance.angular ->
                     Torus(was.frame.copy(origin = spine.frame.origin), spine.radius, radius, was.seam)
                 was is Cylinder && spine is Line && (spine.direction cross was.frame.z).length <= tolerance.angular ->
                     Cylinder(was.frame.copy(origin = at + was.frame.z * ((was.frame.origin - at) dot was.frame.z)), radius)
+                // A file's round is made anew as the cylinder or torus it stands for.
+                was is BSplineSurface && spine is Line -> Cylinder(Frame.fromZ(at, spine.direction), radius)
+                was is BSplineSurface && spine is Circle -> Torus(spine.frame, spine.radius, radius)
                 else -> notBuilt(
                     "a round whose middle line becomes a ${spine::class.simpleName} of another kind or axis is not made anew yet",
                 )
             }
         }
+
+        // A round that faces in toward its middle line, as a file's B-spline may, is written as a B-spline facing so.
+        override val surface: Surface = standsFor.let { made ->
+            when {
+                round.surface !is BSplineSurface || outward(round.surface, made) -> made
+                made is Cylinder -> made.written(middle + gone(middle), -reach, reach, false)
+                made is Torus -> made.written(middle + gone(middle), false)
+                else -> notBuilt("a round that faces in toward its middle line is not made anew as a ${made::class.simpleName} yet")
+            }
+        }
+
+        /** Whether [made] faces the way [was] did, out from its middle line, where the round's middle goes. */
+        private fun outward(was: Surface, made: Surface): Boolean {
+            val p = middle + gone(middle)
+            return (made.normal(made.parameters(p)) dot was.normal(was.parameters(middle))) > 0.0
+        }
+
+        /** How far along its middle line from [at] a round written as a B-spline reaches: as far as the face did, and as far again. */
+        private val reach: Double
+            get() = round.edges.flatMap { listOf(it.start, it.end).map(it.curve::point) }.maxOf { it.distanceTo(centre) } * 2.0
 
         override val distance: Double = -surface.signedDistance(middle) * if (round.forward) 1.0 else -1.0
 

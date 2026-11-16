@@ -36,6 +36,9 @@ class FaceInspectorTest {
         val edge = Blends.edgesBetween(session.evaluation.bodies.getValue(BodyId("F1")), FaceName("F1.top"), FaceName("F1.side0")).single()
         session.view.select(Selection.Edges(listOf(EdgeKey("F1", edge, faces))))
         assertTrue(workspace.runCommand(Commands.FILLET))
+        assertEquals(session.part.features.last().id, session.view.operation, "made, it goes on taking picks in its own context")
+        // Done with: its context left, as Escape leaves it.
+        session.view.enter(null)
         val round = session.evaluation.bodies.getValue(BodyId("F1")).faces.first { it.name.value.startsWith("F2[") }
         return FaceKey("F1", round)
     }
@@ -51,6 +54,7 @@ class FaceInspectorTest {
             assertTrue(onAllNodes(hasText(it)).fetchSemanticsNodes().isNotEmpty(), "$it shown")
         }
         assertTrue(onAllNodes(hasText("Pieces")).fetchSemanticsNodes().isEmpty(), "the fillet's pieces are its own, not its face's")
+        assertEquals(1, onAllNodes(hasText(MATERIAL)).fetchSemanticsNodes().size, "one Material, the face's")
         onNode(hasText("Edit")).performClick()
         waitForIdle()
         assertEquals(fillet.id, session.view.operation, "Edit goes into the fillet's own context")

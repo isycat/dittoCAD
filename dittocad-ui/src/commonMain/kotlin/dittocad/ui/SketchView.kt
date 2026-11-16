@@ -24,6 +24,7 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
+import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
@@ -250,7 +251,12 @@ fun itemsOf(constraint: SketchConstraint): List<SketchItem> = when (constraint) 
     is SketchConstraint.Equal -> listOf(SketchItem.Curve(constraint.a), SketchItem.Curve(constraint.b))
     is SketchConstraint.OnCurve -> listOf(SketchItem.Point(constraint.point), SketchItem.Curve(constraint.curve))
     is SketchConstraint.Midpoint -> listOf(SketchItem.Point(constraint.point), SketchItem.Curve(constraint.line))
-    is SketchConstraint.Tangent -> listOf(SketchItem.Curve(constraint.line), SketchItem.Curve(constraint.curve))
+    is SketchConstraint.Tangent ->
+        listOf(SketchItem.Curve(constraint.line), SketchItem.Curve(constraint.curve)) + listOfNotNull(constraint.at?.let(SketchItem::Point))
+    is SketchConstraint.RoundsTouching -> listOf(SketchItem.Curve(constraint.a), SketchItem.Curve(constraint.b))
+    is SketchConstraint.Concentric -> listOf(SketchItem.Curve(constraint.a), SketchItem.Curve(constraint.b))
+    is SketchConstraint.PointGap -> listOf(SketchItem.Point(constraint.point), SketchItem.Curve(constraint.curve))
+    is SketchConstraint.CurveGap -> listOf(SketchItem.Curve(constraint.a), SketchItem.Curve(constraint.b))
     is SketchConstraint.Fixed -> listOf(SketchItem.Point(constraint.point))
     is SketchConstraint.Distance -> listOf(SketchItem.Point(constraint.a), SketchItem.Point(constraint.b))
     is SketchConstraint.HorizontalDistance -> listOf(SketchItem.Point(constraint.a), SketchItem.Point(constraint.b))
@@ -336,16 +342,6 @@ internal fun radiusOf(curve: SketchCurve, solved: SolvedSketch, text: String, sh
     return Annotation.Radius(lifted(solved.frame, centre), lifted(solved.frame, rim), text, label)
 }
 
-/** What a sizing constraint holds, as its field is labelled: a length, a width across, a height up, a radius, an angle. */
-private fun holdsOf(constraint: SketchConstraint): String = when (constraint) {
-    is SketchConstraint.HorizontalDistance -> "Across"
-    is SketchConstraint.VerticalDistance -> "Up"
-    is SketchConstraint.Radius -> "Radius"
-    is SketchConstraint.Angle -> "Angle"
-    is SketchConstraint.Offset -> "Offset"
-    else -> "Length"
-}
-
 /** The expression a sizing constraint holds, or null for a constraint with no size. */
 fun sizeOf(constraint: SketchConstraint): String? = when (constraint) {
     is SketchConstraint.Distance -> constraint.value
@@ -354,6 +350,8 @@ fun sizeOf(constraint: SketchConstraint): String? = when (constraint) {
     is SketchConstraint.Radius -> constraint.value
     is SketchConstraint.Angle -> constraint.value
     is SketchConstraint.Offset -> constraint.value
+    is SketchConstraint.PointGap -> constraint.value
+    is SketchConstraint.CurveGap -> constraint.value
     else -> null
 }
 
@@ -365,6 +363,8 @@ fun resized(constraint: SketchConstraint, expression: String): SketchConstraint 
     is SketchConstraint.Radius -> constraint.copy(value = expression)
     is SketchConstraint.Angle -> constraint.copy(value = expression)
     is SketchConstraint.Offset -> constraint.copy(value = expression)
+    is SketchConstraint.PointGap -> constraint.copy(value = expression)
+    is SketchConstraint.CurveGap -> constraint.copy(value = expression)
     else -> constraint
 }
 
@@ -506,12 +506,19 @@ class SketchPointer(
 
     /**
      * A click at [at] while a constraint of [kind] waits: what it takes there is picked, or let go of, and the constraint
-     * is added once nothing more could be picked for it; a click on nothing it takes adds the one picked so far, as a
-     * line's length before a second line for an angle.
+     * is added once nothing more could be picked for it. A click on nothing adds the one picked so far, as a line's
+     * length before a second line for an angle; with none to add, it stops the tool, which never holds the pointer
+     * silently. A click on what it cannot take says what it takes.
      */
     private fun armedClick(kind: ConstraintKind, at: Offset) {
         val sketch = sketch ?: return
-        val item = armedAt(kind, at) ?: return session.constrainArmed(feature)
+        val item = armedAt(kind, at)
+        if (item == null) {
+            val under = pointAt(at) ?: curveAt(at)
+            if (under != null) return session.refuse(Problem("${kind.title} takes ${kind.wants()}"))
+            if (!session.constrainArmed(feature)) mode.stopTool()
+            return
+        }
         mode.pick(item, adding = true)
         if (!kind.wantsMore(Picks(mode.picked, sketch))) session.constrainArmed(feature)
     }

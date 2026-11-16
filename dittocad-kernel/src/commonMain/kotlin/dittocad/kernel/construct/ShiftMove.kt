@@ -10,9 +10,12 @@ import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.bending
+import dittocad.kernel.geometry.roundThrough
 import dittocad.kernel.geometry.runsAlong
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -20,6 +23,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Vertex
 import kotlin.math.abs
 
@@ -54,14 +58,30 @@ internal class ShiftMove(
 
         override fun corner(faces: List<Face>, p: Vec3): Vec3? = cornerWith(done, faces, p)
 
+        override fun standsFor(face: Face): Surface = done[face.name]?.standsFor
+            ?: writtenRound(face)?.let { if (carries(face)) it.transformed(shift) else it }
+            ?: surfaceWith(done, face)
+
         override fun touchingCurve(edge: Edge, a: Face, b: Face): Curve? = when {
             carries(a) && carries(b) -> edge.curve.transformed(shift)
             listOf(a, b).none { carries(it) || it.name in rounds } -> edge.curve
+            // A face carried along one that stays, which runs on along the shift, still touches it along the line carried.
+            listOf(a, b).none { it.name in rounds } && listOf(a, b).filterNot(::carries).all { slidesAlong(it, edge) } ->
+                edge.curve.transformed(shift)
             else -> listOf(a to b, b to a).firstNotNullOfOrNull { (round, beside) ->
                 rounds[round.name]?.takeIf { it.touches(beside) }?.let { done[round.name]?.touching(edge, beside, surfaceOf(beside)) }
             }
         }
     }
+
+    /** The cylinder or torus [face] is where a file writes it as a B-spline, read at its corners and the middles of its edges. */
+    private fun writtenRound(face: Face): Surface? = (face.surface as? BSplineSurface)?.roundThrough(
+        face.edges.flatMap { listOf(it.curve.point(it.start), it.midpoint) },
+        maxOf(tolerance.linear, LOOSEST_FIT),
+    )
+
+    /** Whether [face], which stays, runs on along the shift at [edge], so that a face carried along it still touches it. */
+    private fun slidesAlong(face: Face, edge: Edge): Boolean = face.surface.runsAlong(by, tolerance, edge.midpoint)
 
     /**
      * A face of [faces] made anew with one of them it runs into along its length, where there is such a pair: a round
@@ -167,7 +187,12 @@ internal class ShiftMove(
             }
         }
         // A round left as it was beside one made anew parts from it where its middle line touches the new one's.
+        val ball = listOf(a, b).firstOrNull { it.surface is Sphere && it.name in rounds }
         val curve = when {
+            // Where a round ends at a ball made anew, the edge is the circle the ball touches the round along.
+            ball != null -> listOf(a, b).first {
+                it !== ball
+            }.let { round -> made.getValue(ball.name).touching(edge, round, surfaceOf(round)) }
             a.name in rounds && b.name in rounds -> anew.section(edge, spineOf(other))
             carries(a) || carries(b) -> edge.curve.transformed(shift)
             else -> edge.curve.takeIf(lies) ?: spineOf(other)?.let { anew.section(edge, it) } ?: edge.curve
@@ -266,6 +291,8 @@ private class Remaking(
             is Cylinder -> surface.frame.z
             is Cone -> surface.derivatives(uv).second.normalized()
             is Torus -> surface.derivatives(uv).first.normalized()
+            // A file's round written as a B-spline runs the way it bends least; a patch that bends alike both ways runs every way.
+            is BSplineSurface -> surface.bending(edge.midpoint).takeIf { it.runs }?.along ?: return true
             else -> return true
         }
         return abs(edge.curve.derivative((edge.start + edge.end) / 2).normalized() dot runs) > LENGTHWISE
@@ -309,6 +336,8 @@ private class Remaking(
         if (round.surface is BSplineSurface && between.size > 2) {
             return BlendPatchAnew(round, beside(round).filter { it.second !== round }, around, tolerance)
         }
+        // A ball where three rounds meet at a corner is made anew where their middle lines then meet.
+        if (round.surface is Sphere && between.size == BallAnew.SIDES) return BallAnew(round, between, tolerance)
         if (between.size != 2) notBuilt(round)
         return RoundAnew.of(round, between[0] to between[1], tolerance)
     }

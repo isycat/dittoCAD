@@ -1,0 +1,122 @@
+package dittocad.ui
+
+import dittocad.model.document.ElementId
+import dittocad.model.document.Feature
+import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
+import dittocad.model.document.SketchFeature
+import dittocad.model.evaluation.Evaluation
+import dittocad.model.evaluation.OrderStep
+import dittocad.model.evaluation.buildsOn
+import dittocad.model.evaluation.reparentingSketch
+import dittocad.model.evaluation.solvedFirst
+
+/**
+ * What stands at level [scope] in the elements panel, in its order: the elements and volumes in the order they apply, an
+ * element where it is taken in, then those that do not apply, by priority; and among them each row solved before any
+ * applies, as a sketch, after what it builds on and before what builds on it (owner report 458).
+ */
+fun Session.listed(scope: ElementId?): List<Selection> = part.rowsAt(scope, part.appliedAt(scope, evaluation.order.map(OrderStep::Apply)))
+
+/** The rows of level [scope] that [steps], a whole order or one level's, apply or take in, in that order. */
+internal fun Part.appliedAt(scope: ElementId?, steps: List<OrderStep>): List<Selection> {
+    val childOf = elements.filter { it.parent == scope }.flatMap { child -> within(child.id).map { it to child.id } }.toMap()
+    return steps.mapNotNull { step ->
+        when (step) {
+            is OrderStep.Apply -> featureOrNull(step.feature)?.let { feature ->
+                if (feature.element ==
+                    scope
+                ) {
+                    Selection.Feature(step.feature)
+                } else {
+                    feature.element?.let(childOf::get)?.let(Selection::Element)
+                }
+            }
+            is OrderStep.Include -> elementsById[step.element]?.let { element ->
+                if (element.parent == scope) Selection.Element(element.id) else childOf[element.id]?.let(Selection::Element)
+            }
+        }
+    }.distinct()
+}
+
+/**
+ * The rows of level [scope] in the order the list shows them, [applied] as they apply: those then the rest by priority,
+ * and each row solved before any applies right after what it builds on, the top where it builds on nothing there, and
+ * before what builds on it, its priority putting it after rows of a lower one; one that lies in another such row, as a
+ * sketch in a sketch, right after that one.
+ */
+internal fun Part.rowsAt(scope: ElementId?, applied: List<Selection>): List<Selection> {
+    val children = elements.filter { it.parent == scope }
+    val childOf = children.flatMap { child -> within(child.id).map { it to child.id } }.toMap()
+    val own = features.filter { it.element == scope }
+    val (first, volumes) = own.partition { it.solvedFirst }
+    val appliedSet = applied.toHashSet()
+    val ordered = (
+        applied + (
+            children.sortedWith(compareBy({ it.priority }, { it.id })).map { Selection.Element(it.id) } +
+                volumes.sortedWith(compareBy({ it.priority }, { it.id })).map { Selection.Feature(it.id) }
+            ).filterNot { it in appliedSet }
+        ).toMutableList()
+    val rowOf = { id: FeatureId ->
+        featureOrNull(id)?.let { feature ->
+            if (feature.element == scope) Selection.Feature(id) else feature.element?.let(childOf::get)?.let(Selection::Element)
+        }
+    }
+    val firstIds = first.mapTo(HashSet()) { it.id }
+    val parentOf = first.associate { it.id to (it.definition as? SketchFeature)?.sketch?.parent?.takeIf(firstIds::contains) }
+    val inside = first.groupBy { parentOf[it.id] }.mapValues { (_, rows) -> rows.sortedWith(compareBy({ it.priority }, { it.id })) }
+    fun subtree(feature: Feature): List<Feature> = listOf(feature) + inside[feature.id].orEmpty().flatMap(::subtree)
+    if (first.isEmpty()) return ordered
+    val readers = features.flatMap { reader -> reader.buildsOn().map { it to reader.id } }.groupBy({ it.first }, { it.second })
+    inside[null].orEmpty().forEach { root ->
+        val tree = subtree(root)
+        val treeIds = tree.mapTo(HashSet()) { it.id }
+        val after = tree.flatMap { it.buildsOn() }.filterNot(treeIds::contains).mapNotNull(rowOf).map(ordered::indexOf).maxOrNull() ?: -1
+        val before = tree.flatMap { readers[it.id].orEmpty() }.filterNot(treeIds::contains).mapNotNull(rowOf)
+            .map(ordered::indexOf).filter { it >= 0 }.minOrNull() ?: ordered.size
+        val end = maxOf(before, after + 1)
+        // Right after what it builds on, past the rows of a lower priority and those solved first of none higher.
+        val at = (after + 1 until end).firstOrNull { index ->
+            val row = ordered[index]
+            val priority = priorityOf(row)
+            !(priority < root.priority || (solvedFirst(row) && priority <= root.priority))
+        } ?: end
+        ordered.addAll(at, tree.map { Selection.Feature(it.id) })
+    }
+    return ordered
+}
+
+// The priority [item], a volume or an element, stands at.
+internal fun Part.priorityOf(item: Selection): Int = when (item) {
+    is Selection.Feature -> featureOrNull(item.id)?.priority
+    is Selection.Element -> elementsById[item.id]?.priority
+    else -> null
+} ?: 0
+
+// A sketch, which can lie in another sketch.
+internal fun Part.isSketch(item: Selection): Boolean = item is Selection.Feature && featureOrNull(item.id)?.definition is SketchFeature
+
+// A row solved before any feature applies, as a sketch, which takes no place in the order.
+internal fun Part.solvedFirst(item: Selection): Boolean = item is Selection.Feature && featureOrNull(item.id)?.solvedFirst == true
+
+/** The level [item] stands at: the element it is in, or the part's own, and the sketch it lies in where it does. */
+internal fun Part.levelOf(item: Selection): Into? = when (item) {
+    is Selection.Feature -> featureOrNull(item.id)?.let { Into(it.element, (it.definition as? SketchFeature)?.sketch?.parent) }
+    is Selection.Element -> elements.firstOrNull { it.id == item.id }?.let { Into(it.parent) }
+    else -> null
+}
+
+internal fun Part.withPriority(item: Selection, priority: Int): Part = when (item) {
+    is Selection.Feature -> updating(item.id) { it.copy(priority = priority) }
+    is Selection.Element -> copy(elements = elements.map { if (it.id == item.id) it.copy(priority = priority) else it })
+    else -> this
+}
+
+/** The part with each of [order]'s elements and volumes given the priority of its place there. */
+internal fun Part.ranked(order: List<Selection>): Part {
+    val rank = order.withIndex().associate { (index, item) -> item to index }
+    return copy(
+        features = features.map { feature -> rank[Selection.Feature(feature.id)]?.let { feature.copy(priority = it) } ?: feature },
+        elements = elements.map { element -> rank[Selection.Element(element.id)]?.let { element.copy(priority = it) } ?: element },
+    )
+}

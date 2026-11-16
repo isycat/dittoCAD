@@ -21,6 +21,7 @@ fun BodyMesh.movedTo(body: Body): BodyMesh {
                 mesh.positions.map(transform::point),
                 mesh.normals.map(transform::direction),
                 mesh.triangles,
+                mesh.passing,
             )
         },
         edges.map { line -> EdgePolyline(body.edges[edgeAt.getValue(line.edge)], line.points.map(transform::point)) },

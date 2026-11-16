@@ -42,7 +42,7 @@ private fun Session.deleteMakersOf(faces: List<FaceKey>, whole: List<FaceName>) 
         when {
             feature == null -> next to healing
             // A solid read from a file reads nothing to take a face from: the faces go from the solid, the gap healed.
-            feature.definition is ImportedFeature -> {
+            (feature.definition as? ImportedFeature)?.fromFile == true -> {
                 val named = of.map { it.face.name } + whole.filter { makerOf(it) == maker }
                 val deleting = FaceDeleteFeature(named.distinct().map { FaceReference(it.value) })
                 next.adding(DELETED_FACES, deleting, element = feature.element).let { (added, id) -> added to healing + id }

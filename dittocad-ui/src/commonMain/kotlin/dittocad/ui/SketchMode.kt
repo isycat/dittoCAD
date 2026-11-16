@@ -221,6 +221,18 @@ class SketchMode(private val changed: () -> Unit = {}) {
         arming = kind
     }
 
+    /**
+     * Stops the tool in use, as a right click does: a constraint waiting for its picks lets go of them, a drawing tool
+     * keeps what it drew and leaves its half-drawn curve; true where a tool was in use.
+     */
+    fun stopTool(): Boolean {
+        val waiting = arming != null
+        if (!waiting && tool == SketchTool.SELECT) return false
+        use(SketchTool.SELECT)
+        if (waiting) picked = emptyList()
+        return true
+    }
+
     /** Picks [item], or with [adding] adds it to what is picked or takes it out; null picks nothing. */
     fun pick(item: SketchItem?, adding: Boolean) {
         picked = when {

@@ -16,12 +16,17 @@ the distinction matters, never the everyday word.
   document stores is elements, not history (owner, 2026-11-10). Never "feature" or "operation" in anything a user reads;
   "feature" is the code's name for what defines an element.
 - **composite element**: an element that holds other elements, opened and edited as one. Dissolving it puts its
-  children in its place. Never "group", "folder", "assembly".
+  children in its place. Never "group" or "folder".
+- **assembly**: parts held together by joints. A document is an assembly (owner, report 71), and another app's and STEP's
+  assemblies open as one, F3D's sub-assemblies each as a composite element. **Add assembly** (the elements panel's +)
+  adds one at the top of the part: a composite element holding what is put in it.
 - **volume**: a closed piece of space an element makes, shown shaded; what is cut, added to, measured and exported.
   In scripts, `volume(...)` makes a `Volume`. Never "body", "solid" (see below), "shape", "mesh".
 - **solid**, **solid volume** (rare): a volume that is filled, as opposed to a tool volume, when the two must be told
   apart. Never as the everyday word for a volume. Also the kind of an element given as it is, as a solid read from a
   STEP file: the file is where it came from, never its kind ("import" is not a kind of geometry).
+  A shape is a way of making a solid, never a kind: a **sphere** is a solid, still called Sphere where a user reads it
+  (its name, icon, radius handle and inspector), as any later shape will be (owner, 2026-11-16).
 - **tool volume**: the volume a cut, add or intersection uses on the volumes it changes; drawn see-through.
 - **derived volume**, **piece**: one of the volumes a volume falls into when a cutting plane or a cut divides it; it
   follows its source's edits and takes its own on top. Never "split body", "copy".
@@ -71,6 +76,7 @@ the distinction matters, never the everyday word.
 - **fillet**: a rounded edge; **chamfer**: a bevelled edge; **blend** is the code's word for both and never shown.
 - **shell**: a volume hollowed to a wall thickness. **draft**: faces tilted by an angle.
 - **pattern**: copies placed along a line, round an axis or along a path; along a line in two **directions**, a grid.
+  **Unlink** a copy to make it a feature of its own, placed where it stood.
   **mirror**: a copy reflected in a plane.
 - **instance**: an element linked to another, its source, and placed: it stands for everything the source holds, its
   elements and features however deep, every volume the same as the source's but for where it stands, and an edit made on
@@ -78,14 +84,18 @@ the distinction matters, never the everyday word.
   "clone", "reference", "linked copy".
 - **move**: changing where something is placed, by the move handle or its placement. Never "transform", "translate".
   A move is no element: it changes the **placement**, where the volumes a feature makes stand, a value of that feature.
+  A move is an operation: it is never an element, and adds no row (owner, 2026-11-16).
 - **scale**: growing or shrinking volumes the same every way about the pivot, by a factor; part of a move. Never
   "resize", "stretch".
+- **operation**: anything a person does to elements (move, rotate, scale, delete, edit). An operation changes the
+  parameters of the elements it acts on, and is never an element itself, never a row, never stored: the document is (owner, 2026-11-16). See
+  [ux-standards.md §0](ux-standards.md#0-object-model).
 - **snap**: a drag landing exactly on something; it may make a link.
 - **snap action**: anything that brings one thing exactly onto another, a snap by a drag or by picks (point to point
   with the move tool, a handle clicked and then a target); each offers to make a link afterwards. Setting a pivot is no
   snap action: the pivot is no element, so nothing is offered.
 - **point to point**: a move from one point picked to another, the first point landing on the second; a snap action.
-- **pivot**: where the move tool's handle stands, what it rotates and scales about; set with Set pivot. Not an element.
+- **pivot**: where the move tool's handle stands, what it rotates and scales about; picked with Pick centre in the Scale panel; rotate picks an axis instead. Not an element.
 - **unlink**: ending a link, leaving the thing where it is.
 - **dissolve**: putting a composite element's children in its place.
 - **convert**: giving an element its other form: **Convert to code** writes the script that declares the same volume,

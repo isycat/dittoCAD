@@ -53,4 +53,6 @@ tasks.named<Test>("jvmTest") {
     dependsOn(rootProject.tasks.named("wgpuLibrary"))
     systemProperty("java.library.path", rootProject.layout.buildDirectory.dir("native/wgpu").get().asFile.path)
     maxParallelForks = 4
+    // SelectionOffersTest reads the standards' table of what each selection offers: an edit to it runs the tests again.
+    inputs.file(rootProject.file("docs/ux-standards.md")).withPathSensitivity(PathSensitivity.RELATIVE)
 }

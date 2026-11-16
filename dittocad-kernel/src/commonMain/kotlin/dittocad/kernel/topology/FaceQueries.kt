@@ -134,9 +134,11 @@ internal val Face.extent: Aabb
 /**
  * How far each edge of [face] strays from its surface, in millimetres. On a B-spline surface it is the furthest of the
  * points the edge is drawn through to find the face's rim, their parameters known already; elsewhere it is taken at
- * the edge's middle and ends, and where a file fitted its curve at the middle of each piece of it: a fitted curve
- * passes through the points it was fitted to, where its pieces meet, and lies furthest from the surface between them.
- * A file's line a few degrees of a micron askew of its wall lies furthest off at its ends, nothing at its middle.
+ * the edge's middle and ends, and where a file fitted its curve at twice its degree of points across each piece of it,
+ * or on a plane at the control points that draw it where they all lie on it. A fitted curve passes through the points it was fitted to, where
+ * its pieces meet, and between them wanders off the surface and back as often as its degree lets it: a screw head's
+ * edge of degree 10 lay 0.14 µm off its sphere at its pieces' middles and 2.1 µm between. A file's line a few degrees
+ * of a micron askew of its wall lies furthest off at its ends, nothing at its middle.
  */
 internal fun straysOf(face: Face): Map<Edge, Double> = if (face.surface.splineBase != null) {
     face.rim.strays
@@ -144,11 +146,28 @@ internal fun straysOf(face: Face): Map<Edge, Double> = if (face.surface.splineBa
     face.edges.associateWith { edge ->
         val gauged =
             (edge.curve as? BSplineCurve)?.let { curve ->
-                curve.pieces(edge.start, edge.end).zipWithNext { a, b -> curve.point((a + b) / 2) }
+                // Within the hull of its control points: where a plane's distance from them all is below the resolution, so is the curve's.
+                val hull = curve.hullOver(edge.start, edge.end).takeIf { face.surface is Plane }
+                if (hull != null && hull.all { abs(face.surface.signedDistance(it)) <= Tolerance.DEFAULT.linear }) {
+                    hull
+                } else {
+                    // A fitted piece of degree n wanders off a surface up to 2n times between the points it was fitted through.
+                    val each = 2 * curve.degree
+                    curve.pieces(edge.start, edge.end).zipWithNext().flatMap { (a, b) ->
+                        (1 until each).map { curve.point(a + (b - a) * it / each) }
+                    }
+                }
             }
                 ?: listOf(edge.start, (edge.start + edge.end) / 2, edge.end).map(edge.curve::point)
         gauged.maxOf { abs(face.surface.signedDistance(it)) }
     }
+}
+
+/** The control points that draw the curve from [from] to [to]: with positive weights, it lies within their hull. */
+private fun BSplineCurve.hullOver(from: Double, to: Double): List<Vec3> {
+    val first = (degree until points.size).firstOrNull { knots[it + 1] > from } ?: (points.size - 1)
+    val last = (degree until points.size).lastOrNull { knots[it] < to } ?: degree
+    return points.subList(first - degree, maxOf(first, last) + 1)
 }
 
 /** How many times the tolerance a point lies from a B-spline surface before it is no point of a face on it. */
@@ -406,7 +425,14 @@ internal class ParameterRim(
             }
             val period = face.surface.periodU
             val points = samples.map { (coedge, t) -> coedge.edge.curve.point(t) }
-            val raw = points.map(face.surface::parameters)
+            // Each point is searched for from the one before it along the edge, where the surface is a B-spline: taken where
+            // it comes within the loosest fit a solid is read at.
+            val spline = face.surface as? BSplineSurface
+            val raw = if (spline == null) {
+                points.map(face.surface::parameters)
+            } else {
+                points.drop(1).runningFold(spline.parameters(points.first())) { before, p -> spline.parametersNear(p, before, LOOSEST_FIT) }
+            }
             // An edge's first sample is the vertex the edge before it ended at, and takes that one's parameters to the last bit.
             val placed = raw.indices.drop(1).runningFold(raw.first()) { previous, at ->
                 when {

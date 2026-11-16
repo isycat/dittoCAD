@@ -3,6 +3,7 @@ package dittocad.ui
 import dittocad.kernel.math.Vec2
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
 import kotlin.math.PI
@@ -70,8 +71,25 @@ fun SketchDefinition.withRectangle(
 
 /** A circle around [centre] through [rim]. */
 fun SketchDefinition.withCircle(centre: Placed, rim: Vec2): SketchDefinition {
-    val (withCentre, middle) = pointAt(centre)
-    return withCentre.addingCurve { SketchCurve.Circle(it, middle, centre.at.distanceTo(rim)) }.first
+    val (withCentre, middle) = centreAt(centre)
+    return withCentre.addingCurve {
+        SketchCurve.Circle(it, middle, centre.at.distanceTo(rim))
+    }.let { (next, id) -> next.heldAt(centre, id) }
+}
+
+/**
+ * The point a circle's or an arc's centre was placed at: a new point of its own, even on a point of the sketch, so
+ * what holds it there is a constraint to see and take away ([heldAt]), never a point shared for good.
+ */
+private fun SketchDefinition.centreAt(placed: Placed): Pair<SketchDefinition, SketchPointId> =
+    if (placed is Placed.OnPoint) addingPoint(placed.at.x, placed.at.y) else pointAt(placed)
+
+/** Round [round], its centre placed [at] a point of the sketch: concentric with the round centred there, else on the point. */
+private fun SketchDefinition.heldAt(at: Placed, round: SketchCurveId): SketchDefinition {
+    if (at !is Placed.OnPoint) return this
+    val centre = curves.first { it.id == round }.centre ?: return this
+    val around = curves.firstOrNull { it.id != round && it.centre == at.id }
+    return constrained(around?.let { SketchConstraint.Concentric(round, it.id) } ?: SketchConstraint.Coincident(centre, at.id))
 }
 
 /** An arc around [centre], counterclockwise from [start] to where [end] points, at the radius [start] gives it. */
@@ -79,10 +97,10 @@ fun SketchDefinition.withArc(centre: Placed, start: Placed, end: Placed): Sketch
     val radius = centre.at.distanceTo(start.at)
     val towards = end.at - centre.at
     val onCircle = if (end is Placed.OnPoint) end else Placed.Free(centre.at + towards * (radius / towards.length))
-    val (withCentre, middle) = pointAt(centre)
+    val (withCentre, middle) = centreAt(centre)
     val (withStart, first) = withCentre.pointAt(start)
     val (withEnd, last) = withStart.pointAt(onCircle)
-    return withEnd.addingCurve { SketchCurve.Arc(it, middle, first, last, radius) }.first
+    return withEnd.addingCurve { SketchCurve.Arc(it, middle, first, last, radius) }.let { (next, id) -> next.heldAt(centre, id) }
 }
 
 // How near level or upright a line is held so, and a rectangle's sides.

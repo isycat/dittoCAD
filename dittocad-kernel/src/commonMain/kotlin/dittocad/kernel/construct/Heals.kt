@@ -10,9 +10,7 @@ import dittocad.kernel.diagnostics.refusingFaults
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
-import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
-import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.over
 
 /**
@@ -50,10 +48,11 @@ object Heals {
     const val FAULT = "the delete could not be worked out, the kernel having stopped on a fault of its own"
 
     /**
-     * The fewest faces found that can be deleted with [faces], where those alone cannot be: they, the faces round them a
-     * ring at a time, and what each ring cuts off from the rest ([Neighbours]), until the gap heals and nothing else goes
-     * with them. One wall of a pocket goes with the whole pocket, and the cap of a boss with the boss. Null where
-     * nothing short of a whole shell heals.
+     * The fewest faces found that can be deleted with [faces], where those alone cannot be: one face with the strip it
+     * runs on into ([Strips]), as a chamfer with its turns round corners; else they, the faces round them a ring at a
+     * time, and what each ring cuts off from the rest ([Neighbours]), until the gap heals and nothing else goes with
+     * them. One wall of a pocket goes with the whole pocket, and the cap of a boss with the boss. Null where nothing
+     * short of a whole shell heals.
      */
     fun wholeOf(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Set<FaceName>? {
         val beside = Neighbours(body)
@@ -62,7 +61,8 @@ object Heals {
         val rings = generateSequence(beside.withCutOff(picked)) { taken ->
             beside.withCutOff(beside.grown(taken)).takeIf { it.size > taken.size }
         }
-        return rings.filter { it.size > picked.size }
+        val strip = picked.singleOrNull()?.let { Strips.chainOf(body, it) }
+        return (sequenceOf(strip).filterNotNull() + rings).filter { it.size > picked.size }
             .takeWhile { taken -> body.shells.none(taken::containsAll) }
             .map { taken -> taken.mapTo(HashSet()) { it.name } }
             .firstOrNull { taken ->
@@ -71,38 +71,26 @@ object Heals {
             }
     }
 
-    /** [body] without [faces], the faces round them brought to meet where they stood ([Resurfacing]): refused where they close no whole solid. */
-    private fun closed(body: Body, faces: Set<FaceName>, tolerance: Tolerance, worked: Tolerance): Body {
-        val made = Resurfacing(body, Unrounding(faces, emptySet()), tolerance).result()
-        if (BodyCheck.findings(made, worked).isNotEmpty()) {
-            fail(FailureKind.INVALID_RESULT, "the faces round them do not close the gap they leave", faces = faces.toList())
-        }
-        return made
-    }
-
     /**
-     * [body] without [faces] where each edge between them and the rest is on a loop of another face that holds nothing
-     * else, an opening that face is whole without: a hole filled, a pocket or a boss's walls gone. Null where they are not.
+     * [body] without [faces], the faces round them brought to meet where they stood ([Resurfacing]): at a point, or along
+     * the edge the sides of a strip meet on ([Strips]). Refused where they close no whole solid, as the first try found.
      */
-    private fun filled(body: Body, faces: Set<FaceName>, tolerance: Tolerance): Body? {
+    private fun closed(body: Body, faces: Set<FaceName>, tolerance: Tolerance, worked: Tolerance): Body {
         val taken = body.faces.filterTo(HashSet()) { it.name in faces }
-        val edges = taken.flatMapTo(HashSet()) { it.edges }
-        val kept = body.faces.filterNot { it in taken }
-        val openings = kept.flatMap { face -> openingsOf(face, edges).map { face to it } }
-        val closed = openings.flatMapTo(HashSet()) { (_, loop) -> loop.coedges.map { it.edge } }
-        val bordering = kept.flatMap { face -> face.edges.filter { it in edges } }
-        if (openings.isEmpty() || bordering.any { it !in closed }) return null
-        val gone: Map<Face, Set<Loop>> = openings.groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }
-        val whole = Body(
-            kept.map { face ->
-                gone[face]?.let { loops -> Face(face.surface, face.forward, face.loops.filterNot { it in loops }, face.name, face.origins) }
-                    ?: face
-            },
-        )
-        return whole.takeIf { BodyCheck.findings(it, tolerance).isEmpty() }
+        val tries = (sequenceOf(emptySet<Edge>()) + Strips.railsOf(body, taken).asSequence()).map { rails ->
+            outcomeOf {
+                val made = Resurfacing(body, Unrounding(faces, rails), tolerance).result()
+                if (BodyCheck.newFindings(made, listOf(body), worked).isNotEmpty()) {
+                    fail(FailureKind.INVALID_RESULT, "the faces round them do not close the gap they leave", faces = faces.toList())
+                }
+                made
+            }
+        }
+        return tries.firstOrNull { it is Outcome.Done }?.orFail() ?: tries.first().orFail()
     }
 
-    /** The loops of [face] made of [edges] alone that are holes in it: the openings it is whole without. */
-    private fun openingsOf(face: Face, edges: Set<Edge>): List<Loop> =
-        face.loops.filter { loop -> loop.coedges.all { it.edge in edges } && BodyCheck.hole(face, loop) }
+    /** [body] without [faces] where the faces round them close the gap with no new corner ([Fills]); null where they do not. */
+    private fun filled(body: Body, faces: Set<FaceName>, tolerance: Tolerance): Body? =
+        Fills(body, body.faces.filterTo(HashSet()) { it.name in faces }, tolerance).result()
+            ?.takeIf { BodyCheck.newFindings(it, listOf(body), tolerance).isEmpty() }
 }

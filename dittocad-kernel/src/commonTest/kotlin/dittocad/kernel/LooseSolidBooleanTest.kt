@@ -207,6 +207,33 @@ class LooseSolidBooleanTest {
         assertNear(FILE_GAP * 3 / 4, flat.strays.getValue(fitted), 1e-12, "how far the fitted edge strays between its points")
     }
 
+    /**
+     * A fitted curve of higher degree wanders off its face and back between the points it was fitted to, and can cross it
+     * at a piece's middle: a screw head's edge of degree 10 was gauged 0.14 µm off its sphere there and lay 2.1 µm off
+     * between, and a cut through the head left a corner further off its new edge than the solid was worked to. Here each
+     * piece rises and falls back through the face at its middle, and lies off it by up to `g √3 / 6` either side.
+     */
+    @Test
+    fun aFittedEdgeThatCrossesItsFaceAtEachMiddleIsGaugedOff() {
+        val corners = listOf(
+            Vec3.ZERO,
+            Vec3(FITTED_PIECES.toDouble(), 0.0, 0.0),
+            Vec3(FITTED_PIECES.toDouble(), 1.0, 0.0),
+            Vec3(0.0, 1.0, 0.0),
+        )
+            .map(::Vertex)
+        val lift = mapOf(1 to FILE_GAP, 2 to -FILE_GAP)
+        val points = (0..3 * FITTED_PIECES).map { i -> Vec3(i / 3.0, 0.0, lift[i % 3] ?: 0.0) }
+        val knots =
+            List(4) { 0.0 } + (1 until FITTED_PIECES).flatMap { piece -> List(3) { piece.toDouble() } } +
+                List(4) { FITTED_PIECES.toDouble() }
+        val fitted = BSplineCurve(3, knots, points).let { Edge(it, it.from, it.to, corners[0], corners[1]) }
+        val sides = listOf(line(corners[1], corners[2]), line(corners[2], corners[3]), line(corners[3], corners[0]))
+        val flat = face("flat", Plane(Frame.WORLD), on(fitted), *sides.map(::on).toTypedArray())
+        val stray = flat.strays.getValue(fitted)
+        assertTrue(stray >= FILE_GAP / 4 && stray <= FILE_GAP * sqrt(3.0) / 6 + 1e-12, "the fitted edge is gauged $stray off its face")
+    }
+
     @Test
     fun aLooseSolidCutAcrossItsFilletIsTwoSoundSolids() = roundedBlock(FILE_GAP).let { assertCutInTwo(it, Vec3.X, 7, 7, "a cut across") }
 

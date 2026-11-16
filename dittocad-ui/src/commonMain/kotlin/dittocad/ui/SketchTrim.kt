@@ -150,8 +150,11 @@ private class Carried(
             listOf(constraint)
         }
         is SketchConstraint.Perpendicular -> tied(constraint.a, constraint.b, constraint) { a, b -> SketchConstraint.Perpendicular(a, b) }
+        is SketchConstraint.Concentric -> tied(constraint.a, constraint.b, constraint) { a, b -> SketchConstraint.Concentric(a, b) }
         // Equal to, halfway along or touching a curve trimmed holds for no piece of it.
-        is SketchConstraint.Equal, is SketchConstraint.Midpoint, is SketchConstraint.Tangent ->
+        is SketchConstraint.Equal, is SketchConstraint.Midpoint, is SketchConstraint.Tangent, is SketchConstraint.RoundsTouching,
+        is SketchConstraint.PointGap, is SketchConstraint.CurveGap,
+        ->
             if (curve in heldBy(constraint)) emptyList() else listOf(constraint)
         is SketchConstraint.OnCurve -> if (constraint.curve != curve) {
             listOf(constraint)
@@ -333,5 +336,8 @@ private fun heldBy(constraint: SketchConstraint): List<SketchCurveId> = when (co
     is SketchConstraint.Equal -> listOf(constraint.a, constraint.b)
     is SketchConstraint.Midpoint -> listOf(constraint.line)
     is SketchConstraint.Tangent -> listOf(constraint.line, constraint.curve)
+    is SketchConstraint.RoundsTouching -> listOf(constraint.a, constraint.b)
+    is SketchConstraint.PointGap -> listOf(constraint.curve)
+    is SketchConstraint.CurveGap -> listOf(constraint.a, constraint.b)
     else -> emptyList()
 }

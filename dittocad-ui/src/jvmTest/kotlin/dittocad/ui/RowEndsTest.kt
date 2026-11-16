@@ -27,11 +27,11 @@ class RowEndsTest {
     private val bracket = Session(BracketModel.document(), BracketModel.TITLE).apply {
         add("deck", ConstructionFeature(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "5 mm"))))
         val flat = view.shown.faces.filter { it.face.surface is Plane }
-        val held = flat.first()
+        // The plate's face held to the boss's: a hold across levels has a row, where one of a volume's own faces is
+        // that volume changed in place (report 384).
+        val held = flat.first { it.body == "F1" }
         val normal = (held.face.surface as Plane).frame.z
-        val moved = flat.first {
-            it != held && abs(abs((it.face.surface as Plane).frame.z dot normal) - 1.0) < 1e-9 && it.body == held.body
-        }
+        val moved = flat.first { it.body == "F2" && abs(abs((it.face.surface as Plane).frame.z dot normal) - 1.0) < 1e-9 }
         hold(held, moved, FaceConstraintKind.PARALLEL)
     }
 

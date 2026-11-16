@@ -6,6 +6,7 @@ import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Details
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.JoinInner
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Rotate90DegreesCcw
@@ -33,6 +34,7 @@ import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.sphere
 import dittocad.model.evaluation.cuts
 
 /**
@@ -51,7 +53,7 @@ fun iconOf(feature: Feature): ImageVector = when (val definition = feature.defin
     is FaceDeleteFeature -> Icons.Outlined.DeleteSweep
     is FaceConstraintFeature -> Icons.Outlined.PushPin
     is BlendFeature -> if (definition.shape == BlendShape.CHAMFER) Glyphs.Chamfer else Icons.Outlined.RoundedCorner
-    is ImportedFeature -> Icons.Outlined.ViewInAr
+    is ImportedFeature -> if (definition.sphere != null) Icons.Outlined.Language else Icons.Outlined.ViewInAr
     else -> iconOf(definition.operation)
 }
 
@@ -83,7 +85,13 @@ fun tintOf(feature: Feature): Color {
     return when (val definition = feature.definition) {
         is SketchFeature -> colors.primary
         is ConstructionFeature -> if (definition.cutting != null) colors.error else Constructing
-        is ImportedFeature -> Included
+        is ImportedFeature -> if (definition.operation is Operation.Cut ||
+            definition.operation is Operation.Intersect
+        ) {
+            colors.error
+        } else {
+            Included
+        }
         is FaceMoveFeature -> if (definition.cuts) colors.error else Included
         else -> when (definition.operation) {
             null -> colors.onSurfaceVariant

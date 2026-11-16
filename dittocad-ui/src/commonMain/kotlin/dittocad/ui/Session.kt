@@ -97,7 +97,9 @@ class Session(
     internal val filesRead: Int get() = evaluator.filesRead
 
     // There is no element outside a part: a document without one gets an empty part to work in.
-    private val opened = if (document.parts.isEmpty()) document.addingPart(firstPartName(document)).first else document
+    // The selection groups it was saved with are kept by the view, found again in the model once it is made.
+    private val opened = (if (document.parts.isEmpty()) document.addingPart(firstPartName(document)).first else document)
+        .copy(groups = emptyList())
 
     var document: Document by mutableStateOf(opened)
         private set
@@ -115,7 +117,7 @@ class Session(
     val part: Part get() = document.parts.firstOrNull { it.id == active } ?: document.parts.first()
 
     /** Whether the document has changed since it was opened or last saved; undoing back to that state counts as unchanged. */
-    val dirty: Boolean get() = document != saved
+    val dirty: Boolean get() = document != saved || view.groups.changed
 
     // A part not evaluated yet, as one just added is until its result comes: nothing in it is known.
     private val unevaluated by lazy { PartResult(Part(), emptyList(), Evaluator().evaluate(Part()), Scene(emptyList())) }
@@ -255,7 +257,7 @@ class Session(
         if (passing) show(document)
     }
 
-    val view = PartView(this)
+    val view = PartView(this).also { it.groups.load(document.groups) }
 
     private var past: List<Step> by mutableStateOf(emptyList())
     private var future: List<Step> by mutableStateOf(emptyList())
@@ -295,6 +297,7 @@ class Session(
             loading = null
             // An assembly, parts held by joints, opens looked at whole, every part's faces to pick, as other systems open one.
             if (opened.parts.size > 1 && opened.joints.isNotEmpty()) view.enterPart(null)
+            view.findGroups()
             view.framedOnce()
         }
     }
@@ -340,8 +343,8 @@ class Session(
         return words
     }
 
-    /** Undoes the last [steps] edits, as many as there are at most. */
-    fun undo(steps: Int = 1) {
+    /** Undoes the last [steps] edits, as many as there are at most; [forget]ting them, none is left to redo, as if never made. */
+    fun undo(steps: Int = 1, forget: Boolean = false) {
         linkOffer = null
         // Undo first takes back a tool still open, as Escape would.
         if (inTool) return cancelTool()
@@ -349,6 +352,7 @@ class Session(
         val back = past.takeLast(count)
         future = (future + here + back.drop(1).reversed()).takeLast(HISTORY)
         past = past.dropLast(count)
+        if (forget) future = future.dropLast(count)
         go(back.first())
     }
 
@@ -362,6 +366,15 @@ class Session(
         future = future.dropLast(count)
         go(ahead.last())
     }
+
+    /** How many edits there are to undo. */
+    internal val historyLength: Int get() = past.size
+
+    /**
+     * How many edits there were to undo as the operation open in its own context was opened, or before it was made where
+     * it opened as it was made: Cancel takes the history back there. Null while none is open.
+     */
+    internal var operationFrom: Int? = null
 
     // What was hidden first, so the evaluation of the document lets go of what it no longer has.
     private fun go(step: Step) {
@@ -472,6 +485,7 @@ class Session(
     /** Marks the document as it is now as saved, in the file [title] at [place]. */
     fun markSaved(title: String, place: String?) {
         saved = document
+        view.groups.changed = false
         this.title = title
         this.place = place
     }
@@ -584,12 +598,18 @@ class Session(
 
     /**
      * [body]'s mesh for the view, and why any face of it, made by [feature], could not be meshed: such a face is left out of
-     * the view, the rest drawn, and the window goes on, where one face the mesher refuses once stopped it.
+     * the view, the rest drawn, and the window goes on, where one face the mesher refuses once stopped it. A mesh that
+     * is [passing], a step of a drag's, takes a flat face's from [previous] with the triangles round what changed made again.
      */
-    private fun meshOf(body: Body, feature: FeatureId? = null, previous: BodyMesh? = null): Pair<BodyMesh, List<Problem>> {
+    private fun meshOf(
+        body: Body,
+        feature: FeatureId? = null,
+        previous: BodyMesh? = null,
+        passing: Boolean = false,
+    ): Pair<BodyMesh, List<Problem>> {
         // A mesher of its own: bodies are meshed at once on several threads, and a mesher keeps what it works on.
         val tessellator = Tessellator(CHORD_TOLERANCE, tasks = SideBySide)
-        return when (val whole = tessellator.mesh(body, previous)) {
+        return when (val whole = tessellator.mesh(body, previous, passing)) {
             is Outcome.Done -> whole.value to emptyList()
             is Outcome.Failed -> {
                 val faces = body.faces.map { face -> face to tessellator.mesh(Body(listOf(face))) }
@@ -618,7 +638,7 @@ class Session(
         val start = TimeSource.Monotonic.markNow()
         val parts = next.parts.mapIndexed { index, part ->
             val kept = previous?.parts?.get(part.id)?.takeIf {
-                it.part == part && it.shared == next.parameters && it.colours == index && (dragging || it.evaluation.inOrder)
+                it.part == part && it.shared == next.parameters && it.colours == index && (dragging || it.atRest)
             }
             part.id to (kept ?: evaluatePart(next, part, index, dragging, previous?.parts?.get(part.id)))
         }.toMap()
@@ -643,7 +663,9 @@ class Session(
         val making = TimeSource.Monotonic.markNow()
         val evaluated = evaluator.evaluate(document, part.id, dragging)
         val made = making.elapsedNow()
-        val before = previous?.meshes?.byBody.orEmpty()
+        val meshed = previous?.meshes?.byBody.orEmpty()
+        // A mesh a step of a drag patched is shown for no volume once the drag is over.
+        val before = if (dragging) meshed else meshed.filterValues { !it.first.passing }
         val kept = previous?.meshes?.sources.orEmpty()
         // What is meshed anew: each body moved from another as that other, once, and each other body itself; all of it
         // at once, on as many processors as the platform has, each body on its own.
@@ -661,7 +683,7 @@ class Session(
         // A body an edit made anew keeps the meshes of the faces the edit left as they were.
         val was = previous?.evaluation?.bodies.orEmpty()
         val meshedPlain = inParallel(plain) { (id, body) ->
-            (body to meshOf(body, id.creator, was[id]?.let { before[it]?.first })).also { counted() }
+            (body to meshOf(body, id.creator, was[id]?.let(meshed::get)?.first, dragging)).also { counted() }
         }.toMap()
         bodiesMeshed += sourcesWanted.size + plain.size
         val sources = HashMap<Body, BodyMesh>()
@@ -719,6 +741,8 @@ class Session(
         /** How long evaluating the part took, its meshing apart. */
         internal val making: Duration = Duration.ZERO,
     ) {
+        /** Whether this is the part as opening the document shows it: every step in its order, and no mesh a step of a drag patched. */
+        internal val atRest: Boolean get() = evaluation.inOrder && meshes.byBody.values.none { it.first.passing }
         internal val inPlace = HashMap<ElementId, Scene>()
         internal val inOperation = HashMap<FeatureId, Scene>()
         internal val tools = HashMap<FeatureId, SceneBody>()

@@ -7,6 +7,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dittocad.model.document.PartId
+import dittocad.model.document.SavedGroup
+import dittocad.model.document.SavedPick
 
 /** A selection kept under a number to pick again (docs/ux-standards.md §7), and the name the user gave it, if any. */
 data class SelectionGroup(val picked: Selection, val name: String? = null)
@@ -22,10 +24,43 @@ class SelectionGroups {
     // The group last selected or set, shown for as long as the selection is still what it holds.
     internal var chosen: Int? by mutableStateOf(null)
 
+    // The groups the document was saved with, by part, until each part's model is made and they are found in it.
+    private var pending: Map<PartId, List<SavedGroup>> = emptyMap()
+
+    /** Whether a group was set, emptied or named since the document was opened or saved. */
+    var changed: Boolean by mutableStateOf(false)
+        internal set
+
+    /** Takes the groups [saved] with the document, to find in each part once its model is made. */
+    internal fun load(saved: List<SavedGroup>) {
+        pending = saved.groupBy { it.part }
+    }
+
+    /** Whether [part] has saved groups still to find in its model. */
+    internal fun waiting(part: PartId): Boolean = part in pending
+
+    /** Finds [part]'s saved groups through [found], their picks in its model now; a group none of which is there goes. */
+    internal fun find(part: PartId, found: (List<SavedPick>) -> Selection) {
+        val waiting = pending[part] ?: return
+        pending = pending - part
+        waiting.forEach { group ->
+            found(group.picks).takeIf { it != Selection.Empty }?.let {
+                held =
+                    held + (part to (of(part) + (group.number to SelectionGroup(it, group.name))))
+            }
+        }
+    }
+
+    /** Every group as the document keeps it: those found, and those of parts whose model was never made. */
+    fun saved(): List<SavedGroup> = held.flatMap { (part, groups) ->
+        groups.map { (number, group) -> SavedGroup(part, number, group.name, group.picked.savedPicks()) }
+    } + pending.values.flatten()
+
     /** [part]'s groups by number. */
     fun of(part: PartId): Map<Int, SelectionGroup> = held[part].orEmpty()
 
-    internal fun put(part: PartId, number: Int, group: SelectionGroup?) {
+    internal fun put(part: PartId, number: Int, group: SelectionGroup?, byUser: Boolean = true) {
+        if (byUser) changed = true
         val groups = of(part).let { if (group == null) it - number else it + (number to group) }
         held = if (groups.isEmpty()) held - part else held + (part to groups)
     }
@@ -34,7 +69,11 @@ class SelectionGroups {
     internal fun follow(part: PartId, again: (Selection) -> Selection) {
         of(part).forEach { (number, group) ->
             val picked = again(group.picked)
-            if (picked != group.picked) put(part, number, if (picked == Selection.Empty) null else group.copy(picked = picked))
+            if (picked !=
+                group.picked
+            ) {
+                put(part, number, if (picked == Selection.Empty) null else group.copy(picked = picked), byUser = false)
+            }
         }
     }
 
@@ -143,3 +182,15 @@ private fun rowsOf(selection: Selection): List<Selection>? = when (selection) {
 }
 
 private const val SELECTION = "Selection"
+
+/** The document as it is saved: with the selection groups the view keeps. */
+fun Session.saving(): dittocad.model.document.Document = document.copy(groups = view.groups.saved())
+
+/** Finds the selection groups of the part being edited, as the document was saved with them, in its model now. */
+internal fun PartView.findGroups() {
+    if (!groups.waiting(session.active)) return
+    val scene = shown
+    if (drawing.every.isEmpty()) return
+    val pickables by lazy { Pickables(scene) }
+    groups.find(session.active) { picks -> selectionOf(picks, scene) { pickables } }
+}

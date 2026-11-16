@@ -13,10 +13,12 @@ import androidx.compose.ui.platform.LocalDensity
 import de.fabmax.kool.KoolConfigWasm
 import de.fabmax.kool.createContext
 import de.fabmax.kool.pipeline.backend.webgpu.RenderBackendWebGpu
+import de.fabmax.kool.pipeline.backend.webgpu.WgpuWork
 import de.fabmax.kool.platform.WasmContext
 import dittocad.render.FrameKey
 import dittocad.render.ModelView
 import dittocad.render.emptied
+import dittocad.render.warmUpFrames
 import dittocad.ui.ModelSurface
 import dittocad.viewport.ModelFrame
 import kotlinx.browser.document
@@ -31,6 +33,21 @@ private const val CANVAS = "dittocad-model"
 
 /** The canvas's attribute that counts the frames presented. */
 private const val PRESENTS = "data-presents"
+
+/**
+ * The canvas's attributes that count the GPU's work, read by the browser checks: pipelines and shader modules compiled,
+ * buffer uploads and their bytes, the bodies' draws a frame, and the lines held and drawn (as the culling counted them).
+ */
+private const val PIPELINES = "data-pipelines"
+private const val SHADER_MODULES = "data-shader-modules"
+private const val UPLOADS = "data-uploads"
+private const val UPLOAD_BYTES = "data-upload-bytes"
+private const val BODY_DRAWS = "data-body-draws"
+private const val LINES_HELD = "data-lines-held"
+private const val LINES_DRAWN = "data-lines-drawn"
+
+/** The canvas's attribute set once the warm-up frames are drawn. */
+private const val WARMED = "data-warmed"
 
 /** Whether this browser has WebGPU. */
 @OptIn(ExperimentalWasmJsInterop::class)
@@ -76,6 +93,9 @@ internal class WebSurface : ModelSurface {
     private var scheduled = false
     private var drawing = false
 
+    /** Whether the lines drawn are being read back from the GPU. */
+    private var counting = false
+
     /** How many frames have been presented since the page opened. */
     var presents = 0
         private set
@@ -87,6 +107,31 @@ internal class WebSurface : ModelSurface {
         // The body's own background would be painted over a canvas under its content: the page's shows instead.
         body.style.background = "transparent"
         body.appendChild(canvas)
+    }
+
+    /**
+     * Draws the warm-up frames ([warmUpFrames]) at the next animation frame, before any model's: under the start page,
+     * where nothing of them shows, so a model's first picture waits for no pipeline to compile.
+     */
+    fun warmUp() {
+        if (drawing) return
+        drawing = true
+        window.requestAnimationFrame { time ->
+            scope.launch {
+                try {
+                    val made = context ?: start()
+                    warmUpFrames().forEach { frame ->
+                        checkNotNull(view).show(frame)
+                        made.renderOnce(time)
+                    }
+                    canvas.setAttribute(WARMED, "true")
+                    counted(made)
+                } finally {
+                    drawing = false
+                    if (latest?.let { FrameKey(it) != presented } == true) schedule()
+                }
+            }
+        }
     }
 
     override fun draw(canvas: org.jetbrains.skia.Canvas, frame: ModelFrame, ready: () -> Unit) {
@@ -141,6 +186,31 @@ internal class WebSurface : ModelSurface {
         }
         // Read by the browser checks: how many frames the GPU has presented.
         canvas.setAttribute(PRESENTS, presents.toString())
+        counted(made)
+    }
+
+    /** Writes the GPU's work so far on the canvas, for the browser checks; the lines drawn once read back. */
+    private fun counted(made: WasmContext) {
+        val backend = made.backend as RenderBackendWebGpu
+        val work: WgpuWork = backend.work
+        val model = checkNotNull(view)
+        canvas.setAttribute(PIPELINES, backend.pipelineManager.pipelinesMade.toString())
+        canvas.setAttribute(SHADER_MODULES, backend.pipelineManager.shaderModulesMade.toString())
+        canvas.setAttribute(UPLOADS, work.bufferUploads.toString())
+        canvas.setAttribute(UPLOAD_BYTES, work.bufferUploadBytes.toString())
+        canvas.setAttribute(BODY_DRAWS, model.bodyDraws.toString())
+        canvas.setAttribute(LINES_HELD, model.linesHeld.toString())
+        // Read back with a frame after this one: one reading at a time.
+        if (!counting) {
+            counting = true
+            scope.launch {
+                try {
+                    canvas.setAttribute(LINES_DRAWN, model.linesDrawn().toString())
+                } finally {
+                    counting = false
+                }
+            }
+        }
     }
 
     private suspend fun start(): WasmContext {

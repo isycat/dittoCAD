@@ -71,6 +71,20 @@ class BlendSizesTest {
     }
 
     @Test
+    fun turningTheViewFindsABlendsHandlesOnce() {
+        val chamfer = blended(BlendShape.CHAMFER, "2 mm")
+        session.view.select(Selection.Feature(chamfer.id))
+        val start = session.view.camera
+        val first = checkNotNull(handlesShown(session)).second
+        val found = madeHandlesFound.count
+        repeat(TURNS) { step ->
+            session.view.camera = start.orbited(STEP * (step + 1), 0.0)
+            assertEquals(first.size, checkNotNull(handlesShown(session)).second.size, "handles at turn $step")
+        }
+        assertEquals(found, madeHandlesFound.count, "handles found again as the view turned")
+    }
+
+    @Test
     fun aFilletShowsItsRadiusFromItsAxisOutToTheFaceDrivenByTheBlend() {
         val fillet = blended(BlendShape.FILLET, "3 mm")
         val size = sizesOf(fillet).single()

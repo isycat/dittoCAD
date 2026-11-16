@@ -68,13 +68,14 @@ private fun seeThroughIn(scene: Scene, clear: Set<String>, marks: MutableList<Ma
 }
 
 // What is picked and pointed at: a light violet of the accent's family, lighter than the default body colour (#7AA2D2)
-// and of another hue, so a lit face stands out from its neighbours; its edges are drawn more strongly than its fill.
+// and of another hue, so a lit face stands out from its neighbours. Its edges are marked more than its fill, from near
+// black towards the violet, and stay darker than the fill, so its outline still shows over its own lit face.
 private val HIGHLIGHT = Rgb(0xD4, 0xBB, 0xFF)
 private const val PICKED = 0.6
 private const val HOVERED = 0.35
 private const val PICKED_AND_HOVERED = 0.72
-private const val PICKED_EDGES = 1.0
-private const val HOVERED_EDGES = 0.8
+private const val PICKED_EDGES = 0.65
+private const val HOVERED_EDGES = 0.5
 
 // A volume, element or part picked whole: lightly, so it reads shaded as it is.
 private const val WHOLE = 0.3

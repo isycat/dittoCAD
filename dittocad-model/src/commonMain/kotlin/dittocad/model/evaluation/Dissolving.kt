@@ -23,7 +23,6 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
-import dittocad.model.document.SphereFeature
 import dittocad.model.document.SweepFeature
 import dittocad.model.document.TurnAxis
 import dittocad.model.document.VolumePlacement
@@ -53,7 +52,6 @@ internal fun FeatureDefinition.movedBy(by: List<String>): FeatureDefinition = wh
         this
     }
     is CodeFeature -> copy(origin = plus(origin, by))
-    is SphereFeature -> copy(origin = plus(origin, by))
     is ConstructionFeature -> copy(datum = datum.movedBy(by))
     is SketchFeature -> sketch.takeIf { listOf(it.on, it.face, it.faceLink, it.parent, it.fixed).all { place -> place == null } }
         ?.let { copy(sketch = it.copy(origin = plus(it.origin, by))) } ?: this

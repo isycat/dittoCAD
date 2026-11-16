@@ -202,6 +202,7 @@ internal fun measuredBetween(constraint: SketchConstraint, sketch: SketchDefinit
         is SketchConstraint.HorizontalDistance -> between(constraint.a, constraint.b)?.let { (a, b) -> a to Vec2(b.x, a.y) }
         is SketchConstraint.VerticalDistance -> between(constraint.a, constraint.b)?.let { (a, b) -> a to Vec2(a.x, b.y) }
         is SketchConstraint.Offset -> offsetBetween(constraint, sketch, solved)
+        is SketchConstraint.PointGap, is SketchConstraint.CurveGap -> Nearest.ofGap(constraint, sketch, solved)
         else -> null
     }
 }
@@ -256,6 +257,8 @@ fun shownAtOf(constraint: SketchConstraint): ShownAt? = when (constraint) {
     is SketchConstraint.Radius -> constraint.shownAt
     is SketchConstraint.Angle -> constraint.shownAt
     is SketchConstraint.Offset -> constraint.shownAt
+    is SketchConstraint.PointGap -> constraint.shownAt
+    is SketchConstraint.CurveGap -> constraint.shownAt
     else -> null
 }
 
@@ -267,6 +270,8 @@ fun shownAt(constraint: SketchConstraint, at: ShownAt): SketchConstraint = when 
     is SketchConstraint.Radius -> constraint.copy(shownAt = at)
     is SketchConstraint.Angle -> constraint.copy(shownAt = at)
     is SketchConstraint.Offset -> constraint.copy(shownAt = at)
+    is SketchConstraint.PointGap -> constraint.copy(shownAt = at)
+    is SketchConstraint.CurveGap -> constraint.copy(shownAt = at)
     else -> constraint
 }
 

@@ -127,10 +127,12 @@ fun Session.constrainOrArm(kind: ConstraintKind, feature: FeatureId) {
     }
 }
 
-/** Adds the constraint the armed tool's picks in sketch [feature] make, if they make one. */
-fun Session.constrainArmed(feature: FeatureId) {
-    val kind = view.sketch.arming ?: return
-    SketchCommands.constraintFor(kind, this, feature)?.let { constrain(feature, it) }
+/** Adds the constraint the armed tool's picks in sketch [feature] make; true where they made one. */
+fun Session.constrainArmed(feature: FeatureId): Boolean {
+    val kind = view.sketch.arming ?: return false
+    val made = SketchCommands.constraintFor(kind, this, feature) ?: return false
+    constrain(feature, made)
+    return true
 }
 
 private val DIVIDER = 28.dp

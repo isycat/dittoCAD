@@ -52,12 +52,10 @@ internal object ConstructionPicks {
         return Datum.ThroughPoints(points.map(::written))
     }
 
-    /** The line along straight [edge], running both ways from its start, where it runs along one of the model's axes. */
-    fun lineAlong(edge: dittocad.kernel.topology.Edge): Datum? {
+    /** The line along straight [edge] from its start, in whatever direction it runs, running as [runs] says. */
+    fun lineAlong(edge: dittocad.kernel.topology.Edge, runs: Direction = Direction.BOTH): Datum? {
         if (edge.curve !is Line) return null
-        val (start, end) = edge.startVertex.position to edge.endVertex.position
-        val axis = axisAlong(end - start) ?: return null
-        return Datum.Line(axis, written(start), Direction.BOTH)
+        return lineAt(edge.startVertex.position, edge.endVertex.position - edge.startVertex.position, runs)
     }
 
     /** The line through [point] along Z, running both ways; its axis is chosen in the inspector. */
@@ -66,13 +64,12 @@ internal object ConstructionPicks {
     /** A point at [point]. */
     fun pointAt(point: Vec3): Datum = Datum.Point(written(point))
 
-    /** The point midway between the two corners [session] has picked, or along the one straight edge it has; null otherwise. */
+    /** The point midway between the two points [session] has picked, or along the one straight edge it has; null otherwise. */
     fun midpointOf(session: Session): Vec3? = when (val picked = session.view.selection) {
-        is Selection.Vertices -> picked.vertices.takeIf { it.size == 2 }?.let { (a, b) -> (a.vertex.position + b.vertex.position) / 2.0 }
         is Selection.Edges -> picked.edges.singleOrNull()?.edge?.takeIf { it.curve is Line }?.let {
             (it.startVertex.position + it.endVertex.position) / 2.0
         }
-        else -> null
+        else -> session.constructionInputs().takeIf { it.only(points = 2) }?.points?.let { (a, b) -> (a + b) / 2.0 }
     }
 
     /** The centre of the one round face or circle or arc edge [session] has picked; null otherwise. */
@@ -82,15 +79,13 @@ internal object ConstructionPicks {
         else -> null
     }
 
-    /** The centroid of the three or more corners [session] has picked, or of the faces, by area; null otherwise. */
+    /** The centroid of the three or more points [session] has picked, or of the faces, by area; null otherwise. */
     fun centroidOf(session: Session): Vec3? = when (val picked = session.view.selection) {
-        is Selection.Vertices -> picked.vertices.map { it.vertex.position }.takeIf { it.size >= THREE }?.let { points ->
-            points.fold(Vec3.ZERO, Vec3::plus) / points.size.toDouble()
-        }
         is Selection.Faces -> picked.faces.takeIf { faces ->
             faces.size > 1 || faces.single().let(::roundOf) == null
         }?.let { faces -> dittocad.ui.centroidOf(faces) }
-        else -> null
+        else -> session.constructionInputs().takeIf { it.others == 0 && it.lines.isEmpty() && it.planes.isEmpty() }?.points
+            ?.takeIf { it.size >= THREE }?.let { points -> points.fold(Vec3.ZERO, Vec3::plus) / points.size.toDouble() }
     }
 
     /**
@@ -98,16 +93,8 @@ internal object ConstructionPicks {
      * running both ways, along any direction; null where two planes are not all that is picked,
      * or they are parallel.
      */
-    fun lineWhereMeet(session: Session): Datum? = planesPicked(session)?.takeIf { it.size == 2 }?.let { (a, b) -> meeting(a, b) }
-
-    // The frames of the flat faces and construction planes picked, where nothing else is.
-    private fun planesPicked(session: Session): List<Frame>? {
-        val picks = session.view.selection.picks
-        val faces = picks.faces.map { (it.face.surface as? Plane)?.frame }
-        val datums = session.pickedDatums().map { (session.evaluation.datums[it] as? DatumGeometry.Plane)?.frame }
-        val frames = faces + datums
-        return frames.filterNotNull().takeIf { picks.edges.isEmpty() && picks.vertices.isEmpty() && it.size == frames.size }
-    }
+    fun lineWhereMeet(session: Session): Datum? =
+        session.constructionInputs().takeIf { it.only(planes = 2) }?.planes?.let { (a, b) -> meeting(a, b) }
 
     // The line where the planes of [a] and [b] meet, along any direction; null where they are parallel.
     private fun meeting(a: Frame, b: Frame): Datum? {
@@ -116,34 +103,12 @@ internal object ConstructionPicks {
         val square = along dot along
         if (square <= ON_ONE_LINE) return null
         val point = ((nb * (na dot a.origin) - na * (nb dot b.origin)) cross along) / square
-        // Along X, Y or Z, a line placed by its point; slanted, a line fixed along its direction by numbers.
-        return axisAlong(along)?.let { Datum.Line(it, written(point), Direction.BOTH) } ?: along.normalized().let { unit ->
-            Datum.FixedLine(listOf(point.x, point.y, point.z), listOf(unit.x, unit.y, unit.z))
-        }
+        return lineAt(point, along, Direction.BOTH)
     }
 
-    /** The model's plane square to [normal], where [normal] runs along an axis. */
-    private fun parallelTo(normal: Vec3): SketchPlane? = when (axisAlong(normal)) {
-        Axis.Z -> SketchPlane.XY
-        Axis.Y -> SketchPlane.XZ
-        Axis.X -> SketchPlane.YZ
-        null -> null
-    }
-
-    /** The model's axis [direction] runs along, either way. */
-    private fun axisAlong(direction: Vec3): Axis? {
-        val unit = direction.normalized()
-        return listOf(Axis.X to unit.x, Axis.Y to unit.y, Axis.Z to unit.z).firstOrNull { abs(abs(it.second) - 1) <= ALONG }?.first
-    }
-
-    /** [point]'s coordinates, written as a length each, as a drag writes one. */
-    private fun written(point: Vec3): List<String> =
-        listOf(point.x, point.y, point.z).map { Units.written.length(if (it == 0.0) 0.0 else it) }
-
-    // How far, in millimetres, a slanted face's second and third points lie from its corner; how near an axis a
-    // direction runs along it; how near a line three points lie on it, as a share of their spread.
+    // How far, in millimetres, a slanted face's second and third points lie from its corner; how near a line three
+    // points lie on it, as a share of their spread.
     private const val STEP = 10.0
-    private const val ALONG = 1e-9
     private const val ON_ONE_LINE = 1e-9
     private const val THREE = 3
 }
@@ -182,3 +147,46 @@ internal fun Session.pickedFace(): FaceKey? = (view.selection as? Selection.Face
 internal fun Session.pickedEdge(): dittocad.kernel.topology.Edge? = (view.selection as? Selection.Edges)?.edges?.singleOrNull()?.edge
 
 internal fun Session.pickedPoints(): List<Vec3> = (view.selection as? Selection.Vertices)?.vertices?.map { it.vertex.position }.orEmpty()
+
+/** The line through [point] along [direction], running as [runs] says: by its axis where it runs along one, else fixed by numbers. */
+internal fun lineAt(point: Vec3, direction: Vec3, runs: Direction): Datum {
+    val unit = direction.normalized()
+    return axisAlong(unit)?.let { axis ->
+        val against = listOf(unit.x, unit.y, unit.z)[axis.ordinal] < 0
+        Datum.Line(axis, written(point), if (runs == Direction.ALONG && against) Direction.AGAINST else runs)
+    } ?: Datum.FixedLine(listOf(point.x, point.y, point.z), listOf(unit.x, unit.y, unit.z), runs)
+}
+
+/** The plane through [point] square to [normal]: one of the model's planes where it is square to an axis. */
+internal fun planeWithNormal(point: Vec3, normal: Vec3): Datum? {
+    if (normal.length <= ALONG) return null
+    val unit = normal.normalized()
+    parallelTo(unit)?.let { return Datum.Plane(it, written(point)) }
+    val across = (if (abs(unit.x) < ACROSS) Vec3.X else Vec3(0.0, 1.0, 0.0)).let { (it - unit * (it dot unit)).normalized() }
+    val up = unit cross across
+    return Datum.ThroughPoints(listOf(point, point + across * STEP_ACROSS, point + up * STEP_ACROSS).map(::written))
+}
+
+/** The model's plane square to [normal], where [normal] runs along an axis. */
+private fun parallelTo(normal: Vec3): SketchPlane? = when (axisAlong(normal)) {
+    Axis.Z -> SketchPlane.XY
+    Axis.Y -> SketchPlane.XZ
+    Axis.X -> SketchPlane.YZ
+    null -> null
+}
+
+/** The model's axis [direction] runs along, either way. */
+private fun axisAlong(direction: Vec3): Axis? {
+    val unit = direction.normalized()
+    return listOf(Axis.X to unit.x, Axis.Y to unit.y, Axis.Z to unit.z).firstOrNull { abs(abs(it.second) - 1) <= ALONG }?.first
+}
+
+/** [point]'s coordinates, written as a length each, as a drag writes one. */
+private fun written(point: Vec3): List<String> = listOf(point.x, point.y, point.z).map { Units.written.length(if (it == 0.0) 0.0 else it) }
+
+// How near an axis a direction runs along it, and how long a direction is to run anywhere; how near an axis a direction
+// runs, as a cosine, before another axis is taken to lie across it; how far, in millimetres, a plane's second and third
+// points lie from its first.
+private const val ALONG = 1e-9
+private const val ACROSS = 0.9
+private const val STEP_ACROSS = 10.0

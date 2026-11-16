@@ -10,10 +10,12 @@ import dittocad.model.document.Conversions
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
-import dittocad.model.document.SphereFeature
+import dittocad.model.document.SolidShape
+import dittocad.model.document.sphere
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import kotlin.math.PI
@@ -38,7 +40,7 @@ class SphereTest {
 
     @Test
     fun aSphereStandsAtItsCentreWithItsVolume() {
-        val (part, id) = Part().adding("ball", SphereFeature("10 mm", listOf("5 mm", "0 mm", "-2 mm")))
+        val (part, id) = Part().adding("ball", sphere("10 mm", listOf("5 mm", "0 mm", "-2 mm")))
         val body = evaluate(part).bodies.getValue(BodyId.of(id))
         assertNear(ball(10.0), MassProperties.of(body).volume, "volume")
         val points = body.faces.flatMap { face -> face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) } }
@@ -48,27 +50,45 @@ class SphereTest {
     @Test
     fun aSphereCutAtABlocksCornerTakesAnEighthOfItself() {
         val (block, _) = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm"))
-        val (part, _) = block.adding("hollow", SphereFeature("10 mm", operation = Operation.Cut()))
+        val (part, _) = block.adding("hollow", sphere("10 mm", operation = Operation.Cut()))
         val left = MassProperties.of(evaluate(part).bodies.getValue(BodyId("F1"))).volume
         assertNear(40.0 * 30.0 * 20.0 - ball(10.0) / 8, left, "block less the corner's eighth")
     }
 
     @Test
     fun aSphereIsWrittenAsAScriptAndReadBackTheSame() {
-        val sphere = SphereFeature("12 mm", listOf("1 mm", "2 mm", "3 mm"))
-        val (part, id) = Part().adding("ball", sphere)
+        val made = sphere("12 mm", listOf("1 mm", "2 mm", "3 mm"))
+        val (part, id) = Part().adding("ball", made)
         val code = assertIs<Conversion.Converted>(Conversions(scripts).toCode(part.feature(id))).definition
         assertIs<CodeFeature>(code)
         assertTrue("sphere(12.mm).move(1.mm, 2.mm, 3.mm)" in code.source, code.source)
         assertNear(ball(12.0), MassProperties.of(evaluate(Part().adding("ball", code).first).bodies.values.single()).volume, "script")
         val back = assertIs<Conversion.Converted>(Conversions(scripts).toVisual(code, emptyMap())).definition
-        assertEquals(sphere, back)
+        assertEquals(made, back)
     }
 
     @Test
     fun aSphereIsSavedAndReadBack() {
-        val part = Part().adding("ball", SphereFeature("7.5 mm")).first
+        val part = Part().adding("ball", sphere("7.5 mm")).first
         val read = DocumentFormat.decode(DocumentFormat.encode(Document.of(part)))
         assertEquals(part.features, read.parts.single().features)
+    }
+
+    @Test
+    fun aSphereOfAFileFromBeforeIsReadAsASolidMadeAsASphere() {
+        val part = Part().adding("ball", sphere("7.5 mm", listOf("1 mm", "0 mm", "0 mm"), Operation.Cut())).first
+        val now = DocumentFormat.encode(Document.of(part))
+        val solid = Regex(""""kind": ?"imported"""")
+        assertTrue(solid.containsMatchIn(now), now)
+        // As format 83 wrote it: a kind of its own, its radius on the definition.
+        val before = now.replace(Regex(""""version": ?\d+"""), """"version": 83""")
+            .replace(solid, """"kind": "sphere"""")
+            .replace(Regex(""""shape": ?\{[^}]*\}"""), """"radius": "7.5 mm"""")
+        assertTrue(""""shape"""" !in before, before)
+        val read = DocumentFormat.decode(before).parts.single().features.single().definition
+        val folded = assertIs<ImportedFeature>(read)
+        assertEquals(SolidShape.Sphere("7.5 mm"), folded.shape)
+        assertEquals(listOf("1 mm", "0 mm", "0 mm"), folded.origin)
+        assertIs<Operation.Cut>(folded.operation)
     }
 }

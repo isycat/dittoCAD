@@ -30,38 +30,51 @@ enum class ToolHandle(val title: String) { MOVE("Move"), ROTATE("Rotate"), SCALE
  * the drag sets that origin, as the handle always has. [placing] is the maker whose placement it shows; the others are
  * set the same. [handle] is the handle it shows; a drag of that handle, a value typed in the inspector or a point
  * snapped to edits the same placement. While [settingPivot], the next place clicked on the model is where the handle
- * stands, nothing moved; while [pointing], the next two are a point and where it goes.
+ * stands, nothing moved; while [pointing], the next two are a point and where it goes. [picked] is what was selected
+ * as it opened: a move handle dragged stays shown on it, whatever is picked after.
  */
-class MoveTool(val bodies: List<BodyId>, placing: FeatureId?, handle: ToolHandle) {
+class MoveTool(bodies: List<BodyId>, placing: FeatureId?, handle: ToolHandle, val picked: Selection = Selection.Empty) {
+    /** What it moves: the volumes picked as it opened, then those picked while it is open. */
+    var bodies: List<BodyId> by mutableStateOf(bodies)
+
     var placing: FeatureId? by mutableStateOf(placing)
     var handle: ToolHandle by mutableStateOf(handle)
-    var settingPivot: Boolean by mutableStateOf(false)
+
+    /** What it waits for a click on the model to pick, if anything: a centre, an axis, or a point and where it goes. */
+    var waitingFor: Waiting? by mutableStateOf(null)
+
+    /** Whether it waits for a place to stand its handle on, the centre it scales about and the middle it rotates through. */
+    val settingPivot: Boolean get() = waitingFor == Waiting.CENTRE
 
     /** The features that made [bodies], whose placements it sets. */
-    val makers: List<FeatureId> = bodies.map { it.creator }.distinct()
+    val makers: List<FeatureId> get() = bodies.map { it.creator }.distinct()
 
     /** Whether point to point waits for the point to move, then, once it is picked, [from], for where it goes. */
-    var pointing: Boolean by mutableStateOf(false)
+    val pointing: Boolean get() = waitingFor == Waiting.POINTS
     var from: Vec3? by mutableStateOf(null)
 
     /** While a place is waited for, where a click would pick it, and what it is on. */
     var aimed: Pair<Vec3, Snapped>? by mutableStateOf(null)
 
-    /** Whether a click on the model is waited for: a pivot, or a point and where it goes. */
-    val waiting: Boolean get() = settingPivot || pointing
+    /** Whether a click on the model is waited for. */
+    val waiting: Boolean get() = waitingFor != null
+}
+
+/** What the move tool can wait for a click on the model to pick. */
+enum class Waiting {
+    /** The centre it scales about, where its handle stands. */
+    CENTRE,
+
+    /** The line it rotates about: an edge, a round face's axis or a construction line. */
+    AXIS,
+
+    /** A point, then where it goes. */
+    POINTS,
 }
 
 /** The volumes [selection] stands for that a move can carry: its own volumes, none of a tool's, all of this part's. */
 internal fun Session.movableBodies(selection: Selection = view.selection): List<BodyId> =
     view.bodiesOf(selection).filter { toolOf(it.value) == null && it in evaluation.bodies }.sorted()
-
-/** Whether the move tool can open on what is picked, or is open. */
-internal fun Session.canMove(): Boolean =
-    view.tool != null || (!inTool && view.sketch.feature == null && (movableBodies().isNotEmpty() || twoPointsPicked() != null))
-
-/** The two points picked, for point to point, where the first is on a volume a move can carry. */
-private fun Session.twoPointsPicked(): Pair<VertexKey, VertexKey>? = (view.selection as? Selection.Vertices)?.vertices
-    ?.takeIf { it.size == 2 && BodyId(it[0].body) in movableBodies(Selection.Body(BodyId(it[0].body))) }?.let { it[0] to it[1] }
 
 /**
  * Opens the move tool on what is picked, showing [handle], its handle standing at the middle of the volumes; with it
@@ -94,7 +107,7 @@ private fun Session.openOnPicked(handle: ToolHandle) {
 internal fun Session.openOriginMove() {
     if (view.tool != null || inTool) return
     toolEdit.open()
-    view.tool = MoveTool(movableBodies(), null, ToolHandle.MOVE)
+    view.tool = MoveTool(movableBodies(), null, ToolHandle.MOVE, picked = view.selection)
 }
 
 /**

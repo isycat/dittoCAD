@@ -39,8 +39,21 @@ sealed interface SketchRelation {
 
     data class OnCircle(val point: Int, val centre: Int, val radius: Int) : SketchRelation
 
-    /** The line through [a] and [b] touches the circle around [centre], which lies to its left when [left], else to its right. */
-    data class Tangent(val a: Int, val b: Int, val centre: Int, val radius: Int, val left: Boolean) : SketchRelation
+    /**
+     * The line through [a] and [b] touches the circle around [centre], which lies to its left when [left], else to its
+     * right; with a [gap], it passes that far clear of it.
+     */
+    data class Tangent(val a: Int, val b: Int, val centre: Int, val radius: Int, val left: Boolean, val gap: Double = 0.0) : SketchRelation
+
+    /**
+     * The circles round [a] and [b], of radii [radiusA] and [radiusB] (a point where none), [gap] apart where nearest:
+     * outside each other, or where [inside], b's within a's; [a] and [b] one point where they are round one centre.
+     */
+    data class RoundGap(val a: Int, val radiusA: Int?, val b: Int, val radiusB: Int?, val gap: Double, val inside: Boolean) :
+        SketchRelation
+
+    /** [point] [distance] to the left of the line from [a] to [b], or to its right where not [left]. */
+    data class OnSide(val point: Int, val a: Int, val b: Int, val distance: Double, val left: Boolean) : SketchRelation
 
     data class Pinned(val point: Int, val at: Vec2) : SketchRelation
 
@@ -272,7 +285,11 @@ private class Term(val value: Double, val partials: List<Pair<Int, Double>>) {
         partials + other.partials.map { (coordinate, derivative) -> coordinate to -derivative },
     )
 
+    operator fun plus(other: Term) = Term(value + other.value, partials + other.partials)
+
     operator fun minus(constant: Double) = Term(value - constant, partials)
+
+    operator fun plus(constant: Double) = Term(value + constant, partials)
 
     operator fun times(scale: Double) = Term(value * scale, partials.map { (coordinate, derivative) -> coordinate to derivative * scale })
 }
@@ -300,8 +317,20 @@ private fun termsOf(relation: SketchRelation, c: Coordinates): List<Term> = when
         alongTerm(relation.p, relation.q, relation.a, relation.b, c),
     )
     is SketchRelation.OnCircle -> listOf(c.span(relation.centre, relation.point) - c.radius(relation.radius))
-    is SketchRelation.Tangent ->
-        listOf(sideTerm(relation.centre, relation.a, relation.b, c) - c.radius(relation.radius) * (if (relation.left) 1.0 else -1.0))
+    is SketchRelation.Tangent -> listOf(
+        sideTerm(relation.centre, relation.a, relation.b, c) -
+            (c.radius(relation.radius) + relation.gap) * (if (relation.left) 1.0 else -1.0),
+    )
+    is SketchRelation.RoundGap -> {
+        val a = relation.radiusA?.let(c::radius) ?: Term(0.0, emptyList())
+        val b = relation.radiusB?.let(c::radius) ?: Term(0.0, emptyList())
+        // Outside: the centres as far apart as both radii and the gap; inside: a's radius reaches b's round and the gap.
+        // Round one centre held so by another relation, the centres' span is left out: it has no slope where they meet.
+        val span = if (relation.a == relation.b) Term(0.0, emptyList()) else c.span(relation.a, relation.b)
+        listOf(if (relation.inside) a - b - span - relation.gap else span - (a + b) - relation.gap)
+    }
+    is SketchRelation.OnSide ->
+        listOf(sideTerm(relation.point, relation.a, relation.b, c) - (if (relation.left) relation.distance else -relation.distance))
     is SketchRelation.Angle -> listOf(
         angleTerm(relation.a to relation.b, relation.c to relation.d, c, parallel = true) * cos(relation.turn) -
             angleTerm(relation.a to relation.b, relation.c to relation.d, c, parallel = false) * sin(relation.turn),

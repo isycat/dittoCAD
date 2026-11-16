@@ -269,7 +269,10 @@ Every tool (move, rotate, scale, and those to come) behaves the same way (owner,
 - The move tool: M opens it with its arrows, R with its rings, S with its scale handle, on the volumes picked; Space
   switches from one to the next, the move as it was. The scale handle is an arrow from the pivot, up and out: dragged
   out it grows what it moves, the same every way about the pivot, in step with its length; in, it shrinks it. A ring dragged rotates about its axis through the pivot, by 5° steps (15° with Ctrl, 0.1° with Shift).
-  Set pivot stands the handle at the next place clicked on the model, moving nothing and linking nothing. Dragging the
+  Each has its own panel, titled Move, Rotate or Scale, with only its own fields: Move how far, and Point to point;
+  Rotate the axis, picked on the model with Pick axis (an edge, a round face's axis, a construction line) or X, Y or Z
+  through the middle of what moves, and the angle; Scale the factor and the centre, picked with Pick centre. The
+  centre picked stands the handle there, moving nothing and linking nothing. Dragging the
   move handle of something placed by its own origin opens the tool too, the drag setting that origin.
 - Moving, rotating or scaling is never an element: the tool edits where the volumes stand, the placement of the feature that made them, shown under
   Placement in its inspector and in the inspector of each volume it made. Nothing is added to the elements list; a

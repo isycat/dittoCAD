@@ -271,9 +271,9 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
 
     /** [session]'s document as a file in [form], a STEP file carrying the document where [withDocument]. */
     private suspend fun bytesOf(session: Session, form: FileForm, withDocument: Boolean): ByteArray = when (form) {
-        FileForm.PART -> DocumentFormat.encode(session.document).encodeToByteArray()
+        FileForm.PART -> DocumentFormat.encode(session.saving()).encodeToByteArray()
         FileForm.STEP, FileForm.STEPX ->
-            stepOf(session.document, session.title, embed = form == FileForm.STEPX || withDocument).encodeToByteArray()
+            stepOf(session.saving(), session.title, embed = form == FileForm.STEPX || withDocument).encodeToByteArray()
         FileForm.STL -> meshOf(session.document, session.title, MeshForm.STL)
         FileForm.THREE_MF -> meshOf(session.document, session.title, MeshForm.THREE_MF)
         // A part is never saved as a drawing: a DXF file opens as a part with no place, and holds one sketch.

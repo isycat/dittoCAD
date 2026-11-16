@@ -42,12 +42,14 @@ import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.contactWith
 import dittocad.kernel.topology.over
 import kotlin.math.abs
 import kotlin.math.sqrt
+import kotlin.math.ulp
 
 /**
  * How each face of a body takes a new surface: offset along its normal, or tilted to a draft. [distanceOf] is how far it
@@ -110,7 +112,11 @@ internal class Resurfacing(
     private val anew: Set<Edge> = emptySet(),
     private val going: () -> Boolean = { true },
     private val unsplit: Set<Vertex> = emptySet(),
+    began: Began? = null,
 ) {
+    /** What the body the move began on held, however many changes in how its faces meet lie between. */
+    private val given: Began by lazy { began ?: Began(whole) }
+
     /** The resolution the body is worked on at: a file's solid at its own, so that its looseness is not taken for the move's fault. */
     private val tolerance: Tolerance = asked.over(whole)
 
@@ -179,6 +185,10 @@ internal class Resurfacing(
      * face. An edge with such a corner at each end is given up for the one between the faces at its ends ([EdgeFlips]).
      */
     private val lost = HashMap<Vertex, FailureException>()
+
+    /** How near [end]'s moved corner an edge's curve ends: a file's loose corner that stays is held as loosely as the file held it. */
+    private fun reachOf(end: Vertex): Double =
+        maxOf(tolerance.linear * ENDS, given.loose[end]?.takeIf { vertices.getValue(end) === end } ?: 0.0)
 
     /** Whether the move leaves [face] on its surface. */
     private fun stays(face: Face): Boolean = surfaces.getValue(face) == face.surface
@@ -277,7 +287,7 @@ internal class Resurfacing(
 
     /** The move begun again on the body [change] makes. */
     private fun onward(change: Change): Resurfacing = change.made().let { (changed, made) ->
-        Resurfacing(changed, move, tolerance, rename, depth + 1, anew + made, going, keptWhole)
+        Resurfacing(changed, move, tolerance, rename, depth + 1, anew + made, going, keptWhole, given)
     }
 
     /** The corners edges closed to on the way to the body [onward] begins on, which are not split again there. */
@@ -581,8 +591,9 @@ internal class Resurfacing(
         val meets = { at: Vec3 -> on.all { abs(it.signedDistance(at)) <= tolerance.linear } }
         // Two of them may touch along a line, as a flat face along a cone, which the third crosses at the cone's point:
         // steps towards where all three meet stall beside that line, so the point is taken on it.
-        return settled(on, near).takeIf(meets) ?: onTouching(on, near)?.takeIf(meets)
+        val found = settled(on, near).takeIf(meets) ?: onTouching(on, near)?.takeIf(meets)
             ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "the faces round a corner do not meet at one point", listOf(near))
+        return within(found, near)
     }
 
     /** Gauss–Newton steps from [start] towards where [moved] all meet. */
@@ -635,7 +646,15 @@ internal class Resurfacing(
      * Gauss–Newton steps on the moved surfaces themselves.
      */
     private fun meeting(vertex: Vertex): Vec3 =
-        touching.corner(vertex, facesAt.getValue(vertex)) ?: meeting(facesAt.getValue(vertex), vertex.position)
+        within(touching.corner(vertex, facesAt.getValue(vertex)) ?: meeting(facesAt.getValue(vertex), vertex.position), vertex.position)
+
+    /**
+     * [found], where faces that met [near] now meet, if it can be told to lie on them as nearly as the tolerance asks.
+     * Faces a hair off parallel meet so far off that the numbers there are spaced wider than the tolerance: no corner
+     * is known to lie there, and none is made.
+     */
+    private fun within(found: Vec3, near: Vec3): Vec3 =
+        if (found.length.ulp > tolerance.linear) fail(FailureKind.UNSUPPORTED_GEOMETRY, UNMET, listOf(near)) else found
 
     /**
      * Where [three] faces of a corner that splits now meet, found from the corner they share, and whether the corner's
@@ -775,16 +794,29 @@ internal class Resurfacing(
         val staying = stays(a) && stays(b) && edge !in rejoined && edge !in anew
         val whereItWas = start === edge.startVertex && end === edge.endVertex
         // An edge a flip has left with a new corner ([EdgeFlips]) still spans to its old one, and is spanned anew.
-        if (staying && whereItWas && edge.endGap <= tolerance.linear) return edge
+        if (staying && whereItWas && rests(edge)) return edge
         val middle = edge.midpoint
         val (curve, from, to) = respanned(edge, a to b, start.position to end.position, staying)
         val (first, last) = if (edge in backwards) end to start else start to end
-        if (curve.point(from).distanceTo(first.position) > tolerance.linear * ENDS ||
-            curve.point(to).distanceTo(last.position) > tolerance.linear * ENDS
-        ) {
+        if (!ends(edge, curve, from to first.position, to to last.position)) {
             fail(FailureKind.UNSUPPORTED_GEOMETRY, "an edge's offset misses its corners' offsets", listOf(middle))
         }
         return Edge(curve, from, to, first, last)
+    }
+
+    /** Whether [edge], its faces and corners where they were, is kept as it is: one the move began with, or one that ends on its corners. */
+    private fun rests(edge: Edge): Boolean = edge.endGap <= tolerance.linear || edge in given.edges
+
+    /** Whether [curve] ends at the moved corners of [edge], [from] its start's and [to] its end's, each as near as [reachOf] asks. */
+    private fun ends(edge: Edge, curve: Curve, from: Pair<Double, Vec3>, to: Pair<Double, Vec3>): Boolean {
+        val reaches = listOf(edge.startVertex, edge.endVertex).map(::reachOf).let { if (edge in backwards) it.reversed() else it }
+        return curve.point(from.first).distanceTo(from.second) <= reaches[0] && curve.point(to.first).distanceTo(to.second) <= reaches[1]
+    }
+
+    /** Whether [curve] passes both moved corners of [edge], [start] and [end], each as near as [reachOf] asks. */
+    private fun passes(curve: Curve, edge: Edge, start: Vec3, end: Vec3): Boolean {
+        val off = { at: Vec3 -> curve.point(curve.parameter(at)).distanceTo(at) }
+        return off(start) <= reachOf(edge.startVertex) && off(end) <= reachOf(edge.endVertex)
     }
 
     /**
@@ -881,8 +913,7 @@ internal class Resurfacing(
         // corner do: once little is left of their radius the two lie close together, and the steps towards a middle
         // point may end on the other one. An open edge's curve is the one through both its corners; the middle only
         // chooses between several of those, and places a closed edge, which has no two corners.
-        val through = { curve: Curve -> listOf(start, end).maxOf { curve.point(curve.parameter(it)).distanceTo(it) } }
-        val reached = curves.filter { curve -> (if (edge.isClosed) miss(curve) else through(curve)) <= tolerance.linear * ENDS }
+        val reached = curves.filter { if (edge.isClosed) miss(it) <= tolerance.linear * ENDS else passes(it, edge, start, end) }
         if (reached.isEmpty()) carriedAlong(edge, first to second, start to end, tolerance)?.let { return Triple(it, edge.start, edge.end) }
         val found = reached.minByOrNull(miss) ?: fail(
             FailureKind.UNSUPPORTED_GEOMETRY,
@@ -1012,6 +1043,26 @@ internal class Resurfacing(
 
         /** How far, in tolerances, an edge's offset may pass from its corners' offsets. */
         const val ENDS = 10.0
+    }
+}
+
+/**
+ * What [whole], the body a move began on, held as a file left it: its [edges], one of which at rest is kept as it is,
+ * its vertices off its curve's ends or not; and how [loose] each corner one of its loose edges ends at is held, as a
+ * cut's curve holds it ([Body.looseness]): within [LOOSEST_FIT], or [REACH] times as far as the edge lies off its faces
+ * where that is further.
+ */
+internal class Began(whole: Body) {
+    val edges: Set<Edge> = whole.edges.toSet()
+
+    val loose: Map<Vertex, Double> by lazy {
+        whole.looseness.flatMap { (edge, by) -> listOf(edge.startVertex, edge.endVertex).map { it to maxOf(LOOSEST_FIT, by * REACH) } }
+            .groupBy({ it.first }, { it.second }).mapValues { it.value.max() }
+    }
+
+    private companion object {
+        /** How many times as far as a file's edge lies off its faces a curve may pass a corner the edge ends at. */
+        const val REACH = 4.0
     }
 }
 

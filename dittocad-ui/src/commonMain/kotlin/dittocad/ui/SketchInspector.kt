@@ -15,6 +15,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -38,25 +39,19 @@ import dittocad.model.evaluation.makerOf
 const val CONSTRAINT_ROW = "constraint-row"
 
 /**
- * A sketch in the inspector: how defined it is, the way into it and to sweeping it, its plane and origin, and its
- * constraints, each with the size it holds, those that repeat others or cannot all hold marked, each removable.
+ * A sketch itself in the inspector: how defined it is, the way into it, its plane and origin, and its constraints, each
+ * with the size it holds, those that repeat others or cannot all hold marked, each removable. What is picked in it
+ * while it is open has its own inspector, [SketchPicksInspector].
  */
 @Composable
 fun SketchEditor(session: Session, feature: FeatureId, sketch: SketchDefinition) {
     val solved = session.evaluation.sketches[feature]
     val open = session.view.sketch.feature == feature
-    val regions = session.view.sketch.picked.filterIsInstance<SketchItem.Region>().map { it.name }.takeIf { open }.orEmpty()
-    if (solved != null && regions.isNotEmpty()) RegionsSection(session, feature, solved, regions)
-    val equation = session.view.sketch.picked.singleOrNull()?.takeIf { open }?.let { picked ->
-        sketch.curves.firstOrNull { SketchItem.Curve(it.id) == picked } as? EquationCurve
-    }
-    if (equation != null) EquationCurveSection(session, feature, equation)
     Heading("Sketch")
-    // How defined it is: while it is open, a click lists what can still move (owner report 175, moved off the bar).
+    // How defined it is; while it is open, the inspector shows it at its top, where a click lists what can still move.
     when {
         solved == null -> Caption("Not solved")
-        open -> SketchFreedom(session, solved)
-        else -> Caption(freedomText(solved))
+        !open -> Caption(freedomText(solved))
     }
     solved?.let { Caption(regionsText(it.regions)) }
     if (!open) Button(onClick = { session.openSketch(feature) }, Modifier.padding(vertical = 8.dp)) { Text("Edit sketch") }
@@ -86,21 +81,8 @@ fun SketchEditor(session: Session, feature: FeatureId, sketch: SketchDefinition)
     Heading("Constraints")
     if (sketch.constraints.isEmpty()) Caption("None")
     val names = SketchNames(sketch, solved)
-    sketch.constraints.forEachIndexed { index, constraint ->
-        val conflicting = solved?.conflicting?.contains(index) == true
-        val redundant = solved?.redundant?.contains(index) == true
-        Row(Modifier.fillMaxWidth().heightIn(min = 30.dp).testTag(CONSTRAINT_ROW), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "${index + 1}. ${names.constraint(constraint)}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (conflicting) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            if (redundant) Caption("repeats others", Modifier.padding(end = 4.dp))
-            PanelButton(Icons.Outlined.Close, "Remove constraint ${index + 1}") {
-                session.editSketch(feature) { it.copy(constraints = it.constraints.filterIndexed { at, _ -> at != index }) }
-            }
-        }
+    sketch.constraints.indices.forEach { index ->
+        key(index) { ConstraintRow(session, feature, sketch, solved, names, index, editable = false) }
     }
 }
 
@@ -109,13 +91,10 @@ const val REGIONS_SECTION = "regions-section"
 
 /** The regions [picked] in sketch [feature], as [solved] has them: what they measure together, and what can be made of them. */
 @Composable
-private fun RegionsSection(session: Session, feature: FeatureId, solved: SolvedSketch, picked: List<String>) {
+internal fun RegionsSection(session: Session, feature: FeatureId, solved: SolvedSketch, picked: List<String>) {
     val measures = measuresOf(regionsOf(solved).filter { it.name in picked })
     Column(Modifier.testTag(REGIONS_SECTION)) {
         Heading(if (picked.size == 1) "Region" else "${picked.size} regions")
-        ReadOnlyRow("Area", Units.shown.area(measures.area))
-        ReadOnlyRow("Perimeter", Units.shown.length(measures.perimeter))
-        ReadOnlyRow("Holes", "${measures.holes}")
         // As many to a line as the panel holds, the rest on the next: none is ever cut off.
         FlowRow(
             Modifier.padding(vertical = 8.dp),
@@ -128,6 +107,10 @@ private fun RegionsSection(session: Session, feature: FeatureId, solved: SolvedS
                 OutlinedButton(onClick = { session.sweepSketch(feature, sweep) }, enabled = can) { Text(sweep.title) }
             }
         }
+        // What they measure, to read, under what can be made of them (docs/ux-standards.md §13).
+        ReadOnlyRow("Area", Units.shown.area(measures.area))
+        ReadOnlyRow("Perimeter", Units.shown.length(measures.perimeter))
+        ReadOnlyRow("Holes", "${measures.holes}")
     }
 }
 

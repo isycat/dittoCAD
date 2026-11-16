@@ -92,7 +92,6 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchDirection
 import dittocad.model.document.SketchFeature
-import dittocad.model.document.SphereFeature
 import dittocad.model.document.SweepFeature
 import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
@@ -179,7 +178,10 @@ class Evaluator(
     fun evaluate(document: Document, part: PartId, passing: Boolean = false): Evaluation =
         checkNotNull(evaluate(document, part, passing) { false })
 
-    /** Evaluates [document]'s part [part] as [evaluate] does a part alone, first dropping the caches of parts it no longer has. */
+    /**
+     * Evaluates [document]'s part [part] as [evaluate] does a part alone, first dropping the caches of parts it no longer has.
+     * A linked instance is its source evaluated, from the source's cache: however many instances, the source is made once.
+     */
     fun evaluate(document: Document, part: PartId, passing: Boolean = false, superseded: () -> Boolean): Evaluation? {
         val kept = document.parts.mapTo(HashSet()) { it.id }
         parts.keys.filterNot { it in kept }.forEach { gone ->
@@ -189,7 +191,8 @@ class Evaluator(
                 readByGoneParts += it.filesRead
             }
         }
-        return evaluate(document.part(part), document.parameters, document.linkReads(part), passing, superseded)
+        val made = document.sourceOf(part)
+        return evaluate(document.part(made), document.parameters, document.linkReads(made), passing, superseded)
     }
 }
 
@@ -312,7 +315,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         ledger.outcomes.putAll(edgeless.mapValues { FeatureOutcome.Failed(it.value) })
         ledger.problems += edgeless.values
         ledger.used += run.uses.usedKeys
-        val end = ledger.made()
+        val end = placed(run.part, run.datums, run.placements, run.parameters, ledger.made())
         keepAfter(run, end)
         val colouring = Colouring.of(part, end.bodies, end.colours)
         return Evaluation(
@@ -984,7 +987,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         // The feature's id is part of it: what it makes is named after it, so another feature defined as it once was, as a
         // block moved to where another stood, makes volumes of its own, never the other's (CutterScenarioTest).
         val parts = listOf(
-            feature.id, feature.definition, feature.placement, feature.apart, read, sketched,
+            feature.id, feature.definition, feature.apart, read, sketched,
             run.datumKeyOf(
                 feature,
             ),
@@ -1047,22 +1050,13 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
          * What the feature makes. Whatever its computation throws is its own problem, said of it by name, and the model
          * before it stands: a fault in computing one feature never takes the evaluation with it.
          */
-        fun result(): Computed = runCatching { placed(computed()) }.getOrElse {
+        fun result(): Computed = runCatching(::computed).getOrElse {
             Computed(emptyMap(), emptyList(), FeatureOutcome.Failed(Names.inProblem(run.part, problemOf(it).copy(feature = feature.id))))
-        }
-
-        /** [made] with the volumes this feature made standing where its placement puts them; as made where it has none. */
-        private fun placed(made: Computed): Computed {
-            val placement = feature.placement ?: return made
-            val own = made.bodies.filterKeys { it.creator == feature.id }
-            if (own.isEmpty()) return made
-            return made.withBodies(made.bodies + turning.placed(placement, own, linkable))
         }
 
         private fun computed(): Computed = when (val definition = feature.definition) {
             is CodeFeature -> runScript(definition)
             is ExtrudeFeature -> extrude(definition)
-            is SphereFeature -> sphere(definition)
             is SketchFeature -> error("a sketch is solved before features apply, never as one")
             is FaceMoveFeature -> modified(
                 run.part.movedFaces(definition, length(definition.distance, "distance"), bodies, tolerance) { throw FeatureFailure(it) },
@@ -1086,7 +1080,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             is PlaneCutFeature -> planeCut(definition)
             is ConstructionFeature ->
                 construction(feature, placedOnLink(definition.datum, linkable, parameters), run.datums[feature.id], bodies, run.part)
-            is ImportedFeature -> imported(definition, feature.id, moved(definition))
+            is ImportedFeature -> if (definition.fromFile) imported(definition, feature.id, moved(definition)) else shaped(definition)
         }
 
         private fun runScript(definition: CodeFeature): Computed {
@@ -1263,10 +1257,11 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             val volume = definition.body?.let(::wholeBody) ?: volumeOf(definition.source)
             val count = copiesOf(definition.count)
             val grid = Repeats.grid(steps(definition.placement, count), definition.across, count, this)
-            val copies = grid.mapIndexed { index, step ->
-                val place = index + 2
-                BodyId.of(feature.id, "$place") to volume.transformed(step).renamed { FaceName("${feature.id.value}.$place.${it.value}") }
-            }
+            val copies = grid.mapIndexed { index, step -> index + 2 to step }.filter { (place, _) -> place !in definition.unlinked }
+                .map { (place, step) ->
+                    BodyId.of(feature.id, "$place") to
+                        volume.transformed(step).renamed { FaceName("${feature.id.value}.$place.${it.value}") }
+                }
             return placed(definition.operation, copies)
         }
 
@@ -1395,13 +1390,13 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             null -> sketched((definition.profile as ProfileDefinition.Sketched).sketch, definition)
         }
 
-        /** The ball [definition] makes, built at its own origin and placed where its element stands, then made or applied. */
-        private fun sphere(definition: SphereFeature): Computed {
-            val ball = when (val read = definition.instruction(feature.id.value)) {
+        /** The solid [definition]'s shape makes, built at its own origin and placed where its element stands, then made or applied. */
+        private fun shaped(definition: ImportedFeature): Computed {
+            val solid = when (val read = definition.instruction(feature.id.value)) {
                 is Checked.Accepted -> build("", read.value, null) { parameters[it] }.placedAt(offset)
                 is Checked.Rejected -> throw FeatureFailure(Problem(read.diagnostics.first().message))
             }
-            return made(definition.operation, ball)
+            return made(definition.operation ?: Operation.NewBody, solid)
         }
 
         /** [extrusion] as far as [definition]'s extent takes it: its own distance, up to a construction plane, or past every body there. */
@@ -2199,6 +2194,54 @@ private class Outside(val bodies: Map<BodyId, Body>, val identities: Map<BodyId,
 /** [results], the bodies a feature changed in place, as what it computed. */
 private fun modified(results: Map<BodyId, Body>) = Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList()))
 
+/**
+ * [end], what every feature of [part] made, each volume standing where the placement of the feature that made it puts it:
+ * moved whole, with all that was added to it and cut from it, as a volume is moved (owner, 2026-11-16). A placement
+ * that cannot be made leaves its volumes where they were made, and its feature says why.
+ */
+private fun placed(
+    part: Part,
+    datums: Map<FeatureId, DatumGeometry>,
+    placements: Placements,
+    parameters: Map<String, Quantity>,
+    end: Model,
+): Model {
+    val placing = part.features.filter { it.placement != null && !it.suppressed }
+    if (placing.isEmpty()) return end
+    val bodies = LinkedHashMap(end.bodies)
+    val outcomes = HashMap(end.outcomes)
+    val problems = end.problems.toMutableList()
+    placing.forEach { maker ->
+        val own = end.bodies.filterKeys { it.creator == maker.id }.takeIf { it.isNotEmpty() } ?: return@forEach
+        val measures = object : Measures {
+            override fun length(expression: String, what: String) = measuredLength(expression, what, parameters)
+
+            override fun angle(expression: String, what: String) = measured(expression, what, Dimension.ANGLE, parameters)
+
+            override fun number(expression: String, what: String) = measured(expression, what, Dimension.NONE, parameters)
+
+            override fun refuse(problem: Problem): Nothing = throw FeatureFailure(problem)
+        }
+        val turning = Turning(part, datums, placements.of(maker.element), measures)
+        runCatching { turning.placed(checkNotNull(maker.placement), own, end.bodies) }
+            .onSuccess { bodies.putAll(it) }
+            .onFailure { failure ->
+                val said = (failure as? FeatureFailure)?.problem ?: Problem("${maker.name} cannot be placed: ${failure.message}")
+                val problem = Names.inProblem(part, said.copy(feature = maker.id))
+                outcomes[maker.id] = FeatureOutcome.Failed(problem)
+                problems += problem
+            }
+    }
+    fun placedIn(of: Map<BodyId, Body>) = of.mapValues { (id, body) -> bodies[id] ?: body }
+    return end.copy(
+        bodies = bodies,
+        outcomes = outcomes,
+        problems = problems,
+        featureBodies = end.featureBodies.mapValues { placedIn(it.value) },
+        elementBodies = end.elementBodies.mapValues { placedIn(it.value) },
+    )
+}
+
 /** What one feature does to the model, kept in the cache. */
 private class Computed(
     val bodies: Map<BodyId, Body>,
@@ -2217,10 +2260,6 @@ private class Computed(
     /** Whether it split a face in pieces, each named after what split it before: names that tell the order of the cuts. */
     val splits: Boolean = false,
 ) {
-    /** The same result with [bodies] in place of its own. */
-    fun withBodies(bodies: Map<BodyId, Body>) =
-        Computed(bodies, removed, outcome, tool, declared, script, handles, datum, derived, problems, colours, splits)
-
     /** The same result with the parameters a script declared, the script itself and its parameters' handles. */
     fun with(declared: Map<String, Quantity>, script: Script, handles: List<ScriptHandle>) =
         Computed(bodies, removed, outcome, tool, declared, script, handles, datum, derived, problems, colours)

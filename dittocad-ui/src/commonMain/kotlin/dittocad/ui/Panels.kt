@@ -319,6 +319,7 @@ fun FloatingPanel(
                             modifier = Modifier.weight(1f),
                         )
                     }
+                    // Only what adds to what the panel lists stands beside its title (docs/ux-standards.md §13).
                     if (!place.collapsed) actions()
                     val folds = if (place.collapsed) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.KeyboardArrowUp
                     Icon(folds, null, Modifier.padding(horizontal = 5.dp).size(ICON), tint = colors.onSurfaceVariant)

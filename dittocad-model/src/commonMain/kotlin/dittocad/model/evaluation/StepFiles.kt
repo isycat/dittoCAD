@@ -31,7 +31,9 @@ internal class StepFiles(private val tolerance: Tolerance, private val tasks: Ta
      * feature, which says why.
      */
     fun readFor(part: Part) {
-        val wanted = part.features.filterNot { it.suppressed }.mapNotNull { (it.definition as? ImportedFeature)?.step }
+        val wanted = part.features.filterNot {
+            it.suppressed
+        }.mapNotNull { (it.definition as? ImportedFeature)?.takeIf { it.fromFile }?.step }
             .distinct().filter { it !in solids }
         if (wanted.isEmpty()) return
         val found = tasks.all(wanted.map { step -> { readable(step) } })
@@ -47,7 +49,7 @@ internal class StepFiles(private val tolerance: Tolerance, private val tasks: Ta
 
     /** Keeps only the files [part] holds now, and those it held at the evaluation before. */
     fun keepFor(part: Part) {
-        val held = part.features.mapNotNullTo(HashSet()) { (it.definition as? ImportedFeature)?.step }
+        val held = part.features.mapNotNullTo(HashSet()) { (it.definition as? ImportedFeature)?.takeIf { it.fromFile }?.step }
         solids.keys.retainAll(held + heldLastRun)
         heldLastRun = held
     }

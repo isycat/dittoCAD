@@ -29,6 +29,7 @@ import dittocad.kernel.topology.over
 import dittocad.numbers.Message
 import dittocad.numbers.Rational
 import dittocad.numbers.Real
+import kotlin.concurrent.Volatile
 import kotlin.math.round
 
 /**
@@ -477,8 +478,8 @@ private class BlendBuild(
         val segments = rings.flatMapIndexed { ring, points ->
             points.indices.map { index -> Triple(ring, index, points[index] to points[(index + 1) % points.size]) }
         }
-        val crossing = segments.withIndex().any { (i, first) ->
-            segments.drop(i + 1).any { second -> !adjacent(first, second, rings) && crosses(first.third, second.third) }
+        val crossing = boxesMeeting(segments.map { it.third }).any { (i, j) ->
+            !adjacent(segments[i], segments[j], rings) && crosses(segments[i].third, segments[j].third)
         }
         if (crossing) {
             fail(
@@ -507,6 +508,29 @@ private class BlendBuild(
         return (a.second + 1) % size == b.second || (b.second + 1) % size == a.second
     }
 
+    /**
+     * The pairs of [segments], by index, whose boxes meet: swept along x in order of their left ends, each against those
+     * that start before it ends, so a face's boundary of n segments asks the exact test of the few that lie near each
+     * other, not of all n² (report 403). Counted in [BlendWork].
+     */
+    private fun boxesMeeting(segments: List<Pair<Vec2, Vec2>>): Sequence<Pair<Int, Int>> = sequence {
+        val order = segments.indices.sortedBy { minOf(segments[it].first.x, segments[it].second.x) }
+        val low = { i: Int -> minOf(segments[i].first.x, segments[i].second.x) }
+        val high = { i: Int -> maxOf(segments[i].first.x, segments[i].second.x) }
+        val bottom = { i: Int -> minOf(segments[i].first.y, segments[i].second.y) }
+        val top = { i: Int -> maxOf(segments[i].first.y, segments[i].second.y) }
+        for ((at, i) in order.withIndex()) {
+            for (k in at + 1 until order.size) {
+                val j = order[k]
+                if (low(j) > high(i)) break
+                if (bottom(j) <= top(i) && bottom(i) <= top(j)) {
+                    BlendWork.count()
+                    yield(i to j)
+                }
+            }
+        }
+    }
+
     private fun crosses(a: Pair<Vec2, Vec2>, b: Pair<Vec2, Vec2>): Boolean {
         val (p, q) = a
         val (r, s) = b
@@ -526,3 +550,14 @@ private fun fitting(limit: Double): Message.Size? {
 }
 
 private const val MICROMETRES_PER_MILLIMETRE = 1000.0
+
+/** The pairs of a blended face's boundary segments whose boxes met and were asked whether they cross: work, counted and never timed. */
+internal object BlendWork {
+    @Volatile
+    var pairs = 0L
+        private set
+
+    fun count() {
+        pairs++
+    }
+}

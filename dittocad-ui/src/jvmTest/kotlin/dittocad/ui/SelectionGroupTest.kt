@@ -12,6 +12,7 @@ import androidx.compose.ui.test.pressKey
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.DocumentFormat
 import dittocad.viewport.VertexKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -81,6 +82,29 @@ class SelectionGroupTest {
         assertNotNull(sample.groupOf(2))
         workspace.runCommand(Commands.UNDO)
         assertNull(sample.groupOf(2), "the plane is gone, and the group with nothing left goes")
+    }
+
+    @Test
+    fun groupsAreSavedWithTheDocumentAndFoundAgainWhenItOpens() {
+        val hole = view.shown.faces.first { it.body == "F1" && it.face.surface is dittocad.kernel.geometry.Cylinder }
+        val vertex = Pickables(view.shown).vertices.keys.first { it.body == "F1" }
+        view.select(Selection.Mixed(listOf(hole), emptyList(), listOf(vertex), emptyList()))
+        assertEquals(false, sample.dirty)
+        workspace.runKeys("Ctrl+2")
+        sample.renameGroup(2, "Bore and corner")
+        assertEquals(true, sample.dirty, "a group set is a change to save")
+        view.select(Selection.Body(BodyId("F1")))
+        workspace.runKeys("Ctrl+5")
+        val kept = sample.groupOf(2)!!.picked.savedPicks()
+        val text = DocumentFormat.encode(sample.saving())
+        sample.markSaved(SampleModel.TITLE, null)
+        assertEquals(false, sample.dirty)
+        val opened = Session(DocumentFormat.decode(text), SampleModel.TITLE)
+        assertEquals(false, opened.dirty, "opened, nothing has changed")
+        assertEquals("Bore and corner", opened.groupName(2))
+        assertEquals(kept, opened.groupOf(2)?.picked?.savedPicks(), "found again by the faces they lie on")
+        assertEquals(Selection.Body(BodyId("F1")), opened.groupOf(5)?.picked)
+        assertEquals(DocumentFormat.decode(text).groups, opened.saving().groups, "saved again as they were")
     }
 
     @Test

@@ -60,7 +60,7 @@ internal fun Session.pointPicked(place: Pair<Vec3, Snapped>?) {
     val open = view.tool ?: return
     val from = open.from
     if (place == null || from != null) {
-        open.pointing = false
+        open.waitingFor = null
         open.from = null
     }
     when {

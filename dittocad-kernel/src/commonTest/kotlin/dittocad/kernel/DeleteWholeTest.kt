@@ -6,6 +6,7 @@ import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Heals
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -14,6 +15,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -51,6 +53,31 @@ class DeleteWholeTest {
             assertEquals(pocket, Heals.wholeOf(pocketed, setOf(face)), "what ${face.value} goes with:")
         }
         assertNear(24000.0, checkedProperties(Heals.deleteFaces(pocketed, pocket).orThrow()).volume)
+    }
+
+    /**
+     * A chamfer round the top of a block with rounded corners: a flat piece of it cannot go alone, the turn beside it
+     * having no corner to end at, and goes with the whole chamfer, which comes off and leaves the rim sharp (owner
+     * report 425: the chamfer round the foot of the owner's part).
+     */
+    @Test
+    fun aPieceOfAChamferGoesWithTheChamferRoundItsCorners() {
+        val block = box(40.0, 30.0, 10.0, name = "block")
+        val top = FaceName("block.top")
+        val uprights = block.edges.filter { edge -> abs(edge.curve.derivative(edge.start).normalized().z) > 0.5 }
+        val rounded = Blends.fillet(block, uprights, 6.0, "corner").orThrow()
+        val rim = rounded.faces.single { it.name == top }.edges
+        val cut = Blends.chamfer(rounded, rim, 1.0, "bevel").orThrow()
+        val bevel = named(cut, "bevel")
+        assertEquals(8, bevel.size, "four flat pieces and four turns")
+        val flat = cut.faces.filter { it.name in bevel && it.surface is Plane }.map { it.name }
+        flat.forEach { face ->
+            refused(cut, face)
+            assertEquals(bevel, Heals.wholeOf(cut, setOf(face)), "what ${face.value} goes with:")
+        }
+        val sharp = Heals.deleteFaces(cut, bevel).orThrow()
+        assertNear(rounded.properties.volume, checkedProperties(sharp).volume, 1e-9, "the rim sharp again")
+        assertEquals(rounded.faces.map { it.name }.toSet(), sharp.faces.map { it.name }.toSet())
     }
 
     /** [body] after Delete on [face]: without it where that heals, and otherwise without what it goes with. */

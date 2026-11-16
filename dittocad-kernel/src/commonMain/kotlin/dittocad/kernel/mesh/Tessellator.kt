@@ -65,7 +65,14 @@ import kotlin.math.sqrt
 import kotlin.math.tan
 
 /** Triangles of one face in model space; triangles wind counterclockwise about the outward normal. */
-class FaceMesh(val face: Face, val positions: List<Vec3>, val normals: List<Vec3>, val triangles: IntArray) {
+class FaceMesh(
+    val face: Face,
+    val positions: List<Vec3>,
+    val normals: List<Vec3>,
+    val triangles: IntArray,
+    /** Whether this mesh was made from another's while a drag went on ([Tessellator.mesh]): it is no mesh at rest. */
+    val passing: Boolean = false,
+) {
     /** The middle of its area, each triangle weighed by its own: found once a mesh; null for a face of no area. */
     val centroid: Vec3? by lazy {
         val weighed = (0 until triangles.size / TRIANGLE_CORNERS).map { triangle ->
@@ -98,6 +105,9 @@ class BodyMesh(val faces: List<FaceMesh>, val edges: List<EdgePolyline>, val mot
         motion?.let { moved -> moved.source.box?.let { box -> Aabb.of(box.corners.map(moved.transform::point)) } }
             ?: faces.flatMap { it.positions }.takeIf { it.isNotEmpty() }?.let(Aabb::of)
     }
+
+    /** Whether any face's mesh here is one made while a drag went on ([FaceMesh.passing]). */
+    val passing: Boolean by lazy { faces.any { it.passing } }
 }
 
 /** How a mesh is [source] moved by the rigid [transform]. */
@@ -121,11 +131,17 @@ class Tessellator(
      * [body]'s mesh. Given [previous], the mesh of the body an edit made this one from, a face on the same surface with
      * the same edges, divided at the same points, keeps its mesh from there: a press-pull, a fillet or any edit of one
      * face meshes that face and the faces round it, never the rest of the body again.
+     *
+     * [passing] says the mesh is shown only until the next one comes, as each step of a drag's is. A flat face that
+     * differs from one of [previous] in a few of its loops is then that face's mesh with the triangles round those loops
+     * made again ([MeshPatch]), not the whole face's: it covers the face through the same points of its boundary, in
+     * other triangles than a mesh made from nothing has, and says so ([FaceMesh.passing]). A mesh that is not passing
+     * keeps no such face's from [previous]: once the drag is over, the face is meshed as from nothing.
      */
-    fun mesh(body: Body, previous: BodyMesh? = null): Outcome<BodyMesh> = outcomeOf {
+    fun mesh(body: Body, previous: BodyMesh? = null, passing: Boolean = false): Outcome<BodyMesh> = outcomeOf {
         refusingFaults(emptyList(), MESH_FAULT) {
             val rims = Rims(body)
-            val kept = previous?.let(::Kept)
+            val kept = previous?.let { Kept(it, passing) }
             val faces = tasks.all(body.faces.map { face -> { outcomeOf { kept?.of(face, rims) ?: meshed(face, rims) } } })
             BodyMesh(faces.map { it.orFail() }, body.edges.map { edge -> EdgePolyline(edge, rims.points(edge)) })
         }
@@ -138,18 +154,25 @@ class Tessellator(
     private fun meshed(face: Face, rims: Rims): FaceMesh =
         about(face.name, { face.bounds.center }) { refusingFaults(listOf(face.name), MESH_FAULT) { meshFace(face, rims) } }
 
-    /** The face meshes of [previous] by surface, each kept for a face of the same surface and edge points. */
-    private class Kept(previous: BodyMesh) {
+    /**
+     * The face meshes of [previous] by surface, each kept for a face of the same surface and edge points; where the mesh
+     * asked for is [passing], a flat face that differs from one of them in a few loops takes that one's, patched.
+     */
+    private inner class Kept(previous: BodyMesh, private val passing: Boolean) {
         private val points = previous.edges.associate { it.edge to it.points }
-        private val bySurface = previous.faces.groupBy { it.face.surface }
+        private val bySurface = previous.faces.filter { passing || !it.passing }.groupBy { it.face.surface }
 
-        /** [face]'s mesh as [previous] had it, or null where no face there was the same. */
+        /** [face]'s mesh as [previous] had it, or that patched, or null where no face there was the same or near it. */
         fun of(face: Face, rims: Rims): FaceMesh? {
-            val alike = bySurface[face.surface] ?: return null
+            val alike = bySurface[face.surface]?.filter { it.face.forward == face.forward } ?: return null
             val rim = face.edges.map(rims::points).toSet()
-            return alike.firstOrNull { old -> old.face.forward == face.forward && old.face.edges.map { points[it] }.toSet() == rim }
-                ?.let { FaceMesh(face, it.positions, it.normals, it.triangles) }
+            return alike.firstOrNull { old -> old.face.edges.map { points[it] }.toSet() == rim }
+                ?.let { FaceMesh(face, it.positions, it.normals, it.triangles, it.passing) }
+                ?: if (passing && face.surface is Plane) patched(face, loopPoints(face, rims::points), alike) else null
         }
+
+        private fun patched(face: Face, loops: List<List<Vec3>>, alike: List<FaceMesh>): FaceMesh? =
+            alike.firstNotNullOfOrNull { old -> MeshPatch.of(face, loops, old, loopPoints(old.face, points::getValue)) }
     }
 
     /**
@@ -247,7 +270,7 @@ class Tessellator(
     private fun meshFace(face: Face, edges: Rims): FaceMesh {
         apexFan(face, edges)?.let { return it }
         requireWithinBudget(face, face.edges.sumOf(edges::steps), "on its boundary")
-        val rims = face.loops.map { loop -> loop.coedges.flatMap { coedgePoints(it, edges) } }
+        val rims = loopPoints(face, edges::points)
         val (chart, unwrapped) = charted(face, rims)
         val loops = unwrapped.map { it.loop }
         val drawn = chart.polygons(loops, face, chordTolerance)
@@ -264,19 +287,9 @@ class Tessellator(
         triangulation.removeOutside()
         val placed = Placed(triangulation, chart, unwrapped)
         refinement?.let { refine(placed, it.limit, seeded(placed, polygons, it.bound * SEED_SIDE)) }
+        MeshWork.put(triangulation.points.size)
         // A chart drawn with its axes swapped is the parameters seen in a mirror: its triangles wind the other way.
-        val corners = triangulation.liveCorners(turned = face.forward == chart.swapped)
-        // Each point the triangles use, numbered as they first come to it.
-        val numbers = IntArray(triangulation.points.size) { UNUSED }
-        val used = ArrayList<Int>()
-        val indices = IntArray(corners.size) { at ->
-            val point = corners[at]
-            if (numbers[point] == UNUSED) {
-                numbers[point] = used.size
-                used += point
-            }
-            numbers[point]
-        }
+        val (indices, used) = numbered(triangulation.liveCorners(turned = face.forward == chart.swapped), triangulation.points.size)
         val welds = Welds(rims.flatten(), unwrapped.maxOfOrNull { it.gap } ?: 0.0)
         val positions = used.map { index -> placed[index].let { if (index < boundary) welds.onEdge(it) else it } }
         // Where a point's parameters are found by a search, the chart already holds them: its normal, turned outward.
@@ -305,7 +318,7 @@ class Tessellator(
         val ring = face.loops.singleOrNull()?.coedges?.singleOrNull()?.takeIf { it.edge.isClosed } ?: return null
         if (cone.slope == 0.0) return null
         val apex = cone.frame.origin - cone.frame.z * (cone.radius / cone.slope)
-        val points = coedgePoints(ring, edges)
+        val points = coedgePoints(ring, edges.points(ring.edge))
         val positions = points + points.indices.map { apex }
         val normals = points.map(face::normalAt) + points.indices.map { i ->
             face.normalAt((points[i] + points[(i + 1) % points.size]) * HALF)
@@ -315,9 +328,13 @@ class Tessellator(
         return FaceMesh(face, positions, normals, triangles)
     }
 
-    private fun coedgePoints(coedge: Coedge, edges: Rims): List<Vec3> {
+    /** The points each loop of [face] runs through, its edges divided as [divided] has them. */
+    private fun loopPoints(face: Face, divided: (Edge) -> List<Vec3>): List<List<Vec3>> =
+        face.loops.map { loop -> loop.coedges.flatMap { coedgePoints(it, divided(it.edge)) } }
+
+    private fun coedgePoints(coedge: Coedge, divided: List<Vec3>): List<Vec3> {
         val edge = coedge.edge
-        val inner = edges.points(edge).drop(1).dropLast(1)
+        val inner = divided.drop(1).dropLast(1)
         val along = listOf(edge.startVertex.position) + inner + edge.endVertex.position
         return (if (coedge.forward) along else along.asReversed()).dropLast(1)
     }
@@ -515,9 +532,6 @@ class Tessellator(
         /** Pieces across a chamfer's end, from its contact on one face to the other. */
         const val SECTION_STEPS = 8.0
         const val TRIANGLE = 3
-
-        /** In a point's place among those a mesh uses: no triangle has come to it yet. */
-        const val UNUSED = -1
 
         /** A chord's stray is its arc's radius times twice the squared sine of a quarter of its turn. */
         const val QUARTERS = 4.0

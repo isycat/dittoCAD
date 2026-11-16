@@ -6,6 +6,7 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.document.SketchFeature
 
 /**
  * Whether [feature] of this part, defined as [definition] instead, would read a feature that reads it, itself or
@@ -52,3 +53,19 @@ fun Part.unreached(): Set<Pair<FeatureId, FeatureId>> {
             .map { feature.id to it }
     }.toSet()
 }
+
+/**
+ * Every feature [this] one builds on, whether or not it takes a place in the order: what it reads, the makers of the
+ * faces it reads by link, the sketches it sweeps, and for a sketch what it lies on, a face's makers, a construction plane
+ * or the sketch it lies in (owner report 458: rows are placed by what they build on, whatever they are).
+ */
+fun Feature.buildsOn(): Set<FeatureId> = reads() + definition.sketchesRead + liesOn()
+
+/** What [this] feature is drawn on: a sketch's face's makers, construction plane or parent sketch; nothing for others. */
+private fun Feature.liesOn(): Set<FeatureId> = (definition as? SketchFeature)?.sketch?.let { sketch ->
+    sketch.faceLink?.let { featuresIn(FaceReference(it.made)) + it.body.creator }.orEmpty() +
+        sketch.face?.let(::featuresIn).orEmpty() + listOfNotNull(sketch.on, sketch.parent)
+}.orEmpty()
+
+/** Whether [this] feature is solved or placed before any feature applies, as a sketch is, and so takes no place in the order. */
+val Feature.solvedFirst: Boolean get() = !takesAPlace

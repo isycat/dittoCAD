@@ -26,8 +26,9 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
-import dittocad.model.document.SphereFeature
+import dittocad.model.document.SolidShape
 import dittocad.model.document.SweepFeature
+import dittocad.model.document.sphere
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.frameOn
 import dittocad.model.evaluation.makerOf
@@ -128,7 +129,7 @@ fun drivenSizes(
     val bodies = scene?.bodies?.map { it.body }.orEmpty() + listOfNotNull(tool)
     return when (val definition = feature.definition) {
         is ExtrudeFeature -> extrusionSizes(feature, parameters, bodies, choosing, scope)
-        is SphereFeature -> listOfNotNull(ballRadius(definition, parameters, choosing, scope))
+        is ImportedFeature -> listOfNotNull(definition.sphere?.let { ballRadius(definition, it, parameters, choosing, scope) })
         is FaceMoveFeature -> listOfNotNull(movedDistance(definition, parameters, bodies, choosing))
         is BlendFeature -> scene?.let { blendSizes(feature, parameters, it, view) }.orEmpty()
         is RevolveFeature -> listOfNotNull(scene?.let { turnSize(feature, parameters, it, sketches) })
@@ -142,7 +143,7 @@ fun drivenSizes(
         is FaceTurnFeature,
         is CodeFeature, is MirrorFeature, is PlaneCutFeature, is SketchFeature,
         // A sweep's sizes are its sketches'.
-        is ConstructionFeature, is ImportedFeature, is SweepFeature, is FaceDeleteFeature,
+        is ConstructionFeature, is SweepFeature, is FaceDeleteFeature,
         -> emptyList()
     }
 }
@@ -174,12 +175,18 @@ private fun extrusionSizes(
 }
 
 /** A ball's radius, from its centre out across the view, where its radius and centre evaluate. */
-private fun ballRadius(definition: SphereFeature, parameters: Map<String, Quantity>, choosing: Choosing, scope: Vec3): DrivenSize? {
-    val radius = lengthOf(definition.radius, parameters) ?: return null
+private fun ballRadius(
+    definition: ImportedFeature,
+    ball: SolidShape.Sphere,
+    parameters: Map<String, Quantity>,
+    choosing: Choosing,
+    scope: Vec3,
+): DrivenSize? {
+    val radius = lengthOf(ball.radius, parameters) ?: return null
     val (x, y, z) = definition.origin.map { lengthOf(it, parameters) ?: return null }
     val centre = scope + Vec3(x, y, z)
     val rim = centre + choosing.view.camera.right * radius
-    return DrivenSize(SizeField.RADIUS.label, definition.radius, Annotation.Radius(centre, rim, choosing.label(definition.radius)))
+    return DrivenSize(SizeField.RADIUS.label, ball.radius, Annotation.Radius(centre, rim, choosing.label(ball.radius)))
 }
 
 /** What [expression] comes to with [parameters]' values, where it is of [dimension]; null where it is not, or fails. */

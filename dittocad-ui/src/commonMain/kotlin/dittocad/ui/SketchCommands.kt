@@ -33,10 +33,12 @@ import androidx.compose.material.icons.outlined.SquareFoot
 import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Timeline
+import androidx.compose.material.icons.outlined.TripOrigin
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.VerticalAlignCenter
 import androidx.compose.ui.graphics.vector.ImageVector
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec2
 import dittocad.model.document.BodyId
 import dittocad.model.document.EquationCurve
@@ -56,6 +58,9 @@ import dittocad.model.evaluation.linkTo
 import dittocad.model.evaluation.splittingSketch
 import dittocad.model.evaluation.unlinking
 import dittocad.viewport.FaceKey
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
 
 /** The commands that make, draw and constrain sketches. */
 object SketchCommands {
@@ -226,11 +231,7 @@ object SketchCommands {
             if (picked.isEmpty()) {
                 mode.construction = !mode.construction
             } else {
-                part.editSketch(sketch) { definition ->
-                    // All picked become construction curves, unless all already are: then all bound regions again.
-                    val all = definition.curves.filter { it.id in picked }.all { it.construction }
-                    definition.copy(curves = definition.curves.map { if (it.id in picked) it.asConstruction(!all) else it })
-                }
+                part.editSketch(sketch) { it.asConstruction(picked) }
             }
         },
         // A curve a formula draws, its anchor on the sketch's origin, picked so the inspector opens on its formula.
@@ -341,6 +342,11 @@ class Picks(items: List<SketchItem>, sketch: SketchDefinition) {
     val lines = curves.filterIsInstance<SketchCurve.Line>()
     val rounds = curves.filterNot { it is SketchCurve.Line }
     val count = items.size
+
+    /** The one line of the sketch that ends at [point], or null where none or several do. */
+    val lineEndingAt: (SketchPointId) -> SketchCurve.Line? = { point ->
+        sketch.curves.filterIsInstance<SketchCurve.Line>().filter { point == it.start || point == it.end }.singleOrNull()
+    }
 }
 
 /**
@@ -349,6 +355,13 @@ class Picks(items: List<SketchItem>, sketch: SketchDefinition) {
  */
 class Need(val points: Int = 0, val lines: Int = 0, val rounds: Int = 0, val curves: Int = 0) {
     val size = points + lines + rounds + curves
+
+    /** What this is, in words: "a line and a circle or an arc", "two points". */
+    fun describe(): String = listOf(points to "point", lines to "line", rounds to "circle or arc", curves to "curve")
+        .filter { it.first > 0 }
+        .map { (count, what) -> if (count == 1) "${if (what.first() in "aeiou") "an" else "a"} $what" else "${NUMBERS[count]} ${what}s" }
+        .let { parts -> if (parts.size < 2) parts.joinToString() else parts.dropLast(1).joinToString() + " and " + parts.last() }
+        .replace("circle or arcs", "circles or arcs")
 
     /** Whether [picks] are all of this or a start on it. */
     fun holds(picks: Picks): Boolean = picks.count == picks.points.size + picks.lines.size + picks.rounds.size &&
@@ -390,18 +403,34 @@ enum class ConstraintKind(val title: String, val icon: ImageVector, val needs: L
             else -> null
         }
     },
-    COINCIDENT("Coincident", Icons.Outlined.Adjust, listOf(Need(points = 2))) {
-        override fun of(picks: Picks, solved: SolvedSketch) =
-            picks.points.takeIf { picks.count == 2 && it.size == 2 }?.let { (a, b) -> SketchConstraint.Coincident(a, b) }
-    },
-    TANGENT("Touching", Icons.Outlined.RadioButtonChecked, listOf(Need(lines = 1, rounds = 1))) {
-        override fun of(picks: Picks, solved: SolvedSketch) = if (picks.count == 2 && picks.lines.size == 1 &&
-            picks.rounds.size == 1
-        ) {
-            SketchConstraint.Tangent(picks.lines[0].id, picks.rounds[0].id)
-        } else {
-            null
+    COINCIDENT("Coincident", Icons.Outlined.Adjust, listOf(Need(points = 2), Need(points = 1, curves = 1))) {
+        override fun of(picks: Picks, solved: SolvedSketch): SketchConstraint? = when {
+            picks.count != 2 -> null
+            picks.points.size == 2 -> SketchConstraint.Coincident(picks.points[0], picks.points[1])
+            // A point and a curve: the point on it, as "On the curve" holds it.
+            else -> ON_CURVE.of(picks, solved)
         }
+    },
+    TANGENT(
+        "Touching",
+        Icons.Outlined.RadioButtonChecked,
+        listOf(Need(lines = 1, rounds = 1), Need(rounds = 2), Need(points = 1, rounds = 1)),
+    ) {
+        override fun of(picks: Picks, solved: SolvedSketch): SketchConstraint? = when {
+            picks.count != 2 -> null
+            picks.lines.size == 1 && picks.rounds.size == 1 -> touching(picks.lines[0], picks.rounds[0], solved)
+            picks.rounds.size == 2 -> SketchConstraint.RoundsTouching(picks.rounds[0].id, picks.rounds[1].id)
+            // A line's end and a round: the line touching it at that end.
+            picks.points.size == 1 && picks.rounds.size == 1 -> picks.lineEndingAt(picks.points[0])
+                ?.takeIf { picks.points[0] !in picks.rounds[0].points }
+                ?.let { SketchConstraint.Tangent(it.id, picks.rounds[0].id, at = picks.points[0]) }
+            else -> null
+        }
+    },
+    CONCENTRIC("Concentric", Icons.Outlined.TripOrigin, listOf(Need(rounds = 2))) {
+        override fun of(picks: Picks, solved: SolvedSketch) = picks.rounds.takeIf { picks.count == 2 && it.size == 2 }
+            ?.takeIf { (a, b) -> a.centre != b.centre }
+            ?.let { (a, b) -> SketchConstraint.Concentric(a.id, b.id) }
     },
     ON_CURVE("On the curve", Icons.Outlined.Commit, listOf(Need(points = 1, curves = 1))) {
         override fun of(picks: Picks, solved: SolvedSketch): SketchConstraint? {
@@ -426,22 +455,35 @@ enum class ConstraintKind(val title: String, val icon: ImageVector, val needs: L
         override fun of(picks: Picks, solved: SolvedSketch) =
             picks.points.singleOrNull()?.takeIf { picks.count == 1 }?.let { SketchConstraint.Fixed(it) }
     },
-    DIMENSION("Dimension", Icons.Outlined.Straighten, listOf(Need(lines = 1), Need(rounds = 1), Need(points = 2), Need(lines = 2))) {
+    DIMENSION(
+        "Dimension",
+        Icons.Outlined.Straighten,
+        listOf(Need(lines = 1), Need(rounds = 1), Need(points = 2), Need(points = 1, curves = 1), Need(curves = 2)),
+    ) {
         override fun of(picks: Picks, solved: SolvedSketch): SketchConstraint? = when {
             picks.count == 1 && picks.lines.size == 1 -> picks.lines[0].let { distance(it.start, it.end, solved) }
             picks.count == 1 && picks.rounds.size == 1 -> picks.rounds[0].let { round ->
                 solved.geometry.radii[round.id]?.let { SketchConstraint.Radius(round.id, startingSize(it)) }
             }
-            picks.count == 2 && picks.points.size == 2 -> distance(picks.points[0], picks.points[1], solved)
-            // Two lines: the angle between their arms, as it is now.
-            picks.count == 2 && picks.lines.size == 2 -> angle(picks.lines[0], picks.lines[1], solved)
-            else -> null
+            picks.count != 2 -> null
+            picks.points.size == 2 -> distance(picks.points[0], picks.points[1], solved)
+            picks.points.size == 1 -> (picks.lines + picks.rounds).single().let { curve -> pointGap(picks.points[0], curve, solved) }
+            // Two lines: the distance between them where they are parallel, or nearly, else the angle between their arms.
+            picks.lines.size == 2 -> picks.lines.let { (a, b) ->
+                if (nearlyParallel(a, b, solved)) curveGap(a, b, solved) else angle(a, b, solved)
+            }
+            // Two rounds: round one centre, the gap between them; else how far apart their centres are.
+            picks.rounds.size == 2 -> picks.rounds.let { (a, b) -> centresApart(a, b, solved) ?: curveGap(a, b, solved) }
+            else -> curveGap(picks.lines[0], picks.rounds[0], solved)
         }
     },
     ;
 
     /** The constraint of this kind on [picks], or null when they are not what it needs. */
     abstract fun of(picks: Picks, solved: SolvedSketch): SketchConstraint?
+
+    /** What it takes, in words, each choice of [needs] in turn. */
+    fun wants(): String = needs.joinToString(", or ") { it.describe() }
 
     /** Whether more could be picked after [picks] to make a constraint of this kind. */
     fun wantsMore(picks: Picks): Boolean = needs.any { it.holds(picks) && it.size > picks.count }
@@ -451,10 +493,65 @@ enum class ConstraintKind(val title: String, val icon: ImageVector, val needs: L
         Picks(items, sketch).let { picks -> wantsMore(picks) || of(picks, solved) != null }
 }
 
+private val NUMBERS = listOf("no", "one", "two", "three", "four")
+
 // Two points and the line they are mirrored about.
 private const val POINTS_AND_LINE = 3
 
 private fun Picks.oneLine(): SketchCurve.Line? = lines.singleOrNull()?.takeIf { count == 1 }
+
+/**
+ * [line] touching [round], where they really meet: where the point of the line's whole line that touches lies off the
+ * line as drawn, the line touches at its nearer end.
+ */
+private fun touching(line: SketchCurve.Line, round: SketchCurve, solved: SolvedSketch): SketchConstraint.Tangent? {
+    val points = solved.geometry.points
+    val ends = points[line.start]?.let { a -> points[line.end]?.let { a to it } }
+    val centre = round.centre?.let(points::get)
+    if (ends == null || centre == null) return null
+    val (a, b) = ends
+    val way = b - a
+    val along = ((centre - a) dot way) / (way dot way)
+    val end = when {
+        along < 0.0 -> line.start
+        along > 1.0 -> line.end
+        else -> null
+    }
+    return SketchConstraint.Tangent(line.id, round.id, at = end)
+}
+
+/** A point [point] and a curve [curve] apart as they are now; none where the point is on it already or holds it. */
+private fun pointGap(point: SketchPointId, curve: SketchCurve, solved: SolvedSketch): SketchConstraint? {
+    val at = solved.geometry.points[point] ?: return null
+    if (point in curve.points) return null
+    val gap = Nearest.toCurve(at, curve, solved)?.distanceTo(at)?.takeIf { it > Tolerance.DEFAULT.linear } ?: return null
+    return SketchConstraint.PointGap(point, curve.id, startingSize(gap))
+}
+
+/** Curves [a] and [b] apart as they are now where nearest; none where they meet. */
+private fun curveGap(a: SketchCurve, b: SketchCurve, solved: SolvedSketch): SketchConstraint? {
+    val gap = Nearest.between(a, b, solved)?.let { (from, to) -> from.distanceTo(to) }?.takeIf { it > Tolerance.DEFAULT.linear }
+        ?: return null
+    return SketchConstraint.CurveGap(a.id, b.id, startingSize(gap))
+}
+
+/** Whether lines [a] and [b] run within [PARALLEL_DEGREES] of one way, as a line is held level within as many. */
+private fun nearlyParallel(a: SketchCurve.Line, b: SketchCurve.Line, solved: SolvedSketch): Boolean {
+    val points = solved.geometry.points
+    val way = { line: SketchCurve.Line -> points[line.start]?.let { s -> points[line.end]?.let { it - s } } }
+    val (u, v) = (way(a) ?: return false) to (way(b) ?: return false)
+    return abs(u cross v) <= sin(PARALLEL_DEGREES * PI / HALF_TURN_DEGREES) * u.length * v.length
+}
+
+private const val PARALLEL_DEGREES = 2.0
+private const val HALF_TURN_DEGREES = 180.0
+
+/** How far apart the centres of rounds [a] and [b] are now, where they are not round one centre. */
+private fun centresApart(a: SketchCurve, b: SketchCurve, solved: SolvedSketch): SketchConstraint? {
+    val (ca, cb) = (a.centre ?: return null) to (b.centre ?: return null)
+    val (pa, pb) = (solved.geometry.points[ca] ?: return null) to (solved.geometry.points[cb] ?: return null)
+    return if (ca == cb || pa.distanceTo(pb) <= Tolerance.DEFAULT.linear) null else distance(ca, cb, solved)
+}
 
 /** A distance from [a] to [b] that starts at how far apart they are now. */
 private fun distance(a: SketchPointId, b: SketchPointId, solved: SolvedSketch): SketchConstraint? {

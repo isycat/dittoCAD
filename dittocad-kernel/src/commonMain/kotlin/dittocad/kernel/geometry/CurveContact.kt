@@ -426,8 +426,13 @@ private fun nearSpans(curve: Curve, knots: List<Double>, surface: Surface, toler
         .filter { (at, next) -> next == at + 1 }.map { it.first }.toList()
 }
 
-/** A distance within which no point of [this] surface lies of [p], where its own search for the distance tells one: a B-spline's. */
+/**
+ * A distance within which no point of [this] surface lies of [p]: where the signed distance is the distance, as a
+ * plane's, a cylinder's, a sphere's and a torus's are, that; a B-spline's own search tells one. A cone's is measured to
+ * the one line through its apex in the point's half-plane, and may be more than the distance: it tells none.
+ */
 private fun Surface.clearance(p: Vec3): Double = when (this) {
+    is Plane, is Cylinder, is Sphere, is Torus -> abs(signedDistance(p))
     is BSplineSurface -> clearance(p)
     // Each of its points lies the distance from one of its base's.
     is OffsetSurface -> maxOf(base.clearance(p) - abs(distance), 0.0)

@@ -3,20 +3,32 @@ package dittocad.desktop
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import dittocad.model.document.BlendFeature
+import dittocad.model.document.SketchCurve
 import dittocad.render.Offscreen
 import dittocad.render.ReadbackImage
 import dittocad.ui.App
 import dittocad.ui.DesktopFiles
 import dittocad.ui.FileRequest
 import dittocad.ui.ModelDrawing
+import dittocad.ui.Picked
+import dittocad.ui.Selection
+import dittocad.ui.SketchItem
 import dittocad.ui.Workspace
 import dittocad.ui.chamferPickedEdge
 import dittocad.ui.dragPickedFace
+import dittocad.ui.editSketch
+import dittocad.ui.newSketch
+import dittocad.ui.sketchOf
 import dittocad.ui.update
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.Bitmap
@@ -67,6 +79,14 @@ private const val DRAG_X = 12f
 private const val DRAG_Y = 4f
 
 internal const val NANOS_PER_MILLI = 1_000_000L
+
+// The sketch check: how far either way of the view's middle its line runs, as a share of the view's distance; how
+// many pixels, of every fourth looked at, a sketch selected must add in the picked colour; how near a pixel must be.
+private const val SKETCH_REACH = 0.25
+private const val DRAWN_PIXELS = 40
+private const val PICKED_TOLERANCE = 0.1f
+private const val NAME = "Name"
+private const val SUPPRESS = "Suppress"
 
 /** Every this many pixels across and down of the window's middle half, one is looked at. */
 private const val LOOK_STEP = 4
@@ -160,7 +180,11 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
         picture.parentFile?.mkdirs()
         picture.writeBytes(checkNotNull(after.encodeToData(EncodedImageFormat.PNG)) { "no PNG encoder" }.bytes)
         val edited = edits()
-        println("UI check: $name opened, drew ${"%.1f".format(covered(after) * PERCENT)}% coloured, clicked, hovered, orbited$edited")
+        sketchChecks()
+        println(
+            "UI check: $name opened, drew ${"%.1f".format(covered(after) * PERCENT)}% coloured, clicked, hovered, orbited$edited, " +
+                "checked a sketch's picks and drawing",
+        )
         step("closing") { scene.close() }
     }
 
@@ -198,6 +222,66 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
         }
         return said
     }
+
+    /**
+     * A sketch as a user meets it: a line drawn in a new sketch and picked shows its own length and angle in the
+     * inspector, and not the sketch's name and Suppress; the sketch closed and selected is drawn on the model in the
+     * picked colour, and deselected it is gone.
+     */
+    private fun sketchChecks() {
+        val session = workspace.front ?: fail("$name: no part to sketch in")
+        val line = step("a new sketch with a line") {
+            session.newSketch()
+            val sketch = checkNotNull(session.view.sketch.feature) { "the new sketch did not open" }
+            val target = session.view.camera.target
+            val reach = session.view.camera.distance * SKETCH_REACH
+            val (withStart, start) = checkNotNull(sketchOf(session, sketch)).addingPoint(target.x - reach, target.y)
+            val (withEnd, end) = withStart.addingPoint(target.x + reach, target.y)
+            val (made, curve) = withEnd.addingCurve { SketchCurve.Line(it, start, end) }
+            session.editSketch(sketch) { made }
+            Triple(sketch, curve, end)
+        }
+        val (sketch, curve, end) = line
+        if (!settles("the line drawn") { session.evaluation.sketches[sketch]?.geometry?.points?.containsKey(end) == true }) {
+            fail("$name: the line drawn in a new sketch was not solved")
+        }
+        val whole = textsShown()
+        if (NAME !in whole || SUPPRESS !in whole) fail("$name: the open sketch's inspector shows no Name and Suppress: $whole")
+        step("picking the line") { session.view.sketch.picked = listOf(SketchItem.Curve(curve)) }
+        val picked = settles("the picked line's inspector") { "Length" in texts() }
+        val shown = textsShown()
+        if (!picked || "Angle" !in shown) fail("$name: a picked line's inspector shows no Length and Angle: $shown")
+        if (NAME in shown || SUPPRESS in shown) fail("$name: a picked line's inspector still shows the sketch's Name or Suppress")
+        val none = step("closing the sketch, nothing selected") {
+            session.view.sketch.open(null)
+            session.view.select(Selection.Empty)
+        }.let { pickedPixels(frame("the frame with nothing selected")) }
+        step("selecting the sketch") { session.view.select(Selection.Feature(sketch)) }
+        val selected = pickedPixels(frame("the frame with the sketch selected"))
+        if (selected < none + DRAWN_PIXELS) fail("$name: a selected sketch is not drawn ($selected picked-colour pixels, $none before)")
+        step("deselecting the sketch") { session.view.select(Selection.Empty) }
+        val after = pickedPixels(frame("the frame after deselecting"))
+        if (after >= none + DRAWN_PIXELS) fail("$name: a deselected sketch is still drawn ($after picked-colour pixels, $none before)")
+    }
+
+    /** Frames until [done], within [SHOW_SECONDS]; whether it came. */
+    private fun settles(what: String, done: () -> Boolean): Boolean {
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(SHOW_SECONDS)
+        while (System.nanoTime() < until) {
+            frame(what)
+            if (step(what, action = done)) return true
+            Thread.sleep(FRAME_NANOS / NANOS_PER_MILLI)
+        }
+        return false
+    }
+
+    /** Every text the window shows, as its semantics read it, read within a step. */
+    private fun textsShown(): Set<String> = step("reading the window's texts", action = ::texts)
+
+    private fun texts(): Set<String> =
+        scene.semanticsOwners.flatMap { nodesUnder(it.unmergedRootSemanticsNode) }
+            .flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
+            .toSet()
 
     private fun press(at: Offset) = scene.sendPointerEvent(
         PointerEventType.Press,
@@ -301,6 +385,19 @@ private fun modelPoint(image: Image): Offset? {
     return middle().filter { (x, y) -> coloured(pixels.getColor(x, y)) }
         .map { (x, y) -> Offset(x.toFloat(), y.toFloat()) }
         .minByOrNull { (it - centre).getDistanceSquared() }
+}
+
+private fun nodesUnder(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::nodesUnder)
+
+/** How many pixels of [image] are in the colour of what is picked in a sketch. */
+private fun pickedPixels(image: Image): Int {
+    val pixels = pixelsOf(image)
+    val picked = Picked.toArgb()
+    return (0 until UI_HEIGHT step 2).sumOf { y -> (0 until UI_WIDTH step 2).count { x -> near(pixels.getColor(x, y), picked) } }
+}
+
+private fun near(a: Int, b: Int): Boolean = Color(a).let { x ->
+    Color(b).let { y -> listOf(x.red - y.red, x.green - y.green, x.blue - y.blue).all { kotlin.math.abs(it) <= PICKED_TOLERANCE } }
 }
 
 private fun sameImage(a: Image, b: Image): Boolean {

@@ -13,9 +13,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
  * as an entry: its name, its icon, and when it is on; the entries go from the most particular to everywhere, last.
  */
 enum class KeyScope(val title: String, val icon: ImageVector, val isOn: (Workspace) -> Boolean) {
-    MOVE_TOOL("In a tool", Icons.Outlined.OpenWith, { it.front?.inTool == true }),
+    MOVE_TOOL("In a tool", Icons.Outlined.OpenWith, { it.front?.toolOpen == true }),
     SKETCH("In a sketch", Icons.Outlined.Draw, { it.front?.view?.sketch?.feature != null }),
     MOVABLE_PICKED("With something to move picked", Icons.Outlined.ControlCamera, { it.front?.canMove() == true }),
+    ROTATABLE_PICKED("With something to rotate or scale picked", Icons.Outlined.ControlCamera, { it.front?.canRotate() == true }),
     ALL("Everywhere", Icons.Outlined.Public, { true }),
     ;
 

@@ -22,8 +22,9 @@ import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
-import dittocad.model.document.SphereFeature
+import dittocad.model.document.SolidShape
 import dittocad.model.document.SweepFeature
+import dittocad.model.document.sphere
 import dittocad.model.evaluation.Problem
 
 /**
@@ -46,9 +47,9 @@ internal fun leadingSize(definition: FeatureDefinition): SizeField? = when (defi
     is FaceTurnFeature -> SizeField.ANGLE
     is FaceConstraintFeature -> sizeOf(definition.holds)
     is BlendFeature -> if (definition.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
-    is SphereFeature -> SizeField.RADIUS
+    is ImportedFeature -> if (definition.sphere != null) SizeField.RADIUS else null
     is CodeFeature, is MirrorFeature, is SweepFeature, is PlaneCutFeature,
-    is ConstructionFeature, is SketchFeature, is ImportedFeature, is FaceDeleteFeature,
+    is ConstructionFeature, is SketchFeature, is FaceDeleteFeature,
     -> null
 }
 
@@ -59,6 +60,13 @@ internal fun leadingSize(definition: FeatureDefinition): SizeField? = when (defi
 internal fun Session.made(id: FeatureId) {
     val from = view.selection
     view.select(Selection.Feature(id))
+    // A tool that acts on what is picked on the model goes on taking picks as it is made: each edge, face or volume
+    // clicked is added to it or taken from it, in its own edit context, until it is left (owner, 2026-11-16).
+    // Cancelled there, the making is taken back with all done after it.
+    if (facesOf(part.feature(id).definition) != null) {
+        view.enter(view.editing, id)
+        operationFrom = (historyLength - 1).coerceAtLeast(0)
+    }
     making = JustMade(listOf(id), from, document)
     // Evaluated already, it may have failed as made.
     if (!evaluating && refusedMaking()) return
@@ -109,7 +117,7 @@ private fun leadingValue(definition: FeatureDefinition): String? = when (definit
     is FaceTurnFeature -> definition.angle
     is FaceConstraintFeature -> definition.distance
     is BlendFeature -> definition.size
-    is SphereFeature -> definition.radius
+    is ImportedFeature -> definition.sphere?.radius
     else -> null
 }.takeIf { leadingSize(definition) != null }
 
@@ -124,7 +132,7 @@ private fun withLeadingValue(definition: FeatureDefinition, value: String): Feat
     is FaceTurnFeature -> definition.copy(angle = value)
     is FaceConstraintFeature -> definition.copy(distance = value)
     is BlendFeature -> definition.copy(size = value)
-    is SphereFeature -> definition.copy(radius = value)
+    is ImportedFeature -> if (definition.sphere != null) definition.copy(shape = SolidShape.Sphere(value)) else definition
     else -> definition
 }
 

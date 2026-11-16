@@ -3,6 +3,8 @@ package dittocad.bench
 import dittocad.exchange.fileText
 import dittocad.exchange.step.StepImport
 import dittocad.exchange.step.StepSplit
+import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.Finding
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Shells
@@ -26,14 +28,24 @@ internal enum class AuditKind { PLANE, CYLINDER }
 
 /**
  * How one face moved one way went: the refusal at each distance tried, from the first, null once one was made; and for the
- * move made, what moving the face back says of it ([backAgain]): null where it gives the body it was moved from.
+ * move made, what moving the face back says of it ([backAgain]): null where it gives the body it was moved from. Where
+ * it failed, [own] is what the check finds of the unmoved solid where it failed: the file's own looseness, which the
+ * edit did not make.
  */
-private class Tried(val solid: String, val face: Face, val sign: Double, val refusals: List<String?>, val back: String? = null)
+private class Tried(
+    val solid: String,
+    val face: Face,
+    val sign: Double,
+    val refusals: List<String?>,
+    val back: String? = null,
+    val own: String? = null,
+)
 
 /**
  * What a move audit asks: every face of [kind] of each solid of the STEP file at [path], moved out and in by the first of
- * [tiers] and, where that is refused, by each shorter one in turn. A move refused at the shortest is a true refusal, one
- * refused only at the longer ones a face that goes less far. [solids] and [faces], if not empty, keep the solids whose
+ * [tiers] and, where that fails, by each shorter one in turn. A move that fails at the shortest has failed, as has a move
+ * made whose move back fails: a real file's solid that cannot be edited is a failure, never a pass. One that fails only
+ * at the longer ones is a face that goes less far. [solids] and [faces], if not empty, keep the solids whose
  * path holds one of them and the faces whose name ends in one. Each solid is audited on one of [threads].
  */
 internal data class AuditAsk(
@@ -75,9 +87,9 @@ internal fun stepMoveAuditReport(ask: AuditAsk): String {
 
 private fun audit(name: String, step: String, kind: AuditKind, tiers: List<Double>, faces: List<String>): List<Tried> =
     StepImport.read(step).flatMap { solid ->
-        val body = solid.body
-        body.faces.filter { face -> moved(body, face, kind) && (faces.isEmpty() || faces.any(face.name.value::endsWith)) }
-            .flatMap { face -> listOf(1.0, -1.0).map { sign -> tried(name, body, face, sign, tiers) } }
+        val on = Audited(name, solid.body)
+        on.body.faces.filter { face -> moved(on.body, face, kind) && (faces.isEmpty() || faces.any(face.name.value::endsWith)) }
+            .flatMap { face -> listOf(1.0, -1.0).map { sign -> tried(on, face, sign, tiers) } }
     }
 
 private fun moved(body: Body, face: Face, kind: AuditKind): Boolean = when (kind) {
@@ -85,26 +97,48 @@ private fun moved(body: Body, face: Face, kind: AuditKind): Boolean = when (kind
     AuditKind.CYLINDER -> face.surface is Cylinder && Rounds.roundOf(body, face.name, Tolerance.DEFAULT.over(body)) == null
 }
 
-/** The refusal of each tier in turn, until one is made, and what moving it back says of the move made. */
-private fun tried(solid: String, body: Body, face: Face, sign: Double, tiers: List<Double>): Tried {
+/** The solid [name]d whose [body] is audited, and what the check finds of it unmoved, where: the file's own looseness. */
+private class Audited(val name: String, val body: Body) {
+    val own: List<Finding> by lazy { BodyCheck.findings(body, Tolerance.DEFAULT.over(body)).filter { it.at != null } }
+}
+
+/**
+ * The failure of each tier in turn, until one is made, and what moving it back says of the move made; for the last
+ * failure, the finding of the unmoved solid's own check where it failed ([Audited.own]), if there is one.
+ */
+private fun tried(on: Audited, face: Face, sign: Double, tiers: List<Double>): Tried {
+    val (solid, body) = on.name to on.body
     val said = ArrayList<String?>()
+    var failure: Failure? = null
     for (by in tiers) {
         val made = guarded { Shells.moveFace(body, face.name, sign * by) }
-        said += (made as? Outcome.Failed)?.failure?.message
-        if (made is Outcome.Done) return Tried(solid, face, sign, said, backAgain(body, made.value, face, sign * by))
+        failure = (made as? Outcome.Failed)?.failure
+        said += failure?.message
+        if (made is Outcome.Done) {
+            val back = backAgain(body, made.value, face, sign * by) { failure = it }
+            return Tried(solid, face, sign, said, back, failure?.let { ownAt(it, on.own) })
+        }
     }
-    return Tried(solid, face, sign, said)
+    return Tried(solid, face, sign, said, own = failure?.let { ownAt(it, on.own) })
 }
+
+/** What the unmoved solid's check ([own]) finds within [OWN_REACH] of where [failure] stopped, and how far from it. */
+private fun ownAt(failure: Failure, own: List<Finding>): String? = own.mapNotNull { finding ->
+    failure.at.minOfOrNull { it.distanceTo(finding.at!!) }?.takeIf { it <= OWN_REACH }?.let { it to finding }
+}.minByOrNull { it.first }?.let { (off, finding) -> "%s, %.3g mm off".format(finding.message, off) }
+
+/** How near where a move failed the file's own looseness is said as what it failed on. */
+private const val OWN_REACH = 1.0
 
 /**
  * What is wrong with [moved], [body] with [face] moved [by], as moving the face back by as much shows: null where that
  * gives [body] again, its faces named as they were, each corner where one of its own was and as many, and its volume
- * within [VOLUME] of it. A move back refused says nothing of the move: it is said as unchecked.
+ * within [VOLUME] of it. A move back that fails is a failure of its own: it is said as [BACK_FAILED].
  */
-private fun backAgain(body: Body, moved: Body, face: Face, by: Double): String? {
+private fun backAgain(body: Body, moved: Body, face: Face, by: Double, failed: (Failure) -> Unit): String? {
     val again = when (val back = guarded { Shells.moveFace(moved, face.name, -by) }) {
         is Outcome.Done -> back.value
-        is Outcome.Failed -> return "$UNCHECKED: ${back.failure.message}"
+        is Outcome.Failed -> return "$BACK_FAILED: ${back.failure.message}".also { failed(back.failure) }
     }
     val near = Tolerance.DEFAULT.over(body).linear
     val unmatched = { from: Body, to: Body -> from.vertices.count { v -> to.vertices.none { it.position.distanceTo(v.position) <= near } } }
@@ -136,46 +170,47 @@ private const val WRONG = "WRONG"
 /** How a move is said whose body moved back holds a volume more than [DRIFT] and no more than [VOLUME] from its own. */
 private const val DRIFTED = "DRIFTED"
 
-/** How a move is said whose move back was refused. */
-private const val UNCHECKED = "UNCHECKED"
+/** How a move is said whose move back failed. */
+private const val BACK_FAILED = "BACK FAILED"
 
-/** A refusal with the numbers and names of faces in it made alike, so refusals of one kind count together. */
+/** A failure with the numbers and names of faces in it made alike, so failures of one cause count together. */
 internal fun auditKindOf(said: String): String = said.replace(Regex("""face\d+"""), "face#").replace(Regex("""\d+(\.\d+)?"""), "#")
 
 private fun report(kind: AuditKind, tiers: List<Double>, solids: List<String>, tried: List<Tried>): String = buildString {
-    val refusedAt = { t: Tried, tier: Int -> t.refusals.size > tier && t.refusals[tier] != null }
+    val failedAt = { t: Tried, tier: Int -> t.refusals.size > tier && t.refusals[tier] != null }
+    val made = tried.filter { it.refusals.lastOrNull() == null && it.refusals.isNotEmpty() }
+    val failed = tried.filter { failedAt(it, tiers.lastIndex) }
+    val backFailed = made.filter { it.back?.startsWith(BACK_FAILED) == true }
+    val wrong = made.filter { it.back?.startsWith(WRONG) == true }
+    val drifted = made.filter { it.back?.startsWith(DRIFTED) == true }
+    val crashed = failed.count { CRASHED in it.refusals.last()!! } + backFailed.count { CRASHED in it.back!! }
+    val own = (failed + backFailed).filter { it.own != null }
     appendLine("# Move audit: ${kind.name.lowercase()} faces, out and in by ${tiers.joinToString(", then ")} mm")
     appendLine()
     appendLine("${solids.size} solids, ${tried.size} moves.")
-    tiers.indices.forEach { tier -> appendLine("Refused at ${tiers[tier]} mm: ${tried.count { refusedAt(it, tier) }}") }
+    appendLine(
+        "FAILED: ${failed.size + backFailed.size} (${failed.size} moves at ${tiers.last()} mm, ${backFailed.size} moves back);" +
+            " crashed: $crashed",
+    )
+    appendLine("Failed where the unmoved solid's own check already finds something within $OWN_REACH mm: ${own.size}")
+    tiers.indices.forEach { tier -> appendLine("Failed at ${tiers[tier]} mm: ${tried.count { failedAt(it, tier) }}") }
     appendLine()
-    appendLine("| Solid | Moves | " + tiers.joinToString(" | ") { "Refused at $it" } + " |")
-    appendLine("|---|---:|" + tiers.joinToString("") { "---:|" })
+    appendLine("| Solid | Moves | " + tiers.joinToString(" | ") { "Failed at $it" } + " | Failed back |")
+    appendLine("|---|---:|" + tiers.joinToString("") { "---:|" } + "---:|")
     tried.groupBy {
         it.solid
-    }.entries.sortedByDescending { (_, all) -> all.count { refusedAt(it, tiers.lastIndex) } }.forEach { (solid, all) ->
+    }.entries.sortedByDescending { (_, all) -> all.count { failedAt(it, tiers.lastIndex) || it in backFailed } }.forEach { (solid, all) ->
         appendLine(
             "| $solid | ${all.size} | " + tiers.indices.joinToString(" | ") { tier ->
-                "${all.count { refusedAt(it, tier) }}"
-            } + " |",
+                "${all.count { failedAt(it, tier) }}"
+            } + " | ${all.count { it in backFailed }} |",
         )
     }
-    val made = tried.filter { it.refusals.lastOrNull() == null && it.refusals.isNotEmpty() }
-    val wrong = made.filter { it.back?.startsWith(WRONG) == true }
-    val unchecked = made.filter { it.back?.startsWith(UNCHECKED) == true }
     appendLine()
-    val drifted = made.filter { it.back?.startsWith(DRIFTED) == true }
     appendLine(
-        "Made: ${made.size}; moved back to the body it was: ${made.size - wrong.size - unchecked.size}" +
-            " (its volume between a millionth and ten off in ${drifted.size}); not: ${wrong.size}; move back refused: ${unchecked.size}",
+        "Made: ${made.size}; moved back to the body it was: ${made.size - wrong.size - backFailed.size}" +
+            " (its volume between a millionth and ten off in ${drifted.size}); not: ${wrong.size}; move back failed: ${backFailed.size}",
     )
-    if (unchecked.isNotEmpty()) {
-        appendLine()
-        appendLine("## Moves made whose move back was refused, by kind")
-        appendLine()
-        unchecked.groupingBy { auditKindOf(it.back!!.removePrefix("$UNCHECKED: ")) }.eachCount().entries.sortedByDescending { it.value }
-            .forEach { (said, count) -> appendLine("- $count × $said") }
-    }
     if (wrong.isNotEmpty()) {
         appendLine()
         appendLine("## Moves made whose body moved back is not the one they were made on")
@@ -186,22 +221,42 @@ private fun report(kind: AuditKind, tiers: List<Double>, solids: List<String>, t
             )
         }
     }
-    val last = tried.filter { refusedAt(it, tiers.lastIndex) }
+    failures(tiers, failed, backFailed)
+}
+
+/** The [failed] moves and moves back ([backFailed]), by cause and one by one. */
+private fun StringBuilder.failures(tiers: List<Double>, failed: List<Tried>, backFailed: List<Tried>) {
     appendLine()
-    appendLine("## Refusals at ${tiers.last()} mm, by kind")
+    appendLine("## Failures at ${tiers.last()} mm, by cause")
     appendLine()
-    last.groupingBy { auditKindOf(it.refusals.last()!!) }.eachCount().entries.sortedByDescending { it.value }.forEach { (said, count) ->
+    failed.groupingBy { auditKindOf(it.refusals.last()!!) }.eachCount().entries.sortedByDescending { it.value }.forEach { (said, count) ->
         appendLine("- $count × $said")
     }
+    if (backFailed.isNotEmpty()) {
+        appendLine()
+        appendLine("## Moves made whose move back failed, by cause")
+        appendLine()
+        backFailed.groupingBy { auditKindOf(it.back!!.removePrefix("$BACK_FAILED: ")) }.eachCount().entries.sortedByDescending { it.value }
+            .forEach { (said, count) -> appendLine("- $count × $said") }
+    }
     appendLine()
-    appendLine("## Every move refused at ${tiers.last()} mm")
+    appendLine("## Every failure")
     appendLine()
-    last.forEach { appendLine("- REFUSED '${it.solid}' ${it.face.name.value} ${if (it.sign > 0) "out" else "in"}: ${it.refusals.last()}") }
+    val ownSaid = { t: Tried -> t.own?.let { " [the file's own: $it]" }.orEmpty() }
+    failed.forEach {
+        appendLine("- FAILED '${it.solid}' ${it.face.name.value} ${if (it.sign > 0) "out" else "in"}: ${it.refusals.last()}${ownSaid(it)}")
+    }
+    backFailed.forEach {
+        appendLine(
+            "- FAILED BACK '${it.solid}' ${it.face.name.value} ${if (it.sign > 0) "out" else "in"} at ${tiers[it.refusals.lastIndex]}: " +
+                it.back!!.removePrefix("$BACK_FAILED: ") + ownSaid(it),
+        )
+    }
 }
 
 /**
  * What [move] gives, where the kernel stops on an error of the machine's, as a recursion that runs out of stack, said
- * as a refusal that names it: one move that crashes is counted, and the audit goes on to the rest.
+ * as a failure that names it: one move that crashes is counted, and the audit goes on to the rest.
  */
 private fun guarded(move: () -> Outcome<Body>): Outcome<Body> = try {
     move()

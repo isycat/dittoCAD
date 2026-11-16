@@ -33,8 +33,9 @@ const val HOLD_MARK = "hold-mark"
 
 /**
  * A tool's button with a hold menu (docs/ux-standards.md §3): a click taps it ([tapTool]); a press held past the
- * long-press time opens its menu of ways, every way the selection cannot use shown disabled in its place. The gold hold
- * mark in its corner says it has one.
+ * long-press time opens its menu of ways, every way the selection cannot use shown disabled in its place. The hold mark,
+ * a tiny dim tick on its lower right edge in the border's tone, apart from its icon, says it has one: it indicates, and
+ * does not set the button apart (owner, 2026-11-16).
  */
 @Composable
 fun HoldToolButton(workspace: Workspace, tool: HoldTool, icon: ImageVector, description: String, enabled: Boolean) {
@@ -50,7 +51,8 @@ fun HoldToolButton(workspace: Workspace, tool: HoldTool, icon: ImageVector, desc
         Box(
             Modifier.align(
                 Alignment.BottomEnd,
-            ).padding(HOLD_MARK_INSET).size(HOLD_MARK_SIZE).testTag(HOLD_MARK).background(Constructing, CORNER),
+            ).padding(HOLD_MARK_INSET).size(HOLD_MARK_SIZE).testTag(HOLD_MARK)
+                .background(MaterialTheme.colorScheme.outlineVariant, CORNER),
         )
         if (open) HoldMenu(workspace, tool)
     }
@@ -98,9 +100,10 @@ private fun HoldMenu(workspace: Workspace, tool: HoldTool) {
     }
 }
 
-// The hold mark: a small triangle in the button's lower right corner, in construction geometry's gold.
-private val HOLD_MARK_SIZE = 6.dp
-private val HOLD_MARK_INSET = 3.dp
+// The hold mark: a tiny triangle at the button's lower right edge, in the tone of borders, not of icons
+// (docs/ux-standards.md §3).
+private val HOLD_MARK_SIZE = 4.dp
+private val HOLD_MARK_INSET = 1.dp
 private val HOLD_ROW_INSET = 4.dp
 private val CORNER = GenericShape { size, _ ->
     moveTo(size.width, 0f)

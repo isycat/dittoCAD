@@ -65,7 +65,7 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
-import dittocad.model.document.SphereFeature
+import dittocad.model.document.sphere
 
 /**
  * A user-visible action with a stable id, its menu ([category]) and its icon. The command palette, the menu, the
@@ -263,6 +263,7 @@ object Commands {
     private fun Session.linkedSelection(): Boolean = when (val selection = view.selection) {
         is Selection.Feature -> canUnlink(selection.id)
         is Selection.Element -> canUnlink(selection.id)
+        is Selection.Body -> copyChoice(selection.id) != null
         else -> false
     }
 
@@ -300,7 +301,7 @@ object Commands {
             // What is open is selected as it opens: that selection alone, Escape goes out of it.
             view.selection != Selection.Empty && view.selection != view.opened() -> view.select(Selection.Empty)
             view.isolated -> view.stopIsolating()
-            view.operation != null -> view.enter(editing)
+            view.operation != null -> session.cancelOperation()
             editing != null -> view.enter(session.part.element(editing).parent)
             view.inPart -> view.enterPart(null)
         }
@@ -366,7 +367,7 @@ object Commands {
                             session.view.sketch.feature == null &&
                                 (
                                     session.selectedFeature() != null || session.selectedElement() != null ||
-                                        session.view.selection is Selection.Rows || session.view.selection.picks.faces.isNotEmpty()
+                                        session.view.selection is Selection.Rows || session.view.selection is Selection.Faces
                                     )
                             ) ||
                         session.removablePart() != null
@@ -500,13 +501,7 @@ object Commands {
             Icons.Outlined.LinkOff,
             forSelection = true,
             available = { it.onPart { session -> session.linkedSelection() } },
-        ) {
-            when (val selection = it.session.view.selection) {
-                is Selection.Feature -> it.session.unlink(selection.id)
-                is Selection.Element -> it.session.unlink(selection.id)
-                else -> Unit
-            }
-        },
+        ) { it.session.unlinkSelected() },
         Command(
             RELINK,
             RELINK_TITLE,
@@ -568,7 +563,7 @@ object Commands {
             CREATE,
             icon,
             forSelection = true,
-            available = { it.onPart { session -> session.blendable().isNotEmpty() } },
+            available = { it.onPart { session -> session.blendable().isNotEmpty() && session.onlyPicked(faces = true, edges = true) } },
         ) { it.session.blend(it.session.blendable(), shape) }
     } + listOf(
         // Faces picked are the openings of the volumes they lie on; a volume or body picked is hollowed closed all round.
@@ -578,7 +573,11 @@ object Commands {
             CREATE,
             Glyphs.Shell,
             forSelection = true,
-            available = { it.onPart { session -> session.pickedFaces().isNotEmpty() || session.pickedBodies().isNotEmpty() } },
+            available = {
+                it.onPart { session ->
+                    (session.pickedFaces().isNotEmpty() || session.pickedBodies().isNotEmpty()) && session.onlyPicked(faces = true)
+                }
+            },
         ) { it.session.shell(it.session.pickedFaces(), it.session.pickedBodies()) },
         Command(
             DRAFT,
@@ -586,7 +585,7 @@ object Commands {
             CREATE,
             Icons.Outlined.Details,
             forSelection = true,
-            available = { it.onPart { session -> session.pickedFaces().isNotEmpty() } },
+            available = { it.onPart { session -> session.pickedFaces().isNotEmpty() && session.onlyPicked(faces = true) } },
         ) { it.session.draft(it.session.pickedFaces()) },
     ) + listOf(
         // Volumes picked are cut with a plane, a flat face or a profile, picked with them or next (docs/ux-standards.md §11).
@@ -737,7 +736,7 @@ object Commands {
             it.session.add(primitive.base, ExtrudeFeature(primitive.profile, SIZE, operation = primitive.operation))
         }
     } + Command(ADD_SPHERE, "Add sphere", CREATE, Icons.Outlined.Language, available = { it.hasPart() }) {
-        it.session.add("sphere", SphereFeature(RADIUS))
+        it.session.add("sphere", sphere(RADIUS))
     } + listOf(
         // A tap runs the one way the selection allows, or opens the menu of those it allows, else places it at the origin.
         Command(ADD_PLANE, "Add construction plane", CREATE, iconOf(Datum.Plane()), available = { it.hasPart() }) {
@@ -763,7 +762,7 @@ object Commands {
         listOf(NEW_TAB, NEW_DOCUMENT, OPEN, SAVE, SAVE_AS, EXPORT, CLOSE_TAB),
         listOf(SketchCommands.IMPORT_DXF),
         listOf(UNDO, REDO, DELETE),
-        listOf(ADD_PART, NEW_ELEMENT, EDIT_ELEMENT, SketchCommands.NEW_SKETCH, SketchCommands.EXTRUDE, BACK),
+        listOf(ADD_PART, DrawingCommands.NEW_DRAWING, NEW_ELEMENT, EDIT_ELEMENT, SketchCommands.NEW_SKETCH, SketchCommands.EXTRUDE, BACK),
         listOf(ADD_BOX, ADD_CYLINDER, ADD_SPHERE, ADD_PLANE, ADD_LINE, ADD_RAY, ADD_POINT),
         listOf(FRAME_ALL, SHOW_ALL, PALETTE),
         listOf(SETTINGS),

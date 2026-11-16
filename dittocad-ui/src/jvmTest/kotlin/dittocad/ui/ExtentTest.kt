@@ -1,6 +1,8 @@
 package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -46,7 +48,8 @@ class ExtentTest {
         assertTrue(workspace.runCommand(Commands.ADD_PLANE))
         val plane = session.part.features.last()
         assertEquals(ConstructionFeature(Datum.Plane()), plane.definition, "a plane through the origin, parallel to XY")
-        onAllNodesWithTag(VOLUME_ROW)[2].performClick()
+        // The plane, built on nothing, is listed at the top: the hole's row is found by its name.
+        onNode(hasTestTag(VOLUME_ROW) and hasText("through hole")).performClick()
         onNodeWithText("Up to").performClick()
         waitForIdle()
         val hole = session.part.feature(FeatureId("F3")).definition as ExtrudeFeature

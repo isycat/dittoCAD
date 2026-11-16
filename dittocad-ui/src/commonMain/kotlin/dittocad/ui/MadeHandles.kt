@@ -17,6 +17,7 @@ import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SweepFeature
 import dittocad.viewport.Scene
+import dittocad.viewport.Work
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -43,6 +44,41 @@ internal fun madeHandlesOf(
     turn: Pair<Vec3, Vec3>?,
     path: Double? = null,
 ): List<Handle> {
+    // Asked on every frame of a turn while the feature is selected, though none of it is the view's: found once for the
+    // feature, its values and the scene as they are.
+    val key = MadeKey(feature, parameters, scene, turn, path)
+    madeLast?.takeIf { it.first == key }?.let { return it.second }
+    return handlesMadeBy(feature, parameters, scene, turn, path).also { madeLast = key to it }
+}
+
+/** What a feature's handles on what it made were found for; the values and the scene as the very ones they were. */
+private class MadeKey(
+    val feature: Feature,
+    val parameters: Map<String, Quantity>,
+    val scene: Scene,
+    val turn: Pair<Vec3, Vec3>?,
+    val path: Double?,
+) {
+    override fun equals(other: Any?) = other is MadeKey && other.feature == feature && other.parameters === parameters &&
+        other.scene === scene && other.turn == turn && other.path == path
+
+    override fun hashCode() = feature.hashCode()
+}
+
+// The handles found last, with what they were found for.
+private var madeLast: Pair<MadeKey, List<Handle>>? = null
+
+/** How many times a feature's handles on what it made were found, since the start: once a scene, however the view turns. */
+internal val madeHandlesFound = Work()
+
+private fun handlesMadeBy(
+    feature: Feature,
+    parameters: Map<String, Quantity>,
+    scene: Scene,
+    turn: Pair<Vec3, Vec3>?,
+    path: Double?,
+): List<Handle> {
+    madeHandlesFound.add()
     val made = Making(feature, scene)
     return when (val definition = feature.definition) {
         is RevolveFeature -> listOfNotNull(turn?.let { made.turnOf(definition, parameters, it) })

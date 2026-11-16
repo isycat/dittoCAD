@@ -92,7 +92,6 @@ private class Rename(private val from: String, private val to: String, private v
             origin = all(definition.origin),
         )
         is CodeFeature -> definition.copy(source = script(name, definition.source), origin = all(definition.origin))
-        is SphereFeature -> definition.copy(radius = maths(definition.radius), origin = all(definition.origin))
         is FaceMoveFeature -> definition.copy(distance = maths(definition.distance))
         is FaceConstraintFeature -> definition.copy(distance = maths(definition.distance))
         is FaceTurnFeature -> definition.copy(
@@ -113,7 +112,11 @@ private class Rename(private val from: String, private val to: String, private v
         is PlaneCutFeature -> definition.copy(plane = plane(definition.plane))
         is ConstructionFeature -> definition.copy(datum = datum(definition.datum))
         is SketchFeature -> definition.copy(sketch = sketch(definition.sketch))
-        is ImportedFeature, is FaceDeleteFeature -> definition
+        is ImportedFeature -> definition.copy(
+            origin = all(definition.origin),
+            shape = (definition.shape as? SolidShape.Sphere)?.let { SolidShape.Sphere(maths(it.radius)) } ?: definition.shape,
+        )
+        is FaceDeleteFeature -> definition
     }
 
     private fun script(name: String, source: String): String =
@@ -159,6 +162,8 @@ private class Rename(private val from: String, private val to: String, private v
         is SketchConstraint.Radius -> constraint.copy(value = maths(constraint.value))
         is SketchConstraint.Angle -> constraint.copy(value = maths(constraint.value))
         is SketchConstraint.Offset -> constraint.copy(value = maths(constraint.value))
+        is SketchConstraint.PointGap -> constraint.copy(value = maths(constraint.value))
+        is SketchConstraint.CurveGap -> constraint.copy(value = maths(constraint.value))
         else -> constraint
     }
 }

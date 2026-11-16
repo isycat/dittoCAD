@@ -30,6 +30,8 @@ internal fun measuredOn(constraint: SketchConstraint, sketch: SketchDefinition, 
         is SketchConstraint.Radius -> along(constraint.curve)
         is SketchConstraint.Angle -> along(constraint.a) + along(constraint.b)
         is SketchConstraint.Offset -> along(constraint.curve) + along(constraint.from)
+        is SketchConstraint.PointGap -> listOfNotNull(points[constraint.point]) + along(constraint.curve)
+        is SketchConstraint.CurveGap -> along(constraint.a) + along(constraint.b)
         else -> emptyList()
     }
 }

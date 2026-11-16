@@ -4,6 +4,7 @@ import androidx.compose.runtime.withFrameNanos
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.FeatureId
 import dittocad.render.SurfaceAsked
+import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.Tab
 import dittocad.ui.Workspace
@@ -106,10 +107,13 @@ internal suspend fun orbitCheck(
         paced("turning, $name (${window.width} x ${window.height})", limit, turn)
     }
     val target = checkNotNull(findLayer(window)) { "the window has no layer to point at" }.canvas
+    val beforeZooming = session.view.camera
     paced("zooming", limit) { frame ->
         val factor = if (frame / ZOOM_FRAMES % 2 == 0) ZOOM_FACTOR else ZOOM_FACTOR.pow(-1)
         session.view.camera = session.view.camera.zoomed(factor, target.width * HALF, target.height * HALF, target.width, target.height)
     }
+    // The model where it was before zooming, so the pointer sweeps over it, not past it.
+    session.view.camera = beforeZooming
     pointerChecks(workspace, session, target, limit, turn)
 }
 
@@ -186,9 +190,17 @@ private suspend fun pointerChecks(workspace: Workspace, session: Session, target
         }
         workspace.show(part)
     }
-    mouse(MouseEvent.MOUSE_PRESSED, swept(0), held, left)
-    val drags = paced("turning by dragging", limit) { mouse(MouseEvent.MOUSE_DRAGGED, swept(it), held, none) }
-    mouse(MouseEvent.MOUSE_RELEASED, swept(drags), 0, left)
+    // Pressed on the bare view's middle with nothing picked, so the drag turns the view: on a picked face's handle, a
+    // size or a panel, it would drag that instead, and the view would not turn at all.
+    session.view.select(Selection.Empty)
+    withFrameNanos { }
+    val middle = target.width / 2 to target.height / 2
+    val dragged = { frame: Int ->
+        swept(frame).let { (x, y) -> swept(0).let { (x0, y0) -> middle.first + x - x0 to middle.second + y - y0 } }
+    }
+    mouse(MouseEvent.MOUSE_PRESSED, middle, held, left)
+    val drags = paced("turning by dragging", limit) { mouse(MouseEvent.MOUSE_DRAGGED, dragged(it), held, none) }
+    mouse(MouseEvent.MOUSE_RELEASED, dragged(drags), 0, left)
 }
 
 /** Window frames for [nanos] nanoseconds, [each] run in every one, their pace printed under [name]; how many there were. */

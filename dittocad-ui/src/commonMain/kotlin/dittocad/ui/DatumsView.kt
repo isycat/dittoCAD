@@ -99,8 +99,10 @@ fun DatumsOverlay(session: Session, camera: () -> Camera, width: Int, height: In
                 is DatumGeometry.Plane -> Unit
                 is DatumGeometry.Line -> line(geometry, drawn, colourOf(id))
                 is DatumGeometry.Point -> drawn.pixel(geometry.at)?.let { at ->
-                    drawCircle(colourOf(id), POINT.toPx(), at)
-                    drawCircle(colourOf(id), POINT_RING.toPx(), at, style = Stroke(LINE.toPx()))
+                    // One hidden behind the model shows faint, a ring alone: there, but not in front.
+                    val colour = colourOf(id).let { if (seen(geometry.at)) it else it.copy(alpha = it.alpha * HIDDEN_ALPHA) }
+                    if (seen(geometry.at)) drawCircle(colour, POINT.toPx(), at)
+                    drawCircle(colour, POINT_RING.toPx(), at, style = Stroke(LINE.toPx()))
                 }
             }
         }
@@ -190,6 +192,9 @@ private const val HALF = 0.5
 private const val FADING = 0.25
 private const val SHEET = 0.16f
 private const val SHEET_LIT = 0.3f
+
+// How strongly a construction point hidden behind the model shows, as a share of its colour's.
+private const val HIDDEN_ALPHA = 0.45f
 private const val CORNERS = 3
 private val SECTION = 1.5.dp
 private val LINE = 1.5.dp

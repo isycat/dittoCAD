@@ -278,7 +278,7 @@ class MoveToolTest {
         assertNear(turned.max, boundsOf(plate).max, "a pivot set moves nothing, turned as it is")
         assertEquals(listOf(Vec3.ZERO), handles().map { it.at }.distinct())
         val tool = checkNotNull(sample.view.tool)
-        tool.pointing = true
+        tool.waitingFor = Waiting.POINTS
         sample.pointPicked(turned.min to Snapped.VERTEX)
         assertEquals(turned.min, tool.from, "the point to move")
         sample.pointPicked(Vec3(100.0, 0.0, 0.0) to Snapped.FACE)

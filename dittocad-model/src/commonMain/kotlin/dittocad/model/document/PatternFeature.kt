@@ -9,6 +9,7 @@ import kotlinx.serialization.Serializable
  * is named ([source] made it), [count] in all with the source's own, each moved one more step of [placement] than
  * the last, acting as [operation] says: new bodies, or added to, cut from or intersected with the bodies they meet.
  * Where [across] is given, that row is repeated in its second direction, a rectangular pattern of [count] by its count.
+ * The places in [unlinked], 2 for the first copy on, it no longer makes: each was unlinked into a feature of its own.
  */
 @Serializable
 @SerialName("pattern")
@@ -19,6 +20,7 @@ data class PatternFeature(
     override val operation: Operation = Operation.NewBody,
     val body: BodyId? = null,
     val across: Across? = null,
+    val unlinked: List<Int> = emptyList(),
 ) : FeatureDefinition {
 
     override fun withOperation(operation: Operation): PatternFeature = copy(operation = operation)

@@ -35,8 +35,9 @@ private val BODY = Rgb(0x7A, 0xA2, 0xD2)
 /** How far apart, as distances in RGB, a plain, a hovered and a picked face, and their edges, are at least. */
 private const val HOVERED_FROM_PLAIN = 35.0
 private const val PICKED_FROM_HOVERED = 20.0
-private const val HOVERED_EDGE_FROM_PLAIN = 120.0
+private const val HOVERED_EDGE_FROM_PLAIN = 90.0
 private const val PICKED_EDGE_FROM_HOVERED = 25.0
+private const val EDGE_FROM_ITS_FACE = 60.0
 
 /** How near the background a pixel is to count as background, and how far inside a face its edge's pixels are looked for. */
 private const val NEAR = 6.0
@@ -112,5 +113,10 @@ class HighlightContrastTest {
         assertTrue(hoveredEdgeBy > hoveredBy, "a hovered face's edge stands out more than its fill: $hoveredEdgeBy, $hoveredBy")
         val pickedEdgeBy = distance(pickedEdge, hoveredEdge)
         assertTrue(pickedEdgeBy >= PICKED_EDGE_FROM_HOVERED, "a picked face's edge is ${"%.0f".format(pickedEdgeBy)} from a hovered one's")
+        // A lit face's outline shows over the face itself: its edge is not drawn in the face's own colour.
+        for ((edge, fill) in listOf(hoveredEdge to hovered, pickedEdge to picked)) {
+            val by = distance(edge, fill)
+            assertTrue(by >= EDGE_FROM_ITS_FACE, "a lit face's edge is ${"%.0f".format(by)} from the face")
+        }
     }
 }

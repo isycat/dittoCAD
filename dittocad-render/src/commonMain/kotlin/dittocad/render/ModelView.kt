@@ -14,6 +14,7 @@ import de.fabmax.kool.pipeline.BufferedImageData2d
 import de.fabmax.kool.pipeline.ClearColorFill
 import de.fabmax.kool.pipeline.ComputePass
 import de.fabmax.kool.pipeline.DrawPipeline
+import de.fabmax.kool.pipeline.FilterMethod
 import de.fabmax.kool.pipeline.MipMapping
 import de.fabmax.kool.pipeline.OffscreenPass2d
 import de.fabmax.kool.pipeline.SamplerSettings
@@ -861,7 +862,16 @@ private class HiddenNode(seen: Texture2d) : Node("hidden") {
  * draws, each drawn by [shaderOf]'s shader for it, and nothing else. Drawn only while there are hidden layers.
  */
 private class SeenFaces(model: Node, private val shaderOf: (Mesh<*>) -> KslShader?) :
-    OffscreenPass2d(model, AttachmentConfig.singleColorDefaultDepth(TexFormat.R_I32), Vec2i(1, 1), "seen faces") {
+    OffscreenPass2d(
+        model,
+        AttachmentConfig {
+            // Integer ids are read whole, never filtered: a browser's WebGPU refuses a filtering sampler for them.
+            addColor(TexFormat.R_I32, filterMethod = FilterMethod.NEAREST)
+            defaultDepth()
+        },
+        Vec2i(1, 1),
+        "seen faces",
+    ) {
     private val pipelines = HashMap<Mesh<*>, DrawPipeline?>()
 
     val ids: Texture2d get() = checkNotNull(colorTexture)

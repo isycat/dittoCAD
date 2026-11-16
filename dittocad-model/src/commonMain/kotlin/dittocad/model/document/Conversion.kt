@@ -51,9 +51,19 @@ class Conversions(private val scripts: Frontend) {
     fun toCode(feature: Feature): Conversion = when (val definition = feature.definition) {
         is ExtrudeFeature -> extrusionCodeOf(feature, definition)
         is RevolveFeature -> revolvedCodeOf(feature, definition)
-        is SphereFeature -> when (val read = definition.instruction(feature.id.value)) {
-            is Checked.Accepted -> placedCodeOf(feature, read.value.copy(centre = Point.ORIGIN), read.value.centre, definition.operation)
-            is Checked.Rejected -> Conversion.NotConvertible(read.diagnostics.first().message)
+        is ImportedFeature -> if (definition.fromFile) {
+            Conversion.NotConvertible("a solid read from a file has no code form")
+        } else {
+            when (val read = definition.instruction(feature.id.value)) {
+                is Checked.Accepted ->
+                    placedCodeOf(
+                        feature,
+                        read.value.copy(centre = Point.ORIGIN),
+                        read.value.centre,
+                        definition.operation ?: Operation.NewBody,
+                    )
+                is Checked.Rejected -> Conversion.NotConvertible(read.diagnostics.first().message)
+            }
         }
         is CodeFeature -> Conversion.NotConvertible("the feature is already code")
         else -> Conversion.NotConvertible("this element has no code form yet")
@@ -164,7 +174,7 @@ class Conversions(private val scripts: Frontend) {
             ?: return Conversion.NotConvertible("the script declares ${script.declarations.bodies.size} volumes; an extrusion makes one")
         val parameters = script.declarations.parameters.map { Parameter(it.name, it.value.toMaths()) }
         return sphereOf(body.solid)?.let { (ball, centre) ->
-            Conversion.Converted(SphereFeature(ball.radius.toMaths(), centre.coordinates.map { it.toMaths() }, code.operation), parameters)
+            Conversion.Converted(sphere(ball.radius.toMaths(), centre.coordinates.map { it.toMaths() }, code.operation), parameters)
         } ?: extrusionVisualOf(body, code.operation, parameters)
     }
 

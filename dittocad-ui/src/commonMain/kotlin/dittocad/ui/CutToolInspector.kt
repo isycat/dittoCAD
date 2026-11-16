@@ -1,24 +1,17 @@
 package dittocad.ui
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.runtime.Composable
 import dittocad.model.evaluation.Names
 
 /**
- * The cut tool in the inspector while it is open: the volumes it cuts, what it cuts them with, or that it waits for
- * that, then Apply, once it has something to cut with, or Cancel.
+ * The cut tool in the inspector while it is open: its Apply, once it has something to cut with, and Cancel, named with
+ * their keys, the volumes it cuts, and what it cuts them with, or that it waits for that.
  */
 @Composable
 internal fun CutToolInspector(session: Session, tool: CutTool) {
-    Heading(CUT_TITLE)
+    ToolHead(session, OpenTool.Cut(tool))
     ReadOnlyRow(CUTS_LABEL, tool.targets.joinToString(", ") { bodyName(session, it.value) })
     ReadOnlyRow(WITH_LABEL, tool.cutter?.let { session.cutterName(it) } ?: PICK_CUTTER)
-    InspectorButtons {
-        InspectorAction(APPLY, Icons.Outlined.CheckCircle, enabled = tool.cut != null) { session.applyCut() }
-        InspectorAction(CANCEL, Icons.Outlined.Close) { session.cancelCut() }
-    }
 }
 
 /** What [cutter] is, in the part's words: a plane's or a sketch's name, a face by its place on what made it. */

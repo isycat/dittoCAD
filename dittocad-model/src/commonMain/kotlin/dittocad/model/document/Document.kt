@@ -695,7 +695,8 @@ data class SizeAt(val x: Double, val y: Double, val z: Double)
 /**
  * A part of a [Document]: its own parameters, its features and the elements they are composed into, evaluated on its
  * own with the document's parameters in scope. The order features evaluate in is derived, never stored. It stands at
- * its [origin] among the document's parts: everything in it is placed from there.
+ * its [origin] among the document's parts: everything in it is placed from there. It is in [assembly], or at the
+ * document's own level where that is null. Where [link], it is a linked instance of another part, made as that is made.
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -709,6 +710,8 @@ data class Part(
     val elements: List<Element> = emptyList(),
     val nextElement: Int = 1,
     val origin: List<String> = AT_ORIGIN,
+    val assembly: AssemblyId? = null,
+    val link: PartLink? = null,
 ) {
     // Features by id, found once a part however many are looked up: a part of a thousand features is asked per volume
     // and per face.
@@ -796,11 +799,16 @@ data class Document(
     val decimals: Int = DECIMALS,
     /** The joints holding parts to each other. */
     val joints: List<Joint> = emptyList(),
+    /** The selection groups kept with each part, to pick again by number (docs/ux-standards.md §7). */
+    val groups: List<SavedGroup> = emptyList(),
     /** Where parts are placed, as joints last placed them or a move left them; a part without one stands as it is made. */
     val places: List<PartPlace> = emptyList(),
     /** The drawings of its parts, each made again from its part as it is evaluated. */
     val drawings: List<Drawing> = emptyList(),
     val nextDrawing: Int = 1,
+    /** The assemblies its parts are held in, each in the document or in another assembly. */
+    val assemblies: List<Assembly> = emptyList(),
+    val nextAssembly: Int = 1,
 ) {
     fun part(id: PartId): Part = parts.first { it.id == id }
 
@@ -821,10 +829,10 @@ data class Document(
 
     fun removingDrawing(id: DrawingId): Document = copy(drawings = drawings.filterNot { it.id == id })
 
-    /** Adds an empty part with a new id; returns the document and the id. */
-    fun addingPart(name: String): Pair<Document, PartId> {
+    /** Adds an empty part with a new id to [assembly], or to the document's own level; returns the document and the id. */
+    fun addingPart(name: String, assembly: AssemblyId? = null): Pair<Document, PartId> {
         val id = PartId("P$nextPart")
-        return copy(parts = parts + Part(id, name), nextPart = nextPart + 1) to id
+        return copy(parts = parts + Part(id, name, assembly = assembly), nextPart = nextPart + 1) to id
     }
 
     /** The document with [id] changed by [change], which keeps its id. */
@@ -894,9 +902,14 @@ data class Document(
         // on a round face's axis, linked to the face, and lines fixed along any direction where one is unlinked. Version 76
         // circular patterns round a line the model gives: a round face's axis, a straight edge or a construction line.
         // Version 77 a sketch point held halfway along a line. Version 78 revolves about a line the model gives, as 76's
-        // patterns repeat round one; version 79 spheres; version 81 moves that scale; version 82 placements; version 83 an
-        // instance an element linked to its source, where 73's was a feature of its own.
-        const val VERSION = 83
+        // patterns repeat round one; version 79 spheres; version 80 selection groups kept with the document; version 81
+        // moves that scale; version 82 placements, the move element gone; version 84 spheres as solids, the sphere kind
+        // gone; version 85 an instance an element linked to its source, where 73's was a feature of its own. Version 83
+        // sketch constraints between any two curves: circles or arcs touching, a line touching at its end, concentric,
+        // and gaps. Version 86 assemblies
+        // holding parts and assemblies, and parts and assemblies linked to their sources. Version 87 pattern copies unlinked
+        // into features of their own.
+        const val VERSION = 87
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

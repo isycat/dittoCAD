@@ -228,6 +228,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         }
         if (sketching == null) PickedEdges(session, pickables, aimNow, hovered)
         SketchOverlay(session, cameraNow, width, height)
+        SelectedSketchesOverlay(session, cameraNow, width, height)
         DatumsOverlay(session, cameraNow, width, height, (hovered as? Pick.OnDatum)?.feature, seenNow)
         CurvesOverlay(session, cameraNow, width, height)
         RegionsOverlay(session, cameraNow, width, height)
@@ -320,6 +321,8 @@ private fun SizesAndHandles(
         editing = session.view.editingSize,
         edit = { session.view.editingSize = it },
         items = sketchSizeItems(session, menu),
+        // A constraint waiting for its picks takes the geometry, never a size drawn over it.
+        passive = session.view.sketch.let { it.feature != null && it.arming != null },
     )
     session.view.reaching?.let { waiting ->
         // Ctrl taken or let go, or the view moved, with the pointer still: where a click would go is found again.
@@ -391,20 +394,18 @@ private class Picture(
     val aim: Aim get() = aimOf()
 
     /**
-     * What the pointer at [at] is on: a vertex, else an edge, else a construction line, ray or point, else the face
-     * under it or the construction plane in front of that face, whichever is nearer.
+     * What the pointer at [at] is on: a construction point where it is seen (at a vertex, on an edge or a face; one
+     * hidden behind the model only by a held press's list); else a vertex, else an edge, else a construction line or ray, else the face under it or the
+     * construction plane in front of that face, whichever is nearer.
      */
     fun pickAt(at: Offset): Pick? {
         val model = pickables.pickAt(at, aim, reach, reaches.first, reaches.second)
-        val datum = if (model is Pick.OnVertex ||
-            model is Pick.OnEdge
-        ) {
-            null
-        } else {
-            datumAt(datums.first, datums.second, aim, at, reaches.second)
-        }
+        val datum = datumAt(datums.first, datums.second, aim, at, reaches.second)
+        val point = datum != null && datums.first[datum.feature] is DatumGeometry.Point
         return when {
             datum == null -> model
+            point -> Pick.OnDatum(datum.feature)
+            model is Pick.OnVertex || model is Pick.OnEdge -> model
             !datum.sheet || model == null || datum.depth < faceDepthAt(at) -> Pick.OnDatum(datum.feature)
             else -> model
         }
@@ -426,11 +427,11 @@ private class Picture(
 
     /**
      * Everything at [at] that may be picked, as the list under a held press shows it (owner report 286): the vertices and
-     * edges within reach, nearest first, the construction geometry there, then every face under it, nearest first.
+     * edges within reach, nearest first, the construction geometry there, hidden or not, then every face under it, nearest first.
      */
     fun everythingAt(at: Offset): List<Pick> = pickables.verticesNear(at, aim, reach, reaches.first).map(Pick::OnVertex) +
         pickables.edgesNear(at, aim, reach, reaches.second).map(Pick::OnEdge) +
-        listOfNotNull(datumAt(datums.first, datums.second, aim, at, reaches.second)?.let { Pick.OnDatum(it.feature) }) +
+        listOfNotNull(datumAt(datums.first, datums.second, aim, at, reaches.second, hidden = true)?.let { Pick.OnDatum(it.feature) }) +
         facesThrough(at).map(Pick::OnFace)
 
     /** Every face under [at] that may be picked, nearest first, those behind others too. */
@@ -869,13 +870,10 @@ private class ViewportGestures(private val session: Session, private val picture
         val reaching = view.reaching
         val face = view.pickingFace
         val curve = curveUnder(at).takeIf { primary && view.pickingCurves != null }
-        val pivoting = view.tool?.takeIf { it.settingPivot }
         when {
-            pivoting != null -> {
-                if (primary) picture().aim.placeAt(at)?.let { session.pivotTo(it.first) }
-                pivoting.settingPivot = false
-            }
-            view.tool?.pointing == true -> session.pointPicked(picture().aim.placeAt(at).takeIf { primary })
+            // A right click cancels the tool open, as Escape does: all it did taken back, and it closes (owner, 2026-11-16).
+            button == PointerButton.Secondary && actions.sketch() == null && session.openTool() != null -> session.cancelTool()
+            view.tool?.waiting == true -> clickMoveWaiting(primary, at)
             // The cut tool takes a plane, a flat face or a sketch's curve clicked as what it cuts with.
             view.cut != null -> if (!cutterClicked(primary, at)) return false
             reaching != null -> if (primary) reach(reaching, at) else view.reaching = null
@@ -888,6 +886,23 @@ private class ViewportGestures(private val session: Session, private val picture
             else -> return false
         }
         return true
+    }
+
+    /** Gives the move tool what it waits for clicked at [at]: its pivot, the line it rotates about, or a point. */
+    private fun clickMoveWaiting(primary: Boolean, at: Offset) {
+        val tool = session.view.tool ?: return
+        when {
+            tool.settingPivot -> {
+                if (primary) picture().aim.placeAt(at)?.let { session.pivotTo(it.first) }
+                tool.waitingFor = null
+            }
+            // The rotate tool takes an edge, a round face or a construction line clicked as the line it rotates about.
+            tool.waitingFor == Waiting.AXIS -> {
+                if (primary) session.turnAbout(picture().pickAt(at))
+                tool.waitingFor = null
+            }
+            tool.pointing -> session.pointPicked(picture().aim.placeAt(at).takeIf { primary })
+        }
     }
 
     /** Has the open cut tool cut with the sketch's curve, the plane or the flat face clicked at [at]; false where it is none. */
@@ -908,6 +923,8 @@ private class ViewportGestures(private val session: Session, private val picture
         val pick = picture().pickAt(at)
         val sketch = actions.sketch()
         when {
+            // A right click in a sketch stops the tool in use first; with none, it opens the menu.
+            button == PointerButton.Secondary && sketch != null && session.view.sketch.stopTool() -> Unit
             button == PointerButton.Secondary -> menuOn(pick, sketching = sketch != null, at)
             button != PointerButton.Primary -> Unit
             // Drawing, every click places a point, however quickly it follows the one before.
@@ -995,7 +1012,8 @@ internal fun handlesShown(session: Session): Pair<FeatureId?, List<Handle>>? {
     session.toolHandles()?.let { (move, handles) -> return (move to handles.filter { it.drags }).takeIf { handles.isNotEmpty() } }
     val values = session.evaluation.parameters.inScope
     fun of(id: FeatureId) = sizeHandlesOf(session, id)
-    return when (val selection = session.view.selection) {
+    // A move handle dragged open stays on what was picked as it opened, whatever is picked after, until applied or cancelled.
+    return when (val selection = session.view.tool?.picked?.takeIf { session.view.tool?.placing == null } ?: session.view.selection) {
         // A feature shows the handles of its sizes; the starts of its sides show when they are picked, but for a cut or
         // an intersection, whose faces are not there to pick, which shows them all.
         is Selection.Feature ->

@@ -14,6 +14,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.parameterPolyline
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -71,5 +72,19 @@ class HookedEdgeMeshTest {
             ((b - a) cross (c - a)).length / 2.0
         }
         assertTrue(abs(meshed - face.area()) <= ARC_LENGTH * CHORD, "the mesh covers $meshed of the face's ${face.area()}")
+    }
+
+    /**
+     * The same arc run back from its hook, as the other face along the edge runs it: measured where the hook arrives at
+     * the arc's end, not where the arc leaves it, it was asked for thousands of pieces (a pulley in a public library
+     * could not be cut: "an edge along a BSplineCurve would be drawn in 18883 pieces").
+     */
+    @Test
+    fun anArcWithAHookIsDrawnInAFewPiecesRunEitherWay() {
+        val loop = face.loops.single()
+        val back = Loop(loop.coedges.asReversed().map { Coedge(it.edge, !it.forward) })
+        val there = loop.parameterPolyline(face.surface).size
+        val again = back.parameterPolyline(face.surface).size
+        assertTrue(there < FEW && again < FEW, "the loop is drawn through $there points one way and $again the other")
     }
 }

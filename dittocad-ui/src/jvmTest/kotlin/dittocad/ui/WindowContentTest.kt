@@ -90,6 +90,38 @@ class WindowContentTest {
     }
 
     @Test
+    fun aPlusOnTheElementsHeaderAddsAPartOrAnAssemblyAndNewDrawingIsInTheMenu() = uiTest {
+        val shown = workspace()
+        setContent { App(shown) }
+        onNode(hasContentDescription(ADD) and hasAnyAncestor(hasTestTag("$PANEL:Elements"))).performClick()
+        waitForIdle()
+        onNodeWithText(ADD_PART_TITLE).assertExists()
+        onNodeWithText(ADD_ASSEMBLY_TITLE).assertExists()
+        onNode(hasTestTag(ADD_MENU)).assertExists()
+        onNodeWithText(ADD_ASSEMBLY_TITLE).performClick()
+        waitForIdle()
+        val front = checkNotNull(shown.front)
+        assertEquals(listOf(ASSEMBLY), front.part.elements.filter { it.parent == null }.map { it.name }.takeLast(1))
+        onNode(hasContentDescription("New drawing") and hasAnyAncestor(hasTestTag("$PANEL:Elements"))).assertDoesNotExist()
+        onNodeWithContentDescription("Menu").performClick()
+        waitForIdle()
+        onNodeWithText("Add part").assertExists()
+        onNodeWithText("New drawing").assertExists()
+    }
+
+    @Test
+    fun theEditingPathDoesNotRepeatTheDocumentsNameItsTabShows() = uiTest {
+        val bracket = Session(BracketModel.document(), "bracket file")
+        setContent { App(Workspace(bracket)) }
+        bracket.view.enter(ElementId("E1"))
+        waitForIdle()
+        onNode(hasText("bracket file") and hasAnyAncestor(hasTestTag(EDITING_PATH))).assertDoesNotExist()
+        onAllNodesWithText("bracket file").assertCountEquals(1)
+        onNodeWithContentDescription("Back to Part 1", substring = true).performClick()
+        assertEquals(null, bracket.view.editing, "the way back out stays")
+    }
+
+    @Test
     fun thePartsNameIsShownOnceOnItsTabAndThePanelsAreTitledByWhatTheyShow() = uiTest {
         val workspace = workspace()
         workspace.front!!.let { it.view.select(Selection.Part(it.active)) }
@@ -602,5 +634,5 @@ class WindowContentTest {
 private val NARROW_WIDTH = 700.dp
 private val NARROW_HEIGHT = 600.dp
 
-/** What the editing path marks its first three levels as (owner report 302). */
-private val PATH_LEVELS = listOf("Document", "Part", "Element")
+/** What the editing path marks its first levels as (owner report 302); the document is on its tab, not here. */
+private val PATH_LEVELS = listOf("Part", "Element")

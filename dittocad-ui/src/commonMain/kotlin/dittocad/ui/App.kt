@@ -21,11 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Architecture
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.CircularProgressIndicator
@@ -145,6 +143,7 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
             LocalModelDrawing provides workspace.modelDrawing,
             LocalMotion provides motion,
             LocalPopups provides workspace.popups,
+            LocalKeys provides workspace.keymap::keysFor,
         ) {
             val keys = Modifier.onFocusChanged { held = it.hasFocus }.focusRequester(home).focusable()
                 .onKeyEvent { handleKey(workspace, it) }
@@ -322,8 +321,11 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
                 if (cubeHere && cubeFirst != top) PlacedViewCube(session, workspace.panels)
             }
         }
-        // The inspector stands down with nothing selected, unless the settings keep it (owner report 324).
+        // The inspector stands down with nothing selected, unless the settings keep it (owner report 324) or a tool is
+        // open, which opens it where it was folded: an open tool always shows its panel.
         val shows = { panel: Panel -> panel != Panel.INSPECTOR || inspectorShows(workspace, session) }
+        val toolOpen = session.openTool() != null
+        LaunchedEffect(toolOpen) { if (toolOpen) workspace.panels.unfold(Panel.INSPECTOR) }
         Row(Modifier.fillMaxSize().padding(PANEL_GAP)) {
             // A panel, the view cube or the action bar carried out of a column is drawn over the other column.
             val carried = area.moving?.let { workspace.panels[it].side } ?: area.anchorSlot?.from
@@ -428,8 +430,8 @@ private fun Path(session: Session, keys: String?) {
     val sketch = session.view.sketch.feature?.let { id -> session.part.featureOrNull(id) }
     val part = session.part
     val path = editing?.let { (listOf(it) + part.ancestors(it)).reversed() }.orEmpty()
-    Crumb(Icons.Outlined.Description, "Document", session.title, current = false) { session.view.enterPart(null) }
-    PathArrow()
+    // No document crumb: its name is on its tab already (docs/ux-standards.md §13, no repeating context already shown);
+    // the way back out to it is the close button's, and Escape's.
     Crumb(Icons.Outlined.ViewInAr, "Part", part.name, current = editing == null && operation == null && sketch == null) {
         session.view.enter(null)
     }
@@ -462,7 +464,7 @@ private fun Path(session: Session, keys: String?) {
     PanelButton(Icons.Outlined.Close, "Back to $up" + keys?.let { " ($it)" }.orEmpty()) {
         when {
             sketch != null -> session.view.sketch.open(null)
-            operation != null -> session.view.enter(editing)
+            operation != null -> session.cancelOperation()
             editing == null -> session.view.enterPart(null)
             else -> session.view.enter(parent)
         }
@@ -490,7 +492,7 @@ private fun Crumb(icon: ImageVector, level: String, text: String, current: Boole
 
 /** Whether the inspector shows: something is selected, or the settings keep it for nothing selected too. */
 fun inspectorShows(workspace: Workspace, session: Session): Boolean =
-    session.view.selection != Selection.Empty || workspace.panels.inspectorAlways
+    session.view.selection != Selection.Empty || workspace.panels.inspectorAlways || session.openTool() != null
 
 /** Marks where editing in place is, at the top of the viewport. */
 const val EDITING_PATH = "editing-path"
@@ -503,6 +505,32 @@ private const val ISOLATED = "Isolated"
 /** The way out of isolating, on the path. */
 const val STOP_ISOLATING = "Stop isolating"
 
+/** The plus at the top of the hierarchy: a part, or an assembly (owner, 2026-11-16). */
+@Composable
+private fun AddMenu(session: Session) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        PanelButton(Icons.Outlined.Add, ADD) { open = true }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.testTag(ADD_MENU)) {
+            ClosesOnEscape { open = false }
+            MenuRow(ADD_PART_TITLE, onClick = {
+                open = false
+                session.addPart()
+            })
+            MenuRow(ADD_ASSEMBLY_TITLE, onClick = {
+                open = false
+                session.addAssembly()
+            })
+        }
+    }
+}
+
+/** The plus at the top of the elements panel, its menu, and what it adds. */
+const val ADD = "Add"
+const val ADD_MENU = "add-menu"
+const val ADD_PART_TITLE = "Add part"
+const val ADD_ASSEMBLY_TITLE = "Add assembly"
+
 @Composable
 private fun ColumnScope.PanelFor(panel: Panel, workspace: Workspace, session: Session) {
     val share = Modifier.weight(1f, fill = false)
@@ -512,16 +540,15 @@ private fun ColumnScope.PanelFor(panel: Panel, workspace: Workspace, session: Se
             panel,
             workspace.panels,
             share,
-            actions = {
-                PanelButton(Icons.Outlined.Architecture, "New drawing") { workspace.runCommand(DrawingCommands.NEW_DRAWING) }
-                PanelButton(Icons.Outlined.Add, "Add part") { session.addPart() }
-            },
+            // One plus at the top of the hierarchy adds to what this panel lists; New drawing, which opens a sheet of its
+            // own, is in the menu (docs/ux-standards.md §13).
+            actions = { AddMenu(session) },
         ) { ElementsContent(session) { workspace.openDrawing(session, it) } }
         Panel.INSPECTOR -> FloatingPanel(
             panel,
             workspace.panels,
             share,
-            title = inspectorTitle(session, session.view.selection),
+            title = sketchPicksTitle(session) ?: inspectorTitle(session, session.view.selection),
             heading = pickHeading(session),
         ) {
             InspectorContent(session)

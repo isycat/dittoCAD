@@ -92,9 +92,14 @@ private fun audit(name: String, step: String, faces: List<String>): List<Deleted
     }
 }
 
-/** What is wrong with [made], [body] less a face: findings of the check, a face too many, or a volume that is no number. */
+/**
+ * What is wrong with [made], [body] less a face: findings of the check that [body] did not already have, as a file's
+ * edges off its faces, a face too many, or a volume that is no number.
+ */
 private fun wrongWith(body: Body, made: Body, was: Double): String? {
-    val findings = BodyCheck.findings(made, Tolerance.DEFAULT.over(body)).map { it.message }.distinct()
+    val worked = Tolerance.DEFAULT.over(body)
+    val held = BodyCheck.findings(body, worked).mapTo(HashSet()) { it.message }
+    val findings = BodyCheck.findings(made, worked).map { it.message }.distinct().filterNot { it in held }
     val volume = MassProperties.of(made).volume
     return listOfNotNull(
         findings.takeIf { it.isNotEmpty() }?.joinToString("; ", "invalid: "),

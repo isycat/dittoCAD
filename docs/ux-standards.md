@@ -12,6 +12,69 @@ The principles behind these standards are in [interface-design.md](interface-des
 a user reads is from [terminology.md](terminology.md). Where this document and those disagree, the owner's newest
 words decide, and all three are brought into line.
 
+## 0. Object model
+
+
+Every word here is the glossary's, [terminology.md](terminology.md): element, volume, solid, tool volume, operation,
+instance link.
+
+A dittoCAD document is the stuff a person made, each piece depending on others: sketches, volumes, construction
+planes, lines and points. It is not a history of things done to that stuff.
+
+- **Operations are not elements.** Move, rotate, scale, delete, edits of any kind: these are things a person *does*,
+  and doing one changes the parameters of the elements it acts on. It never adds a row to the elements panel and never
+  lives in the file as an element of its own.
+- **What may be an element.** Something a person would point at and call *a thing*: a volume (extruded, revolved,
+  swept, read from a file, declared by a script, a pattern's or mirror's copies); a sketch; a construction plane,
+  line or point; a composite element. It has a shape or a place of its own that can be seen, picked and depended on.
+- **A shape is a way of making a solid, never a kind.** A sphere is a solid like any volume read from a file: the
+  interface still says Sphere (its name, icon, radius handle and inspector), but it is one more solid, not a kind of
+  its own. Any shape added later is the same.
+- **An instance is not a kind.** An instance is an element of its original's kind, with an instance link to it.
+- **What must be a parameter.** Where a thing is placed, turned or sized (its placement, its axis, its distance), what
+  it is made of, what it is linked to, and any change to those: these live on the element they belong to and are
+  edited in its inspector. A move is the element's placement changing; a delete is the element going.
+- **The set of element kinds is closed.** The kinds an element can be are pinned by `ElementKindsTest`
+  (dittocad-model): exactly the kinds of 2026-11-15, which the owner confirmed were all fine. Adding a kind fails that
+  test until the owner has agreed to it and it is listed here, under [Element kinds](#element-kinds), with the reason
+  it is a thing.
+
+### Checklist for every new tool
+
+A tool is not built until each answer is right, written in its change's description:
+
+1. **Does it add a list row?** If so, why would a user call that row a thing? If the honest answer is "it is
+   something I did", it is an operation: it changes parameters of existing elements and adds no row.
+2. **Does it change state, or record an action?** It must change state. Nothing is kept that replays what a
+   person did.
+3. **Which element owns each value it sets?** Every value it sets is a parameter of one element, edited again in that
+   element's inspector, not in an inspector of the tool.
+4. **Can its result be picked and depended on?** If nothing else could ever pick it or depend on it, it is not an
+   element.
+5. **Does it follow every standard below?** (keys, hold menus, heads-up prompts, inspectors.)
+
+### Element kinds
+
+The closed set, as of 2026-11-15. Each is a way of defining an element (the code's "feature"), not a separate thing
+for the user to learn: what a person sees is volumes, sketches and construction geometry.
+
+| Kind | Why it is a thing |
+| --- | --- |
+| sketch | curves on a plane that volumes are made from |
+| construction | a construction plane, line or point that others are placed on |
+| extrude, revolve, sweep, blend | a volume, or the material its tool volume adds or takes away |
+| imported, code | a solid read from a file, or a volume a script declares |
+| pattern, mirror | the copies, which are volumes of their own |
+| shell, draft, plane-cut, press-pull, delete-faces, turn-face, face-constraint | the changed shape of a volume, kept as what changes it, depended on by what follows |
+
+Added since and not kinds, each now taken out again:
+
+- **move** (1b50471): an operation, a placement change of the volumes it moves; taken out in format 82, a move now
+  being the placement of the features that made the volumes.
+- **instance** (41da4d7): an element of its original's kind with an instance link; taken out as a kind in format 85.
+- **sphere** (5fe78dd): a solid, shown as Sphere; folded in format 84 into the solid kind ("imported"), its radius
+  the shape's and its centre the solid's origin.
+
 ## 1. Every input is standard
 
 - **Every action is a command.** It has a stable id, a name in [terminology.md](terminology.md)'s words, and keys
@@ -41,8 +104,9 @@ words decide, and all three are brought into line.
 A key bound to a tool can be tapped or held, and both mean something. The same holds for a tool's button pressed with
 the pointer.
 
-- The construction tools have keys of their own: P plane, L line, R ray, O point (with something to move picked, M
-  and R open the move tool with its arrows or its rings, and S with its scale handle; in a sketch, L and R are the sketch's line and rectangle).
+- The construction tools have keys of their own: P plane, L line, R ray, O point (with whole volumes picked, M, R
+  and S open the move tool with its arrows, its rings or its scale handle; with two points picked, M moves point to
+  point and R is the ray tool's; in a sketch, L and R are the sketch's line and rectangle).
 - **Tap** (pressed and released before the long-press time, the platform's `longPressTimeoutMillis`, never a
   constant): runs the command. A tool started by a tap is used once and ends: one circle, one plane, one point.
   - The line tool is the exception the user chooses: Settings, "Line tool repeats" (on by default). While it is on, a
@@ -62,8 +126,10 @@ the pointer.
 ## 3. Hold menus
 
 A tool that can be done more than one way (a plane: on a face, through three points, offset from a plane, ...) has a
-**hold menu** listing each way. Its button carries the hold mark: a small gold mark in its lower right corner. The
-hold menu opens by holding the tool's key or its button ([§2](#2-keys-tap-hold-and-release)).
+**hold menu** listing each way. Its button carries the hold mark: a tiny, dim tick on its lower right edge, in the
+tone of borders (the theme's outline variant), never the icon's colour or an accent, set apart from the glyph so it
+does not read as part of the icon. It indicates that a menu is there; it does not set the button apart from the others. HoldToolsTest checks its
+size, place and tone. The hold menu opens by holding the tool's key or its button ([§2](#2-keys-tap-hold-and-release)).
 
 - **Each way is a command of its own**, with its name ("Plane from 3 points"), its icon, and its own rebindable key;
   the palette (Ctrl+Space) lists each one.
@@ -87,9 +153,12 @@ menu when they are.
 
 | Tool | Ways |
 |---|---|
-| Plane | Plane on face; Plane from 3 points; *Plane offset from plane or face; Plane through line and point; Plane through 2 lines; Plane normal to line at point; Plane midway between 2 faces; Plane tangent to round face; Plane at angle about line* |
-| Line, Ray | Line along edge (today only an edge along X, Y or Z); Line through point (along Z); Line where 2 planes meet (construction planes or flat faces, along any direction: slanted, fixed by numbers); Line from cylinder (its axis, linked; also from cone or hole); Line from circle (the axis of the round face a circle or arc edge bounds, linked); *Line from 2 points; Line normal to face at point* |
-| Point | Point at vertex; Point at midpoint (of 2 vertices or a straight edge); Point at centre (of a round face, circle or arc); Point at centroid (of 3 or more vertices, or of faces); *Point where line meets plane; Point where 3 planes meet; Point along edge* |
+| Plane | Plane on face; Plane from 3 points; Plane through line and point; Plane through 2 lines (in one plane, meeting or parallel); Plane normal to line at point; Plane parallel through point (parallel to a flat face or plane); Plane midway between 2 planes (parallel flat faces or planes); *Plane offset from plane or face; Plane tangent to round face; Plane at angle about line* |
+| Line, Ray | Line along edge (any straight edge, in any direction); Line through point (along Z); Line from 2 points (a ray from the first towards the second); Line where 2 planes meet (construction planes or flat faces, along any direction: slanted, fixed by numbers); Line from cylinder (its axis, linked; also from cone or hole); Line from circle (the axis of the round face a circle or arc edge bounds, linked); *Line normal to face at point* |
+| Point | Point at vertex; Point at midpoint (of 2 points or a straight edge); Point at centre (of a round face, circle or arc); Point at centroid (of 3 or more points, or of faces); Point where line meets plane; Point where 3 planes meet; *Point along edge* |
+
+Wherever a way reads a point, a vertex and a construction point are the same to it, in any mix; a straight edge and a
+construction line are the same line; a flat face and a construction plane are the same plane.
 
 A ray is a line from its point one way; its menu is the line's, each way named "Ray ...".
 
@@ -147,7 +216,7 @@ they are shown, never in a dialog.
 ## 7. Selection groups
 
 A **selection group** keeps a selection to pick again later, as an RTS game keeps groups of units. There are nine, by
-number, kept for each part while the document is open (keeping them in the saved document is still to build).
+number, kept for each part with the document: saved with it, and found again by name when it opens.
 
 - **Ctrl+1 to Ctrl+9** sets the group to what is selected now. Setting a group that has a name keeps the name.
   Setting it with nothing selected empties it, and its name goes with it.
@@ -174,11 +243,19 @@ Held by SelectionGroupTest.
   1. the newest popup, hold menu or right-click menu closes;
   2. a field's typing is put back;
   3. a heads-up question is answered No (or Cancel, where it has one);
-  4. a tool in use stops: one that waits to be confirmed ([§11](#11-tools-open-set-up-show-confirm)) takes back all it
-     showed; a tool used once a click (a sketch's line, a tapped construction tool) keeps what it already made;
+  4. a tool in use stops: one that waits to be confirmed ([§11](#11-tools-open-set-up-show-confirm)), a feature open
+     in its own context among them, takes back all it showed and closes; a tool used once a click (a sketch's line, a tapped construction tool) keeps what it already made;
   5. the selection clears;
   6. isolation stops;
   7. the edit context is left, one level.
+- **A right click** on the model while a tool is open cancels it, as Escape does (ToolPanelTest).
+- **A right click** while a sketch tool is in use (a drawing tool, or a constraint waiting for its picks) stops that
+  tool, as Escape does, instead of opening the menu; with no tool in use it opens the menu. **A click on empty space**
+  while a constraint waits adds the constraint its picks make so far (a line's length), and with none to add stops the
+  tool. A click on something the constraint cannot take says what it takes and leaves it waiting. No tool ever holds
+  the pointer silently: once it stops, picks and drags work again (ConstraintBothOrdersTest). While a constraint
+  waits for its picks, the sizes drawn on the sketch are only drawn: a click on one goes through to the curve or point beneath it
+  (SketchInViewTest).
 - **Leaving a field** for anywhere else confirms it, as Enter does (RenameTest).
 - **Ctrl+Z** and **Ctrl+Y** undo and redo, one step per user action, each step named in the undo list by the same
   words as the action ([§5](#5-inferred-actions-say-what-they-did)).
@@ -191,6 +268,35 @@ Held by SelectionGroupTest.
 
 - **A tool changes state, never adds an operation**. Moving, rotating or scaling sets where the volumes stand, their placement, a value of the
   feature that made them, shown in its inspector; applying it adds no element and no row (MoveToolTest).
+
+- **A tool waiting for confirmation takes picks** (owner, 2026-11-16). A fillet, chamfer, shell or draft just made
+  stays in its own edit context: each edge, face or volume clicked is added to it, or taken from it where it has it,
+  until it is applied or cancelled (ContextPicksTest). A feature open in its own context is an open tool: its panel
+  heads the inspector with Apply and Cancel.
+
+### Open tools
+
+A tool is open while it waits for the user: the move tool (M, R, S), a handle clicked and waiting for what it reaches
+to, an extrusion, mirror or script waiting for a face, a sweep or pattern waiting for its path, the cut tool, and a
+feature open in its own context (a fillet just made, a feature opened to edit). While one is open (ToolPanelTest):
+
+- **Its panel shows**, whatever is selected, nothing included, and opens where the inspector was folded. Its head names
+  the tool, says in a line what it waits for, and offers **Apply (Enter)** and **Cancel (Escape)**, each named with the
+  keys bound to it now. Apply is shown, not offered, while there is nothing to apply yet (a pick still to make), so the
+  buttons never move.
+- **Picking while it is open** picks for it. The move tool moves the volumes picked, in place of those it moved; its
+  panel names them ("Moving"). A pick it waits for (a pivot, a point, a line to rotate about) is that pick, never a
+  change of what it moves.
+- **Picking nothing**, or only what it cannot use, changes nothing it does: it stays open, its panel and its handle
+  shown, until Apply or Cancel. A tool is never left open without its panel.
+- **Cancel means gone**. Cancel, Escape and a right click on the model all do the same: everything
+  the tool did is taken back, a feature it made with it, and the tool **closes**, its context left, back to plain
+  picking. Nothing is left to undo or redo. Cancel never resets a tool and leaves it open. Apply (Enter) keeps what it
+  did and closes it the same way, what it made picked.
+- **The panel is titled with the tool**, never with what is picked: Move, Rotate or Scale, each with its own fields and no others. Rotate has no point to point and no
+  pivot: it picks an axis, then an angle.
+- **Every point, axis or plane is picked on the model** by a button on its row (Pick axis, Pick centre, Point to point),
+  with snapping; its numbers are a readout to type into, never the only way.
 
 ## 9. Starting a sketch on a face
 
@@ -216,12 +322,26 @@ Already built, each held by its test:
 - the right button's menu is the item's under the pointer, and on empty space the view's: ContextMenuTest;
 - a long press on the model opens the hold menu of everything pickable under the pointer, nearest first:
   WindowContentTest (report 286);
+- construction geometry is clicked where it is seen, a point before an edge or a vertex it lies on; one hidden behind
+  the model is drawn faint (a ring alone), is not clicked, the face in front is, and is listed by the hold menu:
+  ConstructionPickingTest (owner, 2026-11-16);
 - Ctrl+C and Ctrl+V copy and paste: CopyPiecesTest;
 - Ctrl+A selects everything in the edit context: SelectAllTest;
 - Ctrl+D duplicates what is selected: DuplicateTest;
 - the arrow keys step through the elements panel's rows: RowStepsTest;
 - Tab and Shift+Tab move between the inspector's fields, taking what was typed: TabFieldsTest;
+- the inspector shows what is selected, at the innermost level: in an open sketch, the points, curves, constraints or
+  regions picked, each with its values and its sizes to edit and only the constraints that involve it, what can be done
+  to it first; the sketch's own controls (name, Suppress, Delete, plane, every constraint) only while nothing in it is
+  picked: SketchPicksInspectorTest;
+- a sketch selected outside it is drawn on the model on its plane, in the picked colour, whatever is made from it or
+  hidden, and only while it is selected: SelectedSketchesTest;
 - the mouse's back and forward buttons and Alt+Left/Alt+Right step through recent selections.
+- Unlink, by its button or Ctrl+Shift+G, cuts the one link of what is selected at once; an element or a feature with
+  several links, which is valid, opens the list of them, each named by what it follows, to pick which to cut, or All
+  links: UnlinkChoiceTest (owner, 2026-11-16). Ungroup is Ctrl+Alt+G: GroupCommandsTest. A pattern's copies are its
+  links: Unlink on a copy's volume makes it a feature of its own at once, standing where it stood, and on the pattern
+  lists its copies: CopyUnlinkTest.
 
 ## 11. Tools: open, set up, show, confirm
 
@@ -243,8 +363,8 @@ A tool that makes or changes something from inputs (the cut, the move tool) has 
 5. **Confirmed by Enter or a click on Apply.** Never by filling its last input: what was set up from the selection
    still waits. What it made becomes **one** undo step, named as the action, and is selected. Enter with an input
    still missing does nothing.
-6. **Cancelled by Escape or a click on Cancel.** Everything it showed is taken back, and no undo step is left. Undo
-   while it is open cancels it.
+6. **Cancelled by Escape, a right click or a click on Cancel.** Everything it showed is taken back, no undo step is
+   left, and it closes, back to plain picking ([Open tools](#open-tools)). Undo while it is open cancels it.
 7. **One at a time.** While a tool is open no other tool opens; its Enter and Escape win over the same keys
    elsewhere (Settings, Keys: "In a tool").
 
@@ -263,13 +383,122 @@ has a test:
 5. Anything it infers is pulsed by name in the heads-up place.
 6. Any question it asks is in the heads-up place, answered by underlined letters, Escape and Enter.
 7. Escape backs out of it one step at a time, and it is one named undo step.
+   A tool that stays open shows its panel with Apply and Cancel and their keys, whatever is selected (§8, Open tools).
 8. Its text is from labels that can be translated, with their letters marked in the label.
 9. The layout does not move when it appears, is disabled, or goes.
 10. A tool that makes something from inputs lives as [§11](#11-tools-open-set-up-show-confirm) says: offered by the
     selection, set up from it, showing its result, confirmed by Enter or Apply, cancelled whole by Escape.
+11. If it adds a row to the elements list, it passes the [Object model checklist](#checklist-for-every-new-tool).
+12. In any inspector it adds to, its controls come before what it shows to read ([§13](#13-inspectors-and-context)).
+13. It shows no context that is already shown on screen ([§13](#13-inspectors-and-context)).
+14. It joins [§14](#14-what-a-selection-offers)'s matrix: every selection holding its inputs offers it, no other does.
+15. What it makes goes where [§15](#15-what-is-made-goes-where-it-belongs) says: as narrowly as its selection allows,
+    after what it depends on.
+
+## 13. Inspectors and context
+
+- **Controls before calculations**. In every
+  inspector, everything that edits the selection (its name, fields, choices, switches, its material, its links) comes
+  first, and what is read but not edited (sizes measured, areas, centres, axes, counts, what it acts on) comes under
+  all of it. A face picked shows its feature's controls and the face's Material, then the face's Diameter, Centre,
+  Axis, Area and Perimeter. Each read-only value is a `ReadOnlyRow`, tagged as a reading; InspectorOrderTest picks
+  every kind of thing in the sample model and fails where any control stands under a reading. Links that only pick
+  something else (a face an edge lies on) are not controls.
+- **No repeating context already shown**. What the window already says somewhere (the document's name on its tab, the part's name on the panel
+  title) is not said again in another place. The editing path starts at the part: the document's name is on its tab,
+  and the way back out to it is the path's close button and Escape (WindowContentTest).
+- **A panel's header adds only to what the panel lists**. Beside its title, a panel's header has only the one plus that adds to what it
+  lists: the elements panel's plus offers Add part and Add assembly (an element holding what is put in it, at the top of the part). Commands that make something with a place of
+  its own (New drawing, which opens its sheet in a tab; New document) are in the menu behind the hamburger, with their
+  keys and in the palette (WindowContentTest).
+
+## 14. What a selection offers
+
+The action bar offers, for what is selected, **every action that acts on it and no other**. An action that would
+ignore part of the selection (a fillet with a vertex picked too) or do nothing useful with it (rotating two points) is
+not offered; an action whose inputs are all picked is, whatever the order they were picked in. Two points offer a line
+through them, three a plane, three or more their centroid; a round thing offers its axis and centre; a face offers to be
+moved, sketched on, cut with and built from; two planes offer where they meet, or midway between them; whole volumes
+offer Move, Rotate, Scale and Cut, and two points Move point to point.
+
+What is offered is held by SelectionOffersTest, which picks each row below in a model and checks the bar offers
+exactly what the row lists; the test also checks this table is its own matrix, so neither changes without the other.
+A new action joins the row of every selection it acts on, and a new kind of selection joins as a row.
+
+| Selection | Offers |
+|---|---|
+| 1 vertex | Frame selection, Line through point, Ray through point, Point at vertex |
+| 2 vertices | Frame selection, Line from 2 points, Ray from 2 points, Point at midpoint, Move point to point |
+| 3 vertices | Frame selection, Plane from 3 points, Point at centroid |
+| 4 vertices | Frame selection, Point at centroid |
+| 1 construction point | Duplicate, Delete, Suppress, Frame selection, Rename, Group into a new element, Hide, Isolate, Line through point, Ray through point, Move down |
+| 2 construction points | Frame selection, Line from 2 points, Ray from 2 points, Point at midpoint |
+| 3 construction points | Frame selection, Plane from 3 points, Point at centroid |
+| vertex and construction point | Frame selection, Line from 2 points, Ray from 2 points, Point at midpoint |
+| 1 straight edge | Frame selection, Fillet, Chamfer, Line along edge, Ray along edge, Point at midpoint |
+| 2 straight edges meeting | Frame selection, Fillet, Chamfer, Plane through 2 lines |
+| 2 straight edges apart, not in one plane | Frame selection, Fillet, Chamfer |
+| circle edge | Frame selection, Fillet, Chamfer, Line from circle, Ray from circle, Point at centre |
+| straight edge and vertex off it | Frame selection, Plane through line and point, Plane normal to line at point |
+| flat face | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move face, Plane on face, Point at centroid, Sketch on it, Extrude, Cut |
+| 2 flat faces meeting | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Turn face, Make parallel, Line where 2 planes meet, Ray where 2 planes meet, Point at centroid, Cut |
+| 2 parallel flat faces | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Hold distance, Make coincident, Plane midway between 2 planes, Point at centroid, Cut |
+| 3 flat faces meeting | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Point at centroid, Point where 3 planes meet, Cut |
+| cylindrical face | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Hold radius, Hold diameter, Line from cylinder, Ray from cylinder, Point at centre, Cut |
+| flat and cylindrical face | Delete, Frame selection, Hide, Isolate, Fillet, Chamfer, Shell, Draft, Turn face, Make tangent, Point at centroid, Cut |
+| flat face and vertex | Frame selection, Hide, Isolate, Plane parallel through point |
+| construction plane | Duplicate, Delete, Suppress, Frame selection, Rename, Group into a new element, Hide, Isolate, Make cutting plane, Sketch on it, Move up, Move down |
+| 2 construction planes meeting | Frame selection, Line where 2 planes meet, Ray where 2 planes meet |
+| 2 parallel construction planes | Frame selection, Plane midway between 2 planes |
+| 3 construction planes meeting | Frame selection, Point where 3 planes meet |
+| construction plane and flat face | Frame selection, Hide, Isolate, Line where 2 planes meet, Ray where 2 planes meet, Cut |
+| construction line | Duplicate, Delete, Suppress, Frame selection, Rename, Group into a new element, Hide, Isolate, Move up, Move down |
+| construction line and plane | Frame selection, Point where line meets plane |
+| construction line and point | Frame selection, Plane through line and point, Plane normal to line at point |
+| construction line and flat face | Frame selection, Hide, Isolate, Point where line meets plane |
+| construction plane and point | Frame selection, Plane parallel through point |
+| volume | Frame selection, Group into a new element, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Pattern, Mirror, Move, Rotate, Cut, Scale |
+| extrusion | Duplicate, Delete, Suppress, Frame selection, Edit, Rename, Group into a new element, Hide, Isolate, Convert to code, Fillet, Chamfer, Shell, Pattern, Mirror, Move up, Move down, Move, Rotate, Cut, Scale |
+| sketch | Duplicate, Delete, Suppress, Frame selection, Edit, Rename, Group into a new element, Extrude, Cut, Revolve, Move up, Move down |
+| element | Duplicate, Delete, Frame selection, Edit, Rename, Group into a new element, Ungroup, Hide, Isolate, Instance, Move up, Move down, Move, Rotate, Cut, Scale |
+| part | Duplicate, Frame selection, Rename, Hide, Isolate, Move, Rotate, Cut, Scale |
+
+Measures are not actions: the distance between two points, or along an edge, shows on the model as a size, typed into
+to set it (PickedSpans).
+
+another app start a construction or feature tool and then fill it from the selection or ask for
+its inputs; what they show beside a selection is much the same for every pick of one kind. Here the selection is the
+input: the bar lists exactly the actions it completes, each one press, and the matrix keeps it so.
+
+## 15. What is made goes where it belongs
+
+The elements panel is a graph of what the model is, not a history of what was done. A feature made on the model
+(fillet, chamfer, shell, draft, face move, cut, mirror, pattern, anything a command or tool makes) is placed by
+what it acts on, never at the bottom of the part because it came last:
+
+1. **As narrowly as its selection allows.** It goes into the innermost element that holds everything it acts on and
+   reads: a fillet of a block's edges goes into the element holding the block, after the block; one of edges on two
+   elements goes into the element holding both; one on the part's own volumes stays at the part's level.
+2. **After what it depends on.** It applies after every feature that made or changed what it acts on. A fillet of an
+   edge a cut outside the element has changed goes where the cut is, after it, since an element is made whole before
+   anything outside it applies.
+3. **Wherever it was asked for.** With nothing open for editing, or an element around the place open, the place is
+   the same and nothing more is opened; an element open for editing that the place lies outside gives way to the
+   place, which opens.
+4. **A row's place stays the user's say.** A row dragged elsewhere afterwards stays where it was put.
+5. **Every row is placed alike** (owner report 458). A row that takes no place in the order, as a sketch, stands right
+   after what it builds on (a sketch on a face after the volume making it, one on a plane at the top of its level) and
+   before what builds on it; one lying in another, as a sketch in a sketch, right after it and a step in. A row dropped
+   on another row's top or bottom third goes beside it, as a sibling; only a row's middle third takes it in, and only
+   where it can lie there (an element takes anything, a sketch a sketch). A drop that would put a row before what it
+   builds on, or after what builds on it, is refused, and the place says why (RowsByDependencyTest).
+
+A feature that acts on whatever its volume meets when it applies, as a cut with no listed targets, is made where it
+was asked for. Model `ScopedPlacementTest` (one element's block, blocks of two elements, a block three elements deep,
+a block a cut outside its element has changed), app `ScopedFeaturesTest` (fillet, chamfer and shell by the commands).
 
 ## What is still to build
 
-In the order they are built, each landing as its own push:
+Nothing from the owner's list of 2026-11-16 is left to build; new items join here as they come.
 
-1. Selection groups kept in the saved document (§7).
+1. The distance between any two picks shown on the model (§14): today two points and an edge's length.

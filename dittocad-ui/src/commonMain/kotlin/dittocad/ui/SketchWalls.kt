@@ -348,6 +348,8 @@ private fun lengthOf(constraint: SketchConstraint): String? = when (constraint) 
     is SketchConstraint.VerticalDistance -> constraint.value
     is SketchConstraint.Radius -> constraint.value
     is SketchConstraint.Offset -> constraint.value
+    is SketchConstraint.PointGap -> constraint.value
+    is SketchConstraint.CurveGap -> constraint.value
     else -> null
 }
 

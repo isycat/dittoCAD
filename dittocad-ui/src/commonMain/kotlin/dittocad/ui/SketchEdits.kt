@@ -20,13 +20,15 @@ import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.SketchPointId
 import dittocad.model.document.SweepFeature
+import dittocad.model.evaluation.isWithin
+import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.planeOf
 import kotlin.math.abs
 import kotlin.math.sign
 
 /**
  * Makes a sketch on the flat [face], or on the construction plane [on], or with neither on [plane] through [origin], in
- * the element being edited, and opens it facing the view.
+ * the innermost element holding what it is drawn on, and opens it facing the view.
  */
 fun Session.newSketch(
     face: FaceReference? = null,
@@ -37,8 +39,11 @@ fun Session.newSketch(
 ) {
     val name = freeName("sketch", part.features.map { it.name })
     val definition = SketchDefinition(plane, origin, face, on = on, faceLink = faceLink)
-    val (next, id) = part.adding(name, SketchFeature(definition), element = view.editing)
+    // In the innermost element holding what it is drawn on, as any feature made (owner reports 450, 458).
+    val level = part.levelFor(SketchFeature(definition), view.editing, evaluation)
+    val (next, id) = part.adding(name, SketchFeature(definition), element = level)
     change(next)
+    if (!part.isWithin(level, view.editing)) view.enter(level)
     openSketch(id)
     // On a face, it asks whether to use the face's outline (docs/ux-standards.md §9).
     if (faceLink != null) view.outlineOffer = id

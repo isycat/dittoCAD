@@ -34,7 +34,6 @@ import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
-import dittocad.model.document.SphereFeature
 import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.makerOf
@@ -220,7 +219,7 @@ internal fun FeatureDefinition.changesInPlace(): Set<String> = when (this) {
     is FaceTurnFeature -> setOf(face.value)
     is FaceConstraintFeature -> setOf(moved.value)
     is FaceDeleteFeature -> faces.map { it.value }.toSet()
-    is ExtrudeFeature, is SphereFeature, is CodeFeature, is PatternFeature, is MirrorFeature,
+    is ExtrudeFeature, is CodeFeature, is PatternFeature, is MirrorFeature,
     is RevolveFeature, is BlendFeature, is ShellFeature, is PlaneCutFeature,
     is ImportedFeature, is ConstructionFeature, is SketchFeature, is SweepFeature,
     -> emptySet()

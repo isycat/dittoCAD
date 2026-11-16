@@ -60,7 +60,9 @@ class PartsTest {
         val workspace = sample()
         val session = checkNotNull(workspace.front)
         setContent { App(workspace) }
-        onNodeWithContentDescription("Add part").performClick()
+        onNodeWithContentDescription(ADD).performClick()
+        waitForIdle()
+        onNodeWithText(ADD_PART_TITLE).performClick()
         waitForIdle()
         assertEquals(listOf("Part 1", "Part 2"), texts(PART_ROW))
         assertEquals("Part 2", session.part.name, "the new part is the one edited")

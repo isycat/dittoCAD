@@ -33,6 +33,9 @@ internal interface PatchPlacing : RoundAnew.Placing {
 
     /** The curve [a] and [b], which meet smoothly along [edge], now touch along; null where the move does not say. */
     fun touchingCurve(edge: Edge, a: Face, b: Face): Curve?
+
+    /** The cylinder, torus or other surface [face] now stands for, though written as a B-spline to face its way. */
+    fun standsFor(face: Face): Surface
 }
 
 /**
@@ -116,7 +119,7 @@ internal class BlendPatchAnew(
             neighbours.firstNotNullOfOrNull { (edge, beside) ->
                 val other = if (edge.startVertex === vertex) edge.endVertex else edge.startVertex.takeIf { edge.endVertex === vertex }
                 val corner = other?.let { crossed[it] }
-                val on = placing.surfaceOf(beside).takeIf { it is Cylinder || it is Torus }
+                val on = placing.standsFor(beside).takeIf { it is Cylinder || it is Torus }
                 val turning = turningOf(edge)
                 if (corner == null || on == null || turning == null) {
                     null
@@ -139,7 +142,7 @@ internal class BlendPatchAnew(
         private val rims: Map<Edge, Curve> by lazy { neighbours.associate { (edge, beside) -> edge to rim(edge, beside) } }
 
         private fun rim(edge: Edge, beside: Face): Curve {
-            val on = placing.surfaceOf(beside)
+            val on = placing.standsFor(beside)
             val (start, end) = corners.getValue(edge.startVertex) to corners.getValue(edge.endVertex)
             val curve = edge.curve
             // A rim whose corners both go the same way, staying on the face beside it, goes whole with them.
@@ -150,6 +153,7 @@ internal class BlendPatchAnew(
                 // through both nearest square to its axis, which they may no longer both lie square to.
                 turning != null && on is Cylinder -> endOn(turning, on, start, end)
                 turning != null && on is Torus -> sectionOf(turning, on, (start + end) / 2.0)
+                curve is Circle && on is Plane -> arcOn(edge, curve, on, start, end)
                 curve is Line -> (end - start).normalized().let { way ->
                     if ((way dot curve.direction) < 0.0) Line(end, way * -1.0) else Line(start, way)
                 }
@@ -158,6 +162,38 @@ internal class BlendPatchAnew(
                     "a patch where rounds meet whose rim beside ${beside.name} is a ${curve::class.simpleName} is not made anew yet",
                 )
             }
+        }
+
+        /**
+         * The rim on [on], a plane, that [was] made anew: the circle there through [start] and [end] that runs on from
+         * the line a round touches the plane along at one of them, as the lines the faces touch a plane along run on
+         * into each other.
+         */
+        private fun arcOn(edge: Edge, was: Circle, on: Plane, start: Vec3, end: Vec3): Curve {
+            val normal = on.frame.z.let { if ((it dot was.frame.z) < 0.0) it * -1.0 else it }
+            val ends = listOf(edge.startVertex to (start to end), edge.endVertex to (end to start))
+            val (from, to, along) = ends.firstNotNullOfOrNull { (vertex, corners) ->
+                val (here, there) = corners
+                touchingLines(vertex).firstNotNullOfOrNull { line -> tangentOn(line, on, here) }?.let { Triple(here, there, it) }
+            } ?: notBuilt("a patch's rim on ${on::class.simpleName} meets no line a round touches it along")
+            val inward = normal cross along
+            val chord = to - from
+            val across = chord dot inward
+            if (abs(across) <= tolerance.linear) {
+                notBuilt("a patch's rim on ${on::class.simpleName} runs straight on from the line beside it")
+            }
+            val centre = from + inward * ((chord dot chord) / (2.0 * across))
+            val x = (from - centre).normalized()
+            return Circle(Frame(centre, x, normal cross x), centre.distanceTo(from))
+        }
+
+        /** The way [line] runs at [at], where it lies on [on], a plane, there and along: null where it leaves the plane. */
+        private fun tangentOn(line: Curve, on: Plane, at: Vec3): Vec3? {
+            val t = line.parameter(at)
+            val way = line.derivative(t).normalized()
+            val lies = line.point(t).distanceTo(at) <= tolerance.linear && abs(on.signedDistance(at)) <= tolerance.linear &&
+                abs(way dot on.frame.z) <= tolerance.angular
+            return way.takeIf { lies }
         }
 
         /** [edge]'s curve moved as its corners go, to [start] and [end], where they go alike and it then lies on [on]. */
