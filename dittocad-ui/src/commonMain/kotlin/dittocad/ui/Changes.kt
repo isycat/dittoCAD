@@ -42,6 +42,7 @@ private fun partsChange(before: Document, after: Document): String? {
 }
 
 private fun partChange(before: Part, after: Part): String? = orderChange(before, after) ?: regrouped(before, after) ?: when {
+    unlinkedIn(before, after) != null -> "Unlink ${unlinkedIn(before, after)}"
     before.name != after.name -> "Rename ${before.name} to ${after.name}"
     before.origin != after.origin -> "Move ${after.name}"
     before.parameters != after.parameters -> parametersChange(before.parameters, after.parameters, "parameter")
@@ -63,6 +64,10 @@ private fun parametersChange(before: List<Parameter>, after: List<Parameter>, wh
     }
 }
 
+/** The name of the one instance [after] unlinked of [before]'s, where it did. */
+private fun unlinkedIn(before: Part, after: Part): String? =
+    after.elements.filter { it.link == null && before.elementsById[it.id]?.link != null }.singleOrNull()?.name
+
 private fun elementsChange(before: List<Element>, after: List<Element>): String {
     val olds = before.asReversed().associateBy { it.id }
     val news = after.associateBy { it.id }
@@ -71,12 +76,16 @@ private fun elementsChange(before: List<Element>, after: List<Element>): String 
     val renamed = after.mapNotNull { element -> olds[element.id]?.takeIf { it.name != element.name }?.let { it to element } }
     val moved = after.mapNotNull { element -> olds[element.id]?.takeIf { it.parent != element.parent }?.let { it to element } }
     val placed = after.filter { element -> olds[element.id]?.let { it.origin != element.origin } == true }
+    val switched = after.filter { element -> olds[element.id]?.let { it.joined != element.joined } == true }
+    val turned = after.filter { element -> olds[element.id]?.let { it.link != element.link } == true }
     return when {
         added.size == 1 && removed.isEmpty() -> "Add ${added.single().name}"
         removed.size == 1 && added.isEmpty() -> "Delete ${removed.single().name}"
         renamed.size == 1 -> renamed.single().let { (old, new) -> "Rename ${old.name} to ${new.name}" }
         moved.size == 1 -> moved.single().let { (old, new) -> move(new.name, old.parent, new.parent, after) }
         placed.size == 1 -> "Move ${placed.single().name}"
+        turned.size == 1 -> "Turn ${turned.single().name}"
+        switched.size == 1 -> switched.single().let { "Turn Combine children ${if (it.joined) "on" else "off"} for ${it.name}" }
         else -> "Change elements"
     }
 }

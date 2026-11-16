@@ -290,6 +290,7 @@ internal class ScriptRun(
 private fun renamed(solid: Solid, body: String, first: Int): Pair<Solid, Int> = when (solid) {
     is Solid.Extrusion -> solid.copy(name = "$body.${primitiveKind(solid.profile)}$first") to first + 1
     is Solid.Revolution -> solid.copy(name = "$body.revolve$first") to first + 1
+    is Solid.Sphere -> solid.copy(name = "$body.sphere$first") to first + 1
     is Solid.Moved -> renamed(solid.solid, body, first).let { (inner, next) -> solid.copy(solid = inner) to next }
     is Solid.Rotated -> renamed(solid.solid, body, first).let { (inner, next) -> solid.copy(solid = inner) to next }
     is Solid.Pattern -> renamed(solid.solid, body, first).let { (inner, next) ->
@@ -528,6 +529,10 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
             global("cylinder", s, listOf("radius" to l, "height" to l)) { i, args ->
                 val (radius, height) = lengths(args, "cylinder", "radius", "height")
                 solid(Solid.Extrusion("", Profile.Circle(radius.expression), height.expression), i)
+            },
+            global("sphere", s, listOf("radius" to l)) { i, args ->
+                val (radius) = lengths(args, "sphere", "radius")
+                solid(Solid.Sphere("", radius.expression), i)
             },
             member(s, "move", s, listOf("x" to l, "y" to l, "z" to l)) { i, subject, args ->
                 val (x, y, z) = lengths(args, "move", "x", "y", "z")

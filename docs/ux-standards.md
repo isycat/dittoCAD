@@ -29,7 +29,12 @@ words decide, and all three are brought into line.
   hinge, a line, a direction), a cylindrical, conical or toroidal face, a circle or arc edge, a hole, or a round sketch
   curve gives its own axis. The axis is linked to what gave it, as every link is (it follows edits and can be
   unlinked), and the action says it inferred it ([§5](#5-inferred-actions-say-what-they-did)): "Axis from cylinder".
-  **To build** everywhere an axis is asked.
+  Built so far: a construction line or ray from a cylinder, a cone or a hole, or from a circle or arc edge round one
+  ("Line from cylinder", "Line from circle"), linked to the round face, unlinked to stay where the axis lay
+  (RoundAxesTest); a circular pattern repeated round a round face picked in the view, or round any construction
+  line, "Axis from cylinder" said as it is picked (PatternRoundAxisTest); a face turned or volumes moved about a round
+  face's axis; a revolve about a round face picked in the view, where its axis lies in the sketch's plane
+  (RevolveRoundAxisTest).
 
 ## 2. Keys: tap, hold and release
 
@@ -37,7 +42,7 @@ A key bound to a tool can be tapped or held, and both mean something. The same h
 the pointer.
 
 - The construction tools have keys of their own: P plane, L line, R ray, O point (with something to move picked, M
-  and R open the move tool with its arrows or its rings; in a sketch, L and R are the sketch's line and rectangle).
+  and R open the move tool with its arrows or its rings, and S with its scale handle; in a sketch, L and R are the sketch's line and rectangle).
 - **Tap** (pressed and released before the long-press time, the platform's `longPressTimeoutMillis`, never a
   constant): runs the command. A tool started by a tap is used once and ends: one circle, one plane, one point.
   - The line tool is the exception the user chooses: Settings, "Line tool repeats" (on by default). While it is on, a
@@ -83,7 +88,7 @@ menu when they are.
 | Tool | Ways |
 |---|---|
 | Plane | Plane on face; Plane from 3 points; *Plane offset from plane or face; Plane through line and point; Plane through 2 lines; Plane normal to line at point; Plane midway between 2 faces; Plane tangent to round face; Plane at angle about line* |
-| Line, Ray | Line along edge (today only an edge along X, Y or Z); Line through point (along Z); Line where 2 planes meet (construction planes or flat faces, today only where they meet along X, Y or Z); *Line from cylinder (its axis; also from cone, torus, hole); Line from circle (the axis of a circle or arc edge); Line from 2 points; Line normal to face at point* |
+| Line, Ray | Line along edge (today only an edge along X, Y or Z); Line through point (along Z); Line where 2 planes meet (construction planes or flat faces, along any direction: slanted, fixed by numbers); Line from cylinder (its axis, linked; also from cone or hole); Line from circle (the axis of the round face a circle or arc edge bounds, linked); *Line from 2 points; Line normal to face at point* |
 | Point | Point at vertex; Point at midpoint (of 2 vertices or a straight edge); Point at centre (of a round face, circle or arc); Point at centroid (of 3 or more vertices, or of faces); *Point where line meets plane; Point where 3 planes meet; Point along edge* |
 
 A ray is a line from its point one way; its menu is the line's, each way named "Ray ...".
@@ -169,7 +174,8 @@ Held by SelectionGroupTest.
   1. the newest popup, hold menu or right-click menu closes;
   2. a field's typing is put back;
   3. a heads-up question is answered No (or Cancel, where it has one);
-  4. a tool in use stops, leaving what it already made;
+  4. a tool in use stops: one that waits to be confirmed ([§11](#11-tools-open-set-up-show-confirm)) takes back all it
+     showed; a tool used once a click (a sketch's line, a tapped construction tool) keeps what it already made;
   5. the selection clears;
   6. isolation stops;
   7. the edit context is left, one level.
@@ -182,6 +188,9 @@ Held by SelectionGroupTest.
   with the pocket, hole or boss it is part of, as one step, and the heads-up place pulses "Delete N faces together"
   ([§5](#5-inferred-actions-say-what-they-did)); where nothing can go with it, nothing changes and the heads-up place
   says why (ImportedSolidTest).
+
+- **A tool changes state, never adds an operation**. Moving, rotating or scaling sets where the volumes stand, their placement, a value of the
+  feature that made them, shown in its inspector; applying it adds no element and no row (MoveToolTest).
 
 ## 9. Starting a sketch on a face
 
@@ -214,7 +223,34 @@ Already built, each held by its test:
 - Tab and Shift+Tab move between the inspector's fields, taking what was typed: TabFieldsTest;
 - the mouse's back and forward buttons and Alt+Left/Alt+Right step through recent selections.
 
-## 11. Checklist for anything new
+## 11. Tools: open, set up, show, confirm
+
+A tool that makes or changes something from inputs (the cut, the move tool) has one life, the same for every tool:
+
+1. **Offered by the selection.** A tool whose first input is selected shows among the selection's tools (and the
+   right-click menu, and the palette); with nothing it can use selected, it is not offered there.
+2. **Opens on the selection.** Its command opens it. What is selected fills every input it can, in any order
+   ([§1](#1-every-input-is-standard)): with a volume and exactly one plane, flat face or profile selected, the cut opens
+   with both set, and the heads-up place pulses what it took ([§5](#5-inferred-actions-say-what-they-did)): "Cut with
+   plane". An input with more than one candidate selected is left to pick.
+3. **Waits for what is missing.** While an input is missing, the heads-up place says what it waits for ("Pick a plane,
+   a flat face or a profile to cut with"), and the next click on something that fits, on the model or its row in the
+   elements panel, fills it. A click on something that fits once filled replaces it; a click on anything else does
+   what it always does.
+4. **Shows what it will make, as it will be.** Once its inputs are there, the model shows the result, recomputed as an
+   input changes; nothing is made yet. Its inspector shows its inputs and Apply and Cancel, in the same places for
+   every tool.
+5. **Confirmed by Enter or a click on Apply.** Never by filling its last input: what was set up from the selection
+   still waits. What it made becomes **one** undo step, named as the action, and is selected. Enter with an input
+   still missing does nothing.
+6. **Cancelled by Escape or a click on Cancel.** Everything it showed is taken back, and no undo step is left. Undo
+   while it is open cancels it.
+7. **One at a time.** While a tool is open no other tool opens; its Enter and Escape win over the same keys
+   elsewhere (Settings, Keys: "In a tool").
+
+The cut follows it (CutToolTest); the move tool follows it, with its handles as inputs (MoveToolTest).
+
+## 12. Checklist for anything new
 
 Before a change that adds or alters interaction lands, it is checked against this list, and each line that applies
 has a test:
@@ -229,11 +265,11 @@ has a test:
 7. Escape backs out of it one step at a time, and it is one named undo step.
 8. Its text is from labels that can be translated, with their letters marked in the label.
 9. The layout does not move when it appears, is disabled, or goes.
+10. A tool that makes something from inputs lives as [§11](#11-tools-open-set-up-show-confirm) says: offered by the
+    selection, set up from it, showing its result, confirmed by Enter or Apply, cancelled whole by Escape.
 
 ## What is still to build
 
 In the order they are built, each landing as its own push:
 
-1. A round thing's axis wherever an axis is asked (§1), with a line along any direction, not only X, Y or Z, which
-   lines from cylinders, circles and two planes slanted to the axes need.
-2. Selection groups kept in the saved document (§7).
+1. Selection groups kept in the saved document (§7).

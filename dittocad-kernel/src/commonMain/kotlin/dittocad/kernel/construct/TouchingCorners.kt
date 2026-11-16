@@ -3,11 +3,11 @@ package dittocad.kernel.construct
 import dittocad.kernel.boolean.coincident
 import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.geometry.BSplineCurve
-import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.gradient
+import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
@@ -60,7 +60,7 @@ internal class TouchingCorners(
      */
     fun onCurves(vertex: Vertex, at: Vec3): Boolean = edgesAt[vertex].orEmpty().all { edge ->
         val (a, b) = facesOf.getValue(edge).let { it.first() to it.last() }
-        val analytic = a.surface !is BSplineSurface && b.surface !is BSplineSurface
+        val analytic = a.surface.splineBase == null && b.surface.splineBase == null
         // Two pieces of one surface touch nowhere in particular: the seam between them goes where their corners do.
         val curve = when {
             a === b || !analytic || !smoothAlong(edge, a, b, tolerance) || coincident(a, b, tolerance) -> null
@@ -82,7 +82,7 @@ internal class TouchingCorners(
      * need it.
      */
     private fun curves(vertex: Vertex, faces: List<Face>, offsets: Boolean): List<Pair<Edge, Curve>> {
-        if (faces.size < CORNER || faces.any { it.surface is BSplineSurface }) return emptyList()
+        if (faces.size < CORNER || faces.any { it.surface.splineBase != null }) return emptyList()
         return edgesAt[vertex].orEmpty().mapNotNull { edge ->
             val (a, b) = facesOf.getValue(edge).let { it.first() to it.last() }
             val beside = a !== b && a in faces && b in faces && smoothAlong(edge, a, b, tolerance)

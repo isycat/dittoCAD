@@ -55,4 +55,5 @@ private val STARTS = listOf(SketchCommands.NEW_SKETCH, Commands.ADD_BOX, Command
 private val START_WIDTH = 280.dp
 
 /** Whether something started waits for a pick on the model, as a new sketch waits for its plane: the card stands down (report 334). */
-private fun PartView.waitsForAPick(): Boolean = sketch.placing || pickingFace != null || pickingCurves != null || reaching != null
+private fun PartView.waitsForAPick(): Boolean =
+    sketch.placing || pickingFace != null || pickingCurves != null || reaching != null || cut?.let { it.cutter == null } == true

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.PushPin
@@ -64,6 +65,7 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SphereFeature
 
 /**
  * A user-visible action with a stable id, its menu ([category]) and its icon. The command palette, the menu, the
@@ -143,6 +145,7 @@ object Commands {
     const val SHELL = "feature.shell"
     const val DRAFT = "feature.draft"
     const val PATTERN = "feature.pattern"
+    const val CUT = "feature.cut"
     const val CUTTING_PLANE = "feature.cutting-plane"
     const val PLAIN_PLANE = "feature.plain-plane"
     const val KEEP_TOGETHER = "pieces.keep-together"
@@ -161,6 +164,7 @@ object Commands {
     const val MIRROR = "feature.mirror"
     const val ADD_BOX = "create.box"
     const val ADD_CYLINDER = "create.cylinder"
+    const val ADD_SPHERE = "create.sphere"
     const val CUT_BOX = "create.cut-box"
     const val ADD_TO_BOX = "create.add-box"
     const val ADD_PLANE = "create.plane"
@@ -179,6 +183,10 @@ object Commands {
     const val RAY_THROUGH_POINT = "create.ray-through-point"
     const val LINE_WHERE_PLANES_MEET = "create.line-where-planes-meet"
     const val RAY_WHERE_PLANES_MEET = "create.ray-where-planes-meet"
+    const val LINE_FROM_CYLINDER = "create.line-from-cylinder"
+    const val RAY_FROM_CYLINDER = "create.ray-from-cylinder"
+    const val LINE_FROM_CIRCLE = "create.line-from-circle"
+    const val RAY_FROM_CIRCLE = "create.ray-from-circle"
     const val UNLINK = "element.unlink"
     const val RELINK = "element.relink"
 
@@ -581,6 +589,15 @@ object Commands {
             available = { it.onPart { session -> session.pickedFaces().isNotEmpty() } },
         ) { it.session.draft(it.session.pickedFaces()) },
     ) + listOf(
+        // Volumes picked are cut with a plane, a flat face or a profile, picked with them or next (docs/ux-standards.md §11).
+        Command(
+            CUT,
+            CUT_TITLE,
+            CREATE,
+            Icons.Outlined.ContentCut,
+            forSelection = true,
+            available = { it.hasPart { session -> session.canCut() } },
+        ) { it.session.openCut() },
         // A plane is made a cutting plane, or plain again: one element either way.
         Command(
             CUTTING_PLANE,
@@ -719,6 +736,8 @@ object Commands {
         Command(primitive.id, primitive.title, CREATE, primitive.icon, available = { it.hasPart() }) {
             it.session.add(primitive.base, ExtrudeFeature(primitive.profile, SIZE, operation = primitive.operation))
         }
+    } + Command(ADD_SPHERE, "Add sphere", CREATE, Icons.Outlined.Language, available = { it.hasPart() }) {
+        it.session.add("sphere", SphereFeature(RADIUS))
     } + listOf(
         // A tap runs the one way the selection allows, or opens the menu of those it allows, else places it at the origin.
         Command(ADD_PLANE, "Add construction plane", CREATE, iconOf(Datum.Plane()), available = { it.hasPart() }) {
@@ -745,7 +764,7 @@ object Commands {
         listOf(SketchCommands.IMPORT_DXF),
         listOf(UNDO, REDO, DELETE),
         listOf(ADD_PART, NEW_ELEMENT, EDIT_ELEMENT, SketchCommands.NEW_SKETCH, SketchCommands.EXTRUDE, BACK),
-        listOf(ADD_BOX, ADD_CYLINDER, ADD_PLANE, ADD_LINE, ADD_RAY, ADD_POINT),
+        listOf(ADD_BOX, ADD_CYLINDER, ADD_SPHERE, ADD_PLANE, ADD_LINE, ADD_RAY, ADD_POINT),
         listOf(FRAME_ALL, SHOW_ALL, PALETTE),
         listOf(SETTINGS),
     )

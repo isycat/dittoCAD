@@ -48,6 +48,7 @@ class SketchNames(private val sketch: SketchDefinition, private val solved: Solv
         is SketchConstraint.Perpendicular -> "${curve(constraint.a)} square to ${lower(curve(constraint.b))}"
         is SketchConstraint.Equal -> "${curve(constraint.a)} equal to ${lower(curve(constraint.b))}"
         is SketchConstraint.OnCurve -> "${point(constraint.point)} on ${lower(curve(constraint.curve))}"
+        is SketchConstraint.Midpoint -> "${point(constraint.point)} halfway along ${lower(curve(constraint.line))}"
         is SketchConstraint.Tangent -> "${curve(constraint.line)} touching ${lower(curve(constraint.curve))}"
         is SketchConstraint.Fixed -> "${point(constraint.point)} fixed"
         is SketchConstraint.Distance -> lineBetween(constraint.a, constraint.b)?.let { "Length ${constraint.value} of ${lower(curve(it))}" }

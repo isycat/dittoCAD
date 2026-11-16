@@ -148,8 +148,8 @@ internal class Corners(
             edges.single { edge -> turns.count { it.touches(edge) && (it.face === a || it.face === b) } == 2 }
         }
         val (onX, onY) = between(x, z) to between(y, z)
-        val endX = Vertex(reachOn(sweep.contact(x), onX, z, vertex, sweep.setback))
-        val endY = Vertex(reachOn(sweep.contact(y), onY, z, vertex, sweep.setback))
+        val endX = Vertex(reachOn(sweep.contact(x), onX, z, vertex, sweep))
+        val endY = Vertex(reachOn(sweep.contact(y), onY, z, vertex, sweep))
         val ends = listOf(endX.position, endY.position)
         val section = sectionNear(sweep.surface, z.surface, vertex.position, sweep.section.size, tolerance, ends)
         val cap = along(section, endX, endY, vertex.position)
@@ -162,19 +162,29 @@ internal class Corners(
     }
 
     /** Where [contact] reaches [edge] on the face beside [third]: the two lines' meeting, or where the contact crosses [third]'s surface on the edge. */
-    private fun reachOn(contact: Line, edge: Edge, third: Face, vertex: Vertex, setback: Double): Vec3 {
+    private fun reachOn(contact: Line, edge: Edge, third: Face, vertex: Vertex, sweep: Sweep): Vec3 {
         if (edge.curve is Line) return meet(contact, lineOf(edge), tolerance)
         val around = contact.parameter(vertex.position)
-        val reach = setback * REACH_IN_SETBACKS
-        return curveSurfaceContact(contact, around - reach, around + reach, third.surface, tolerance).parameters.map(contact::point)
-            .filter { edge.distanceTo(it) <= tolerance.linear }
-            .minByOrNull { it.distanceTo(vertex.position) }
-            ?: fail(
+        val reach = sweep.setback * REACH_IN_SETBACKS
+        val crossings = curveSurfaceContact(
+            contact,
+            around - reach,
+            around + reach,
+            third.surface,
+            tolerance,
+        ).parameters.map(contact::point)
+        crossings.filter { edge.distanceTo(it) <= tolerance.linear }.minByOrNull { it.distanceTo(vertex.position) }?.let { return it }
+        // The contact crosses the face beyond, only past the edge it should end on: the blend is wider than the faces there.
+        if (crossings.isNotEmpty()) {
+            fail(
                 FailureKind.INVALID_INPUT,
-                "a blend's contact misses an edge at its corner",
+                "the ${sweep.section.noun} is too large for the faces at this corner: the blend runs past the edge it would end on",
                 listOf(vertex.position),
-                listOf(third.name),
+                listOf(third.name, sweep.forward.name, sweep.backward.name),
+                remedy = "use a smaller ${sweep.section.noun}",
             )
+        }
+        fail(FailureKind.INVALID_INPUT, "a blend's contact misses an edge at its corner", listOf(vertex.position), listOf(third.name))
     }
 
     /** One blended edge: its blend runs on to the third face and ends where that face's plane cuts it. */
@@ -373,8 +383,9 @@ internal class Corners(
     /** Whether [partner] runs on from [arc] without a turn, its other face [side] meeting the arc's wall without a crease. */
     private fun runsSmoothly(vertex: Vertex, arc: Rim, partner: Edge, side: Face): Boolean {
         val tangent = { edge: Edge -> edge.curve.derivative(edge.parameterOf(vertex.position)).normalized() }
-        return (tangent(arc.edge) cross tangent(partner)).length <= tolerance.angular &&
-            (side.normalAt(vertex.position) - arc.wall.normalAt(vertex.position)).length <= tolerance.angular
+        // As nearly as a tangent chain runs on: a chain's arcs and lines meet at its own bound.
+        return (tangent(arc.edge) cross tangent(partner)).length <= SMOOTH &&
+            (side.normalAt(vertex.position) - arc.wall.normalAt(vertex.position)).length <= SMOOTH
     }
 
     /** A blended arc meeting another blend smoothly beside a wall tangent to its face: both sweep one section through the vertex. */

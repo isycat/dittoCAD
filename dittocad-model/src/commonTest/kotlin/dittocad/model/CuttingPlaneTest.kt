@@ -129,6 +129,22 @@ class CuttingPlaneTest {
     }
 
     @Test
+    fun aListedVolumeThePlaneMissesIsLeftWholeAndThePlaneSaysWhyAndWhere() {
+        val far = ConstructionFeature(
+            Datum.Plane(SketchPlane.YZ, listOf("50 mm", "0 mm", "0 mm")),
+            Cutting(targets = TargetScope(TargetMode.LISTED, include = listOf(source))),
+        )
+        val evaluation = Evaluator().evaluate(part(block(), far))
+        assertEquals(setOf(source), evaluation.bodies.keys, "the block left whole, not made a piece on one side")
+        assertEquals(emptyList(), assertIs<FeatureOutcome.Done>(evaluation.outcomes[FeatureId("F2")]).removed)
+        val problem = evaluation.problems.single()
+        assertEquals(FeatureId("F2"), problem.feature)
+        assertTrue("does not cross" in problem.said.toString() && "left whole" in problem.said.toString(), "${problem.said}")
+        assertEquals(listOf(evaluation.bodies.getValue(source).bounds.center), problem.at, "shown where the block is")
+        assertTrue(problem.fix != null, "with what to do about it")
+    }
+
+    @Test
     fun anExcludedVolumeIsLeftWholeAndAListedOneAloneIsSplit() {
         val second = ExtrudeFeature(
             ProfileDefinition.Rectangle("20 mm", "10 mm"),

@@ -19,15 +19,14 @@ import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ImportedFeature
-import dittocad.model.document.InstanceFeature
 import dittocad.model.document.MirrorFeature
-import dittocad.model.document.MoveFeature
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.SphereFeature
 import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.frameOn
@@ -129,6 +128,7 @@ fun drivenSizes(
     val bodies = scene?.bodies?.map { it.body }.orEmpty() + listOfNotNull(tool)
     return when (val definition = feature.definition) {
         is ExtrudeFeature -> extrusionSizes(feature, parameters, bodies, choosing, scope)
+        is SphereFeature -> listOfNotNull(ballRadius(definition, parameters, choosing, scope))
         is FaceMoveFeature -> listOfNotNull(movedDistance(definition, parameters, bodies, choosing))
         is BlendFeature -> scene?.let { blendSizes(feature, parameters, it, view) }.orEmpty()
         is RevolveFeature -> listOfNotNull(scene?.let { turnSize(feature, parameters, it, sketches) })
@@ -139,10 +139,10 @@ fun drivenSizes(
         // A code volume's sizes are its script's numbers' (codeSizes); a mirror and a cut by a plane have only a plane;
         // a sketch's sizes are its own, construction geometry has a place, not a size, and an import is as its file gives it.
         // A turned face's angle is typed on the angle between the two faces, as it is drawn.
-        is FaceTurnFeature, is MoveFeature,
+        is FaceTurnFeature,
         is CodeFeature, is MirrorFeature, is PlaneCutFeature, is SketchFeature,
-        // A sweep's sizes are its sketches'; an instance's are its element's, on the element.
-        is ConstructionFeature, is ImportedFeature, is SweepFeature, is FaceDeleteFeature, is InstanceFeature,
+        // A sweep's sizes are its sketches'.
+        is ConstructionFeature, is ImportedFeature, is SweepFeature, is FaceDeleteFeature,
         -> emptyList()
     }
 }
@@ -171,6 +171,15 @@ private fun extrusionSizes(
     val lengths = (extrude.origin + extrude.distance + profile).associateWith { lengthOf(it, parameters) }
     val known = lengths.mapNotNull { (expression, value) -> value?.let { expression to it } }.toMap()
     return if (known.size < lengths.size) emptyList() else Placing(extrude, known::getValue, choosing.view, choosing, scope).sizes()
+}
+
+/** A ball's radius, from its centre out across the view, where its radius and centre evaluate. */
+private fun ballRadius(definition: SphereFeature, parameters: Map<String, Quantity>, choosing: Choosing, scope: Vec3): DrivenSize? {
+    val radius = lengthOf(definition.radius, parameters) ?: return null
+    val (x, y, z) = definition.origin.map { lengthOf(it, parameters) ?: return null }
+    val centre = scope + Vec3(x, y, z)
+    val rim = centre + choosing.view.camera.right * radius
+    return DrivenSize(SizeField.RADIUS.label, definition.radius, Annotation.Radius(centre, rim, choosing.label(definition.radius)))
 }
 
 /** What [expression] comes to with [parameters]' values, where it is of [dimension]; null where it is not, or fails. */
@@ -393,5 +402,6 @@ fun ExtrudeFeature.withSize(field: SizeField, expression: String): ExtrudeFeatur
     SizeField.WIDTH -> copy(profile = (profile as ProfileDefinition.Rectangle).copy(width = expression))
     SizeField.HEIGHT -> copy(profile = (profile as ProfileDefinition.Rectangle).copy(height = expression))
     SizeField.RADIUS -> copy(profile = (profile as ProfileDefinition.Circle).copy(radius = expression))
-    SizeField.ANGLE, SizeField.SPACING, SizeField.COUNT, SizeField.THICKNESS, SizeField.PORTION, SizeField.DIAMETER -> this
+    SizeField.ANGLE, SizeField.SPACING, SizeField.COUNT, SizeField.THICKNESS, SizeField.PORTION, SizeField.DIAMETER,
+    -> this
 }

@@ -105,12 +105,30 @@ class HandlesTest {
         val corner = aim.reachAt(distance, pixel(Vec3(0.0, 0.0, 20.0)) + Offset(3f, 2f))
         assertEquals(Snapped.VERTEX, corner?.on)
         assertTrue(corner!!.point.distanceTo(Vec3(0.0, 0.0, 20.0)) < 1e-9, "on the vertex itself: ${corner.point}")
-        val edge = aim.reachAt(distance, pixel(Vec3(35.0, 0.0, 20.0)) + Offset(0f, 3f))
+        val edge = aim.reachAt(distance, pixel(Vec3(20.0, 0.0, 20.0)) + Offset(0f, 3f))
         assertEquals(Snapped.EDGE, edge?.on)
         assertTrue(abs(edge!!.point.z - 20.0) < 1e-6 && abs(edge.point.y) < 1e-6, "on the plate's top front edge: ${edge.point}")
         val face = aim.reachAt(distance, pixel(Vec3(20.0, 20.0, 20.0)))
         assertEquals(Snapped.FACE, face?.on)
         assertEquals(20.0, face!!.length, 1e-6, "the top's own plane is where the distance already reaches")
+    }
+
+    @Test
+    fun aTargetIsAlsoAStraightEdgesMiddleAndAFlatFacesCentre() {
+        val camera = sample.view.camera
+        val size = 1024 to 768
+        val aim = Aim(sample.scene, dittocad.viewport.Picking(sample.scene), camera, size, snap = 10f)
+        val distance = handles().single { it.name == HandleName.DISTANCE }
+        fun pixel(point: Vec3) = camera.project(point, size.first, size.second)!!.pixel.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+        val middle = aim.reachAt(distance, pixel(Vec3(35.0, 0.0, 20.0)) + Offset(0f, 3f))
+        assertEquals(Snapped.MIDPOINT, middle?.on, "the middle of the plate's top front edge")
+        assertTrue(middle!!.point.distanceTo(Vec3(35.0, 0.0, 20.0)) < 1e-9, "${middle.point}")
+        // The plate's front, 70 wide and 20 high, has its centre in its middle.
+        val front = Vec3(35.0, 0.0, 10.0)
+        assertTrue(sample.scene.centres.any { it.second.distanceTo(front) < 1e-9 }, "the front's centre is a place to aim at")
+        val centre = aim.reachAt(distance, pixel(front) + Offset(2f, 0f))
+        assertEquals(Snapped.CENTRE, centre?.on)
+        assertTrue(centre!!.point.distanceTo(front) < 1e-9, "${centre.point}")
     }
 
     @Test

@@ -1,6 +1,9 @@
 package dittocad.ui
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -47,7 +50,7 @@ class IntersectTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         setContent { App(Workspace(session)) }
         onAllNodesWithTag(VOLUME_ROW)[1].performClick()
-        onNode(hasContentDescription("Cut") and !hasTestTag(VOLUME_ROW)).performClick()
+        onNode(hasContentDescription("Cut") and !hasTestTag(VOLUME_ROW) and !isButton).performClick()
         waitForIdle()
         val block = session.part.features.single { it.definition is CodeFeature }
         assertIs<Operation.Cut>(block.definition.operation)
@@ -55,3 +58,6 @@ class IntersectTest {
         assertTrue(session.evaluation.bodies.keys.none { it.creator == block.id }, "a script that cuts makes no body of its own")
     }
 }
+
+// The operation's pill, not the Cut tool's button among the selection's tools, which shares its name.
+private val isButton = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)

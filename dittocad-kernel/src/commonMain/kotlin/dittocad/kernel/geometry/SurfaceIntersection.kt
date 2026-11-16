@@ -146,13 +146,17 @@ private fun tracedBySmoothPieces(
  */
 private fun sharedReach(region: Aabb, a: Surface, b: Surface): Aabb? {
     val past = (region.size.length * PAST_BORDER).let { Vec3(it, it, it) }
-    val reach = listOf(a, b).mapNotNull { (it as? BSplineSurface)?.hull }.fold(region) { within, hull ->
+    val reach = listOf(a, b).mapNotNull { (it as? BSplineSurface)?.hull ?: (it as? OffsetSurface)?.hull }.fold(region) { within, hull ->
         within.intersection(Aabb(hull.min - past, hull.max + past))
     }
     return reach.takeIf { it.size.x > 0.0 && it.size.y > 0.0 && it.size.z > 0.0 }
 }
 
-private fun smoothPieces(surface: Surface): List<Surface> = (surface as? BSplineSurface)?.smoothPieces ?: listOf(surface)
+private fun smoothPieces(surface: Surface): List<Surface> = when (surface) {
+    is BSplineSurface -> surface.smoothPieces
+    is OffsetSurface -> surface.smoothPieces
+    else -> listOf(surface)
+}
 
 /** Where the creases of [creased] meet [other]. */
 private fun creasePoints(creased: Surface, other: Surface, tolerance: Tolerance): List<Vec3> =
@@ -181,7 +185,7 @@ private fun withPlane(plane: Plane, other: Surface, tolerance: Tolerance, region
             throughApex(plane, other, tolerance) -> apexLines(plane, other, tolerance)
             else -> traced(plane, other, tolerance, region, going)
         }
-        is Pipe, is Ruled, is SetbackPatch, is BSplineSurface -> traced(plane, other, tolerance, region, going)
+        is Pipe, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> traced(plane, other, tolerance, region, going)
     }
 
 /** Whether the plane is square to [axis]. */

@@ -54,6 +54,9 @@ internal class Wedge(
     /** What the blend's size is called in a message. */
     val noun: String get() = if (centre == null) "distance" else "radius"
 
+    /** What the blend is called in a message. */
+    val kind: String get() = if (centre == null) "chamfer" else "fillet"
+
     val start: Vec3 get() = edge.startVertex.position
     val onFirst: Vec3 get() = contacts.first
     val onSecond: Vec3 get() = contacts.second
@@ -370,7 +373,7 @@ internal class SectionCut private constructor(
             val at = passes.indexOfFirst { pass -> pass.all { gap(it, rim) == Gap.APART } }
             if (at < 0) passes + listOf(listOf(rim)) else passes.mapIndexed { index, pass -> if (index == at) pass + rim else pass }
         }
-        return passes.fold(cut) { left, pass -> lessRing(left, pass.map(rims::get), pass.map(rings::get)) }
+        return passes.fold(cut) { left, pass -> lessRing(left, pass.map(rims::get), pass.map(rings::get), cut) }
     }
 
     /** How two rims' rings lie to each other: apart, touching and no more, or passing through each other. */
@@ -407,13 +410,15 @@ internal class SectionCut private constructor(
      * Two fillets that pass through each other, round rims about parallel axes, meet in a curve of two tori that has
      * no formula here yet: followed step by step it takes minutes. It is refused at once, from the rims' own circles,
      * saying which and how large a radius keeps them apart; fillets about axes that are not parallel are cut one
-     * after the other as before.
+     * after the other as before, and so are fillets about one axis, as round both rims of a hole whose wall is lower
+     * than the two together: those meet in a circle about it.
      */
     private fun overlapping(a: Wedge, ringOfA: Body, b: Wedge, ringOfB: Body) {
         val (first, second) = (a.edge.curve as Circle).frame to (b.edge.curve as Circle).frame
         if ((first.z cross second.z).length > tolerance.angular) return
         val reach = { ring: Body -> ring.edges.mapNotNull { (it.curve as? Circle)?.radius }.max() }
         val apart = ((second.origin - first.origin) cross first.z).length
+        if (apart <= tolerance.linear) return
         val room = (apart - (reach(ringOfA) - a.size) - (reach(ringOfB) - b.size)) / 2
         fail(
             FailureKind.UNSUPPORTED_GEOMETRY,
@@ -432,17 +437,22 @@ internal class SectionCut private constructor(
     /**
      * [cut] less [rings], the rings of [rims], in one Boolean. Every lump taken must be one a piece of a rim lies on,
      * and each circle must leave the body wherever no piece runs along it: a ring that would also cut a part of the
-     * body no chosen edge lies on is not built yet.
+     * body no chosen edge lies on is not built yet. Where an earlier pass has taken a rim's own edge, as a blend round
+     * one rim of a wall does that is larger than the wall is high, the lumps are those the rings hold of [whole], the
+     * body before any pass.
      */
-    private fun lessRing(cut: Body, rims: List<List<Wedge>>, rings: List<Body>): Body {
+    private fun lessRing(cut: Body, rims: List<List<Wedge>>, rings: List<Body>, whole: Body): Body {
         if (cut.isEmpty) return cut
         val wedge = rims.first().first()
-        val (less, taken) = made(Booleans.subtractSeeingTaken(cut, Body(rings.flatMap { it.faces }), tolerance))
-        val on = lumpsOn(taken, rims.flatten())
-        if (on.flatten().distinct().size != taken.size || rims.any { meetsBodyElsewhere(cut, it) }) {
+        val tool = Body(rings.flatMap { it.faces })
+        val (less, taken) = made(Booleans.subtractSeeingTaken(cut, tool, tolerance))
+        val pieces = rims.flatten()
+        val gone = cut !== whole && foundOn(taken, pieces).any { it.isEmpty() }
+        val (seen, lumps) = if (gone) whole to lumpsOf(made(Booleans.intersect(whole, tool, tolerance)), pieces).first else cut to taken
+        if (lumpsOn(lumps, pieces).flatten().distinct().size != lumps.size || rims.any { meetsBodyElsewhere(seen, it) }) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
-                "a chamfer of part of a circular edge whose circle meets the body elsewhere too is not built yet",
+                "a ${wedge.kind} of part of a circular edge whose circle meets the body elsewhere too is not built yet",
                 listOf(wedge.edge.midpoint),
                 listOf(wedge.first.name, wedge.second.name),
             )
@@ -457,12 +467,28 @@ internal class SectionCut private constructor(
     private fun lumpsOf(held: Body, pieces: List<Wedge>): Pair<List<Body>, List<List<Int>>> =
         held.shells.map { shell -> Body(shell) }.let { lumps -> lumps to lumpsOn(lumps, pieces) }
 
+    /**
+     * The lumps [tool] holds of [cut], and for each of [pieces] the lumps it lies on. Where an earlier cut has taken
+     * a piece's own edge, as the blend of the edge across a face from it does that is larger than the face is wide,
+     * the lumps are those [tool] holds of the body before any cut.
+     */
+    private fun heldBy(cut: Body, tool: Body, pieces: List<Wedge>): Pair<List<Body>, List<List<Int>>> {
+        val held = made(Booleans.intersect(cut, tool, tolerance))
+        val lumps = held.shells.map { shell -> Body(shell) }
+        val on = foundOn(lumps, pieces)
+        if (on.none { it.isEmpty() }) return lumps to on
+        return lumpsOf(if (cut === body) held else made(Booleans.intersect(body, tool, tolerance)), pieces)
+    }
+
+    /** For each of [pieces] the [lumps] it lies on, at any of a few points along it: none where it lies on none. */
+    private fun foundOn(lumps: List<Body>, pieces: List<Wedge>): List<List<Int>> = pieces.map { piece ->
+        val along = piece.edge.samples(EDGE_SAMPLES).drop(1).dropLast(1)
+        lumps.indices.filter { lump -> along.any { lumps[lump].locate(it, tolerance) != Containment.OUTSIDE } }
+    }
+
     /** For each of [pieces] the [lumps] it lies on, at any of a few points along it; a piece on none has been cut away whole. */
     private fun lumpsOn(lumps: List<Body>, pieces: List<Wedge>): List<List<Int>> {
-        val on = pieces.map { piece ->
-            val along = piece.edge.samples(EDGE_SAMPLES).drop(1).dropLast(1)
-            lumps.indices.filter { lump -> along.any { lumps[lump].locate(it, tolerance) != Containment.OUTSIDE } }
-        }
+        val on = foundOn(lumps, pieces)
         if (on.any { it.isEmpty() }) {
             val wedge = pieces.first()
             fail(
@@ -503,7 +529,7 @@ internal class SectionCut private constructor(
         val wedge = pieces.first()
         val direction = (wedge.edge.curve as Line).direction
         val along = { p: Vec3 -> (p - wedge.start) dot direction }
-        val (lumps, on) = lumpsOf(made(Booleans.intersect(body, prism(wedge, direction, low, high), tolerance)), pieces)
+        val (lumps, on) = heldBy(body, prism(wedge, direction, low, high), pieces)
         val spans = lumps.map { lump -> lump.bounds.corners.map(along).let { it.min() to it.max() } }
         // A lump another of a corner's fillets runs through is that fillet's to cut, and may lie beside this one's.
         val beside = besideCorner(pieces)
@@ -607,11 +633,11 @@ internal class SectionCut private constructor(
             val reach = ring.bounds.size.length
             return pieces.map { arc -> made(Booleans.intersect(ring, sector(arc, reach), tolerance)) }
         }
-        val (lumps, on) = lumpsOf(made(Booleans.intersect(body, ring, tolerance)), pieces)
+        val (lumps, on) = heldBy(body, ring, pieces)
         if (on.flatten().distinct().size != lumps.size || meetsBodyElsewhere(body, pieces)) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
-                "a chamfer of part of a circular edge whose circle meets the body elsewhere too is not built yet",
+                "a ${wedge.kind} of part of a circular edge whose circle meets the body elsewhere too is not built yet",
                 listOf(wedge.edge.midpoint),
                 listOf(wedge.first.name, wedge.second.name),
             )
@@ -718,12 +744,27 @@ internal class SectionCut private constructor(
     private fun ring(wedge: Wedge): Body {
         val circle = wedge.edge.curve as Circle
         val frame = Frame(circle.frame.origin, (wedge.start - circle.frame.origin).normalized(), circle.frame.z)
+        if (listOf(wedge.onFirst, wedge.onSecond).any { ((it - frame.origin) dot frame.x) < -tolerance.linear }) pastAxis(wedge, circle)
         val blend = blendName(wedge)
         val inward = (wedge.start - wedge.outside) dot frame.x
         val reach = if (inward > circle.radius * HALF) wedge.size * circle.radius * HALF / inward else wedge.size
         val section = section(wedge, frame.origin, frame.x, frame.y, reach)
         return within(made(Solids.revolve(section, frame, UPRIGHT, TWO_PI, blend.value, tolerance)).blendNamed(blend), wedge)
     }
+
+    /** A blend round [circle] wider than the circle: its contact on the face inside the circle would lie past the circle's centre. */
+    private fun pastAxis(wedge: Wedge, circle: Circle): Nothing = fail(
+        FailureKind.INVALID_INPUT,
+        Message.say(
+            "the ${wedge.noun} of {} is larger than the radius of {} of the edge between ${wedge.first.name} and " +
+                "${wedge.second.name}: it leaves nothing of the face inside that edge",
+            Message.Size.Length(wedge.size),
+            Message.Size.Length(circle.radius),
+        ),
+        at = listOf(wedge.edge.midpoint),
+        faces = listOf(wedge.first.name, wedge.second.name),
+        fix = Message.say("use a ${wedge.noun} under {}", Message.Size.Length(circle.radius)),
+    )
 
     /** The face the section's closing side swept takes the blend's name. */
     private fun Body.blendNamed(blend: FaceName): Body = renamed { if (it.value.startsWith("${blend.value}.$BLEND_SIDE")) blend else it }

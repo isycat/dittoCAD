@@ -80,8 +80,9 @@ class PlacingTest {
 
     /**
      * Half a ball less a cap, as some files bound a turned ball's halves: a half circle round the cap's hole and two arcs
-     * of a great circle meeting at the far side, the sphere framed with its poles in the face (338). The poles are moved
-     * off it, through the hole, and the face holds its true area and meshes.
+     * of a great circle meeting at the far side, the sphere framed with its poles in the face (338). The face measures
+     * its true area so, its loop running once round the sphere about the pole it holds; and with the poles moved off it,
+     * through the hole, it does too, and meshes.
      */
     @Test
     fun halfABallLessACapIsFramedThroughTheHole() {
@@ -97,7 +98,7 @@ class PlacingTest {
         val asWritten = Sphere(Frame(Vec3.ZERO, Vec3.Y, Vec3.X), radius)
         val face = { sphere: Sphere -> Body(listOf(Face(sphere, true, loops, FaceName("half")))) }
         val area = 2 * PI * radius * radius - PI * radius * (radius - across)
-        assertTrue(kotlin.math.abs(MassProperties.of(face(asWritten)).area - area) > 1.0, "the file's frame puts a pole in the face")
+        assertEquals(area, MassProperties.of(face(asWritten)).area, 1e-6, "the half ball's area, a pole in the face")
         val framed = poled(asWritten, loops, forward = true)
         assertEquals(area, MassProperties.of(face(framed)).area, 1e-6, "the half ball's area")
         assertTrue(Tessellator(0.02).mesh(face(framed)) is dittocad.kernel.diagnostics.Outcome.Done, "it meshes")

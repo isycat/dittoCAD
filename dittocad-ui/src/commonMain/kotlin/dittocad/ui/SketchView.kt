@@ -136,22 +136,7 @@ fun SketchOverlay(session: Session, camera: () -> Camera, width: Int, height: In
 
 /** Where the drawing tool's next curve would go, from the points clicked so far to the pointer. */
 private fun DrawScope.preview(mode: SketchMode, screen: (Vec2) -> Offset?, colour: Color) {
-    // Where the next point snaps: a ring round a point it lands on, a diamond on a curve it is held on.
-    when (val snap = mode.snap) {
-        is Placed.OnPoint -> screen(snap.at)?.let { drawCircle(colour, SNAP.toPx(), it, style = Stroke(STROKE.toPx())) }
-        is Placed.OnCurve -> screen(snap.at)?.let { at ->
-            val r = SNAP.toPx()
-            val diamond = Path().apply {
-                moveTo(at.x, at.y - r)
-                lineTo(at.x + r, at.y)
-                lineTo(at.x, at.y + r)
-                lineTo(at.x - r, at.y)
-                close()
-            }
-            drawPath(diamond, colour, style = Stroke(STROKE.toPx()))
-        }
-        is Placed.Free, null -> Unit
-    }
+    snapMark(mode.snap, screen, colour)
     val pointer = mode.pointer ?: return
     val placed = mode.placed.map { it.at }
     val width = STROKE.toPx()
@@ -187,6 +172,35 @@ private fun DrawScope.preview(mode: SketchMode, screen: (Vec2) -> Offset?, colou
             }
             else -> Unit
         }
+    }
+}
+
+/** Where the next point snaps, [snap]: a ring round a point it lands on, a triangle on a line's middle, a diamond on a curve. */
+private fun DrawScope.snapMark(snap: Placed?, screen: (Vec2) -> Offset?, colour: Color) {
+    when (snap) {
+        is Placed.OnPoint -> screen(snap.at)?.let { drawCircle(colour, SNAP.toPx(), it, style = Stroke(STROKE.toPx())) }
+        is Placed.OnCurve -> screen(snap.at)?.let { at ->
+            val r = SNAP.toPx()
+            val diamond = Path().apply {
+                moveTo(at.x, at.y - r)
+                lineTo(at.x + r, at.y)
+                lineTo(at.x, at.y + r)
+                lineTo(at.x - r, at.y)
+                close()
+            }
+            drawPath(diamond, colour, style = Stroke(STROKE.toPx()))
+        }
+        is Placed.OnMiddle -> screen(snap.at)?.let { at ->
+            val r = SNAP.toPx()
+            val triangle = Path().apply {
+                moveTo(at.x, at.y - r)
+                lineTo(at.x + r, at.y + r)
+                lineTo(at.x - r, at.y + r)
+                close()
+            }
+            drawPath(triangle, colour, style = Stroke(STROKE.toPx()))
+        }
+        is Placed.Free, null -> Unit
     }
 }
 
@@ -235,6 +249,7 @@ fun itemsOf(constraint: SketchConstraint): List<SketchItem> = when (constraint) 
     is SketchConstraint.Perpendicular -> listOf(SketchItem.Curve(constraint.a), SketchItem.Curve(constraint.b))
     is SketchConstraint.Equal -> listOf(SketchItem.Curve(constraint.a), SketchItem.Curve(constraint.b))
     is SketchConstraint.OnCurve -> listOf(SketchItem.Point(constraint.point), SketchItem.Curve(constraint.curve))
+    is SketchConstraint.Midpoint -> listOf(SketchItem.Point(constraint.point), SketchItem.Curve(constraint.line))
     is SketchConstraint.Tangent -> listOf(SketchItem.Curve(constraint.line), SketchItem.Curve(constraint.curve))
     is SketchConstraint.Fixed -> listOf(SketchItem.Point(constraint.point))
     is SketchConstraint.Distance -> listOf(SketchItem.Point(constraint.a), SketchItem.Point(constraint.b))
@@ -387,10 +402,11 @@ class SketchPointer(
         camera.project(lifted(solved.frame, point), size.first, size.second)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
     }
 
-    /** The point nearest [at] within reach, the sketch's origin among them. */
-    private fun pointAt(at: Offset): SketchPointId? {
+    /** The point nearest [at] within reach, the sketch's origin among them, but those in [except]. */
+    private fun pointAt(at: Offset, except: Set<SketchPointId> = emptySet()): SketchPointId? {
         val solved = solved ?: return null
-        return solved.geometry.points.entries.mapNotNull { (id, point) -> screen(point)?.let { id to (it - at).getDistance() } }
+        return solved.geometry.points.entries.filter { it.key !in except }
+            .mapNotNull { (id, point) -> screen(point)?.let { id to (it - at).getDistance() } }
             .filter { it.second <= reach }
             .minByOrNull { it.second }?.first
     }
@@ -402,21 +418,40 @@ class SketchPointer(
         return curveAt(at)?.let { SketchItem.Curve(it) } ?: onPlane(at)?.let { regionAt(solved, it) }?.let { SketchItem.Region(it) }
     }
 
-    /** The curve drawn within reach of [at], the nearest. */
-    private fun curveAt(at: Offset): SketchCurveId? {
+    /** The curve drawn within reach of [at], the nearest, but those in [except]. */
+    private fun curveAt(at: Offset, except: Set<SketchCurveId> = emptySet()): SketchCurveId? {
         val solved = solved ?: return null
-        return sketch?.curves?.mapNotNull { curve ->
+        return sketch?.curves?.filter { it.id !in except }?.mapNotNull { curve ->
             curvePoints(curve, solved).mapNotNull(::screen).zipWithNext().minOfOrNull { (a, b) -> distanceToSegment(at, a, b) }
                 ?.takeIf { it <= reach }?.let { curve.id to it }
         }?.minByOrNull { it.second }?.first
     }
 
-    /** Where a click at [at] places the tool: on the point within reach, else on the curve, else at that place on the plane. */
-    private fun placedAt(at: Offset): Placed? {
+    /**
+     * Where a click at [at] places the tool, or a point dragged there of those [moving] lands: on the point within
+     * reach, else halfway along the line whose middle is within reach, else on the curve, else at that place on the
+     * plane. What is moved never lands on itself, nor on a curve it is a point of.
+     */
+    private fun placedAt(at: Offset, moving: Set<SketchPointId> = emptySet()): Placed? {
         val solved = solved ?: return null
-        pointAt(at)?.let { point -> return solved.geometry.points[point]?.let { Placed.OnPoint(point, it) } }
-        val on = onPlane(at) ?: return null
-        return curveAt(at)?.let { Placed.OnCurve(it, on) } ?: Placed.Free(on)
+        val own = sketch?.curves.orEmpty().filter { curve -> curve.points.any { it in moving } }
+        val except = own.map { it.id }.toSet()
+        val point = pointAt(at, moving + own.flatMap { it.points })
+        return when {
+            point != null -> solved.geometry.points[point]?.let { Placed.OnPoint(point, it) }
+            else -> middleAt(at, except)
+                ?: onPlane(at)?.let { on -> curveAt(at, except)?.let { Placed.OnCurve(it, on) } ?: Placed.Free(on) }
+        }
+    }
+
+    /** The middle of the line, but those in [except], drawn within reach of [at], the nearest. */
+    private fun middleAt(at: Offset, except: Set<SketchCurveId>): Placed.OnMiddle? {
+        val solved = solved ?: return null
+        return sketch?.curves?.filterIsInstance<SketchCurve.Line>()?.filter { it.id !in except }?.mapNotNull { line ->
+            val ends = listOf(line.start, line.end).mapNotNull(solved.geometry.points::get).takeIf { it.size == 2 }
+            val middle = ends?.let { (a, b) -> (a + b) * HALF }
+            middle?.let(::screen)?.let { (it - at).getDistance() }?.takeIf { it <= reach }?.let { Placed.OnMiddle(line.id, middle) to it }
+        }?.minByOrNull { it.second }?.first
     }
 
     /** [point] of the plane as a tool would place it there: on a point of the sketch drawn within reach of it, or free. */
@@ -630,7 +665,11 @@ class SketchPointer(
             }
             return
         }
-        val by = pointer - drag.from
+        // One point dragged lands exactly on a point or a line's middle it comes within reach of, marked as it would be drawn.
+        val single = drag.starts.entries.singleOrNull()
+        mode.snap = single?.let { placedAt(at, setOf(it.key)) }?.takeIf { it !is Placed.Free }
+        val landed = mode.snap?.takeIf { it is Placed.OnPoint || it is Placed.OnMiddle }?.at
+        val by = if (single != null && landed != null) landed - single.value else pointer - drag.from
         session.editSketch(feature) { sketch ->
             sketch.copy(
                 points = sketch.points.map { point ->
@@ -641,10 +680,23 @@ class SketchPointer(
         }
     }
 
-    /** Lets the drag go: all it moved is one edit. */
+    /**
+     * Lets the drag go: all it moved is one edit; a point let go on a point stays on it, halfway along a line stays
+     * there, and on a curve stays on it.
+     */
     fun drop() {
-        mode.dragged ?: return
+        val drag = mode.dragged ?: return
         mode.dragged = null
+        val held = drag.starts.keys.singleOrNull()?.let { point ->
+            when (val snap = mode.snap) {
+                is Placed.OnPoint -> SketchConstraint.Coincident(point, snap.id)
+                is Placed.OnMiddle -> SketchConstraint.Midpoint(point, snap.line)
+                is Placed.OnCurve -> SketchConstraint.OnCurve(point, snap.curve)
+                is Placed.Free, null -> null
+            }
+        }
+        mode.snap = null
+        held?.let { constraint -> session.editSketch(feature) { it.constrained(constraint) } }
         session.endGesture()
     }
 }

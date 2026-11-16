@@ -3,8 +3,9 @@ package dittocad.viewport
 /**
  * A colour laid over a face's shading, covering it by [weight], from 0 (not at all) to 1 (entirely); the face is
  * painted with [opacity], from 0 (unseen) to 1 (hiding what is behind it), so what is behind shows through by the rest.
+ * The lines along the face's edges are blended towards the colour by [edgeWeight], as much as the face unless said.
  */
-data class Mark(val color: Rgb, val weight: Double, val opacity: Double = 1.0)
+data class Mark(val color: Rgb, val weight: Double, val opacity: Double = 1.0, val edgeWeight: Double = weight)
 
 /**
  * The frame's colours with each marked face's pixels blended towards its mark; [marks] holds a mark or null per face

@@ -51,6 +51,10 @@ class Conversions(private val scripts: Frontend) {
     fun toCode(feature: Feature): Conversion = when (val definition = feature.definition) {
         is ExtrudeFeature -> extrusionCodeOf(feature, definition)
         is RevolveFeature -> revolvedCodeOf(feature, definition)
+        is SphereFeature -> when (val read = definition.instruction(feature.id.value)) {
+            is Checked.Accepted -> placedCodeOf(feature, read.value.copy(centre = Point.ORIGIN), read.value.centre, definition.operation)
+            is Checked.Rejected -> Conversion.NotConvertible(read.diagnostics.first().message)
+        }
         is CodeFeature -> Conversion.NotConvertible("the feature is already code")
         else -> Conversion.NotConvertible("this element has no code form yet")
     }
@@ -116,6 +120,7 @@ class Conversions(private val scripts: Frontend) {
         return when {
             profile == null -> Conversion.NotConvertible("a revolve of a frozen outline has no code form yet")
             axis is RevolveAxis.Fixed -> Conversion.NotConvertible("a revolve about a fixed line has no code form yet")
+            axis is RevolveAxis.About -> Conversion.NotConvertible("a revolve about a line of the model has no code form yet")
             angle is Checked.Rejected -> Conversion.NotConvertible("angle '${definition.angle}': ${angle.diagnostics.first().message}")
             else -> sketchScript(feature, definition.operation, profile) {
                 val about = if ((axis as? RevolveAxis.OfSketch)?.direction ==
@@ -145,25 +150,33 @@ class Conversions(private val scripts: Frontend) {
         return Conversion.Converted(CodeFeature(source, operation, sketches = mapOf(input to profile.sketch)))
     }
 
-    private fun codeOf(feature: Feature, extrusion: Solid.Extrusion): Conversion {
-        val placed = extrusion.origin
-        val solid = if (placed == Point.ORIGIN) extrusion else Solid.Moved(extrusion.copy(origin = Point.ORIGIN), placed)
-        val body = DeclaredBody(identifier(feature.name), solid, Span(0, 0))
-        val definition = feature.definition as ExtrudeFeature
-        return Conversion.Converted(CodeFeature(scripts.write(Declarations(bodies = listOf(body))), definition.operation))
+    private fun codeOf(feature: Feature, extrusion: Solid.Extrusion): Conversion =
+        placedCodeOf(feature, extrusion.copy(origin = Point.ORIGIN), extrusion.origin, (feature.definition as ExtrudeFeature).operation)
+
+    /** A script declaring [solid], made at the origin, moved to [placed] where that is elsewhere. */
+    private fun placedCodeOf(feature: Feature, solid: Solid, placed: Point, operation: Operation): Conversion {
+        val body = DeclaredBody(identifier(feature.name), if (placed == Point.ORIGIN) solid else Solid.Moved(solid, placed), Span(0, 0))
+        return Conversion.Converted(CodeFeature(scripts.write(Declarations(bodies = listOf(body))), operation))
     }
 
     private fun visualOf(script: Script, code: CodeFeature): Conversion {
-        val operation = code.operation
         val body = script.declarations.bodies.singleOrNull()
             ?: return Conversion.NotConvertible("the script declares ${script.declarations.bodies.size} volumes; an extrusion makes one")
+        val parameters = script.declarations.parameters.map { Parameter(it.name, it.value.toMaths()) }
+        return sphereOf(body.solid)?.let { (ball, centre) ->
+            Conversion.Converted(SphereFeature(ball.radius.toMaths(), centre.coordinates.map { it.toMaths() }, code.operation), parameters)
+        } ?: extrusionVisualOf(body, code.operation, parameters)
+    }
+
+    /** The visual extrusion a box or a cylinder [body] declares, moved or not, stands for, or why there is none. */
+    private fun extrusionVisualOf(body: DeclaredBody, operation: Operation, parameters: List<Parameter>): Conversion {
         val (extrusion, origin) = when (val solid = body.solid) {
             is Solid.Extrusion -> solid to solid.origin
             is Solid.Moved -> (solid.solid as? Solid.Extrusion)?.takeIf { it.origin == Point.ORIGIN }?.let {
                 it to solid.offset
             }
             else -> null
-        } ?: return Conversion.NotConvertible("only a box or a cylinder, moved or not, has an extrusion form", body.span)
+        } ?: return Conversion.NotConvertible("only a box, a cylinder or a sphere, moved or not, has a visual form", body.span)
         val profile = when (val shape = extrusion.profile) {
             is Profile.Rectangle -> ProfileDefinition.Rectangle(shape.width.toMaths(), shape.height.toMaths())
             is Profile.Circle -> ProfileDefinition.Circle(shape.radius.toMaths())
@@ -173,13 +186,11 @@ class Conversions(private val scripts: Frontend) {
             ExtrudeFeature(
                 profile,
                 extrusion.distance.toMaths(),
-                origin = origin.coordinates.map {
-                    it.toMaths()
-                },
+                origin = origin.coordinates.map { it.toMaths() },
                 plane = SketchPlane.entries.first { it.plane == extrusion.plane },
                 operation = operation,
             ),
-            script.declarations.parameters.map { Parameter(it.name, it.value.toMaths()) },
+            parameters,
         )
     }
 
@@ -202,6 +213,13 @@ class Conversions(private val scripts: Frontend) {
             profile == null -> Conversion.NotConvertible("nothing is picked for '${outlineOf(swept)?.outlineInput}'", body.span)
             else -> Conversion.Converted(visualFeatureOf(swept, profile, code.operation))
         }
+    }
+
+    /** A ball a script makes at the origin, moved or not, and where its centre stands; null where it makes something else. */
+    private fun sphereOf(solid: Solid): Pair<Solid.Sphere, Point>? = when (solid) {
+        is Solid.Sphere -> solid to solid.centre
+        is Solid.Moved -> (solid.solid as? Solid.Sphere)?.takeIf { it.centre == Point.ORIGIN }?.let { it to solid.offset }
+        else -> null
     }
 
     private fun outlineOf(solid: Solid): Profile? = when (solid) {

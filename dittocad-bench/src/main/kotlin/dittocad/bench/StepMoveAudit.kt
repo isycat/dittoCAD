@@ -6,6 +6,8 @@ import dittocad.exchange.step.StepSplit
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Shells
+import dittocad.kernel.diagnostics.Failure
+import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
@@ -13,6 +15,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.over
+import dittocad.numbers.Message
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -86,7 +89,7 @@ private fun moved(body: Body, face: Face, kind: AuditKind): Boolean = when (kind
 private fun tried(solid: String, body: Body, face: Face, sign: Double, tiers: List<Double>): Tried {
     val said = ArrayList<String?>()
     for (by in tiers) {
-        val made = Shells.moveFace(body, face.name, sign * by)
+        val made = guarded { Shells.moveFace(body, face.name, sign * by) }
         said += (made as? Outcome.Failed)?.failure?.message
         if (made is Outcome.Done) return Tried(solid, face, sign, said, backAgain(body, made.value, face, sign * by))
     }
@@ -99,7 +102,7 @@ private fun tried(solid: String, body: Body, face: Face, sign: Double, tiers: Li
  * within [VOLUME] of it. A move back refused says nothing of the move: it is said as unchecked.
  */
 private fun backAgain(body: Body, moved: Body, face: Face, by: Double): String? {
-    val again = when (val back = Shells.moveFace(moved, face.name, -by)) {
+    val again = when (val back = guarded { Shells.moveFace(moved, face.name, -by) }) {
         is Outcome.Done -> back.value
         is Outcome.Failed -> return "$UNCHECKED: ${back.failure.message}"
     }
@@ -195,3 +198,16 @@ private fun report(kind: AuditKind, tiers: List<Double>, solids: List<String>, t
     appendLine()
     last.forEach { appendLine("- REFUSED '${it.solid}' ${it.face.name.value} ${if (it.sign > 0) "out" else "in"}: ${it.refusals.last()}") }
 }
+
+/**
+ * What [move] gives, where the kernel stops on an error of the machine's, as a recursion that runs out of stack, said
+ * as a refusal that names it: one move that crashes is counted, and the audit goes on to the rest.
+ */
+private fun guarded(move: () -> Outcome<Body>): Outcome<Body> = try {
+    move()
+} catch (crash: StackOverflowError) {
+    Outcome.Failed(Failure(FailureKind.INVALID_RESULT, Message.of("$CRASHED: ${crash::class.simpleName}")))
+}
+
+/** How a move is said that stopped the kernel with an error of the machine's. */
+private const val CRASHED = "the kernel crashed"

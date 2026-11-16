@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.CurveContact
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.isSearched
@@ -70,8 +71,8 @@ internal fun Body.touches(p: Vec3, tolerance: Tolerance): Boolean = faceTree.hol
 internal fun Body.facesOutwardAt(face: Face, p: Vec3, tolerance: Tolerance, byFormula: Boolean = false): Boolean? {
     val normal = face.normalAt(p)
     val leaving = listOf(normal) + RAY_DIRECTIONS.filter { (it dot normal) > LEAVING }
-    // Where asked, only rays that pass near no face whose surface is met by a search.
-    val directions = if (byFormula) leaving.filterNot { searches(p, it, tolerance) } else leaving
+    // Where asked, only rays that pass near no face whose surface is met by a search: each is asked that as its turn comes.
+    val directions = leaving.asSequence().filterNot { byFormula && searches(p, it, tolerance) }
     val crossings = directions.firstNotNullOfOrNull { leavingCrossings(face, p, it, tolerance) } ?: return null
     return crossings % 2 == 0
 }
@@ -129,7 +130,11 @@ private fun Body.leavingCrossings(start: Face, p: Vec3, direction: Vec3, toleran
  * surface proves, without a search, that the ray passes clear of it.
  */
 private fun Face.mayMeet(origin: Vec3, direction: Vec3, span: Pair<Double, Double>, tolerance: Tolerance): Boolean =
-    (surface as? BSplineSurface)?.mayMeet(origin + direction * span.first, direction, span.second - span.first, tolerance.linear) != false
+    when (val shape = surface) {
+        is BSplineSurface -> shape.mayMeet(origin + direction * span.first, direction, span.second - span.first, tolerance.linear)
+        is OffsetSurface -> shape.mayMeet(origin + direction * span.first, direction, span.second - span.first, tolerance.linear)
+        else -> true
+    }
 
 /**
  * The stretch of the ray from [origin] along [direction], up to [reach], near [box], a face's: inside it grown by its own

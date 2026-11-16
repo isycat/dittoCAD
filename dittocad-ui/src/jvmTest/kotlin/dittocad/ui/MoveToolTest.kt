@@ -13,8 +13,8 @@ import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.FeatureId
-import dittocad.model.document.MoveFeature
 import dittocad.model.document.TurnAxis
+import dittocad.model.document.VolumePlacement
 import dittocad.viewport.VertexKey
 import kotlin.math.abs
 import kotlin.test.Test
@@ -39,7 +39,7 @@ class MoveToolTest {
 
     private fun boundsOf(body: BodyId) = sample.evaluation.bodies.getValue(body).bounds
 
-    private fun move(): MoveFeature = sample.moveOf(checkNotNull(sample.view.tool)) ?: error("the tool has no move")
+    private fun move(): VolumePlacement = sample.placementOf(checkNotNull(sample.view.tool)) ?: error("the tool places nothing")
 
     private fun handles() = handlesShown(sample)?.second.orEmpty()
 
@@ -63,27 +63,28 @@ class MoveToolTest {
         assertTrue(workspace.runKeys("M"))
         val tool = assertNotNull(sample.view.tool)
         assertEquals(ToolHandle.MOVE, tool.handle)
-        assertEquals(listOf(plate), move().bodies)
+        assertEquals(listOf(plate), sample.view.tool?.bodies)
         val middle = boundsOf(plate).let { (it.min + it.max) * 0.5 }
         assertEquals(listOf(middle), handles().map { it.at }.distinct(), "its arrows stand at the plate's middle")
-        assertEquals(HandleName.ORIGIN, handles().map { it.name })
+        assertEquals(HandleName.CARRY, handles().map { it.name })
     }
 
     @Test
     fun dragsAndTypedValuesEditOneMoveWhichEnterMakesOneEdit() = uiTest {
         val before = boundsOf(plate)
         val steps = sample.undoSteps
+        val features = sample.part.features.map { it.id }
         sample.view.select(Selection.Body(plate))
         sample.openMove(ToolHandle.MOVE)
         setContent { App(workspace) }
-        dragRight(HandleName.ORIGIN[0])
+        dragRight(HandleName.CARRY[0])
         val x = move().by[0].removeSuffix(" mm").toDouble()
         assertTrue(x > 0.0, "dragged to the right, it carries along X: ${move().by}")
-        dragRight(HandleName.ORIGIN[0])
+        dragRight(HandleName.CARRY[0])
         val further = move().by[0].removeSuffix(" mm").toDouble()
         assertTrue(further > x, "a second drag edits the same move: $x, then $further")
-        assertEquals(1, sample.part.features.count { it.definition is MoveFeature }, "one move, however many drags")
-        sample.dragTo(sample.view.tool?.move, listOf(Change(Target.Origin(1), "5 mm")))
+        assertEquals(features, sample.part.features.map { it.id }, "nothing added, however many drags: where it stands is its own")
+        sample.dragTo(sample.view.tool?.placing, listOf(Change(Target.Carry(1), "5 mm")))
         assertEquals(before.min + Vec3(further, 5.0, 0.0), boundsOf(plate).min, "shown as it goes")
         assertEquals(steps, sample.undoSteps, "nothing is an edit until it is applied")
         assertTrue(workspace.runKeys("Enter"))
@@ -91,7 +92,7 @@ class MoveToolTest {
         assertEquals(steps.size + 1, sample.undoSteps.size, "applied, it is one edit")
         sample.undo()
         assertEquals(before, boundsOf(plate), "one undo takes all of it back")
-        assertTrue(sample.part.features.none { it.definition is MoveFeature })
+        assertNull(sample.part.feature(plate.creator).placement)
     }
 
     @Test
@@ -99,7 +100,7 @@ class MoveToolTest {
         val before = sample.document
         sample.view.select(Selection.Body(plate))
         sample.openMove(ToolHandle.MOVE)
-        sample.dragTo(sample.view.tool?.move, listOf(Change(Target.Origin(2), "12 mm")))
+        sample.dragTo(sample.view.tool?.placing, listOf(Change(Target.Carry(2), "12 mm")))
         assertTrue(workspace.runKeys("Escape"))
         assertNull(sample.view.tool)
         assertEquals(before, sample.document)
@@ -123,7 +124,7 @@ class MoveToolTest {
         assertEquals(HandleName.TURN, handles().map { it.name })
         assertTrue(handles().all { it.ring })
         val ring = handles().single { it.name == HandleName.TURN[0] }
-        sample.dragTo(sample.view.tool?.move, checkNotNull(ring.drag(90.0)))
+        sample.dragTo(sample.view.tool?.placing, checkNotNull(ring.drag(90.0)))
         assertEquals(TurnAxis.Principal(Axis.X, move().pivot), move().about, "the X ring turns about X through the pivot")
         assertEquals("90 deg", move().angle)
         assertEquals(listOf(HandleName.TURN[0]), handles().map { it.name })
@@ -132,8 +133,30 @@ class MoveToolTest {
         assertEquals(20.0, turned.max.y - turned.min.y, 1e-9)
         assertEquals(40.0, turned.max.z - turned.min.z, 1e-9)
         assertTrue(workspace.runKeys("Space"))
-        assertEquals(ToolHandle.MOVE, sample.view.tool?.handle, "Space switches to the arrows, the move as it was")
+        assertEquals(ToolHandle.SCALE, sample.view.tool?.handle, "Space switches to the scale handle, the move as it was")
+        assertTrue(workspace.runKeys("Space"))
+        assertEquals(ToolHandle.MOVE, sample.view.tool?.handle, "then to the arrows")
         assertEquals("90 deg", move().angle)
+    }
+
+    @Test
+    fun sScalesThePickedVolumeAboutItsMiddleByItsHandle() {
+        val before = boundsOf(plate)
+        sample.view.select(Selection.Body(plate))
+        assertTrue(workspace.runKeys("S"))
+        assertEquals(ToolHandle.SCALE, sample.view.tool?.handle)
+        val handle = handles().single()
+        assertEquals(HandleName.SCALE, handle.name)
+        sample.dragTo(sample.view.tool?.placing, checkNotNull(handle.drag(handle.length * 2)))
+        assertEquals("2", move().scale)
+        // The plate, 70 x 40 x 20, twice as large every way about its middle, which stays where it was.
+        val grown = boundsOf(plate)
+        assertNear((before.min + before.max) * 0.5, (grown.min + grown.max) * 0.5, "its middle stays")
+        assertNear((before.max - before.min) * 2.0, grown.max - grown.min, "twice as large")
+        assertEquals(2 * handle.length, handles().single().length, 1e-6, "its arrow twice as long")
+        assertTrue(workspace.runKeys("Enter"))
+        assertNull(sample.view.tool)
+        assertEquals("2", sample.part.feature(plate.creator).placement?.scale)
     }
 
     @Test
@@ -154,7 +177,7 @@ class MoveToolTest {
         setContent { App(workspace) }
         dragRight(HandleName.ORIGIN[0])
         val tool = assertNotNull(sample.view.tool, "the drag opened the tool")
-        assertNull(tool.move, "the origin is what it moves")
+        assertNull(tool.placing, "the origin is what it moves")
         val origin = (sample.part.feature(block).definition as CodeFeature).origin
         assertTrue(origin[0].removeSuffix(" mm").toDouble() > 0.0, "the drag set the origin: $origin")
         assertEquals(steps, sample.undoSteps)
@@ -163,19 +186,35 @@ class MoveToolTest {
     }
 
     @Test
-    fun aMovePickedIsEditedByTheTool() {
+    fun aVolumeMovedBeforeIsPlacedAnewNeverMovedByAnotherElement() {
         sample.view.select(Selection.Body(plate))
         sample.openMove(ToolHandle.MOVE)
-        val id = checkNotNull(sample.view.tool?.move)
-        sample.dragTo(id, listOf(Change(Target.Origin(0), "10 mm")))
+        val id = checkNotNull(sample.view.tool?.placing)
+        assertEquals(plate.creator, id, "the plate's own placement")
+        sample.dragTo(id, listOf(Change(Target.Carry(0), "10 mm")))
         sample.applyMove()
-        sample.view.select(Selection.Feature(id))
+        sample.view.select(Selection.Body(plate))
         assertTrue(workspace.runKeys("M"))
-        assertEquals(id, sample.view.tool?.move)
-        sample.dragTo(id, listOf(Change(Target.Origin(0), "20 mm")))
+        assertEquals(id, sample.view.tool?.placing)
+        sample.dragTo(id, listOf(Change(Target.Carry(0), "20 mm")))
         sample.applyMove()
-        assertEquals("20 mm", (sample.part.feature(id).definition as MoveFeature).by[0])
-        assertEquals(1, sample.part.features.count { it.definition is MoveFeature })
+        assertEquals("20 mm", sample.part.feature(id).placement?.by?.get(0))
+    }
+
+    @Test
+    fun applyingAMoveARotationOrAScaleNeverAddsAnElement() {
+        val features = sample.part.features.map { it.id }
+        val elements = sample.part.elements
+        listOf("M" to HandleName.CARRY[0], "R" to HandleName.TURN[2], "S" to HandleName.SCALE).forEach { (key, name) ->
+            sample.view.select(Selection.Body(plate))
+            assertTrue(workspace.runKeys(key))
+            val handle = handles().single { it.name == name }
+            sample.dragTo(sample.view.tool?.placing, checkNotNull(handle.drag(handle.length + 15.0)))
+            assertTrue(workspace.runKeys("Enter"))
+            assertEquals(features, sample.part.features.map { it.id }, "$key adds no element")
+            assertEquals(elements, sample.part.elements, "$key adds no element")
+        }
+        assertNotNull(sample.part.feature(plate.creator).placement, "the plate stands where they put it")
     }
 
     @Test
@@ -201,7 +240,7 @@ class MoveToolTest {
         val ring = handles().single()
         assertEquals(HandleName.TURN_ABOUT_LINE, ring.name)
         assertEquals(1.0, abs(ring.direction.z), 1e-9, "the hole stands upright")
-        sample.dragTo(sample.view.tool?.move, checkNotNull(ring.drag(90.0)))
+        sample.dragTo(sample.view.tool?.placing, checkNotNull(ring.drag(90.0)))
         assertEquals("90 deg", move().angle)
         // The plate, 70 x 40, a quarter turned about the upright hole: 40 x 70.
         val turned = boundsOf(plate)
@@ -220,7 +259,7 @@ class MoveToolTest {
         val before = boundsOf(plate)
         sample.view.select(Selection.Vertices(listOf(from, to)))
         assertTrue(workspace.runKeys("M"))
-        assertEquals(listOf(plate), move().bodies, "the first point's volume moves")
+        assertEquals(listOf(plate), sample.view.tool?.bodies, "the first point's volume moves")
         assertEquals(to.vertex.position, boundsOf(plate).min, "its corner on the block's")
         assertEquals(before.max - before.min, boundsOf(plate).max - boundsOf(plate).min, "only carried")
         assertNotNull(sample.linkOffer, "a snap action offers a link")
@@ -232,7 +271,7 @@ class MoveToolTest {
         sample.view.select(Selection.Body(plate))
         sample.openMove(ToolHandle.ROTATE)
         val ring = handles().single { it.name == HandleName.TURN[2] }
-        sample.dragTo(sample.view.tool?.move, checkNotNull(ring.drag(90.0)))
+        sample.dragTo(sample.view.tool?.placing, checkNotNull(ring.drag(90.0)))
         val turned = boundsOf(plate)
         sample.pivotTo(Vec3(0.0, 0.0, 0.0))
         assertNear(turned.min, boundsOf(plate).min, "a pivot set moves nothing, turned as it is")

@@ -132,6 +132,7 @@ object Predicates {
      * the points as they stand.
      */
     private fun exactOrient2d(a: Vec2, b: Vec2, c: Vec2): Int {
+        PredicateWork.oriented()
         val ac = a - c
         val bc = b - c
         if (differsExactly(a, c, ac) && differsExactly(b, c, bc)) return cross(ac, bc).sign
@@ -192,13 +193,21 @@ object Predicates {
     }
 }
 
-/** The in-circle tests that took expansions to tell, counted and never timed. */
+/** The in-circle tests that took expansions to tell and the turns of three points told exactly, counted and never timed. */
 internal object PredicateWork {
     @Volatile
     var expansions = 0L
         private set
 
+    @Volatile
+    var orientations = 0L
+        private set
+
     fun expanded() {
         expansions++
+    }
+
+    fun oriented() {
+        orientations++
     }
 }

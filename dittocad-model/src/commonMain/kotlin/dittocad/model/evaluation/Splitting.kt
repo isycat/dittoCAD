@@ -28,12 +28,16 @@ enum class Side(val word: String) {
  */
 data class Derivation(val from: BodyId, val by: FeatureId, val side: Side?, val index: Int, val count: Int)
 
-/** What a cutting plane did: the pieces it made, the bodies it split, how each piece was derived, and its targets. */
+/**
+ * What a cutting plane did: the pieces it made, the bodies it split, how each piece was derived, and its targets; and
+ * [missed], those its targets name that lie wholly on one side of it, left whole.
+ */
 internal class Forked(
     val pieces: Map<BodyId, Body>,
     val split: List<BodyId>,
     val derived: Map<BodyId, Derivation>,
     val targets: TargetResolution,
+    val missed: List<BodyId> = emptyList(),
 )
 
 /**
@@ -51,6 +55,7 @@ internal fun splitting(
     val pieces = LinkedHashMap<BodyId, Body>()
     val derived = LinkedHashMap<BodyId, Derivation>()
     val decisions = ArrayList<TargetDecision>()
+    val missed = ArrayList<BodyId>()
     val met = bodies.having("crossed by ${feature.value}", meeting(feature, cutting, frame, tolerance))
     for (id in met.keys.sorted()) {
         val body = met.getValue(id)
@@ -63,9 +68,11 @@ internal fun splitting(
                 is Outcome.Failed -> return outcome
             }
         }
-        // A plane whose box straddles a body may still pass it by, as beside a ring's hole: it splits nothing there.
-        val passes = reason == null && split != null && (split.rear.isEmpty() || split.front.isEmpty())
-        decisions += TargetDecision(id, if (passes) TargetReason.APART else reason ?: TargetReason.CROSSES)
+        // A plane whose box straddles a body may still pass it by, as beside a ring's hole: it splits nothing there. One
+        // its targets name that it passes by is left whole too, and said to be missed.
+        val passes = onOneSide(split)
+        if (passes) reason?.let { missed += id }
+        decisions += TargetDecision(id, reason ?: if (passes) TargetReason.APART else TargetReason.CROSSES)
         if (split == null || passes) continue
         kept(split, cutting).forEach { (side, onSide) ->
             val grouped = if (cutting.separate) inOrder(onSide) else listOf(onSide.reduce(::together))
@@ -77,8 +84,11 @@ internal fun splitting(
         }
     }
     val targets = TargetResolution(decisions.filter { it.reason.recorded })
-    return Outcome.Done(Forked(pieces, targets.targets, derived, targets))
+    return Outcome.Done(Forked(pieces, targets.targets - missed.toSet(), derived, targets, missed))
 }
+
+/** Whether [split] left everything on one side of its plane: the plane passed the body by. */
+private fun onOneSide(split: PlaneSplit?) = split != null && (split.rear.isEmpty() || split.front.isEmpty())
 
 /**
  * Whether the cutting plane [feature] in [frame] has anything to do with a body, as [cutting]'s targets and where

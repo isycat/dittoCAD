@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.components.HoverTooltip
 import dittocad.code.ControlValue
 import dittocad.code.units.Dimension
 import dittocad.exchange.step.Colour
@@ -82,14 +83,12 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.ImportedFeature
-import dittocad.model.document.InstanceFeature
 import dittocad.model.document.Joint
 import dittocad.model.document.JointKind
 import dittocad.model.document.Keep
 import dittocad.model.document.Link
 import dittocad.model.document.Material
 import dittocad.model.document.MirrorFeature
-import dittocad.model.document.MoveFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.PartFace
 import dittocad.model.document.PartId
@@ -105,9 +104,11 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDirection
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
+import dittocad.model.document.SphereFeature
 import dittocad.model.document.SweepFeature
 import dittocad.model.document.TargetScope
 import dittocad.model.document.TurnAxis
+import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.Problem
@@ -118,6 +119,7 @@ import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.length
 import dittocad.model.evaluation.made
 import dittocad.model.evaluation.moving
+import dittocad.model.evaluation.sourceOf
 import dittocad.model.evaluation.whyNotUnlinkable
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
@@ -171,6 +173,11 @@ private fun Inspected(session: Session, selection: Selection) {
         val tool = session.view.tool
         if (tool != null) {
             MoveToolInspector(session, tool)
+            return@HintedColumn
+        }
+        // So is the cut tool.
+        session.view.cut?.let { cut ->
+            CutToolInspector(session, cut)
             return@HintedColumn
         }
         when (selection) {
@@ -273,7 +280,9 @@ private fun JointsSection(session: Session) {
         val scope = rememberCoroutineScope()
         InspectorButtons {
             if (joint.holds.stops) InspectorAction(SWEEP, Icons.Outlined.PlayArrow) { scope.launch { session.sweep(index) } }
-            DeleteButton { session.setJoints(joints.filterIndexed { at, _ -> at != index }) }
+            DeleteButton("Delete this joint; the parts it held move freely") {
+                session.setJoints(joints.filterIndexed { at, _ -> at != index })
+            }
         }
     }
 }
@@ -285,38 +294,61 @@ private fun Problems(session: Session, result: Session.PartResult, fixing: Boole
     result.evaluation.problems.forEach { FailureCard(session.failureOf(it, result.part, fixing), Modifier.padding(vertical = 4.dp)) }
 }
 
-/** An element: its name, where it is, what it is composed of, and the way into it. */
+/** An element: what it is and where, what can be done to it, what it is composed of, and the way into it. */
 @Composable
 private fun ElementInspector(session: Session, element: Element) {
     val part = session.part
     NameField(element.name) { session.renameElement(element.id, it) }
-    Caption(element.parent?.let { "In ${part.element(it).name}" } ?: "In the part", Modifier.padding(top = 2.dp))
+    Caption(elementCaption(element.parent?.let { part.element(it).name } ?: part.name), Modifier.padding(top = 2.dp))
+    // An instance is an element as its source is, linked to it: what it holds is the source's, edited there.
+    val source = part.sourceOf(element.id).takeIf { it != element.id }?.let(part::element)
+    source?.let { Caption(instanceCaption(it.name), Modifier.padding(top = 2.dp)) }
     InspectorButtons {
-        EditAction { session.view.enter(element.id) }
+        EditAction(ELEMENT_EDIT_TIP) { session.view.enter(element.id) }
         if (session.hasLinks(element.id)) {
-            InspectorAction(UNLINK_TITLE, Icons.Outlined.LinkOff, enabled = session.canUnlink(element.id)) { session.unlink(element.id) }
+            InspectorAction(
+                UNLINK_TITLE,
+                Icons.Outlined.LinkOff,
+                enabled = session.canUnlink(element.id),
+                tip = ELEMENT_UNLINK_TIP,
+            ) { session.unlink(element.id) }
         }
-        if (session.canRelink(element.id)) InspectorAction(RELINK_TITLE, Icons.Outlined.Link) { session.relink(element.id) }
-        DeleteButton { session.deleteElement(element.id) }
+        if (session.canRelink(element.id)) {
+            InspectorAction(RELINK_TITLE, Icons.Outlined.Link, tip = ELEMENT_RELINK_TIP) { session.relink(element.id) }
+        }
+        DeleteButton(ELEMENT_DELETE_TIP) { session.deleteElement(element.id) }
     }
     // Where all it holds stands, from where what holds it stands.
     XyzField("Origin", element.origin, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)) { index, written ->
         session.dragTo(null, listOf(Change(Target.ElementOrigin(element.id, index), written)))
     }
-    // Its volumes one solid wherever they meet, or each its own.
-    Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(JOIN_ALL, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(
-            checked = element.joined,
-            onCheckedChange = { session.setJoined(element.id, it) },
-            modifier = Modifier.pointerTarget().testTag("$JOIN_ALL_TAG:${element.id.value}"),
-        )
+    element.link?.let { link ->
+        val angle =
+            remember(session.evaluation.parameters.inScope) { expressionCheck(session.evaluation.parameters.inScope, Dimension.ANGLE) }
+        XyzField("Rotation", link.angles, angle) { index, written ->
+            session.turnInstance(element.id, link.angles.mapIndexed { at, old -> if (at == index) written else old })
+        }
+        part.whyNotUnlinkable(element.id)?.let { Caption("Cannot be unlinked: $it", Modifier.padding(vertical = 4.dp)) }
+    }
+    // Its volumes one solid wherever they meet, or each its own, the tooltip saying which; an instance's as its source's.
+    if (source == null) {
+        HoverTooltip(tooltip = { Tip(COMBINE_CHILDREN_TIP) }) {
+            Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(COMBINE_CHILDREN, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = element.joined,
+                    onCheckedChange = { session.setJoined(element.id, it) },
+                    modifier = Modifier.pointerTarget().testTag("$COMBINE_CHILDREN_TAG:${element.id.value}"),
+                )
+            }
+        }
     }
     SnapLinksSection(session, session.active, HandleOwner.Element(element.id))
     Heading("Made of")
-    val elements = part.elements.filter { it.parent == element.id }
+    val holder = source?.id ?: element.id
+    val elements = part.elements.filter { it.parent == holder }
     val made = part.features.mapTo(HashSet()) { it.id }
-    val features = part.features.filter { it.element == element.id && editedBy(it) !in made }
+    val features = part.features.filter { it.element == holder && editedBy(it) !in made }
     elements.forEach { inner ->
         ContentRow(inner.name, "element") { session.view.select(Selection.Element(inner.id)) }
     }
@@ -352,6 +384,7 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
     if (feature.suppressed) Caption("Suppressed", Modifier.padding(vertical = 4.dp))
     when (val definition = feature.definition) {
         is ExtrudeFeature -> ExtrudeEditor(session, feature.id, definition, face)
+        is SphereFeature -> SphereEditor(session, feature.id, definition)
         is CodeFeature -> CodeEditor(session, feature.id, definition)
         is SketchFeature -> SketchEditor(session, feature.id, definition.sketch)
         is FaceMoveFeature -> FaceMoveEditor(session, feature.id, definition)
@@ -367,11 +400,10 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
         is FaceConstraintFeature -> FaceConstraintEditor(session, feature.id, definition)
         is ConstructionFeature -> ConstructionEditor(session, feature.id, definition)
         is ImportedFeature -> ImportedEditor(session, feature.id, definition)
-        is InstanceFeature -> InstanceEditor(session, feature.id, definition)
         is FaceDeleteFeature -> FaceDeleteEditor(session, definition)
-        is MoveFeature -> MoveEditor(session, feature.id, definition)
     }
     FaceEdits(session, feature.id)
+    if (face == null) PlacementFields(session, feature.id)
     // What a feature leaves in pieces that do not touch goes on as one volume, or as one per piece.
     if (face == null && feature.definition !is SketchFeature && feature.definition !is ConstructionFeature) {
         // A sweep of separate regions comes apart as a sweep each in a composed element, never as pieces within it (316).
@@ -383,10 +415,25 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
     LinksSection(session, id)
 }
 
-private const val JOIN_ALL = "Add all"
+/** What an element's inspector says it is: an element, in the element or the part that holds it. */
+internal fun elementCaption(holder: String) = "Element in $holder"
 
-/** The tag of an element's Add all switch, before its id. */
-const val JOIN_ALL_TAG = "add-all"
+/** An element's switch that makes its volumes one solid, and what its tooltip says it does. */
+const val COMBINE_CHILDREN = "Combine children"
+const val COMBINE_CHILDREN_TIP =
+    "On: every volume inside this element joins into one solid where they touch or overlap. Off: each stays a separate volume."
+
+/** The tag of an element's Combine children switch, before its id. */
+const val COMBINE_CHILDREN_TAG = "combine-children"
+
+/** What each of an element's actions says it does. */
+const val ELEMENT_EDIT_TIP = "Open this element to edit what is inside it (or double-click it)"
+const val ELEMENT_UNLINK_TIP = "Cut this element's links: an instance gets a copy of its own, and stops following its source"
+const val ELEMENT_RELINK_TIP = "Make this element's copies instances again, so an edit of one is an edit of all"
+const val ELEMENT_DELETE_TIP = "Delete this element and everything inside it"
+
+/** What an instance says it is: an instance of [source], edited there. */
+fun instanceCaption(source: String) = "Instance of $source: linked, so an edit of either is made on $source and both change."
 
 /** Whether a feature's pieces stay together or go on apart. */
 private val PIECES = listOf(false, true)
@@ -396,9 +443,9 @@ private val PIECES = listOf(false, true)
 private fun FeatureButtons(session: Session, feature: FeatureId, suppressed: Boolean) {
     InspectorButtons {
         // Into the feature's own edit context, as a double click on it goes (report 359).
-        opening(session, Selection.Feature(feature))?.let { open -> EditAction(open) }
+        opening(session, Selection.Feature(feature))?.let { open -> EditAction("Open this feature to edit it (or double-click it)", open) }
         SuppressAction(suppressed) { session.update(feature) { it.copy(suppressed = !suppressed) } }
-        DeleteButton { session.delete(feature) }
+        DeleteButton("Delete this feature") { session.delete(feature) }
     }
 }
 
@@ -554,6 +601,20 @@ private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: Extr
     Targets(session, feature, definition.operation.targets)
 }
 
+/** A ball: what it does, its radius, where its centre stands, and the volumes it acts on. */
+@Composable
+private fun SphereEditor(session: Session, feature: FeatureId, definition: SphereFeature) {
+    val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
+    fun set(changed: SphereFeature) = session.update(feature) { it.copy(definition = changed) }
+    Heading("Sphere")
+    OperationChoice(session, feature, definition.operation)
+    NumberField("Radius", definition.radius, length, { set(definition.copy(radius = it)) })
+    XyzField("Centre", definition.origin, length) { index, written ->
+        set(definition.copy(origin = definition.origin.mapIndexed { at, old -> if (at == index) written else old }))
+    }
+    Targets(session, feature, definition.operation.targets)
+}
+
 /** Whether [face] is the far end of the extrusion that made it: the face its distance moves. */
 private fun isFarEnd(face: FaceKey): Boolean = baseOf(face.face.name).value.endsWith(".${ExtrusionRoles.TOP}")
 
@@ -633,6 +694,23 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, definition:
             Choice("Runs", Direction.entries, datum.runs, ::runsLabel) { set(datum.copy(runs = it)) }
         }
         is Datum.Point -> Heading("Construction point")
+        is Datum.OnAxis -> {
+            Heading(if (datum.runs == Direction.BOTH) "Construction line" else "Construction ray")
+            Caption("Along the axis of ${Names.onLink(session.part, datum.link)}, following it")
+            Choice("Runs", Direction.entries, datum.runs, ::runsLabel) { set(datum.copy(runs = it)) }
+        }
+        is Datum.FixedLine -> {
+            Heading(if (datum.runs == Direction.BOTH) "Construction line" else "Construction ray")
+            Caption(
+                if (datum.from !=
+                    null
+                ) {
+                    "Fixed where the axis it was linked to lay"
+                } else {
+                    "Fixed along its direction where it was placed"
+                },
+            )
+        }
         is Datum.OnFace -> {
             Heading("Construction plane")
             Caption("On the face ${Names.onLink(session.part, datum.link)}, moved across it and out from it by its point")
@@ -652,8 +730,9 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, definition:
             }
         }
     }
-    // A plane through three points is placed by its points, above; the others by a point they pass through.
-    if (datum !is Datum.ThroughPoints) {
+    // A plane through three points is placed by its points, above; a line on an axis by the axis; the others by a point
+    // they pass through.
+    if (datum !is Datum.ThroughPoints && datum !is Datum.OnAxis && datum !is Datum.FixedLine) {
         XyzField("Through", datum.origin, length) { index, written ->
             val origin = datum.origin.mapIndexed { at, old -> if (at == index) written else old }
             set(
@@ -663,7 +742,7 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, definition:
                     is Datum.Point -> datum.copy(origin = origin)
                     is Datum.OnFace -> datum.copy(origin = origin)
                     is Datum.Fixed -> datum.copy(origin = origin)
-                    is Datum.ThroughPoints -> datum
+                    is Datum.ThroughPoints, is Datum.OnAxis, is Datum.FixedLine -> datum
                 },
             )
         }
@@ -722,27 +801,6 @@ private fun ImportedEditor(session: Session, feature: FeatureId, definition: Imp
             session.evaluation.problems.filter { it.feature == feature }
         }.forEach { FailureCard(session.failureOf(it)) }
     }
-}
-
-/**
- * A linked instance: what it does with its volumes, the element it places again, a click away, where it is moved to and
- * how it is turned. Unlink, among its links, makes it a copy of its own.
- */
-@Composable
-private fun InstanceEditor(session: Session, feature: FeatureId, definition: InstanceFeature) {
-    val inScope = watched(session) { session.evaluation.parameters.inScope }
-    val set = { changed: InstanceFeature -> session.update(feature) { it.copy(definition = changed) } }
-    OperationChoice(session, feature, definition.operation)
-    session.part.elementsById[definition.element]?.let { element ->
-        ContentRow(element.name, "instance of") { session.view.select(Selection.Element(element.id)) }
-    }
-    XyzField("Moved by", definition.origin, remember(inScope) { expressionCheck(inScope, Dimension.LENGTH) }) { index, written ->
-        session.dragTo(feature, listOf(Change(Target.Origin(index), written)))
-    }
-    XyzField("Turned", definition.angles, remember(inScope) { expressionCheck(inScope, Dimension.ANGLE) }) { index, written ->
-        set(definition.copy(angles = definition.angles.mapIndexed { at, old -> if (at == index) written else old }))
-    }
-    session.part.whyNotUnlinkable(feature)?.let { Caption("Cannot be unlinked: $it") }
 }
 
 /** A draft: its angle, the neutral plane it turns faces about, which way the pull runs, and how many faces it tilts. */
@@ -827,7 +885,7 @@ private fun FaceEdits(session: Session, maker: FeatureId) {
             is FaceDeleteFeature -> FaceDeleteEditor(session, definition)
             else -> Caption(edit.name)
         }
-        InspectorButtons { DeleteButton { session.delete(edit.id) } }
+        InspectorButtons { DeleteButton("Delete this face edit") { session.delete(edit.id) } }
     }
 }
 
@@ -866,9 +924,14 @@ private fun FaceMoveEditor(session: Session, feature: FeatureId, definition: Fac
 private fun RevolveEditor(session: Session, feature: FeatureId, definition: RevolveFeature) {
     OperationChoice(session, feature, definition.operation)
     val axes = listOf(RevolveAxis.OfSketch(SketchDirection.X), RevolveAxis.OfSketch(SketchDirection.Y)) +
-        listOfNotNull(definition.axis as? RevolveAxis.Line)
+        listOfNotNull(definition.axis as? RevolveAxis.Line, definition.axis as? RevolveAxis.About)
     Choice("Axis", axes, definition.axis, ::axisName) { chosen ->
         session.update(feature) { it.copy(definition = definition.copy(axis = chosen)) }
+    }
+    // Any axis input takes a round face's axis (docs/ux-standards.md §1).
+    val picking = session.view.pickingFace == feature
+    TextButton(onClick = { session.view.pickingFace = if (picking) null else feature }) {
+        Text(if (picking) "Picking a round face" else "Pick a round face")
     }
     NumberField("Angle", definition.angle, expressionCheck(session.evaluation.parameters.inScope, Dimension.ANGLE), { written ->
         session.update(feature) { it.copy(definition = definition.copy(angle = written)) }
@@ -892,6 +955,36 @@ private fun SweepEditor(session: Session, feature: FeatureId, definition: SweepF
     PickPathButton(session, feature)
     Targets(session, feature, definition.operation.targets)
 }
+
+/**
+ * What a circular pattern repeats round: X, Y or Z through a point, a construction line, or the axis of a round face
+ * picked next in the view, which it follows (docs/ux-standards.md §1).
+ */
+@Composable
+private fun AroundChoice(session: Session, feature: FeatureId, placement: Placement.Around, set: (Placement) -> Unit) {
+    val lines = session.part.features.filter { session.evaluation.datums[it.id] is DatumGeometry.Line }.map { it.id.value }
+    val picking = session.view.pickingFace == feature
+    val chosen = when (val about = placement.about) {
+        null -> placement.axis.name
+        is TurnAxis.Construction -> about.feature.value
+        else -> ROUND_AXIS
+    }
+    val options = Axis.entries.map { it.name } + lines + listOfNotNull(ROUND_AXIS.takeIf { chosen == ROUND_AXIS })
+    val named = { option: String -> if (option in lines) session.nameOf(FeatureId(option)) else option }
+    Choice("Around", options, chosen, named) { option ->
+        val axis = Axis.entries.firstOrNull { it.name == option }
+        when {
+            axis != null -> set(placement.copy(axis = axis, about = null))
+            option in lines -> set(placement.copy(about = TurnAxis.Construction(FeatureId(option))))
+        }
+    }
+    TextButton(onClick = { session.view.pickingFace = if (picking) null else feature }) {
+        Text(if (picking) "Picking a round face" else "Pick a round face")
+    }
+}
+
+/** What a pattern's choice of axis calls a round face's axis. */
+private const val ROUND_AXIS = "Round face's axis"
 
 /** A pattern: what its copies make, how many there are with the source, and how each is placed on from the last. */
 @Composable
@@ -921,9 +1014,11 @@ private fun PatternEditor(session: Session, feature: FeatureId, definition: Patt
             NumberField("Spacing", placement.spacing, length, { set(placement.copy(spacing = it)) })
         }
         is Placement.Around -> {
-            Choice("Around", Axis.entries, placement.axis, Axis::name) { set(placement.copy(axis = it)) }
-            XyzField("Through", placement.origin, length) { index, written ->
-                set(placement.copy(origin = placement.origin.mapIndexed { at, old -> if (at == index) written else old }))
+            AroundChoice(session, feature, placement, set)
+            if (placement.about == null) {
+                XyzField("Through", placement.origin, length) { index, written ->
+                    set(placement.copy(origin = placement.origin.mapIndexed { at, old -> if (at == index) written else old }))
+                }
             }
             NumberField("Angle", placement.angle, expressionCheck(inScope, Dimension.ANGLE), { set(placement.copy(angle = it)) })
         }
@@ -948,13 +1043,13 @@ private fun PatternEditor(session: Session, feature: FeatureId, definition: Patt
     // A second direction makes the row a grid: a rectangular pattern, or rows of any other.
     val across = definition.across
     val setAcross = { next: Across? -> session.update(feature) { it.copy(definition = definition.copy(across = next)) } }
-    Choice("Directions", listOf(false, true), across != null, { if (it) "Two" else "One" }) { chosen ->
+    Choice("Rows", listOf(false, true), across != null, { if (it) "Several (grid)" else "One" }) { chosen ->
         setAcross(if (chosen) Across(axis = acrossAxisFor(definition.placement)) else null)
     }
     across?.let { rows ->
-        Choice("Then along", Axis.entries, rows.axis, Axis::name) { setAcross(rows.copy(axis = it)) }
-        NumberField("Count", rows.count, expressionCheck(inScope, Dimension.NONE), { setAcross(rows.copy(count = it)) })
-        NumberField("Spacing", rows.spacing, length, { setAcross(rows.copy(spacing = it)) })
+        Choice("Rows along", Axis.entries, rows.axis, Axis::name) { setAcross(rows.copy(axis = it)) }
+        NumberField("Row count", rows.count, expressionCheck(inScope, Dimension.NONE), { setAcross(rows.copy(count = it)) })
+        NumberField("Row spacing", rows.spacing, length, { setAcross(rows.copy(spacing = it)) })
     }
     Targets(session, feature, definition.operation.targets)
 }
@@ -1090,6 +1185,7 @@ private fun axisName(axis: RevolveAxis): String = when (axis) {
     is RevolveAxis.OfSketch -> axis.direction.name
     is RevolveAxis.Line -> "Line"
     is RevolveAxis.Fixed -> "Fixed"
+    is RevolveAxis.About -> ROUND_AXIS
 }
 
 /**
@@ -1258,6 +1354,7 @@ private fun BodyInspector(session: Session, body: BodyId) {
         }
         InspectorAction(ISOLATE_TITLE, Icons.Outlined.CenterFocusStrong) { session.view.isolate(Showing(setOf(body))) }
     }
+    PlacementFields(session, body.creator)
     Heading("Made of")
     composition.volumes.forEach { volume ->
         val feature = session.part.featureOrNull(volume.feature) ?: return@forEach

@@ -84,12 +84,13 @@ class FaceInspectorTest {
     }
 
     @Test
-    fun deleteIsAnIconThatDeletesTheFeature() = uiTest {
+    fun deleteIsWordedAndDeletesTheFeature() = uiTest {
         filleted()
         val fillet = session.part.features.last()
         session.view.select(Selection.Feature(fillet.id))
         setContent { DittoTheme { InspectorContent(session) } }
-        assertTrue(onAllNodes(hasText(DELETE_TITLE)).fetchSemanticsNodes().isEmpty(), "no worded Delete button")
+        // Worded, never a bare bin.
+        assertTrue(onAllNodes(hasText(DELETE_TITLE)).fetchSemanticsNodes().isNotEmpty(), "a worded Delete button")
         onNodeWithTag(DELETE_TITLE).performClick()
         waitForIdle()
         assertTrue(session.part.features.none { it.id == fillet.id }, "the fillet deleted")

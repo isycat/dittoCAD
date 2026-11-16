@@ -66,6 +66,9 @@ class SurfaceView(private val surface: Component) {
     /** How many frames the surface gave nothing to draw into, as while its window changes size: each was shown again. */
     val skipped: Int get() = backend?.framesSkipped ?: 0
 
+    /** What asking the surface for its frames' textures has come to: how often it gave none, and how long it took. */
+    val asked: SurfaceAsked get() = backend?.surfaceAsked ?: SurfaceAsked()
+
     /** How many times the GPU has refused something asked of it, and what it refused last: none, where all is well. */
     val refusals: Int get() = backend?.uncapturedErrors ?: 0
     val lastRefusal: String? get() = backend?.lastUncapturedError
@@ -160,11 +163,19 @@ class SurfaceView(private val surface: Component) {
             val size = surface.width to surface.height
             val settling = model.takeUnsettled()
             if (size != sized || settling) {
-                sized = size
                 window.renderFrame()
+                // A surface that gave nothing to draw this frame into is not asked again for the one after it, which
+                // may wait on it as long again: both are drawn when the frame is shown again.
+                if (backend?.isLastFramePresented == false) {
+                    sized = null
+                    tellWaits()
+                    return@runBlocking false
+                }
+                sized = size
             }
             window.renderFrame()
             tellRefusals()
+            tellWaits()
             backend?.isLastFramePresented != false
         }.also { if (!it) return false }
         stats?.count(driver.changeInterval)
@@ -185,6 +196,24 @@ class SurfaceView(private val surface: Component) {
         if (refused == told) return
         told = refused
         System.err.println("dittoCAD: the GPU refused what a frame asked of it ($refused so far): ${gpu.lastUncapturedError}")
+    }
+
+    /** What asking the surface had come to when it was last written to the error stream. */
+    private var toldAsked = SurfaceAsked()
+
+    /**
+     * Writes to the error stream that the surface was late with a texture, or took long to give one, since last asked:
+     * the frames' thread stood still for that long, and nothing else says so. A surface out of date that gives its
+     * texture once configured again, as while its window changes size, is counted and not written.
+     */
+    private fun tellWaits() {
+        val now = asked
+        val since = now - toldAsked
+        // A longer ask than any before, where it is a slow one.
+        val slower = now.longestMillis > maxOf(toldAsked.longestMillis, SLOW_ASK_MILLIS)
+        if (since.late == 0 && !slower) return
+        toldAsked = now
+        System.err.println("dittoCAD: the surface kept a frame waiting for its texture: since last told, $since")
     }
 
     /** The surface in its pixels: what lies inside a window's borders, at the scale of its screen. */
@@ -220,6 +249,9 @@ class SurfaceView(private val surface: Component) {
         /** How many times a frame its surface gave no texture for is shown again by itself, and how long after each. */
         const val TRIES = 40
         const val AGAIN_MILLIS = 25L
+
+        /** An ask for a texture that takes longer than this is told of: several frames went by while it waited. */
+        const val SLOW_ASK_MILLIS = 100L
     }
 
     /** A frame and where on the surface it is shown. */

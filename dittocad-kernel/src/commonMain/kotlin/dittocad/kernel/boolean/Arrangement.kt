@@ -123,7 +123,7 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
         if (face !in interiors && face.edges.all { edge -> pieces.getValue(edge).singleOrNull()?.edge === edge }) return listOf(face)
         val boundary = face.loops.flatMap { loop -> loop.coedges.flatMap(::piecesOf) }
         val regions = about(face.name, { face.bounds.center }) {
-            RegionTracer(face.surface, face.forward, tolerance).trace(boundary, interiors[face].orEmpty())
+            RegionTracer(face.surface, face.forward, tolerance).trace(boundary, interiors[face].orEmpty(), face.loops)
         }
         if (regions.size == 1) return listOf(Face(face.surface, face.forward, regions.single(), face.name, face.origins))
         val named = regions.map { loops ->

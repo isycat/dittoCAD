@@ -111,10 +111,13 @@ internal inline fun <T : Any> unlessDropped(block: () -> T): T? = try {
 /** What [block] gives, or null where it could not be had: a try only, though work dropped on the way stays dropped. */
 internal inline fun <T : Any> tried(block: () -> T?): T? = runCatching(block).onFailure { if (it is DroppedException) throw it }.getOrNull()
 
+/** What [block] gives, or the failure it raised; a stack run out on the way is one too. */
 internal inline fun <T> outcomeOf(block: () -> T): Outcome<T> = try {
     Outcome.Done(block())
 } catch (failure: FailureException) {
     Outcome.Failed(failure.failure)
+} catch (fault: StackRunOut) {
+    Outcome.Failed(faultOf(emptyList(), KERNEL_STOPPED, fault))
 }
 
 /** The value, or the failure raised again, where outcomes found apart are gathered into one. */

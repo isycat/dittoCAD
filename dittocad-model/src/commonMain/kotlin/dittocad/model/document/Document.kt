@@ -72,7 +72,8 @@ value class ElementId(val value: String) : Comparable<ElementId> {
  * is the element with no id, so [parent] null means the part. [priority] orders it among the features and elements
  * beside it, as a feature's does: lower first, where dependencies leave a choice. Everything made in it stands at its
  * [origin], three lengths from the origin of what holds it: moving the origin moves all of it as it is. Where [joined],
- * its Add all, the volumes it makes are one solid wherever they meet, as an add makes them; otherwise each stays a volume of its own, as an imported file's solids and an assembly's do.
+ * its Combine children, the volumes it makes are one solid wherever they meet, as an add makes them; otherwise each stays a volume of its own, as an imported file's solids and an assembly's do. An element with a
+ * [link] is an instance of another: it holds nothing of its own, and stands for all its source holds, placed again.
  */
 @Serializable
 data class Element(
@@ -82,7 +83,20 @@ data class Element(
     val priority: Int = 0,
     val origin: List<String> = AT_ORIGIN,
     val joined: Boolean = true,
+    val link: ElementLink? = null,
 )
+
+/**
+ * What makes an element an instance of element [source]: it
+ * stands for everything the source holds, its elements and features, however deep, each volume the same as the source
+ * makes it, turned [angles] about X, then Y, then Z through the instance's origin and standing at it. It follows every
+ * edit of the source, and an edit made on it is made on the source. Unlinked, it holds a copy of its own.
+ */
+@Serializable
+data class ElementLink(val source: ElementId, val angles: List<String> = UNTURNED)
+
+/** Three angles of nothing: an instance turned no way. */
+val UNTURNED = listOf("0 deg", "0 deg", "0 deg")
 
 /** Three lengths of nothing: an origin where what holds it has its own. */
 val AT_ORIGIN = listOf("0 mm", "0 mm", "0 mm")
@@ -315,7 +329,10 @@ sealed interface Datum {
     val origin: List<String>
 
     /** Whether this is a plane of any kind, not a line or a point. */
-    val isPlane: Boolean get() = this !is Line && this !is Point
+    val isPlane: Boolean get() = this !is Line && this !is Point && this !is OnAxis && this !is FixedLine
+
+    /** The face it lies on or along, found by its link, so it is placed among the features once the face is there. */
+    val lyingOn: FaceLink? get() = null
 
     /** The plane [plane] moved to pass through [origin], without bounds. */
     @Serializable
@@ -356,7 +373,36 @@ sealed interface Datum {
      */
     @Serializable
     @SerialName("on-face")
-    data class OnFace(val link: FaceLink, override val origin: List<String> = listOf("0 mm", "0 mm", "0 mm")) : Datum
+    data class OnFace(val link: FaceLink, override val origin: List<String> = listOf("0 mm", "0 mm", "0 mm")) : Datum {
+        override val lyingOn: FaceLink get() = link
+    }
+
+    /**
+     * The axis of the round face [link] finds, a cylinder's or a cone's (a hole's, a boss's), as a line: without bounds
+     * where it [runs] both ways, a ray from the axis's origin where it runs along the face's axis or against it. It follows
+     * the face as edits move it, placed among the features after those that made and changed the face, as [OnFace] is.
+     */
+    @Serializable
+    @SerialName("on-axis")
+    data class OnAxis(val link: FaceLink, val runs: Direction = Direction.BOTH) : Datum {
+        override val origin: List<String> get() = listOf("0 mm", "0 mm", "0 mm")
+        override val lyingOn: FaceLink get() = link
+    }
+
+    /**
+     * A line fixed where a round face's axis it was linked to lay: through [point] along the unit [direction], in
+     * millimetres, running as [runs] says; [from] is the face it was linked to, to link again.
+     */
+    @Serializable
+    @SerialName("fixed-line")
+    data class FixedLine(
+        val point: List<Double>,
+        val direction: List<Double>,
+        val runs: Direction = Direction.BOTH,
+        val from: FaceLink? = null,
+    ) : Datum {
+        override val origin: List<String> get() = point.map { "$it mm" }
+    }
 
     /** A plane fixed where a face it was linked to lay, moved to [origin] read in its axes as [OnFace]'s is. */
     @Serializable
@@ -529,13 +575,18 @@ sealed interface Placement {
     data class Along(val axis: Axis = Axis.X, val spacing: String = "10 mm") : Placement
 
     /**
-     * Round the line along [axis] through [origin]: spread evenly round a whole turn, or over less from the source to the
-     * last copy, [angle] in all.
+     * Round the line along [axis] through [origin], or round the line [about] names where it names one (a round face's
+     * axis, a straight edge, a construction line), which it follows as edits move it: spread evenly round a whole turn,
+     * or over less from the source to the last copy, [angle] in all.
      */
     @Serializable
     @SerialName("around")
-    data class Around(val axis: Axis = Axis.Z, val origin: List<String> = listOf("0 mm", "0 mm", "0 mm"), val angle: String = "360 deg") :
-        Placement
+    data class Around(
+        val axis: Axis = Axis.Z,
+        val origin: List<String> = listOf("0 mm", "0 mm", "0 mm"),
+        val angle: String = "360 deg",
+        val about: TurnAxis? = null,
+    ) : Placement
 
     /**
      * Along the path [curves] of sketch [sketch] make, meeting end to end, from the free end the first listed has, or
@@ -575,6 +626,14 @@ sealed interface RevolveAxis {
     @Serializable
     @SerialName("fixed")
     data class Fixed(val point: List<Double>, val direction: List<Double>) : RevolveAxis
+
+    /**
+     * The line [about] names in the model (a round face's axis, a straight edge, a construction line), which must lie
+     * in the sketch's plane; it follows the line as edits move it.
+     */
+    @Serializable
+    @SerialName("about")
+    data class About(val about: TurnAxis) : RevolveAxis
 }
 
 /** One of a sketch's own axes, in its plane. */
@@ -608,7 +667,8 @@ enum class BlendShape(val word: String) {
  * None of it changes what the feature makes. Where [apart], each volume the feature leaves in pieces that do not touch,
  * as an extrusion of separate regions or a cut through a volume, goes on as one derived volume per piece. [material]
  * is what the volumes it makes look like, and [faceMaterials] what faces do, by their names, chosen by the user over
- * what a file or the view gives them; none of them is kept where none was chosen.
+ * what a file or the view gives them; none of them is kept where none was chosen. [placement] is where the volumes it
+ * makes stand, moved, rotated and scaled from where its own numbers put them; none where they stand there.
  */
 @Serializable
 data class Feature(
@@ -622,6 +682,7 @@ data class Feature(
     val apart: Boolean = false,
     val material: Material? = null,
     val faceMaterials: Map<String, Material> = emptyMap(),
+    val placement: VolumePlacement? = null,
 )
 
 /**
@@ -827,10 +888,15 @@ data class Document(
         // code feature extrudes the regions of, bound to its sketch inputs; version 68 faces deleted from a solid, the gap healed,
         // and version 69 a blend that follows the edges its edges run on into smoothly; version 70 materials: what a feature's
         // volumes and faces look like, a base colour, how metallic and rough, a glow and an opacity, where 45 kept a colour;
-        // version 71 an element's Add all, on unless turned off, every element saved before kept apart as it was; version 72
-        // rectangular patterns, a pattern's row repeated in a second direction; and version 73 linked instances.
-        // Version 74 volumes moved whole: rotated about a line and carried by three lengths.
-        const val VERSION = 74
+        // version 71 an element's Combine children, on unless turned off, every element saved before kept apart as it was; version 72
+        // rectangular patterns, a pattern's row repeated in a second direction; and version 73 linked instances, features then.
+        // Version 74 volumes moved whole: rotated about a line and carried by three lengths. Version 75 construction lines
+        // on a round face's axis, linked to the face, and lines fixed along any direction where one is unlinked. Version 76
+        // circular patterns round a line the model gives: a round face's axis, a straight edge or a construction line.
+        // Version 77 a sketch point held halfway along a line. Version 78 revolves about a line the model gives, as 76's
+        // patterns repeat round one; version 79 spheres; version 81 moves that scale; version 82 placements; version 83 an
+        // instance an element linked to its source, where 73's was a feature of its own.
+        const val VERSION = 83
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

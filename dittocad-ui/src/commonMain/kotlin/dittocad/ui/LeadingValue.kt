@@ -16,14 +16,13 @@ import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
-import dittocad.model.document.InstanceFeature
 import dittocad.model.document.MirrorFeature
-import dittocad.model.document.MoveFeature
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.SphereFeature
 import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.Problem
 
@@ -47,8 +46,9 @@ internal fun leadingSize(definition: FeatureDefinition): SizeField? = when (defi
     is FaceTurnFeature -> SizeField.ANGLE
     is FaceConstraintFeature -> sizeOf(definition.holds)
     is BlendFeature -> if (definition.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
+    is SphereFeature -> SizeField.RADIUS
     is CodeFeature, is MirrorFeature, is SweepFeature, is PlaneCutFeature,
-    is ConstructionFeature, is SketchFeature, is ImportedFeature, is FaceDeleteFeature, is InstanceFeature, is MoveFeature,
+    is ConstructionFeature, is SketchFeature, is ImportedFeature, is FaceDeleteFeature,
     -> null
 }
 
@@ -109,6 +109,7 @@ private fun leadingValue(definition: FeatureDefinition): String? = when (definit
     is FaceTurnFeature -> definition.angle
     is FaceConstraintFeature -> definition.distance
     is BlendFeature -> definition.size
+    is SphereFeature -> definition.radius
     else -> null
 }.takeIf { leadingSize(definition) != null }
 
@@ -123,6 +124,7 @@ private fun withLeadingValue(definition: FeatureDefinition, value: String): Feat
     is FaceTurnFeature -> definition.copy(angle = value)
     is FaceConstraintFeature -> definition.copy(distance = value)
     is BlendFeature -> definition.copy(size = value)
+    is SphereFeature -> definition.copy(radius = value)
     else -> definition
 }
 

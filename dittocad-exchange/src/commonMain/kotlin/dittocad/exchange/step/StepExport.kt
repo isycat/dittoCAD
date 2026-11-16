@@ -11,6 +11,7 @@ import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
@@ -328,7 +329,8 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
 
     /**
      * The surface [face] lies on, and whether its natural normal runs against the kernel's: planes, cylinders, spheres,
-     * tori and cones as themselves, any other surface as a cubic B-spline within the tolerance over the face.
+     * tori, cones, B-spline surfaces and their offsets as themselves, any other surface as a cubic B-spline within the
+     * tolerance over the face.
      */
     private fun surface(surface: Surface, face: Face, solid: String): Pair<String, Boolean> = when (surface) {
         is Plane -> w.add("PLANE", "''", placement(surface.frame)) to false
@@ -338,6 +340,7 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
         is Cone -> cone(surface) to false
         // The kernel's normal is u across v, as STEP's is.
         is BSplineSurface -> exact(surface) to false
+        is OffsetSurface -> w.add("OFFSET_SURFACE", "''", exact(surface.base), real(surface.distance), ".F.") to false
         else -> fitFace(face, StepExport.APPROXIMATION / 2, "${face.name} of $solid").let {
             approximated = true
             bSpline(it.surface) to it.turned

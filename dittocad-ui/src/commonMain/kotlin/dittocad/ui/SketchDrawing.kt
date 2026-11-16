@@ -11,12 +11,15 @@ import kotlin.math.atan2
 
 /**
  * The point a tool was placed at: the sketch's own where it was placed on one, else a new point there, held on the
- * curve it was placed on.
+ * curve it was placed on or halfway along the line it was placed in the middle of.
  */
 fun SketchDefinition.pointAt(placed: Placed): Pair<SketchDefinition, SketchPointId> = when (placed) {
     is Placed.OnPoint -> this to placed.id
     is Placed.OnCurve -> addingPoint(placed.at.x, placed.at.y).let { (next, id) ->
         next.constrained(SketchConstraint.OnCurve(id, placed.curve)) to id
+    }
+    is Placed.OnMiddle -> addingPoint(placed.at.x, placed.at.y).let { (next, id) ->
+        next.constrained(SketchConstraint.Midpoint(id, placed.line)) to id
     }
     is Placed.Free -> addingPoint(placed.at.x, placed.at.y)
 }

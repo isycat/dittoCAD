@@ -33,22 +33,32 @@ import dittocad.viewport.Scene
 fun iconOf(datum: Datum): ImageVector = when (datum) {
     is Datum.Plane, is Datum.ThroughPoints, is Datum.OnFace, is Datum.Fixed -> PlaneIcon
     is Datum.Line -> if (datum.runs == Direction.BOTH) Icons.Outlined.HorizontalRule else Icons.Outlined.East
+    is Datum.OnAxis -> if (datum.runs == Direction.BOTH) Icons.Outlined.HorizontalRule else Icons.Outlined.East
+    is Datum.FixedLine -> if (datum.runs == Direction.BOTH) Icons.Outlined.HorizontalRule else Icons.Outlined.East
     is Datum.Point -> Icons.Outlined.Adjust
 }
 
 /**
  * The construction geometry of [session]'s part the view shows: only while the part is edited, that of every feature
  * not suppressed nor hidden in what is being edited, the part or the element edited in place, or in an element it is in.
+ * A cutting plane shows only while it is selected, or the cut tool cuts with it; otherwise it is not seen, nor picked.
  */
 fun shownDatums(session: Session): Map<FeatureId, DatumGeometry> {
     val view = session.view
     if (!view.inPart) return emptyMap()
     val part = session.part
     val around = listOf(null) + view.editing?.let { listOf(it) + part.ancestors(it) }.orEmpty()
+    val selected = session.selectedDatums()
     return session.evaluation.datums.filterKeys { id ->
-        id !in view.hiddenDatums && part.features.any { it.id == id && !it.suppressed && it.element in around }
+        id !in view.hiddenDatums && part.features.any { feature ->
+            feature.id == id && !feature.suppressed && feature.element in around && (id in selected || !session.cuts(id))
+        }
     }
 }
+
+/** The construction geometry selected: picked alone, with faces, edges and vertices, or as rows. */
+internal fun Session.selectedDatums(): Set<FeatureId> =
+    pickedDatums().toSet() + view.selection.rows.mapNotNull { (it as? Selection.Feature)?.id } + listOfNotNull(cuttingWith())
 
 /**
  * The part's construction lines, rays and points as the view shows them, over the model, and where its construction
@@ -71,8 +81,13 @@ fun DatumsOverlay(session: Session, camera: () -> Camera, width: Int, height: In
         datums.mapNotNull { (id, geometry) -> (geometry as? DatumGeometry.Plane)?.let { id to sectionOf(it, scene) } }
     }
     Canvas(Modifier.fillMaxSize()) {
-        // Picked or under the pointer, in the accent; the rest muted.
-        fun colourOf(id: FeatureId) = if (id in picked || id == hovered) colors.primary else colors.secondary.copy(alpha = MUTED)
+        // A cutting plane, shown only while selected, in the colour of a cut; else picked or under the pointer, in the
+        // accent; the rest muted.
+        fun colourOf(id: FeatureId) = when {
+            session.cuts(id) -> CutRed
+            id in picked || id == hovered -> colors.primary
+            else -> colors.secondary.copy(alpha = MUTED)
+        }
         sections.forEach { (id, pieces) ->
             pieces.filter { (a, b) -> seen((a + b) * HALF) }.forEach { (a, b) ->
                 val (from, to) = (drawn.pixel(a) ?: return@forEach) to (drawn.pixel(b) ?: return@forEach)
@@ -92,9 +107,15 @@ fun DatumsOverlay(session: Session, camera: () -> Camera, width: Int, height: In
     }
 }
 
-/** The colour, as ARGB, of a construction plane's sheet: the accent where it is [lit], picked or pointed at, else muted. */
-fun sheetColour(lit: Boolean, colors: ColorScheme): Int =
-    (if (lit) colors.primary.copy(alpha = SHEET_LIT) else colors.secondary.copy(alpha = SHEET)).toArgb()
+/**
+ * The colour, as ARGB, of a construction plane's sheet: the accent where it is [lit], picked or pointed at, else muted;
+ * a cutting plane's, [cuts], which shows only while selected, in the colour of a cut.
+ */
+fun sheetColour(lit: Boolean, colors: ColorScheme, cuts: Boolean = false): Int = when {
+    cuts -> CutRed.copy(alpha = SHEET_LIT)
+    lit -> colors.primary.copy(alpha = SHEET_LIT)
+    else -> colors.secondary.copy(alpha = SHEET)
+}.toArgb()
 
 /** Where [plane] meets the faces of [scene]: a piece of line across each triangle it passes through. */
 internal fun sectionOf(plane: DatumGeometry.Plane, scene: Scene): List<Pair<Vec3, Vec3>> {

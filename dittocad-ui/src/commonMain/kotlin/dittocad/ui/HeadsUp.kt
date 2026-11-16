@@ -10,7 +10,9 @@ import androidx.compose.ui.platform.testTag
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.MirrorFeature
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.PlaneCutFeature
+import dittocad.model.document.RevolveFeature
 
 /** Marks the heads-up readout. */
 const val HEADS_UP = "heads-up"
@@ -36,6 +38,8 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
                 is MirrorFeature -> MIRROR_IN_FACE
                 is PlaneCutFeature -> CUT_WITH_FACE
                 is CodeFeature -> "A flat face for '${view.pickingInput}'"
+                is PatternFeature -> ROUND_TO_REPEAT_ROUND
+                is RevolveFeature -> ROUND_TO_TURN_ABOUT
                 else -> UP_TO_FACE
             }
             Readout(text, null, modifier)
@@ -50,6 +54,7 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
             modifier,
         )
         reaching?.handle?.ring == true -> Readout(PICK_TURN_LINE, null, modifier)
+        view.cut?.let { it.cutter == null } == true -> Readout(PICK_CUTTER, null, modifier)
         view.tool?.settingPivot == true -> Readout(PICK_PIVOT, null, modifier)
         view.tool?.pointing == true -> Readout(if (view.tool?.from == null) PICK_FROM else PICK_TO, null, modifier)
         reaching != null -> reaching.toward?.takeIf { it.reachable }?.let { reach ->
@@ -82,6 +87,8 @@ private const val UP_TO_FACE = "Up to a flat face"
 private const val PICK_PATH = "Along the curves picked"
 private const val MIRROR_IN_FACE = "Mirror in a flat face"
 private const val CUT_WITH_FACE = "Cut with a flat face"
+private const val ROUND_TO_REPEAT_ROUND = "A round face to repeat round"
+private const val ROUND_TO_TURN_ABOUT = "A round face to turn about"
 
 /** A change written with its sign and unit, as +12 mm or −3 mm; no change as 0 mm. */
 fun signed(change: Double): String {

@@ -13,9 +13,7 @@ import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ImportedFeature
-import dittocad.model.document.InstanceFeature
 import dittocad.model.document.MirrorFeature
-import dittocad.model.document.MoveFeature
 import dittocad.model.document.Part
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
@@ -25,8 +23,10 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.SphereFeature
 import dittocad.model.document.SweepFeature
 import dittocad.model.document.TurnAxis
+import dittocad.model.document.VolumePlacement
 
 /**
  * The part with [element] dissolved (owner report 248): what it held, its features and the elements in it, put in its
@@ -53,6 +53,7 @@ internal fun FeatureDefinition.movedBy(by: List<String>): FeatureDefinition = wh
         this
     }
     is CodeFeature -> copy(origin = plus(origin, by))
+    is SphereFeature -> copy(origin = plus(origin, by))
     is ConstructionFeature -> copy(datum = datum.movedBy(by))
     is SketchFeature -> sketch.takeIf { listOf(it.on, it.face, it.faceLink, it.parent, it.fixed).all { place -> place == null } }
         ?.let { copy(sketch = it.copy(origin = plus(it.origin, by))) } ?: this
@@ -67,14 +68,18 @@ internal fun FeatureDefinition.movedBy(by: List<String>): FeatureDefinition = wh
     is ImportedFeature -> copy(origin = plus(origin, by))
     // A turn about a line through a point moves with that point; about the model's geometry, it follows that.
     is FaceTurnFeature -> (about as? TurnAxis.Principal)?.let { copy(about = it.copy(origin = plus(it.origin, by))) } ?: this
-    // A move carries by lengths, the same from anywhere; a rotation about a line through a point moves with that point.
-    is MoveFeature -> copy(
-        about = (about as? TurnAxis.Principal)?.let { it.copy(origin = plus(it.origin, by)) } ?: about,
-        pivot = plus(pivot, by),
-    )
     // An instance stands where its element does, wherever the instance is listed.
-    is FaceMoveFeature, is FaceConstraintFeature, is FaceDeleteFeature, is BlendFeature, is RevolveFeature, is InstanceFeature -> this
+    is FaceMoveFeature, is FaceConstraintFeature, is FaceDeleteFeature, is BlendFeature, is RevolveFeature -> this
 }
+
+/**
+ * [this] placement measured from [by] further out: it carries by lengths, the same from anywhere; its pivot, and a
+ * rotation about a line through a point, move with that point.
+ */
+internal fun VolumePlacement.movedBy(by: List<String>): VolumePlacement = copy(
+    about = (about as? TurnAxis.Principal)?.let { it.copy(origin = plus(it.origin, by)) } ?: about,
+    pivot = plus(pivot, by),
+)
 
 private fun Datum.movedBy(by: List<String>): Datum = when (this) {
     is Datum.Plane -> copy(origin = plus(origin, by))
@@ -82,7 +87,7 @@ private fun Datum.movedBy(by: List<String>): Datum = when (this) {
     is Datum.Point -> copy(origin = plus(origin, by))
     is Datum.ThroughPoints -> copy(points = points.map { plus(it, by) })
     // On a face, it follows the face; fixed, it stays where the face it was linked to lay.
-    is Datum.OnFace, is Datum.Fixed -> this
+    is Datum.OnFace, is Datum.Fixed, is Datum.OnAxis, is Datum.FixedLine -> this
 }
 
 private fun PlaneReference.movedBy(by: List<String>): PlaneReference = when (this) {

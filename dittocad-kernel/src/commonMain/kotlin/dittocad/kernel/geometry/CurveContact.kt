@@ -59,7 +59,7 @@ fun curveSurfaceContact(curve: Curve, start: Double, end: Double, surface: Surfa
         }
         is Cone -> (curve as? Line)?.let { lineConeRoots(it, surface, tolerance) }
         is Torus -> (curve as? Line)?.let { lineTorusRoots(it, surface, tolerance) }
-        is Pipe, is Ruled, is SetbackPatch, is BSplineSurface -> null
+        is Pipe, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> null
     } ?: numericRoots(curve, start, end, surface, tolerance)
     return CurveContact(withinSpan(roots, curve, start, end, tolerance).sorted(), false)
 }
@@ -427,7 +427,12 @@ private fun nearSpans(curve: Curve, knots: List<Double>, surface: Surface, toler
 }
 
 /** A distance within which no point of [this] surface lies of [p], where its own search for the distance tells one: a B-spline's. */
-private fun Surface.clearance(p: Vec3): Double = (this as? BSplineSurface)?.clearance(p) ?: 0.0
+private fun Surface.clearance(p: Vec3): Double = when (this) {
+    is BSplineSurface -> clearance(p)
+    // Each of its points lies the distance from one of its base's.
+    is OffsetSurface -> maxOf(base.clearance(p) - abs(distance), 0.0)
+    else -> 0.0
+}
 
 /** The furthest the curve's point moves to a unit of its parameter, where one number says it. */
 private fun Curve.speedLimit(): Double? = when (this) {

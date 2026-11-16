@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -86,6 +87,21 @@ class CuttingPlaneCommandTest {
         session.view.select(Selection.Feature(plane))
         assertTrue(workspace.runCommand(Commands.PLAIN_PLANE))
         assertEquals(setOf(BodyId("F1")), session.evaluation.bodies.keys, "plain again, the block is whole")
+    }
+
+    @Test
+    fun aCuttingPlaneIsSeenInRedOnlyWhileItIsSelected() {
+        val session = blockAndPlane()
+        assertTrue(plane in shownDatums(session), "a plain plane is seen")
+        session.view.select(Selection.Feature(plane))
+        assertTrue(Workspace(session).runCommand(Commands.CUTTING_PLANE))
+        assertTrue(plane in shownDatums(session), "selected, the cutting plane is seen")
+        val sheet = androidx.compose.ui.graphics.Color(sheetColour(lit = false, colors = darkColorScheme(), cuts = true))
+        assertTrue(sheet.red > 0.8f && sheet.green < 0.4f && sheet.blue < 0.4f, "and red: $sheet")
+        session.view.select(Selection.Empty)
+        assertFalse(plane in shownDatums(session), "not selected, it is not seen, nor picked")
+        session.view.select(Selection.Rows(listOf(Selection.Feature(FeatureId("F1")), Selection.Feature(plane))))
+        assertTrue(plane in shownDatums(session), "selected among other rows, it is seen")
     }
 
     @Test

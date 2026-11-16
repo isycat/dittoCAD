@@ -67,6 +67,9 @@ sealed interface Solid {
         val line: String? = null,
     ) : Solid
 
+    /** A ball of [radius] about [centre]. Its faces are named after [name]. */
+    data class Sphere(val name: String, val radius: Expression, val centre: Point = Point.ORIGIN) : Solid
+
     data class Moved(val solid: Solid, val offset: Point) : Solid
 
     data class Rotated(val solid: Solid, val axis: Axis, val angle: Expression) : Solid
@@ -154,7 +157,7 @@ sealed interface Solid {
 /** The solids this one is made from directly. */
 val Solid.parts: List<Solid>
     get() = when (this) {
-        is Solid.Extrusion, is Solid.Revolution -> emptyList()
+        is Solid.Extrusion, is Solid.Revolution, is Solid.Sphere -> emptyList()
         is Solid.Moved -> listOf(solid)
         is Solid.Rotated -> listOf(solid)
         is Solid.Pattern -> listOf(solid)
@@ -173,6 +176,7 @@ val Solid.expressions: List<Expression>
     get() = when (this) {
         is Solid.Extrusion -> listOf(distance) + origin.coordinates + profile.sizes
         is Solid.Revolution -> listOf(x, y, angle) + profile.sizes
+        is Solid.Sphere -> listOf(radius) + centre.coordinates
         is Solid.Moved -> offset.coordinates
         is Solid.Rotated -> listOf(angle)
         is Solid.Pattern -> listOf(count) + when (step) {

@@ -104,6 +104,7 @@ private fun renamed(
         is SketchConstraint.Perpendicular -> constraint.copy(a = c(constraint.a), b = c(constraint.b))
         is SketchConstraint.Equal -> constraint.copy(a = c(constraint.a), b = c(constraint.b))
         is SketchConstraint.OnCurve -> constraint.copy(point = p(constraint.point), curve = c(constraint.curve))
+        is SketchConstraint.Midpoint -> constraint.copy(point = p(constraint.point), line = c(constraint.line))
         is SketchConstraint.Tangent -> constraint.copy(line = c(constraint.line), curve = c(constraint.curve))
         is SketchConstraint.Fixed -> constraint.copy(point = p(constraint.point))
         is SketchConstraint.Distance -> constraint.copy(a = p(constraint.a), b = p(constraint.b))

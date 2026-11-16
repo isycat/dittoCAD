@@ -16,6 +16,7 @@ import dittocad.kernel.topology.transformed
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
+import kotlin.math.pow
 import kotlin.math.sqrt
 import kotlin.math.tan
 import kotlin.test.Test
@@ -154,19 +155,34 @@ class FaceMoveTest {
 
     /**
      * A side pressed in until the fillets round the bottom, on it and on the side across from it, have no room between
-     * them is tried with the fillets off as well, and the refusal says what stood in the way of each: that the fillets
-     * no longer fit is the one a reader can act on.
+     * them leaves the two meeting in a ridge along the bottom (report 420; refused before, the radius too large): each
+     * strip of the bottom, as far in from the nearest side as the next, is as long as the outline drawn that far in.
      */
     @Test
-    fun aMoveRefusedWithItsFilletsOnAndOffSaysWhatStoodInTheWayOfEach() {
+    fun aSidePressedUntilItsFilletsMeetLeavesThemMeetingInARidge() {
         val box = box(10.0, 10.0, 10.0)
         val (bottom, side) = FaceName("box.bottom") to FaceName("box.side0")
         val rim = (0..3).flatMap { Blends.edgesBetween(box, bottom, FaceName("box.side$it")) }
         val rounded = Blends.fillet(box, rim, 2.0, "f").orThrow()
-        val refused = (Shells.moveFace(rounded, side, -9.5) as Outcome.Failed).failure
+        val rest = { u: Double -> 4 - u * u }
+        val under = { u: Double -> 2 * (5 * u + 4 * u * u) - 5 * (u * sqrt(rest(u)) + 4 * asin(u / 2)) / 2 + 8 * rest(u).pow(1.5) / 3 }
+        assertNear(50.0 - (under(2.0) - under(1.75)), checkedProperties(Shells.moveFace(rounded, side, -9.5).orThrow()).volume)
+    }
+
+    /**
+     * A post's wall pressed in until the post is narrower than the fillet round its top is tried with the fillet off as
+     * well, and the refusal says what stood in the way of each: that the fillet is wider than the post is the one a
+     * reader can act on.
+     */
+    @Test
+    fun aMoveRefusedWithItsFilletsOnAndOffSaysWhatStoodInTheWayOfEach() {
+        val post = cylinder(5.0, 10.0)
+        val (top, wall) = FaceName("cylinder.top") to FaceName("cylinder.side0")
+        val rounded = Blends.fillet(post, Blends.edgesBetween(post, top, wall), 2.0, "f").orThrow()
+        val refused = (Shells.moveFace(rounded, wall, -3.5) as Outcome.Failed).failure
         val (on, off) = refused.message.split(FaceMoves.AROUND).also { assertEquals(2, it.size, refused.message) }
-        assertTrue("do not meet at one point" in on, "with the fillets on: $on")
-        assertTrue("the radius is too large for these edges" in off, "with the fillets off: $off")
+        assertTrue("do not meet at one point" in on, "with the fillet on: $on")
+        assertTrue("the radius of 2 mm is larger than the radius of 1.5 mm" in off, "with the fillet off: $off")
     }
 
     private companion object {

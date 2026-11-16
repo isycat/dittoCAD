@@ -6,6 +6,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.evaluation.Problem
+import dittocad.model.evaluation.elementMaking
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
 
@@ -50,7 +51,7 @@ fun Session.bodiesMadeIn(element: ElementId): Set<BodyId> {
     val inside = part.within(element)
     return scene.bodies.map {
         BodyId(it.id)
-    }.filter { body -> part.featureOrNull(body.creator)?.element in inside }.toSet()
+    }.filter { body -> part.elementMaking(body) in inside }.toSet()
 }
 
 /** Whether [feature] is in [element] or in an element inside it; every feature is in the part, which is null. */

@@ -1,0 +1,387 @@
+package dittocad.kernel.construct
+
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.SurfaceIntersection
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.displaced
+import dittocad.kernel.geometry.gradient
+import dittocad.kernel.geometry.intersect
+import dittocad.kernel.geometry.refined
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Vertex
+import kotlin.math.abs
+
+/** Where a move puts the faces round a patch made anew, and the corners where they meet it ([BlendPatchAnew]). */
+internal interface PatchPlacing : RoundAnew.Placing {
+    /** Where a round made anew among [faces], or a face carried, puts their corner at [p]; null where none of them says. */
+    fun corner(faces: List<Face>, p: Vec3): Vec3?
+
+    /** The curve [a] and [b], which meet smoothly along [edge], now touch along; null where the move does not say. */
+    fun touchingCurve(edge: Edge, a: Face, b: Face): Curve?
+}
+
+/**
+ * A file's patch where rounds meet at a corner, a B-spline that runs smoothly into every face round it, made anew
+ * where the move puts those faces: its rim beside a round made anew is the round's end where it now lies, and beside
+ * any other face the rim it had, moved as the faces round it go and laid on that face; its corners are where the
+ * faces round them now meet; and its net is moved so that its rims are those ([displaced]), inside them as the moves
+ * of the faces round it say, each the more the nearer its rim. [around] gives the faces at each corner of the patch.
+ */
+internal class BlendPatchAnew(
+    private val patch: Face,
+    private val neighbours: List<Pair<Edge, Face>>,
+    private val around: (Vertex) -> List<Face>,
+    private val tolerance: Tolerance,
+) : RoundAnew {
+    override val face: FaceName get() = patch.name
+
+    private val surface: BSplineSurface = patch.surface as? BSplineSurface
+        ?: notBuilt("a ${patch.surface::class.simpleName} where rounds meet is not made anew yet")
+
+    private val names: Set<FaceName> = neighbours.mapTo(HashSet()) { it.second.name }
+
+    private fun notBuilt(what: String): Nothing = fail(
+        FailureKind.UNSUPPORTED_GEOMETRY,
+        what,
+        listOf(patch.edges.first().midpoint),
+        listOf(patch.name) + neighbours.map { it.second.name },
+    )
+
+    override fun touches(face: Face): Boolean = face.name in names
+
+    override fun made(placing: RoundAnew.Placing): RoundAnew.Made =
+        Patch(placing as? PatchPlacing ?: notBuilt("a patch where rounds meet is made anew only by a shift of faces"))
+
+    private inner class Patch(private val placing: PatchPlacing) : RoundAnew.Made {
+        /** How far [p], a point of the patch, goes as the faces round it go: each face's move, the more the nearer its rim. */
+        private fun guess(p: Vec3): Vec3 {
+            val weighted = neighbours.map { (edge, beside) ->
+                val near = edge.distanceTo(p)
+                1.0 / (near * near + tolerance.linear * tolerance.linear) to placing.gone(beside, p)
+            }
+            return weighted.fold(Vec3.ZERO) { sum, (weight, by) -> sum + by * weight } / weighted.sumOf { it.first }
+        }
+
+        /**
+         * Each corner of the patch where it now lies: where two lines the faces round it touch along now cross; else
+         * where the one line there crosses the end of a round the patch runs along from a corner so found; else where
+         * the faces made before the patch put it.
+         */
+        private val corners: Map<Vertex, Vec3> by lazy {
+            val vertices = patch.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
+            val lines = vertices.associateWith(::touchingLines)
+            val crossed = vertices.mapNotNull { vertex ->
+                val (one, other) = lines.getValue(vertex).takeIf { it.size >= 2 } ?: return@mapNotNull null
+                vertex to crossing(one, other, went(vertex.position))
+            }.toMap()
+            vertices.associateWith { vertex ->
+                val faces = around(vertex)
+                crossed[vertex] ?: lines.getValue(vertex).singleOrNull()?.let { line -> alongEnd(vertex, line, crossed) }
+                    ?: placing.corner(faces, vertex.position)
+                    ?: settled(faces.filter { it !== patch }.map(placing::surfaceOf), vertex.position)
+            }
+        }
+
+        /** The lines the faces round [vertex] touch along, other than the patch's own edges, as the faces made before it put them. */
+        private fun touchingLines(vertex: Vertex): List<Curve> {
+            val faces = around(vertex)
+            return faces.flatMap { it.edges }.distinct()
+                .filter { (it.startVertex === vertex || it.endVertex === vertex) && it !in patch.edges }
+                .mapNotNull { edge ->
+                    faces.filter { edge in it.edges }.takeIf { it.size == 2 && smoothAlong(edge, it[0], it[1], tolerance) }
+                        ?.let { (a, b) -> placing.touchingCurve(edge, a, b) }
+                }
+        }
+
+        /**
+         * Where [line] crosses the end of a round the patch runs along from [vertex] to a corner in [crossed]: the
+         * round's section through that corner, square to its middle line.
+         */
+        private fun alongEnd(vertex: Vertex, line: Curve, crossed: Map<Vertex, Vec3>): Vec3? =
+            neighbours.firstNotNullOfOrNull { (edge, beside) ->
+                val other = if (edge.startVertex === vertex) edge.endVertex else edge.startVertex.takeIf { edge.endVertex === vertex }
+                val corner = other?.let { crossed[it] }
+                val on = placing.surfaceOf(beside).takeIf { it is Cylinder || it is Torus }
+                val turning = turningOf(edge)
+                if (corner == null || on == null || turning == null) {
+                    null
+                } else {
+                    crossing(sectionOf(turning, on, corner), line, went(vertex.position))
+                }
+            }
+
+        /** Where [p], a point of the patch, goes as a first guess. */
+        private fun went(p: Vec3): Vec3 = p + guess(p)
+
+        /** Where [on], the faces at a corner, now meet, nearest where the corner at [p] goes. */
+        private fun settled(on: List<Surface>, p: Vec3): Vec3 = (0 until SETTLING).fold(p + guess(p)) { q, _ ->
+            val rows = on.map { it.gradient(q) }
+            val values = on.map { it.signedDistance(q) }
+            q - nearestStep(rows, values)
+        }
+
+        /** Each rim of the patch where it now lies, by the edge it was. */
+        private val rims: Map<Edge, Curve> by lazy { neighbours.associate { (edge, beside) -> edge to rim(edge, beside) } }
+
+        private fun rim(edge: Edge, beside: Face): Curve {
+            val on = placing.surfaceOf(beside)
+            val (start, end) = corners.getValue(edge.startVertex) to corners.getValue(edge.endVertex)
+            val curve = edge.curve
+            // A rim whose corners both go the same way, staying on the face beside it, goes whole with them.
+            whole(edge, on, start, end)?.let { return it }
+            val turning = turningOf(edge).takeIf { on is Cylinder || on is Torus }
+            return when {
+                // A round's end lies where the corners the round now ends at lie along it: on a cylinder, in the plane
+                // through both nearest square to its axis, which they may no longer both lie square to.
+                turning != null && on is Cylinder -> endOn(turning, on, start, end)
+                turning != null && on is Torus -> sectionOf(turning, on, (start + end) / 2.0)
+                curve is Line -> (end - start).normalized().let { way ->
+                    if ((way dot curve.direction) < 0.0) Line(end, way * -1.0) else Line(start, way)
+                }
+                curve is BSplineCurve -> laid(edge, curve, on, start, end)
+                else -> notBuilt(
+                    "a patch where rounds meet whose rim beside ${beside.name} is a ${curve::class.simpleName} is not made anew yet",
+                )
+            }
+        }
+
+        /** [edge]'s curve moved as its corners go, to [start] and [end], where they go alike and it then lies on [on]. */
+        private fun whole(edge: Edge, on: Surface, start: Vec3, end: Vec3): Curve? {
+            val by = start - edge.curve.point(edge.start)
+            if ((end - edge.curve.point(edge.end)).distanceTo(by) > tolerance.linear) return null
+            val moved = edge.curve.transformed(Transform.translation(by))
+            val lies = (0..RIM_POINTS).map { edge.start + (edge.end - edge.start) * it / RIM_POINTS }
+                .all { abs(on.signedDistance(moved.point(it))) <= tolerance.linear }
+            return moved.takeIf { lies }
+        }
+
+        /**
+         * The plane [edge] turns in, a circle's or a file's arc's, its z the way the edge turns; null where it lies in
+         * no plane, as a line does.
+         */
+        private fun turningOf(edge: Edge): Frame? {
+            val curve = edge.curve
+            if (curve is Circle) return curve.frame
+            val points = (0..RIM_POINTS).map { curve.point(edge.start + (edge.end - edge.start) * it / RIM_POINTS) }
+            val (first, middle, last) = Triple(points.first(), points[RIM_POINTS / 2], points.last())
+            val normal = (middle - first) cross (last - middle)
+            if (normal.length <= tolerance.linear * tolerance.linear) return null
+            val frame = Frame.fromZ(first, normal.normalized())
+            return frame.takeIf { points.all { abs((it - first) dot frame.z) <= tolerance.linear } }
+        }
+
+        /**
+         * The end of a round on [on], a cylinder, between the corners [start] and [end]: where the plane through both,
+         * turned least from square to the axis, cuts it, a circle or an ellipse, the branch nearest them.
+         */
+        private fun endOn(was: Frame, on: Cylinder, start: Vec3, end: Vec3): Curve {
+            val across = (end - start).let { if (it.length > tolerance.linear) it.normalized() else Vec3.ZERO }
+            val square = (on.frame.z - across * (on.frame.z dot across)).normalized()
+            val cut = intersect(Plane(Frame.fromZ(start, if ((square dot was.z) < 0.0) square * -1.0 else square)), on, tolerance)
+            val middle = (start + end) / 2.0
+            return (cut as? SurfaceIntersection.Curves)?.curves?.minByOrNull { it.point(it.parameter(middle)).distanceTo(middle) }
+                ?: notBuilt("the end of a round beside a patch where rounds meet is not found where the move puts it")
+        }
+
+        /** [curve], [edge]'s, moved with the faces round it and laid on [on], its ends at [start] and [end]. */
+        private fun laid(edge: Edge, curve: BSplineCurve, on: Surface, start: Vec3, end: Vec3): Curve {
+            val inside = (1 until RIM_POINTS).map { edge.start + (edge.end - edge.start) * it / RIM_POINTS }.map { t ->
+                val p = curve.point(t)
+                t to footOn(on, p + guess(p)) - p
+            }
+            val ends = listOf(edge.start to start - curve.point(edge.start), edge.end to end - curve.point(edge.end))
+            val moved = curve.displaced(ends + inside, ::guess)
+            // A rim on a plane is laid in it: its control points moved into the plane keep the curve in it.
+            return if (on is Plane) BSplineCurve(moved.degree, moved.knots, moved.points.map { footOn(on, it) }, moved.weights) else moved
+        }
+
+        override val surface: Surface by lazy {
+            val was = this@BlendPatchAnew.surface
+            // Points along each rim, each with how far it goes.
+            val rimsMoved = neighbours.map { (edge, _) ->
+                (0..RIM_POINTS).map { edge.start + (edge.end - edge.start) * it / RIM_POINTS }.map { t ->
+                    edge.curve.point(t).let { p -> p to onRim(rims.getValue(edge), edge, t) - p }
+                }
+            }
+            val targets = rimsMoved.flatten().map { (p, by) -> was.parameters(p) to by }
+            // Inside its rims the patch goes as its rims go, each the more the nearer: how far the nearest point of
+            // each rim went, weighed by the inverse square of how far off that rim is.
+            val inside = { c: Vec3 ->
+                val weights = rimsMoved.map { points ->
+                    val (p, by) = points.minBy { it.first.distanceTo(c) }
+                    val far = p.distanceTo(c)
+                    1.0 / (far * far + tolerance.linear * tolerance.linear) to by
+                }
+                weights.fold(Vec3.ZERO) { sum, (weight, by) -> sum + by * weight } / weights.sumOf { it.first }
+            }
+            val (us, vs) = targets.map { it.first.x } to targets.map { it.first.y }
+            // A net too coarse to follow the rims is made finer where the patch lies, a knot in each piece there.
+            generateSequence(was) { it.refined(halves(it.knotsU, us.min(), us.max()), halves(it.knotsV, vs.min(), vs.max())) }
+                .take(REFINES + 1)
+                .map { net -> net.displaced(targets, inside) }
+                .firstOrNull { moved ->
+                    targets.all { (uv, by) -> moved.point(uv).distanceTo(was.point(uv) + by) <= tolerance.linear * FIT }
+                }
+                ?: notBuilt("a patch where rounds meet cannot be made to follow its rims where the move puts them")
+        }
+
+        /**
+         * The point of [rim], [edge]'s rim made anew, that the point at [t] along the edge went to: as far between the
+         * rim's new corners as it lay between the edge's old ones, the way round a closed rim that passes nearest where
+         * the edge's middle goes.
+         */
+        private fun onRim(rim: Curve, edge: Edge, t: Double): Vec3 {
+            if (rim is BSplineCurve) return rim.point(t)
+            val share = shareAlong(edge, t)
+            val (start, end) = corners.getValue(edge.startVertex) to corners.getValue(edge.endVertex)
+            if (rim is Line) return start + (end - start) * share
+            val (from, to) = rim.parameter(start) to rim.parameter(end)
+            val middle = edge.midpoint.let { it + guess(it) }
+            val period = rim.period ?: return rim.point(from + (to - from) * share)
+            val span = listOf(to - from, to - from - period, to - from + period).filter { abs(it) <= period }
+                .minBy { rim.point(from + it / 2.0).distanceTo(middle) }
+            return rim.point(from + span * share)
+        }
+
+        /** How far along [edge] the point at [t] lies, as a share of its length: its parameter's share where that runs with it. */
+        private fun shareAlong(edge: Edge, t: Double): Double {
+            val curve = edge.curve
+            if (curve is Circle || curve is Line) return (t - edge.start) / (edge.end - edge.start)
+            // Simpson's rule on the speed along the curve.
+            val lengthTo = { to: Double ->
+                val step = (to - edge.start) / LENGTH_STEPS
+                (0..LENGTH_STEPS).sumOf { i ->
+                    val weight = when {
+                        i == 0 || i == LENGTH_STEPS -> 1.0
+                        i % 2 == 1 -> 4.0
+                        else -> 2.0
+                    }
+                    weight * curve.derivative(edge.start + step * i).length
+                } * step / 3.0
+            }
+            return lengthTo(t) / lengthTo(edge.end)
+        }
+
+        override fun gone(p: Vec3): Vec3 {
+            val was = this@BlendPatchAnew.surface
+            return was.parameters(p).let { uv -> surface.point(uv) - was.point(uv) }
+        }
+
+        override val distance: Double by lazy {
+            val middle = patch.edges.first().midpoint
+            gone(middle) dot patch.normalAt(middle)
+        }
+
+        override val spine: Curve? get() = null
+
+        override fun footNear(p: Vec3, on: Surface, beside: Curve?): Vec3 = corners.minBy { it.key.position.distanceTo(p) }.value
+
+        override fun section(edge: Edge, beside: Curve?): Curve =
+            rims[edge] ?: notBuilt("an edge of the patch where rounds meet has no rim made anew")
+
+        override fun touching(edge: Edge, beside: Face, on: Surface): Curve = section(edge, null)
+    }
+
+    private companion object {
+        /** How many pieces each rim is read in, to say how far the patch goes along it. */
+        const val RIM_POINTS = 16
+
+        /** How many steps, an even number, a rim's length is summed over. */
+        const val LENGTH_STEPS = 256
+
+        /** How many steps a corner takes towards where the faces round it meet. */
+        const val SETTLING = 8
+
+        /** How many times the net is made finer, at most, to follow the rims. */
+        const val REFINES = 4
+
+        /** How near its rims the patch is to lie, as a share of the resolution. */
+        const val FIT = 0.25
+    }
+}
+
+/** Where [one] and [other] cross, or pass nearest, nearest [near]: Gauss–Newton steps on the gap between them. */
+private fun crossing(one: Curve, other: Curve, near: Vec3): Vec3 {
+    val (s, t) = (0 until CROSSING_STEPS).fold(one.parameter(near) to other.parameter(near)) { (s, t), _ ->
+        val gap = one.point(s) - other.point(t)
+        val (a, b) = one.derivative(s) to other.derivative(t) * -1.0
+        // The normal equations of the 2 by 2 least-squares step.
+        val (aa, ab, bb) = Triple(a dot a, a dot b, b dot b)
+        val (ga, gb) = (gap dot a) to (gap dot b)
+        val determinant = aa * bb - ab * ab
+        if (abs(determinant) <= 0.0) return@fold s to t
+        (s - (bb * ga - ab * gb) / determinant) to (t - (aa * gb - ab * ga) / determinant)
+    }
+    return (one.point(s) + other.point(t)) / 2.0
+}
+
+/** How many steps two curves' crossing is sought in. */
+private const val CROSSING_STEPS = 8
+
+/** The middle of each piece of [knots] that reaches between [from] and [to]. */
+private fun halves(knots: List<Double>, from: Double, to: Double): List<Double> =
+    knots.zipWithNext().filter { (a, b) -> b > a && b > from && a < to }.map { (a, b) -> (a + b) / 2 }
+
+/** The point of [on] nearest [p]. */
+private fun footOn(on: Surface, p: Vec3): Vec3 = on.point(on.parameters(p))
+
+/**
+ * The end of a round on [on], a cylinder or a torus, at the place along its middle line nearest [near]: a circle of
+ * its radius square to that line there, turning as [was], the plane its end turned in, turned.
+ */
+private fun sectionOf(was: Frame, on: Surface, near: Vec3): Circle {
+    val (at, along, radius) = when (on) {
+        is Cylinder -> Triple(on.frame.origin + on.frame.z * ((near - on.frame.origin) dot on.frame.z), on.frame.z, on.radius)
+        is Torus -> {
+            val axis = on.frame.z
+            val out = (near - on.frame.origin).let { it - axis * (it dot axis) }.normalized()
+            Triple(on.frame.origin + out * on.major, axis cross out, on.minor)
+        }
+        else -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a round's end is found only on a cylinder or a torus")
+    }
+    val way = if ((along dot was.z) < 0.0) along * -1.0 else along
+    val x = (was.x - way * (was.x dot way)).normalized()
+    return Circle(Frame(at, x, way cross x), radius)
+}
+
+/**
+ * The shortest step that takes the point to where each value, a surface's signed distance with its gradient in
+ * [rows], is none to first order: the gradients' least-norm solution.
+ */
+private fun nearestStep(rows: List<Vec3>, values: List<Double>): Vec3 {
+    val size = rows.size
+    val gram = Array(size) { i -> DoubleArray(size) { j -> rows[i] dot rows[j] } }
+    val right = values.toDoubleArray()
+    // Gaussian elimination with partial pivoting, on at most three rows.
+    for (column in 0 until size) {
+        val pivot = (column until size).maxBy { abs(gram[it][column]) }
+        gram[column] = gram[pivot].also { gram[pivot] = gram[column] }
+        right[column] = right[pivot].also { right[pivot] = right[column] }
+        if (abs(gram[column][column]) <= 0.0) return Vec3.ZERO
+        for (row in column + 1 until size) {
+            val factor = gram[row][column] / gram[column][column]
+            for (k in column until size) gram[row][k] -= factor * gram[column][k]
+            right[row] -= factor * right[column]
+        }
+    }
+    val solved = DoubleArray(size)
+    for (row in size - 1 downTo 0) {
+        solved[row] = (right[row] - (row + 1 until size).sumOf { gram[row][it] * solved[it] }) / gram[row][row]
+    }
+    return rows.indices.fold(Vec3.ZERO) { step, i -> step + rows[i] * solved[i] }
+}

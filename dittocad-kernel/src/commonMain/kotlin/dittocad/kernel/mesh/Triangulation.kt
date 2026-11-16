@@ -35,6 +35,10 @@ internal class Triangulation(initial: List<Vec2>) {
     private var starting = IntArray(INITIAL_SLOTS)
     private var ending = IntArray(INITIAL_SLOTS)
 
+    /** The triangles of the cavity being filled and the fields of its rim's edges, kept from one insertion to the next. */
+    private var cavity = IntArray(INITIAL_SLOTS)
+    private var rim = IntArray(INITIAL_SLOTS)
+
     init {
         val minX = initial.minOf { it.x }
         val maxX = initial.maxOf { it.x }
@@ -64,6 +68,26 @@ internal class Triangulation(initial: List<Vec2>) {
     /** The points of each live triangle, counterclockwise. */
     val faces: List<IntArray> get() = live.map { triangle(it)!! }
 
+    /**
+     * The points of the live triangles, three to each in the order of their indices: counterclockwise, or with [turned]
+     * the other way round.
+     */
+    fun liveCorners(turned: Boolean = false): IntArray {
+        val all = IntArray(count * VERTICES)
+        var filled = 0
+        for (t in 0 until count) {
+            val a = corners[t * VERTICES]
+            val b = corners[t * VERTICES + 1]
+            val c = corners[t * VERTICES + 2]
+            // A triangle that is gone has no first corner, which is told as a super-triangle's corner is.
+            if (a < SUPER_POINTS || b < SUPER_POINTS || c < SUPER_POINTS) continue
+            all[filled++] = a
+            all[filled++] = if (turned) c else b
+            all[filled++] = if (turned) b else c
+        }
+        return all.copyOf(filled)
+    }
+
     /** The points of triangle [index], counterclockwise, or null once an insertion has replaced it. */
     fun triangle(index: Int): IntArray? = if (alive(index)) corners.copyOfRange(index * VERTICES, index * VERTICES + VERTICES) else null
 
@@ -81,11 +105,12 @@ internal class Triangulation(initial: List<Vec2>) {
         val index = points.size
         points += p
         indexOf[p] = index
-        val cavity = cavity(container, p)
+        val hollowed = cavity(container, p)
         // The cavity's rim: each edge of its triangles that no other of them shares, with what lies across it.
-        val rim = IntArray(cavity.size * VERTICES * RIM_FIELDS)
+        if (rim.size < hollowed * VERTICES * RIM_FIELDS) rim = IntArray(hollowed * VERTICES * RIM_FIELDS * 2)
         var rimmed = 0
-        for (t in cavity) {
+        for (at in 0 until hollowed) {
+            val t = cavity[at]
             for (side in 0 until VERTICES) {
                 val slot = t * VERTICES + side
                 val across = beyond[slot]
@@ -96,7 +121,7 @@ internal class Triangulation(initial: List<Vec2>) {
                 rim[rimmed++] = if (held[slot]) 1 else 0
             }
         }
-        cavity.forEach { corners[it * VERTICES] = GONE }
+        for (at in 0 until hollowed) corners[cavity[at] * VERTICES] = GONE
         fill(rim, rimmed, index)
         return index
     }
@@ -157,20 +182,23 @@ internal class Triangulation(initial: List<Vec2>) {
      */
     fun removeOutside() {
         val depth = IntArray(count) { UNKNOWN }
-        val pending = ArrayDeque<Int>()
+        // Each triangle waits once to be spread from, in the order it was reached.
+        val pending = IntArray(count)
+        var reached = 0
         for (t in 0 until count) {
             if (alive(t) && (0 until VERTICES).any { corners[t * VERTICES + it] < SUPER_POINTS }) {
                 depth[t] = 0
-                pending += t
+                pending[reached++] = t
             }
         }
-        while (pending.isNotEmpty()) {
-            val from = pending.removeFirst()
+        var spread = 0
+        while (spread < reached) {
+            val from = pending[spread++]
             for (side in 0 until VERTICES) {
                 val next = beyond[from * VERTICES + side]
                 if (next < 0 || depth[next] != UNKNOWN) continue
                 depth[next] = depth[from] + if (held[from * VERTICES + side]) 1 else 0
-                pending += next
+                pending[reached++] = next
             }
         }
         for (t in 0 until count) if (alive(t) && (depth[t] == UNKNOWN || depth[t] % 2 != 1)) remove(t)
@@ -273,24 +301,35 @@ internal class Triangulation(initial: List<Vec2>) {
         return NONE
     }
 
-    /** The triangles whose circumcircles hold [p], reached from [start] without crossing a constraint, [start] first. */
-    private fun cavity(start: Int, p: Vec2): List<Int> {
+    /**
+     * Puts in [cavity] the triangles whose circumcircles hold [p], reached from [start] without crossing a constraint,
+     * [start] first, and gives how many they are.
+     */
+    private fun cavity(start: Int, p: Vec2): Int {
         round++
-        val found = arrayListOf(start)
+        cavity[0] = start
+        var found = 1
         marked[start] = round
         var next = 0
-        while (next < found.size) {
-            val t = found[next++]
+        while (next < found) {
+            val t = cavity[next++]
             for (side in 0 until VERTICES) {
                 val across = beyond[t * VERTICES + side]
                 val open = across >= 0 && !held[t * VERTICES + side] && marked[across] != round
                 if (open && inCircumcircle(across, p)) {
                     marked[across] = round
-                    found += across
+                    found = hollowed(across, found)
                 }
             }
         }
         return found
+    }
+
+    /** Triangle [t] put in [cavity] after the [found] already there; how many it then holds. */
+    private fun hollowed(t: Int, found: Int): Int {
+        if (found == cavity.size) cavity = cavity.copyOf(found * 2)
+        cavity[found] = t
+        return found + 1
     }
 
     private fun inCircumcircle(t: Int, p: Vec2) =
@@ -316,19 +355,79 @@ internal class Triangulation(initial: List<Vec2>) {
         return found
     }
 
-    /** A live triangle with an edge between points [a] and [b], or -1. */
-    private fun triangleOn(a: Int, b: Int): Int =
-        around(a).firstOrNull { t -> (0 until VERTICES).any { corners[t * VERTICES + it] == b } } ?: NONE
-
-    /** The side of triangle [t] that runs between points [a] and [b], either way. */
-    private fun sideOf(t: Int, a: Int, b: Int): Int = (0 until VERTICES).first { side ->
-        val from = corners[t * VERTICES + side]
-        val to = corners[t * VERTICES + (side + 1) % VERTICES]
-        (from == a && to == b) || (from == b && to == a)
+    /**
+     * A live triangle with an edge between points [a] and [b], or -1: sought by turning about [a] as [around] does,
+     * one way then the other, with no list made of the triangles passed.
+     */
+    private fun triangleOn(a: Int, b: Int): Int {
+        val start = at[a]
+        if (has(start, b)) return start
+        val found = turned(a, b, start, leaving = true)
+        return when {
+            found >= 0 -> found
+            // Round to where it began with [b] nowhere: the other way round finds no more.
+            found == CLOSED -> NONE
+            else -> maxOf(turned(a, b, start, leaving = false), NONE)
+        }
     }
 
+    /**
+     * The first triangle with point [b] met turning about [a] from triangle [start], across the edges that leave [a] or
+     * those that arrive: -1 where the triangles run out first, [CLOSED] where the turn comes round to [start].
+     */
+    private fun turned(a: Int, b: Int, start: Int, leaving: Boolean): Int {
+        var t = start
+        var turns = 0
+        do {
+            val corner = cornerOf(t, a)
+            t = beyond[t * VERTICES + if (leaving) corner else (corner + 2) % VERTICES]
+        } while (seeking(t, start, b) && turns++ < count)
+        return when {
+            t < 0 -> NONE
+            t == start -> CLOSED
+            has(t, b) -> t
+            else -> NONE
+        }
+    }
+
+    /** Whether a turn from triangle [start] that has come to [t] goes on: there is a triangle there, not the first, without point [b]. */
+    private fun seeking(t: Int, start: Int, b: Int): Boolean = t >= 0 && t != start && !has(t, b)
+
+    private fun has(t: Int, point: Int): Boolean =
+        corners[t * VERTICES] == point || corners[t * VERTICES + 1] == point || corners[t * VERTICES + 2] == point
+
+    /** Which corner of triangle [t] point [a] is. */
+    private fun cornerOf(t: Int, a: Int): Int = when (a) {
+        corners[t * VERTICES] -> 0
+        corners[t * VERTICES + 1] -> 1
+        else -> 2
+    }
+
+    /** The side of triangle [t] that runs between points [a] and [b], either way. */
+    private fun sideOf(t: Int, a: Int, b: Int): Int {
+        val first = corners[t * VERTICES]
+        val second = corners[t * VERTICES + 1]
+        val third = corners[t * VERTICES + 2]
+        return when {
+            joins(first, second, a, b) -> 0
+            joins(second, third, a, b) -> 1
+            joins(third, first, a, b) -> 2
+            else -> throw NoSuchElementException("triangle $t has no side between points $a and $b")
+        }
+    }
+
+    private fun joins(from: Int, to: Int, a: Int, b: Int): Boolean = (from == a && to == b) || (from == b && to == a)
+
     /** The corner of triangle [t] that is neither [u] nor [v]. */
-    private fun third(t: Int, u: Int, v: Int): Int = (0 until VERTICES).map { corners[t * VERTICES + it] }.first { it != u && it != v }
+    private fun third(t: Int, u: Int, v: Int): Int {
+        val first = corners[t * VERTICES]
+        val second = corners[t * VERTICES + 1]
+        return when {
+            first != u && first != v -> first
+            second != u && second != v -> second
+            else -> corners[t * VERTICES + 2]
+        }
+    }
 
     /** Triangle [t] and triangle [across], where there is one, each made the other's neighbour across the edge between [a] and [b]. */
     private fun join(t: Int, a: Int, b: Int, across: Int) {
@@ -444,10 +543,17 @@ internal class Triangulation(initial: List<Vec2>) {
         /** In a triangle's first corner: the triangle has been replaced. In a neighbour: there is none. */
         const val GONE = -1
         const val NONE = -1
+
+        /** In place of a triangle sought by turning about a point: the turn came round to where it began. */
+        const val CLOSED = -2
         const val UNKNOWN = -1
 
         // Morton codes interleave this many bits of each coordinate.
         const val MORTON_BITS = 16
+
+        // Below a point's Morton code in the number it is sorted by: its place in its round, which holds fewer than this many.
+        const val PLACE_BITS = 31
+        const val PLACE_MASK = (1L shl PLACE_BITS) - 1
 
         /**
          * [points] in rounds of doubling size, drawn at random with a fixed seed so a mesh is the same on every run and
@@ -458,10 +564,13 @@ internal class Triangulation(initial: List<Vec2>) {
             val scale = ((1 shl MORTON_BITS) - 1) / maxOf(side, Double.MIN_VALUE)
             val rounds = generateSequence(0 to 1) { (_, end) -> end to end * 2 }.takeWhile { it.first < shuffled.size }
             return rounds.flatMap { (start, end) ->
-                // Each point's place along the curve is worked out once, not at every comparison of the sort.
-                shuffled.subList(start, minOf(end, shuffled.size)).map {
-                    morton((it - origin) * scale) to it
-                }.sortedBy { it.first }.map { it.second }
+                // Each point's place along the curve above its place in the round, one number a point: sorted as
+                // numbers, points at one place keep the order they were drawn in.
+                val placed = LongArray(minOf(end, shuffled.size) - start) {
+                    (morton((shuffled[start + it] - origin) * scale) shl PLACE_BITS) or it.toLong()
+                }
+                placed.sort()
+                placed.map { shuffled[start + (it and PLACE_MASK).toInt()] }
             }.toList()
         }
 

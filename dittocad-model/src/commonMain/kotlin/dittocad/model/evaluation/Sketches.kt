@@ -203,6 +203,7 @@ private fun holds(constraint: SketchConstraint, line: SketchCurve.Line): Boolean
         is SketchConstraint.Symmetric -> constraint.line == line.id
         is SketchConstraint.UsesEdge -> constraint.curve == line.id
         is SketchConstraint.OnCurve -> constraint.curve == line.id
+        is SketchConstraint.Midpoint -> constraint.line == line.id
         is SketchConstraint.Coincident -> setOf(constraint.a, constraint.b) == ends
         is SketchConstraint.Distance -> setOf(constraint.a, constraint.b) == ends
         is SketchConstraint.HorizontalDistance -> setOf(constraint.a, constraint.b) == ends
@@ -363,16 +364,12 @@ private class Setup(
             listOf(SketchRelation.Perpendicular(a, b, c, d))
         }
         is SketchConstraint.Equal -> listOf(equal(constraint, index))
-        is SketchConstraint.OnCurve -> listOf(
-            when (curves[constraint.curve]) {
-                is SketchCurve.Line -> line(constraint.curve, index).let { (a, b) ->
-                    SketchRelation.OnLine(point(constraint.point, index), a, b)
-                }
-                else -> round(constraint.curve, index).let { (centre, radius) ->
-                    SketchRelation.OnCircle(point(constraint.point, index), centre, radius)
-                }
-            },
-        )
+        is SketchConstraint.OnCurve -> listOf(onCurve(constraint, index))
+        // On the line through its ends, as far from one as from the other: halfway between them.
+        is SketchConstraint.Midpoint -> line(constraint.line, index).let { (a, b) ->
+            val middle = point(constraint.point, index)
+            listOf(SketchRelation.OnLine(middle, a, b), SketchRelation.EqualLength(a, middle, middle, b))
+        }
         is SketchConstraint.Tangent -> {
             val (a, b) = line(constraint.line, index)
             val (centre, radius) = round(constraint.curve, index)
@@ -394,6 +391,14 @@ private class Setup(
             listOf(SketchRelation.Angle(a, b, c, d, turnFor(drawn[a], drawn[b], drawn[c], drawn[d], value)))
         }
         is SketchConstraint.UsesEdge -> usesEdge(constraint, index)
+    }
+
+    /** A point held on a line, or on a circle's or an arc's round. */
+    private fun onCurve(constraint: SketchConstraint.OnCurve, index: Int): SketchRelation = when (curves[constraint.curve]) {
+        is SketchCurve.Line -> line(constraint.curve, index).let { (a, b) -> SketchRelation.OnLine(point(constraint.point, index), a, b) }
+        else -> round(constraint.curve, index).let { (centre, radius) ->
+            SketchRelation.OnCircle(point(constraint.point, index), centre, radius)
+        }
     }
 
     /**

@@ -57,6 +57,12 @@ internal class SmoothRun(
 
     private fun reaches(curve: Curve, p: Vec3) = curve.point(curve.parameter(p)).distanceTo(p) <= near
 
+    /**
+     * How nearly a contact must cross `g` to meet it there: as nearly as the contacts must meet each other. The two run
+     * along `g`'s faces as a file put them, which are tangent only as nearly as its edges lie on them (report 405).
+     */
+    private val meeting = tolerance.copy(linear = near)
+
     /** The joint, or null where the blends do not run on smoothly or their contacts do not meet as either kind's do. */
     fun joint(): Joint? {
         val runsOn = (t cross b.edge.curve.derivative(b.edge.parameterOf(at)).normalized()).length <= SMOOTH &&
@@ -69,7 +75,7 @@ internal class SmoothRun(
     }
 
     private fun rolledThrough(): Joint? {
-        val onSide = tried { crossingNear(a.contactOn(x), g.curve, at, tolerance) }?.takeIf { reaches(b.contactOn(y), it) } ?: return null
+        val onSide = tried { crossingNear(a.contactOn(x), g.curve, at, meeting) }?.takeIf { reaches(b.contactOn(y), it) } ?: return null
         // The ball touches `x` there from one side or the other: from the side its contact on `s` is the blends' own.
         val (centre, onS) = listOf(1.0, -1.0).firstNotNullOfOrNull { way ->
             val centre = onSide + x.normalAt(onSide) * (a.size * way)
@@ -98,7 +104,7 @@ internal class SmoothRun(
 
     /** Where [ending]'s cut beside `s` reaches `g`, by its edge's parameter there; null where it does not. */
     private fun reachOf(ending: Ending): Pair<Vec3, Double>? {
-        val on = tried { crossingNear(ending.contactOn(other(ending)), g.curve, at, tolerance) } ?: return null
+        val on = tried { crossingNear(ending.contactOn(other(ending)), g.curve, at, meeting) } ?: return null
         val curve = ending.edge.curve
         val corner = ending.edge.parameterOf(at)
         val raw = curve.parameter(on)

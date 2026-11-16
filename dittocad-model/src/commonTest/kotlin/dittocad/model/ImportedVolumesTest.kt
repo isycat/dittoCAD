@@ -5,14 +5,12 @@ import dittocad.exchange.step.StepFile
 import dittocad.exchange.step.StepImport
 import dittocad.exchange.step.StepPart
 import dittocad.exchange.step.StepSolid
-import dittocad.exchange.step.StepSplit
 import dittocad.kernel.Tasks
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
-import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ImportedFeature
@@ -41,9 +39,8 @@ class ImportedVolumesTest {
         "2026-11-11T00:00:00",
     )
 
-    // The stand as one part, as a file of one product or an F3D archive opens; an assembly opens as parts (StepAssembliesTest).
-    private val part = StepDocuments.partOf(StepSplit.of(text, "stand"), "stand.step", "stand")
-    private val opened = Document.of(part)
+    private val opened = StepDocuments.read(text, "stand.step").document
+    private val part = opened.parts.single()
 
     @Test
     fun eachUseOfEachSolidIsAVolumeOfItsOwnInAnElementNamedAfterTheFile() {
@@ -112,8 +109,8 @@ class ImportedVolumesTest {
     @Test
     fun aFileIsParsedOnceToOpenItAndReadItsSolids() {
         val before = StepFile.parsed.load()
-        val read = StepDocuments.read(text, "stand.step").document
-        assertEquals(2, Evaluator().also { evaluator -> read.parts.forEach { evaluator.evaluate(read, it.id) } }.filesRead)
+        val read = StepDocuments.read(text, "stand.step").document.parts.single()
+        assertEquals(2, Evaluator().also { it.evaluate(read) }.filesRead)
         assertEquals(1, StepFile.parsed.load() - before, "the whole file, once")
     }
 

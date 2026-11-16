@@ -131,9 +131,6 @@ class BlendCorpusTest {
         }
         val (volume, area) = topRounded(40.0, 30.0, 20.0, 15.0)
         assertSolid(Blends.fillet(body, topEdges(body), 15.0, "f").orThrow(), volume, area, faces = 8)
-        val tooLarge = assertIs<Outcome.Failed>(Blends.fillet(body, topEdges(body), 15.5, "f"))
-        assertEquals(FailureKind.INVALID_INPUT, tooLarge.failure.kind)
-        assertEquals("use a radius under 15 mm", tooLarge.failure.remedy, tooLarge.failure.message)
     }
 
     /** The box with every edge filleted: the inner box grown by the radius, faces, quarter-rounds and ball corners. */
@@ -349,13 +346,17 @@ class BlendCorpusTest {
         assertNear(24000.0 - pocket, properties(Blends.fillet(pocketed, edges, r, "f")).volume)
     }
 
+    /** A pocket 14 wide: fillets in its inside edges have no room past 7, and no blend is carried past an inside corner's ends. */
     @Test
     fun aBlendThatDoesNotFitSaysHowLargeOneCanBe() {
-        val body = block()
-        val failed = assertIs<Outcome.Failed>(Blends.fillet(body, allEdges(body), 10.0, "f"))
+        val pocketed = Booleans.subtract(block(), box(20.0, 14.0, 13.0, Vec3(10.0, 8.0, 8.0), "pocket")).orThrow()
+        val edges = (0..3).flatMap {
+            edge(pocketed, "pocket.bottom", "pocket.side$it") + edge(pocketed, "pocket.side$it", "pocket.side${(it + 1) % 4}")
+        }
+        val failed = assertIs<Outcome.Failed>(Blends.fillet(pocketed, edges, 7.5, "f"))
         assertEquals(FailureKind.INVALID_INPUT, failed.failure.kind)
-        assertEquals("use a radius under 10 mm", failed.failure.remedy, failed.failure.message)
-        checkedProperties(Blends.fillet(body, allEdges(body), 9.999, "f").orThrow())
+        assertEquals("use a radius under 7 mm", failed.failure.remedy, failed.failure.message)
+        checkedProperties(Blends.fillet(pocketed, edges, 6.999, "f").orThrow())
     }
 
     /** The centroid of a 90° fillet's section lies r(10 - 3π)/(12 - 3π) from each face; Pappus sweeps it round the axis. */
@@ -420,13 +421,17 @@ class BlendCorpusTest {
         assertNear(before + added, properties(Blends.fillet(boss, edge(boss, "box.top", "boss.side0"), r, "f")).volume)
     }
 
+    /** Rims that meet across their wall are built ([BlendPastEdgeTest]); a blend wider than its rim leaves no face inside it. */
     @Test
-    fun rimsThatWouldMeetSayHowLargeABlendCanBe() {
+    fun aBlendWiderThanItsRimSaysHowLargeOneCanBe() {
         val disc = cylinder(10.0, 5.0)
         val both = edge(disc, "cylinder.top", "cylinder.side0") + edge(disc, "cylinder.bottom", "cylinder.side0")
-        val failed = assertIs<Outcome.Failed>(Blends.fillet(disc, both, 3.0, "f"))
-        assertEquals(FailureKind.INVALID_INPUT, failed.failure.kind)
-        assertEquals("use a radius under 2.5 mm", failed.failure.remedy, failed.failure.message)
+        val wide = mapOf("radius" to Blends.fillet(disc, both, 12.0, "f"), "distance" to Blends.chamfer(disc, both, 12.0, "c"))
+        wide.forEach { (noun, made) ->
+            val failed = assertIs<Outcome.Failed>(made)
+            assertEquals(FailureKind.INVALID_INPUT, failed.failure.kind)
+            assertEquals("use a $noun under 10 mm", failed.failure.remedy, failed.failure.message)
+        }
         checkedProperties(Blends.fillet(disc, both, 2.499, "f").orThrow())
     }
 

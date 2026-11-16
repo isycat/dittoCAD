@@ -8,8 +8,8 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
-import dittocad.model.document.InstanceFeature
 import dittocad.model.document.JointKind
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
@@ -58,7 +58,7 @@ class StepAssembliesTest {
         assertEquals(JointKind.FIXED, joint.holds)
         assertTrue(joint.a.isOrigin && joint.b.isOrigin, "held at their origins, where the file puts them")
         val peg = document.parts[1]
-        val instance = peg.features.single { it.definition is InstanceFeature }
+        val instance = peg.elements.single { it.link != null }
         assertEquals("Peg 2", instance.name)
         val evaluation = evaluator.evaluate(document, peg.id)
         assertEquals(emptyList(), evaluation.problems)
@@ -66,7 +66,7 @@ class StepAssembliesTest {
         val copied = peg.adding("Peg 2", ImportedFeature("Kit.step", solids[1].step, turned.numbers())).let { (part, id) ->
             evaluator.evaluate(document.updatingPart(peg.id) { part }, peg.id).bodies.getValue(BodyId.of(id))
         }
-        val placed = evaluation.bodies.entries.single { it.key.creator == instance.id }.value
+        val placed = evaluation.bodies.entries.single { it.key.creator == FeatureId(instance.id.value) }.value
         assertTrue(copied.bounds.min.distanceTo(placed.bounds.min) < 1e-6, "${copied.bounds} against ${placed.bounds}")
         assertTrue(copied.bounds.max.distanceTo(placed.bounds.max) < 1e-6, "${copied.bounds} against ${placed.bounds}")
     }

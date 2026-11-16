@@ -9,6 +9,7 @@ import dittocad.kernel.construct.Heals
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.TracingWork
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.over
@@ -19,8 +20,12 @@ import java.util.concurrent.TimeUnit
 /** What a face that cannot be deleted alone goes with: how many [faces], null where it goes with none, found in [millis]. */
 private class GoesWith(val faces: Int?, val millis: Long)
 
-/** How deleting one face went, in [millis]: its [refusal] where it was refused, else what is [wrong] with the body made, if anything. */
-private class Went(val refusal: String?, val wrong: String?, val millis: Long)
+/**
+ * How deleting one face went, in [millis] and [cells], those the searches for where surfaces meet looked at: its
+ * [refusal] where it was refused, with where the kernel stopped where it was a [fault] of the kernel's own, else what
+ * is [wrong] with the body made, if anything. The cells are one face's own only where the audit runs on one thread.
+ */
+private class Went(val refusal: String?, val fault: String?, val wrong: String?, val millis: Long, val cells: Long)
 
 /**
  * One [face] of [solid] deleted alone: how that [went], what the face [goes] with where it was refused, the faces
@@ -28,8 +33,10 @@ private class Went(val refusal: String?, val wrong: String?, val millis: Long)
  */
 private class Deleted(val solid: String, val face: Face, val round: Boolean, val went: Went, val goes: GoesWith, val beside: String) {
     val refusal: String? get() = went.refusal
+    val fault: String? get() = went.fault
     val wrong: String? get() = went.wrong
     val millis: Long get() = went.millis
+    val cells: Long get() = went.cells
     val whole: Int? get() = goes.faces
     val wholeMillis: Long get() = goes.millis
     val named: String get() = "'$solid' ${face.name.value} (${kindOfSurface(face)})"
@@ -72,14 +79,16 @@ private fun audit(name: String, step: String, faces: List<String>): List<Deleted
     val rounds = Rounds.of(body, Tolerance.DEFAULT.over(body)).mapTo(HashSet()) { it.face }
     val was = MassProperties.of(body).volume
     body.faces.filter { face -> faces.isEmpty() || faces.any(face.name.value::endsWith) }.map { face ->
-        val start = System.nanoTime()
+        val (start, cellsBefore) = System.nanoTime() to TracingWork.cells
         val made = Heals.deleteFaces(body, setOf(face.name))
+        val cells = TracingWork.cells - cellsBefore
         val millis = (System.nanoTime() - start) / NANOS_IN_MILLI
-        val refusal = (made as? Outcome.Failed)?.failure?.message
+        val failure = (made as? Outcome.Failed)?.failure
+        val refusal = failure?.message
         val wrong = (made as? Outcome.Done)?.let { wrongWith(body, it.value, was) }
         val whole = refusal?.let { Heals.wholeOf(body, setOf(face.name)) }
         val goes = GoesWith(whole?.size, (System.nanoTime() - start) / NANOS_IN_MILLI - millis)
-        Deleted(name, face, face.name in rounds, Went(refusal, wrong, millis), goes, beside(body, face))
+        Deleted(name, face, face.name in rounds, Went(refusal, failure?.trace, wrong, millis, cells), goes, beside(body, face))
     }
 }
 
@@ -122,7 +131,9 @@ private fun report(solids: List<String>, deleted: List<Deleted>): String = build
     appendLine("# Delete audit: every face deleted on its own")
     appendLine()
     val (made, whole) = deleted.size - refused.size to refused.count { it.whole != null }
-    appendLine("${solids.size} solids, ${deleted.size} faces. Made: $made (wrong: ${wrong.size}). Refused: ${refused.size}.")
+    val faults = deleted.count { it.fault != null }
+    appendLine("${solids.size} solids, ${deleted.size} faces. Made: $made (wrong: ${wrong.size}).")
+    appendLine("Refused: ${refused.size} (faults of the kernel's own: $faults).")
     appendLine("Of those refused, $whole go with the faces round them, ${refused.size - whole} with none.")
     appendLine()
     appendLine("| Kind of face | Faces | Made | Refused |")
@@ -145,22 +156,43 @@ private fun report(solids: List<String>, deleted: List<Deleted>): String = build
     appendLine()
     appendLine("## The slowest")
     appendLine()
-    deleted.sortedByDescending { it.millis }.take(SLOWEST).forEach { appendLine("- ${it.millis} ms '${it.solid}' ${it.face.name.value}") }
+    deleted.sortedByDescending { it.millis }.take(SLOWEST)
+        .forEach { appendLine("- ${it.millis} ms, ${it.cells} cells '${it.solid}' ${it.face.name.value}") }
+    appendLine()
+    appendLine("## The most cells looked at for where surfaces meet")
+    appendLine()
+    deleted.sortedByDescending { it.cells }.take(SLOWEST)
+        .forEach { appendLine("- ${it.cells} cells, ${it.millis} ms '${it.solid}' ${it.face.name.value}: ${it.refusal ?: "made"}") }
     appendLine()
     appendLine("## The slowest to find what a refused face goes with")
     appendLine()
     refused.sortedByDescending { it.wholeMillis }.take(SLOWEST)
         .forEach { appendLine("- ${it.wholeMillis} ms '${it.solid}' ${it.face.name.value}: ${it.whole ?: "none"}") }
+    append(details(deleted))
+}
+
+/** Each of [deleted] that needs looking at, a line each: bodies made wrong, faults of the kernel's own, and every refusal. */
+private fun details(deleted: List<Deleted>): String = buildString {
+    val (wrong, faults) = deleted.filter { it.wrong != null } to deleted.filter { it.fault != null }
     if (wrong.isNotEmpty()) {
         appendLine()
         appendLine("## Deletes made whose body is wrong")
         appendLine()
         wrong.forEach { appendLine("- WRONG ${it.named}: ${it.wrong}. Beside it: ${it.beside}") }
     }
+    if (faults.isNotEmpty()) {
+        appendLine()
+        appendLine("## Deletes the kernel stopped on a fault of its own in")
+        appendLine()
+        faults.forEach { fault ->
+            appendLine("- FAULT ${fault.named}: ${fault.refusal}")
+            appendLine("  ${fault.fault?.lines()?.take(FAULT_LINES)?.joinToString(" < ")}")
+        }
+    }
     appendLine()
     appendLine("## Every delete refused")
     appendLine()
-    refused.forEach {
+    deleted.filter { it.refusal != null }.forEach {
         val goes = it.whole?.let { size -> "goes with $size faces" } ?: "goes with none"
         appendLine("- REFUSED ${it.named}, $goes: ${it.refusal}. Beside it: ${it.beside}")
     }
@@ -168,6 +200,9 @@ private fun report(solids: List<String>, deleted: List<Deleted>): String = build
 
 private const val NANOS_IN_MILLI = 1_000_000L
 private const val SLOWEST = 10
+
+/** How many lines of where a fault stopped the report keeps. */
+private const val FAULT_LINES = 8
 
 /** The sine of the angle under which two faces are said to meet smoothly along an edge. */
 private const val SMOOTH = 1e-6

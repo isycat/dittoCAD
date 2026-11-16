@@ -47,8 +47,8 @@ fun InspectorButtons(content: @Composable FlowRowScope.() -> Unit) = FlowRow(
 
 /**
  * One of the inspector's actions: its icon and, where [worded], its name, as the action bar and the menus draw the same
- * command, all of one height and one plain look; one with its icon alone names itself in a tooltip. One that
- * [destroys] what it acts on turns the error colour as the pointer is over it.
+ * command, all of one height and one plain look; its [tip], or its name where it has only its icon, says in a tooltip
+ * what it does. One that [destroys] what it acts on turns the error colour as the pointer is over it.
  */
 @Composable
 fun InspectorAction(
@@ -57,11 +57,13 @@ fun InspectorAction(
     enabled: Boolean = true,
     destroys: Boolean = false,
     worded: Boolean = true,
+    tip: String? = null,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val action = @Composable { ActionChip(title, icon, enabled, destroys, worded, modifier, onClick) }
-    if (worded) action() else HoverTooltip(tooltip = { Tip(title) }, content = action)
+    val said = tip ?: title.takeIf { !worded }
+    if (said == null) action() else HoverTooltip(tooltip = { Tip(said) }, content = action)
 }
 
 @Composable
@@ -100,9 +102,9 @@ private fun ActionChip(
     }
 }
 
-/** Opens what the inspector shows to edit, as a double click on it does (report 359). */
+/** Opens what the inspector shows to edit, as a double click on it does, [tip] saying what that opens (report 359). */
 @Composable
-fun EditAction(onClick: () -> Unit) = InspectorAction(EDIT_TITLE, Icons.Outlined.Edit, onClick = onClick)
+fun EditAction(tip: String, onClick: () -> Unit) = InspectorAction(EDIT_TITLE, Icons.Outlined.Edit, tip = tip, onClick = onClick)
 
 /** Suppresses a feature, or applies a suppressed one again: named and drawn as the command is. */
 @Composable
@@ -112,13 +114,13 @@ fun SuppressAction(suppressed: Boolean, onClick: () -> Unit) = if (suppressed) {
     InspectorAction(SUPPRESS, Icons.Outlined.Block, onClick = onClick)
 }
 
-/** Deletes what the inspector shows: the bin alone, as the menus draw Delete, apart at the row's end (reports 359, 373). */
+/** Deletes what the inspector shows, named as the menus name Delete, [tip] saying what goes with it (reports 359, 373). */
 @Composable
-fun FlowRowScope.DeleteButton(onClick: () -> Unit) = InspectorAction(
+fun FlowRowScope.DeleteButton(tip: String, onClick: () -> Unit) = InspectorAction(
     DELETE_TITLE,
     Icons.Outlined.Delete,
     destroys = true,
-    worded = false,
+    tip = tip,
     modifier = Modifier.testTag(DELETE_TITLE),
     onClick = onClick,
 )

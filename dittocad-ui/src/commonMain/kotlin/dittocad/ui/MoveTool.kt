@@ -14,33 +14,41 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
-import dittocad.model.document.MoveFeature
-import dittocad.model.document.Part
 import dittocad.model.document.TurnAxis
+import dittocad.model.document.VolumePlacement
 import dittocad.model.evaluation.DatumGeometry
-import dittocad.model.evaluation.levelFor
 import dittocad.viewport.VertexKey
 
-/** The handle the move tool shows on the model: arrows that move what it moves, or rings that rotate it. */
-enum class ToolHandle(val title: String) { MOVE("Move"), ROTATE("Rotate") }
+/** The handle the move tool shows on the model: arrows that move what it moves, rings that rotate it, or one that scales it. */
+enum class ToolHandle(val title: String) { MOVE("Move"), ROTATE("Rotate"), SCALE("Scale") }
 
 /**
- * The move tool, open on the volumes [bodies]: the move element [move] it added, shown as it is edited, made one edit
- * when it is applied (Enter, or Apply) and taken back whole when it is cancelled (Escape); it edits a move made before
- * where it was opened on one, not [added]. Opened by dragging the move handle of something placed by its own origin, it
- * has no move until it rotates: the drag sets that origin, as the handle always has. [handle] is the handle it
- * shows; a drag of that handle, a value typed in the inspector or a point snapped to edits the same move, never a new one.
- * While [settingPivot], the next place clicked on the model is where the handle stands, nothing moved; while
- * [pointing], the next two are a point and where it goes.
+ * The move tool, open on the volumes [bodies]: it edits where they stand, the placement of the features that made them
+ * ([makers]), shown as it is edited, made one edit when it is applied (Enter, or Apply) and taken back whole when it is
+ * cancelled (Escape). Nothing is added to the part: a volume's placement is a value of it (owner, 2026-11-16). Opened by
+ * dragging the move handle of something placed by its own origin, it edits no placement until it rotates or scales:
+ * the drag sets that origin, as the handle always has. [placing] is the maker whose placement it shows; the others are
+ * set the same. [handle] is the handle it shows; a drag of that handle, a value typed in the inspector or a point
+ * snapped to edits the same placement. While [settingPivot], the next place clicked on the model is where the handle
+ * stands, nothing moved; while [pointing], the next two are a point and where it goes.
  */
-class MoveTool(val bodies: List<BodyId>, move: FeatureId?, handle: ToolHandle, val added: Boolean = true) {
-    var move: FeatureId? by mutableStateOf(move)
+class MoveTool(val bodies: List<BodyId>, placing: FeatureId?, handle: ToolHandle) {
+    var placing: FeatureId? by mutableStateOf(placing)
     var handle: ToolHandle by mutableStateOf(handle)
     var settingPivot: Boolean by mutableStateOf(false)
+
+    /** The features that made [bodies], whose placements it sets. */
+    val makers: List<FeatureId> = bodies.map { it.creator }.distinct()
 
     /** Whether point to point waits for the point to move, then, once it is picked, [from], for where it goes. */
     var pointing: Boolean by mutableStateOf(false)
     var from: Vec3? by mutableStateOf(null)
+
+    /** While a place is waited for, where a click would pick it, and what it is on. */
+    var aimed: Pair<Vec3, Snapped>? by mutableStateOf(null)
+
+    /** Whether a click on the model is waited for: a pivot, or a point and where it goes. */
+    val waiting: Boolean get() = settingPivot || pointing
 }
 
 /** The volumes [selection] stands for that a move can carry: its own volumes, none of a tool's, all of this part's. */
@@ -48,45 +56,40 @@ internal fun Session.movableBodies(selection: Selection = view.selection): List<
     view.bodiesOf(selection).filter { toolOf(it.value) == null && it in evaluation.bodies }.sorted()
 
 /** Whether the move tool can open on what is picked, or is open. */
-internal fun Session.canMove(): Boolean = view.tool != null ||
-    (view.sketch.feature == null && (movableBodies().isNotEmpty() || pickedMove() != null || twoPointsPicked() != null))
+internal fun Session.canMove(): Boolean =
+    view.tool != null || (!inTool && view.sketch.feature == null && (movableBodies().isNotEmpty() || twoPointsPicked() != null))
 
 /** The two points picked, for point to point, where the first is on a volume a move can carry. */
 private fun Session.twoPointsPicked(): Pair<VertexKey, VertexKey>? = (view.selection as? Selection.Vertices)?.vertices
     ?.takeIf { it.size == 2 && BodyId(it[0].body) in movableBodies(Selection.Body(BodyId(it[0].body))) }?.let { it[0] to it[1] }
 
-/** The move element picked, where one is. */
-private fun Session.pickedMove() =
-    (view.selection as? Selection.Feature)?.id?.let(part::featureOrNull)?.takeIf { it.definition is MoveFeature }
-
 /**
  * Opens the move tool on what is picked, showing [handle], its handle standing at the middle of the volumes; with it
- * open already, shows [handle] instead, the move as it was. Nothing changes where nothing that moves is picked.
+ * open already, shows [handle] instead, where they stand kept. Nothing changes where nothing that moves is picked.
  */
 fun Session.openMove(handle: ToolHandle) {
     val open = view.tool ?: return openOnPicked(handle)
-    if (open.move == null && handle == ToolHandle.ROTATE) open.move = addMove(open.bodies, handle)
+    if (open.placing == null && handle != ToolHandle.MOVE) open.placing = placementOf(open.bodies)
     open.handle = handle
 }
 
 /**
- * Opens the move tool on what is picked: a move picked is edited by it, as made; with two points picked, the first's
- * volume moves so the first lands on the second, as point to point would.
+ * Opens the move tool on what is picked, editing where it stands; with two points picked, the first's volume moves so
+ * the first lands on the second, as point to point would.
  */
 private fun Session.openOnPicked(handle: ToolHandle) {
-    val picked = pickedMove()
     val points = twoPointsPicked()
-    val bodies = (picked?.definition as? MoveFeature)?.bodies ?: points?.let { listOf(BodyId(it.first.body)) } ?: movableBodies()
+    val bodies = points?.let { listOf(BodyId(it.first.body)) } ?: movableBodies()
     if (bodies.isEmpty()) return
     toolEdit.open()
     val shows = if (points == null) handle else ToolHandle.MOVE
-    view.tool = MoveTool(bodies, picked?.id ?: addMove(bodies, shows), shows, added = picked == null)
+    view.tool = MoveTool(bodies, placementOf(bodies), shows)
     points?.let { (from, to) -> pointToPoint(from.vertex.position, SnapTarget(to.vertex.position, Snapped.VERTEX)) }
 }
 
 /**
  * Opens the move tool as the move handle of what is picked is pressed, where it is placed by its own origin: the
- * handle sets that origin, as it always has, until the tool is applied or cancelled; Rotate adds a move.
+ * handle sets that origin, as it always has, until the tool is applied or cancelled; Rotate and Scale place it.
  */
 internal fun Session.openOriginMove() {
     if (view.tool != null || inTool) return
@@ -94,32 +97,41 @@ internal fun Session.openOriginMove() {
     view.tool = MoveTool(movableBodies(), null, ToolHandle.MOVE)
 }
 
-/** Adds a move of [bodies], named for [handle], its pivot at their middle as drawn, carrying and turning nothing yet. */
-internal fun Session.addMove(bodies: List<BodyId>, handle: ToolHandle): FeatureId {
-    val level = part.levelFor(MoveFeature(bodies), view.editing, evaluation)
+/**
+ * The maker of [bodies] whose placement the move tool shows, every maker of them given one where it has none: its
+ * pivot at the middle of the volumes as drawn, nothing moved yet. Null where they have no maker in this part.
+ */
+internal fun Session.placementOf(bodies: List<BodyId>): FeatureId? {
+    val makers = bodies.map { it.creator }.distinct().filter { part.featureOrNull(it) != null }
     val middle = boxOf(bodies)?.let { (it.min + it.max) * HALF } ?: Vec3.ZERO
-    val pivot = (middle - evaluation.offsetOf(level)).let { listOf(it.x, it.y, it.z) }.map(::startingSize)
-    val definition = MoveFeature(bodies, about = TurnAxis.Principal(Axis.Z, pivot), pivot = pivot)
-    val (next, id) = part.adding(freeName(handle.title, part.features.map { it.name }), definition, element = level)
-    change(next)
-    return id
+    val unplaced = makers.filter { part.feature(it).placement == null }
+    if (unplaced.isNotEmpty()) {
+        change(
+            unplaced.fold(part) { next, maker ->
+                next.updating(maker) { feature ->
+                    val pivot = (middle - evaluation.offsetOf(feature.element)).let { listOf(it.x, it.y, it.z) }.map(::startingSize)
+                    feature.copy(placement = VolumePlacement(about = TurnAxis.Principal(Axis.Z, pivot), pivot = pivot))
+                }
+            },
+        )
+    }
+    return makers.firstOrNull()
 }
 
-/** Shows the move tool's other handle: the rings after the arrows, the arrows after the rings. */
+/** Shows the move tool's next handle: the rings after the arrows, the scale after the rings, the arrows after the scale. */
 fun Session.cycleMoveHandle() {
     val open = view.tool ?: return
-    open.handle = ToolHandle.entries[(open.handle.ordinal + 1) % ToolHandle.entries.size]
+    openMove(ToolHandle.entries[(open.handle.ordinal + 1) % ToolHandle.entries.size])
 }
 
 /**
- * Makes what the move tool did one edit that can be undone, and closes it; a move it added that carries nothing and
- * turns nothing is not kept.
+ * Makes what the move tool did one edit that can be undone, and closes it; a placement that carries, turns and grows
+ * nothing is no placement, and goes.
  */
 fun Session.applyMove() {
     val open = view.tool ?: return
-    // A move the tool added that carries and turns nothing goes; one made before stays as it was edited.
-    val move = open.move
-    if (open.added && move != null && moveOf(open)?.let { isNothing(it) } != false) change(part.unadding(move))
+    val still = open.makers.filter { maker -> part.featureOrNull(maker)?.placement?.let { isNothing(it) } == true }
+    if (still.isNotEmpty()) change(still.fold(part) { next, maker -> next.updating(maker) { it.copy(placement = null) } })
     toolEdit.apply()
     view.tool = null
 }
@@ -132,13 +144,14 @@ fun Session.cancelMove() {
     toolEdit.cancel()
 }
 
-/** The move element [tool] is editing, as the document has it now. */
-internal fun Session.moveOf(tool: MoveTool): MoveFeature? = part.featureOrNull(tool.move)?.definition as? MoveFeature
+/** Where [tool] stands what it moves, as the document has it now. */
+internal fun Session.placementOf(tool: MoveTool): VolumePlacement? = part.featureOrNull(tool.placing)?.placement
 
-/** Whether [move] carries nothing and turns nothing, as its numbers evaluate now. */
-private fun Session.isNothing(move: MoveFeature): Boolean {
+/** Whether [placement] carries nothing, turns nothing and grows nothing, as its numbers evaluate now. */
+private fun Session.isNothing(placement: VolumePlacement): Boolean {
     val values = evaluation.parameters.inScope
-    return move.by.all { lengthOf(it, values) == 0.0 } && quantityOf(move.angle, values, Dimension.ANGLE)?.value == 0.0
+    return placement.by.all { lengthOf(it, values) == 0.0 } && quantityOf(placement.angle, values, Dimension.ANGLE)?.value == 0.0 &&
+        quantityOf(placement.scale, values, Dimension.NONE)?.value == 1.0
 }
 
 /** The box round [bodies] as they are drawn. */
@@ -150,21 +163,18 @@ private fun Session.boxOf(bodies: List<BodyId>): Aabb? =
  * construction line. False, nothing changed, where it is none of them.
  */
 internal fun Session.turnAbout(pick: Pick?): Boolean {
-    val id = view.tool?.move ?: return false
+    val open = view.tool ?: return false
     val about = when (pick) {
         is Pick.OnEdge -> pick.key.takeIf { it.edge.curve is Line }?.faces?.map { FaceReference(it.value) }?.sortedBy { it.value }
             ?.takeIf { it.size == 2 }?.let { (first, second) -> TurnAxis.Edge(EdgeReference(first, second)) }
         is Pick.OnFace -> pick.key.face.takeIf { it.surface is Cylinder || it.surface is Cone }
-            ?.let { TurnAxis.OfFace(FaceReference(it.name.value)) }
+            ?.let { TurnAxis.OfFace(FaceReference(it.name.value)) }?.also { view.announce(AXIS_FROM_ROUND) }
         is Pick.OnDatum -> pick.feature.takeIf { evaluation.datums[it] is DatumGeometry.Line }?.let(TurnAxis::Construction)
         is Pick.OnVertex, null -> null
     } ?: return false
-    update(id) { feature -> (feature.definition as? MoveFeature)?.let { feature.copy(definition = it.copy(about = about)) } ?: feature }
+    if (open.placing == null) open.placing = placementOf(open.bodies)
+    change(open.makers.fold(part) { next, maker -> next.updating(maker) { it.copy(placement = it.placement?.copy(about = about)) } })
     return true
 }
 
 private const val HALF = 0.5
-
-/** This part without [feature], which was added last: its number free again, as if it had never been added. */
-private fun Part.unadding(feature: FeatureId): Part =
-    deleting(feature).let { if (feature == FeatureId("F${nextFeature - 1}")) it.copy(nextFeature = nextFeature - 1) else it }

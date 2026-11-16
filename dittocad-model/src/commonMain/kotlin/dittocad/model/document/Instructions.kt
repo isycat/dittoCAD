@@ -42,6 +42,16 @@ fun ExtrudeFeature.instruction(name: String): Checked<Solid.Extrusion>? {
     }
 }
 
+/** The instruction this ball stands for, its faces named after [name]: a script's `sphere(...)` moved to its origin. */
+fun SphereFeature.instruction(name: String): Checked<Solid.Sphere> = checked {
+    fun maths(text: String, what: String): Expression = when (val parsed = parseMaths(text)) {
+        is Checked.Accepted -> parsed.value
+        is Checked.Rejected -> parsed.diagnostics.first().let { sourceError("$what '$text': ${it.message}", it.span) }
+    }
+    val (x, y, z) = origin.zip(AXIS_NAMES, ::maths)
+    Solid.Sphere(name, maths(radius, "radius"), Point(x, y, z))
+}
+
 /** The maths texts an extrusion is written with: its distance, and its origin and profile's sizes unless it sweeps a sketch. */
 val ExtrudeFeature.expressions: List<String>
     get() = listOf(distance) + when (val shape = profile) {

@@ -30,6 +30,9 @@ enum class BooleanKind { UNION, SUBTRACTION, INTERSECTION }
  * the tolerance given, or as coarsely as the solids' own edges lie on their faces ([over]).
  */
 object Booleans {
+    /** How many Booleans have run, of any kind, anywhere: for a check that none runs where none may. */
+    val runs: Long get() = BooleanWork.runs
+
     fun union(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT) = apply(BooleanKind.UNION, target, tool, tolerance)
 
     fun subtract(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT) =
@@ -65,7 +68,10 @@ object Booleans {
         outcomeOf { BooleanOperation(kind, target, tool, tolerance.over(target, tool), tolerance, spreading = false).run() }
 }
 
-/** The Booleans run and the pairs of faces, one of each solid, whose boxes met in them: work, counted and never timed. */
+/**
+ * The Booleans run, the pairs of faces, one of each solid, whose boxes met in them, the loops walked round to split
+ * faces, and the holes of split faces looked for in the faces that might hold them: work, counted and never timed.
+ */
 internal object BooleanWork {
     @Volatile
     var runs = 0L
@@ -74,6 +80,22 @@ internal object BooleanWork {
     @Volatile
     var pairs = 0L
         private set
+
+    @Volatile
+    var holes = 0L
+        private set
+
+    @Volatile
+    var loops = 0L
+        private set
+
+    fun sought() {
+        holes++
+    }
+
+    fun walked(count: Int) {
+        loops += count
+    }
 
     fun count(met: Int) {
         runs++
@@ -200,7 +222,8 @@ private class BooleanOperation(
         }
         val give = { seed: Face, side: Side -> if (spreading) spread(seed, side) else sides[seed] = side }
         val unproven = ArrayList<Face>()
-        pieces.forEach { seed ->
+        // The pieces of fewest edges first: a point inside one is soonest found, and its side passes on to the rest.
+        pieces.sortedBy { it.edges.size }.forEach { seed ->
             if (seed in sides) return@forEach
             when (val side = sideOf(seed, other)) {
                 null -> unproven += seed

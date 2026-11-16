@@ -65,6 +65,23 @@ class MoveTest {
     }
 
     @Test
+    fun aScaleGrowsAboutThePivotBeforeTheTurnAndTheCarry() {
+        val pivot = listOf("40 mm", "30 mm", "0 mm")
+        val evaluation = evaluate(moved(MoveFeature(listOf(block), by = listOf("0 mm", "0 mm", "5 mm"), pivot = pivot, scale = "0.5")))
+        val (low, high) = corners(evaluation)
+        assertNear(Vec3(20.0, 15.0, 5.0), low)
+        assertNear(Vec3(40.0, 30.0, 15.0), high)
+        assertEquals(20.0 * 15.0 * 10.0, MassProperties.of(evaluation.bodies.getValue(block)).volume, 1e-6)
+        assertTrue(evaluation.bodies.getValue(block).faces.any { it.name.value == "F1.top" }, "the top keeps its name")
+    }
+
+    @Test
+    fun aScaleOfNothingOrLessIsRefused() {
+        val evaluation = Evaluator().evaluate(moved(MoveFeature(listOf(block), scale = "0")))
+        assertIs<FeatureOutcome.Failed>(evaluation.outcomes.values.last())
+    }
+
+    @Test
     fun theTurnComesBeforeTheCarry() {
         val evaluation = evaluate(moved(MoveFeature(listOf(block), by = listOf("100 mm", "0 mm", "0 mm"), angle = "180 deg")))
         val (low, high) = corners(evaluation)

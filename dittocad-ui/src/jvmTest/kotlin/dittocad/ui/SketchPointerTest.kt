@@ -47,6 +47,8 @@ class SketchPointerTest {
         pointer().hover(pixel(40.0, 0.0))
         assertIs<Placed.OnPoint>(part.view.sketch.snap, "on the line's end, the next point lands on it")
         pointer().hover(pixel(20.0, 0.0))
+        assertIs<Placed.OnMiddle>(part.view.sketch.snap, "on the line's middle, the next point is held halfway along it")
+        pointer().hover(pixel(10.0, 0.0))
         assertIs<Placed.OnCurve>(part.view.sketch.snap, "on the line, the next point is held on it")
         pointer().hover(pixel(20.0, 30.0))
         assertIs<Placed.Free>(part.view.sketch.snap)

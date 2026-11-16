@@ -11,6 +11,7 @@ import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.intersect
+import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
@@ -37,7 +38,7 @@ private const val REACH = 1.0
 fun Body.withEdgesOnTheirFaces(tolerance: Tolerance): Body {
     val laid = facesOf.mapNotNull { (edge, on) ->
         val surfaces = on.map(Face::surface)
-        val loose = edge.curve is BSplineCurve && surfaces.size == 2 && surfaces.none { it is BSplineSurface }
+        val loose = edge.curve is BSplineCurve && surfaces.size == 2 && surfaces.none { it.splineBase != null }
         if (!loose || surfaces.maxOf { strayOf(edge, it) } <= LOOSEST_FIT) return@mapNotNull null
         laidOn(edge, surfaces[0], surfaces[1], surfaces.maxOf { strayOf(edge, it) }, tolerance)?.let { edge to it }
     }.toMap()

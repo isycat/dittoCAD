@@ -95,6 +95,9 @@ sealed interface Placed {
     /** On [curve] of the sketch, a new point held on it, at [at] or wherever on the curve the solver puts it. */
     data class OnCurve(val curve: SketchCurveId, override val at: Vec2) : Placed
 
+    /** Halfway along [line], at [at]: a new point held there. */
+    data class OnMiddle(val line: SketchCurveId, override val at: Vec2) : Placed
+
     data class Free(override val at: Vec2) : Placed
 }
 

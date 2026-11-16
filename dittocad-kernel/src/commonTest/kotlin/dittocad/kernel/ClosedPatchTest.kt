@@ -6,6 +6,12 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.SurfaceIntersection
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.TracingWork
+import dittocad.kernel.geometry.curvatureBound
+import dittocad.kernel.geometry.intersect
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -86,6 +92,39 @@ class ClosedPatchTest {
     }
 
     /**
+     * How sharply the patch bends is asked of every surface a cut is traced across. At the point its bend has no bound,
+     * and the bound says that; it was a fault, "a zero vector has no direction", which stopped a delete on a file's
+     * solid whose healing cut such a patch (report 425). Far from the point the bound is the tube's and a margin.
+     */
+    @Test
+    fun thePatchsBendHasNoBoundAtThePointAndTheTubesAwayFromIt() {
+        assertEquals(Double.POSITIVE_INFINITY, patch.curvatureBound(foot, 0.1), "at the point it closes to:")
+        val far = patch.curvatureBound(rim(turn / 2), 0.01)
+        assertTrue(far >= 1.0 / radius && far.isFinite(), "at the arc across from it: $far")
+    }
+
+    /**
+     * A flat cut through the point the patch closes to, or beside it by less than a thousandth of where it is looked
+     * for, is refused, and in a few thousand cells at most: the search went on to its limit of two million, most of a
+     * minute of a delete on the owner's solid (report 425). A cut well clear of the point is found as before.
+     */
+    @Test
+    fun aCutThroughThePointIsRefusedAtOnceAndOneClearOfItIsFound() {
+        val region = Aabb(foot - Vec3(8.0, 8.0, 8.0), foot + Vec3(8.0, 8.0, 8.0))
+        val tilted = Vec3(0.3, 0.2, 1.0).normalized()
+        val beside = Frame(foot + Vec3(0.3, 0.1, 0.0), Vec3.Z, Vec3(cos(turn / 2), sin(turn / 2), 0.0))
+        val through = listOf(Frame(foot, Vec3.X, Vec3.Y), Frame.fromZ(foot, tilted), Frame.fromZ(foot + Vec3.Z * 0.05, tilted), beside)
+        through.forEach { frame ->
+            val before = TracingWork.cells
+            val cut = intersect(Plane(frame), patch, Tolerance.DEFAULT, region)
+            assertTrue("closes to" in assertIs<SurfaceIntersection.Unsupported>(cut).reason, "the cut through ${frame.origin}: $cut")
+            assertTrue(TracingWork.cells - before <= CELLS_TO_REFUSE, "${TracingWork.cells - before} cells looked at")
+        }
+        val clear = intersect(Plane(Frame(foot + Vec3.Z * 2.0, Vec3.X, Vec3.Y)), patch, Tolerance.DEFAULT, region)
+        assertTrue(assertIs<SurfaceIntersection.Curves>(clear).curves.isNotEmpty(), "the cut 2 above the point")
+    }
+
+    /**
      * Its area is the torus's own: the tube's radius times the distance from the axis, over a quarter of the tube and
      * the turn. The mesh keeps within its tolerance of the surface all the way to the point; its triangles beside the
      * point, where the surface turns round the axis without bound, lean, so its area is the surface's and a little more.
@@ -117,6 +156,9 @@ class ClosedPatchTest {
 
     private companion object {
         const val CORNERS = 3
+
+        /** The most cells a cut through the point looks at before it is refused; the most measured is 3994. */
+        const val CELLS_TO_REFUSE = 8000L
 
         /** How near the mesh's area comes to the surface's from below, and how far past it its leaning triangles take it. */
         const val CLOSE = 0.01

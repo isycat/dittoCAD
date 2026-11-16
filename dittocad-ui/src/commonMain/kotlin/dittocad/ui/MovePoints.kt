@@ -3,22 +3,22 @@ package dittocad.ui
 import dittocad.code.units.Dimension
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
-import dittocad.model.document.MoveFeature
 import dittocad.model.document.TurnAxis
 
-/** The open move tool's move's arrows, as they stand now, for aiming at a place on the model and bringing them there. */
-internal fun Session.toolArrows(): List<Handle> = view.tool?.move?.let(part::featureOrNull)
-    ?.let { originHandlesOf(it, evaluation.parameters.inScope, evaluation.offsetOf(it.element)) }.orEmpty()
+/** The open move tool's placement's arrows, as they stand now, for aiming at a place on the model and bringing them there. */
+internal fun Session.toolArrows(): List<Handle> = view.tool?.placing?.let(part::featureOrNull)?.let { maker ->
+    maker.placement?.let { carryHandlesOf(it, evaluation.parameters.inScope, evaluation.offsetOf(maker.element)) }
+}.orEmpty()
 
 /**
- * Stands the open move tool's handle at [point], where it was clicked on the model, nothing moved: the move's pivot
+ * Stands the open move tool's handle at [point], where it was clicked on the model, nothing moved: the placement's pivot
  * goes where the handle then stands before it is carried. Turning about X, Y or Z through the pivot, the move is
- * carried back as far as the turn about the new pivot would take what it moves away.
+ * carried back as far as the turn about the new pivot would take what it places away.
  */
 internal fun Session.pivotTo(point: Vec3) {
-    val id = view.tool?.move ?: return
+    val id = view.tool?.placing ?: return
     val move = part.featureOrNull(id) ?: return
-    val definition = move.definition as? MoveFeature ?: return
+    val definition = move.placement ?: return
     val values = evaluation.parameters.inScope
     val (pivot, by) = listOf(definition.pivot, definition.by).map { xyz ->
         xyz.map { lengthOf(it, values) ?: return }.let { Vec3(it[0], it[1], it[2]) }
@@ -32,7 +32,7 @@ internal fun Session.pivotTo(point: Vec3) {
     val carried = handle - moved
     dragTo(
         id,
-        listOf(moved, carried).zip(listOf(Target::Pivot, Target::Origin)).flatMap { (at, target) ->
+        listOf(moved, carried).zip(listOf(Target::Pivot, Target::Carry)).flatMap { (at, target) ->
             listOf(at.x, at.y, at.z).mapIndexed { axis, length -> Change(target(axis), startingSize(length)) }
         },
     )
@@ -41,11 +41,11 @@ internal fun Session.pivotTo(point: Vec3) {
 /**
  * Moves what the open move tool moves so that [from] lands on [to], a snap action: the handle first stands at [from],
  * nothing moved, then is brought to [to], and a link to it is offered as after any snap. Opened by the move handle of
- * something placed by its own origin, the tool adds a move for it.
+ * something placed by its own origin, the tool places it.
  */
 internal fun Session.pointToPoint(from: Vec3, to: SnapTarget) {
     val open = view.tool ?: return
-    val id = open.move ?: addMove(open.bodies, ToolHandle.MOVE).also { open.move = it }
+    val id = open.placing ?: placementOf(open.bodies)?.also { open.placing = it } ?: return
     pivotTo(from)
     val arrows = toolArrows()
     dragTo(id, arrows.flatMap { it.drag(it.lengthReaching(to.point)) { length -> Units.shown.length(length) }.orEmpty() })

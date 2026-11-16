@@ -5,6 +5,7 @@ import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Ruled
@@ -26,15 +27,14 @@ import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
-import dittocad.model.document.InstanceFeature
 import dittocad.model.document.MirrorFeature
-import dittocad.model.document.MoveFeature
 import dittocad.model.document.PartId
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.SphereFeature
 import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.makerOf
@@ -197,6 +197,7 @@ fun surfaceKind(face: FaceKey): String = when (face.face.surface) {
     is Ruled -> "ruled"
     is SetbackPatch -> "corner"
     is BSplineSurface -> "freeform"
+    is OffsetSurface -> "offset"
 }
 
 /** The names of the bodies [selection] holds, together. */
@@ -219,8 +220,8 @@ internal fun FeatureDefinition.changesInPlace(): Set<String> = when (this) {
     is FaceTurnFeature -> setOf(face.value)
     is FaceConstraintFeature -> setOf(moved.value)
     is FaceDeleteFeature -> faces.map { it.value }.toSet()
-    is ExtrudeFeature, is CodeFeature, is PatternFeature, is MirrorFeature,
+    is ExtrudeFeature, is SphereFeature, is CodeFeature, is PatternFeature, is MirrorFeature,
     is RevolveFeature, is BlendFeature, is ShellFeature, is PlaneCutFeature,
-    is ImportedFeature, is ConstructionFeature, is SketchFeature, is SweepFeature, is InstanceFeature, is MoveFeature,
+    is ImportedFeature, is ConstructionFeature, is SketchFeature, is SweepFeature,
     -> emptySet()
 }

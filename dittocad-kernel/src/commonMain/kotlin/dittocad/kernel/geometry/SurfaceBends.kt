@@ -1,0 +1,76 @@
+package dittocad.kernel.geometry
+
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.BoxTree
+import dittocad.kernel.math.Vec3
+
+/**
+ * How sharply a B-spline surface bends, as a search for where it meets another surface asks: at each of a spread of
+ * its points ([sampled], no two neighbours of which lie further apart than [spread]), and near the points its net
+ * closes to, a side of it brought to one point, by [bendAt], the bend at the surface's point nearest one given.
+ */
+internal class SurfaceBends(sampled: List<Bend>, private val spread: Double, private val bendAt: (Vec3) -> Double) {
+    /** How sharply the surface bends at [point], no number where the net folds there; [closing] where the net closes to that point. */
+    class Bend(val point: Vec3, val bend: Double, val closing: Boolean)
+
+    /** Those of the spread where the net does not close to a point, each standing for the surface about it; without bound at a fold. */
+    private val bends: List<Bend> = sampled.filterNot { it.closing }
+
+    /** The points the net closes to, each once, however many of the spread a side of the net brings to it. */
+    private val closings: List<Vec3> = sampled.filter { it.closing }.fold(emptyList()) { kept, at ->
+        if (kept.any { it.distanceTo(at.point) <= spread * SAME_CLOSING }) kept else kept + at.point
+    }
+
+    /** The spread in a tree: the few near a point are found without measuring to every one, thousands on a file's surface. */
+    private val tree = BoxTree(bends.map { Aabb(it.point, it.point) })
+
+    /** The sharpest bend at any of them. */
+    private val sharpest: Double = bends.maxOfOrNull { unbounded(it.bend) } ?: Double.POSITIVE_INFINITY
+
+    private fun unbounded(bend: Double) = if (bend.isNaN()) Double.POSITIVE_INFINITY else bend
+
+    /**
+     * A bound taken for the principal curvatures of the surface's points within [reach] of [p]: the most among those
+     * of the spread that lie that near, or near enough to stand for one that does, and half as much again. It is
+     * measured, not proven: a surface that bends far more sharply between those points than at any of them would
+     * escape it. Near a point the net closes to the surface bends the more sharply the nearer that point, without
+     * bound at it, and no spread of points stands for that: the bend is measured there itself ([towards]), and those
+     * of the spread nearer the point than anything within reach of [p] stand for none of it.
+     */
+    fun bound(p: Vec3, reach: Double): Double {
+        val near = reach + spread
+        val closing = closings.minByOrNull { it.distanceTo(p) }?.takeIf { it.distanceTo(p) <= near }
+        val clear = closing?.let { it.distanceTo(p) - reach } ?: 0.0
+        val most = tree.largest(p, near) { at ->
+            val point = bends[at].point
+            val stands = point.distanceTo(p) <= near && (closing == null || point.distanceTo(closing) >= clear)
+            if (stands) unbounded(bends[at].bend) else Double.NaN
+        }
+        val towards = closing?.let { towards(it, p, reach) }
+        return maxOf(most ?: if (towards == null) sharpest else 0.0, towards ?: 0.0) * BEND_MARGIN
+    }
+
+    /**
+     * How sharply the surface bends within [reach] of [p], near [closing], a point its net closes to: as it does at
+     * [p] and where it comes nearest the point within that reach, whichever is more. Without bound where the point
+     * itself lies about that near ([closesWithin]).
+     */
+    private fun towards(closing: Vec3, p: Vec3, reach: Double): Double {
+        val away = p.distanceTo(closing)
+        if (away <= CLOSING_CLEAR * reach) return Double.POSITIVE_INFINITY
+        return maxOf(unbounded(bendAt(p)), unbounded(bendAt(p + (closing - p) * (reach / away))))
+    }
+
+    /** Whether a point the net closes to lies so near [p] that the bend within [reach] of it has no bound. */
+    fun closesWithin(p: Vec3, reach: Double): Boolean = closings.any { it.distanceTo(p) <= CLOSING_CLEAR * reach }
+
+    private companion object {
+        const val BEND_MARGIN = 1.5
+
+        /** How many times a search's reach a point the net closes to lies clear of it, for the bend to be measured and not without bound. */
+        const val CLOSING_CLEAR = 2.0
+
+        /** The share of the spread's widest gap within which two of its points the net closes to are one point. */
+        const val SAME_CLOSING = 1e-6
+    }
+}

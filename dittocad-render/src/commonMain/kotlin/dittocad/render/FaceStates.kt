@@ -66,7 +66,7 @@ internal class FaceStates {
         val grown = grownTo((scene.faceCount + 1 + FACES_PER_ROW - 1) / FACES_PER_ROW)
         write(0, 0, 0, 0, LEVELS)
         writeMark(0, 0, 0, 0, 0)
-        writeFinish(0, Finish.PLAIN)
+        writeFinish(0, Finish.PLAIN, 0)
         val heldFirsts = IntArray(scene.bodies.size)
         var id = 1
         scene.bodies.forEachIndexed { index, body ->
@@ -98,14 +98,17 @@ internal class FaceStates {
             mark?.color?.blue ?: 0,
             mark?.let { (it.weight.coerceIn(0.0, 1.0) * LEVELS).roundToInt() } ?: 0,
         )
-        writeFinish(id, finish)
+        writeFinish(id, finish, mark?.let { (it.edgeWeight.coerceIn(0.0, 1.0) * LEVELS).roundToInt() } ?: 0)
     }
 
-    /** Writes face [id]'s [finish]: its glow and how metallic, then how rough, in steps that put the plain finish exactly. */
-    private fun writeFinish(id: Int, finish: Finish) {
+    /**
+     * Writes face [id]'s [finish]: its glow and how metallic, then how rough, in steps that put the plain finish exactly,
+     * beside how much its mark tints its edges ([edgeWeight], 0 to [LEVELS]).
+     */
+    private fun writeFinish(id: Int, finish: Finish, edgeWeight: Int) {
         val glow = finish.emissive
         put(id * TEXELS_PER_FACE + GLOW, glow.red, glow.green, glow.blue, (finish.metallic.coerceIn(0.0, 1.0) * LEVELS).roundToInt())
-        put(id * TEXELS_PER_FACE + ROUGH, (finish.roughness.coerceIn(0.0, 1.0) * ROUGH_LEVELS).roundToInt(), 0, 0, 0)
+        put(id * TEXELS_PER_FACE + ROUGH, (finish.roughness.coerceIn(0.0, 1.0) * ROUGH_LEVELS).roundToInt(), edgeWeight, 0, 0)
     }
 
     /** Makes room for [needed] rows of faces; true where that took a new, larger texture. */

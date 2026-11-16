@@ -44,12 +44,19 @@ object DocumentFormat {
         // A turn of a face first named the face whose shared edge it turns about; it names the line now.
         val turned = if (written < TURN_AXES) turnsAboutEdges(planed) as JsonObject else planed
         // A feature kept a colour for its volumes and its faces before version MATERIALS; each is a material of that base.
-        val read = if (written < MATERIALS) materialsOf(turned) as JsonObject else turned
-        val document = if (written < PARTS) {
-            Document.of(json.decodeFromJsonElement(Part.serializer(), JsonObject(read - VERSION_KEY - FORMAT_KEY)))
+        val coloured = if (written < MATERIALS) materialsOf(turned) as JsonObject else turned
+        // Volumes were moved by move elements before version PLACEMENTS; each stands where its maker's placement says now.
+        val read = if (written < PLACEMENTS) MovesFolded.of(coloured) else coloured
+        // An instance was a feature of its own before version LINKED; it is an element linked to its source now.
+        val instances = if (written < LINKED) OldInstances.taken(read) else null
+        val unlinked = instances?.json ?: read
+        val decoded = if (written < PARTS) {
+            Document.of(json.decodeFromJsonElement(Part.serializer(), JsonObject(unlinked - VERSION_KEY - FORMAT_KEY)))
         } else {
-            json.decodeFromJsonElement(Document.serializer(), read)
+            json.decodeFromJsonElement(Document.serializer(), unlinked)
         }
+        val document =
+            instances?.let { decoded.copy(parts = decoded.parts.mapIndexed { index, part -> it.linked(index, part) }) } ?: decoded
         val features = document.parts.flatMap { it.features }
         val programs = features.filter { it.definition is CodeFeature }.takeIf { written < SCRIPTS }.orEmpty()
         require(programs.isEmpty()) {
@@ -57,8 +64,8 @@ object DocumentFormat {
                 "which format version $SCRIPTS replaced with Kotlin scripts; they have to be written again as scripts"
         }
         val scripted = if (ScriptTypeNames.renames(written)) document.withScripts { ScriptTypeNames.renamed(it, written) } else document
-        // An element saved before Add all kept its volumes apart, and goes on doing so.
-        val typed = if (written < JOIN_ALL) scripted.copy(parts = scripted.parts.map { it.withElementsApart() }) else scripted
+        // An element saved before Combine children kept its volumes apart, and goes on doing so.
+        val typed = if (written < COMBINE_CHILDREN) scripted.copy(parts = scripted.parts.map { it.withElementsApart() }) else scripted
         // A document never shows fewer places than the fewest a document may set, whatever a file says (report 353).
         return typed.copy(version = Document.VERSION, decimals = typed.decimals.coerceIn(Document.DECIMALS, Document.MOST_DECIMALS))
     }
@@ -158,8 +165,14 @@ object DocumentFormat {
     /** The version whose features keep materials where they kept colours. */
     private const val MATERIALS = 70
 
+    /** The version whose instances are elements linked to their source. */
+    private const val LINKED = 83
+
     /** The version whose elements add their volumes together, unless turned off. */
-    private const val JOIN_ALL = 71
+    private const val COMBINE_CHILDREN = 71
+
+    /** The version whose volumes stand where their maker's placement puts them, with no move elements. */
+    private const val PLACEMENTS = 82
 
     private const val DEFINITION = "definition"
     private const val COLOUR = "colour"

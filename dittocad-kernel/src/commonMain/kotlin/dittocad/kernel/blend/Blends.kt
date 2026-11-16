@@ -99,9 +99,11 @@ object Blends {
      * The blend swept along its edges, their ends moved to make room for it; where that cannot be made, as a blend that
      * takes the whole of an edge beside it, the blend cut away from the body instead. What the sweep said stands where
      * the cut does not apply either, unless an edge turns round a corner tighter than the blend: then that is why, and
-     * it is said of that edge ([tightCorner]). Where the cut applies, carrying the blend past such corners, and cannot
-     * be made, what the cut ran into is said, and where: the corners are not what stopped it. A cut that leaves nothing
-     * of the body is refused as that.
+     * it is said of that edge ([tightCorner]). So it does where the cut applies and cannot be made, unless the blend's
+     * size is what was refused: the size the sweep fits is no limit of the cut's, which carries a blend past the edges
+     * beside it and on to where it meets the next blend, so what the cut ran into is said then, and where. The size
+     * the sweep fits is still what to use, where the cut names none. A cut that leaves nothing of the body is refused
+     * as that.
      */
     private fun blended(body: Body, edges: List<Edge>, section: Section, name: String, tolerance: Tolerance): Body {
         val swept = outcomeOf { BlendBuild(body, edges, section, name, tolerance).result() }
@@ -116,7 +118,9 @@ object Blends {
                 edges.take(1).map { it.midpoint },
                 remedy = "use a smaller ${section.noun}",
             )
-            is Outcome.Failed -> throw FailureException(if (tight == null) refused else made.failure)
+            is Outcome.Failed -> throw FailureException(
+                if (refused.kind == FailureKind.INVALID_INPUT) made.failure.let { it.copy(fix = it.fix ?: refused.fix) } else refused,
+            )
         }
     }
 

@@ -105,10 +105,10 @@ object StepDocuments {
             null -> null
         }
         val name = file.substringBeforeLast('.')
-        // An assembly opens as other systems open one, each product a part of its own (StepAssemblies); one product as a
-        // part, each solid where the file puts it, a volume of its own named as the file names it.
-        val uses = StepSplit.of(parsed, name, tasks)
-        return OpenedStep(assemblyOf(uses, file) ?: Document.of(partOf(uses, file, name)), notice)
+        // Each solid where the file puts it, a volume of its own named as the file names it; several are held together in
+        // an element named after the file, and each use of a sub-assembly in an element of its own inside the one that
+        // uses it. An assembly opened as a part for each product (assemblyOf) waits on documents of many parts drawing fast.
+        return OpenedStep(Document.of(partOf(StepSplit.of(parsed, name, tasks), file, name)), notice)
     }
 
     /** The part of [uses] of the solids of [file], named [name]: each a volume of its own, in the elements nesting them. */

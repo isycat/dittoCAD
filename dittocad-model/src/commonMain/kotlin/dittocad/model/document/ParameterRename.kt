@@ -69,8 +69,20 @@ private class Rename(private val from: String, private val to: String, private v
     fun part(part: Part) = part.copy(
         parameters = part.parameters.map { parameter(it, named = false) },
         origin = all(part.origin),
-        elements = part.elements.map { it.copy(origin = all(it.origin)) },
-        features = part.features.map { feature -> feature.copy(definition = definition(feature.name, feature.definition)) },
+        elements = part.elements.map {
+            it.copy(origin = all(it.origin), link = it.link?.let { link -> link.copy(angles = all(link.angles)) })
+        },
+        features = part.features.map { feature ->
+            feature.copy(definition = definition(feature.name, feature.definition), placement = feature.placement?.let(::placement))
+        },
+    )
+
+    private fun placement(placement: VolumePlacement): VolumePlacement = placement.copy(
+        by = all(placement.by),
+        pivot = all(placement.pivot),
+        angle = maths(placement.angle),
+        scale = maths(placement.scale),
+        about = (placement.about as? TurnAxis.Principal)?.let { it.copy(origin = all(it.origin)) } ?: placement.about,
     )
 
     private fun definition(name: String, definition: FeatureDefinition): FeatureDefinition = when (definition) {
@@ -80,14 +92,9 @@ private class Rename(private val from: String, private val to: String, private v
             origin = all(definition.origin),
         )
         is CodeFeature -> definition.copy(source = script(name, definition.source), origin = all(definition.origin))
+        is SphereFeature -> definition.copy(radius = maths(definition.radius), origin = all(definition.origin))
         is FaceMoveFeature -> definition.copy(distance = maths(definition.distance))
         is FaceConstraintFeature -> definition.copy(distance = maths(definition.distance))
-        is MoveFeature -> definition.copy(
-            by = all(definition.by),
-            pivot = all(definition.pivot),
-            angle = maths(definition.angle),
-            about = (definition.about as? TurnAxis.Principal)?.let { it.copy(origin = all(it.origin)) } ?: definition.about,
-        )
         is FaceTurnFeature -> definition.copy(
             angle = maths(definition.angle),
             about = (definition.about as? TurnAxis.Principal)?.let { it.copy(origin = all(it.origin)) } ?: definition.about,
@@ -98,7 +105,6 @@ private class Rename(private val from: String, private val to: String, private v
             across = definition.across?.let { it.copy(spacing = maths(it.spacing), count = maths(it.count)) },
         )
         is MirrorFeature -> definition.copy(plane = plane(definition.plane))
-        is InstanceFeature -> definition.copy(origin = all(definition.origin), angles = all(definition.angles))
         is RevolveFeature -> definition.copy(profile = profile(definition.profile), angle = maths(definition.angle))
         is SweepFeature -> definition.copy(profile = profile(definition.profile))
         is ShellFeature -> definition.copy(thickness = maths(definition.thickness))
@@ -137,6 +143,7 @@ private class Rename(private val from: String, private val to: String, private v
         is Datum.ThroughPoints -> datum.copy(points = datum.points.map(::all))
         is Datum.OnFace -> datum.copy(origin = all(datum.origin))
         is Datum.Fixed -> datum.copy(origin = all(datum.origin))
+        is Datum.OnAxis, is Datum.FixedLine -> datum
     }
 
     private fun sketch(sketch: SketchDefinition): SketchDefinition = sketch.copy(

@@ -93,6 +93,7 @@ class ConstraintBothOrdersTest {
         Triple(ConstraintKind.COINCIDENT, listOf(endA, startB), SketchConstraint.Coincident::class),
         Triple(ConstraintKind.TANGENT, listOf(lineA, circleC), SketchConstraint.Tangent::class),
         Triple(ConstraintKind.ON_CURVE, listOf(endB, circleC), SketchConstraint.OnCurve::class),
+        Triple(ConstraintKind.MIDPOINT, listOf(startB, lineA), SketchConstraint.Midpoint::class),
         Triple(ConstraintKind.FIXED, listOf(startA), SketchConstraint.Fixed::class),
         Triple(ConstraintKind.DIMENSION, listOf(startA, endB), SketchConstraint.Distance::class),
     )

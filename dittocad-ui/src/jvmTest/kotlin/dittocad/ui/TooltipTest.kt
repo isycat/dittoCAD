@@ -1,7 +1,10 @@
 package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -19,7 +22,7 @@ class TooltipTest {
         session.view.select(Selection.Feature(FeatureId("F3")))
         waitForIdle()
         onNode(hasText("Cut")).assertDoesNotExist()
-        onNode(hasContentDescription("Cut") and !hasTestTag(VOLUME_ROW)).performMouseInput { moveTo(Offset(CORNER, CORNER)) }
+        onNode(hasContentDescription("Cut") and !hasTestTag(VOLUME_ROW) and !isButton).performMouseInput { moveTo(Offset(CORNER, CORNER)) }
         mainClock.advanceTimeBy(WAIT)
         waitForIdle()
         onNode(hasText("Cut")).assertExists()
@@ -30,3 +33,6 @@ class TooltipTest {
         const val WAIT = 1_000L
     }
 }
+
+// The operation's pill, not the Cut tool's button among the selection's tools, which shares its name.
+private val isButton = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)

@@ -3,6 +3,7 @@ package dittocad.desktop
 import androidx.compose.runtime.withFrameNanos
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.FeatureId
+import dittocad.render.SurfaceAsked
 import dittocad.ui.Session
 import dittocad.ui.Tab
 import dittocad.ui.Workspace
@@ -70,7 +71,14 @@ private const val LOW_SHARE = 0.99
  * and never takes the keyboard. The frames the GPU showed are printed
  * each second, with the longest wait between two (dittocad.frameStats).
  */
-internal suspend fun orbitCheck(workspace: Workspace, seconds: Int, window: Frame, warmed: () -> Boolean) {
+internal suspend fun orbitCheck(
+    workspace: Workspace,
+    seconds: Int,
+    window: Frame,
+    surface: () -> SurfaceCounts = { SurfaceCounts(0, 0) },
+    warmed: () -> Boolean,
+) {
+    surfaceNow = surface
     val limit = seconds * NANOS_IN_SECOND
     // A large file takes long to open: its frames are measured until it has, and what it evaluates has settled.
     val opened = System.nanoTime()
@@ -193,23 +201,40 @@ private suspend fun paced(name: String, nanos: Long, each: (Int) -> Unit): Int {
 private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Boolean): Int {
     val took = ArrayList<Long>()
     var last = System.nanoTime()
+    val surfaceBefore = surfaceNow()
+    // When the slowest frame ended, by the clock: what a recording of the run is searched at.
+    var worst = 0L to java.time.LocalTime.now()
     while (more()) {
         withFrameNanos { each(took.size) }
         val now = System.nanoTime()
         took += now - last
+        if (now - last > worst.first) worst = now - last to java.time.LocalTime.now()
         last = now
     }
     if (took.isEmpty()) return 0
     // When it ended, by the clock: what a recording of the run is cut by.
     val ended = java.time.LocalTime.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS)
     val sorted = took.sorted()
+    val worstEnded = worst.second.truncatedTo(java.time.temporal.ChronoUnit.MILLIS)
+    val surface = surfaceNow()
     val millis = { nanos: Long -> "%.1f".format(nanos / NANOS_IN_MILLI) }
     val late = took.count { it / NANOS_IN_MILLI > LATE_MILLIS }
     val seconds = took.sum().toDouble() / NANOS_IN_SECOND
     println(
         "orbit check, $name: ${took.size} window frames in ${"%.1f".format(seconds)} s, ${(took.size / seconds).toInt()} a second; " +
             "a frame took ${millis(sorted[sorted.size / 2])} ms in the middle, ${millis(sorted[(sorted.size * LOW_SHARE).toInt()])} ms " +
-            "for the slowest 1%, ${millis(sorted.last())} ms at worst; $late over ${LATE_MILLIS.toInt()} ms; ended $ended",
+            "for the slowest 1%, ${millis(sorted.last())} ms at worst, ending $worstEnded; $late over ${LATE_MILLIS.toInt()} ms; " +
+            "ended $ended; the model's surface presented ${surface.presented - surfaceBefore.presented} frames, " +
+            "skipped ${surface.skipped - surfaceBefore.skipped}; its surface was ${surface.asked - surfaceBefore.asked}",
     )
     return took.size
 }
+
+/**
+ * How many frames the model's own surface has presented, how many it was given but skipped, and what asking it for
+ * their textures came to, since it was made.
+ */
+internal class SurfaceCounts(val presented: Int, val skipped: Int, val asked: SurfaceAsked = SurfaceAsked())
+
+// The model surface's counts as the check runs: none where the model is not drawn on a surface of its own.
+private var surfaceNow: () -> SurfaceCounts = { SurfaceCounts(0, 0) }

@@ -51,6 +51,9 @@ val Included = Color(0xFF9FD9A8)
 /** The colour of construction geometry's icons: planes, lines, rays and points. */
 val Constructing = Color(0xFFDAAA3F)
 
+/** The colour of what cuts: a cutting plane while it is selected, as a cut's volume is drawn. */
+val CutRed = Color(0xFFDC5050)
+
 /** How round the corners of panels, fields and menus are. */
 val PanelCornerRadius = 12.dp
 

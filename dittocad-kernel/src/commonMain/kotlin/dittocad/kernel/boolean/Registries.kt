@@ -6,22 +6,43 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Vertex
+import kotlin.math.abs
 import kotlin.math.floor
 
-/** Vertices unified by position: asking for a point within tolerance of a known vertex gives that vertex. */
+/**
+ * Vertices unified by position: asking for a point within tolerance of a known vertex gives that vertex. They are kept
+ * by the cell of a grid they lie in, and a point is looked for in its own cell and those beyond the sides it lies within
+ * reach of, most often its own alone: [looked] counts the cells.
+ */
 internal class VertexTable(private val tolerance: Tolerance) {
-    private val cells = HashMap<Triple<Long, Long, Long>, MutableList<Vertex>>()
+    private data class Cell(val x: Long, val y: Long, val z: Long)
+
+    private val cells = HashMap<Cell, MutableList<Vertex>>()
     private val cellSize = tolerance.linear * CELLS_PER_TOLERANCE
 
-    private fun cellOf(p: Vec3) = Triple(floor(p.x / cellSize).toLong(), floor(p.y / cellSize).toLong(), floor(p.z / cellSize).toLong())
+    /** How many cells have been looked in for a vertex: the work done with this. */
+    var looked = 0L
+        private set
 
-    /** The known vertex nearest [p] within [reach] of it, which is the tolerance or less. */
+    private fun cellOf(p: Vec3) = Cell(floor(p.x / cellSize).toLong(), floor(p.y / cellSize).toLong(), floor(p.z / cellSize).toLong())
+
+    /**
+     * The cells along one axis that may hold a point within [reach] of [at]: its own, and the one beyond each side of
+     * it that [at] lies within [reach] of, or so near that as the rounding of its place among the cells leaves open.
+     */
+    private fun along(at: Double, reach: Double): LongRange {
+        val place = at / cellSize
+        val own = floor(place)
+        val near = reach / cellSize + SLACK + abs(place) * ROUNDING
+        return (if (place - own <= near) own - 1 else own).toLong()..(if (own + 1 - place <= near) own + 1 else own).toLong()
+    }
+
+    /** The known vertex nearest [p] within [reach] of it, which is the tolerance or less: the first found of those as near. */
     fun find(p: Vec3, reach: Double = tolerance.linear): Vertex? {
-        val (x, y, z) = cellOf(p)
-        return NEIGHBOURS.asSequence()
-            .flatMap { (dx, dy, dz) -> cells[Triple(x + dx, y + dy, z + dz)].orEmpty() }
-            .filter { it.position.distanceTo(p) <= reach }
-            .minByOrNull { it.position.distanceTo(p) }
+        val (ys, zs) = along(p.y, reach) to along(p.z, reach)
+        val near = along(p.x, reach).flatMap { x -> ys.flatMap { y -> zs.map { z -> Cell(x, y, z) } } }
+        looked += near.size
+        return near.flatMap { cells[it].orEmpty() }.filter { it.position.distanceTo(p) <= reach }.minByOrNull { it.position.distanceTo(p) }
     }
 
     /** The known vertex at [p], or a new one there. */
@@ -36,9 +57,12 @@ internal class VertexTable(private val tolerance: Tolerance) {
 
     private companion object {
         const val CELLS_PER_TOLERANCE = 4.0
-        val NEIGHBOURS = (-1L..1L).flatMap { dx ->
-            (-1L..1L).flatMap { dy -> (-1L..1L).map { dz -> Triple(dx, dy, dz) } }
-        }
+
+        /** How much of a cell further than its reach a point is taken to be near a side of its cell. */
+        const val SLACK = 1.0 / 64.0
+
+        /** How far a place among the cells, a quotient of two doubles, may be out, as a share of itself: two roundings. */
+        const val ROUNDING = 4.5e-16
     }
 }
 

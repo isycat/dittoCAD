@@ -58,8 +58,11 @@ import com.isycat.compose.ui.AppTabItem
 import com.isycat.compose.ui.TabPlacement
 import kotlinx.coroutines.launch
 
-/** The switch that serves dittoCAD to MCP clients. */
+/** The switch that serves dittoCAD to MCP clients, what it is called, and what it says it does. */
 const val MCP_SWITCH = "mcp-switch"
+const val MCP_LABEL = "Let AI assistants use dittoCAD (MCP server)"
+const val MCP_CAPTION =
+    "Off by default. On, an MCP client such as Claude can run every dittoCAD command on the open documents, at the address below."
 
 /** Marks each command's row in the keys settings, and the place keys are pressed to bind them. */
 const val KEY_ROW = "key-row"
@@ -169,14 +172,15 @@ private fun GeneralSettings(workspace: Workspace) = SettingsColumn {
     if (workspace.mcp.possible) {
         Heading("MCP", Modifier.padding(top = 24.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Serve dittoCAD's tools to MCP clients", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Text(MCP_LABEL, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             Switch(
                 checked = workspace.mcp.serving,
                 onCheckedChange = workspace.mcp::serve,
                 modifier = Modifier.testTag(MCP_SWITCH),
             )
         }
-        workspace.mcp.address?.let { Caption(it) }
+        Caption(MCP_CAPTION)
+        workspace.mcp.address?.let { Caption("Address: $it") }
     }
     Heading("Panels", Modifier.padding(top = 24.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {

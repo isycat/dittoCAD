@@ -24,6 +24,7 @@ import dittocad.model.document.SketchDefinition
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.makerOf
+import dittocad.model.evaluation.sourceOf
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
@@ -233,8 +234,14 @@ class PartView(internal val session: Session) {
     /** The handle being held, and the size it sets now, while it is: shown heads-up and drawn as a dimension. */
     var dragging: LiveDrag? by mutableStateOf(null)
 
+    /** What a held move handle is snapped onto now, while it is: marked as what it is on. */
+    var draggedOnto: SnapTarget? by mutableStateOf(null)
+
     /** The move tool, while it is open: what it moves and the move it is making. */
     var tool: MoveTool? by mutableStateOf(null)
+
+    /** The cut tool, while it is open: what it cuts, and with what. */
+    var cut: CutTool? by mutableStateOf(null)
 
     // Where construction geometry showed when the handle held now was pressed.
     private var reachHeld: DatumReach? = null
@@ -471,7 +478,8 @@ class PartView(internal val session: Session) {
      */
     fun enter(element: ElementId?, operation: FeatureId? = null) = steps.taking {
         sketch.open(null)
-        editing = element
+        // An instance holds nothing of its own: going into it goes into its source, where an edit of it is made.
+        editing = element?.let { session.part.sourceOf(it) }
         this.operation = operation
         selection = opened()
         pointing = null

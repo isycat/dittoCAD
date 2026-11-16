@@ -158,6 +158,7 @@ private fun referencesOf(constraint: SketchConstraint): Pair<List<SketchPointId>
     is SketchConstraint.Perpendicular -> emptyList<SketchPointId>() to listOf(constraint.a, constraint.b)
     is SketchConstraint.Equal -> emptyList<SketchPointId>() to listOf(constraint.a, constraint.b)
     is SketchConstraint.OnCurve -> listOf(constraint.point) to listOf(constraint.curve)
+    is SketchConstraint.Midpoint -> listOf(constraint.point) to listOf(constraint.line)
     is SketchConstraint.Tangent -> emptyList<SketchPointId>() to listOf(constraint.line, constraint.curve)
     is SketchConstraint.Fixed -> listOf(constraint.point) to emptyList()
     is SketchConstraint.Distance -> listOf(constraint.a, constraint.b) to emptyList()

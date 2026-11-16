@@ -11,6 +11,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.scaled
 import dittocad.kernel.topology.transformed
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
@@ -18,13 +19,13 @@ import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureId
-import dittocad.model.document.MoveFeature
 import dittocad.model.document.Part
 import dittocad.model.document.TurnAxis
+import dittocad.model.document.VolumePlacement
 import kotlin.math.abs
 
 /**
- * Turns faces of [part] as their turn features ask, and volumes whole as moves do, about lines found on the bodies,
+ * Turns faces of [part] as their turn features ask, and volumes whole where their placement puts them, about lines found on the bodies,
  * among [datums] or, for a line along X, Y or Z, through its point, its coordinates as [measures] reads them from
  * [offset]; a turn that cannot be made is refused, saying why.
  */
@@ -73,23 +74,39 @@ internal class Turning(
     }
 
     /**
-     * The volumes among [bodies] that [definition] moves, each turned by its angle about its line, found among
-     * [linkable], and then carried by its lengths; refused where none of them is there.
+     * [made], the volumes one feature made, standing where [placement] puts them: each grown by its scale about its
+     * pivot, turned by its angle about its line, found among [made] as they were made or among [linkable], and then
+     * carried by its lengths; refused where one is grown that lies on a surface or a curve not yet grown in closed form.
      */
-    fun moved(definition: MoveFeature, bodies: Watched, linkable: Map<BodyId, Body>): Map<BodyId, Body> {
-        val moving = bodies.having("volumes it moves") { id, _ -> id in definition.bodies }
-        val angle = measures.angle(definition.angle, "angle")
-        if (moving.isEmpty()) {
-            refuse(Problem("none of the volumes it moves is there", remedy = "move volumes the part has, or delete the move"))
-        }
-        val (x, y, z) = definition.by.zip(listOf("x", "y", "z")) { expression, axis -> length(expression, "move $axis") }
+    fun placed(placement: VolumePlacement, made: Map<BodyId, Body>, linkable: Map<BodyId, Body>): Map<BodyId, Body> {
+        val angle = measures.angle(placement.angle, "angle")
+        val (x, y, z) = placement.by.zip(listOf("x", "y", "z")) { expression, axis -> length(expression, "move $axis") }
         val turn = if (angle == 0.0) {
             Transform.IDENTITY
         } else {
-            lineAbout(definition.about, linkable).let { line -> Transform.rotation(line.direction, angle, line.origin) }
+            lineAbout(placement.about, linkable + made).let { line -> Transform.rotation(line.direction, angle, line.origin) }
         }
         val motion = Transform.translation(Vec3(x, y, z)) after turn
-        return moving.mapValues { (_, body) -> body.transformed(motion) }
+        return scaled(placement, made).mapValues { (_, body) -> body.transformed(motion) }
+    }
+
+    /** [moving] grown by [placement]'s scale about its pivot; as they are where it is one. */
+    private fun scaled(placement: VolumePlacement, moving: Map<BodyId, Body>): Map<BodyId, Body> {
+        val factor = measures.number(placement.scale, "scale")
+        if (factor <= 0.0) {
+            refuse(Problem("a scale of ${placement.scale} turns the volumes inside out or to nothing", remedy = "scale by more than 0"))
+        }
+        if (factor == 1.0) return moving
+        val pivot = placement.pivot.zip(AXES) { expression, axis -> length(expression, "pivot $axis") }
+            .let { (x, y, z) -> offset + Vec3(x, y, z) }
+        return moving.mapValues { (id, body) ->
+            body.scaled(factor, pivot) ?: refuse(
+                Problem(
+                    "${Names.ofBody(part, id)} has blended or traced faces, which do not scale yet",
+                    remedy = "scale the volumes before they are blended, or scale what they are made from",
+                ),
+            )
+        }
     }
 
     /**
@@ -184,7 +201,8 @@ fun lineOfEdge(edge: EdgeReference, bodies: Map<BodyId, Body>): Line? = bodies.v
 fun axisOfFace(face: FaceReference, bodies: Map<BodyId, Body>): Line? =
     bodies.values.firstNotNullOfOrNull { body -> axisOf(body.named(FaceName(face.value))) }
 
-private fun axisOf(face: Face?): Line? = when (val round = face?.surface) {
+/** The axis of round [face], a cylinder's or a cone's; null for any other face. */
+internal fun axisOf(face: Face?): Line? = when (val round = face?.surface) {
     is Cylinder -> Line(round.frame.origin, round.frame.z)
     is Cone -> Line(round.frame.origin, round.frame.z)
     else -> null

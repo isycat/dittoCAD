@@ -13,23 +13,22 @@ import dittocad.model.evaluation.relinking
 import dittocad.model.evaluation.unlinked
 
 /** Whether [feature] follows other geometry: a sketch, a face or a construction plane, or what a handle of it was snapped to. */
-fun Session.isLinked(feature: FeatureId): Boolean =
-    has(feature) && (part.linksOf(feature).isNotEmpty() || snapLinked(feature) || isInstance(feature))
+fun Session.isLinked(feature: FeatureId): Boolean = has(feature) && (part.linksOf(feature).isNotEmpty() || snapLinked(feature))
 
 private fun Session.snapLinked(feature: FeatureId) = document.snapLinksOf(active, HandleOwner.Feature(feature)).isNotEmpty()
 
 /** Whether [feature] holds what it read through a link that was cut, and can follow it again. */
 fun Session.isFrozen(feature: FeatureId): Boolean = has(feature) && part.frozenOf(feature).isNotEmpty()
 
-/** Whether [element], or an element inside it, holds a feature that follows other geometry. */
-fun Session.hasLinks(element: ElementId): Boolean = inside(element).any(::isLinked)
+/** Whether [element] is an instance, or it or an element inside it holds a feature that follows other geometry. */
+fun Session.hasLinks(element: ElementId): Boolean = isInstance(element) || inside(element).any(::isLinked)
 
 /** Whether [feature]'s links can be cut now: what one of them reads is there, to be kept where it is. */
 fun Session.canUnlink(feature: FeatureId): Boolean =
-    canUnlinkInstance(feature) || snapLinked(feature) || (isLinked(feature) && part.unlinked(feature, evaluation) != null)
+    snapLinked(feature) || (isLinked(feature) && part.unlinked(feature, evaluation) != null)
 
 /** Whether a link of [element]'s, or of an element inside it, can be cut now. */
-fun Session.canUnlink(element: ElementId): Boolean = inside(element).any(::canUnlink)
+fun Session.canUnlink(element: ElementId): Boolean = canUnlinkInstance(element) || inside(element).any(::canUnlink)
 
 /** Whether a feature of [element]'s, or of an element inside it, holds a cut link it can follow again. */
 fun Session.canRelink(element: ElementId): Boolean = inside(element).any(::isFrozen)
@@ -43,17 +42,20 @@ private fun Session.inside(element: ElementId): List<FeatureId> {
 
 /**
  * Cuts [feature]'s links: it keeps what each reads now, where it is, and no longer follows it. A link whose geometry is
- * gone stays: there is nothing to keep. An instance becomes a copy of its element of its own.
+ * gone stays: there is nothing to keep.
  */
-fun Session.unlink(feature: FeatureId) = if (isInstance(feature)) {
-    unlinkInstance(feature)
-} else {
+fun Session.unlink(feature: FeatureId) =
     changeDocument(unsnapped(document.updatingPart(active) { part.unlinked(feature, evaluation) ?: it }, listOf(feature)))
-}
 
-/** Cuts the links of every feature in [element] and the elements inside it, each keeping what it reads now. */
-fun Session.unlink(element: ElementId) =
+/**
+ * Cuts the links of every feature in [element] and the elements inside it, each keeping what it reads now; an instance
+ * comes to hold a copy of its source of its own.
+ */
+fun Session.unlink(element: ElementId) = if (isInstance(element)) {
+    unlinkInstance(element)
+} else {
     changeDocument(unsnapped(document.updatingPart(active) { part.unlinked(element, evaluation) }, inside(element)))
+}
 
 /** [document] without the links made by snapping handles of [features]. */
 private fun Session.unsnapped(document: Document, features: List<FeatureId>): Document = features.fold(document) { next, feature ->

@@ -54,8 +54,9 @@ the distinction matters, never the everyday word.
 ## What making and changing does
 
 - **add**: puts a tool volume's space into the volumes it meets. Never "join", "union", "merge", "combine".
-- **add all**: a composite element's switch, on unless turned off: its volumes are added together wherever they meet, one
-  solid, as owner asked for. Off, each stays a volume of its own, as an imported file's solids do.
+- **combine children**: a composite element's switch, on unless turned off: its volumes are added together wherever they
+  meet, one solid. Off, each stays a volume of its own, as an imported file's solids do. The owner's name for it
+  (2026-11-16), and the one place "combine" is said; never "add all" or "join all".
 - **cut**: takes a tool volume's space out of the volumes it meets, whatever made the tool (an extrusion, a plane, a
   pushed face). A slice is a cut with a plane, not a different thing. Never "subtract", "difference", "remove material",
   "split" (for the act itself; the pieces it leaves are derived volumes).
@@ -69,14 +70,22 @@ the distinction matters, never the everyday word.
   Pushed inwards it is a **cut**. Never "press-pull", "pull", "push" as an element's name (report 283).
 - **fillet**: a rounded edge; **chamfer**: a bevelled edge; **blend** is the code's word for both and never shown.
 - **shell**: a volume hollowed to a wall thickness. **draft**: faces tilted by an angle.
-- **pattern**: copies placed along a line, round an axis or along a path. **mirror**: a copy reflected in a plane.
+- **pattern**: copies placed along a line, round an axis or along a path; along a line in two **directions**, a grid.
+  **mirror**: a copy reflected in a plane.
+- **instance**: an element linked to another, its source, and placed: it stands for everything the source holds, its
+  elements and features however deep, every volume the same as the source's but for where it stands, and an edit made on
+  it is made on the source. Never a kind of its own: an instance is an element, as its source is, marked as linked. **Unlink** makes it hold a copy of its own. Never
+  "clone", "reference", "linked copy".
 - **move**: changing where something is placed, by the move handle or its placement. Never "transform", "translate".
+  A move is no element: it changes the **placement**, where the volumes a feature makes stand, a value of that feature.
+- **scale**: growing or shrinking volumes the same every way about the pivot, by a factor; part of a move. Never
+  "resize", "stretch".
 - **snap**: a drag landing exactly on something; it may make a link.
 - **snap action**: anything that brings one thing exactly onto another, a snap by a drag or by picks (point to point
   with the move tool, a handle clicked and then a target); each offers to make a link afterwards. Setting a pivot is no
   snap action: the pivot is no element, so nothing is offered.
 - **point to point**: a move from one point picked to another, the first point landing on the second; a snap action.
-- **pivot**: where the move tool's handle stands, what it rotates about; set with Set pivot. Not an element.
+- **pivot**: where the move tool's handle stands, what it rotates and scales about; set with Set pivot. Not an element.
 - **unlink**: ending a link, leaving the thing where it is.
 - **dissolve**: putting a composite element's children in its place.
 - **convert**: giving an element its other form: **Convert to code** writes the script that declares the same volume,

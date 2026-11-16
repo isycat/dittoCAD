@@ -18,9 +18,7 @@ import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ImportedFeature
-import dittocad.model.document.InstanceFeature
 import dittocad.model.document.MirrorFeature
-import dittocad.model.document.MoveFeature
 import dittocad.model.document.Part
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
@@ -31,6 +29,7 @@ import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
+import dittocad.model.document.SphereFeature
 import dittocad.model.document.SweepFeature
 
 /**
@@ -40,16 +39,8 @@ import dittocad.model.document.SweepFeature
  */
 fun originHandlesOf(feature: Feature, parameters: Map<String, Quantity>, scope: Vec3 = Vec3.ZERO): List<Handle> =
     originOf(feature.definition)?.let { written ->
-        val from = pivotOf(feature.definition, parameters)?.let { scope + it } ?: return emptyList()
-        moveHandleOf(written, parameters, from, movingAxesOf(feature.definition)) { Target.Origin(it) }
+        moveHandleOf(written, parameters, scope, movingAxesOf(feature.definition)) { Target.Origin(it) }
     }.orEmpty()
-
-/**
- * Where [definition]'s origin is measured from in its scope: a move's pivot, which its handle stands on before it
- * carries it; nothing for anything else, whose origin is where it stands. Null where a coordinate is no length.
- */
-private fun pivotOf(definition: FeatureDefinition, parameters: Map<String, Quantity>): Vec3? =
-    (definition as? MoveFeature)?.pivot?.map { lengthOf(it, parameters) ?: return null }?.let { Vec3(it[0], it[1], it[2]) } ?: Vec3.ZERO
 
 /** The move handle of [element], its origin [written] from where what holds it stands, [scope]. */
 fun elementHandlesOf(element: Element, parameters: Map<String, Quantity>, scope: Vec3): List<Handle> =
@@ -70,6 +61,7 @@ fun moveHandleOf(
     parameters: Map<String, Quantity>,
     scope: Vec3,
     axes: List<Int> = (0 until AXIS_COUNT).toList(),
+    names: List<String> = HandleName.ORIGIN,
     target: (Int) -> Target,
 ): List<Handle> {
     val values = written.map { lengthOf(it, parameters) ?: return emptyList() }
@@ -78,7 +70,7 @@ fun moveHandleOf(
     return axes.map { axis ->
         val term = termOf(target(axis), written[axis], parameters, 1.0)
         val moves = term?.let { Moves.Numbers(listOf(it)) } ?: Moves.Not(FORMULA)
-        Handle(HandleName.ORIGIN[axis], at, directions[axis], values[axis], moves, free = true, gizmoAxis = axis)
+        Handle(names[axis], at, directions[axis], values[axis], moves, free = true, gizmoAxis = axis)
     }
 }
 
@@ -143,20 +135,18 @@ fun originOf(definition: FeatureDefinition): List<String>? = when (definition) {
     // A plane through three points moves by all three, and one on a face by its point in the face's axes: neither has one
     // origin in the world to move.
     is ConstructionFeature -> definition.datum.takeIf {
-        it !is Datum.ThroughPoints && it !is Datum.OnFace && it !is Datum.Fixed
+        it !is Datum.ThroughPoints && it.lyingOn == null && it !is Datum.Fixed && it !is Datum.FixedLine
     }?.origin
     // A script's volumes stand at its origin, the script's own zero; an imported solid where its file puts it, moved by its origin.
     is CodeFeature -> definition.origin
+    is SphereFeature -> definition.origin
     is ImportedFeature -> definition.origin
-    // An instance stands moved by its origin from where its element stands.
-    is InstanceFeature -> definition.origin
     // A draft's neutral plane, a pattern's centre, a principal plane a mirror or a cut names: each stands at its origin.
     is DraftFeature -> definition.origin
-    is PatternFeature -> (definition.placement as? Placement.Around)?.origin
+    // A pattern round a line the model gives stands where that line is, with no origin of its own.
+    is PatternFeature -> (definition.placement as? Placement.Around)?.takeIf { it.about == null }?.origin
     is MirrorFeature -> (definition.plane as? PlaneReference.Principal)?.origin
     is PlaneCutFeature -> (definition.plane as? PlaneReference.Principal)?.origin
-    // A move's handle carries what it moves, from its pivot.
-    is MoveFeature -> definition.by
     is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature, is BlendFeature, is RevolveFeature, is ShellFeature,
     is SweepFeature, is FaceDeleteFeature,
     -> null

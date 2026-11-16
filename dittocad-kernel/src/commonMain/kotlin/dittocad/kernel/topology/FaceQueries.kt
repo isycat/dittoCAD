@@ -16,6 +16,7 @@ import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.MitreSeam
 import dittocad.kernel.geometry.NormalFoot
+import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Parabola
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
@@ -33,10 +34,12 @@ import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.chords
 import dittocad.kernel.geometry.ends
 import dittocad.kernel.geometry.monotoneRoot
+import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -45,12 +48,24 @@ import kotlin.math.max
 import kotlin.math.round
 import kotlin.math.roundToInt
 
+/** How many edges have been asked where they cross a scan across their face: work, counted and never timed. */
+internal object ScanWork {
+    @Volatile
+    var edges = 0L
+        private set
+
+    fun count() {
+        edges++
+    }
+}
+
 /**
  * Heights along [scan] where this loop's edges cross it, by the half-open rule: a crossing is a sign change of the
  * offset from the scan's plane, with a shared vertex judged once by its stored position, so a scan through a vertex or
  * along an edge counts exactly as one moved infinitesimally to its positive side.
  */
 internal fun Edge.crossings(scan: Scan): List<Double> {
+    ScanWork.count()
     val parameters = listOf(start) + extremes(scan.normal) + end
     val offsets = parameters.mapIndexed { index, t ->
         scan.offset(
@@ -96,6 +111,7 @@ internal fun Face.boxFrom(rim: Aabb): Aabb = when (val shape = surface) {
     is Cone -> swollen(rim, shape.ends().map { it.point })
     // It may swell beyond its edges anywhere, within its control points' hull; a file's edges may lie past its border, outside that.
     is BSplineSurface -> rim.union(shape.box)
+    is OffsetSurface -> rim.union(shape.box)
     is Sphere -> swollen(rim, AXES.flatMap { listOf(shape.frame.origin + it * shape.radius, shape.frame.origin - it * shape.radius) })
     is Torus -> swollen(rim, AXES.flatMap(shape::turningPoints))
 }
@@ -106,7 +122,7 @@ internal fun Face.boxFrom(rim: Aabb): Aabb = when (val shape = surface) {
  */
 internal val Face.extent: Aabb
     get() = when (val shape = surface) {
-        is Plane, is Cylinder, is Cone, is Ruled, is Sphere, is Torus, is BSplineSurface -> bounds
+        is Plane, is Cylinder, is Cone, is Ruled, is Sphere, is Torus, is BSplineSurface, is OffsetSurface -> bounds
         is Pipe -> {
             val widest = edges.flatMap { edge -> listOf(edge.start, edge.end, (edge.start + edge.end) / 2).map(edge.curve::point) }
                 .maxOf { shape.radiusAt(shape.spine.parameter(it)) }
@@ -122,7 +138,7 @@ internal val Face.extent: Aabb
  * passes through the points it was fitted to, where its pieces meet, and lies furthest from the surface between them.
  * A file's line a few degrees of a micron askew of its wall lies furthest off at its ends, nothing at its middle.
  */
-internal fun straysOf(face: Face): Map<Edge, Double> = if (face.surface is BSplineSurface) {
+internal fun straysOf(face: Face): Map<Edge, Double> = if (face.surface.splineBase != null) {
     face.rim.strays
 } else {
     face.edges.associateWith { edge ->
@@ -194,20 +210,33 @@ internal fun Face.holds(p: Vec3, tolerance: Tolerance): Boolean {
     val uv = surface.parameters(p)
     // A set-back corner's face is its whole patch.
     (surface as? SetbackPatch)?.let { return it.inside(uv) }
-    if (surface is BSplineSurface) {
+    if (surface.splineBase != null) {
         // A curve traced along one smooth piece of it runs on past a crease, off the surface: no point of that is in the face.
         val onSurface = surface.point(uv).distanceTo(p) <= tolerance.linear * OFF_SURFACE
-        return onSurface && rim.crossings(uv.x).count { it > uv.y } % 2 == 1
+        // Counted the way the face's boundary lets a line leave it: down, from a dome whose pole is the top of its patch.
+        return onSurface && rim.crossings(uv.x).count { if (rim.heldAbove) it < uv.y else it > uv.y } % 2 == 1
     }
     val scan = surface.scan(surface.scanLevel(uv))
     val height = scan.height(p)
     // A cone's scan is one of its lines, which ends at its apex: the edges are counted the way it runs on without end.
     val apex = (surface as? Cone)?.ends()?.singleOrNull()?.let { scan.height(it.point) }
-    val up = apex == null || apex < height
+    // A sphere's scan is a meridian, which ends at both poles: the edges are counted towards the one the face does not hold.
+    val up = if (surface is Sphere) heldPole()?.highest != true else apex == null || apex < height
     val beyond = edges.filterNot { scan.clears(it.bounds, tolerance.linear) }.sumOf { edge ->
         edge.crossings(scan).count { if (up) it > height else it < height }
     }
     return beyond % 2 == 1
+}
+
+/**
+ * The pole of a sphere the face holds where its loops run round the sphere, as a dome's rim does: the north pole
+ * where they run round it the way u rises with the face above them, the south pole the other way. Null where they
+ * do not run round it, or on any other surface.
+ */
+private fun Face.heldPole(): Closing? {
+    if (surface !is Sphere) return null
+    val turns = rim.closes.sumOf { it.second } * (if (forward) 1 else -1)
+    return surface.ends().singleOrNull { turns != 0 && it.highest == (turns > 0) }
 }
 
 /**
@@ -216,14 +245,17 @@ internal fun Face.holds(p: Vec3, tolerance: Tolerance): Boolean {
  */
 internal fun Face.interiorPoints(): List<Vec3> {
     (surface as? SetbackPatch)?.let { return it.interior() }
-    if (surface is BSplineSurface) return rim.interior()
+    if (surface.splineBase != null) return rim.interior()
     val (low, high) = scanRange()
     return LEVEL_ORDER.flatMap { fraction ->
         val scan = surface.scan(low + (high - low) * fraction)
-        val crossings = edges.flatMap { it.crossings(scan) }
+        // An edge whose box the scan passes clear of crosses it nowhere: a face of many holes is cut by a scan through few.
+        val crossings = edges.filterNot { scan.clears(it.bounds, Tolerance.DEFAULT.linear) }.flatMap { it.crossings(scan) }
         // A scan that crosses the boundary an odd number of times runs out of the face at a point the surface closes
         // to, as a cone's apex the face holds.
-        val closed = surface.ends().map { scan.height(it.point) }.takeIf { crossings.size % 2 == 1 }.orEmpty()
+        val closed = (heldPole()?.let(::listOf) ?: surface.ends()).map {
+            scan.height(it.point)
+        }.takeIf { crossings.size % 2 == 1 }.orEmpty()
         chordPoints(crossings + closed.take(1), scan::pointAt)
     }.sortedByDescending { it.first }.map { it.second }
 }
@@ -245,7 +277,13 @@ private fun chordPoints(crossings: List<Double>, pointAt: (Double) -> Vec3): Lis
  * closed exactly: an edge starts at the parameters the edge before it ended at, and the last ends where the first
  * began, so a line through a vertex, as one along a seam the vertex lies on, is crossed there once and not twice or never.
  */
-internal class ParameterRim(private val surface: Surface, private val pieces: List<Piece>, private val drawn: List<Drawn>) {
+internal class ParameterRim(
+    private val surface: Surface,
+    private val pieces: List<Piece>,
+    private val drawn: List<Drawn>,
+    /** The v of the side of the surface that closes to a point and that the face holds, where it holds one ([heldSide]). */
+    val held: Double? = null,
+) {
     /** A piece of an edge from [start] to [end] in parameters; the last of a loop on a surface that repeats ends [closing] its loop. */
     class Piece(val curve: Curve, val from: Double, val to: Double, val start: Vec2, val end: Vec2, val closing: LoopEnd? = null)
 
@@ -264,8 +302,14 @@ internal class ParameterRim(private val surface: Surface, private val pieces: Li
     /** Where a loop closes: at the u its [first] piece began at, whole [turns] of the surface on. */
     class LoopEnd(val first: Double, val turns: Int)
 
-    /** The area the boundary encloses in the surface's parameters, `-∮ v du` along its pieces as they are drawn. */
-    val area: Double get() = -pieces.sumOf { (it.start.y + it.end.y) * (it.end.x - it.start.x) / 2 }
+    /**
+     * The area the boundary encloses in the surface's parameters, `-∮ v du` along its pieces as they are drawn, counted
+     * from the side the face holds where it holds one: a dome's rim alone runs once round at the bottom of the dome.
+     */
+    val area: Double get() = -pieces.sumOf { ((it.start.y + it.end.y) / 2 - (held ?: 0.0)) * (it.end.x - it.start.x) }
+
+    /** Whether the face holds the side of the surface its v rises to, so that a line up from a point leaves it there. */
+    val heldAbove: Boolean get() = held != null && held >= reach.second.y
 
     private val low = pieces.minOf { minOf(it.start.x, it.end.x) }
     private val high = pieces.maxOf { maxOf(it.start.x, it.end.x) }
@@ -328,18 +372,36 @@ internal class ParameterRim(private val surface: Surface, private val pieces: Li
         val span = surface.periodU?.let { minOf(it, high - low) } ?: (high - low)
         return LEVEL_ORDER.flatMap { fraction ->
             val u = low + span * fraction
-            chordPoints(crossings(u)) { v -> surface.point(Vec2(u, v)) }
+            chordPoints(crossings(u) + listOfNotNull(held)) { v -> surface.point(Vec2(u, v)) }
         }.sortedByDescending { it.first }.map { it.second }
     }
 
     companion object {
         fun of(face: Face): ParameterRim = face.loops.map { piecesOf(face, it) }.let { loops ->
-            ParameterRim(face.surface, loops.flatMap { it.first }, loops.flatMap { it.second })
+            val pieces = loops.flatMap { it.first }
+            ParameterRim(face.surface, pieces, loops.flatMap { it.second }, heldSide(face, pieces))
+        }
+
+        /**
+         * The v of the side of [face]'s B-spline patch that closes to a point, where the face's loops run round the patch
+         * on the whole and so hold that side, as a dome's rim holds its pole: the face lies on their left, above them
+         * where they run the way u rises on a face that faces as its surface does. Null where they run round it no whole
+         * turn, or that side does not close to a point.
+         */
+        private fun heldSide(face: Face, pieces: List<Piece>): Double? {
+            val patch = face.surface.splineBase ?: return null
+            val turns = pieces.sumOf { it.closing?.turns ?: 0 } * (if (face.forward) 1 else -1)
+            if (turns == 0) return null
+            val row = patch.net.map { if (turns > 0) it.last() else it.first() }
+            val side = if (turns > 0) patch.spanV.endInclusive else patch.spanV.start
+            return side.takeIf { row.all { it.distanceTo(row.first()) <= Tolerance.DEFAULT.linear } }
         }
 
         private fun piecesOf(face: Face, loop: Loop): Pair<List<Piece>, List<Drawn>> {
             val samples = loop.coedges.flatMap { coedge ->
-                val steps = coedge.edge.curve.polylineSteps(coedge.startParameter, coedge.endParameter)
+                // Gauged in no more pieces than an edge is drawn in: a file's rim of 1 399 control points running back and
+                // forth across a bore asked for 120 million, and the memory for them.
+                val steps = minOf(coedge.edge.curve.polylineSteps(coedge.startParameter, coedge.endParameter), MAX_POLYLINE_STEPS)
                 (0..steps).map { coedge to coedge.startParameter + (coedge.endParameter - coedge.startParameter) * it / steps }
             }
             val period = face.surface.periodU
@@ -391,7 +453,7 @@ private val LEVEL_ORDER = listOf(0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875, 0.
  * rings alike. It is read from a few points of each edge, at the cost of finding their parameters: on a B-spline
  * surface those its rim is drawn through, found once for both.
  */
-internal fun Face.parameterArea(): Double = (if (forward) 1.0 else -1.0) * if (surface is BSplineSurface) {
+internal fun Face.parameterArea(): Double = (if (forward) 1.0 else -1.0) * if (surface.splineBase != null) {
     rim.area
 } else {
     loops.sumOf { loop -> -loop.parameterPolyline(surface, forward).zipWithNext { a, b -> (a.y + b.y) * (b.x - a.x) / 2 }.sum() }

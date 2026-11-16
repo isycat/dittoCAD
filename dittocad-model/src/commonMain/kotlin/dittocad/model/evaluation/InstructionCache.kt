@@ -16,10 +16,13 @@ import dittocad.code.units.Quantity
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.ProfileLoop
+import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
@@ -112,6 +115,7 @@ internal class InstructionCache(private val tolerance: Tolerance) {
             is Solid.Revolution -> (solid.profile as? Profile.Sketched)?.let {
                 sketchRevolved(scope, solid, it, sketches(it.input), measure(solid.angle, Dimension.ANGLE, "angle", values))
             } ?: revolution(scope, solid, ::length) { measure(it, Dimension.ANGLE, "angle", values) }
+            is Solid.Sphere -> sphere(scope, solid, ::length)
             is Solid.Moved -> part(solid.solid).transformed(
                 Transform.translation(Vec3(length(solid.offset.x, "x"), length(solid.offset.y, "y"), length(solid.offset.z, "z"))),
             )
@@ -147,6 +151,21 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         // A negative distance sweeps the profile, where it is drawn, the other way along the normal.
         val start = if (distance >= 0.0) frame else frame.copy(origin = frame.origin + frame.z * distance)
         return kernel(null, Solids.extrude(profile, start, abs(distance), scope + solid.name, tolerance))
+    }
+
+    /** A ball turned from a half disc about the upright through its centre: two caps round the poles and the band between. */
+    private fun sphere(scope: String, solid: Solid.Sphere, length: (Expression, String) -> Double): Body {
+        val radius = length(solid.radius, "radius")
+        if (radius <= tolerance.linear) throw InstructionFailure("the radius '${solid.radius.toMaths()}' makes no ball")
+        val centre = Vec3(length(solid.centre.x, "x"), length(solid.centre.y, "y"), length(solid.centre.z, "z"))
+        val half = KernelProfile(
+            ProfileLoop.Path(
+                Vec2(0.0, -radius),
+                listOf(Segment.ArcTo(Vec2(0.0, radius), Vec2(0.0, 0.0), counterclockwise = true), Segment.LineTo(Vec2(0.0, -radius))),
+            ),
+        )
+        val frame = Frame(centre, Vec3.X, Vec3.Z)
+        return kernel(null, Solids.revolve(half, frame, Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0)), TWO_PI, scope + solid.name, tolerance))
     }
 
     /**

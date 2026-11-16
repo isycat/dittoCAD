@@ -83,4 +83,49 @@ class NoTextureFrameTest {
         assertTrue(view.presentedLast, "the frame is drawn into the texture given the second time")
         assertEquals(skippedBefore, view.framesSkipped, "no frame is left undrawn")
     }
+
+    /**
+     * A surface out of date at a size it has kept, as a window's is once it has gone to another screen, is configured
+     * again and gives its texture in the same frame: the frame is not left to be shown again later.
+     */
+    @Test
+    fun aSurfaceOutOfDateAtTheSizeItHasIsConfiguredAgainAndDrawnInTheSameFrame() {
+        val view = OffscreenView()
+        view.drawOnly(frame(0))
+        val before = view.surfaceAsked
+        Offscreen.window.window.refuseTextures(1)
+        view.drawAsSized(frame(1))
+        val since = view.surfaceAsked - before
+        assertTrue(view.presentedLast, "the frame is presented")
+        assertEquals(listOf(2, 1, 0, 1), listOf(since.asked, since.outOfDate, since.late, since.configuredAgain), "$since")
+    }
+
+    /**
+     * A surface late with its texture has been waited on for as long as the GPU's library waits, a second on Vulkan:
+     * it is asked once in a frame, never again at once, which waited as long again and kept a model's first picture
+     * back for seconds (the pace check of 2026-11-16: the first frame 4.4 s into the first turn after opening, the
+     * frames' thread found asking the surface). It is configured again before the next frame, which is then drawn.
+     */
+    @Test
+    fun aSurfaceLateWithItsTextureIsAskedOnceInAFrameAndConfiguredAgainBeforeTheNext() {
+        val view = OffscreenView()
+        view.drawOnly(frame(0))
+        val window = Offscreen.window.window
+        val before = view.surfaceAsked
+        val skippedBefore = view.framesSkipped
+        // Late for longer than one frame: asked twice in that frame, it would be late twice.
+        window.delayTextures(2)
+        view.drawAsSized(frame(1))
+        val late = view.surfaceAsked - before
+        assertFalse(view.presentedLast, "the frame is left undrawn")
+        assertEquals(listOf(1, 0, 1, 0), listOf(late.asked, late.outOfDate, late.late, late.configuredAgain), "one ask: $late")
+        window.delayTextures(0)
+        view.drawAsSized(frame(2))
+        val after = view.surfaceAsked - before
+        assertTrue(view.presentedLast, "the next frame is drawn")
+        assertEquals(listOf(2, 0, 1, 1), listOf(after.asked, after.outOfDate, after.late, after.configuredAgain), "$after")
+        assertEquals(1, view.framesSkipped - skippedBefore, "one frame was left undrawn, and no other")
+        view.drawAsSized(frame(3))
+        assertEquals(1, (view.surfaceAsked - before).configuredAgain, "a surface that gives its texture is left as it is")
+    }
 }

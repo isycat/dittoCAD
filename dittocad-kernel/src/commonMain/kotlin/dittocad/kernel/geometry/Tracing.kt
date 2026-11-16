@@ -138,6 +138,7 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
     private val a = meeting.first
     private val b = meeting.second
     private val smallest = region.size.length * SMALLEST_CELL
+    private val closing = region.size.length * CLOSING_CELL
     private val margin = region.size.length * PAST_BORDER
     private var visited = 0
 
@@ -178,6 +179,7 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         val crossing = flat && angle > spread && angle < PI - spread
         return when {
             crossing -> listOf(Found.Crossing(box))
+            radius <= closing && (a.closesWithin(centre, radius) || b.closesWithin(centre, radius)) -> throughClosing(centre)
             // Past a border the surfaces touch nowhere: a point of either within the cell would leave its centre nearer the border.
             radius <= smallest -> listOfNotNull(Found.Unresolved(centre).takeIf { meeting.beyond(centre) <= radius })
             else -> halves(box).flatMap(::cell)
@@ -219,10 +221,29 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         else -> v.z
     }
 
+    /**
+     * The surfaces meet at or beside a point one of them closes to, where it bends without bound: the nearer the
+     * curve passes, the smaller the cells that show it crosses there, their number growing as one over how near. It
+     * is refused where it passes within [CLOSING_CELL] of the region, before a search that would end no other way.
+     */
+    private fun throughClosing(near: Vec3): Nothing = fail(
+        FailureKind.UNSUPPORTED_GEOMETRY,
+        "a curve through the point a surface closes to, where its sides meet in one point, is not built yet",
+        listOf(near),
+    )
+
     private companion object {
         const val FLAT = 0.05
         const val SMALLEST_CELL = 1e-7
-        const val MAX_CELLS = 2_000_000
+
+        /** The share of the region a cell is of, at most, where a curve is taken to pass through a point a surface closes to. */
+        const val CLOSING_CELL = 1e-3
+
+        /**
+         * The most cells one search looks at before it is refused as too intricate. None of the kernel's tests looks at
+         * more; two million, the limit before, were most of a minute of a delete on a file's solid before it was refused.
+         */
+        const val MAX_CELLS = 200_000
         const val CORNERS = 8
         const val SEED_CLEAR = 4
     }

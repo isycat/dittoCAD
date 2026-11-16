@@ -1,5 +1,8 @@
 package dittocad.viewport
 
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.FaceMesh
@@ -131,6 +134,26 @@ class Scene(val bodies: List<SceneBody>) {
     /** Each body's corners, by the body's id, each place once a body: what a pointer snaps to. */
     val corners: List<Pair<String, Vec3>> by lazy {
         bodies.flatMap { body -> body.body.vertices.map { it.position }.distinct().map { body.id to it } }.also { work.add(it.size) }
+    }
+
+    /** The middle of each body's straight edges, by the body's id, each place once a body: what a pointer snaps to. */
+    val midpoints: List<Pair<String, Vec3>> by lazy {
+        bodies.flatMap { body ->
+            body.body.edges.filter { it.curve is Line }.map { (it.startVertex.position + it.endVertex.position) / 2.0 }.distinct()
+                .map { body.id to it }
+        }.also { work.add(it.size) }
+    }
+
+    /**
+     * The centres of each body's round edges and of its flat faces, by the body's id, each place once a body: what a
+     * pointer snaps to.
+     */
+    val centres: List<Pair<String, Vec3>> by lazy {
+        bodies.flatMap { body ->
+            val round = body.body.edges.mapNotNull { (it.curve as? Circle)?.frame?.origin }
+            val flat = body.mesh.faces.filter { it.face.surface is Plane }.mapNotNull { it.centroid }
+            (round + flat).distinct().map { body.id to it }
+        }.also { work.add(it.size) }
     }
 
     /** The pieces of each body's edges as they are drawn, by the body's id. */

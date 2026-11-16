@@ -58,6 +58,23 @@ class ConstructionWithPicksTest {
     }
 
     @Test
+    fun slantedPlanesMeetAlongASlantedLine() {
+        // Upright, through the Z axis at 45 degrees to X and Y, it meets the top face along no axis of the model.
+        val points = listOf(listOf("0 mm", "0 mm", "0 mm"), listOf("1 mm", "1 mm", "0 mm"), listOf("0 mm", "0 mm", "1 mm"))
+        sample.add("plane", ConstructionFeature(Datum.ThroughPoints(points)))
+        val plane = sample.part.features.last().id
+        view.select(Selection.Mixed(listOf(top), emptyList(), emptyList(), listOf(plane)))
+        workspace.runCommand(Commands.ADD_LINE)
+        assertIs<Datum.FixedLine>((sample.part.features.last().definition as ConstructionFeature).datum)
+        val made = sample.evaluation.datums[sample.part.features.last().id] as DatumGeometry.Line
+        val slanted = (sample.evaluation.datums[plane] as DatumGeometry.Plane).frame
+        assertEquals(0.0, made.direction dot slanted.z.normalized(), 1e-9, "in the slanted plane")
+        assertEquals(0.0, made.direction.z, 1e-9, "and in the top face's")
+        assertEquals(height, made.origin.z, 1e-6)
+        assertEquals(0.0, (made.origin - slanted.origin) dot slanted.z.normalized(), 1e-6)
+    }
+
+    @Test
     fun parallelPlanesMeetNowhere() {
         sample.add("plane", ConstructionFeature(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "50 mm"))))
         view.select(Selection.Mixed(listOf(top), emptyList(), emptyList(), listOf(sample.part.features.last().id)))

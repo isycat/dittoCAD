@@ -5,8 +5,8 @@ import dittocad.exchange.step.numbers
 import dittocad.kernel.math.Transform
 import dittocad.model.document.Document
 import dittocad.model.document.ElementId
+import dittocad.model.document.ElementLink
 import dittocad.model.document.ImportedFeature
-import dittocad.model.document.InstanceFeature
 import dittocad.model.document.Joint
 import dittocad.model.document.JointKind
 import dittocad.model.document.Part
@@ -21,10 +21,10 @@ import kotlin.math.round
 /**
  * A STEP assembly opened as another app open one, which nest no parts: each product a part of its own, its
  * solids standing where the file puts them, held to the first part by a fixed joint at their origins; each further use
- * of a product a linked instance of its first, in its part, so an edit of any is an edit of all. Sub-assemblies are
+ * of a product an instance of its first, an element linked to it in its part, so an edit of any is an edit of all. Sub-assemblies are
  * not kept, their products standing where they put them. Null for a file of one product, which opens as one part.
  */
-internal fun assemblyOf(uses: List<SolidUse>, file: String): Document? {
+fun assemblyOf(uses: List<SolidUse>, file: String): Document? {
     val occurrences = uses.groupBy { it.occurrence }.values
     if (occurrences.size < 2) return null
     val products = occurrences.groupBy { occurrence -> occurrence.map { it.solid }.sorted() }.values
@@ -57,9 +57,9 @@ private fun imported(part: Part, occurrence: List<SolidUse>, file: String, eleme
 }
 
 /**
- * The part with [occurrence] of the product [first] placed: an instance of [element], which holds the first, turned and
- * moved as the file moves the one onto the other; or imported from [file] again, where the file mirrors it, which an
- * instance cannot.
+ * The part with [occurrence] of the product [first] placed: an instance of [element], which holds the first, an element
+ * linked to it, turned and moved as the file moves the one onto the other; or imported from [file] again, where the
+ * file mirrors it, which an instance cannot.
  */
 private fun Part.placedAgain(element: ElementId, first: List<SolidUse>, occurrence: List<SolidUse>, file: String, name: String): Part {
     val use = occurrence.first()
@@ -67,7 +67,9 @@ private fun Part.placedAgain(element: ElementId, first: List<SolidUse>, occurren
     val motion = use.placing after original.placing.inverse()
     if (motion.reflects) return imported(this, occurrence, file, null)
     val (x, y, z) = listOf(motion.translation.x, motion.translation.y, motion.translation.z).map { "${plain(it)} mm" }
-    return adding(name, InstanceFeature(element, listOf(x, y, z), anglesOf(motion).map { "${plain(it)} deg" })).first
+    val (added, id) = addingElement(name)
+    val link = ElementLink(element, anglesOf(motion).map { "${plain(it)} deg" })
+    return added.copy(elements = added.elements.map { if (it.id == id) it.copy(origin = listOf(x, y, z), link = link) else it })
 }
 
 /** The turns about X, then Y, then Z, in degrees, that make [motion]'s turn, as an instance turns. */

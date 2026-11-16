@@ -5,6 +5,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import dittocad.render.SurfaceAsked
 import dittocad.render.SurfaceView
 import dittocad.ui.ModelSurface
 import dittocad.viewport.ModelFrame
@@ -55,6 +56,9 @@ internal val ModelSurface.presented: Int get() = (this as? WindowSurface)?.prese
  */
 internal val ModelSurface.skipped: Int get() = (this as? WindowSurface)?.view?.skipped ?: 0
 internal val ModelSurface.refusals: Int get() = (this as? WindowSurface)?.view?.refusals ?: 0
+
+/** What asking the window's surface for its frames' textures has come to: what the checks print of its waits. */
+internal val ModelSurface.asked: SurfaceAsked get() = (this as? WindowSurface)?.view?.asked ?: SurfaceAsked()
 internal val ModelSurface.lastRefusal: String? get() = (this as? WindowSurface)?.view?.lastRefusal
 
 private class WindowSurface(private val window: () -> Window?) : ModelSurface {

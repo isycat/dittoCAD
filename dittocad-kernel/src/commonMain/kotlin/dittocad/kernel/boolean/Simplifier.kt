@@ -69,7 +69,7 @@ internal class Simplifier(
         val boundary = uses.filter { count.getValue(it.edge) == 1 }
         val first = group.minBy { it.name }
         val surface = surfaceFor(group, first.surface) ?: return group
-        val regions = RegionTracer(surface, first.forward, tolerance).trace(boundary, emptyList())
+        val regions = RegionTracer(surface, first.forward, tolerance).trace(boundary, emptyList(), group.flatMap(Face::loops))
         val origins = group.flatMap(Face::origins).toSet()
         return regions.mapIndexed { i, loops ->
             val name = if (regions.size == 1) first.name else FaceName("${first.name}#$i")

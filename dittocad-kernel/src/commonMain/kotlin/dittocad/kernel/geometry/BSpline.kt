@@ -889,7 +889,7 @@ data class BSplineSurface(
     internal class Curved(val point: Vec3, val du: Vec3, val dv: Vec3, val duu: Vec3, val duv: Vec3, val dvv: Vec3)
 
     /** The second derivatives by the quotient rule, at a knot as [sums] reads it. */
-    private fun curved(uv: Vec2, beforeU: Boolean = false, beforeV: Boolean = false): Curved {
+    internal fun curved(uv: Vec2, beforeU: Boolean = false, beforeV: Boolean = false): Curved {
         val sums = sums(uv, 2, beforeU, beforeV)
         val w = sums.weight(0, 0)
         val (wu, wv) = sums.weight(1, 0) to sums.weight(0, 1)
@@ -902,9 +902,12 @@ data class BSplineSurface(
         return Curved(point, du, dv, duu, duv, dvv)
     }
 
-    /** The normal turns against the surface's bend towards it (Weingarten). */
+    /**
+     * The normal turns against the surface's bend towards it (Weingarten). Where a side of the net is one point the
+     * derivatives cross to nothing: the normal is the one the surface comes to there, and its turn has no bound.
+     */
     private fun bending(uv: Vec2): Bending = curved(uv).let { at ->
-        val normal = (at.du cross at.dv).normalized()
+        val normal = normal(uv)
         val metric = Matrix2(at.du dot at.du, at.du dot at.dv, at.du dot at.dv, at.dv dot at.dv)
         val second = Matrix2(at.duu dot normal, at.duv dot normal, at.duv dot normal, at.dvv dot normal)
         Bending(at.point, at.du, at.dv, normal, metric, metric.inverse() * second * -1.0)
@@ -916,17 +919,7 @@ data class BSplineSurface(
         abs(mean) + sqrt(maxOf(0.0, mean * mean - turn.determinant))
     }
 
-    /** How sharply the surface bends at each of a spread of its points; without bound where the net folds or closes to a point. */
-    private val bends: List<Pair<Vec3, Double>> by lazy {
-        basisU.samples.flatMapIndexed { i, u ->
-            basisV.samples.mapIndexed { j, v ->
-                spreadValues[i][j].point to
-                    curvature(Vec2(u, v)).let { if (it.isNaN()) Double.POSITIVE_INFINITY else it }
-            }
-        }
-    }
-
-    /** The furthest apart two neighbours of that spread of points lie: every point of the surface is this near one of them. */
+    /** The furthest apart two neighbours of the spread of the surface's points lie: every point of it is this near one of them. */
     private val spread: Double by lazy {
         spreadValues.indices.maxOf { i ->
             spreadValues[i].indices.maxOf { j ->
@@ -939,22 +932,17 @@ data class BSplineSurface(
         }
     }
 
-    /**
-     * A bound taken for the principal curvatures of the surface's points within [reach] of [p]: the most among those
-     * of a spread of its points that lie that near, or near enough to stand for one that does, and half as much again.
-     * It is measured, not proven: a surface that bends far more sharply between those points than at any of them
-     * would escape it.
-     */
-    internal fun curvatureBound(p: Vec3, reach: Double): Double = (reach + spread).let { near ->
-        (bendTree.largest(p, near) { at -> bends[at].let { if (it.first.distanceTo(p) <= near) it.second else Double.NaN } } ?: sharpest) *
-            BEND_MARGIN
+    /** How sharply the surface bends at each of that spread of points, and near the points its net closes to. */
+    internal val bends: SurfaceBends by lazy {
+        val sampled = basisU.samples.flatMapIndexed { i, u ->
+            basisV.samples.mapIndexed { j, v ->
+                val at = spreadValues[i][j]
+                val closing = (at.du cross at.dv).length <= crossFloor
+                SurfaceBends.Bend(at.point, if (closing) Double.NaN else curvature(Vec2(u, v)), closing)
+            }
+        }
+        SurfaceBends(sampled, spread) { curvature(parameters(it)) }
     }
-
-    /** That spread of points in a tree: the few near a point are found without measuring to every one, thousands on a file's surface. */
-    private val bendTree: BoxTree by lazy { BoxTree(bends.map { Aabb(it.first, it.first) }) }
-
-    /** The sharpest bend at any of them. */
-    private val sharpest: Double by lazy { bends.maxOf { it.second } }
 
     /**
      * The second derivatives of the signed distance at [p]: how the normal at the nearest point turns as [p] moves.
@@ -1524,22 +1512,21 @@ data class BSplineSurface(
     internal class Stride(val from: Double, val to: Double, val length: Double, val bend: Double)
 
     /**
-     * The surface gap by gap of its spread along u: a surface a file fitted bends sharply in one place and hardly in the
-     * next. With [along] only the gaps that reach it are given, and with [across] each is measured between the points
-     * whose v lies in it or next beyond it: a face that is a small part of its surface is drawn by its own part's bend.
+     * The surface gap by gap of its spread along u, or [alongU] false along v: a surface a file fitted bends sharply in
+     * one place and hardly in the next. With [along] only the gaps that reach it are given, and with [across] each is
+     * measured between the points whose other parameter lies in it or next beyond it: a face that is a small part of its
+     * surface is drawn by its own part's bend.
      */
-    internal fun stridesAlongU(
+    internal fun strides(
+        alongU: Boolean,
         least: Double,
         along: ClosedFloatingPointRange<Double>? = null,
         across: ClosedFloatingPointRange<Double>? = null,
-    ): List<Stride> = strides(basisU to along, basisV to across, turns.first.chunked(basisV.stations.size), least)
-
-    /** The surface gap by gap of its spread along v, those that reach [along], each measured where u lies [across]. */
-    internal fun stridesAlongV(
-        least: Double,
-        along: ClosedFloatingPointRange<Double>? = null,
-        across: ClosedFloatingPointRange<Double>? = null,
-    ): List<Stride> = strides(basisV to along, basisU to across, turns.second.chunked(basisU.stations.size), least)
+    ): List<Stride> = if (alongU) {
+        strides(basisU to along, basisV to across, turns.first.chunked(basisV.stations.size), least)
+    } else {
+        strides(basisV to along, basisU to across, turns.second.chunked(basisU.stations.size), least)
+    }
 
     /**
      * The [gaps] along [own] basis, each a pair for every station of the [other], as strides: of the gaps that reach
@@ -1718,7 +1705,6 @@ data class BSplineSurface(
 
     private companion object {
         const val NEAREST_STEPS = 24
-        const val BEND_MARGIN = 1.5
         const val HOMOGENEOUS = 4
         const val WEIGHT = 3
 

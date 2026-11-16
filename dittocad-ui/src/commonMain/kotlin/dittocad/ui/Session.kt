@@ -32,6 +32,7 @@ import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.TargetChange
 import dittocad.model.evaluation.TargetsBefore
+import dittocad.model.evaluation.elementMaking
 import dittocad.numbers.Message
 import dittocad.numbers.Notation
 import dittocad.viewport.Rgb
@@ -123,6 +124,14 @@ class Session(
     // file opens in a tab at once, its model coming when it is meshed, the window never waiting for it.
     private var evaluated: Evaluated by mutableStateOf(Evaluated(emptyMap(), Duration.ZERO))
 
+    /** Where the parts clash, as last found beside the engine; null before it is, or with one part. */
+    internal var clashing: Clashing? by mutableStateOf(null)
+        private set
+
+    // Whether clashes are being found, and whether they are wanted again once that ends, for an edit made meanwhile.
+    private var clashesRunning = false
+    private var clashesWanted: Document? = null
+
     /** What evaluating [part] found. */
     val evaluation: Evaluation get() = resultOf(active).evaluation
 
@@ -179,6 +188,9 @@ class Session(
      */
     val toolEdit = ToolEdit()
 
+    /** The volumes measured for what is selected, kept for the bodies they were measured on. */
+    val volumes = VolumeMeasures()
+
     inner class ToolEdit {
         /** Opens a tool: from here on, what changes the document is the tool's. */
         fun open() {
@@ -195,13 +207,18 @@ class Session(
             endGesture()
         }
 
+        /** Puts the document back as it was when the tool was opened, the tool still open: what it did is to be done again. */
+        fun restart() {
+            toolStart?.takeIf { it != document }?.let(::show)
+        }
+
         /** Takes back all the open tool changed, as if it had never been opened. */
         fun cancel() {
             val start = toolStart ?: return
             toolStart = null
             dragInTool = null
             gestureStart = null
-            if (start != document) show(start)
+            if (start != document) show(start) else settle()
         }
     }
 
@@ -227,6 +244,15 @@ class Session(
             past = (past + Step(start, view.hiding)).takeLast(HISTORY)
             future = emptyList()
         }
+        settle()
+    }
+
+    // Whether the document as it is was last evaluated as a step of a drag: cuts may be out of their order, clashes as before it.
+    private var passing = false
+
+    /** Evaluates the document again where a step of a drag evaluated it last: every cut in its place, the clashes found. */
+    private fun settle() {
+        if (passing) show(document)
     }
 
     val view = PartView(this)
@@ -256,7 +282,7 @@ class Session(
         evaluating = true
         loading = Loading(meshed = 0, of = null)
         val notation = Units.onModel
-        evaluations.run({ evaluate(opened, previous = null, emptySet(), notation) }) { ended ->
+        evaluations.run({ evaluate(opened, previous = null, emptySet(), notation, dragging = false) }) { ended ->
             if (asked != revision) return@run
             val result = ended.getOrElse { return@run stopped(it) }
             opening?.let { open ->
@@ -264,8 +290,11 @@ class Session(
                 open.done(OpenTime(open.name, open.read, result.making, result.time - result.making, volumes, open.asked.elapsedNow()))
             }
             evaluated = result
+            findClashes(opened)
             evaluating = false
             loading = null
+            // An assembly, parts held by joints, opens looked at whole, every part's faces to pick, as other systems open one.
+            if (opened.parts.size > 1 && opened.joints.isNotEmpty()) view.enterPart(null)
             view.framedOnce()
         }
     }
@@ -315,7 +344,7 @@ class Session(
     fun undo(steps: Int = 1) {
         linkOffer = null
         // Undo first takes back a tool still open, as Escape would.
-        if (inTool) return cancelMove()
+        if (inTool) return cancelTool()
         val count = steps.coerceAtMost(past.size).takeIf { it > 0 } ?: return
         val back = past.takeLast(count)
         future = (future + here + back.drop(1).reversed()).takeLast(HISTORY)
@@ -404,7 +433,7 @@ class Session(
         val inside = part.within(element)
         val own = evaluation.elementBodies[element].orEmpty()
         val around = scene.bodies.filter {
-            part.features.firstOrNull { feature -> feature.id == BodyId(it.id).creator }?.element !in inside
+            part.elementMaking(BodyId(it.id)) !in inside
         }
         val drawn = own.map { (id, body) ->
             scene.body(id.value)?.takeIf { it.body === body }
@@ -468,6 +497,8 @@ class Session(
         if (next.parts.none { it.id == active }) active = next.parts.first().id
         val asked = ++revision
         val before = evaluated
+        val dragging = gestureStart != null
+        passing = dragging
         evaluating = true
         // While a drag goes on, the window waits for no evaluation: each frame's step is evaluated apart, its result
         // shown when it comes.
@@ -476,11 +507,13 @@ class Session(
         // What the engine needs of the window's state is read here, never by the engine.
         val drawn = drawingsShown
         val notation = Units.onModel
-        running({ evaluate(next, before, drawn, notation) }) { ended ->
+        running({ evaluate(next, before, drawn, notation, dragging) }) { ended ->
             if (asked != revision) return@running
             val result = ended.getOrElse { return@running stopped(it) }
             targetsBefore = targetsAfter(targetsBefore, evaluated.parts, result.parts)
             evaluated = result
+            // A drag's steps keep the clashes found before it; its end is evaluated again, and found then.
+            if (!dragging) findClashes(next)
             evaluating = false
             stopping = null
             if (refusedMaking()) return@running
@@ -523,6 +556,32 @@ class Session(
     /** What evaluating part [part] found, and its bodies as the viewport draws them. */
     fun resultOf(part: PartId): PartResult = evaluated.parts[part] ?: unevaluated
 
+    /** The parts as the last evaluation placed them, so their joints hold; null before the first. */
+    internal val placing: JointPlacing? get() = evaluated.placing
+
+    /**
+     * Finds where [made]'s parts clash, as the last evaluation made them, beside the engine ([Evaluations.runAside]):
+     * never on the interface thread, never holding up an evaluation, an opening or a pick, however long the kernel's
+     * intersections take. One search runs at a time; an edit made meanwhile is searched for once it ends.
+     */
+    private fun findClashes(made: Document) {
+        if (made.parts.size < 2) return run { clashing = null }
+        if (clashesRunning) return run { clashesWanted = made }
+        val placing = evaluated.placing ?: return
+        val parts = evaluated.parts
+        val previous = clashing
+        clashesRunning = true
+        val evaluationOf = { id: PartId -> parts[id]?.evaluation ?: unevaluated.evaluation }
+        evaluations.runAside({ listOfNotNull(Clashing.of(made, evaluationOf, placing, previous)) }) { found ->
+            clashesRunning = false
+            clashing = found.firstOrNull()
+            clashesWanted?.let { wanted ->
+                clashesWanted = null
+                findClashes(wanted)
+            }
+        }
+    }
+
     /**
      * [body]'s mesh for the view, and why any face of it, made by [feature], could not be meshed: such a face is left out of
      * the view, the rest drawn, and the window goes on, where one face the mesher refuses once stopped it.
@@ -550,29 +609,39 @@ class Session(
         }
     }
 
-    /** Evaluates every part of [next], taking from [previous] the result of each part neither it nor the document's parameters changed. */
-    private fun evaluate(next: Document, previous: Evaluated?, drawn: Set<DrawingId>, notation: Notation): Evaluated {
+    /**
+     * Evaluates every part of [next], taking from [previous] the result of each part neither it nor the document's
+     * parameters changed. A step of a drag, [dragging], evaluates a part in passing ([Evaluator.evaluate]); what that
+     * left out of its order is evaluated again once the drag is over.
+     */
+    private fun evaluate(next: Document, previous: Evaluated?, drawn: Set<DrawingId>, notation: Notation, dragging: Boolean): Evaluated {
         val start = TimeSource.Monotonic.markNow()
         val parts = next.parts.mapIndexed { index, part ->
-            val kept = previous?.parts?.get(part.id)?.takeIf { it.part == part && it.shared == next.parameters && it.colours == index }
-            part.id to (kept ?: evaluatePart(next, part, index, previous?.parts?.get(part.id)))
+            val kept = previous?.parts?.get(part.id)?.takeIf {
+                it.part == part && it.shared == next.parameters && it.colours == index && (dragging || it.evaluation.inOrder)
+            }
+            part.id to (kept ?: evaluatePart(next, part, index, dragging, previous?.parts?.get(part.id)))
         }.toMap()
         val made = next.drawings.filter { it.id in drawn }.associate { drawing ->
             val drawn = drawings.evaluate(drawing, parts[drawing.part]?.evaluation, notation)
             val partName = next.parts.firstOrNull { it.id == drawing.part }?.name ?: drawing.part.value
             drawing.id to MadeDrawing(drawn, SheetLayout.picture(drawn, partName))
         }
-        return Evaluated(parts, start.elapsedNow(), made, parts.values.fold(Duration.ZERO) { sum, part -> sum + part.making })
+        // The parts placed here, with the evaluation, off the interface thread, and only where what the joints read changed.
+        val evaluationOf = { id: PartId -> parts[id]?.evaluation ?: unevaluated.evaluation }
+        val placing = JointPlacing.of(next, evaluationOf, previous?.placing)
+        val making = parts.values.fold(Duration.ZERO) { sum, part -> sum + part.making }
+        return Evaluated(parts, start.elapsedNow(), made, making, placing)
     }
 
     /**
      * Evaluates [part] of [document], its bodies coloured from [colours] along the palette; a body the evaluator hands
      * back as it was in [previous], unchanged by the edit, keeps the mesh it had there and the faces it could not draw,
-     * so an edit meshes only what it changed.
+     * so an edit meshes only what it changed. A step of a drag, [dragging], is evaluated in passing.
      */
-    private fun evaluatePart(document: Document, part: Part, colours: Int, previous: PartResult? = null): PartResult {
+    private fun evaluatePart(document: Document, part: Part, colours: Int, dragging: Boolean, previous: PartResult? = null): PartResult {
         val making = TimeSource.Monotonic.markNow()
-        val evaluated = evaluator.evaluate(document, part.id)
+        val evaluated = evaluator.evaluate(document, part.id, dragging)
         val made = making.elapsedNow()
         val before = previous?.meshes?.byBody.orEmpty()
         val kept = previous?.meshes?.sources.orEmpty()
@@ -689,6 +758,7 @@ class Session(
         val time: Duration,
         val drawings: Map<DrawingId, MadeDrawing> = emptyMap(),
         val making: Duration = Duration.ZERO,
+        val placing: JointPlacing? = null,
     )
 
     companion object {

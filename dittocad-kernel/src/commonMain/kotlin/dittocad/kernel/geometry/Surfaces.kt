@@ -65,6 +65,17 @@ fun Surface.runsAlong(way: Vec3, tolerance: Tolerance, at: Vec3): Boolean =
     coincidesWith(transformed(Transform.translation(way)), tolerance, at)
 
 /**
+ * Whether a point this surface's net closes to, a side of it brought to one point, lies within [reach] of [p] and so
+ * many times as far again as a bend is not measured within ([SurfaceBends.closesWithin]). Only a B-spline surface
+ * is asked: a cone's apex and the point a torus closes to are bounded about their axes.
+ */
+internal fun Surface.closesWithin(p: Vec3, reach: Double): Boolean = when (this) {
+    is BSplineSurface -> bends.closesWithin(p, reach)
+    is OffsetSurface -> base.closesWithin(p, reach + abs(distance))
+    else -> false
+}
+
+/**
  * A bound on the principal curvatures of the surface's points within [reach] of [p]; infinite where none holds. A torus
  * bends most round its tube or along its inner equator, or without bound at the point one as wide as its tube closes
  * to; a cone round its axis, by the cosine of its slope over the
@@ -97,7 +108,11 @@ internal fun Surface.curvatureBound(p: Vec3, reach: Double): Double = when (this
     }
     is Ruled -> notCrossable()
     is SetbackPatch -> notCrossable()
-    is BSplineSurface -> curvatureBound(p, reach)
+    is BSplineSurface -> bends.bound(p, reach)
+    // Moved along its normal, each way it bends round a centre that much nearer or farther.
+    is OffsetSurface -> base.curvatureBound(p, reach + abs(distance)).let { bend ->
+        if (bend * abs(distance) < 1.0) bend / (1.0 - bend * abs(distance)) else Double.POSITIVE_INFINITY
+    }
 }
 
 /**
@@ -402,11 +417,11 @@ internal fun closedSideSweep(from: Double, to: Double, rising: Boolean, period: 
 
 /**
  * Whether a curve is met with the surface, or a point's distance from it found, by a search: so for a pipe, a ruled
- * surface, a set-back corner and a B-spline surface, where a plane, cylinder, sphere, torus or cone answers by a formula, thousands of
+ * surface, a set-back corner, a B-spline surface and its offset, where a plane, cylinder, sphere, torus or cone answers by a formula, thousands of
  * times sooner.
  */
 internal val Surface.isSearched: Boolean
     get() = when (this) {
         is Plane, is Cylinder, is Sphere, is Torus, is Cone -> false
-        is Pipe, is Ruled, is SetbackPatch, is BSplineSurface -> true
+        is Pipe, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> true
     }

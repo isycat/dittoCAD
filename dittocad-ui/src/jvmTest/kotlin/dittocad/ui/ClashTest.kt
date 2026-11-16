@@ -1,5 +1,10 @@
 package dittocad.ui
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performMouseInput
+import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
@@ -33,5 +38,48 @@ class ClashTest {
         assertTrue(overlap.isNotEmpty(), "drawn")
         assertTrue(overlap.none { session.view.reaches(it) }, "not picked")
         assertFalse(session.view.inPart)
+    }
+
+    /**
+     * The kernel's intersections run on the evaluation's worker alone: drawing the parts whole, their clashes said and
+     * drawn, hovering and asking what can move run no Boolean (Wabeco, opened as parts, froze the window in them).
+     */
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun noBooleanRunsOnTheInterfaceThread() = uiTest {
+        val before = Booleans.runs
+        setContent { App(Workspace(session)) }
+        waitForIdle()
+        val view = onNodeWithContentDescription("model view")
+        val centre = view.fetchSemanticsNode().size.let { Offset(it.width / 2f, it.height / 2f) }
+        repeat(FRAMES) {
+            view.performMouseInput { moveTo(centre + Offset(it * STEP, 0f)) }
+            mainClock.advanceTimeByFrame()
+            session.view.shown
+            session.clashesOf(null)
+        }
+        waitForIdle()
+        assertEquals(1, session.clashes().size, "the clash found as the parts were made")
+        assertEquals(before, Booleans.runs, "no Boolean run as the window drew, hovered and asked")
+    }
+
+    /** The clashes a drag keeps while it goes on are found again once it ends: parts dragged apart clash no longer. */
+    @Test
+    fun clashesAreFoundAgainOnceADragEnds() {
+        val drag = { to: Double ->
+            session.beginGesture()
+            session.changeDocument(Joining.placing(session.document, mapOf(p2 to Transform.translation(Vec3(to, 0.0, 0.0)))))
+            assertEquals(emptyList(), session.clashes(), "none said while the drag goes on")
+            session.endGesture()
+        }
+        drag(20.0)
+        assertEquals(emptyList(), session.clashes(), "dragged clear")
+        drag(5.0)
+        assertEquals(listOf("Part 1 and Other overlap by ${Units.written.length(500.0)}\u00b3"), session.clashesOf(p2), "dragged back")
+    }
+
+    private companion object {
+        const val FRAMES = 8
+        const val STEP = 9f
     }
 }

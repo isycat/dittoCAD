@@ -252,7 +252,7 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
 
 ## Tools
 
-Every tool (move, rotate, and those to come) behaves the same way (owner, 2026-11-16):
+Every tool (move, rotate, scale, and those to come) behaves the same way (owner, 2026-11-16):
 
 - It opens on what is picked, by its key or its action, set up with whatever of what it takes is picked already; what
   is still missing it asks for, one pick at a time, in the inspector and the heads-up.
@@ -262,10 +262,18 @@ Every tool (move, rotate, and those to come) behaves the same way (owner, 2026-1
 - Enter or Apply makes all of it one edit, one undo; Escape or Cancel takes all of it back, as if the tool had never
   opened. Ctrl+Z while it is open cancels it. A tool that would change nothing makes no element.
 - Opening a tool on an element it made edits that element in it.
-- The move tool: M opens it with its arrows, R with its rings, on the volumes picked; Space switches between them, the
-  move as it was. A ring dragged rotates about its axis through the pivot, by 5° steps (15° with Ctrl, 0.1° with Shift).
+- Every place picked on the model, by a tool, a handle clicked and then a target, or the move handle dropped, is aimed
+  at the same way: a vertex, the middle of a straight edge, or the centre of a round edge or a flat face within a few
+  pixels of the pointer, else the nearest point of an edge, else the point on the face under it; each is marked as
+  what it is (a dot, a triangle, a ring round a dot, a diamond, a ring) while the pointer is there.
+- The move tool: M opens it with its arrows, R with its rings, S with its scale handle, on the volumes picked; Space
+  switches from one to the next, the move as it was. The scale handle is an arrow from the pivot, up and out: dragged
+  out it grows what it moves, the same every way about the pivot, in step with its length; in, it shrinks it. A ring dragged rotates about its axis through the pivot, by 5° steps (15° with Ctrl, 0.1° with Shift).
   Set pivot stands the handle at the next place clicked on the model, moving nothing and linking nothing. Dragging the
   move handle of something placed by its own origin opens the tool too, the drag setting that origin.
+- Moving, rotating or scaling is never an element: the tool edits where the volumes stand, the placement of the feature that made them, shown under
+  Placement in its inspector and in the inspector of each volume it made. Nothing is added to the elements list; a
+  volume moved again is placed anew. Files from before (format 82) read their move elements as those placements.
 
 ## Sizes on the model
 

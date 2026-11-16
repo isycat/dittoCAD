@@ -1,5 +1,6 @@
 package dittocad.kernel
 
+import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Heals
@@ -11,6 +12,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Loop
 import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -81,6 +83,28 @@ class DeleteWholeTest {
         named(post, "disc").forEach { face ->
             refused(post, face)
             assertNull(Heals.wholeOf(post, setOf(face)), "what ${face.value} goes with:")
+        }
+    }
+
+    /**
+     * A delete the kernel stops on a fault of its own in, as of a fillet beside a face whose loop does not close or
+     * that nothing bounds, is refused as that, and the refusal keeps where the fault was: on the owner's file one such
+     * fault ended an audit of every face (report 425).
+     */
+    @Test
+    fun aDeleteStoppedOnAFaultIsRefusedAndKeepsWhereTheFaultWas() {
+        val rounded = Blends.fillet(plate, Blends.edgesBetween(plate, FaceName("plate.top"), FaceName("plate.side0")), 2.0, "f").orThrow()
+        val round = rounded.faces.first { it.name.value.startsWith("f") }.name
+        val broken = { name: String, loops: (Face) -> List<Loop> ->
+            Body(rounded.faces.map { if (it.name.value == name) Face(it.surface, it.forward, loops(it), it.name) else it })
+        }
+        val open = broken("plate.side0") { listOf(Loop(it.loops.single().coedges.take(2))) }
+        val bare = broken("plate.bottom") { emptyList() }
+        listOf(open, bare).forEach { body ->
+            val refused = (Heals.deleteFaces(body, setOf(round)) as Outcome.Failed).failure
+            assertTrue(refused.message.startsWith(Heals.FAULT), refused.message)
+            assertEquals(listOf(round), refused.faces)
+            assertTrue(!refused.trace.isNullOrBlank(), "where the fault was")
         }
     }
 

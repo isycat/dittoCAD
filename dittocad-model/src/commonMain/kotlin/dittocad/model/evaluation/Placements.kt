@@ -2,6 +2,7 @@ package dittocad.model.evaluation
 
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ElementId
 import dittocad.model.document.Part
@@ -11,9 +12,16 @@ import dittocad.model.document.Part
  * origin from where what holds it stands. Everything a scope places by its own numbers, an origin, a principal plane, a
  * sketch on one, construction geometry, is placed from there; what follows a face follows it wherever it went.
  */
-internal class Placements(val offsets: Map<ElementId?, Vec3>, val problems: List<Problem>) {
+internal class Placements(
+    val offsets: Map<ElementId?, Vec3>,
+    val problems: List<Problem>,
+    private val links: Map<ElementId, Transform> = emptyMap(),
+) {
     /** Where the scope [element] stands; null for the part. */
     fun of(element: ElementId?): Vec3 = offsets[element] ?: Vec3.ZERO
+
+    /** What carries what instance [element]'s source makes to where the instance stands it, turned; null for no instance. */
+    fun linkOf(element: ElementId): Transform? = links[element]
 
     companion object {
         fun of(part: Part, parameters: Map<String, Quantity>): Placements {
@@ -37,7 +45,35 @@ internal class Placements(val offsets: Map<ElementId?, Vec3>, val problems: List
                 (place(held.parent) + origin(held.origin, held.name)).also { offsets[element] = it }
             }
             part.elements.forEach { place(it.id) }
-            return Placements(offsets, problems)
+            return Placements(offsets, problems, linksOf(part, parameters, offsets, problems))
+        }
+
+        /**
+         * What carries each instance's source's volumes to the instance: from where the source stands, turned through the
+         * instance's origin, and stood there.
+         */
+        private fun linksOf(
+            part: Part,
+            parameters: Map<String, Quantity>,
+            offsets: Map<ElementId?, Vec3>,
+            problems: MutableList<Problem>,
+        ): Map<ElementId, Transform> {
+            fun angle(expression: String, whose: String): Double =
+                evaluateExpression(expression, parameters).valueOrNull()?.takeIf { it.dimension == Dimension.ANGLE }?.value
+                    ?: 0.0.also {
+                        problems += Problem("the angle '$expression' of $whose is not an angle", remedy = "give it an angle, as 90 deg")
+                    }
+            // An instance takes its source's volumes from where the source stands, turns them through its own origin, and
+            // stands them there.
+            return part.elements.mapNotNull { element ->
+                val link = element.link?.takeIf { it.source in part.elementsById } ?: return@mapNotNull null
+                val at = offsets.getValue(element.id)
+                val turned = link.angles.zip(listOf(Vec3.X, Vec3.Y, Vec3.Z)) { written, axis ->
+                    Transform.rotation(axis, angle(written, element.name))
+                }.reduce { first, then -> then after first }
+                element.id to
+                    (Transform.translation(at) after turned after Transform.translation(Vec3.ZERO - offsets.getValue(link.source)))
+            }.toMap()
         }
     }
 }

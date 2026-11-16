@@ -7,6 +7,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.ends
+import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -16,9 +17,12 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.LoopOutline
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.cached
 import dittocad.kernel.topology.crossings
 import dittocad.kernel.topology.locate
+import dittocad.kernel.topology.outlineWithin
 import dittocad.kernel.topology.parameterPolyline
 import dittocad.kernel.topology.windings
 import kotlin.math.atan2
@@ -26,17 +30,53 @@ import kotlin.math.atan2
 /**
  * Splits a region of [surface] into the faces its edges bound. [boundary] are the region's own boundary uses, each with
  * the region on its left; [interior] edges cut through it and are used from both sides. Returns each face's loops.
+ * [whole] are the loops of the faces the region was. One of them that no cut and no other loop touches stands as it is:
+ * it is not walked again, and where it is a hole it is a hole of the region still, given to the one face that may hold
+ * it without being looked for there. So a plate's face with a hundred holes, cut by one more, is traced along that one.
  */
 internal class RegionTracer(private val surface: Surface, private val forward: Boolean, private val tolerance: Tolerance) {
-    fun trace(boundary: List<Coedge>, interior: Collection<Edge>): List<List<Loop>> {
+    fun trace(boundary: List<Coedge>, interior: Collection<Edge>, whole: Collection<Loop> = emptyList()): List<List<Loop>> {
         val boundaryEdges = boundary.map(Coedge::edge).toHashSet()
         val cuts = withoutDanglingEdges(boundary, interior.filterNot { it in boundaryEdges }.distinct())
         val uses = boundary + cuts.flatMap { listOf(Coedge(it, true), Coedge(it, false)) }
-        return group(walk(uses))
+        val place = uses.withIndex().associate { (index, use) -> use to index }
+        val standing = standing(whole, uses, place)
+        val stood = standing.flatMapTo(HashSet()) { it.coedges }
+        val walked = walk(if (stood.isEmpty()) uses else uses.filterNot { it in stood })
+        BooleanWork.walked(walked.size)
+        // In the order a walk of every use would close them: by the first use of each.
+        val loops = standing.map { traced(it, stands = true) } + walked.map { traced(it, stands = false) }
+        return group(loops.sortedBy { place.getValue(it.loop.coedges.first()) })
+    }
+
+    /**
+     * The loops of [whole] that stand among [uses] as they are: every use of one is there, from its first on, and at
+     * each of its corners no other use starts, so a walk from its first use goes round it and round nothing else.
+     */
+    private fun standing(whole: Collection<Loop>, uses: List<Coedge>, place: Map<Coedge, Int>): List<Loop> {
+        if (whole.isEmpty()) return emptyList()
+        val leaving = uses.groupingBy(Coedge::startVertex).eachCount()
+        return whole.filter { loop ->
+            val first = place[loop.coedges.first()] ?: return@filter false
+            loop.coedges.all { use -> (place[use] ?: -1) >= first && leaving[use.startVertex] == 1 }
+        }
+    }
+
+    /** [loop] as it lies in the surface's parameters ([LoopOutline]), drawn once for the loop and kept with its first edge. */
+    private fun traced(loop: Loop, stands: Boolean): Traced {
+        val sign = if (forward) 1 else -1
+        val outline = loop.coedges.first().edge.outlineWithin(surface, forward, loop.coedges) {
+            val polyline = loop.parameterPolyline(surface, forward)
+            val low = Vec2(polyline.minOf { it.x }, polyline.minOf { it.y })
+            val high = Vec2(polyline.maxOf { it.x }, polyline.maxOf { it.y })
+            LoopOutline(polyline.windings(surface.periodU), parameterArea(polyline), low, high)
+        }
+        return Traced(loop, outline.windings * sign, outline.area * sign, outline.low, outline.high, stands)
     }
 
     /** Interior edges with a free end separate nothing: repeatedly drop those meeting no other edge at an end. */
     private tailrec fun withoutDanglingEdges(boundary: List<Coedge>, cuts: List<Edge>): List<Edge> {
+        if (cuts.isEmpty()) return cuts
         val degree = (boundary.map(Coedge::edge) + cuts).flatMap { listOf(it.startVertex, it.endVertex) }.groupingBy { it }.eachCount()
         val kept = cuts.filter { degree.getValue(it.startVertex) > 1 && degree.getValue(it.endVertex) > 1 }
         return if (kept.size == cuts.size) cuts else withoutDanglingEdges(boundary, kept)
@@ -96,7 +136,7 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
             // out of it are told apart by their angle round the axis, counterclockwise about the outward side, which
             // looks down the axis from the end the point is (report 405: a drill point halved and cut through its apex).
             surface.parameters(near).x.let { if (closing.highest == true) it else -it }
-        } else if (surface is BSplineSurface && surface.mayTurnAt(at)) {
+        } else if (surface.splineBase?.mayTurnAt(at) == true) {
             val step = surface.parameters(near) - at
             val period = surface.periodU
             atan2(step.y, if (period == null) step.x else wrapped(step.x, -period / 2, period))
@@ -119,26 +159,23 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         return planeAngle(use.startVertex, near)
     }
 
-    /** A loop with its windings round a periodic u, its signed parameter area, and the corners of its parameter box. */
-    private class Traced(val loop: Loop, val windings: Int, val area: Double, val low: Vec2, val high: Vec2)
+    /**
+     * A loop with its windings round a periodic u, its signed parameter area, the corners of its parameter box, and
+     * whether it [stands] as a loop the region had.
+     */
+    private class Traced(val loop: Loop, val windings: Int, val area: Double, val low: Vec2, val high: Vec2, val stands: Boolean)
 
     /** Loops grouped into faces: each band of rings or outer loop, with the holes whose innermost region it is. */
-    private fun group(loops: List<Loop>): List<List<Loop>> {
-        val sign = if (forward) 1 else -1
-        val traced = loops.map { loop ->
-            val polyline = loop.parameterPolyline(surface, forward)
-            val low = Vec2(polyline.minOf { it.x }, polyline.minOf { it.y })
-            val high = Vec2(polyline.maxOf { it.x }, polyline.maxOf { it.y })
-            Traced(loop, polyline.windings(surface.periodU) * sign, parameterArea(polyline) * sign, low, high)
-        }
+    private fun group(traced: List<Traced>): List<List<Loop>> {
         val (rings, contractible) = traced.partition { it.windings != 0 }
         val (outers, holes) = contractible.partition { it.area > 0.0 }
         val regions = pairRings(rings) + outers.map { listOf(it) }
+        val probes = regions.map { region -> cached { Face(surface, forward, region.map(Traced::loop), PROBE_NAME) } }
         val homes = holes.groupBy { hole ->
-            regions.indices
-                .filter { regions[it].singleOrNull()?.let { outer -> mayHold(outer, hole) } ?: true }
-                .filter { holeLiesIn(hole.loop, regions[it].map(Traced::loop)) }
-                .minByOrNull { regions[it].sumOf(Traced::area) }
+            val may = regions.indices.filter { regions[it].singleOrNull()?.let { outer -> mayHold(outer, hole) } ?: true }
+            // A hole the region had lies in it still, in one of its faces: where one alone may hold it, in that one.
+            may.singleOrNull()?.takeIf { hole.stands }
+                ?: may.filter { holeLiesIn(hole.loop, probes[it].value) }.minByOrNull { regions[it].sumOf(Traced::area) }
                 ?: fail(
                     FailureKind.OPEN_BOUNDARY,
                     "a hole of a split face lies in no region",
@@ -185,7 +222,7 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
             val levels = surface.ends().map { it.level }
             val low = Vec2(ring.low.x, minOf(ring.low.y, levels.min()))
             val high = Vec2(ring.high.x, maxOf(ring.high.y, levels.max()))
-            listOf(Traced(ring.loop, ring.windings, ring.area, low, high))
+            listOf(Traced(ring.loop, ring.windings, ring.area, low, high, ring.stands))
         }
     }
 
@@ -194,8 +231,8 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
      * such a path: there the path is the line of its parameters where u starts, and the height the ring's v on it.
      */
     private fun heights(): (Traced) -> Double {
-        if (surface is BSplineSurface) {
-            val start = surface.spanU.start
+        surface.splineBase?.let { spline ->
+            val start = spline.spanU.start
             return { ring -> Face(surface, forward, listOf(ring.loop), PROBE_NAME).rim.crossings(start).minOrNull() ?: 0.0 }
         }
         val scan = surface.scan(0.0)
@@ -213,9 +250,9 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         return alongU && hole.low.y >= outer.low.y - margin && hole.high.y <= outer.high.y + margin
     }
 
-    /** Whether [hole] lies in the face [region] bounds, judged at the first of its edges not on that face's boundary. */
-    private fun holeLiesIn(hole: Loop, region: List<Loop>): Boolean {
-        val probe = Face(surface, forward, region, PROBE_NAME)
+    /** Whether [hole] lies in the face [probe], a region's, judged at the first of its edges not on that face's boundary. */
+    private fun holeLiesIn(hole: Loop, probe: Face): Boolean {
+        BooleanWork.sought()
         return hole.coedges.asSequence()
             .map { probe.locate(it.edge.midpoint, tolerance) }
             .firstOrNull { it != Containment.BOUNDARY } == Containment.INSIDE

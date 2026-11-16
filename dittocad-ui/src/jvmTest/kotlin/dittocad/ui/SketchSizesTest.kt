@@ -7,7 +7,7 @@ import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -156,8 +156,8 @@ class SketchSizesTest {
         onNodeWithTag("$DRIVEN_SIZE:Size 1").performMouseInput { click(center, MouseButton.Secondary) }
         waitForIdle()
         assertEquals(listOf<SketchItem>(SketchItem.Constraint(0)), part.view.sketch.picked, "the right button picks the dimension")
-        // The menu's Delete, opened over the panels; the inspector's own is its icon.
-        onAllNodesWithText("Delete").assertCountEquals(1).onLast().performClick()
+        // The menu's Delete, opened over the panels; the inspector's own is tagged as its button.
+        onAllNodes(hasText("Delete") and !hasTestTag(DELETE_TITLE)).assertCountEquals(1).onLast().performClick()
         waitForIdle()
         assertTrue(definition().constraints.none { it is SketchConstraint.Distance }, "the menu's Delete takes it out")
     }

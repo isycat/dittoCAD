@@ -237,6 +237,12 @@ class Evaluation(
      * evaluation while nothing that decides it changed, as while a size is dragged, so what is read from it is read once.
      */
     val orders: Map<ElementId?, ScopeOrder> = emptyMap(),
+    /**
+     * Whether every step applied in its place in the order. A passing evaluation, as of a drag under way, may apply a
+     * cut the drag changes after later cuts that lie clear of it: the volumes are the same, their faces listed in
+     * another order, until an evaluation that is not passing puts every step in its place.
+     */
+    val inOrder: Boolean = true,
 ) {
     /** This evaluation with [more] problems found after it, as faces the view could not draw. */
     fun withProblems(more: List<Problem>): Evaluation = if (more.isEmpty()) {
@@ -244,7 +250,7 @@ class Evaluation(
     } else {
         Evaluation(
             order, bodies, parameters, outcomes, tools, problems + more, elementBodies, sketches, scripts, featureBodies, datums,
-            scriptHandles, derived, offsets, reads, materials, givenColours, repainted, faceMakers, placed, orders,
+            scriptHandles, derived, offsets, reads, materials, givenColours, repainted, faceMakers, placed, orders, inOrder,
         )
     }
 

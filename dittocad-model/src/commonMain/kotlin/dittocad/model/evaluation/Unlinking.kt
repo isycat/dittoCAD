@@ -7,6 +7,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.Direction
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
@@ -55,12 +56,24 @@ private fun Part.frozenDefinition(feature: FeatureId, link: Link, evaluation: Ev
         is SketchFeature -> fixed?.let {
             definition.copy(sketch = definition.sketch.copy(face = null, faceLink = null, on = null, fixed = it))
         }
-        is ConstructionFeature -> (definition.datum as? Datum.OnFace)?.let { onFace ->
-            fixed?.let { definition.copy(datum = Datum.Fixed(it, onFace.origin)) }
-        }
+        is ConstructionFeature -> frozenDatum(definition, feature, evaluation) { fixed }
         else -> null
     }
 }
+
+// A construction plane on a face fixed where the face lay, as [fixed] gives it; a line on a round face's axis fixed where
+// the axis lay.
+private fun frozenDatum(definition: ConstructionFeature, feature: FeatureId, evaluation: Evaluation, fixed: () -> FixedPlane?) =
+    when (val datum = definition.datum) {
+        is Datum.OnFace -> fixed()?.let { definition.copy(datum = Datum.Fixed(it, datum.origin)) }
+        is Datum.OnAxis -> (evaluation.datums[feature] as? DatumGeometry.Line)?.let { line ->
+            // A ray keeps its start and the way it runs, so its origin and direction are the axis's again.
+            val direction = if (datum.runs == Direction.AGAINST) -line.direction else line.direction
+            val point = listOf(line.origin.x, line.origin.y, line.origin.z)
+            definition.copy(datum = Datum.FixedLine(point, listOf(direction.x, direction.y, direction.z), datum.runs, datum.link))
+        }
+        else -> null
+    }
 
 /** What [feature] read through [link] that unlinking froze, and is frozen still: the links it can take again. */
 fun Part.frozenOf(feature: FeatureId): List<Link> = when (val definition = feature(feature).definition) {
@@ -72,7 +85,10 @@ fun Part.frozenOf(feature: FeatureId): List<Link> = when (val definition = featu
     is MirrorFeature -> listOfNotNull((definition.plane as? PlaneReference.Fixed)?.plane?.from)
     is PlaneCutFeature -> listOfNotNull((definition.plane as? PlaneReference.Fixed)?.plane?.from)
     is SketchFeature -> listOfNotNull(definition.sketch.fixed?.from)
-    is ConstructionFeature -> listOfNotNull((definition.datum as? Datum.Fixed)?.plane?.from)
+    is ConstructionFeature -> listOfNotNull(
+        (definition.datum as? Datum.Fixed)?.plane?.from,
+        (definition.datum as? Datum.FixedLine)?.from?.let(Link::Face),
+    )
     else -> emptyList()
 }
 
@@ -106,8 +122,12 @@ private fun linkedDefinition(definition: FeatureDefinition, link: Link): Feature
         is Link.Face -> definition.sketch.copy(fixed = null, faceLink = link.face)
         is Link.Sketch -> null
     }?.let { definition.copy(sketch = it) }
-    is ConstructionFeature -> (definition.datum as? Datum.Fixed)?.takeIf { link is Link.Face }?.let { fixed ->
-        definition.copy(datum = Datum.OnFace((link as Link.Face).face, fixed.origin))
+    is ConstructionFeature -> (link as? Link.Face)?.let { face ->
+        when (val datum = definition.datum) {
+            is Datum.Fixed -> definition.copy(datum = Datum.OnFace(face.face, datum.origin))
+            is Datum.FixedLine -> definition.copy(datum = Datum.OnAxis(face.face, datum.runs))
+            else -> null
+        }
     }
     else -> null
 }
@@ -130,7 +150,7 @@ private fun frozenOutline(feature: FeatureId, link: Link, evaluation: Evaluation
 
 /** A revolve's [axis] in sketch [sketch]'s plane, fixed: its own axes stay as they are, a line of it is fixed where it was solved. */
 private fun Part.fixedAxis(axis: RevolveAxis, sketch: FeatureId, evaluation: Evaluation): RevolveAxis? = when (axis) {
-    is RevolveAxis.OfSketch, is RevolveAxis.Fixed -> axis
+    is RevolveAxis.OfSketch, is RevolveAxis.Fixed, is RevolveAxis.About -> axis
     is RevolveAxis.Line -> {
         val drawn = (featureOrNull(sketch)?.definition as? SketchFeature)?.sketch
         val line = drawn?.curves?.firstOrNull { it.id == axis.line } as? SketchCurve.Line

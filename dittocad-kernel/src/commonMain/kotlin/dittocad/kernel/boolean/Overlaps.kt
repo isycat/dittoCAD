@@ -5,7 +5,8 @@ import dittocad.kernel.math.Aabb
 /**
  * The pairs of [first] and [second] whose boxes overlap within [margin], in the order testing every pair would give:
  * by [first], then by [second]. The boxes are swept along x, each met only by those still open across its lowest x, so
- * the work grows with the boxes and the pairs found rather than with every pair.
+ * the work grows with the boxes and the pairs found rather than with every pair: with the boxes that reach the others'
+ * at all, which alone are swept.
  */
 internal fun <A, B> overlapping(
     first: List<A>,
@@ -14,13 +15,15 @@ internal fun <A, B> overlapping(
     boxOfFirst: (A) -> Aabb,
     boxOfSecond: (B) -> Aabb,
 ): List<Pair<A, B>> {
+    if (first.isEmpty() || second.isEmpty()) return emptyList()
     val firstBoxes = first.map(boxOfFirst)
     val secondBoxes = second.map(boxOfSecond)
     val boxOf = { index: Int, isFirst: Boolean -> if (isFirst) firstBoxes[index] else secondBoxes[index] }
+    // A box clear of all the others' together meets none of them: a small solid against a large one sweeps few of its boxes.
+    val (allFirst, allSecond) = firstBoxes.reduce(Aabb::union) to secondBoxes.reduce(Aabb::union)
     val events = (
-        first.indices.map {
-            it to true
-        } + second.indices.map { it to false }
+        first.indices.filter { firstBoxes[it].overlaps(allSecond, margin) }.map { it to true } +
+            second.indices.filter { secondBoxes[it].overlaps(allFirst, margin) }.map { it to false }
         ).sortedBy { (index, isFirst) -> boxOf(index, isFirst).min.x }
     val open = mapOf(true to ArrayList<Int>(), false to ArrayList())
     val pairs = ArrayList<Long>()

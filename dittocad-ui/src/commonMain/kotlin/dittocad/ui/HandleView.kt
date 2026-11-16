@@ -360,6 +360,7 @@ private suspend fun AwaitPointerEventScope.holdCentre(
     val (moved, letGo) = hold(session, down, deadZone) { event, at ->
         val snap = snapOf(event)
         snappedOnto = now.actions.snap(at)
+        session.view.draggedOnto = snappedOnto
         val onto = snappedOnto?.point
         val lengths = if (onto != null) {
             arrows.map { it.lengthReaching(onto) }
@@ -374,6 +375,7 @@ private suspend fun AwaitPointerEventScope.holdCentre(
         val unchanged = arrows.zip(lengths).all { (arrow, length) -> length == arrow.length }
         setting.to(if (unchanged) null else arrows.zip(lengths).flatMap { (arrow, length) -> arrow.drag(length, write).orEmpty() })
     }
+    session.view.draggedOnto = null
     if (clicked(moved, down, letGo, now.actions)) now.actions.pick(arrows)
     snappedOnto?.takeIf { moved }?.let { now.actions.snapped(arrows, it) }
 }

@@ -232,6 +232,7 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             Commands.BACK to "Escape",
             MoveCommands.MOVE to "M",
             MoveCommands.ROTATE to "R",
+            MoveCommands.SCALE to "S",
             MoveCommands.TOOL_APPLY to "Enter",
             MoveCommands.TOOL_CANCEL to "Escape",
             MoveCommands.TOOL_HANDLE to "Space",
@@ -294,7 +295,7 @@ fun Keymap.reset(command: String) {
 fun defaultScopesOf(command: String): Set<KeyScope> = when (command) {
     in SketchCommands.IN_SKETCH -> setOf(KeyScope.SKETCH)
     in IN_MOVE_TOOL -> setOf(KeyScope.MOVE_TOOL)
-    MoveCommands.MOVE, MoveCommands.ROTATE -> setOf(KeyScope.MOVABLE_PICKED)
+    MoveCommands.MOVE, MoveCommands.ROTATE, MoveCommands.SCALE -> setOf(KeyScope.MOVABLE_PICKED)
     else -> setOf(KeyScope.ALL)
 }
 

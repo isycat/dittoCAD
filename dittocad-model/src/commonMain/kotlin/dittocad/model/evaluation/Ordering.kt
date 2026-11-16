@@ -20,14 +20,16 @@ import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
-import dittocad.model.document.InstanceFeature
 import dittocad.model.document.MirrorFeature
-import dittocad.model.document.MoveFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PatternFeature
+import dittocad.model.document.Placement
 import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RevolveAxis
+import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.TargetMode
@@ -52,7 +54,7 @@ private val Feature.effect: Effect
         when (definition.operation) {
             Operation.NewBody -> Effect.CREATES
             null -> when (definition) {
-                is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature, is FaceDeleteFeature, is MoveFeature -> Effect.ADDS
+                is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature, is FaceDeleteFeature -> Effect.ADDS
                 is BlendFeature -> Effect.BLENDS
                 is ConstructionFeature -> if (cutting == null) Effect.CREATES else Effect.SPLITS
                 is DraftFeature -> Effect.DRAFTS
@@ -78,8 +80,8 @@ internal val Feature.cutting: Cutting? get() = (definition as? ConstructionFeatu
 internal val Feature.takesAPlace: Boolean
     get() = definition !is SketchFeature && (definition !is ConstructionFeature || planeOn != null || cutting != null)
 
-/** The face a construction plane lies on, where it is one on a face. */
-internal val Feature.planeOn: FaceLink? get() = ((definition as? ConstructionFeature)?.datum as? Datum.OnFace)?.link
+/** The face a construction plane lies on or a construction line lies along the axis of, where it is linked to one. */
+internal val Feature.planeOn: FaceLink? get() = (definition as? ConstructionFeature)?.datum?.lyingOn
 
 /** The face a feature reads as the features made before it leave it: a linked extrusion's, a plane on a face's. */
 internal val Feature.faceRead: FaceLink? get() = link ?: planeOn
@@ -104,6 +106,10 @@ internal fun Feature.builds(): List<Pair<Builds, Collection<FeatureId>>> = listO
     definition.repeated?.let { Builds.COPIES to listOf(it) },
     ((definition as? ExtrudeFeature)?.extent as? Extent.UpTo)?.let { Builds.RUNS_UP_TO to listOf(it.plane) },
     planeBuilds(),
+    // The line its volumes are rotated about where they stand: a face's or a construction line's, made first.
+    placement?.about?.let { about ->
+        Builds.TURNS_ABOUT to about.faces.flatMap(::featuresIn) + listOfNotNull((about as? TurnAxis.Construction)?.feature)
+    }?.takeIf { it.second.isNotEmpty() },
 ) + faceEditBuilds()
 
 // How an edit of a volume's own faces reads the features that made and split them, or the volumes it edits.
@@ -124,10 +130,15 @@ private fun Feature.faceEditBuilds(): List<Pair<Builds, Collection<FeatureId>>> 
         Builds.TURNS_ABOUT to definition.about.faces.flatMap(::featuresIn) +
             listOfNotNull((definition.about as? TurnAxis.Construction)?.feature),
     )
-    is MoveFeature -> listOf(
-        Builds.MOVES_WHOLE to definition.bodies.map { it.creator },
-        Builds.TURNS_ABOUT to definition.about.faces.flatMap(::featuresIn) +
-            listOfNotNull((definition.about as? TurnAxis.Construction)?.feature),
+    is RevolveFeature -> listOfNotNull(
+        (definition.axis as? RevolveAxis.About)?.about?.let { about ->
+            Builds.TURNS_ABOUT to about.faces.flatMap(::featuresIn) + listOfNotNull((about as? TurnAxis.Construction)?.feature)
+        },
+    )
+    is PatternFeature -> listOfNotNull(
+        (definition.placement as? Placement.Around)?.about?.let { about ->
+            Builds.TURNS_ABOUT to about.faces.flatMap(::featuresIn) + listOfNotNull((about as? TurnAxis.Construction)?.feature)
+        },
     )
     else -> emptyList()
 }
@@ -248,7 +259,13 @@ internal fun scopeOrder(part: Part, element: ElementId?, alsoNeeds: (Feature) ->
     } + children.associate { child ->
         val node = OrderStep.Include(child)
         val within = active.filter { feature -> feature.element?.let(childOf::get) == child }
-        node to within.flatMap { needs.getValue(it.id) }.mapNotNull(nodeOf).toSet() - node
+        // An instance waits for its source, and all the source holds, to be made.
+        val sources = part.within(child).mapNotNull { part.elementsById[it]?.link?.source }.filter { it in part.elementsById }
+        val linked = sources.flatMap { source ->
+            listOfNotNull(childOf[source]?.let(OrderStep::Include)) +
+                part.within(source).let { inside -> active.filter { it.element in inside } }.mapNotNull { nodeOf(it.id) }
+        }
+        node to (within.flatMap { needs.getValue(it.id) }.mapNotNull(nodeOf) + linked).toSet() - node
     }
     val elementPriority = part.elements.associate { it.id to it.priority }
     // Each step's place where nothing else decides, worked out once a step: its priority, elements before features, then
@@ -410,8 +427,7 @@ private fun featureNeeds(part: Part, active: List<Feature>, alsoNeeds: (Feature)
     val ids = active.map { it.id }.toSet()
     val placing = placers(active)
     val base = active.associate { feature ->
-        val instanced = part.instancedBy(feature)
-        feature.id to (feature.dependencies() + alsoNeeds(feature) + placing(feature) + instanced).filter { it in ids && it != feature.id }
+        feature.id to (feature.dependencies() + alsoNeeds(feature) + placing(feature)).filter { it in ids && it != feature.id }
             .toSet()
     }
     val linked = active.filter { it.faceRead != null || it.definition.facesRead.isNotEmpty() || it.definition.bodiesRead.isNotEmpty() }
@@ -512,7 +528,7 @@ private class Volumes(val known: Boolean, private val whole: Map<FeatureId, Feat
     /** The volumes [feature] is held to; null for one that may change any volume it meets. */
     fun of(feature: Feature): Set<FeatureId>? = when (val definition = feature.definition) {
         is BlendFeature, is ShellFeature, is DraftFeature, is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature,
-        is FaceDeleteFeature, is MoveFeature,
+        is FaceDeleteFeature,
         -> among(
             (definition.facesRead + definition.facesMoved).flatMap(::featuresIn) + definition.bodiesRead.map { it.creator },
         )
@@ -615,9 +631,3 @@ private class Heap<T>(private val comparator: Comparator<T>) {
         items[b] = held
     }
 }
-
-/** The features within the element [feature] is an instance of, which it waits for; none for any other feature. */
-internal fun Part.instancedBy(feature: Feature): List<FeatureId> = (feature.definition as? InstanceFeature)?.element
-    ?.takeIf { it in elementsById }
-    ?.let { element -> within(element).let { inside -> features.filter { it.element in inside }.map { it.id } } }
-    .orEmpty()

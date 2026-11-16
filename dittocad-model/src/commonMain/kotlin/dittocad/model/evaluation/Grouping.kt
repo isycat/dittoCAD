@@ -24,7 +24,7 @@ fun Part.grouping(members: Members, name: String): Pair<Part, ElementId> {
         top.features.fold(lifted) { part, id -> part.liftingFeatureTo(id, common) }
     }
     val moving = carried.withSketchesIn(top.features)
-    // What is grouped stands as it stood: its volumes stay apart until Add all is turned on.
+    // What is grouped stands as it stood: its volumes stay apart until Combine children is turned on.
     val (made, group) = carried.addingElement(name, common, joined = false)
     val lowest = (
         top.elements.map { id -> made.element(id).priority } + top.features.map { id -> made.feature(id).priority }
@@ -126,6 +126,7 @@ internal fun Part.lifting(from: ElementId, elementIds: Set<ElementId>, featureId
                     element = gone.parent,
                     priority = gone.priority + held.priority,
                     definition = by?.let { held.definition.movedBy(it) } ?: held.definition,
+                    placement = by?.let { held.placement?.movedBy(it) } ?: held.placement,
                 )
             }
         },

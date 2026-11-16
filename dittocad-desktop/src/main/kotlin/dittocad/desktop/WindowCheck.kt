@@ -240,6 +240,7 @@ private class WindowRun(
     private fun resize(session: Session, at: Pair<Int, Int>) {
         val frame = window() ?: stop("the window is gone")
         val (presentedBefore, skippedBefore) = presented() to surface.skipped
+        val askedBefore = surface.asked
         repeat(RESIZES) { step ->
             val (width, height) = RESIZE_SIZES[step % RESIZE_SIZES.size]
             frame.setSize(width, height)
@@ -251,7 +252,8 @@ private class WindowRun(
         if (surface.refusals > 0) stop("$name: the GPU refused ${surface.refusals} of what it was asked, last: ${surface.lastRefusal}")
         println(
             "Window check: $name's window changed size $RESIZES times: ${presented() - presentedBefore} frames presented, " +
-                "${surface.skipped - skippedBefore} left undrawn as the surface was out of date, none refused",
+                "${surface.skipped - skippedBefore} left undrawn as the surface was out of date, none refused; " +
+                "the surface was ${surface.asked - askedBefore}",
         )
     }
 

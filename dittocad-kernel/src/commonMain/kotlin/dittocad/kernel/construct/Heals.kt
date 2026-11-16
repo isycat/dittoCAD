@@ -6,6 +6,7 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.diagnostics.refusingFaults
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
@@ -29,6 +30,7 @@ object Heals {
     private fun roundsOf(body: Body, tolerance: Tolerance): Lazy<Set<FaceName>> =
         lazy { Rounds.of(body, tolerance.over(body)).mapTo(HashSet()) { it.face } }
 
+    /** A fault of the kernel's own on the way is a delete refused and said as that ([FAULT]): whoever asks is told, and is not stopped. */
     private fun deleted(body: Body, faces: Set<FaceName>, tolerance: Tolerance, rounds: Lazy<Set<FaceName>>) = outcomeOf {
         val missing = faces - body.faces.mapTo(HashSet()) { it.name }
         if (faces.isEmpty() || missing.isNotEmpty()) {
@@ -36,11 +38,16 @@ object Heals {
             fail(FailureKind.INVALID_INPUT, "the faces $named to delete are not faces of the solid", faces = missing.toList())
         }
         val worked = tolerance.over(body)
-        when {
-            faces.all { it in rounds.value } -> Rounds.remove(body, faces, tolerance).orFail()
-            else -> filled(body, faces, worked) ?: closed(body, faces, tolerance, worked)
+        refusingFaults(faces.toList(), FAULT) {
+            when {
+                faces.all { it in rounds.value } -> Rounds.remove(body, faces, tolerance).orFail()
+                else -> filled(body, faces, worked) ?: closed(body, faces, tolerance, worked)
+            }
         }
     }
+
+    /** How a delete the kernel could not work out for a fault of its own is refused. */
+    const val FAULT = "the delete could not be worked out, the kernel having stopped on a fault of its own"
 
     /**
      * The fewest faces found that can be deleted with [faces], where those alone cannot be: they, the faces round them a

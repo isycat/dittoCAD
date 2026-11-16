@@ -7,7 +7,6 @@ import androidx.compose.ui.test.performMouseInput
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepPart
 import dittocad.exchange.step.StepSolid
-import dittocad.exchange.step.StepSplit
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -37,9 +36,7 @@ class GroupCostTest {
         ),
         "2026-11-12T00:00:00",
     )
-
-    // The stand as one part, its block used twice; an assembly opens as parts of its own (StepAssembliesTest).
-    private val opened = Document.of(StepDocuments.partOf(StepSplit.of(text, "stand"), "stand.step", "stand"))
+    private val opened = StepDocuments.read(text, "stand.step").document
     private val element = opened.parts.single().elements.single().id
 
     /** What [edit] of [session]'s part costs: files read, bodies meshed and features computed. */

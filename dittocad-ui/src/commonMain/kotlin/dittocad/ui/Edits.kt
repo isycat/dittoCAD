@@ -22,9 +22,7 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
-import dittocad.model.document.InstanceFeature
 import dittocad.model.document.MirrorFeature
-import dittocad.model.document.MoveFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.PatternFeature
@@ -36,8 +34,10 @@ import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.SphereFeature
 import dittocad.model.document.SweepFeature
 import dittocad.model.document.TurnAxis
+import dittocad.model.document.VolumePlacement
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.faceMoving
 import dittocad.model.evaluation.levelFor
@@ -97,8 +97,34 @@ private fun Session.withChange(part: Part, feature: FeatureId?, target: Target, 
         val written = ControlValue.parse(expression)?.let { scripts.withControl(code.source, target.id, it).valueOrNull() }
         current.copy(definition = code.copy(source = written ?: code.source))
     }
+    is Target.Carry, is Target.Turn, is Target.TurnBy, is Target.Grow, is Target.Pivot -> placedAlike(checkNotNull(feature)).fold(part) {
+            next,
+            maker,
+        ->
+        next.updating(maker) { current ->
+            current.copy(placement = (current.placement ?: VolumePlacement()).withNumber(target, expression))
+        }
+    }
     is Target.Of -> part.updating(target.feature) { current -> current.made(current.definition.withNumber(target.inner, expression)) }
     else -> part.updating(checkNotNull(feature)) { current -> current.made(current.definition.withNumber(target, expression)) }
+}
+
+/** The features whose placements are set as [feature]'s is: all the move tool moves, where it moves [feature]'s volumes. */
+private fun Session.placedAlike(feature: FeatureId): List<FeatureId> = view.tool?.makers?.takeIf { feature in it } ?: listOf(feature)
+
+/**
+ * [this] placement with [target] written as [expression]: a ring turns it about its axis through its pivot, and a pivot
+ * moved takes a turn about a model's axis with it.
+ */
+private fun VolumePlacement.withNumber(target: Target, expression: String): VolumePlacement = when (target) {
+    is Target.Carry -> copy(by = by.mapIndexed { index, written -> if (index == target.axis) expression else written })
+    is Target.Turn -> copy(angle = expression, about = TurnAxis.Principal(Axis.entries[target.axis], pivot))
+    is Target.TurnBy -> copy(angle = expression)
+    is Target.Grow -> copy(scale = expression)
+    is Target.Pivot -> pivot.mapIndexed { index, written -> if (index == target.axis) expression else written }.let { moved ->
+        copy(pivot = moved, about = (about as? TurnAxis.Principal)?.copy(origin = moved) ?: about)
+    }
+    else -> this
 }
 
 /** [this] definition with its size [field] written as [expression]; one without that size stays as it is. */
@@ -106,13 +132,13 @@ private fun FeatureDefinition.withVolumeSize(field: SizeField, expression: Strin
     is ExtrudeFeature -> withSize(field, expression)
     // A blend has one size, a fillet's radius or a chamfer's distance, whichever its size is drawn as.
     is BlendFeature -> copy(size = expression)
+    is SphereFeature -> if (field == SizeField.RADIUS) copy(radius = expression) else this
     is RevolveFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
     is FaceMoveFeature -> if (field == SizeField.DISTANCE) copy(distance = expression) else this
     is PatternFeature -> withSize(field, expression)
     is ShellFeature -> if (field == SizeField.THICKNESS) copy(thickness = expression) else this
     is DraftFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
     is FaceTurnFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
-    is MoveFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
     is FaceConstraintFeature -> if (field == sizeOf(holds)) copy(distance = expression) else this
     is SweepFeature -> if (field == SizeField.PORTION) copy(portion = expression) else this
     else -> this
@@ -149,21 +175,10 @@ internal fun FeatureDefinition.withNumber(target: Target, expression: String): F
         is Target.SketchSize, is Target.SketchPoint, is Target.SketchRadius -> (this as? SketchFeature)?.let { sketch ->
             copy(sketch = sketch.sketch.withNumber(target, expression))
         } ?: this
-        is Target.Turn, is Target.Pivot -> (this as? MoveFeature)?.withTurn(target, expression) ?: this
-        is Target.Parameter, is Target.Control, is Target.Of, is Target.ElementOrigin, is Target.PartOrigin, is Target.FaceMove -> this
+        is Target.Carry, is Target.Turn, is Target.TurnBy, is Target.Grow, is Target.Pivot,
+        is Target.Parameter, is Target.Control, is Target.Of, is Target.ElementOrigin, is Target.PartOrigin, is Target.FaceMove,
+        -> this
     }
-}
-
-/**
- * [this] move with its turn or pivot [target] written as [expression]: a ring turns it about its axis through its pivot,
- * and a pivot moved takes a turn about a model's axis with it.
- */
-private fun MoveFeature.withTurn(target: Target, expression: String): MoveFeature = when (target) {
-    is Target.Turn -> copy(angle = expression, about = TurnAxis.Principal(Axis.entries[target.axis], pivot))
-    is Target.Pivot -> pivot.mapIndexed { index, written -> if (index == target.axis) expression else written }.let { moved ->
-        copy(pivot = moved, about = (about as? TurnAxis.Principal)?.copy(origin = moved) ?: about)
-    }
-    else -> this
 }
 
 /** [this] sketch with its size, point coordinate or free radius [target] written as [expression], a coordinate or radius in millimetres. */
@@ -274,12 +289,12 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
                 is Datum.Point -> datum.copy(origin = datum.origin.with(axis))
                 is Datum.ThroughPoints -> datum.copy(points = listOf(datum.origin.with(axis)) + datum.points.drop(1))
                 // Placed in its face's axes, a plane on a face has no world origin a handle moves.
-                is Datum.OnFace, is Datum.Fixed -> datum
+                is Datum.OnFace, is Datum.Fixed, is Datum.OnAxis, is Datum.FixedLine -> datum
             },
         )
         is CodeFeature -> copy(origin = origin.with(axis))
+        is SphereFeature -> copy(origin = origin.with(axis))
         is ImportedFeature -> copy(origin = origin.with(axis))
-        is InstanceFeature -> copy(origin = origin.with(axis))
         is DraftFeature -> copy(origin = origin.with(axis))
         is PatternFeature -> copy(
             placement =
@@ -287,8 +302,6 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
         )
         is MirrorFeature -> copy(plane = plane.withOrigin(axis))
         is PlaneCutFeature -> copy(plane = plane.withOrigin(axis))
-        // A move's handle sets how far it carries what it moves.
-        is MoveFeature -> copy(by = by.with(axis))
         is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature, is BlendFeature, is RevolveFeature, is ShellFeature,
         is SweepFeature, is FaceDeleteFeature,
         -> this

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.outlined.VerticalAlignCenter
 import androidx.compose.ui.graphics.vector.ImageVector
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec2
@@ -412,6 +413,13 @@ enum class ConstraintKind(val title: String, val icon: ImageVector, val needs: L
             } else {
                 null
             }
+        }
+    },
+    MIDPOINT("Halfway along the line", Icons.Outlined.VerticalAlignCenter, listOf(Need(points = 1, lines = 1))) {
+        override fun of(picks: Picks, solved: SolvedSketch) = if (picks.count == 2 && picks.points.size == 1 && picks.lines.size == 1) {
+            SketchConstraint.Midpoint(picks.points[0], picks.lines[0].id)
+        } else {
+            null
         }
     },
     FIXED("Fixed", Icons.Outlined.PushPin, listOf(Need(points = 1))) {

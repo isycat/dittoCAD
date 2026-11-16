@@ -11,11 +11,13 @@ import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.offsetAlongNormal
 import dittocad.kernel.geometry.transposed
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
@@ -200,8 +202,12 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
      * [read], or where it is a B-spline surface closed along v alone, it turned closed along u, where the kernel follows a
      * face round, and whether it was: turned so, its normal runs the other way, and the face with it.
      */
-    private fun turnedRound(read: Surface): Pair<Surface, Boolean> =
-        if (read is BSplineSurface && closedAlongVAlone(read)) read.transposed() to true else read to false
+    private fun turnedRound(read: Surface): Pair<Surface, Boolean> = when {
+        read is BSplineSurface && closedAlongVAlone(read) -> read.transposed() to true
+        // Turned with its base, its normal runs the other way too: the same points lie the distance the other way along it.
+        read is OffsetSurface && closedAlongVAlone(read.base) -> OffsetSurface(read.base.transposed(), -read.distance) to true
+        else -> read to false
+    }
 
     private fun faces(face: StepEntity, solid: String, index: Int, names: MutableSet<String>, turned: Boolean): List<Face> {
         val (nameValue, bounds, surfaceValue, sense) = face.attributes("ADVANCED_FACE")
@@ -221,7 +227,7 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
         val name = nameValue.label().ifBlank { "$solid.face$index" }.let { unique(it, names) }
         val forward = ((sense.flag() != turned) != across) != read.turned
         // The kernel's B-spline faces keep a seam used both ways, as the file writes it; its analytic faces hold none.
-        val loops = if (shared is BSplineSurface) bounded else withoutSeams(bounded)
+        val loops = if (shared is BSplineSurface || shared is OffsetSurface) bounded else withoutSeams(bounded)
         val colour = colours[face.id]
         return parts(shared, bounded, loops, forward).mapIndexed { half, (surface, partLoops) ->
             // The second of two halves is named after the first.
@@ -359,6 +365,14 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
             val (_, location, along) = file[axis].attributes("AXIS1_PLACEMENT")
             val direction = along.takeUnless { it == StepValue.Unset }?.let { direction(file[it]) } ?: Vec3.Z
             StepSwept.revolution(curve(file[profile], entity), point(file[location]), direction, reach)
+        }
+        "OFFSET_SURFACE" -> entity.attributes().let { (_, basis, distance) ->
+            val read = surface(file[basis])
+            // Read with its normal turned, the base has the offset's points the distance the other way along it.
+            val along = length(distance) * if (read.turned) -1.0 else 1.0
+            val offset = read.surface.offsetAlongNormal(along)
+                ?: throw StepException("#${entity.id}: a face on an offset of a ${described(file[basis])} to a line or point is not read")
+            StepSwept.Swept(offset, read.turned)
         }
         else -> StepSwept.Swept(elementary(entity), false)
     }

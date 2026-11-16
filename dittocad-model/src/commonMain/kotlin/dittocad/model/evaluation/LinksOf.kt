@@ -39,7 +39,7 @@ fun Part.linksOf(feature: FeatureId): List<Link> = when (val definition = featur
     is MirrorFeature -> listOfNotNull(linkOf(definition.plane))
     is PlaneCutFeature -> listOfNotNull(linkOf(definition.plane))
     is SketchFeature -> listOfNotNull(linkOf(definition.sketch))
-    is ConstructionFeature -> listOfNotNull((definition.datum as? Datum.OnFace)?.link?.let(Link::Face))
+    is ConstructionFeature -> listOfNotNull(definition.datum.lyingOn?.let(Link::Face))
     else -> emptyList()
 }
 

@@ -165,8 +165,11 @@ internal fun stepReportFor(args: Array<String>): String? = when (args.getOrNull(
     "step" -> stepReport(args[2], args.getOrNull(3)?.toLong() ?: DEFAULT_STEP_LIMIT)
     "stepMesh" -> {
         val only = args.getOrNull(ONLY).orEmpty().split(',').mapNotNull(String::toIntOrNull).toSet()
-        val report = if (args.getOrNull(ONLY + 1) == "faces") ::stepFaceReport else ::stepMeshReport
-        report(args[2], args[3].toLong(), args[CHORD].toDouble(), only)
+        when (args.getOrNull(ONLY + 1)) {
+            "scale" -> stepScaleReport(args[2], args[CHORD].toDouble(), only)
+            "faces" -> stepFaceReport(args[2], args[3].toLong(), args[CHORD].toDouble(), only)
+            else -> stepMeshReport(args[2], args[3].toLong(), args[CHORD].toDouble(), only)
+        }
     }
     "stepAudit" -> stepAuditReport(args[2], args[3].toLong(), args[CHORD].toDouble())
     "stepOpen" -> stepOpenReport(args[2], args[3].toDouble())
@@ -219,6 +222,57 @@ internal fun stepReportFor(args: Array<String>): String? = when (args.getOrNull(
     else -> null
 }
 
+/**
+ * Reading and meshing every distinct solid of one STEP file, three times over in one process: the first pass pays for
+ * the code being made ready, the last shows what the work itself costs. Each solid's faces, triangles and times are
+ * given for the last pass, to set its cost against its size.
+ */
+internal fun stepScaleReport(path: String, chord: Double, only: Set<Int>): String {
+    val uses = StepSplit.of(fileText(File(path).readBytes()), File(path).nameWithoutExtension)
+    val steps = uses.groupBy { it.step }.keys.filterIndexed { index, _ -> only.isEmpty() || index + 1 in only }
+    // The thread's own processor time, not the clock's: other work on the machine does not count against it.
+    val clock = java.lang.management.ManagementFactory.getThreadMXBean()
+    val millis = { from: Long -> (clock.currentThreadCpuTime - from) / NANOS }
+    val passes = (1..PASSES).map {
+        steps.map { step ->
+            val start = clock.currentThreadCpuTime
+            val solids = StepImport.read(step)
+            val read = millis(start)
+            val meshing = clock.currentThreadCpuTime
+            val began = System.nanoTime()
+            val triangles = solids.sumOf { solid ->
+                (Tessellator(chord).mesh(solid.body) as? Outcome.Done)?.value?.faces?.sumOf { it.triangles.size / CORNERS } ?: 0
+            }
+            listOf(
+                solids.sumOf { it.body.faces.size }.toDouble(),
+                triangles.toDouble(),
+                read,
+                millis(meshing),
+                (System.nanoTime() - began) / NANOS,
+            )
+        }
+    }
+    val totals = passes.mapIndexed { index, pass ->
+        "pass ${index + 1}: read ${"%.0f".format(pass.sumOf { it[2] })} ms, mesh ${"%.0f".format(pass.sumOf { it[3] })} ms " +
+            "of this thread's processor, ${"%.0f".format(pass.sumOf { it[WALL] })} ms by the clock"
+    }
+    val rows = passes.last().mapIndexed { index, solid ->
+        val (faces, triangles, read) = solid
+        val mesh = solid[WALL]
+        "| ${index + 1} | ${faces.toInt()} | ${triangles.toInt()} | ${"%.1f".format(read)} | ${"%.1f".format(mesh)} | " +
+            "${"%.0f".format(read * MICROS / faces)} | ${"%.0f".format(mesh * MICROS / maxOf(triangles, 1.0))} |"
+    }
+    val head =
+        listOf(
+            "| Solid | Faces | Triangles | Read ms | Mesh ms by the clock | Read us/face | Mesh us/triangle |",
+            "|---:|---:|---:|---:|---:|---:|---:|",
+        )
+    return (totals + "" + head + rows).joinToString(System.lineSeparator(), postfix = System.lineSeparator())
+}
+
+private const val PASSES = 3
+private const val WALL = 4
+private const val MICROS = 1000.0
 private const val DEFAULT_STEP_LIMIT = 120L
 private const val PROFILED = 5
 private const val CHORD = 4

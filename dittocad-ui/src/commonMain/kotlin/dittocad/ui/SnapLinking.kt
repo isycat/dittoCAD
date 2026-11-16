@@ -192,8 +192,9 @@ private fun Session.anchorOf(target: SnapTarget, bodyRefused: (PartId, BodyId) -
 
 private fun anchorIn(part: PartId, bodies: Map<BodyId, Body>, target: SnapTarget): Anchor? = when (target.on) {
     Snapped.VERTEX -> bodies.keys.firstNotNullOfOrNull { cornerAt(part, it, target.point, bodies) }
-    Snapped.EDGE -> bodies.keys.firstNotNullOfOrNull { edgePointAt(part, it, target.point, NEAR, bodies) }
-    Snapped.FACE -> bodies.flatMap { (id, body) -> body.faces.map { id to it } }
+    // An edge's middle is the point half along it; a centre lasts as the point of the face it lies on, where one has it.
+    Snapped.EDGE, Snapped.MIDPOINT -> bodies.keys.firstNotNullOfOrNull { edgePointAt(part, it, target.point, NEAR, bodies) }
+    Snapped.FACE, Snapped.CENTRE -> bodies.flatMap { (id, body) -> body.faces.map { id to it } }
         .filter { (_, face) ->
             abs(face.surface.signedDistance(target.point)) <= NEAR &&
                 face.locate(target.point, Tolerance.DEFAULT) != Containment.OUTSIDE

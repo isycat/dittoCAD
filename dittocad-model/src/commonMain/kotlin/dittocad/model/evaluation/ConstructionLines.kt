@@ -1,0 +1,73 @@
+package dittocad.model.evaluation
+
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.model.document.BodyId
+import dittocad.model.document.Datum
+import dittocad.model.document.Direction
+import dittocad.model.document.FeatureId
+import dittocad.model.document.TurnAxis
+import kotlin.math.abs
+
+/**
+ * The line along the axis of the round face [datum]'s link finds among [linkable], a cylinder's or a cone's, running as
+ * [datum] says; null while the face is not there or is not round, which [noAxis] says.
+ */
+internal fun lineOnAxis(datum: Datum.OnAxis, linkable: Map<BodyId, Body>): DatumGeometry.Line? =
+    datum.link.faces(linkable).firstNotNullOfOrNull(::axisOf)?.let { running(it.origin, it.direction, datum.runs) }
+
+/** Why the line [datum] runs along no axis: the round face its link finds is not there, or not round. */
+internal fun noAxis(datum: Datum.OnAxis): Problem = Problem(
+    "the round face ${datum.link.made} of ${datum.link.body} it runs along is not there now, or is not round",
+    remedy = "bring the face back, or unlink the line to keep it where it last lay",
+)
+
+/** The line [datum] fixes: through its point along its direction, a ray from the point where it runs one way. */
+internal fun fixedLine(datum: Datum.FixedLine): DatumGeometry.Line {
+    val (x, y, z) = datum.point
+    val (dx, dy, dz) = datum.direction
+    return running(Vec3(x, y, z), Vec3(dx, dy, dz).normalized(), datum.runs)
+}
+
+// The line through [origin] along [direction] running as [runs] says: both ways, or one way from [origin].
+private fun running(origin: Vec3, direction: Vec3, runs: Direction): DatumGeometry.Line = when (runs) {
+    Direction.BOTH -> DatumGeometry.Line(origin, direction)
+    Direction.ALONG -> DatumGeometry.Line(origin, direction, ray = true)
+    Direction.AGAINST -> DatumGeometry.Line(origin, -direction, ray = true)
+}
+
+/**
+ * The line [about] names among [bodies]: an edge run from its first vertex to its last, a round face's axis, or a
+ * construction line among [datums]; null where it is not there, and for X, Y or Z through a point, placed by numbers.
+ */
+internal fun lineNamed(about: TurnAxis, bodies: Map<BodyId, Body>, datums: Map<FeatureId, DatumGeometry>): Line? = when (about) {
+    is TurnAxis.Edge -> lineOfEdge(about.edge, bodies)
+    is TurnAxis.OfFace -> axisOfFace(about.face, bodies)
+    is TurnAxis.Construction -> (datums[about.feature] as? DatumGeometry.Line)?.let { Line(it.origin, it.direction) }
+    is TurnAxis.Principal -> null
+}
+
+/** Why a pattern repeats round no line: the face, edge or construction line it names is not there. */
+internal fun noLine(): Problem =
+    Problem("the line it repeats round is not there now", remedy = "bring back what gives the line, or repeat round X, Y or Z")
+
+/**
+ * Where [line] lies in [frame]'s plane: a point on it and its direction, in the plane's coordinates; null where it does
+ * not lie in the plane, within [tolerance].
+ */
+internal fun lineInPlane(line: Line, frame: Frame, tolerance: Tolerance): Pair<Vec2, Vec2>? {
+    val point = frame.toLocal(line.origin)
+    val along = Vec3(line.direction dot frame.x, line.direction dot frame.y, line.direction dot frame.z)
+    if (abs(point.z) > tolerance.linear || abs(along.z) > tolerance.angular) return null
+    return Vec2(point.x, point.y) to Vec2(along.x, along.y)
+}
+
+/** Why a revolve turns about no line of the model: what gives it is not there, or it does not lie in the sketch's plane. */
+internal fun notInPlane(): Problem = Problem(
+    "the line it turns about is not there now, or does not lie in the sketch's plane",
+    remedy = "turn it about a line in the sketch's plane, or about one of the sketch's own lines",
+)

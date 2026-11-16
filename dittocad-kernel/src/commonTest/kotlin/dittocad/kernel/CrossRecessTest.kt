@@ -15,6 +15,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 private const val WIDE = 40.0
@@ -22,12 +23,13 @@ private const val HIGH = 20.0
 private const val DEEP = 10.0
 private const val PIECES = 8
 private const val PARTED = "which lies on the same surface, at a corner alone"
+private const val UNMET = "the offsets of the faces round a corner do not meet at one point"
 
 /**
  * Two V grooves of one depth crossing in a block's top, as a screw's cross recess: where their roots cross, each of the
- * four flanks lies in two pieces that meet at that point alone. One piece moved would leave its other half where it is,
- * with no face between them to take up the step, and is refused by name. Both halves moved as one face is a gap: it
- * needs the corner of eight faces solved anew.
+ * four flanks lies in two pieces that meet at that point alone. Nothing between the two is there to see: whoever picks
+ * one half picks the flank, and the whole flank moves. Where the roots cross, the corner of eight faces then needs
+ * solving anew, which is not built yet: the move is refused there, at that corner, and no half is left behind.
  */
 class CrossRecessTest {
     private fun groove(frame: Frame, name: String): Body {
@@ -66,12 +68,19 @@ class CrossRecessTest {
     }
 
     @Test
-    fun oneHalfOfAFlankMovedAloneIsRefusedByName() {
+    fun oneHalfOfAFlankMovedMovesTheWholeFlankAndStopsWhereTheRootsCross() {
         val body = recessed()
         body.flanks().forEach { flank ->
             listOf(0.5, -0.5).forEach { by ->
                 val moved = outcomeOf { FaceMoves.moved(body, flank.name, by, Tolerance.DEFAULT) { true } }
-                assertTrue(moved is Outcome.Failed && PARTED in moved.failure.message, "${flank.name} moved $by: $moved")
+                assertTrue(moved is Outcome.Failed, "${flank.name} moved $by: $moved")
+                assertFalse(PARTED in moved.failure.message, "${flank.name} moved $by leaves no half behind: ${moved.failure.message}")
+                assertTrue(
+                    UNMET in moved.failure.message && moved.failure.at.any {
+                        it.distanceTo(centre) < 1e-9
+                    },
+                    "${flank.name} moved $by: ${moved.failure}",
+                )
             }
         }
     }

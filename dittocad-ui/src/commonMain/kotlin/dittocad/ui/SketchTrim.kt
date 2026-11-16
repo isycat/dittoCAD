@@ -150,8 +150,9 @@ private class Carried(
             listOf(constraint)
         }
         is SketchConstraint.Perpendicular -> tied(constraint.a, constraint.b, constraint) { a, b -> SketchConstraint.Perpendicular(a, b) }
-        is SketchConstraint.Equal -> if (constraint.a == curve || constraint.b == curve) emptyList() else listOf(constraint)
-        is SketchConstraint.Tangent -> if (constraint.line == curve || constraint.curve == curve) emptyList() else listOf(constraint)
+        // Equal to, halfway along or touching a curve trimmed holds for no piece of it.
+        is SketchConstraint.Equal, is SketchConstraint.Midpoint, is SketchConstraint.Tangent ->
+            if (curve in heldBy(constraint)) emptyList() else listOf(constraint)
         is SketchConstraint.OnCurve -> if (constraint.curve != curve) {
             listOf(constraint)
         } else {
@@ -326,3 +327,11 @@ private const val NEAR = 1e-6
 
 // How finely the piece a trim would take is shown.
 private const val STEPS = 48
+
+/** The curves an equal, a halfway or a touching constraint holds to. */
+private fun heldBy(constraint: SketchConstraint): List<SketchCurveId> = when (constraint) {
+    is SketchConstraint.Equal -> listOf(constraint.a, constraint.b)
+    is SketchConstraint.Midpoint -> listOf(constraint.line)
+    is SketchConstraint.Tangent -> listOf(constraint.line, constraint.curve)
+    else -> emptyList()
+}

@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Matrix3
 import dittocad.kernel.math.Vec3
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
@@ -21,7 +22,29 @@ internal fun Surface.offset(distance: Double): Surface = when (this) {
     is Ruled -> notCrossable()
     is SetbackPatch -> notCrossable()
     is BSplineSurface -> notOffset()
+    is OffsetSurface -> base.notOffset()
 }
+
+/**
+ * The surface [distance] off this one along its natural normal, as a file's offset surface is: a plane, cylinder,
+ * sphere, torus or cone of the same kind, and an offset over a B-spline's parameters for one. Its normal is its own
+ * derivatives crossed: moved past the axis of a cylinder, the centre of a sphere or of a torus's tube, it is the one of
+ * the size left on the far side, its normal pointing away from that axis or centre as every such surface's does. Null
+ * where nothing of it is left but a line or a point, or the surface has no offset of its kind.
+ */
+fun Surface.offsetAlongNormal(distance: Double): Surface? = when (this) {
+    is Plane -> Plane(Frame(frame.origin + frame.z * distance, frame.x, frame.y))
+    is Cylinder -> beyondCentre(radius + distance) { Cylinder(frame, it) }
+    is Sphere -> beyondCentre(radius + distance) { Sphere(frame, it) }
+    is Torus -> beyondCentre(minor + distance) { Torus(frame, major, it, seam) }
+    is Cone -> Cone(frame, radius + distance * sqrt(1.0 + slope * slope), slope)
+    is BSplineSurface -> OffsetSurface(this, distance)
+    is OffsetSurface -> OffsetSurface(base, this.distance + distance)
+    is Pipe, is Ruled, is SetbackPatch -> null
+}
+
+/** The surface [made] of a size [size] on either side of its centre, or null where it is none. */
+private fun beyondCentre(size: Double, made: (Double) -> Surface): Surface? = if (size == 0.0) null else made(abs(size))
 
 private fun positive(size: Double): Double = size.takeIf { it > 0.0 } ?: fail(
     FailureKind.INVALID_INPUT,
@@ -48,6 +71,7 @@ internal fun Surface.hessian(p: Vec3): Matrix3 = when (this) {
     is Ruled -> notCrossable()
     is SetbackPatch -> notCrossable()
     is BSplineSurface -> distanceHessian(p)
+    is OffsetSurface -> distanceHessian(p)
 }
 
 /** The unit direction from [frame]'s z axis to [p], square to the axis, with the distance. */

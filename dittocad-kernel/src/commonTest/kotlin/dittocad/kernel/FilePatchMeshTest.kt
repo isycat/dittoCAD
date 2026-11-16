@@ -40,7 +40,7 @@ class FilePatchMeshTest {
             listOf(Vec3(tip, 0.0, 1.0), Vec3(-tip, tip, 1.0), Vec3(0.0, -tip, 1.0)),
         )
         val patch = BSplineSurface(2, 2, QUADRATIC, QUADRATIC, net)
-        val bend = { least: Double -> (patch.stridesAlongU(least) + patch.stridesAlongV(least)).maxOf { it.bend } }
+        val bend = { least: Double -> (patch.strides(true, least) + patch.strides(false, least)).maxOf { it.bend } }
         assertTrue(bend(0.0) > 1e4, "between the tip's points the normal turns without measure: ${bend(0.0)}")
         assertTrue(bend(CHORD) < 100.0, "the patch's own bend: ${bend(CHORD)}")
         val (first, last, top) = listOf(net[0][0], net[0][2], Vec3(0.0, 0.0, 1.0)).map(::Vertex)

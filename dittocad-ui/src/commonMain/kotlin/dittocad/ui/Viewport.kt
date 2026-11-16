@@ -59,7 +59,6 @@ import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
-import dittocad.model.document.InstanceFeature
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.baseOf
@@ -152,7 +151,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val lineWidth = with(density) { EDGE_WIDTH.toPx().toDouble() }
         val pickedFeature = (session.view.selection as? Selection.Feature)?.id
         val sheetColours = planes.keys.map {
-            sheetColour(it == pickedFeature || it == (hovered as? Pick.OnDatum)?.feature, colors)
+            sheetColour(it == pickedFeature || it == (hovered as? Pick.OnDatum)?.feature, colors, session.cuts(it))
         }
         val tangentEdges = session.view.tangentEdges
         val drawnAs = Triple(lineWidth, sheetColours, tangentEdges)
@@ -329,6 +328,10 @@ private fun SizesAndHandles(
         }
         ReachOverlay(waiting, cameraNow, width, height, aim.planesHalf)
     }
+    session.view.tool?.takeIf { it.waiting }?.let { tool ->
+        tool.aimed?.let { PlaceOverlay(it, tool.from, cameraNow, width, height) }
+    }
+    session.view.draggedOnto?.let { PlaceOverlay(it.point to it.on, null, cameraNow, width, height) }
     // The handles over everything else: whatever is in front of one, the pointer finds the handle first.
     shownHandles?.let { (feature, handles) ->
         val actions = HandleActions(
@@ -701,6 +704,7 @@ private class ViewportGestures(private val session: Session, private val picture
             it.pointer = at
             it.toward = picture().reachAt(it.handle, at, it.planes)
         }
+        session.view.tool?.takeIf { it.waiting }?.let { it.aimed = picture().aim.placeAt(at) }
         if (!hoverWaiting(at)) actions.sketch()?.hover(at) ?: actions.hover(picture().pickAt(at))
     }
 
@@ -872,6 +876,8 @@ private class ViewportGestures(private val session: Session, private val picture
                 pivoting.settingPivot = false
             }
             view.tool?.pointing == true -> session.pointPicked(picture().aim.placeAt(at).takeIf { primary })
+            // The cut tool takes a plane, a flat face or a sketch's curve clicked as what it cuts with.
+            view.cut != null -> if (!cutterClicked(primary, at)) return false
             reaching != null -> if (primary) reach(reaching, at) else view.reaching = null
             face != null -> {
                 if (primary) picture().faceAt(at)?.let { session.facePicked(face, it) }
@@ -881,6 +887,14 @@ private class ViewportGestures(private val session: Session, private val picture
             view.sketch.placing -> if (primary) picture().placeAt(at)?.let(session::newSketchAt) else view.sketch.place(false)
             else -> return false
         }
+        return true
+    }
+
+    /** Has the open cut tool cut with the sketch's curve, the plane or the flat face clicked at [at]; false where it is none. */
+    private fun cutterClicked(primary: Boolean, at: Offset): Boolean {
+        if (!primary) return false
+        val curve = curveUnder(at) ?: return session.cutWithPick(picture().pickAt(at))
+        session.cutWith(Cutter.OnProfile(curve.sketch))
         return true
     }
 
@@ -970,65 +984,6 @@ private suspend fun easeView(session: Session, to: Camera, shorter: Boolean) {
     session.view.camera = from.copy(yaw = to.yaw, pitch = to.pitch, turnedToFace = to.turnedToFace)
 }
 
-/** The faces marked over their shading: those picked, those pointed at, and those failures name. */
-private class Highlights(val picked: List<FaceKey>, val pointed: List<FaceKey>, val failed: Set<FaceName>, val whole: Boolean)
-
-/**
- * The marks over each face id: the faces out of [reach] while an element is edited in place faded into the background,
- * the faces a failure names in the error colour, the picked faces in the accent, those pointed at lighter, every other
- * face unmarked; and the faces of a body [seeThrough] says is, a tool volume, painted see-through.
- */
-private fun marksOf(
-    scene: Scene,
-    highlights: Highlights,
-    reach: (FaceKey) -> Boolean,
-    colors: ColorScheme,
-    seeThrough: (String) -> Boolean,
-): List<Mark?> {
-    val accent = colors.primary.toRgb()
-    val faded = Mark(colors.background.toRgb(), FADED)
-    val failure = Mark(colors.error.toRgb(), FAILED)
-    // Which faces are picked and pointed at, by id, in flat arrays: asked of every face, they box no number.
-    val pickedIds = BooleanArray(scene.faceCount + 1).also { ids -> highlights.picked.forEach { ids[scene.idOf(it)] = true } }
-    val pointedIds = BooleanArray(scene.faceCount + 1).also { ids -> highlights.pointed.forEach { ids[scene.idOf(it)] = true } }
-    // Asked once a body, not once a face.
-    val clear = scene.bodies.mapNotNullTo(HashSet()) { body -> body.id.takeIf(seeThrough) }
-    val (pickedMark, pointedMark) = Mark(accent, if (highlights.whole) WHOLE else PICKED) to Mark(accent, HOVERED)
-    val both = Mark(accent, if (highlights.whole) WHOLE_AND_HOVERED else PICKED_AND_HOVERED)
-    val failing = highlights.failed.isNotEmpty()
-    val marks = MutableList(scene.faceCount + 1) { id ->
-        val face = if (id == 0) null else scene.faces[id - 1]
-        when {
-            face == null -> null
-            pickedIds[id] && pointedIds[id] -> both
-            pickedIds[id] -> pickedMark
-            pointedIds[id] -> pointedMark
-            !reach(face) -> faded
-            failing && face.face.name in highlights.failed -> failure
-            else -> null
-        }
-    }
-    if (clear.isNotEmpty()) seeThroughIn(scene, clear, marks, accent)
-    return marks
-}
-
-/**
- * The faces of the bodies in [clear] made see-through in [marks]. A body is asked once for its run of faces, which stand
- * together: never a set looked up once a face.
- */
-private fun seeThroughIn(scene: Scene, clear: Set<String>, marks: MutableList<Mark?>, accent: Rgb) {
-    var body: String? = null
-    var seeThrough = false
-    for (id in 1 until marks.size) {
-        val face = scene.faces[id - 1]
-        if (face.body != body) {
-            body = face.body
-            seeThrough = face.body in clear
-        }
-        if (seeThrough) marks[id] = (marks[id] ?: Mark(accent, 0.0)).copy(opacity = SEE_THROUGH)
-    }
-}
-
 /**
  * The drag handles the selection shows, with the feature whose sizes they drag: a selected extrusion's, with the move
  * handle at a selected feature's origin where it has one, or the one that moves a selected face of an extrusion along
@@ -1086,6 +1041,11 @@ private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> =
         } + madeHandlesOf(it, values, session.view.shown, session.evaluation.turnOf(feature), session.evaluation.pathLengthOf(feature))
     }.orEmpty() + session.scriptHandlesOf(feature) + session.codeFaceHandlesOf(feature)
 
+/** The arrows that carry the volumes [feature] made where its placement puts them; none where it has none. */
+private fun placementHandles(session: Session, feature: FeatureId): List<Handle> = session.part.featureOrNull(feature)?.let { maker ->
+    maker.placement?.let { carryHandlesOf(it, session.evaluation.parameters.inScope, session.evaluation.offsetOf(maker.element)) }
+}.orEmpty()
+
 /**
  * Every handle that drags the numbers of [owner] of part [part], from every side, as a selection of it shows them but
  * for the side turned from the viewer: what a link made by snapping one of them finds it by. A feature's and an
@@ -1097,7 +1057,8 @@ internal fun handlesOf(session: Session, part: PartId, owner: HandleOwner): List
     }.orEmpty()
     part != session.active -> emptyList()
     owner is HandleOwner.Feature ->
-        sizeHandlesOf(session, owner.feature) + originHandles(session, owner.feature) + movedFaceHandles(session, owner.feature)
+        sizeHandlesOf(session, owner.feature) + originHandles(session, owner.feature) + movedFaceHandles(session, owner.feature) +
+            placementHandles(session, owner.feature)
     owner is HandleOwner.Element -> session.part.elements.firstOrNull { it.id == owner.element }?.let { element ->
         elementHandlesOf(element, session.evaluation.parameters.inScope, session.evaluation.offsetOf(element.parent))
     }.orEmpty()
@@ -1207,8 +1168,7 @@ private fun faceMoveOf(
 private fun originHandles(session: Session, feature: FeatureId): List<Handle> {
     val found = session.part.featureOrNull(feature) ?: return emptyList()
     val values = session.evaluation.parameters.inScope
-    // An instance is moved from where its element stands, wherever it is listed.
-    val scope = session.evaluation.offsetOf((found.definition as? InstanceFeature)?.element ?: found.element)
+    val scope = session.evaluation.offsetOf(found.element)
     // A plane's arrow stands where the plane is drawn, about the model's middle, wherever its origin is.
     val plane = session.evaluation.datums[feature] as? DatumGeometry.Plane ?: return originHandlesOf(found, values, scope)
     val centre = DatumReach.of(session).centreOf(plane)
@@ -1311,7 +1271,7 @@ internal fun overOf(session: Session, aim: Aim): (Vec3) -> Over {
  * What the selection shows besides the sizes a feature drives: one face's sizes, overall or edge by edge as the view
  * is set, placed by what [over] says they would be drawn over, only its area where [driven] sizes of its feature stand
  * for its edges; or what relates two faces, most telling first, as the least distance between them; or what picked
- * edges or vertices measure; or what lies between two picks of different kinds.
+ * edges or vertices measure; or what lies between two picks of different kinds; or the net volume of volumes picked.
  */
 internal fun annotationsOf(
     session: Session,
@@ -1336,7 +1296,8 @@ internal fun annotationsOf(
     }.orEmpty()
     // A part picked whole, the document looked at whole, says how it can still move, over its middle.
     is Selection.Part -> session.freedomShown(picked.id)
-    else -> facesShow(session, (picked as? Selection.Faces)?.faces.orEmpty(), driven, over)
+    // Volumes picked say how much space they take up together.
+    else -> facesShow(session, (picked as? Selection.Faces)?.faces.orEmpty(), driven, over) + session.netVolumeShown()
 }
 
 /** What picked [faces] show besides the [driven] sizes, placed by what [over] says they would be drawn over. */
@@ -1410,17 +1371,6 @@ private const val ORBIT_RATE = 0.008
 private const val ZOOM_RATE = 0.12
 private const val FULL_TURN = 2 * PI
 private const val TURN_MILLIS = 260
-private const val PICKED = 0.5
-private const val HOVERED = 0.22
-private const val PICKED_AND_HOVERED = 0.62
-
-// A volume, element or part picked whole: lightly, so it reads shaded as it is.
-private const val WHOLE = 0.26
-private const val WHOLE_AND_HOVERED = 0.4
-private const val FADED = 0.68
-
-// How much of what is behind a tool volume it hides: shaded as the model is, plainly there, the model seen through it.
-private const val SEE_THROUGH = 0.42
 
 // Edges: near black over every body colour, a little over a pixel wide.
 private val EDGES = Rgb(14, 15, 18)
@@ -1435,7 +1385,6 @@ private val CORNER_SNAP = 10.dp
 // How near a vertex, and an edge, the pointer must be to pick it rather than the face under it.
 private val VERTEX_REACH = 8.dp
 private val EDGE_REACH = 5.dp
-private const val FAILED = 0.55
 
 // How far past the viewport's edges what stands outside it reaches, as sizes see it.
 private const val OUTSIDE = 10_000f

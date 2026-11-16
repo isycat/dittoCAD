@@ -626,6 +626,7 @@ private val VOID_CREATE = listOf(
     SketchCommands.NEW_SKETCH,
     Commands.ADD_BOX,
     Commands.ADD_CYLINDER,
+    Commands.ADD_SPHERE,
     Commands.ADD_PLANE,
     Commands.ADD_LINE,
     Commands.ADD_RAY,

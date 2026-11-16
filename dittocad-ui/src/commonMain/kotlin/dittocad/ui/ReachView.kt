@@ -12,14 +12,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import dittocad.kernel.math.Vec3
 import dittocad.numbers.Notation
 import dittocad.viewport.Camera
 
@@ -61,24 +64,61 @@ fun ReachOverlay(reaching: Reaching, camera: () -> Camera, width: Int, height: I
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(DASH.toPx(), DASH.toPx())),
             )
             val ring = RING.toPx()
-            // A vertex is a dot, an edge a diamond, a face a ring, a plane a square.
-            when (toward.on) {
-                Snapped.VERTEX -> drawCircle(colour, ring, toward.pixel)
-                Snapped.EDGE -> drawPath(diamond(toward.pixel, ring * DIAMOND), colour)
-                Snapped.FACE -> drawCircle(colour, ring, toward.pixel, style = Stroke(LINE.toPx()))
-                Snapped.PLANE -> drawRect(
-                    colour,
-                    toward.pixel - Offset(ring, ring),
-                    Size(2 * ring, 2 * ring),
-                    style = Stroke(LINE.toPx()),
-                )
-            }
+            snapMark(toward.on, toward.pixel, colour)
             toward.plane?.let { plane ->
                 val name = measurer.measure(plane.name, label.copy(color = plane.colour, shadow = halo(colors.background)))
                 drawText(name, topLeft = toward.pixel + Offset(ring + NAME_GAP.toPx(), -ring - name.size.height))
             }
         }
     }
+}
+
+/**
+ * Where a click would pick a place for the move tool, [aimed], marked as what it is on; once point to point has its
+ * point to move, [from], a dashed line from it to there.
+ */
+@Composable
+fun PlaceOverlay(aimed: Pair<Vec3, Snapped>, from: Vec3?, camera: () -> Camera, width: Int, height: Int) {
+    val colour = MaterialTheme.colorScheme.tertiary
+    Canvas(Modifier.fillMaxSize()) {
+        // The camera read as the overlay is drawn, so a view turning redraws it without composing it again.
+        val seen = camera()
+        fun pixel(point: Vec3) = seen.project(point, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+        val at = pixel(aimed.first) ?: return@Canvas
+        from?.let(::pixel)?.let { start ->
+            drawLine(colour, start, at, LINE.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(DASH.toPx(), DASH.toPx())))
+            drawCircle(colour, RING.toPx(), start)
+        }
+        snapMark(aimed.second, at, colour)
+    }
+}
+
+/**
+ * The mark of a place aimed at, at [pixel], in [colour]: a vertex is a dot, a straight edge's middle a triangle, a centre
+ * a ring round a dot, an edge a diamond, a face a ring, a plane a square.
+ */
+internal fun DrawScope.snapMark(on: Snapped, pixel: Offset, colour: Color) {
+    val ring = RING.toPx()
+    val line = Stroke(LINE.toPx())
+    when (on) {
+        Snapped.VERTEX -> drawCircle(colour, ring, pixel)
+        Snapped.MIDPOINT -> drawPath(triangle(pixel, ring * DIAMOND), colour)
+        Snapped.CENTRE -> {
+            drawCircle(colour, ring * DIAMOND, pixel, style = line)
+            drawCircle(colour, ring / 2, pixel)
+        }
+        Snapped.EDGE -> drawPath(diamond(pixel, ring * DIAMOND), colour)
+        Snapped.FACE -> drawCircle(colour, ring, pixel, style = line)
+        Snapped.PLANE -> drawRect(colour, pixel - Offset(ring, ring), Size(2 * ring, 2 * ring), style = line)
+    }
+}
+
+/** A triangle standing on its base, centred at [at], [half] from its middle to its top. */
+private fun triangle(at: Offset, half: Float) = Path().apply {
+    moveTo(at.x, at.y - half)
+    lineTo(at.x + half, at.y + half)
+    lineTo(at.x - half, at.y + half)
+    close()
 }
 
 /** A diamond centred at [at], [half] from its middle to each point. */

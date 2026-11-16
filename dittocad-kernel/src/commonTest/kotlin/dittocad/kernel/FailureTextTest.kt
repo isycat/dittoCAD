@@ -1,6 +1,7 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
@@ -11,6 +12,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.numbers.LengthUnit
@@ -40,13 +42,19 @@ class FailureTextTest {
         assertEquals("a circle of radius 0.00000003 mm is a point", failureOf(Solids.cylinder(3e-8, 10.0, "pin")).message)
     }
 
+    /** A block with a pocket 14 wide, and the pocket's inside edges: fillets in them have no room past 7. */
+    private fun pocketed(): Pair<Body, List<Edge>> {
+        val body = Booleans.subtract(box(40.0, 30.0, 20.0), box(20.0, 14.0, 13.0, Vec3(10.0, 8.0, 8.0), "pocket")).orThrow()
+        val inside = body.edges.filter { edge -> body.faces.count { edge in it.edges && it.name.value.startsWith("pocket") } == 2 }
+        return body to inside
+    }
+
     @Test
     fun aBlendTooLargeForItsEdgesSaysWhatFits() {
-        val body = box(40.0, 30.0, 20.0)
-        val top = (0..3).flatMap { Blends.edgesBetween(body, FaceName("box.top"), FaceName("box.side$it")) }
-        val remedies = listOf(15.0000001, 15.5, 20.0, 100.0).map { radius -> failureOf(Blends.fillet(body, top, radius, "f")).remedy }
-        assertEquals("use a radius under 15 mm", remedies.first())
-        failureOf(Blends.chamfer(body, top, 15.5, "c"))
+        val (body, inside) = pocketed()
+        val remedies = listOf(7.0000001, 7.5, 8.0, 12.0).map { radius -> failureOf(Blends.fillet(body, inside, radius, "f")).remedy }
+        assertEquals("use a radius under 7 mm", remedies.first())
+        failureOf(Blends.chamfer(body, inside, 7.5, "c"))
     }
 
     @Test
@@ -78,8 +86,7 @@ class FailureTextTest {
         assertEquals("an extrusion of -25.4 mm has no thickness", backwards.message, "in millimetres where no reader says")
         assertEquals("an extrusion of -1 in has no thickness", backwards.said.written(inches))
         assertEquals("use a distance larger than 0.00000000394 in", backwards.fix?.written(inches))
-        val body = box(40.0, 30.0, 20.0)
-        val top = (0..3).flatMap { Blends.edgesBetween(body, FaceName("box.top"), FaceName("box.side$it")) }
-        assertEquals("use a radius under 0.590551 in", failureOf(Blends.fillet(body, top, 20.0, "f")).fix?.written(inches))
+        val (body, inside) = pocketed()
+        assertEquals("use a radius under 0.275591 in", failureOf(Blends.fillet(body, inside, 8.0, "f")).fix?.written(inches))
     }
 }

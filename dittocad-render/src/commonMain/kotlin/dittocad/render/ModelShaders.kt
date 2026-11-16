@@ -155,7 +155,7 @@ internal const val STATE_ROW = 4096
 
 /**
  * Texels each face has there: its own colour and opacity, its mark's colour and weight, the colour it glows in and how
- * metallic it is, then how rough.
+ * metallic it is, then how rough and how much its mark tints its edges.
  */
 internal const val TEXELS_PER_FACE = 4
 
@@ -463,20 +463,28 @@ private fun KslScopeBuilder.faceId(first: KslExprInt1, face: KslExprFloat1): Ksl
     return (first + number.toInt1()) * step(0f.const, number).toInt1()
 }
 
-/** [edges] blended towards the more marked of the marks of faces [idA] and [idB] in [states], the first on a tie. */
+/**
+ * [edges] blended towards the more marked of the marks of faces [idA] and [idB] in [states], the first on a tie, by
+ * that mark's edge weight.
+ */
 private fun KslScopeBuilder.edgeColour(
     states: KslExpression<KslColorSampler2d>,
     idA: KslExprInt1,
     idB: KslExprInt1,
     edges: KslExprFloat3,
 ): KslExprFloat3 {
-    fun markOf(id: KslExprInt1): KslExprFloat4 {
+    // A face's mark, its colour and its weight on the face, with its weight on the edges as a fifth number.
+    fun markOf(id: KslExprInt1): Pair<KslExprFloat4, KslExprFloat1> {
         val at = int1Var(id * TEXELS_PER_FACE.const)
-        return float4Var(states.load(int2Value(at % STATE_ROW.const + 1.const, at / STATE_ROW.const), 0.const))
+        val (x, y) = int1Var(at % STATE_ROW.const) to int1Var(at / STATE_ROW.const)
+        return float4Var(states.load(int2Value(x + 1.const, y), 0.const)) to float4Var(states.load(int2Value(x + 3.const, y), 0.const)).y
     }
-    val (markA, markB) = markOf(idA) to markOf(idB)
-    val mark = float4Var(mix(markA, markB, 1f.const - step(markB.a, markA.a)))
-    return floor(edges * LEVELS.const + (mark.rgb * LEVELS.const - edges * LEVELS.const) * mark.a) / LEVELS.const
+    val (markA, edgeA) = markOf(idA)
+    val (markB, edgeB) = markOf(idB)
+    val toB = float1Var(1f.const - step(markB.a, markA.a))
+    val mark = float4Var(mix(markA, markB, toB))
+    val weight = float1Var(mix(edgeA, edgeB, toB))
+    return floor(edges * LEVELS.const + (mark.rgb * LEVELS.const - edges * LEVELS.const) * weight) / LEVELS.const
 }
 
 /** An end of a grid line: its place and the line's colour. */

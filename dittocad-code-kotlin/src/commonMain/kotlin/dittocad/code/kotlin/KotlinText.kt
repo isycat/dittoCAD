@@ -120,6 +120,9 @@ private fun extrusionOf(solid: Solid.Extrusion): String {
 internal fun kotlinOf(solid: Solid): String = when (solid) {
     is Solid.Revolution -> revolutionOf(solid)
     is Solid.Extrusion -> extrusionOf(solid)
+    is Solid.Sphere -> "sphere(${kotlinOf(solid.radius)})".let { ball ->
+        if (solid.centre == Point.ORIGIN) ball else "$ball.move(${solid.centre.coordinates.joinToString { kotlinOf(it) }})"
+    }
     is Solid.Moved -> "${kotlinOf(solid.solid)}.move(${solid.offset.coordinates.joinToString { kotlinOf(it) }})"
     is Solid.Rotated -> {
         require(solid.axis == Axis.Z) { "Kotlin scripts rotate about the Z axis, not ${solid.axis}" }

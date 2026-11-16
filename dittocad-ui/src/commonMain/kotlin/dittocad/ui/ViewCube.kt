@@ -146,12 +146,19 @@ fun ViewCube(
             }
         }
     }
+    // Its words measured once, not on each frame it is drawn: how legible a face's name is goes on as it is drawn.
+    val letterLayouts = remember(measurer, style, colors) {
+        AXES.map { (_, colour, letter) -> measurer.measure(letter, style.copy(color = colour, shadow = halo(colors.surface))) }
+    }
+    val faceLayouts = remember(measurer, style, colors) {
+        FACES.associateWith { measurer.measure(it.label, style.copy(color = colors.onSurfaceVariant)) }
+    }
     Canvas(modifier.size(CUBE_SIZE).testTag(VIEW_CUBE).semantics { contentDescription = "view cube" }.then(input)) {
         val camera = seen()
         // Each axis's letter where the cube is in front of it goes first, for the cube to cover.
-        val letters = AXES.map { (direction, colour, letter) ->
+        val letters = AXES.mapIndexed { index, (direction, _, _) ->
             val tip = CORNER + direction * (AXIS_LENGTH + LETTER_GAP)
-            val layout = measurer.measure(letter, style.copy(color = colour, shadow = halo(colors.surface)))
+            val layout = letterLayouts[index]
             Triple(
                 hidden(tip, camera.facing),
                 layout,
@@ -167,9 +174,9 @@ fun ViewCube(
                 drawPath(cell, if (lit) colors.primary.copy(alpha = LIT) else colors.surfaceContainerHighest)
             }
             drawPath(quad.outline(), colors.outline, style = Stroke(EDGE.toPx()))
-            val layout = measurer.measure(face.label, style.copy(color = colors.onSurfaceVariant.copy(alpha = face.legibility(camera))))
+            val layout = faceLayouts.getValue(face)
             withTransform({ transform(quad.labelMatrix(layout.size.width.toFloat(), layout.size.height.toFloat())) }) {
-                drawText(layout)
+                drawText(layout, alpha = colors.onSurfaceVariant.alpha * face.legibility(camera))
             }
         }
         // Over the cube, fainter where the cube is in front of it, so every axis shows from any side.

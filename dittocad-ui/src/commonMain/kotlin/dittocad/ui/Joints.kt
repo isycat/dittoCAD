@@ -11,6 +11,7 @@ import dittocad.model.document.Joint
 import dittocad.model.document.JointKind
 import dittocad.model.document.PartFace
 import dittocad.model.document.PartId
+import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Joined
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.Pull
@@ -20,7 +21,7 @@ import dittocad.viewport.Ray
 import kotlin.math.abs
 
 /** The document's parts placed so its joints hold, as each part is made now. */
-internal fun Session.joined(): Joined = LastJoined.of(this, document)
+internal fun Session.joined(): Joined = placing?.joined ?: Joined(emptyMap(), emptyMap(), 0)
 
 /** How part [part] is drawn from where the part being edited is: placed where its joints put it, seen from that part. */
 internal fun Session.seenFromActive(part: PartId): Transform {
@@ -97,7 +98,7 @@ private fun directionOf(key: FaceKey): Vec3? = when (val surface = key.face.surf
  */
 internal fun Session.setJoints(joints: List<Joint>, checked: Int? = null): dittocad.model.evaluation.Problem? {
     val next = document.copy(joints = joints)
-    val joined = LastJoined.of(this, next)
+    val joined = JointPlacing.of(next, { resultOf(it).evaluation }, null).joined
     checked?.let { joined.problems[it] }?.let { return it }
     changeDocument(Joining.placing(next, joined.placements))
     return null
@@ -134,25 +135,38 @@ internal fun Session.jointFailures(): List<Failure> {
 internal fun Session.partFaceOf(key: FaceKey) = PartFace(view.drawing.partOf(key.body), FaceReference(key.face.name.value))
 
 /**
- * The placing last found, for the drawing, the inspector and the actions to share as the view redraws: one entry, for
- * the document and the parts as made when last asked, replaced by the next. Read and written on the interface thread
- * alone.
+ * The parts placed so the joints hold, found as an evaluation ends, off the interface thread, and again only where what
+ * the joints read changed: their [key], the joints, the parts' places and ids, the document's values and how each part a
+ * joint names is made (each part's evaluation the same object while it is). [solves] counts the times they were placed.
  */
-private object LastJoined {
-    private var last: Pair<List<Any>, Joined>? = null
+internal class JointPlacing private constructor(
+    private val key: List<Any>,
+    private val made: List<Evaluation>,
+    val joined: Joined,
+    val solves: Int,
+) {
+    /** Whether this placing read [key] and the parts as made in [now], each the very same evaluation. */
+    private fun reads(key: List<Any>, now: List<Evaluation>): Boolean =
+        this.key == key && made.size == now.size && made.zip(now).all { (was, then) -> was === then }
 
-    fun of(session: Session, document: Document): Joined {
-        val made = document.parts.map { session.resultOf(it.id).evaluation }
-        val key = listOf(document.joints, document.places, document.parts.map { it.id }, made, session.evaluation.parameters.ofDocument)
-        last?.takeIf { it.first == key }?.let { return it.second }
-        val joined = Joining.placed(
-            document,
-            { session.resultOf(it).evaluation.bodies.values },
-            session.evaluation.parameters.ofDocument,
-            { part, element -> session.resultOf(part).evaluation.offsetOf(element) },
-        )
-        last = key to joined
-        return joined
+    companion object {
+        /** [document]'s parts placed, each as [evaluationOf] gives it; [previous] kept where nothing it read changed. */
+        fun of(document: Document, evaluationOf: (PartId) -> Evaluation, previous: JointPlacing?): JointPlacing {
+            val named = document.joints.flatMap {
+                listOf(it.a.part, it.b.part)
+            }.distinct().filter { id -> document.parts.any { it.id == id } }
+            val made = named.map(evaluationOf)
+            val parameters = document.parts.firstOrNull()?.let { evaluationOf(it.id).parameters.ofDocument }.orEmpty()
+            val key = listOf(document.joints, document.places, document.parts.map { it.id }, named, parameters)
+            if (previous?.reads(key, made) == true) return previous
+            val joined = Joining.placed(
+                document,
+                { evaluationOf(it).bodies.values },
+                parameters,
+                { part, element -> evaluationOf(part).offsetOf(element) },
+            )
+            return JointPlacing(key, made, joined, (previous?.solves ?: 0) + 1)
+        }
     }
 }
 

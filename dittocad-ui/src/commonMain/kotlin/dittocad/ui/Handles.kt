@@ -162,10 +162,19 @@ sealed interface Target {
     /** Coordinate [axis], 0 to 2, of [element]'s origin. */
     data class ElementOrigin(val element: ElementId, val axis: Int) : Target
 
-    /** A move's angle, turning about the model's axis [axis], 0 to 2, through its pivot. */
+    /** Coordinate [axis], 0 to 2, of how far a placement carries the volumes it places. */
+    data class Carry(val axis: Int) : Target
+
+    /** A placement's angle, turning about the model's axis [axis], 0 to 2, through its pivot. */
     data class Turn(val axis: Int) : Target
 
-    /** Coordinate [axis], 0 to 2, of a move's pivot, which its handle stands on and its turn goes through. */
+    /** A placement's angle, about whatever line it turns about. */
+    data object TurnBy : Target
+
+    /** How many times a placement grows the volumes it places, about its pivot. */
+    data object Grow : Target
+
+    /** Coordinate [axis], 0 to 2, of a placement's pivot, which its handle stands on and its turn goes through. */
     data class Pivot(val axis: Int) : Target
 
     /** Coordinate [axis], 0 to 2, of [part]'s origin among the document's parts. */
@@ -299,7 +308,8 @@ private class Numbers(val extrude: ExtrudeFeature, val parameters: Map<String, Q
         SizeField.WIDTH -> (extrude.profile as ProfileDefinition.Rectangle).width
         SizeField.HEIGHT -> (extrude.profile as ProfileDefinition.Rectangle).height
         SizeField.RADIUS -> (extrude.profile as ProfileDefinition.Circle).radius
-        SizeField.ANGLE, SizeField.SPACING, SizeField.COUNT, SizeField.THICKNESS, SizeField.PORTION, SizeField.DIAMETER -> null
+        SizeField.ANGLE, SizeField.SPACING, SizeField.COUNT, SizeField.THICKNESS, SizeField.PORTION, SizeField.DIAMETER,
+        -> null
     }
 }
 
@@ -605,6 +615,9 @@ object HandleName {
     /** The move handle's arrows, by the coordinate of the origin each sets, named as the inspector names them. */
     val ORIGIN = listOf("Origin x", "Origin y", "Origin z")
 
+    /** The move tool's arrows, by the axis each carries what it places along, named as the inspector names them. */
+    val CARRY = listOf("Move by x", "Move by y", "Move by z")
+
     /** The move handle's one arrow of a plane through three points, along the plane's own normal. */
     const val ALONG_NORMAL = "Along its normal"
 
@@ -616,6 +629,7 @@ object HandleName {
 
     /** The move tool's one ring about the edge, round face's axis or construction line picked. */
     const val TURN_ABOUT_LINE = "Rotate about the line picked"
+    const val SCALE = "Scale about the pivot"
 
     /** The move handle's squares, by the axis each is square to: each moves the origin in the plane of the other two. */
     val MOVE_IN = listOf("Move in YZ", "Move in XZ", "Move in XY")

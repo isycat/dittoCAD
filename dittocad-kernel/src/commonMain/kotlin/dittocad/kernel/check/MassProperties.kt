@@ -9,6 +9,7 @@ import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.NormalFoot
+import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Passing
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
@@ -24,6 +25,7 @@ import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.closedSideSweep
 import dittocad.kernel.geometry.closings
 import dittocad.kernel.geometry.monotoneRoot
+import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -144,7 +146,7 @@ private fun Face.boundaryIntegral(areaAlone: Boolean): Integrals {
     (surface as? Torus)?.let { roundTube() }?.let { from ->
         return loops.flatMap { it.coedges }.fold(Integrals.ZERO) { sum, coedge -> sum + torusAcrossU(from, coedge, areaAlone) }
     }
-    val crossing = (surface as? BSplineSurface)?.let(::crossing)
+    val crossing = surface.splineBase?.let(::crossing)
     val base = crossing?.base ?: baseLevel()
     return loops.fold(crossing?.takeIf { it.acrossU }?.let(::roundTurns) ?: Integrals.ZERO) { sum, loop ->
         val round = { loop.coedges.fold(Integrals.ZERO) { inLoop, coedge -> inLoop + keptIntegral(coedge, areaAlone, crossing, base) } }
@@ -202,8 +204,9 @@ private fun Face.baseLevel(): Double {
         closings.isNotEmpty() && (closings.any { bounds.contains(it.point, Tolerance.DEFAULT.linear) } || turnsRound() != 0)
     }
     val own = edges.firstOrNull()?.takeIf { (surface.linearInV || surface is Sphere || surface is Torus) && !reached() }
+    // A sphere closes at both poles; a face whose loop runs round it once, as a dome's rim, reaches the one it holds.
     return own?.let { surface.parameters(it.startVertex.position).y }
-        ?: closings.singleOrNull()?.level
+        ?: (closings.singleOrNull { bounds.contains(it.point, Tolerance.DEFAULT.linear) } ?: closings.singleOrNull())?.level
         ?: 0.0
 }
 
@@ -299,19 +302,22 @@ private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Cr
 private fun Face.across(base: Double, uv: Vec2, patch: BSplineSurface?): Integrals = when {
     surface.linearInV -> gauss(base, uv.y, TWO_POINT) { v -> integrands(Vec2(uv.x, v)) }
     patch != null -> between(patch.breaksV, base, uv.y).zipWithNext()
-        .fold(Integrals.ZERO) { sum, (low, high) -> sum + acrossPiece(patch.exactAlongV, low, high) { v -> Vec2(uv.x, v) } }
+        .fold(Integrals.ZERO) { sum, (low, high) -> sum + acrossPiece(exactAlongV(patch), low, high) { v -> Vec2(uv.x, v) } }
     else -> acrossFrom(base, uv.y, EIGHT_POINT) { v -> integrands(Vec2(uv.x, v)) }
 }
 
 /**
- * Whether the 8-point rule sums a piece of the patch exactly along u: where it is a polynomial that way of degree q,
- * the moment's integrand has degree 4q - 1, which that rule sums exactly up to q = 4. A file's free-form patch of
- * degree 5 to 10 in one piece was summed by it as if exact, and its area was out by three parts in a hundred thousand.
+ * Whether the 8-point rule sums a piece of the face's [patch] exactly along u: where the face lies on the patch itself,
+ * not an offset of it, and it is a polynomial that way of degree q, the moment's integrand has degree 4q - 1, which
+ * that rule sums exactly up to q = 4. A file's free-form patch of degree 5 to 10 in one piece was summed by it as if
+ * exact, and its area was out by three parts in a hundred thousand.
  */
-private val BSplineSurface.exactAlongU: Boolean get() = polynomialAlongU && degreeU <= EIGHT_POINT_EXACT_DEGREE
+private fun Face.exactAlongU(patch: BSplineSurface): Boolean =
+    surface === patch && patch.polynomialAlongU && patch.degreeU <= EIGHT_POINT_EXACT_DEGREE
 
-/** Whether the 8-point rule sums a piece of the patch exactly along v ([exactAlongU]). */
-private val BSplineSurface.exactAlongV: Boolean get() = polynomialAlongV && degreeV <= EIGHT_POINT_EXACT_DEGREE
+/** Whether the 8-point rule sums a piece of the face's [patch] exactly along v ([exactAlongU]). */
+private fun Face.exactAlongV(patch: BSplineSurface): Boolean =
+    surface === patch && patch.polynomialAlongV && patch.degreeV <= EIGHT_POINT_EXACT_DEGREE
 
 /** The highest degree of a polynomial patch whose moments the 8-point rule sums exactly: 4q - 1 at most 15. */
 private const val EIGHT_POINT_EXACT_DEGREE = 4
@@ -357,8 +363,10 @@ private fun Face.crossing(patch: BSplineSurface): Crossing {
     // v is anything and no edge runs: what lies across from it then needs no side of its own.
     apexOf(patch, low, high)?.takeIf { turned.isEmpty() }?.let { (acrossU, level) -> return Crossing(patch, acrossU, level) }
     val fromStart = turned.sumOf { it.second } != 0
-    val alongFrom = if (fromStart) patch.spanV.start else low.y
-    val level = if (fromStart) patch.spanV.start else turned.firstOrNull()?.first ?: low.y
+    // Where the turns hold a side that closes to a point, as a dome's rim holds its pole, from that side.
+    val start = rim.held ?: patch.spanV.start
+    val alongFrom = if (fromStart) start else low.y
+    val level = if (fromStart) start else turned.firstOrNull()?.first ?: low.y
     val fewerAcrossU = between(patch.breaksU, low.x, high.x, patch.periodU).size < between(patch.breaksV, alongFrom, high.y).size
     return if (fewerAcrossU) Crossing(patch, acrossU = true, low.x, turned, level) else Crossing(patch, acrossU = false, alongFrom)
 }
@@ -391,9 +399,9 @@ private fun apexOf(patch: BSplineSurface, low: Vec2, high: Vec2): Pair<Boolean, 
 private fun Face.roundTurns(crossing: Crossing): Integrals = crossing.turned.fold(Integrals.ZERO) { sum, (closes, turns) ->
     val patch = crossing.patch
     sum + between(patch.breaksV, crossing.level, closes).zipWithNext().fold(Integrals.ZERO) { along, (low, high) ->
-        along + pieceSum(patch.exactAlongV, low, high) { v ->
+        along + pieceSum(exactAlongV(patch), low, high) { v ->
             patch.breaksU.zipWithNext().fold(Integrals.ZERO) { round, (from, to) ->
-                round + acrossPiece(patch.exactAlongU, from, to) { u -> Vec2(u, v) }
+                round + acrossPiece(exactAlongU(patch), from, to) { u -> Vec2(u, v) }
             }
         }
     } * turns.toDouble()
@@ -425,8 +433,8 @@ private fun Face.patchAcrossU(crossing: Crossing, coedge: Coedge): Integrals {
     }
     return pieces.zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
         sum + along(curve, a, b, areaAlone = false) { passing ->
-            val uv = patch.parameters(passing.point)
-            val (du, dv) = patch.derivatives(uv)
+            val uv = surface.parameters(passing.point)
+            val (du, dv) = surface.derivatives(uv)
             val normal = du cross dv
             val vRate = ((du cross passing.rate) dot normal) / (normal dot normal)
             if (vRate == 0.0) {
@@ -434,7 +442,7 @@ private fun Face.patchAcrossU(crossing: Crossing, coedge: Coedge): Integrals {
             } else {
                 between(patch.breaksU, crossing.base, drawn(passing.t, uv.x), patch.periodU).zipWithNext()
                     .fold(Integrals.ZERO) { inner, (low, high) ->
-                        inner + acrossPiece(patch.exactAlongU, low, high) { u -> Vec2(u, uv.y) }
+                        inner + acrossPiece(exactAlongU(patch), low, high) { u -> Vec2(u, uv.y) }
                     } * -vRate
             }
         }
@@ -597,7 +605,7 @@ private fun Face.along(curve: Curve, a: Double, b: Double, areaAlone: Boolean, a
  */
 private fun Face.inRuns(curve: Curve): Boolean = curve is IntersectionCurve &&
     when (surface) {
-        is Plane, is Cylinder, is Cone, is Sphere, is Torus, is BSplineSurface -> true
+        is Plane, is Cylinder, is Cone, is Sphere, is Torus, is BSplineSurface, is OffsetSurface -> true
         is Pipe, is Ruled, is SetbackPatch -> false
     }
 

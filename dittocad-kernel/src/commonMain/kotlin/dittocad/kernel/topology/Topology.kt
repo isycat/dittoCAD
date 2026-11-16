@@ -100,6 +100,28 @@ internal fun Edge.contactWith(surface: Surface, tolerance: Tolerance): CurveCont
 }
 
 /**
+ * How a loop lies in its surface's parameters, drawn the way its face looks: its [windings] round a periodic u, the
+ * [area] it encloses there, and the corners of its box, [low] and [high].
+ */
+internal class LoopOutline(val windings: Int, val area: Double, val low: Vec2, val high: Vec2)
+
+/** How the loop of [uses] lay on [surface] for a face that faces [forward], as [Edge.outlineWithin] keeps it. */
+internal class KeptOutline(val surface: Surface, val forward: Boolean, val uses: List<Coedge>, val outline: LoopOutline)
+
+/**
+ * How the loop of [uses], this edge its first, lies in [surface]'s parameters for a face that faces [forward], as
+ * [draw] finds it: found once for that loop on that very surface and kept with this edge, for every face a cut makes
+ * that holds the loop still. Two threads may both find it; either is the same.
+ */
+internal fun Edge.outlineWithin(surface: Surface, forward: Boolean, uses: List<Coedge>, draw: () -> LoopOutline): LoopOutline {
+    outlines.firstOrNull { it.surface === surface && it.forward == forward && it.uses == uses }?.let { kept ->
+        Kept.count()
+        return kept.outline
+    }
+    return draw().also { outlines = (outlines + KeptOutline(surface, forward, uses, it)).takeLast(Edge.KEPT) }
+}
+
+/**
  * A bounded piece of [curve] from parameter [start] to [end], with [start] below [end]. A closed edge has one vertex,
  * so its two ends are the same object.
  */
@@ -129,6 +151,10 @@ class Edge(val curve: Curve, val start: Double, val end: Double, val startVertex
     private class Drawing(val surface: Surface, val forward: Boolean, val points: List<Vec2>)
 
     private class LoopArea(val surface: Surface, val forward: Boolean, val uses: Set<Coedge>, val area: Integrals)
+
+    /** How the last few loops this edge was the first of lay on their surfaces ([outlineWithin]). */
+    @Volatile
+    internal var outlines: List<KeptOutline> = emptyList()
 
     @Volatile
     private var sums: List<Pair<Summing, EdgeSum>> = emptyList()
@@ -279,6 +305,9 @@ class Face(val surface: Surface, val forward: Boolean, val loops: List<Loop>, va
         loopsFound?.takeIf { it.first == tolerance }?.let { return it.second }
         return find().also { loopsFound = tolerance to it }
     }
+
+    /** Whether a check has found the face's loops lying apart at [tolerance] ([loopsApart]). */
+    internal fun hasLoopsApart(tolerance: Tolerance): Boolean = loopsFound?.let { it.first == tolerance && it.second == null } == true
 
     /** The tolerance and the surfaces beside the face's edges with which a check last found none of its edges crossing. */
     @Volatile

@@ -18,20 +18,20 @@ internal const val ARC_PER_CHORD = 1.05
 internal fun Surface.gradient(p: Vec3): Vec3 = if (this is BSplineSurface) distanceGradient(p) else normal(parameters(p))
 
 /**
- * How far [p] lies past the border of a surface that has one, a B-spline's, measured along the surface's slope there:
+ * How far [p] lies past the border of a surface that has one, a B-spline's or its offset's, measured along the surface's slope there:
  * nothing where the nearest point to it lies inside the border. Out there its signed distance is from that slope carried on.
  */
 internal fun Surface.beyond(p: Vec3): Double {
-    if (this !is BSplineSurface) return 0.0
+    val spline = splineBase ?: return 0.0
     val uv = parameters(p)
-    val insideU = periodU != null || (uv.x > spanU.start && uv.x < spanU.endInclusive)
-    if (insideU && uv.y > spanV.start && uv.y < spanV.endInclusive) return 0.0
+    val insideU = periodU != null || (uv.x > spline.spanU.start && uv.x < spline.spanU.endInclusive)
+    if (insideU && uv.y > spline.spanV.start && uv.y < spline.spanV.endInclusive) return 0.0
     val (offset, normal) = (p - point(uv)) to normal(uv)
     return (offset - normal * (offset dot normal)).length
 }
 
 /** Whether the nearest points to [p] and [q] lie on one part of a surface that has a border, with no gap of it between. */
-internal fun Surface.joined(p: Vec3, q: Vec3): Boolean = this !is BSplineSurface || joined(p, q)
+internal fun Surface.joined(p: Vec3, q: Vec3): Boolean = splineBase?.let { it.joined(p, q) } ?: true
 
 /** Whether neither surface's nearest point jumps a gap between [p] and [q]: past it the curve is another, on another slope. */
 internal fun Meeting.joined(p: Vec3, q: Vec3): Boolean = first.joined(p, q) && second.joined(p, q)

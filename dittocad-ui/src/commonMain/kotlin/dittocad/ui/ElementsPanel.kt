@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.isycat.compose.components.HoverTooltip
 import com.isycat.compose.components.ScrollHintDefaults
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
@@ -100,9 +101,7 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
-import dittocad.model.document.InstanceFeature
 import dittocad.model.document.MirrorFeature
-import dittocad.model.document.MoveFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
@@ -111,12 +110,14 @@ import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.SphereFeature
 import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.TargetChange
 import dittocad.model.evaluation.makerOf
+import dittocad.model.evaluation.sourceOf
 import dittocad.model.evaluation.word
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -184,22 +185,21 @@ fun kindOf(feature: Feature): String = when (val definition = feature.definition
     is ShellFeature -> "shell"
     is DraftFeature -> "draft"
     is FaceTurnFeature -> "turn"
-    is MoveFeature -> "move"
     is FaceDeleteFeature -> "deleted faces"
     is FaceConstraintFeature -> definition.holds.word
     // A solid read from a file is a solid, as it is: where it came from is its history, not its kind (owner, 2026-11-12).
     is ImportedFeature -> "solid"
     // A cut with a plane is a cut, as any is.
     is PlaneCutFeature -> "cut"
-    is InstanceFeature -> "instance"
     is ConstructionFeature -> when (definition.datum) {
         is Datum.Plane -> "plane"
-        is Datum.Line -> "line"
+        is Datum.Line, is Datum.OnAxis, is Datum.FixedLine -> "line"
         is Datum.ThroughPoints, is Datum.OnFace, is Datum.Fixed -> "plane"
         is Datum.Point -> "point"
     }
     // An extrusion that cuts, adds or intersects is an extrusion all the same (owner report 215); its icon says which.
     is ExtrudeFeature -> "extrude"
+    is SphereFeature -> "sphere"
 }
 
 /** Opens the part's right-button menu at a place in the window, for what was just picked. */
@@ -252,8 +252,9 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
         Box(Modifier.onGloballyPositioned { origin = it.positionInWindow() }) {
             // Only the rows in view are composed, laid out and drawn, however many the part has.
             HintedLazyColumn(Modifier.padding(horizontal = 6.dp).testTag(ELEMENTS_LIST), list, after = PANEL_FOOT) {
-                items(rows, key = { it.key }, contentType = { it::class }) { row ->
-                    when (row) {
+                items(rows, key = { it.key }, contentType = { ((it as? ListRow.Proxied)?.shown ?: it)::class }) { listed ->
+                    when (val row = (listed as? ListRow.Proxied)?.shown ?: listed) {
+                        is ListRow.Proxied -> Unit
                         is ListRow.OfPart -> PartRow(session, row.id, row.name, row.editing)
                         is ListRow.OfDrawing -> DrawingRow(row.drawing) { openDrawing(row.drawing.id) }
                         is ListRow.OfElement ->
@@ -372,6 +373,18 @@ private sealed interface ListRow {
         override val stands: Selection? get() = null
     }
 
+    /**
+     * A row of what instance [via] stands for, its source's own, listed under the instance as under the source: it stands
+     * for the source's, as an edit of the instance is made on the source.
+     */
+    data class Proxied(val row: ListRow, val via: ElementId) : ListRow {
+        override val key get() = "via:${via.value}:${row.key}"
+        override val stands get() = row.stands
+
+        /** The row it shows, through proxies of proxies. */
+        val shown: ListRow get() = generateSequence(row) { (it as? Proxied)?.row }.last()
+    }
+
     data class OfElement(val element: Element, val depth: Int, val open: Boolean, val relation: RowRelation?) : ListRow {
         override val key get() = "element:${element.id.value}"
         override val stands get() = Selection.Element(element.id)
@@ -427,8 +440,13 @@ private fun Session.listRows(opened: Map<ElementId, Boolean>, folded: Map<String
         when (row) {
             is ScopeRow.Sketch -> listOf(ListRow.OfVolume(row.id, depth + row.level, null))
             is ScopeRow.Element -> (opened[row.element.id] == true).let { open ->
-                listOf(ListRow.OfElement(row.element, depth, open, row.relation)) +
-                    if (open) level(row.element.id, depth + 1) else emptyList()
+                // An instance lists all its source holds, however deep, as the source does.
+                val source = row.element.link?.source?.takeIf { it in part.elementsById && row.element.id !in part.within(it) }
+                listOf(ListRow.OfElement(row.element, depth, open, row.relation)) + when {
+                    !open -> emptyList()
+                    source != null -> level(source, depth + 1).map { ListRow.Proxied(it, row.element.id) }
+                    else -> level(row.element.id, depth + 1)
+                }
             }
             // A cutting plane's pieces fork after it: they stand under it, and can never be listed before it.
             is ScopeRow.Volume -> listOf(ListRow.OfVolume(row.id, depth, row.relation)) + piecesOf(row.id, depth + 1, row.pieceEdits)
@@ -524,6 +542,12 @@ private fun ElementRow(session: Session, element: Element, depth: Int, open: Boo
             }
             problem?.takeIf { !open }?.let { Caption(it, Modifier.padding(bottom = 4.dp)) }
         }
+        // An instance is an element as its source is, marked only as linked to it.
+        state.source?.let { source ->
+            HoverTooltip(tooltip = { Tip(instanceCaption(source)) }) {
+                RowIcon(Icons.Outlined.Link, MaterialTheme.colorScheme.onSurfaceVariant, instanceCaption(source))
+            }
+        }
         PanelButton(Icons.Outlined.Edit, "Edit") { session.view.enter(element.id) }
         RowEnd { Visibility(session, shown, hidden) }
     }
@@ -533,13 +557,21 @@ private fun ElementRow(session: Session, element: Element, depth: Int, open: Boo
  * What an element's row says of it: what it shows and whether that is hidden, whether it holds nothing, and its problem.
  * Where a priority placed it is said by where the row stands, never in words the user can do nothing with.
  */
-private data class ElementRowState(val shown: Showing, val hidden: Boolean, val empty: Boolean, val problem: String?)
+private data class ElementRowState(
+    val shown: Showing,
+    val hidden: Boolean,
+    val empty: Boolean,
+    val problem: String?,
+    val source: String? = null,
+)
 
 private fun Session.elementRowState(id: ElementId): ElementRowState {
     val shown = view.shownBy(Selection.Element(id))
-    // An element with nothing in it has no effect, and says so as a suppressed volume does.
-    val empty = part.within(id).let { inside -> part.features.none { it.element in inside } }
-    return ElementRowState(shown, view.isHidden(shown), empty, rowProblem(id))
+    // An element with nothing in it has no effect, and says so as a suppressed volume does; an instance holds what its source does.
+    val holder = part.sourceOf(id)
+    val empty = part.within(holder).let { inside -> part.features.none { it.element in inside } }
+    val source = holder.takeIf { it != id }?.let { part.element(it).name }
+    return ElementRowState(shown, view.isHidden(shown), empty, rowProblem(id), source)
 }
 
 /**
@@ -861,6 +893,8 @@ private fun TreeRow(
                 val pickable = stands is Selection.Element || stands is Selection.Feature
                 if (!(ranging && pickable)) session.view.shownRows.anchor = stands
                 when {
+                    // The cut tool open takes a plane's or a sketch's row as what it cuts with.
+                    session.cutWithRow(stands) -> lastPress = null
                     ranging && pickable -> {
                         lastPress = null
                         session.pickRowsTo(stands, keeping = toggling)

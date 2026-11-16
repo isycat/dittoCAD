@@ -91,6 +91,8 @@ private fun axisIn(axis: RevolveAxis, drawn: SketchDefinition?, solved: SolvedSk
         val end = points?.get(line.end)
         if (start == null || end == null) null else start to (end - start)
     }
+    // A line of the model is placed where the model puts it, which the revolve's turn handle reads instead.
+    is RevolveAxis.About -> null
 }
 
 private const val FULL_TURN = 2 * kotlin.math.PI

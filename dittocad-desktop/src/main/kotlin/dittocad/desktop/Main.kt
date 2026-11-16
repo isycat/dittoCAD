@@ -19,6 +19,7 @@ import com.isycat.compose.ui.WindowsTitleBar
 import com.isycat.compose.ui.rememberTitleBarWindow
 import com.isycat.compose.ui.rememberWindowStateIn
 import dittocad.render.ReadbackImage
+import dittocad.render.SurfaceAsked
 import dittocad.ui.APP_NAME
 import dittocad.ui.App
 import dittocad.ui.DesktopFiles
@@ -40,6 +41,19 @@ import java.nio.file.Path
 import javax.imageio.ImageIO
 
 /**
+ * Skia's frame watcher asks for a whole collection every 30 s once a thousand frames are drawn, which at 240 Hz is
+ * always: a 49 ms pause each time, measured (2026-11-16). Native memory is freed by the collections the app makes anyway,
+ * so it never asks. Skiko keeps the watcher to itself, so its threshold is set by name; a skiko without it asks nothing.
+ */
+private fun neverCollectOnASchedule() {
+    runCatching {
+        val watcher = Class.forName("org.jetbrains.skiko.FrameWatcher")
+        val instance = watcher.getField("INSTANCE").get(null)
+        watcher.getMethod("setMinFramesToRenderer", Int::class.javaPrimitiveType).invoke(instance, Int.MAX_VALUE)
+    }
+}
+
+/**
  * Opens the app in a window on the start page, its title bar the app's own on Windows, with the opening card showing
  * what it is doing until the window has drawn, and opens each file named after it, as a double click on one names it.
  * With `--snapshot <png> [--select-hole] [--palette] [--card <png>]` it instead opens the files named, renders the
@@ -47,7 +61,7 @@ import javax.imageio.ImageIO
  * screen ([Launch]).
  */
 fun main(args: Array<String>) {
-    val launch = Launch.of(args)
+    val launch = Launch.of(args).also { neverCollectOnASchedule() }
     if (launch.orbitCheck != null) System.setProperty("dittocad.frameStats", "true")
     launch.gpuCheck?.let { gpuCheck(it, launch.files) }
     launch.uiCheck?.let { uiCheck(it, launch.files) }
@@ -111,7 +125,7 @@ fun main(args: Array<String>) {
                 LaunchedEffect(Unit) {
                     // The window closes however the check ends: one that failed never stays on the screen.
                     try {
-                        orbitCheck(workspace, seconds, window) { (drawing as? ModelSurface)?.warmed ?: true }
+                        orbitCheck(workspace, seconds, window, surfaceCounts(drawing)) { (drawing as? ModelSurface)?.warmed ?: true }
                     } finally {
                         exitApplication()
                     }
@@ -185,3 +199,8 @@ private fun desktopWorkspace(preferences: FilePreferences, files: DesktopFiles, 
     HidMotion.started(),
     McpServer(),
 ).also { it.mcp.resume() }
+
+/** The counts of [drawing]'s surface as they are when asked, where it draws on a surface of its own. */
+private fun surfaceCounts(drawing: Any?): () -> SurfaceCounts = {
+    (drawing as? ModelSurface).let { SurfaceCounts(it?.presented ?: 0, it?.skipped ?: 0, it?.asked ?: SurfaceAsked()) }
+}

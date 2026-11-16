@@ -11,7 +11,6 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.diagnostics.whileWanted
-import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
@@ -31,6 +30,7 @@ import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.hessian
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.offset
+import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.touchingCurves
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
@@ -750,7 +750,7 @@ internal class Resurfacing(
      */
     private fun touchingLine(first: Surface, second: Surface, near: Vec3): Curve? {
         edgeBetween(first, second, near)?.let { return it }
-        if (first is BSplineSurface || second is BSplineSurface) return null
+        if (first.splineBase != null || second.splineBase != null) return null
         val reach = body.bounds.size.length
         val region = Aabb(near - Vec3(reach, reach, reach), near + Vec3(reach, reach, reach))
         return touchingCurves(first, second, tolerance, region, going).minByOrNull { it.point(it.parameter(near)).distanceTo(near) }

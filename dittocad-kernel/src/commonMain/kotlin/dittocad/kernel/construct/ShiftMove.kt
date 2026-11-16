@@ -3,11 +3,13 @@ package dittocad.kernel.construct
 import dittocad.kernel.boolean.coincident
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
@@ -18,6 +20,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Vertex
 import kotlin.math.abs
 
 /**
@@ -44,19 +47,29 @@ internal class ShiftMove(
     }
 
     /** Where the faces lie with the rounds [done] made anew: a face carried goes whole, and one that stays goes no way. */
-    private inner class Placed(private val done: Map<FaceName, RoundAnew.Made>) : RoundAnew.Placing {
-        override fun surfaceOf(face: Face): Surface = if (carries(face)) {
-            face.surface.transformed(shift)
-        } else {
-            done[face.name]?.surface
-                ?: face.surface
-        }
+    private inner class Placed(private val done: Map<FaceName, RoundAnew.Made>) : PatchPlacing {
+        override fun surfaceOf(face: Face): Surface = surfaceWith(done, face)
 
         override fun gone(face: Face, p: Vec3): Vec3 = if (carries(face)) by else done[face.name]?.gone(p) ?: Vec3.ZERO
+
+        override fun corner(faces: List<Face>, p: Vec3): Vec3? = cornerWith(done, faces, p)
+
+        override fun touchingCurve(edge: Edge, a: Face, b: Face): Curve? = when {
+            carries(a) && carries(b) -> edge.curve.transformed(shift)
+            listOf(a, b).none { carries(it) || it.name in rounds } -> edge.curve
+            else -> listOf(a to b, b to a).firstNotNullOfOrNull { (round, beside) ->
+                rounds[round.name]?.takeIf { it.touches(beside) }?.let { done[round.name]?.touching(edge, beside, surfaceOf(beside)) }
+            }
+        }
     }
 
-    /** A face of [faces] made anew with one of them it runs into along its length, where there is such a pair. */
-    private fun touching(faces: List<Face>): Pair<Face, Face>? = faces.filter { it.name in rounds }.firstNotNullOfOrNull { round ->
+    /**
+     * A face of [faces] made anew with one of them it runs into along its length, where there is such a pair: a round
+     * before a patch where rounds meet, which takes its corners from the rounds.
+     */
+    private fun touching(faces: List<Face>): Pair<Face, Face>? = faces.filter { it.name in rounds }.sortedBy {
+        rounds.getValue(it.name) is BlendPatchAnew
+    }.firstNotNullOfOrNull { round ->
         faces.firstOrNull { it !== round && rounds.getValue(round.name).touches(it) }?.let { round to it }
     }
 
@@ -72,21 +85,32 @@ internal class ShiftMove(
         else -> made[face.name]?.distance ?: 0.0
     }
 
-    override fun surfaceOf(face: Face): Surface = when {
+    override fun surfaceOf(face: Face): Surface = surfaceWith(made, face)
+
+    /** Where [face] lies with the faces [done] made anew: never asking for one not among them, which may be being made. */
+    private fun surfaceWith(done: Map<FaceName, RoundAnew.Made>, face: Face): Surface = when {
         carries(face) -> face.surface.transformed(shift)
-        else -> made[face.name]?.surface ?: face.surface
+        else -> done[face.name]?.surface ?: face.surface
     }
 
     /**
      * A corner on a round made anew lies where the round, at that place along it, touches a face there that it runs
      * between, and one where its own pieces part lies where the round takes it.
      */
-    override fun cornerCarried(faces: List<Face>, p: Vec3): Vec3? {
-        touching(faces)?.let { (round, beside) ->
-            val other = faces.filter { it !== round && it !== beside && smoothAt(round, it, p) }.firstNotNullOfOrNull(::spineOf)
-            return made.getValue(round.name).footNear(p, surfaceOf(beside), other)
+    override fun cornerCarried(faces: List<Face>, p: Vec3): Vec3? = cornerWith(made, faces, p)
+
+    /** [cornerCarried] with the faces [done] made anew so far; null where the one that says is not made yet. */
+    private fun cornerWith(done: Map<FaceName, RoundAnew.Made>, faces: List<Face>, p: Vec3): Vec3? {
+        // A patch where rounds meet places its own corners, where the lines the faces round it touch along cross.
+        faces.firstOrNull { rounds[it.name] is BlendPatchAnew }?.let { patch ->
+            done[patch.name]?.let { made -> return made.footNear(p, surfaceWith(done, patch)) }
         }
-        return if (faces.any(::carries)) p + by else faces.firstNotNullOfOrNull { made[it.name] }?.let { p + it.gone(p) }
+        touching(faces)?.let { (round, beside) ->
+            val other = faces.filter { it !== round && it !== beside && smoothAt(round, it, p) }
+                .firstNotNullOfOrNull { spineWith(done, it) }
+            return done[round.name]?.footNear(p, surfaceWith(done, beside), other)
+        }
+        return if (faces.any(::carries)) p + by else faces.firstNotNullOfOrNull { done[it.name] }?.let { p + it.gone(p) }
     }
 
     override fun curveCarried(edge: Edge, a: Face, b: Face): Curve? = edge.curve.transformed(shift).takeIf { carries(a) && carries(b) }
@@ -116,7 +140,13 @@ internal class ShiftMove(
      * The middle line of [face] where it is a round: of the round made anew, or of a cylinder or torus that stays, its
      * axis or the circle its tube's middle runs round.
      */
-    private fun spineOf(face: Face): Curve? = made[face.name]?.spine ?: when (val surface = surfaceOf(face)) {
+    private fun spineOf(face: Face): Curve? = spineWith(made, face)
+
+    /** The middle line of [face] with the faces [done] made anew: never asking for one not among them. */
+    private fun spineWith(done: Map<FaceName, RoundAnew.Made>, face: Face): Curve? =
+        done[face.name]?.spine ?: axisOf(surfaceWith(done, face))
+
+    private fun axisOf(surface: Surface): Curve? = when (surface) {
         is Cylinder -> Line(surface.frame.origin, surface.frame.z)
         is Torus -> Circle(surface.frame.copy(), surface.major)
         else -> null
@@ -184,14 +214,24 @@ internal fun carriedWith(body: Body, face: Face, by: Vec3, tolerance: Tolerance)
     }.toSet()
     val corners = pieces.flatMap { piece -> piece.edges.flatMap { listOf(it.startVertex, it.endVertex) } }.toSet()
     val around = body.faces.filter { other -> other.edges.any { it.startVertex in corners || it.endVertex in corners } }.toSet()
+    // A flat face a round runs into is the round's side, not a round: it goes as a piece of the face moved, or stays.
     val joins = { carried: Face, edge: Edge, other: Face ->
-        (other in around || coincident(carried, other, tolerance)) && smoothAlong(edge, carried, other, tolerance) && parted(edge, other)
+        (other.surface !is Plane || other in pieces) && (other in around || coincident(carried, other, tolerance)) &&
+            smoothAlong(edge, carried, other, tolerance) && parted(edge, other)
     }
-    val carried = generateSequence(setOf(face) to setOf(face)) { (known, fresh) ->
+    // The pieces that meet the face at a corner, with no boundary between them to see, are the face to whoever picks it,
+    // as a cross recess's flank either side of its point: they go with it. Pieces across a groove or a hole stay.
+    val cornersOf = { piece: Face -> piece.edges.flatMap { listOf(it.startVertex, it.endVertex) }.toSet() }
+    val touching = generateSequence(setOf(face) to setOf(face)) { (known, fresh) ->
+        val at = fresh.flatMap(cornersOf).toSet()
+        (pieces.filter { piece -> piece !in known && cornersOf(piece).any { it in at } }.toSet()).takeIf { it.isNotEmpty() }
+            ?.let { (known + it) to it }
+    }.last().first
+    val carried = generateSequence(touching to touching) { (known, fresh) ->
         val joined = fresh.flatMap { from -> beside(from).filter { (edge, other) -> joins(from, edge, other) } }.map { it.second }.toSet()
         (joined - known).takeIf { it.isNotEmpty() }?.let { (known + it) to it }
     }.last().first
-    return Remaking(carried, pieces, beside, parted, tolerance).carried()
+    return Remaking(carried, pieces, beside, parted, facesAtVertices(body)::getValue, tolerance).carried()
 }
 
 /**
@@ -205,6 +245,7 @@ private class Remaking(
     private val pieces: Set<Face>,
     private val beside: (Face) -> List<Pair<Edge, Face>>,
     private val parted: (Edge, Face) -> Boolean,
+    private val around: (Vertex) -> List<Face>,
     private val tolerance: Tolerance,
 ) {
     private val rounds: List<Face> = (carried - pieces).toList()
@@ -264,6 +305,9 @@ private class Remaking(
                     groups.mapIndexed { index, group -> if (index == at) group + side else group }
                 }
             }
+        }
+        if (round.surface is BSplineSurface && between.size > 2) {
+            return BlendPatchAnew(round, beside(round).filter { it.second !== round }, around, tolerance)
         }
         if (between.size != 2) notBuilt(round)
         return RoundAnew.of(round, between[0] to between[1], tolerance)

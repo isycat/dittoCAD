@@ -3,6 +3,7 @@ package dittocad.model.evaluation
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.transformed
@@ -29,9 +30,12 @@ object Interference {
             val at = placements[part.id] ?: Transform.IDENTITY
             part.id to bodiesOf(part.id).map { if (at == Transform.IDENTITY) it else it.transformed(at) }
         }
-        val ids = document.parts.map { it.id }
+        val ids = document.parts.map { it.id }.filter { placed.getValue(it).isNotEmpty() }
+        // Each part's box first: two parts whose boxes do not meet are not looked into at all.
+        val boxes = ids.associateWith { id -> placed.getValue(id).map { it.bounds }.reduce(Aabb::union) }
         return ids.flatMapIndexed { index, a ->
-            ids.drop(index + 1).mapNotNull { b -> clashOf(a, b, placed.getValue(a), placed.getValue(b), least) }
+            ids.drop(index + 1).filter { b -> boxes.getValue(a).overlaps(boxes.getValue(b)) }
+                .mapNotNull { b -> clashOf(a, b, placed.getValue(a), placed.getValue(b), least) }
         }
     }
 

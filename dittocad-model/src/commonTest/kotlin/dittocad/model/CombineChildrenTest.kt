@@ -15,10 +15,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * A composite element's Add all: its volumes are one solid wherever they meet,
+ * A composite element's Combine children (the owner's name, 2026-11-16): its volumes are one solid wherever they meet,
  * overlapping or sharing a face, as an add makes them; off, each stays its own, as an imported file's solids do.
  */
-class AddAllTest {
+class CombineChildrenTest {
     /** A tray's floor and a wall standing on it, sharing a face, and a block apart from both, in one element. */
     private fun tray(joined: Boolean = true): Part {
         val (start, element) = Part().addingElement("tray", joined = joined)

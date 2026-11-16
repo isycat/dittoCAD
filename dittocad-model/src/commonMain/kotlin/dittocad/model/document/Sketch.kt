@@ -202,6 +202,11 @@ sealed interface SketchConstraint {
     @SerialName("on-curve")
     data class OnCurve(val point: SketchPointId, val curve: SketchCurveId) : SketchConstraint
 
+    /** [point] halfway along [line], between its ends. */
+    @Serializable
+    @SerialName("midpoint")
+    data class Midpoint(val point: SketchPointId, val line: SketchCurveId) : SketchConstraint
+
     /** [line] touching [curve], a circle or an arc, on the side of the line it is drawn on. */
     @Serializable
     @SerialName("tangent")

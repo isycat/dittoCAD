@@ -155,6 +155,9 @@ class OffscreenView(private val cullLines: Boolean = true) {
     /** How many frames were left undrawn in this JVM's context, the surface giving nothing to draw them into. */
     internal val framesSkipped: Int get() = Offscreen.on { (it.backend as RenderBackendWgpu4k).framesSkipped }
 
+    /** What asking the surface for its frames' textures has come to in this JVM's context. */
+    internal val surfaceAsked: SurfaceAsked get() = Offscreen.on { (it.backend as RenderBackendWgpu4k).surfaceAsked }
+
     /** Whether the frame drawn last in this JVM's context was drawn and presented. */
     internal val presentedLast: Boolean get() = Offscreen.on { (it.backend as RenderBackendWgpu4k).isLastFramePresented }
 

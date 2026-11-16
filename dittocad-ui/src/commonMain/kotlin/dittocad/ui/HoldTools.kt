@@ -44,7 +44,13 @@ object HoldTools {
         linesNamed(
             "Line",
             LINE_BASE,
-            listOf(Commands.LINE_ALONG_EDGE, Commands.LINE_THROUGH_POINT, Commands.LINE_WHERE_PLANES_MEET),
+            LineIds(
+                Commands.LINE_ALONG_EDGE,
+                Commands.LINE_THROUGH_POINT,
+                Commands.LINE_WHERE_PLANES_MEET,
+                Commands.LINE_FROM_CYLINDER,
+                Commands.LINE_FROM_CIRCLE,
+            ),
             ray = false,
         ),
     )
@@ -54,7 +60,13 @@ object HoldTools {
         linesNamed(
             "Ray",
             RAY_BASE,
-            listOf(Commands.RAY_ALONG_EDGE, Commands.RAY_THROUGH_POINT, Commands.RAY_WHERE_PLANES_MEET),
+            LineIds(
+                Commands.RAY_ALONG_EDGE,
+                Commands.RAY_THROUGH_POINT,
+                Commands.RAY_WHERE_PLANES_MEET,
+                Commands.RAY_FROM_CYLINDER,
+                Commands.RAY_FROM_CIRCLE,
+            ),
             ray = true,
         ),
     )
@@ -93,16 +105,25 @@ object HoldTools {
         }
     }
 
-    /** A line's ways, or a ray's from its point: along an edge, through a point, and where two planes meet, by [ids]. */
-    private fun linesNamed(word: String, base: String, ids: List<String>, ray: Boolean): List<Way> {
-        val (alongEdge, throughPoint, wherePlanesMeet) = ids
-        val runs: (Datum) -> Datum = { line -> if (ray && line is Datum.Line) line.copy(runs = Direction.ALONG) else line }
+    /** A line's ways, or a ray's from its point, by [ids]: along an edge, through a point, where two planes meet, on a round axis. */
+    private fun linesNamed(word: String, base: String, ids: LineIds, ray: Boolean): List<Way> {
+        val runs: (Datum) -> Datum = { line ->
+            when {
+                !ray -> line
+                line is Datum.Line -> line.copy(runs = Direction.ALONG)
+                line is Datum.OnAxis -> line.copy(runs = Direction.ALONG)
+                line is Datum.FixedLine -> line.copy(runs = Direction.ALONG)
+                else -> line
+            }
+        }
         return listOf(
-            Way(alongEdge, "$word along &edge", base) { session -> session.pickedEdge()?.let(ConstructionPicks::lineAlong)?.let(runs) },
-            Way(throughPoint, "$word through &point", base) { session ->
+            Way(ids.alongEdge, "$word along &edge", base) { session -> session.pickedEdge()?.let(ConstructionPicks::lineAlong)?.let(runs) },
+            Way(ids.throughPoint, "$word through &point", base) { session ->
                 session.pickedPoints().singleOrNull()?.let(ConstructionPicks::lineThrough)?.let(runs)
             },
-            Way(wherePlanesMeet, "$word where 2 planes &meet", base) { session -> ConstructionPicks.lineWhereMeet(session)?.let(runs) },
+            Way(ids.wherePlanesMeet, "$word where 2 planes &meet", base) { session -> ConstructionPicks.lineWhereMeet(session)?.let(runs) },
+            Way(ids.fromCylinder, "$word from &cylinder", base) { session -> session.lineFromRoundFace()?.let(runs) },
+            Way(ids.fromCircle, "$word from ci&rcle", base) { session -> session.lineFromCircle()?.let(runs) },
         )
     }
 
@@ -114,6 +135,15 @@ object HoldTools {
         else -> null
     }
 }
+
+/** The commands of a line's or a ray's ways. */
+private class LineIds(
+    val alongEdge: String,
+    val throughPoint: String,
+    val wherePlanesMeet: String,
+    val fromCylinder: String,
+    val fromCircle: String,
+)
 
 /** Whether [way] places something from what is picked in the part in front, outside a sketch. */
 private fun Workspace.places(way: Way): Boolean = front?.let { it.view.sketch.feature == null && way.datum(it) != null } == true

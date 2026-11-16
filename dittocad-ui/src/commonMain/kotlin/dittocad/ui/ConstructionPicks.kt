@@ -15,8 +15,10 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.MirrorFeature
+import dittocad.model.document.PatternFeature
 import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.PlaneReference
+import dittocad.model.document.RevolveFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.linkTo
@@ -93,7 +95,7 @@ internal object ConstructionPicks {
 
     /**
      * The line where the two planes [session] has picked meet, flat faces and construction planes in any mix and order,
-     * running both ways, where it runs along one of the model's axes; null where two planes are not all that is picked,
+     * running both ways, along any direction; null where two planes are not all that is picked,
      * or they are parallel.
      */
     fun lineWhereMeet(session: Session): Datum? = planesPicked(session)?.takeIf { it.size == 2 }?.let { (a, b) -> meeting(a, b) }
@@ -107,14 +109,17 @@ internal object ConstructionPicks {
         return frames.filterNotNull().takeIf { picks.edges.isEmpty() && picks.vertices.isEmpty() && it.size == frames.size }
     }
 
-    // The line where the planes of [a] and [b] meet, along one of the model's axes; null where they are parallel.
+    // The line where the planes of [a] and [b] meet, along any direction; null where they are parallel.
     private fun meeting(a: Frame, b: Frame): Datum? {
         val (na, nb) = a.z.normalized() to b.z.normalized()
         val along = na cross nb
         val square = along dot along
-        val axis = along.takeIf { square > ON_ONE_LINE }?.let(::axisAlong) ?: return null
+        if (square <= ON_ONE_LINE) return null
         val point = ((nb * (na dot a.origin) - na * (nb dot b.origin)) cross along) / square
-        return Datum.Line(axis, written(point), Direction.BOTH)
+        // Along X, Y or Z, a line placed by its point; slanted, a line fixed along its direction by numbers.
+        return axisAlong(along)?.let { Datum.Line(it, written(point), Direction.BOTH) } ?: along.normalized().let { unit ->
+            Datum.FixedLine(listOf(point.x, point.y, point.z), listOf(unit.x, unit.y, unit.z))
+        }
     }
 
     /** The model's plane square to [normal], where [normal] runs along an axis. */
@@ -149,6 +154,7 @@ internal object ConstructionPicks {
  * changes nothing.
  */
 fun Session.facePicked(feature: FeatureId, face: FaceKey) {
+    part.featureOrNull(feature)?.definition.let { if (it is PatternFeature || it is RevolveFeature) return roundFacePicked(feature, face) }
     if (face.face.surface !is Plane || toolOf(face.body) != null) return
     val link = linkTo(BodyId(face.body), face.face.name)
     update(feature) { current ->

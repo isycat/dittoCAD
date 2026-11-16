@@ -173,6 +173,66 @@ class BlendPastEdgeTest {
     }
 
     /**
+     * Blends round both rims of one wall 5 high, each more than half of it and then more than all of it: they meet in a
+     * circle half way up the wall, which is gone, and each takes what its section holds no deeper than that. The later
+     * cut finds its own rim already taken by the earlier one, past 5.
+     */
+    @Test
+    fun blendsRoundBothRimsOfAWallMeetHalfWayAcrossIt() {
+        val hole = cylinder(20.0, 10.0, Frame.WORLD.copy(origin = Vec3(30.0, 30.0, -2.0)))
+        val holed = Booleans.subtract(box(60.0, 60.0, 5.0), hole).orThrow()
+        val post = cylinder(10.0, 5.0)
+        val rims = { body: Body -> body.edges.filter { it.isClosed } }
+        val (plate, disc) = 18000.0 - 2000.0 * PI to 500.0 * PI
+        listOf(2.5, 3.0, 4.0, 5.0, 6.0, 8.0).forEach { size ->
+            val (inHole, onPost) = 2 * turnedRound(size, 2.5, 20.0, 1.0) to 2 * turnedRound(size, 2.5, 10.0, -1.0)
+            assertNear(plate - inHole, filleted(holed, rims(holed), size), what = "the hole filleted $size:")
+            assertNear(disc - onPost, filleted(post, rims(post), size), what = "the post filleted $size:")
+            val (cutInHole, cutOnPost) = 2 * turnedFlat(size, 2.5, 20.0, 1.0) to 2 * turnedFlat(size, 2.5, 10.0, -1.0)
+            assertNear(plate - cutInHole, chamfered(holed, rims(holed), size), what = "the hole chamfered $size:")
+            assertNear(disc - cutOnPost, chamfered(post, rims(post), size), what = "the post chamfered $size:")
+        }
+    }
+
+    /**
+     * A plate 40 by 30 and 5 thick, blended along the top and the bottom of one side, then of all four: the blends meet
+     * half way down each side, more than half of it each and then more than all of it. Round all four, a strip [u] in
+     * from where the blend ends is as long as the plate's outline drawn that far in, which the weights give.
+     */
+    @Test
+    fun blendsAlongTheTopAndBottomOfASideMeetHalfWayDownIt() {
+        val plate = box(40.0, 30.0, 5.0)
+        val level = plate.edges.filter { abs(it.startVertex.position.z - it.endVertex.position.z) < 1e-6 }
+        val side = level.filter { abs(it.midpoint.y) < 1e-6 }
+        assertEquals(2 to 8, side.size to level.size)
+        listOf(3.0, 5.0, 6.0, 8.0).forEach { size ->
+            assertNear(6000.0 - 80.0 * round(size, 2.5), filleted(plate, side, size), what = "one side filleted $size:")
+            assertNear(6000.0 - 80.0 * flat(size, 2.5), chamfered(plate, side, size), what = "one side chamfered $size:")
+            val inner = 140.0 - 8.0 * size
+            val (rounded, cut) = round(size, 2.5, centre = inner, outward = 8.0) to flat(size, 2.5, far = inner, outward = 8.0)
+            assertNear(6000.0 - 2 * rounded, filleted(plate, level, size), what = "all four sides filleted $size:")
+            assertNear(6000.0 - 2 * cut, chamfered(plate, level, size), what = "all four sides chamfered $size:")
+        }
+    }
+
+    /**
+     * A block 40 by 30 and 20 high, blended round its top by more than half its width: the blends along the long edges
+     * meet in a ridge along the middle of the top and take the short edges whole, which the later cuts no longer find
+     * on what the earlier ones left. No strip lies further in than 15, the middle.
+     */
+    @Test
+    fun blendsRoundATopWiderThanHalfOfItMeetInARidge() {
+        val block = box(40.0, 30.0, 20.0)
+        val top = block.edges.filter { edge -> listOf(edge.startVertex, edge.endVertex).all { abs(it.position.z - 20.0) < 1e-6 } }
+        assertEquals(4, top.size)
+        listOf(15.5, 20.0, 25.0).forEach { size ->
+            val (from, inner) = size - 15.0 to 140.0 - 8.0 * size
+            assertNear(24000.0 - round(size, 20.0, from, inner, 8.0), filleted(block, top, size), what = "a fillet of $size:")
+            assertNear(24000.0 - flat(size, 20.0, from, inner, 8.0), chamfered(block, top, size), what = "a chamfer of $size:")
+        }
+    }
+
+    /**
      * A plate 5 thick whose upright edges are rounded 6: the edge round its top, lines and quarter circles, blended up
      * to the plate's thickness and past it. Along the lines the section is the straight edge's, round the corners it is
      * turned about each corner's axis, four quarters making one whole turn.

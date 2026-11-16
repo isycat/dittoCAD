@@ -23,6 +23,7 @@ import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.MitreSeam
 import dittocad.kernel.geometry.NormalFoot
+import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Parabola
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
@@ -42,6 +43,7 @@ import dittocad.kernel.geometry.closings
 import dittocad.kernel.geometry.contactLength
 import dittocad.kernel.geometry.curvatureBound
 import dittocad.kernel.geometry.isSearched
+import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
@@ -63,7 +65,19 @@ import kotlin.math.sqrt
 import kotlin.math.tan
 
 /** Triangles of one face in model space; triangles wind counterclockwise about the outward normal. */
-class FaceMesh(val face: Face, val positions: List<Vec3>, val normals: List<Vec3>, val triangles: IntArray)
+class FaceMesh(val face: Face, val positions: List<Vec3>, val normals: List<Vec3>, val triangles: IntArray) {
+    /** The middle of its area, each triangle weighed by its own: found once a mesh; null for a face of no area. */
+    val centroid: Vec3? by lazy {
+        val weighed = (0 until triangles.size / TRIANGLE_CORNERS).map { triangle ->
+            val (a, b, c) = (0 until TRIANGLE_CORNERS).map { positions[triangles[triangle * TRIANGLE_CORNERS + it]] }
+            ((b - a) cross (c - a)).length to (a + b + c) / TRIANGLE_CORNERS.toDouble()
+        }
+        val area = weighed.sumOf { it.first }
+        if (area > 0.0) weighed.fold(Vec3.ZERO) { sum, (weight, middle) -> sum + middle * weight } / area else null
+    }
+}
+
+private const val TRIANGLE_CORNERS = 3
 
 /** The points along one edge, shared by the meshes of both faces it bounds. */
 class EdgePolyline(val edge: Edge, val points: List<Vec3>)
@@ -241,22 +255,30 @@ class Tessellator(
         val refinement = if (chart.curved) refinement(chart, polygons) else null
         if (polygons !== drawn) requireSimple(polygons, face, chart)
         val triangulation = Triangulation(polygons.flatten())
-        val boundary = HashSet<Int>()
         polygons.forEach { polygon ->
             val indices = polygon.map(triangulation::insert)
-            boundary += indices
-            (indices + indices.first()).zipWithNext().forEach { (from, to) -> triangulation.constrain(from, to) }
+            indices.indices.forEach { triangulation.constrain(indices[it], indices[(it + 1) % indices.size]) }
         }
+        // The boundary's points are the first put in: what refinement adds comes after them.
+        val boundary = triangulation.points.size
         triangulation.removeOutside()
         val placed = Placed(triangulation, chart, unwrapped)
         refinement?.let { refine(placed, it.limit, seeded(placed, polygons, it.bound * SEED_SIDE)) }
         // A chart drawn with its axes swapped is the parameters seen in a mirror: its triangles wind the other way.
-        val triangles = triangulation.faces.map { if (face.forward != chart.swapped) it.asList() else listOf(it[0], it[2], it[1]) }
-        val used = triangles.flatten().distinct()
-        val renumbered = used.withIndex().associate { (index, point) -> point to index }
+        val corners = triangulation.liveCorners(turned = face.forward == chart.swapped)
+        // Each point the triangles use, numbered as they first come to it.
+        val numbers = IntArray(triangulation.points.size) { UNUSED }
+        val used = ArrayList<Int>()
+        val indices = IntArray(corners.size) { at ->
+            val point = corners[at]
+            if (numbers[point] == UNUSED) {
+                numbers[point] = used.size
+                used += point
+            }
+            numbers[point]
+        }
         val welds = Welds(rims.flatten(), unwrapped.maxOfOrNull { it.gap } ?: 0.0)
-        val positions = used.map { index -> placed[index].let { if (index in boundary) welds.onEdge(it) else it } }
-        val indices = triangles.flatten().map(renumbered::getValue).toIntArray()
+        val positions = used.map { index -> placed[index].let { if (index < boundary) welds.onEdge(it) else it } }
         // Where a point's parameters are found by a search, the chart already holds them: its normal, turned outward.
         val normals = if (face.surface.isSearched) {
             used.map { placed.normal(it).let { normal -> if (face.forward) normal else -normal } }
@@ -438,7 +460,7 @@ class Tessellator(
             // A set-back corner gives no bound on its bending: its edges' pieces measure it instead.
             is SetbackPatch -> 0.0
             // Measured over a spread of its points where the face lies; the refinement checks every triangle against the surface itself.
-            is BSplineSurface -> chart.reach
+            is BSplineSurface, is OffsetSurface -> chart.reach
             // Measured on the chart's own points: the face's bounds would trace its edges' extremes.
             is Pipe -> if (surface.rate == 0.0) {
                 reachAt(1.0 / surface.curvatureBound(chart.point(points.first()), points.maxOf { it.distanceTo(points.first()) }))
@@ -493,6 +515,9 @@ class Tessellator(
         /** Pieces across a chamfer's end, from its contact on one face to the other. */
         const val SECTION_STEPS = 8.0
         const val TRIANGLE = 3
+
+        /** In a point's place among those a mesh uses: no triangle has come to it yet. */
+        const val UNUSED = -1
 
         /** A chord's stray is its arc's radius times twice the squared sine of a quarter of its turn. */
         const val QUARTERS = 4.0
@@ -652,9 +677,16 @@ private class Segment(val from: Vec2, val to: Vec2) {
     val low = minOf(from.y, to.y)
     val high = maxOf(from.y, to.y)
 
-    /** Whether the two segments cross, each passing strictly through the other: never where one lies wholly above the other. */
+    private fun sharesAnEnd(other: Segment) = from == other.from || from == other.to || to == other.from || to == other.to
+
+    /**
+     * Whether the two segments cross, each passing strictly through the other: never where one lies wholly above the
+     * other, nor where they share an end, as a boundary's neighbours do. The point two share is in line with either,
+     * which the exact test has to work out in full, and every piece of a boundary has such a neighbour.
+     */
     fun crosses(other: Segment): Boolean = low <= other.high &&
         other.low <= high &&
+        !sharesAnEnd(other) &&
         Predicates.orient2d(from, to, other.from) * Predicates.orient2d(from, to, other.to) < 0 &&
         Predicates.orient2d(other.from, other.to, from) * Predicates.orient2d(other.from, other.to, to) < 0
 
@@ -672,7 +704,11 @@ private class Segment(val from: Vec2, val to: Vec2) {
  * there, from the u a loop comes to it by to the u it leaves by: held as one point of the chart it had one u for every
  * triangle round it, and none of them came within the tolerance of a patch that bends.
  */
-private fun meshClosings(surface: Surface): List<Closing> = (surface as? BSplineSurface)?.pointSides ?: surface.closings()
+private fun meshClosings(surface: Surface): List<Closing> = when (surface) {
+    is BSplineSurface -> surface.pointSides
+    is OffsetSurface -> surface.pointSides
+    else -> surface.closings()
+}
 
 /**
  * [polygon] with each loop it ties in itself narrower than [width] cut away at the crossing: a hole with a sliver's tail,
@@ -729,7 +765,7 @@ private fun requireSimple(polygons: List<List<Vec2>>, face: Face, chart: Chart) 
  * meet at their points. Segments are sorted by their left ends, so each is checked only against those it overlaps in x,
  * with the boundary turned to lie its longer way along x: the long sides of a narrow face overlap one another across it.
  */
-private fun firstCrossing(polygons: List<List<Vec2>>): Vec2? {
+internal fun firstCrossing(polygons: List<List<Vec2>>): Vec2? {
     val points = polygons.flatten()
     if (points.isEmpty()) return null
     val upright = points.maxOf { it.y } - points.minOf { it.y } > points.maxOf { it.x } - points.minOf { it.x }
@@ -1076,29 +1112,46 @@ private class Chart(
                     Chart(face, scaleU, surface.periodU?.let { it * scaleU }, scaleV, curved = true)
                 }
                 is SetbackPatch -> Chart(face, surface.scale, null, surface.scale, curved = true)
-                is BSplineSurface -> fitted(face, surface, tolerance, rim, reach)
+                is BSplineSurface, is OffsetSurface -> fitted(face, surface, tolerance, rim, reach)
             }
 
         /**
-         * The chart of a face on a B-spline [surface]. A fillet or a sweep bends across itself and hardly along, and a
-         * file's fitted surface sharply in one place and hardly in the next: each gap of its spread of parameters is
-         * drawn shortened by as much as a chord may be longer along it than where the surface bends most, so its
+         * The chart of a face on a B-spline [surface] or an offset of one, read from the B-spline's spread. A fillet or a
+         * sweep bends across itself and hardly along, and a file's fitted surface sharply in one place and hardly in the
+         * next: each gap of its spread of parameters is drawn shortened by as much as a chord may be longer along it than where the surface bends most, so its
          * triangles are as long there as that allows. Where the surface twists between the two ways the refinement,
          * which measures every triangle, cuts them. The spread is read over the face's own reach of the surface, where
          * the points of its boundary lie: a file's face can be a hundredth of its surface, which bends elsewhere as the
          * face does not. Round a surface that repeats, u is drawn whole.
          */
-        private fun fitted(face: Face, surface: BSplineSurface, tolerance: Double, rim: List<Vec3>, reach: (Double) -> Double): Chart {
+        private fun fitted(face: Face, surface: Surface, tolerance: Double, rim: List<Vec3>, reach: (Double) -> Double): Chart {
+            val spline = checkNotNull(surface.splineBase) { "a chart fitted to a surface not drawn over a B-spline's parameters" }
+            val moved = (surface as? OffsetSurface)?.distance ?: 0.0
             val feet = rim.distinct().associateWith(surface::parameters)
             val reachU = feet.values.takeIf {
                 surface.periodU == null && it.isNotEmpty()
             }?.let { at -> at.minOf { it.x }..at.maxOf { it.x } }
             val reachV = feet.values.takeIf { it.isNotEmpty() }?.let { at -> at.minOf { it.y }..at.maxOf { it.y } }
-            val (stridesU, stridesV) = surface.stridesAlongU(tolerance, reachU, reachV) to surface.stridesAlongV(tolerance, reachV, reachU)
+            val (stridesU, stridesV) = listOf(
+                spline.strides(true, tolerance, reachU, reachV),
+                spline.strides(false, tolerance, reachV, reachU),
+            ).map { strides -> strides.map { offsetStride(it, moved) } }
             val tightest = (stridesU + stridesV).minOf { reach(it.bend) }
             val alongU = axis(stridesU, tightest, surface.periodU != null, reach)
             val alongV = axis(stridesV, tightest, false, reach)
             return Chart(face, alongU, surface.periodU?.let { alongU.length }, alongV, curved = true, tightest, feet)
+        }
+
+        /**
+         * A stride of a base surface as it lies on the surface [distance] off it: as much longer and as much more bent as
+         * its bend round the nearer centre makes it, or bent without bound where the offset reaches that centre. The
+         * refinement measures every triangle against the surface itself; this sets only the density it starts from.
+         */
+        private fun offsetStride(stride: BSplineSurface.Stride, distance: Double): BSplineSurface.Stride {
+            if (distance == 0.0) return stride
+            val reached = abs(distance) * stride.bend
+            val bend = if (reached < 1.0) stride.bend / (1.0 - reached) else Double.POSITIVE_INFINITY
+            return BSplineSurface.Stride(stride.from, stride.to, stride.length * (1.0 + reached), bend)
         }
 
         /** The axis [strides] make, each drawn as long as its chords, [tightest] where the surface bends most, are fewer. */

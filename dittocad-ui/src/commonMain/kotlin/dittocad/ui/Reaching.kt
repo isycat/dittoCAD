@@ -9,6 +9,7 @@ import dittocad.model.document.FeatureId
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Picking
+import dittocad.viewport.Ray
 import dittocad.viewport.Scene
 import kotlin.math.abs
 
@@ -26,8 +27,11 @@ class Reaching(val feature: FeatureId?, val handle: Handle, val together: List<H
     var planes: Boolean by mutableStateOf(false)
 }
 
-/** What a target is on: a vertex, an edge, a face, or one of the planes through the origin. */
-enum class Snapped { VERTEX, EDGE, FACE, PLANE }
+/**
+ * What a target is on: a vertex, the middle of a straight edge, the centre of a round edge or a flat face, an edge, a
+ * face, or one of the planes through the origin.
+ */
+enum class Snapped { VERTEX, MIDPOINT, CENTRE, EDGE, FACE, PLANE }
 
 /**
  * Where a click would bring a size: the [point] on the model, where it is on the screen, the size that reaches it, and
@@ -52,7 +56,11 @@ class Reach(
 class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: Pair<Int, Int>, val snap: Float) {
     // Each body's corners and the pieces of its edges as drawn, by the body's id in the scene: the scene's, made once
     // for it however often the camera moves.
-    private val vertexOf by lazy { scene.corners }
+    // With them, the middles of straight edges and the centres of round edges and flat faces, aimed at as corners are.
+    private val vertexOf by lazy {
+        listOf(scene.corners to Snapped.VERTEX, scene.midpoints to Snapped.MIDPOINT, scene.centres to Snapped.CENTRE)
+            .flatMap { (places, on) -> places.map { (body, at) -> Triple(body, at, on) } }
+    }
     private val segmentOf by lazy { scene.segments }
 
     // Where this aim draws them, so the pointer asks after only those drawn near it: made once, when first asked.
@@ -60,7 +68,10 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
         ScreenIndex(this, vertexOf.map { it.second }, segmentOf.map { listOf(it.second.first, it.second.second) })
     }
 
-    private fun cornersNear(pixel: Offset) = screen.verticesNear(pixel, snap).map { vertexOf[it] }
+    /** The points within [snap] pixels of [pixel] that are seen, each with what it is, the nearest first. */
+    private fun pointsNear(pixel: Offset, keep: (String) -> Boolean = { true }) = screen.verticesNear(pixel, snap).map { vertexOf[it] }
+        .filter { keep(it.first) }.mapNotNull { (_, at, on) -> near(at, pixel)?.let { Triple(at, on, it.second) } }
+        .filter { visible(it.first) }.sortedBy { it.third }
 
     private fun segmentsNear(pixel: Offset) = screen.edgesNear(pixel, snap).map { segmentOf[it] }
 
@@ -82,35 +93,30 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
     }
 
     /**
-     * The place on the model a click at [pixel] picks: the vertex nearest the pointer within [snap] pixels, else the
-     * nearest point of an edge within them, else the point on the face under the pointer; never anything hidden behind
-     * that face; null over nothing.
+     * The place on the model a click at [pixel] picks: the vertex, the middle of a straight edge or the centre of a
+     * round edge or a flat face nearest the pointer within [snap] pixels, else the nearest point of an edge within
+     * them, else the point on the face under the pointer; never anything hidden behind that face; null over nothing.
      */
     fun placeAt(pixel: Offset): Pair<Vec3, Snapped>? {
         val ray = camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), size.first, size.second)
-        val vertex = cornersNear(pixel).mapNotNull { near(it.second, pixel) }.filter { visible(it.first) }.minByOrNull { it.second }
-        val edge = segmentsNear(pixel).mapNotNull { (_, ends) -> closestToRay(ends.first, ends.second, ray.origin, ray.direction) }
-            .mapNotNull { near(it, pixel) }.filter { visible(it.first) }.minByOrNull { it.second }
-        return when {
-            vertex != null -> vertex.first to Snapped.VERTEX
-            edge != null -> edge.first to Snapped.EDGE
-            else -> picking.hitAt(ray)?.let { (_, distance) -> ray.origin + ray.direction * distance to Snapped.FACE }
-        }
+        return pointsNear(pixel).firstOrNull()?.let { (at, on) -> at to on }
+            ?: edgeNear(pixel, ray)?.let { it to Snapped.EDGE }
+            ?: picking.hitAt(ray)?.let { (_, distance) -> ray.origin + ray.direction * distance to Snapped.FACE }
     }
 
+    /** The nearest point within [snap] pixels of [pixel] of an edge of the bodies [keep] takes, where it is seen. */
+    private fun edgeNear(pixel: Offset, ray: Ray, keep: (String) -> Boolean = { true }): Vec3? = segmentsNear(pixel)
+        .filter { keep(it.first) }.mapNotNull { (_, ends) -> closestToRay(ends.first, ends.second, ray.origin, ray.direction) }
+        .mapNotNull { near(it, pixel) }.filter { visible(it.first) }.minByOrNull { it.second }?.first
+
     /**
-     * The corner within [snap] pixels of [pixel], else the nearest point of an edge within them, of the bodies [keep]
-     * takes by their ids in the scene, where it is seen; null where none is that near.
+     * The corner, the middle of a straight edge or the centre of a round edge or a flat face within [snap] pixels of
+     * [pixel], else the nearest point of an edge within them, of the bodies [keep] takes by their ids in the scene,
+     * where it is seen; null where none is that near.
      */
     fun snapAt(pixel: Offset, keep: (String) -> Boolean): Pair<Vec3, Snapped>? {
         val ray = camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), size.first, size.second)
-        val vertex = cornersNear(pixel).filter { keep(it.first) }.mapNotNull { near(it.second, pixel) }.filter { visible(it.first) }
-            .minByOrNull { it.second }
-        val edge = segmentsNear(pixel).filter {
-            keep(it.first)
-        }.mapNotNull { (_, ends) -> closestToRay(ends.first, ends.second, ray.origin, ray.direction) }
-            .mapNotNull { near(it, pixel) }.filter { visible(it.first) }.minByOrNull { it.second }
-        return vertex?.let { it.first to Snapped.VERTEX } ?: edge?.let { it.first to Snapped.EDGE }
+        return pointsNear(pixel, keep).firstOrNull()?.let { (at, on) -> at to on } ?: edgeNear(pixel, ray, keep)?.let { it to Snapped.EDGE }
     }
 
     private fun planeReachAt(handle: Handle, pixel: Offset): Reach? {

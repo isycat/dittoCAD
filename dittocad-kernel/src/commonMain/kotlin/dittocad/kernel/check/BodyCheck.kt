@@ -41,11 +41,20 @@ data class Finding(val said: Message, val at: Vec3? = null, val faces: List<Face
 }
 
 /**
- * How many whole solids the check has gone over since the kernel was loaded: what a test counts that work by, whatever
- * else the machine does. Read between two points of one thread's work.
+ * What the check has done since the kernel was loaded: what a test counts that work by, whatever else the machine
+ * does. Read between two points of one thread's work.
  */
 object CheckWork {
+    /** How many whole solids the check has gone over. */
     var solids: Long = 0L
+        internal set
+
+    /** How many loops have been held against the others of their face, to see that they lie apart. */
+    var loops: Long = 0L
+        internal set
+
+    /** How many edges have been held against the others of their face, to find the pairs that might cross. */
+    var edges: Long = 0L
         internal set
 }
 
@@ -186,7 +195,7 @@ object BodyCheck {
             (
                 if (crossings) {
                     body.faces.mapNotNull {
-                        it.loopsApart(tolerance) { loopsApart(it, tolerance) }
+                        it.loopsApart(tolerance) { loopsApart(it, tolerance, before) }
                     } + crossedEdges(body, tolerance, tasks, before)
                 } else {
                     emptyList()
@@ -293,13 +302,19 @@ object BodyCheck {
      * the face is no region of its surface, though every edge of it is used rightly and its area is more than nothing:
      * so a chamfer's cone came out when it was pulled until its rim on the wall had risen past a pocket cut into it, the
      * pocket's loop left hanging below the rim, and was drawn (owner report 381). Corners that lie on another loop say
-     * nothing. A face of one loop is not asked, nor one on a searched surface, whose points cost a search each.
+     * nothing. A face of one loop is not asked, nor one on a searched surface, whose points cost a search each. A loop
+     * is held against those a point of it may lie within or on ([Lay.near]), and not at all where a face of [before]
+     * was found sound with it among the same ([knownApart]): [CheckWork.loops] counts those that are.
      */
-    private fun loopsApart(face: Face, tolerance: Tolerance): Finding? {
+    private fun loopsApart(face: Face, tolerance: Tolerance, before: List<Body>): Finding? {
         if (face.loops.size < 2 || face.surface.isSearched) return null
-        val near = nearLoops(face, tolerance)
-        return face.loops.firstNotNullOfOrNull { loop ->
-            val rest = Face(face.surface, face.forward, near(loop), face.name)
+        val lays = face.loops.map { lay(it, face) }
+        val known = knownApart(face, lays, tolerance, before)
+        return face.loops.indices.filterNot(known::get).firstNotNullOfOrNull { at ->
+            CheckWork.loops += 1
+            val loop = face.loops[at]
+            val near = face.loops.indices.filter { it != at && lays[it].near(lays[at], tolerance) }.map(face.loops::get)
+            val rest = Face(face.surface, face.forward, near, face.name)
             val sides = loop.coedges.map { it.startVertex.position }.map { it to rest.locate(it, tolerance) }
                 .filter { it.second != Containment.BOUNDARY }
             sides.firstOrNull { it.second != sides.first().second }?.let { (at, _) ->
@@ -311,24 +326,45 @@ object BodyCheck {
     }
 
     /**
-     * For each loop of [face], the others a point of it may lie within or on: all of them, less those whose box lies
-     * clear of the loop's and that close without a turn round the surface. Such a loop bounds a piece of the surface
-     * that lies within its own edges' box, on a plane, a cylinder or a cone, where no point of the surface lies
-     * further out than the edges round it; a point outside that box is outside what the loop bounds, and a line from
-     * the point crosses the loop an even number of times, so leaving the loop out changes nothing of where the point
-     * lies. A wall with a hundred pockets is then asked about each pocket against its outline alone, and not against
-     * every edge of the other ninety-nine. On other surfaces every loop is kept.
+     * How a loop lies on its face: the [box] of its edges, and whether what it bounds lies within that box, [boxed]. A
+     * loop that closes without a turn round a plane, a cylinder or a cone bounds a piece of the surface within its own
+     * edges' box, since no point of such a surface lies further out than the edges round it; a point outside that box
+     * is outside what the loop bounds, and a line from the point crosses the loop an even number of times, so leaving
+     * the loop out changes nothing of where the point lies. A wall with a hundred pockets is then asked about each
+     * pocket against its outline alone, and not against every edge of the other ninety-nine. On other surfaces no loop
+     * is boxed.
      */
-    private fun nearLoops(face: Face, tolerance: Tolerance): (Loop) -> List<Loop> {
-        val all = { loop: Loop -> face.loops.filter { it !== loop } }
-        if (face.surface !is Plane && face.surface !is Cylinder && face.surface !is Cone) return all
-        val boxes = face.loops.associateWith { loop -> loop.coedges.map { it.edge.bounds }.reduce(Aabb::union) }
-        val closes = face.loops.associateWith { loop ->
-            outcomeOf { loop.parameterPolyline(face.surface, face.forward).windings(face.surface.periodU) == 0 }.orNull() ?: false
-        }
-        return { loop ->
-            val box = boxes.getValue(loop)
-            all(loop).filter { other -> !closes.getValue(other) || boxes.getValue(other).overlaps(box, tolerance.linear) }
+    private class Lay(val box: Aabb, val boxed: Boolean) {
+        /** Whether a point of the loop that lies as [other] may lie within this loop or on it. */
+        fun near(other: Lay, tolerance: Tolerance): Boolean = !boxed || box.overlaps(other.box, tolerance.linear)
+    }
+
+    private fun lay(loop: Loop, face: Face): Lay {
+        val period = face.surface.periodU
+        // Where the surface does not repeat, no loop turns round it.
+        val turns = { outcomeOf { loop.parameterPolyline(face.surface, face.forward).windings(period) }.orNull() }
+        val bounding = face.surface is Plane || face.surface is Cylinder || face.surface is Cone
+        return Lay(loop.coedges.map { it.edge.bounds }.reduce(Aabb::union), bounding && (period == null || turns() == 0))
+    }
+
+    /**
+     * Which loops of [face], in their order, a face it was made from already has lying apart: a face of one of
+     * [before] on the very same surface, facing the same way, whose loops a check found apart at [tolerance], that
+     * holds the loop, where no loop only one of the two faces has may hold a point of it. Where a loop lies turns on
+     * the loop and on those near it alone, so it lies in the face made as it lay in the face before. A plate's face
+     * with a hundred holes, cut with one more, is asked about that hole, those beside it and its outline.
+     */
+    private fun knownApart(face: Face, lays: List<Lay>, tolerance: Tolerance, before: List<Body>): List<Boolean> {
+        val now = face.loops.toHashSet()
+        val sources = before.flatMap { solid -> face.edges.flatMap { solid.facesOf[it].orEmpty() } }.distinct()
+            .filter { it.surface === face.surface && it.forward == face.forward && it.hasLoopsApart(tolerance) }
+            .map { old ->
+                val then = old.loops.toHashSet()
+                val made = face.loops.indices.filter { face.loops[it] !in then }.map(lays::get)
+                then to made + old.loops.filter { it !in now }.map { lay(it, old) }
+            }
+        return face.loops.indices.map { at ->
+            sources.any { (then, changed) -> face.loops[at] in then && changed.none { it.near(lays[at], tolerance) } }
         }
     }
 
@@ -399,17 +435,34 @@ object BodyCheck {
 
     /**
      * Every shell faces outward. Each edge used once in each direction ties a face's orientation to its neighbours', so one
-     * face decides its shell: a ray leaving it on its outward side crosses the boundary an even number of times. Where no
+     * face decides its shell: a ray leaving it on its outward side crosses the shell's own faces an even number of times,
+     * or an odd number for a void another shell holds. Where no
      * ray proves anything, the volume decides, integrated over every face.
      */
     private fun orientation(body: Body, tolerance: Tolerance): List<Finding> {
-        val shells = body.shells.map { shell -> shell to outwardSample(body, shell, tolerance) }
+        val alone = body.shells.takeIf { it.size > 1 }?.map(::Body)
+        val shells = body.shells.mapIndexed { index, shell -> shell to outwardSample(alone?.get(index) ?: body, shell, tolerance) }
         if (shells.any { it.second == null }) return volume(body)
-        return shells.mapNotNull { (shell, sample) ->
+        return shells.mapIndexedNotNull { index, (shell, sample) ->
             val (at, outward) = checkNotNull(sample)
-            Finding("a shell is inside out", at, shell.map(Face::name)).takeIf { !outward }
+            // A void faces in, one shell holding it whole; a lump in a void faces out again, two holding it.
+            val holding =
+                alone?.let { lumps -> lumps.indices.count { it != index && encloses(lumps[it], lumps[index], at, tolerance) } } ?: 0
+            val held = holding % 2 == 1
+            Finding("a shell is inside out", at, shell.map(Face::name)).takeIf { outward == held }
         }
     }
+
+    /**
+     * Whether [outer], one shell of a body, holds [inner], another, whole, as a void: within its box, no corner of [inner]
+     * outside it, where a cavity may touch the outside at a corner, and [at], a point of a face of [inner], within it. A shell is told outward by its own faces alone, and a void faces in: the faces of another lump
+     * it overlaps, as a bearing's shield pressed into its ring, are none of its own, and the shield is no void of the
+     * ring however far into it it is pressed (RC buggy file, report 405).
+     */
+    private fun encloses(outer: Body, inner: Body, at: Vec3, tolerance: Tolerance): Boolean =
+        outer.bounds.contains(inner.bounds.min, tolerance.linear) && outer.bounds.contains(inner.bounds.max, tolerance.linear) &&
+            inner.vertices.none { outer.locate(it.position, tolerance) == Containment.OUTSIDE } &&
+            outer.locate(at, tolerance) == Containment.INSIDE
 
     /**
      * A point of [shell] and whether the shell faces outward there, from the faces soonest sampled first: those with
