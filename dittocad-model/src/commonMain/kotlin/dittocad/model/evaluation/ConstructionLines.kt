@@ -49,6 +49,10 @@ internal fun lineNamed(about: TurnAxis, bodies: Map<BodyId, Body>, datums: Map<F
     is TurnAxis.OfFace -> axisOfFace(about.face, bodies)
     is TurnAxis.Construction -> (datums[about.feature] as? DatumGeometry.Line)?.let { Line(it.origin, it.direction) }
     is TurnAxis.Principal -> null
+    is TurnAxis.Fixed -> Line(
+        Vec3(about.origin[0], about.origin[1], about.origin[2]),
+        Vec3(about.direction[0], about.direction[1], about.direction[2]),
+    )
 }
 
 /** Why a pattern repeats round no line: the face, edge or construction line it names is not there. */

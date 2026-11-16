@@ -14,6 +14,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.VolumePlacement
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.copiesOf
@@ -113,11 +114,46 @@ class PatternCopyUnlinkTest {
     @Test
     fun aCopyThatCannotStandAloneSaysWhy() {
         val (part, cube) = cube()
-        val (cutting, cuts) = part.adding("cuts", PatternFeature(cube, Placement.Along(), "3", Operation.Cut()))
-        assertTrue("one volume" in assertNotNull(cutting.whyNotUnlinkableCopy(cuts, 2)))
+        val (around, ring) = part.adding("ring", PatternFeature(cube, Placement.Around(Axis.X), "3", Operation.Cut()))
+        assertTrue("turned" in assertNotNull(around.whyNotUnlinkableCopy(ring, 2)), "a cut copy turned has no numbers to say it")
         val (row, pattern) = part.adding("row", PatternFeature(cube, Placement.Along(), "3"))
         assertNull(row.whyNotUnlinkableCopy(pattern, 3))
         assertNotNull(row.whyNotUnlinkableCopy(pattern, 1), "the source's own place is no copy")
         assertNull(row.unlinkingCopy(pattern, 1, evaluate(row)))
+    }
+
+    /** Copies a pattern cuts from a plate are no volumes of their own; each unlinked cuts where it cut. */
+    @Test
+    fun aCutCopyUnlinkedCutsWhereItCut() {
+        val (plate, _) = Part().adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("100 mm", "20 mm"), "5 mm"))
+        val (holed, hole) = plate.adding(
+            "hole",
+            ExtrudeFeature(
+                ProfileDefinition.Rectangle("4 mm", "4 mm"),
+                "10 mm",
+                origin = listOf("8 mm", "8 mm", "-2 mm"),
+                operation = Operation.Cut(),
+            ),
+        )
+        val (part, pattern) = holed.adding("holes", PatternFeature(hole, Placement.Along(Axis.X, "20 mm"), "4", Operation.Cut()))
+        val before = evaluate(part)
+        val volume = { evaluation: Evaluation -> MassProperties.of(evaluation.bodies.getValue(BodyId("F1"))).volume }
+        assertEquals(listOf(2, 3, 4), part.copiesOf(pattern, before))
+        val (unlinked, copy) = assertNotNull(part.unlinkingCopy(pattern, 3, before))
+        val after = evaluate(unlinked)
+        assertTrue(kotlin.math.abs(volume(before) - volume(after)) <= 1e-6, "the plate as it was: ${volume(after)} for ${volume(before)}")
+        assertTrue(unlinked.feature(copy).definition.operation is Operation.Cut, "the copy cuts")
+        assertEquals(listOf(2, 4), unlinked.copiesOf(pattern, after))
+        val fewer = unlinked.updating(pattern) { it.copy(definition = (it.definition as PatternFeature).copy(count = "2")) }
+        assertTrue(volume(evaluate(fewer)) > volume(after), "the pattern makes fewer; the unlinked copy still cuts")
+    }
+
+    /** A feature carried already is carried again by a pattern along a line, each copy unlinked where it stood. */
+    @Test
+    fun aCopyOfAPlacedFeatureStandsWhereItStood() {
+        val (part, cube) = cube()
+        val placed = part.updating(cube) { it.copy(placement = VolumePlacement(by = listOf("0 mm", "5 mm", "0 mm"), angle = "30 deg")) }
+        val (patterned, pattern) = placed.adding("row", PatternFeature(cube, Placement.Along(Axis.X, "20 mm"), "3"))
+        everyCopyStaysWhereItStood(patterned, pattern)
     }
 }

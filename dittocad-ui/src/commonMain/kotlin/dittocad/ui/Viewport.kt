@@ -1357,8 +1357,9 @@ internal fun annotationsOf(
         } ?: shown
     }
     is Selection.Vertices -> vertexSizes(picked.vertices, Units.onModel).filterNot { size -> driven.any { it.annotation == size } }
-    is Selection.Mixed -> picked.each().takeIf { it.size == 2 }?.let { (a, b) ->
-        withLeast(session.view.shown, a, b, between(a, b, Units.onModel), Units.onModel)
+    // Any two picks, construction geometry among them, show the least distance between them (owner's ask).
+    is Selection.Mixed -> (picked.each() + picked.datums.map(Pick::OnDatum)).takeIf { it.size == 2 }?.let { (a, b) ->
+        withLeast(session.view.shown, a, b, between(a, b, Units.onModel), Units.onModel, session.evaluation.datums)
     }.orEmpty()
     // A part picked whole, the document looked at whole, says how it can still move, over its middle.
     is Selection.Part -> session.freedomShown(picked.id)

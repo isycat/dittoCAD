@@ -90,6 +90,8 @@ Added since and not kinds, each now taken out again:
   520: ConstructionWithPicksTest); rows of other elements are picked together on their own.
 - **A face's own length that ends on a round is set past it.** Where a fillet or other round runs between a face and
   the flat face square to its length, setting the length moves that flat face, as pulling it does (owner report 513).
+- **Any two picks show the least distance between them.** Faces, edges, vertices and construction geometry, two of
+  any kinds: a face or edge within its bounds, a construction line or plane without end, a ray from its point.
 - **A held press lists everything under it.** Pressing and holding still on the model lists every vertex and edge
   seen within reach (the first is what a click picks), the construction geometry there, every face under the press,
   nearest first, and the vertices and edges within reach hidden behind the model; then what the nearest is in: its volume, the element that made it and each composite element holding

@@ -1286,7 +1286,9 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
                     BodyId.of(feature.id, "$place") to
                         volume.transformed(step).renamed { FaceName("${feature.id.value}.$place.${it.value}") }
                 }
-            return placed(definition.operation, copies)
+            val made = placed(definition.operation, copies)
+            val done = made.outcome as? FeatureOutcome.Done ?: return made
+            return made.ending(done.copy(moves = grid))
         }
 
         /** [copies] made into new bodies, or added into one volume that acts as [operation] says. */

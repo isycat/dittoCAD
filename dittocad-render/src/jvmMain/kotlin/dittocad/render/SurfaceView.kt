@@ -70,6 +70,9 @@ class SurfaceView(private val surface: Component) {
     /** How many frames the surface gave nothing to draw into, as while its window changes size: each was shown again. */
     val skipped: Int get() = backend?.framesSkipped ?: 0
 
+    /** How the surface presents frames, once the first is drawn: Mailbox where it offers it, else Fifo. */
+    val presentMode: String get() = backend?.presentModeName ?: "none yet"
+
     /** What asking the surface for its frames' textures has come to: how often it gave none, and how long it took. */
     val asked: SurfaceAsked get() = backend?.surfaceAsked ?: SurfaceAsked()
 
@@ -278,7 +281,10 @@ class SurfaceView(private val surface: Component) {
                 httpCacheDir = System.getProperty("java.io.tmpdir") + "/dittocad-kool-http",
             ),
         )
-        backend = context.backend as? RenderBackendWgpu4k
+        backend = (context.backend as? RenderBackendWgpu4k)?.also { gpu ->
+            // Mailbox where the surface offers it, Fifo otherwise; -Ddittocad.presentMode=fifo asks for Fifo, to compare.
+            if (System.getProperty(PRESENT_MODE).equals("fifo", ignoreCase = true)) gpu.mailboxWanted = false
+        }
         return ModelView().also {
             context.scenes += it.kool
             view = it
@@ -298,6 +304,9 @@ class SurfaceView(private val surface: Component) {
 
         /** An ask for a texture that takes longer than this is told of: several frames went by while it waited. */
         const val SLOW_ASK_MILLIS = 100L
+
+        /** The property that asks for a present mode other than the default, Mailbox: `fifo`. */
+        const val PRESENT_MODE = "dittocad.presentMode"
     }
 
     /** A frame and where on the surface it is shown. */

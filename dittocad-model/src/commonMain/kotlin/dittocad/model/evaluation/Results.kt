@@ -10,6 +10,7 @@ import dittocad.code.readNames
 import dittocad.code.units.Quantity
 import dittocad.exchange.step.Colour
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
@@ -123,6 +124,8 @@ sealed interface FeatureOutcome {
         val turn: Pair<Vec3, Vec3>? = null,
         /** The length of the whole path a sweep is carried along, where its portion handle reads it (owner report 275). */
         val path: Double? = null,
+        /** Where each copy a pattern makes stands from its source, the first copy's first, as unlinking one keeps it. */
+        val moves: List<Transform>? = null,
     ) : FeatureOutcome
 
     data class Failed(val problem: Problem) : FeatureOutcome

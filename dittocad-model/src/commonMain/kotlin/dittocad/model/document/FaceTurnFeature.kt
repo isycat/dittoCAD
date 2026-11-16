@@ -59,6 +59,16 @@ sealed interface TurnAxis {
         override val faces get() = emptyList<FaceReference>()
     }
 
+    /**
+     * The line through [origin] along [direction], in millimetres from the part's own origin, fixed where it lay: as a
+     * copy along a path unlinked is turned to stand where the path put it.
+     */
+    @Serializable
+    @SerialName("fixed")
+    data class Fixed(val origin: List<Double>, val direction: List<Double>) : TurnAxis {
+        override val faces get() = emptyList<FaceReference>()
+    }
+
     /** The line through [origin] along [axis]. */
     @Serializable
     @SerialName("principal")

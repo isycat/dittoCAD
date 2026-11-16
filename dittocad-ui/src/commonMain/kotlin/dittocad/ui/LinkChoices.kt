@@ -12,12 +12,15 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.Link
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.snapLinksOf
 import dittocad.model.document.unlinkingSnap
 import dittocad.model.evaluation.linksOf
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.unlinking
 import dittocad.model.evaluation.unlinkingFeature
+import dittocad.model.evaluation.unlinkingMirror
+import dittocad.model.evaluation.whyNotUnlinkableMirror
 
 /**
  * Unlink for what [choices] are the links of: with one, it cuts it at once; with several, it opens the list of them,
@@ -83,7 +86,13 @@ fun Session.linkChoices(feature: FeatureId): List<LinkChoice> {
     val clone = part.feature(feature).link?.let { link ->
         LinkChoice("$name: clone of ${linkedName(link.source)}") { change(part.unlinkingFeature(feature)) }
     }
-    return read + snapped + copyChoices(feature) + listOfNotNull(clone)
+    // A mirror follows what it reflects; unlinked, it is a copy of that of its own, standing as its image stood.
+    val mirror = feature.takeIf { part.whyNotUnlinkableMirror(it) == null }?.let {
+        LinkChoice("$name: reflects ${linkedName((part.feature(it).definition as MirrorFeature).source)}") {
+            change(part.unlinkingMirror(feature) ?: part)
+        }
+    }
+    return read + snapped + copyChoices(feature) + listOfNotNull(clone, mirror)
 }
 
 /** What [link] reads, in the words the user knows it by. */

@@ -932,7 +932,7 @@ internal class Resurfacing(
         // point may end on the other one. An open edge's curve is the one through both its corners; the middle only
         // chooses between several of those, and places a closed edge, which has no two corners.
         val reached = curves.filter { if (edge.isClosed) miss(it) <= tolerance.linear * ENDS else passes(it, edge, start, end) }
-        if (reached.isEmpty()) carriedAlong(edge, first to second, start to end, tolerance)?.let { return Triple(it, edge.start, edge.end) }
+        if (reached.isEmpty()) unsearched(edge, a to b, start to end)?.let { return it }
         val found = reached.minByOrNull(miss) ?: fail(
             FailureKind.UNSUPPORTED_GEOMETRY,
             "where two faces' offsets meet near an edge was not found",
@@ -956,6 +956,30 @@ internal class Resurfacing(
         }
         return spanOf(curve, start, end, edge.isClosed)
     }
+
+    /** [edge]'s curve between [ends] where a search of the offsets of its faces [between] finds none: carried along, or its own. */
+    private fun unsearched(edge: Edge, between: Pair<Face, Face>, ends: Pair<Vec3, Vec3>): Triple<Curve, Double, Double>? {
+        val offsets = surfaces.getValue(between.first) to surfaces.getValue(between.second)
+        return carriedAlong(edge, offsets, ends, tolerance)?.let { Triple(it, edge.start, edge.end) }
+            ?: lyingStill(edge, between.first, between.second, ends.first, ends.second)
+    }
+
+    /**
+     * [edge]'s own curve from [start] to [end] where a search of its faces' surfaces finds no line. Between two faces
+     * [a] and [b] that stay, as along a seam two of a file's fillets meet smoothly on, the file's own line is the only
+     * one there is. An edge made anew runs straight between its corners where that line lies on both offsets: one
+     * shorter than a search can find, between two corners that all but meet.
+     */
+    private fun lyingStill(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Triple<Curve, Double, Double>? =
+        kept(edge, start, end)?.takeIf { (curve, from, to) ->
+            if (edge in anew) {
+                List(STILL + 1) { curve.point(from + (to - from) * it / STILL) }.all { at ->
+                    listOf(a, b).all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear }
+                }
+            } else {
+                stays(a) && stays(b)
+            }
+        }
 
     /**
      * Whether [found] runs from [start] to [end] the way [edge] runs between its own ends: by its direction at each of
@@ -1061,6 +1085,9 @@ internal class Resurfacing(
 
         /** How far, in tolerances, an edge's offset may pass from its corners' offsets. */
         const val ENDS = 10.0
+
+        /** The pieces an edge kept as it lies is checked at. */
+        const val STILL = 4
     }
 }
 

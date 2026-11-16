@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -100,6 +101,27 @@ class MoveHandleSnapTest {
         assertEquals(listOf(0.0, 0.0, 20.0), originOf().map(::millimetres), "on the corner, exactly: ${originOf()}")
         sample.undo()
         assertEquals(listOf("70 mm", "20 mm", "30 mm"), originOf(), "one undo takes it back")
+    }
+
+    @Test
+    fun aRightClickWhileDraggingTakesTheDragBackAndLeavesTheTool() = uiTest {
+        // Checked in the exe: a right click while the left button still held the move left it open, moved.
+        sample.view.select(Selection.Feature(hole))
+        setContent { App(Workspace(sample)) }
+        val (before, steps) = originOf() to sample.historyLength
+        val (from, corner) = pixel(Vec3(70.0, 20.0, 30.0)) to pixel(Vec3(0.0, 0.0, 20.0))
+        view().performMouseInput {
+            moveTo(from)
+            press()
+            repeat(4) { step -> moveTo(from + (corner - from) * ((step + 1) / 8f), delayMillis = 16) }
+            press(MouseButton.Secondary)
+            release(MouseButton.Secondary)
+            release()
+        }
+        waitForIdle()
+        assertEquals(before, originOf(), "the drag taken back")
+        assertNull(sample.openTool(), "the tool left")
+        assertEquals(steps, sample.historyLength, "nothing to undo")
     }
 
     @Test

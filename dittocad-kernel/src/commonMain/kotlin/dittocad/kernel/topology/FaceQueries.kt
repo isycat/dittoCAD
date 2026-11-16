@@ -172,13 +172,13 @@ private fun BSplineCurve.hullOver(from: Double, to: Double): List<Vec3> {
 
 /**
  * Whether a point lies out past an edge of this surface's own patch: its nearest point of the surface, at [uv], is on
- * a side the patch ends at, and the point lies [off] it along the surface, out of the patch, by more than the tolerance.
- * A line meets the surface run on past its end there, as a ruled patch runs on straight, and no face on the patch holds
- * that point.
+ * a side the patch ends at, and the point lies [off] it along the surface, out of the patch, by more than [reach], as
+ * far as the face's own edges are drawn past the patch and the tolerance besides. A line meets the surface run on past
+ * its end there, as a ruled patch runs on straight, and no face on the patch holds that point.
  */
-private fun BSplineSurface.endsShortOf(derivatives: Pair<Vec3, Vec3>, uv: Vec2, off: Vec3, tolerance: Tolerance): Boolean {
+private fun BSplineSurface.endsShortOf(derivatives: Pair<Vec3, Vec3>, uv: Vec2, off: Vec3, reach: Double): Boolean {
     val normal = (derivatives.first cross derivatives.second).takeIf { it.length > 0.0 }?.normalized() ?: return false
-    if ((off - normal * (off dot normal)).length <= tolerance.linear) return false
+    if ((off - normal * (off dot normal)).length <= reach) return false
     val leaves = { at: Double, span: ClosedFloatingPointRange<Double>, along: Vec3 ->
         (at <= span.start && (off dot along) < 0.0) || (at >= span.endInclusive && (off dot along) > 0.0)
     }
@@ -247,7 +247,8 @@ internal fun Face.holds(p: Vec3, tolerance: Tolerance): Boolean {
     surface.splineBase?.let { base ->
         // A curve traced along one smooth piece of it runs on past a crease, off the surface: no point of that is in the face.
         val off = p - surface.point(uv)
-        val onSurface = off.length <= tolerance.linear * OFF_SURFACE && !base.endsShortOf(surface.derivatives(uv), uv, off, tolerance)
+        val onSurface = off.length <= tolerance.linear * OFF_SURFACE &&
+            !base.endsShortOf(surface.derivatives(uv), uv, off, tolerance.linear + rim.past)
         // Counted the way the face's boundary lets a line leave it: down, from a dome whose pole is the top of its patch.
         return onSurface && rim.crossings(uv.x).count { if (rim.heldAbove) it < uv.y else it > uv.y } % 2 == 1
     }
@@ -332,6 +333,18 @@ internal class ParameterRim(
      */
     val strays: Map<Edge, Double> by cached {
         drawn.groupBy({ it.edge }, { abs((it.point - surface.point(it.at)) dot surface.normal(it.at)) }).mapValues { it.value.max() }
+    }
+
+    /**
+     * How far past the surface's border the boundary is drawn, along the surface's slope there: the furthest of the
+     * points the edges are drawn through. A face a file, or a face made anew, draws past its patch holds the surface
+     * carried on that far.
+     */
+    val past: Double by cached {
+        drawn.maxOfOrNull {
+            val (off, normal) = it.point - surface.point(it.at) to surface.normal(it.at)
+            (off - normal * (off dot normal)).length
+        } ?: 0.0
     }
 
     /** Where a loop closes: at the u its [first] piece began at, whole [turns] of the surface on. */

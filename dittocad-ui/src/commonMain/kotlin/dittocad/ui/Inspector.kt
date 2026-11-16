@@ -197,6 +197,11 @@ private fun Inspected(session: Session, selection: Selection) {
                 SketchPicksInspector(session, open, drawn, picks)
                 return@HintedColumn
             }
+            // Nothing of it picked, the sketch itself, whatever stayed picked on the model as it opened.
+            session.part.featureOrNull(open)?.let {
+                FeatureInspector(session, it)
+                return@HintedColumn
+            }
         }
         when (selection) {
             Selection.Empty -> if (session.view.inPart) PartInspector(session, session.active) else DocumentInspector(session)
@@ -946,6 +951,7 @@ internal fun turnAxisName(session: Session, axis: TurnAxis): String = when (axis
     is TurnAxis.OfFace -> "Axis of ${Names.ofFace(session.part, axis.face.value)}"
     is TurnAxis.Principal -> axis.axis.name
     is TurnAxis.Construction -> session.part.features.firstOrNull { it.id == axis.feature }?.name ?: axis.feature.value
+    is TurnAxis.Fixed -> "Where the path turned it"
 }
 
 /**
@@ -1580,10 +1586,16 @@ private fun EdgesInspector(session: Session, selection: Selection.Edges) {
         2 -> relationOf(selection.edges[0].edge, selection.edges[1].edge)?.let { relation ->
             relation.angle?.let { ReadOnlyRow("Angle", units.angle(it)) }
             if (!relation.meets()) ReadOnlyRow("Distance", units.length(relation.distance))
-        } ?: Caption("2 edges", Modifier.padding(top = 6.dp))
-        else -> Caption("${selection.edges.size} edges", Modifier.padding(top = 6.dp))
+        } ?: TotalLength(selection)
+        // Their count is the inspector's title already: what they measure together, as a chain double-clicked does.
+        else -> TotalLength(selection)
     }
 }
+
+/** How long [selection]'s edges are together. */
+@Composable
+private fun TotalLength(selection: Selection.Edges) =
+    ReadOnlyRow(TOTAL_LENGTH, Units.shown.length(selection.edges.sumOf { measuresOf(it.edge).length }))
 
 /** Where picked vertices are: one its x, y and z and the faces that meet there; two the distance between them. */
 @Composable
@@ -1613,6 +1625,7 @@ private fun VerticesInspector(session: Session, selection: Selection.Vertices) {
 // What the inspector calls the middles and directions it reads off picks.
 private const val CENTROID = "Centroid"
 private const val MIDPOINT = "Midpoint"
+private const val TOTAL_LENGTH = "Total length"
 private const val CENTRE = "Centre"
 private const val AXIS = "Axis"
 private const val NORMAL = "Normal"

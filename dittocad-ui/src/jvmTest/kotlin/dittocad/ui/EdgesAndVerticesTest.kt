@@ -3,9 +3,11 @@ package dittocad.ui
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -88,6 +90,16 @@ class EdgesAndVerticesTest {
         assertEquals(Selection.Vertices(listOf(corner)), view.selection, "a click without Shift starts afresh")
         view.select(null as Pick?)
         assertEquals(Selection.Empty, view.selection)
+    }
+
+    @Test
+    fun severalEdgesSayTheirCountOnceAndHowLongTheyAreTogether() = uiTest {
+        // Checked in the exe: a chain of 4 edges said only "4 edges", twice.
+        sample.view.select(Selection.Edges(listOf(topFront, topLeft, topBack)))
+        setContent { App(Workspace(sample)) }
+        waitForIdle()
+        onAllNodesWithText("3 edges").assertCountEquals(1)
+        onNodeWithText("Total length").assertExists()
     }
 
     @Test

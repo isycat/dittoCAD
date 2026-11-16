@@ -5,7 +5,9 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -20,6 +22,7 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.TurnAxis
 import dittocad.model.document.VolumePlacement
 import kotlin.math.abs
@@ -87,7 +90,23 @@ internal class Turning(
             lineAbout(placement.about, linkable + made).let { line -> Transform.rotation(line.direction, angle, line.origin) }
         }
         val motion = Transform.translation(Vec3(x, y, z)) after turn
-        return scaled(placement, made).mapValues { (_, body) -> body.transformed(motion) }
+        val reflected = placement.mirror?.let { plane ->
+            val frame = frameOf(plane, linkable + made)
+            val reflection = Transform.reflection(frame.origin, frame.z)
+            made.mapValues { (_, body) -> body.transformed(reflection) }
+        } ?: made
+        return scaled(placement, reflected).mapValues { (_, body) -> body.transformed(motion) }
+    }
+
+    /** Where [plane] lies among [bodies]: a principal plane through its point, a construction plane, a flat face's, or one fixed. */
+    private fun frameOf(plane: PlaneReference, bodies: Map<BodyId, Body>): Frame = when (plane) {
+        is PlaneReference.Principal -> plane.origin.zip(AXES) { expression, axis -> length(expression, "mirror origin $axis") }
+            .let { (x, y, z) -> frameOn(plane.plane, offset + Vec3(x, y, z)) }
+        is PlaneReference.Construction -> (datums[plane.feature] as? DatumGeometry.Plane)?.frame
+            ?: refuse(Problem("the construction plane it reflects in is not there", remedy = "reflect in a plane the part has"))
+        is PlaneReference.Face -> (plane.link.faces(bodies).firstOrNull()?.surface as? Plane)?.frame
+            ?: refuse(Problem("the face it reflects in is not there now, or is not flat", remedy = "bring the face back, or pick another"))
+        is PlaneReference.Fixed -> plane.plane.frame()
     }
 
     /** [moving] grown by [placement]'s scale about its pivot; as they are where it is one. */
@@ -130,6 +149,10 @@ internal class Turning(
             Problem("the construction line it rotates about is not there", remedy = "rotate about a construction line the part has"),
         )
         is TurnAxis.Principal -> principalLine(about)
+        is TurnAxis.Fixed -> Line(
+            Vec3(about.origin[0], about.origin[1], about.origin[2]),
+            Vec3(about.direction[0], about.direction[1], about.direction[2]),
+        )
     }
 
     private fun principalLine(about: TurnAxis.Principal): Line = about.origin.zip(AXES) { expression, axis ->
@@ -161,6 +184,10 @@ internal class Turning(
             ),
         )
         is TurnAxis.Principal -> principalLine(about)
+        is TurnAxis.Fixed -> Line(
+            Vec3(about.origin[0], about.origin[1], about.origin[2]),
+            Vec3(about.direction[0], about.direction[1], about.direction[2]),
+        )
     }
 
     /** The straight edge [about] names; one of [face]'s own run the way its loop runs it, so a positive turn goes out. */

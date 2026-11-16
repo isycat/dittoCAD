@@ -5,10 +5,12 @@ import dittocad.exchange.step.StepPart
 import dittocad.exchange.step.StepSolid
 import dittocad.exchange.step.StepSplit
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.exchange.assemblyOf
+import dittocad.viewport.Camera
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -49,6 +51,15 @@ class AssemblyViewTest {
             session.resultOf(instance.id) === session.resultOf(checkNotNull(instance.link).source),
             "an instance is its source, made once",
         )
+    }
+
+    /** An assembly opens framed whole, every part as placed in it, not by the active part alone (Wabeco ran off the view). */
+    @Test
+    fun anAssemblyOpensFramedWhole() {
+        val session = Session(checkNotNull(assemblyOf(StepSplit.of(text, "stand"), "stand.step")), "stand")
+        val drawn = session.view.drawing.scene.bodies.filterNot { clashing(it.id) }.map { it.body.bounds }.reduce(Aabb::union)
+        assertEquals(Camera.framing(drawn).target, session.view.camera.target, "framed about everything drawn")
+        assertEquals(Camera.framing(drawn).distance, session.view.camera.distance, 1e-9)
     }
 
     /** The parts are placed once as the assembly opens, with its evaluation, however often it is drawn, and once an edit that moves one. */

@@ -44,7 +44,7 @@ class UnlinkChoiceTest {
         val (workspace, session) = twoLinks()
         val element = session.part.elements.single().id
         val choices = session.linkChoices(element)
-        assertEquals(listOf("block: follows plane top", "image: follows plane top"), choices.map { it.label })
+        assertEquals(listOf("block: follows plane top", "image: follows plane top", "image: reflects block"), choices.map { it.label })
         setContent { App(workspace) }
         waitForIdle()
         assertTrue(workspace.runKeys("Ctrl+Shift+G"), "Unlink's key")
@@ -78,10 +78,12 @@ class UnlinkChoiceTest {
         val (_, session) = twoLinks()
         val image = session.part.features.single { it.name == "image" }.id
         session.unlink(image)
+        session.unlink(session.part.features.single { it.name == "block" }.id)
         val workspace = Workspace(session)
         session.view.select(Selection.Element(session.part.elements.single().id))
+        assertEquals(listOf("image: reflects block"), session.linkChoices(session.part.elements.single().id).map { it.label })
         assertTrue(workspace.runKeys("Ctrl+Shift+G"))
         assertFalse(session.view.choosingLink, "no list for one link")
-        assertTrue(session.part.features.none { session.isLinked(it.id) })
+        assertTrue(session.part.feature(image).definition is ExtrudeFeature, "the mirror a reflected copy of its own")
     }
 }

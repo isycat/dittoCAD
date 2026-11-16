@@ -237,7 +237,8 @@ private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Bo
             "a frame took ${millis(sorted[sorted.size / 2])} ms in the middle, ${millis(sorted[(sorted.size * LOW_SHARE).toInt()])} ms " +
             "for the slowest 1%, ${millis(sorted.last())} ms at worst, ending $worstEnded; $late over ${LATE_MILLIS.toInt()} ms; " +
             "ended $ended; the model's surface presented ${surface.presented - surfaceBefore.presented} frames, " +
-            "skipped ${surface.skipped - surfaceBefore.skipped}; its surface was ${surface.asked - surfaceBefore.asked}",
+            "skipped ${surface.skipped - surfaceBefore.skipped}, presenting ${surface.presentMode}; its surface was " +
+            "${surface.asked - surfaceBefore.asked}",
     )
     return took.size
 }
@@ -246,7 +247,7 @@ private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Bo
  * How many frames the model's own surface has presented, how many it was given but skipped, and what asking it for
  * their textures came to, since it was made.
  */
-internal class SurfaceCounts(val presented: Int, val skipped: Int, val asked: SurfaceAsked = SurfaceAsked())
+internal class SurfaceCounts(val presented: Int, val skipped: Int, val asked: SurfaceAsked = SurfaceAsked(), val presentMode: String = "")
 
 // The model surface's counts as the check runs: none where the model is not drawn on a surface of its own.
 private var surfaceNow: () -> SurfaceCounts = { SurfaceCounts(0, 0) }

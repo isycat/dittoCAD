@@ -60,6 +60,28 @@ class ConstructionWithPicksTest {
     }
 
     @Test
+    fun anyTwoPicksShowTheLeastDistanceBetweenThemConstructionAmongThem() {
+        // A plane 5 mm over the plate's top, a line along X 3 mm over it, and a point 4 mm over its middle: each with
+        // the top shows how far apart they are; two of them together too.
+        fun add(datum: Datum): dittocad.model.document.FeatureId {
+            sample.add("construction", ConstructionFeature(datum))
+            return sample.part.features.last().id
+        }
+        val over = add(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "${height + 5} mm")))
+        val line = add(Datum.Line(Axis.X, listOf("0 mm", "10 mm", "${height + 3} mm")))
+        val point = add(Datum.Point(listOf("20 mm", "20 mm", "${height + 4} mm")))
+        fun least() = annotationsOf(sample).filterIsInstance<dittocad.viewport.Annotation.Span>().map { it.from.distanceTo(it.to) }
+        listOf(over to 5.0, line to 3.0, point to 4.0).forEach { (id, apart) ->
+            view.select(Selection.Mixed(listOf(top), emptyList(), emptyList(), listOf(id)))
+            assertEquals(true, least().any { abs(it - apart) < 1e-6 }, "the top and $id: ${least()}")
+        }
+        view.select(Selection.Mixed(emptyList(), emptyList(), emptyList(), listOf(over, line)))
+        assertEquals(true, least().any { abs(it - 2.0) < 1e-6 }, "the plane and the line: ${least()}")
+        view.select(Selection.Mixed(emptyList(), emptyList(), emptyList(), listOf(line, point)))
+        assertEquals(true, least().any { abs(it - kotlin.math.hypot(10.0, 1.0)) < 1e-6 }, "the line and the point: ${least()}")
+    }
+
+    @Test
     fun theLineToolMakesTheLineWhereTheyMeetAndSaysSo() {
         val plane = across()
         view.select(Selection.Mixed(listOf(top), emptyList(), emptyList(), listOf(plane)))

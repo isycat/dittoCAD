@@ -3,6 +3,7 @@ package dittocad.render
 import de.fabmax.kool.KoolConfigJvm
 import de.fabmax.kool.createContext
 import de.fabmax.kool.math.Vec2i
+import de.fabmax.kool.pipeline.ImageData
 import de.fabmax.kool.pipeline.backend.wgpu.RenderBackendWgpu4k
 import de.fabmax.kool.platform.Lwjgl3Context
 import de.fabmax.kool.platform.headless.HeadlessFrame
@@ -113,6 +114,17 @@ class OffscreenView(private val cullLines: Boolean = true) {
                 MemoryUtil.memCopy(from + row.toLong() * frame.rowStride, target + row.toLong() * targetStride, rowBytes)
             }
         }
+    }
+
+    /**
+     * The model's picture as last drawn, read back as a bug report's screenshot reads a window's ([SurfaceView.picture]):
+     * frames are drawn until the GPU hands it over, a few at most.
+     */
+    internal fun picture(): ImageData? = Offscreen.on { ctx ->
+        val read = view.readPicture()
+        repeat(PICTURE_FRAMES) { if (!read.isCompleted) Offscreen.window.renderFrame() }
+        Offscreen.refusedNothing(ctx)
+        read.takeIf { it.isCompleted }?.getCompleted()
     }
 
     /** Has the view draw in the rectangle [place] of its surface, or over all of it where null, as a window's view is placed. */
@@ -250,3 +262,6 @@ internal data class GpuWork(val pipelines: Int, val shaderModules: Int, val uplo
     operator fun minus(before: GpuWork) =
         GpuWork(pipelines - before.pipelines, shaderModules - before.shaderModules, uploads - before.uploads, bytes - before.bytes)
 }
+
+/** How many frames a picture read back waits for at most. */
+private const val PICTURE_FRAMES = 10

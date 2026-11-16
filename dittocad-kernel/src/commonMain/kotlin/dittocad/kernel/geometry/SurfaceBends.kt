@@ -2,7 +2,9 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.math.ceil
 
 /**
  * How sharply a B-spline surface bends, as a search for where it meets another surface asks: at each of a spread of
@@ -64,13 +66,45 @@ internal class SurfaceBends(sampled: List<Bend>, private val spread: Double, pri
     /** Whether a point the net closes to lies so near [p] that the bend within [reach] of it has no bound. */
     fun closesWithin(p: Vec3, reach: Double): Boolean = closings.any { it.distanceTo(p) <= CLOSING_CLEAR * reach }
 
-    private companion object {
-        const val BEND_MARGIN = 1.5
+    companion object {
+        /**
+         * The bends of a surface read at a spread of its parameters, [us] by [vs], each by [bend]; [bendAt] gives the
+         * bend at its point nearest one given. Each of the spread stands for the surface as far about it as its
+         * neighbours lie. Where that is wider than the radius of the sharpest bend found, as across a long piece of high
+         * degree with one tight corner, the corner would stand for the surface a long way round it, and every search
+         * there would work as finely as the corner asks: the bends are then read in more steps, up to [FINER] times as
+         * many each way, no wider than that radius.
+         */
+        fun read(us: List<Double>, vs: List<Double>, bend: (Vec2) -> Bend, bendAt: (Vec3) -> Double): SurfaceBends {
+            val bendsOver = { alongU: List<Double>, alongV: List<Double> -> alongU.map { u -> alongV.map { v -> bend(Vec2(u, v)) } } }
+            val coarse = bendsOver(us, vs)
+            val (gapU, gapV) = gaps(coarse)
+            val sharpest = coarse.flatten().maxOfOrNull { if (it.bend.isNaN()) 0.0 else it.bend } ?: 0.0
+            val steps = { gap: Double -> ceil(gap * sharpest).toInt().coerceIn(1, FINER) }
+            if (steps(gapU) == 1 && steps(gapV) == 1) return SurfaceBends(coarse.flatten(), maxOf(gapU, gapV), bendAt)
+            val fine = bendsOver(finer(us, steps(gapU)), finer(vs, steps(gapV)))
+            return SurfaceBends(fine.flatten(), gaps(fine).let { maxOf(it.first, it.second) }, bendAt)
+        }
+
+        /** The furthest apart two neighbours of [bends] lie, along its rows and along its columns. */
+        private fun gaps(bends: List<List<Bend>>): Pair<Double, Double> {
+            val alongU = bends.zipWithNext().maxOfOrNull { (row, next) -> row.indices.maxOf { row[it].point.distanceTo(next[it].point) } }
+            val alongV = bends.maxOf { row -> row.zipWithNext().maxOfOrNull { (here, next) -> here.point.distanceTo(next.point) } ?: 0.0 }
+            return (alongU ?: 0.0) to alongV
+        }
+
+        /** [samples] with as many steps as [steps] between each two of them. */
+        private fun finer(samples: List<Double>, steps: Int): List<Double> =
+            samples.zipWithNext().flatMap { (from, to) -> (0 until steps).map { from + (to - from) * it / steps } } + samples.last()
+
+        /** How many times as many steps, at most, the bends are read in each way. */
+        private const val FINER = 16
+        private const val BEND_MARGIN = 1.5
 
         /** How many times a search's reach a point the net closes to lies clear of it, for the bend to be measured and not without bound. */
-        const val CLOSING_CLEAR = 2.0
+        private const val CLOSING_CLEAR = 2.0
 
         /** The share of the spread's widest gap within which two of its points the net closes to are one point. */
-        const val SAME_CLOSING = 1e-6
+        private const val SAME_CLOSING = 1e-6
     }
 }

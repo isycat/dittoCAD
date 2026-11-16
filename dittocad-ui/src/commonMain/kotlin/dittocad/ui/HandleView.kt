@@ -26,6 +26,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -252,14 +253,16 @@ private class LetGo(val where: Offset, val at: Long, val handle: String?) {
 /**
  * Holds a handle pressed at [down] until it is let go, taking every event of it, the release too, so nothing under it
  * takes them as its own: once the pointer has moved past [deadZone] it drags, [step] given each event and the pointer's
- * place, as one edit of [session]. Whether it dragged, and when it was let go.
+ * place, as one edit of [session]. Whether it dragged, and when it was let go; null where the right button was pressed
+ * while it was held, which takes back the drag and cancels the tool open, as a right click does (owner: right click
+ * discards and exits), taking every event until both buttons are let go.
  */
 private suspend fun AwaitPointerEventScope.hold(
     session: Session,
     down: PointerInputChange,
     deadZone: Float,
     step: (PointerEvent, Offset) -> Unit,
-): Pair<Boolean, Long> {
+): Pair<Boolean, Long>? {
     var moving = false
     var letGo = down.uptimeMillis
     // Each step is an edit of the document: one a frame at most, the pointer's latest place winning, whatever its rate;
@@ -269,6 +272,7 @@ private suspend fun AwaitPointerEventScope.hold(
     while (true) {
         val event = awaitPointerEvent(PointerEventPass.Initial)
         val change = event.changes.firstOrNull { it.id == down.id }?.also { it.consume() }
+        if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) return cancelHeld(session, moving)
         letGo = change?.uptimeMillis ?: letGo
         if (change == null || !change.pressed) break
         if (!moving && (change.position - down.position).getDistance() > deadZone) {
@@ -284,6 +288,25 @@ private suspend fun AwaitPointerEventScope.hold(
     session.view.dragging = null
     if (moving) session.endGesture()
     return moving to letGo
+}
+
+/**
+ * The right button pressed while a handle is held: the drag taken back and the tool open cancelled, every event taken
+ * until no button is held, so neither the let-go nor the right click reaches the model. Null, as [hold] says.
+ */
+private suspend fun AwaitPointerEventScope.cancelHeld(session: Session, moving: Boolean): Pair<Boolean, Long>? {
+    session.view.handleFrames.drop()
+    if (moving) {
+        session.backToGestureStart()
+        session.endGesture()
+    }
+    session.view.dragging = null
+    if (session.toolOpen) session.cancelTool()
+    do {
+        val event = awaitPointerEvent(PointerEventPass.Initial)
+        event.changes.forEach { it.consume() }
+    } while (event.changes.any { it.pressed })
+    return null
 }
 
 /** What a drag sets, each time it changes: [set] the numbers, or back where the drag began, nothing. */
@@ -321,7 +344,7 @@ private suspend fun AwaitPointerEventScope.holdAlong(
         val length = pressed.within((start + delta).let { if (pressed.free) it else it.coerceAtLeast(step) })
         session.view.dragging = LiveDrag(pressed, length, snap)
         setting.to(if (length == start) null else pressed.drag(length))
-    }
+    } ?: return
     // A click picks the handle for a target; a press held still and let go is no click, and changes nothing.
     if (clicked(moved, down, letGo, actions)) actions.pick(listOf(pressed))
 }
@@ -374,7 +397,7 @@ private suspend fun AwaitPointerEventScope.holdCentre(
         val write: (Double) -> String = if (onto != null) ({ Units.shown.length(it) }) else ::startingSize
         val unchanged = arrows.zip(lengths).all { (arrow, length) -> length == arrow.length }
         setting.to(if (unchanged) null else arrows.zip(lengths).flatMap { (arrow, length) -> arrow.drag(length, write).orEmpty() })
-    }
+    } ?: return
     session.view.draggedOnto = null
     if (clicked(moved, down, letGo, now.actions)) now.actions.pick(arrows)
     snappedOnto?.takeIf { moved }?.let { now.actions.snapped(arrows, it) }
@@ -435,7 +458,7 @@ private suspend fun AwaitPointerEventScope.holdRing(
         val length = pressed.length + stepped(turned, angleStepOf(snap))
         session.view.dragging = LiveDrag(pressed, length, snap)
         setting.to(if (length == pressed.length) null else pressed.drag(length))
-    }
+    } ?: return
     if (clicked(moved, down, letGo, now.actions)) now.actions.pick(listOf(pressed))
 }
 

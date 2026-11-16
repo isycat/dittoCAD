@@ -687,5 +687,15 @@ internal fun PartView.framedOnce() {
         camera.yaw == openedOn.yaw && camera.pitch == openedOn.pitch
     // The part's own scene, not what is drawn: a session made while the window composes must read nothing the window
     // writes later, or the window would make it anew each time.
-    if (untouched) camera = framing(session.scene).keepingSettingsOf(camera)
+    if (untouched) camera = Camera.framing(session.everyPartsBounds() ?: return).keepingSettingsOf(camera)
 }
+
+/**
+ * What every part of the document takes up, each placed as it is seen from the active one: what the view draws, so an
+ * assembly opened is framed whole, not by one of its parts (Wabeco, 2026-11-16: "the model runs off the bottom").
+ */
+internal fun Session.everyPartsBounds(): Aabb? = document.parts.mapNotNull { part ->
+    val bounds = resultOf(part.id).scene.bodies.map { it.body.bounds }.reduceOrNull(Aabb::union) ?: return@mapNotNull null
+    val placed = if (part.id == active) Transform.IDENTITY else seenFromActive(part.id)
+    if (placed == Transform.IDENTITY) bounds else Aabb.of(bounds.corners.map(placed::point))
+}.reduceOrNull(Aabb::union)

@@ -20,6 +20,8 @@ import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.copiesOf
+import dittocad.model.evaluation.unlinkingCopy
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -27,6 +29,7 @@ import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** Copies spread along a sketch's curves joined end to end: where each lands, and turned with the path where asked. */
@@ -125,5 +128,26 @@ class PathPatternTest {
             .adding("path", SketchFeature(sketch)).first
             .adding("pattern", PatternFeature(FeatureId("F1"), placement, "4", Operation.Cut()))
         assertEquals(cutting, DocumentFormat.decode(DocumentFormat.encode(Document.of(cutting))).parts.single())
+    }
+
+    /** owner, 2026-11-16: pattern on path. Each copy unlinked stands as it stood. */
+    @Test
+    fun everyCopyTurnedAlongThePathUnlinksWhereItStood() {
+        val (sketch, curves) = bend()
+        val (part, pattern) = patterned(sketch, { Placement.Path(it, curves, follows = true) }, count = "4")
+        val before = evaluate(part)
+        val places = part.copiesOf(pattern, before)
+        assertEquals(listOf(2, 3, 4), places)
+        places.forEach { place ->
+            val (unlinked, copy) = assertNotNull(part.unlinkingCopy(pattern, place, before), "copy $place")
+            val after = evaluate(unlinked)
+            val (old, new) = before.bodies.getValue(BodyId("${pattern.value}/$place")) to after.bodies.getValue(BodyId.of(copy))
+            assertTrue(
+                old.bounds.min.distanceTo(new.bounds.min) <= 1e-6 && old.bounds.max.distanceTo(new.bounds.max) <= 1e-6,
+                "copy $place",
+            )
+            val (oldMass, newMass) = MassProperties.of(old) to MassProperties.of(new)
+            assertTrue(oldMass.centroid.distanceTo(newMass.centroid) <= 1e-6, "copy $place's centroid")
+        }
     }
 }

@@ -926,8 +926,9 @@ data class Document(
         // and gaps. Version 86 assemblies
         // holding parts and assemblies, and parts and assemblies linked to their sources. Version 87 pattern copies unlinked
         // into features of their own. Version 89 text written in a sketch, its letters regions to sweep or a note only.
-        // Version 90 features linked to their sources (88 was held for them). Version 91 elements locked.
-        const val VERSION = 91
+        // Version 90 features linked to their sources (88 was held for them). Version 91 elements locked. Version 92 volumes
+        // placed reflected in a plane, as a mirror unlinked stands. Version 93 a turn about a line fixed where it lay.
+        const val VERSION = 93
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

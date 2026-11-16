@@ -11,6 +11,7 @@ import dittocad.model.evaluation.frozenOf
 import dittocad.model.evaluation.linksOf
 import dittocad.model.evaluation.unlinked
 import dittocad.model.evaluation.unlinkingCopy
+import dittocad.model.evaluation.whyNotUnlinkableMirror
 
 /** Whether [feature] follows other geometry: a sketch, a face or a construction plane, or what a handle of it was snapped to. */
 fun Session.isLinked(feature: FeatureId): Boolean = has(feature) && (part.linksOf(feature).isNotEmpty() || snapLinked(feature))
@@ -26,7 +27,7 @@ fun Session.hasLinks(element: ElementId): Boolean = isInstance(element) || insid
 /** Whether [feature]'s links can be cut now: what one of them reads is there, to be kept where it is. */
 fun Session.canUnlink(feature: FeatureId): Boolean =
     snapLinked(feature) || (isLinked(feature) && part.unlinked(feature, evaluation) != null) || unlinkableCopies(feature).isNotEmpty() ||
-        part.featureOrNull(feature)?.link != null
+        part.featureOrNull(feature)?.link != null || part.whyNotUnlinkableMirror(feature) == null
 
 /** Whether a link of [element]'s, or of an element inside it, can be cut now. */
 fun Session.canUnlink(element: ElementId): Boolean = canUnlinkInstance(element) || inside(element).any(::canUnlink)

@@ -66,6 +66,9 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
 - Conventional Commits, imperative, subject under about 60 characters.
 - Files the owner provides (art, sources, documents) are committed exactly as given; clean-ups touch only files you
   wrote, named one by one.
+- Before every push to `dev`, run `tools/check-submodules.sh`: each submodule commit `dev` points at must be on its
+  remote (kool's on its `dittocad` branch), and never behind what `origin/dev` points at. After a rebase, run
+  `git submodule update` before `git add -A`, or the old pointer is staged back.
 - Merge work branches into `dev`, and push `dev` and work branches, without asking once their commits pass: fetch
   first, fast-forward only, never force. `main` changes only when the owner asks.
 

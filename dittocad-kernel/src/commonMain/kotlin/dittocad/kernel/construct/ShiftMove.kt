@@ -124,12 +124,24 @@ internal class ShiftMove(
         val placed = patch?.let { done[it.name]?.footNear(p, surfaceWith(done, it)) }
             ?: parting(done, faces, p)?.let { (line, other) -> crossing(line, surfaceWith(done, other), p) }
         if (placed != null) return placed
-        touching(faces)?.let { (round, beside) ->
-            val other = faces.filter { it !== round && it !== beside && smoothAt(round, it, p) }
-                .firstNotNullOfOrNull { spineWith(done, it) }
-            return done[round.name]?.footNear(p, surfaceWith(done, beside), other)
-        }
+        touching(faces)?.let { return onRound(done, it, faces, p) }
         return if (faces.any(::carries)) p + by else faces.firstNotNullOfOrNull { done[it.name] }?.let { p + it.gone(p) }
+    }
+
+    /**
+     * The corner at [p] of [faces] on a round made anew where it touches a face it runs between ([touching]): the foot
+     * of the round there, or where a face that crosses the round, as a hole drilled through it, crosses the line the two
+     * touch along. Null where the round is not made yet.
+     */
+    private fun onRound(done: Map<FaceName, RoundAnew.Made>, touching: Pair<Face, Face>, faces: List<Face>, p: Vec3): Vec3? {
+        val (round, beside) = touching
+        val made = done[round.name] ?: return null
+        val on = surfaceWith(done, beside)
+        val rest = faces.filter { it !== round && it !== beside }
+        val other = rest.filter { smoothAt(round, it, p) }.firstNotNullOfOrNull { spineWith(done, it) }
+        val foot = made.footNear(p, on, other)
+        val across = rest.singleOrNull()?.takeIf { other == null && !smoothAt(round, it, p) }
+        return across?.let { crossingAlong(made.spine, on, surfaceWith(done, it), foot) } ?: foot
     }
 
     /**
@@ -144,6 +156,24 @@ internal class ShiftMove(
             (a.direction cross b.direction).length <= tolerance.angular && apart <= tolerance.linear
         }
         return if (one) done.getValue(pieces.first().name).ruling(p)?.let { it to others.single() } else null
+    }
+
+    /**
+     * Where [third] crosses the line a round of middle line [spine] touches [on] along, the foot of each point of [spine]
+     * on [on], from the foot nearest [near], by secant steps along [spine]: none where the round has no middle line of its
+     * own, or the steps do not settle on [third].
+     */
+    private fun crossingAlong(spine: Curve?, on: Surface, third: Surface, near: Vec3): Vec3? {
+        if (spine == null) return null
+        val foot = { t: Double -> spine.point(t).let { it - on.gradient(it) * on.signedDistance(it) } }
+        val off = { t: Double -> third.signedDistance(foot(t)) }
+        val start = spine.parameter(near)
+        val step = SECANT / spine.derivative(start).length
+        val (found, _) = (0 until CROSSING_STEPS).fold(start to start + step) { (before, at), _ ->
+            val (was, now) = off(before) to off(at)
+            if (now == was) before to at else at to at - now * (at - before) / (now - was)
+        }
+        return foot(found).takeIf { it.isFinite && abs(third.signedDistance(it)) <= tolerance.linear }
     }
 
     /** Where [on] crosses [line], from the point of it nearest [near]: none where the line runs along it. */
@@ -236,6 +266,9 @@ internal class ShiftMove(
 
         // Newton steps along a line to where a surface crosses it.
         const val CROSSING_STEPS = 8
+
+        // How far along a round's middle line, in millimetres, the search for where a face crosses it takes its first step.
+        const val SECANT = 0.01
     }
 }
 

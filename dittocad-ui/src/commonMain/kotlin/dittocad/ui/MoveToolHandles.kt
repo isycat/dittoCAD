@@ -91,6 +91,10 @@ private fun Session.lineRing(
         is TurnAxis.Edge -> lineOfEdge(about.edge, moved) ?: lineOfEdge(about.edge, others)?.let { Line(it.origin + by, it.direction) }
         is TurnAxis.OfFace -> axisOfFace(about.face, moved) ?: axisOfFace(about.face, others)?.let { Line(it.origin + by, it.direction) }
         is TurnAxis.Construction -> (evaluation.datums[about.feature] as? DatumGeometry.Line)?.let { Line(it.origin + by, it.direction) }
+        is TurnAxis.Fixed -> Line(
+            Vec3(about.origin[0], about.origin[1], about.origin[2]) + by,
+            Vec3(about.direction[0], about.direction[1], about.direction[2]),
+        )
         is TurnAxis.Principal -> null
     } ?: return null
     val centre = line.origin + line.direction * ((at - line.origin) dot line.direction)

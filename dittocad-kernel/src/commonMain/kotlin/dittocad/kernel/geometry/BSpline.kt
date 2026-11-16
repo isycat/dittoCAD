@@ -923,29 +923,14 @@ data class BSplineSurface(
         abs(mean) + sqrt(maxOf(0.0, mean * mean - turn.determinant))
     }
 
-    /** The furthest apart two neighbours of the spread of the surface's points lie: every point of it is this near one of them. */
-    private val spread: Double by lazy {
-        spreadValues.indices.maxOf { i ->
-            spreadValues[i].indices.maxOf { j ->
-                val here = spreadValues[i][j].point
-                maxOf(
-                    if (i > 0) here.distanceTo(spreadValues[i - 1][j].point) else 0.0,
-                    if (j > 0) here.distanceTo(spreadValues[i][j - 1].point) else 0.0,
-                )
-            }
-        }
-    }
-
-    /** How sharply the surface bends at each of that spread of points, and near the points its net closes to. */
+    /** How sharply the surface bends at each of a spread of its points, and near the points its net closes to ([SurfaceBends.read]). */
     internal val bends: SurfaceBends by lazy {
-        val sampled = basisU.samples.flatMapIndexed { i, u ->
-            basisV.samples.mapIndexed { j, v ->
-                val at = spreadValues[i][j]
-                val closing = (at.du cross at.dv).length <= crossFloor
-                SurfaceBends.Bend(at.point, if (closing) Double.NaN else curvature(Vec2(u, v)), closing)
-            }
+        val bend = { uv: Vec2 ->
+            val at = evaluated(uv, beforeU = false, beforeV = false)
+            val closing = (at.du cross at.dv).length <= crossFloor
+            SurfaceBends.Bend(at.point, if (closing) Double.NaN else curvature(uv), closing)
         }
-        SurfaceBends(sampled, spread) { curvature(parameters(it)) }
+        SurfaceBends.read(basisU.samples, basisV.samples, bend) { curvature(parameters(it)) }
     }
 
     /**
@@ -1045,11 +1030,6 @@ data class BSplineSurface(
         val known = spreadKnown ?: arrayOfNulls<Value>(basisU.samples.size * basisV.samples.size).also { spreadKnown = it }
         val at = i * basisV.samples.size + j
         return known[at] ?: evaluated(Vec2(basisU.samples[i], basisV.samples[j]), beforeU = false, beforeV = false).also { known[at] = it }
-    }
-
-    /** The surface at the whole spread of its parameters, a row for each along u: its speeds and its bend are read from these. */
-    private val spreadValues: List<List<Value>> by lazy {
-        basisU.samples.indices.map { i -> basisV.samples.indices.map { j -> spreadAt(i, j) } }
     }
 
     /**

@@ -7,6 +7,8 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Border
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
@@ -17,6 +19,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.splineBase
+import dittocad.kernel.geometry.widened
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -110,7 +113,7 @@ object Rounds {
                 ?.takeIf { smooth(face, it, edge) && runsAlong(face.surface, edge.curve) }
                 ?.let { edge to it }
         }
-        val (near, far) = sidesOf(face, railed) ?: return null
+        val (near, far) = sidesOf(face, railed) ?: seen.takeIf { it.swept }?.let { outerOf(face, railed) } ?: return null
         val sides = near.map { it.second.name }.toSet() to far.map { it.second.name }.toSet()
         val supports = sides.first + sides.second
         // A face across the edge from both rails' faces is a hole or a pin's own wall between two rounds, not a round.
@@ -131,6 +134,22 @@ object Rounds {
         val (near, far) = railed.partition { (edge, _) -> sectionOf(face, edge).distanceTo(first) <= SIDE }
         val other = far.firstOrNull()?.let { sectionOf(face, it.first) }
         return (near to far).takeIf { other != null && far.all { (edge, _) -> sectionOf(face, edge).distanceTo(other) <= SIDE } }
+    }
+
+    /**
+     * [railed] of a face that is two fillets in one, as a file writes the two round the rims of a wall no thicker than
+     * both, its side between them gone: its rails lie at three places of its section, and those at the middle one, on
+     * the side's face where the wall is thicker, are apart from the rest; null where they do not lie so. Both fillets
+     * come off together, the side there again between them ([Collapse]).
+     */
+    private fun outerOf(face: Face, railed: List<Pair<Edge, Face>>): Pair<List<Pair<Edge, Face>>, List<Pair<Edge, Face>>>? {
+        val places = railed.fold(emptyList<Vec3>()) { found, (edge, _) ->
+            sectionOf(face, edge).let { at -> if (found.any { it.distanceTo(at) <= SIDE }) found else found + at }
+        }
+        if (face.surface !is Cylinder || places.size != DOUBLE) return null
+        val middle = places.minBy { place -> places.maxOf { it.distanceTo(place) } }
+        val (between, outer) = railed.partition { (edge, _) -> sectionOf(face, edge).distanceTo(middle) <= SIDE }
+        return outer to between
     }
 
     /**
@@ -278,8 +297,46 @@ object Rounds {
             face.name in closing && face.surface !is Sphere && face.loops.any { loop -> loop.coedges.none { it.edge in rails } }
         }
         if (opened) return Wedges.removed(body, rounds, tolerance)
-        val closed = outcomeOf { Resurfacing(body, Unrounding(closing, rails), tolerance).result() }
+        val closed = outcomeOf { Resurfacing(widenedBeside(body, rounds, closing), Unrounding(closing, rails), tolerance).result() }
         return closed.orNull() ?: outcomeOf { Wedges.removed(body, rounds, tolerance) }.orNull() ?: closed.orFail()
+    }
+
+    /**
+     * [body], each fillet a file fitted a B-spline to ([Swept]) that a rail of [rounds] lies along widened past that
+     * rail as its ball goes on ([widened]), far enough for the face across the fillet that comes off to meet it again:
+     * a fillet laid along where a face cut an earlier one comes off so. The faces are those they were, on more of
+     * their surfaces.
+     */
+    private fun widenedBeside(body: Body, rounds: List<Round>, closing: Set<FaceName>): Body {
+        val users = facesOfEdges(body)
+        val wider = HashMap<Face, Surface>()
+        rounds.forEach { round ->
+            round.rails.forEach { rail ->
+                val beside = users[rail].orEmpty().firstOrNull { it.name !in closing } ?: return@forEach
+                val swept = Swept.of(beside) ?: return@forEach
+                val surface = wider[beside] ?: beside.surface
+                val border = (surface as? BSplineSurface)?.let { borderAt(it, rail.midpoint) } ?: return@forEach
+                val side = (if (swept.convex) -1.0 else 1.0) * (if (beside.forward) 1.0 else -1.0)
+                surface.widened(border, swept.radius, side, round.radius * WIDER)?.let { wider[beside] = it }
+            }
+        }
+        if (wider.isEmpty()) return body
+        return Body(body.faces.map { face -> wider[face]?.let { Face(it, face.forward, face.loops, face.name, face.origins) } ?: face })
+    }
+
+    /** The border of [surface] that [at], a point of a rail, lies on; null where it lies on none. */
+    private fun borderAt(surface: BSplineSurface, at: Vec3): Border? {
+        val uv = surface.parameters(at)
+        val near = { value: Double, end: Double, span: ClosedFloatingPointRange<Double> ->
+            abs(value - end) <= ON_BORDER * (span.endInclusive - span.start)
+        }
+        return when {
+            near(uv.x, surface.spanU.start, surface.spanU) -> Border(alongU = true, atEnd = false)
+            near(uv.x, surface.spanU.endInclusive, surface.spanU) -> Border(alongU = true, atEnd = true)
+            near(uv.y, surface.spanV.start, surface.spanV) -> Border(alongU = false, atEnd = false)
+            near(uv.y, surface.spanV.endInclusive, surface.spanV) -> Border(alongU = false, atEnd = true)
+            else -> null
+        }
     }
 
     /**
@@ -409,6 +466,15 @@ object Rounds {
 
     /** How far apart the normals of two rails on one side of a fillet may be, as unit vectors. */
     private const val SIDE = 1e-6
+
+    /** How many of its radii past a rail a fillet that comes off has the fillet beside it widened. */
+    private const val WIDER = 3.0
+
+    /** How near a border, as a share of the span, a rail lies that runs along it: a file fits the border to the rail no nearer. */
+    private const val ON_BORDER = 1e-2
+
+    /** The places of its section a face that is two fillets in one has rails at: either end of it and the middle. */
+    private const val DOUBLE = 3
 
     /** The square of how far a ball's centre stands from a square corner, in radii. */
     private const val SQUARE_CORNER = 3.0

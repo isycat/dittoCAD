@@ -64,6 +64,8 @@ internal val ModelSurface.asked: SurfaceAsked get() = (this as? WindowSurface)?.
 /** The model as last drawn on the window's surface, read back from the GPU, for a screenshot; null where none is. */
 internal fun ModelSurface.picture(): SurfacePicture? = (this as? WindowSurface)?.view?.picture()
 
+/** How the window's surface presents frames: Mailbox where it offers it, else Fifo. */
+internal val ModelSurface.presentMode: String get() = (this as? WindowSurface)?.view?.presentMode ?: ""
 internal val ModelSurface.lastRefusal: String? get() = (this as? WindowSurface)?.view?.lastRefusal
 
 private class WindowSurface(private val window: () -> Window?) : ModelSurface {

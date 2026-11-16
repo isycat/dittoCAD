@@ -211,4 +211,38 @@ class HealsTest {
         assertNear(sharp.properties.volume, checkedProperties(left).volume, 1e-9, "the block sharp again:")
         assertEquals(sharp.faces.map { it.name }.toSet(), left.faces.map { it.name }.toSet())
     }
+
+    /**
+     * A wall 2 thick with a block standing on it over [blocks] of its length, sharp, and with fillets of 1 round both
+     * rims of its near side: where no block stands the two fillets meet, the side between them of no width, and are one
+     * half-round face; under a block the lower one runs on alone below the side.
+     */
+    private fun wall(blocks: List<Pair<Double, Double>>): Pair<Body, Body> {
+        val sharp = blocks.foldIndexed(box(30.0, 10.0, 2.0, name = "wall")) { index, made, (from, to) ->
+            Booleans.union(made, box(to - from, 10.0, 2.0, at = Vec3(from, 0.0, 2.0), name = "block$index")).orThrow()
+        }
+        val ball = cylinder(1.0, 34.0, Frame(Vec3(-2.0, 1.0, 1.0), Vec3.Y, Vec3.Z), "round")
+        val bare = (blocks.map { it.second } + 0.0).sorted().zip((blocks.map { it.first } + 30.0).sorted()).filter { (a, b) -> b > a }
+        val wedges = bare.map { (from, to) -> box(to - from, 1.0, 2.0, at = Vec3(from, 0.0, 0.0), name = "wedge") } +
+            blocks.map { (from, to) -> box(to - from, 1.0, 1.0, at = Vec3(from, 0.0, 0.0), name = "wedge") }
+        val rounded = wedges.fold(sharp) { made, wedge -> Booleans.subtract(made, Booleans.subtract(wedge, ball).orThrow()).orThrow() }
+        return sharp to rounded
+    }
+
+    /**
+     * Two fillets that are one face where the side between them has no width, as a file writes the rims of a wall as
+     * thick as both fillets (owner report 425, the door stop's fillets of 1 either side of a wall 2 thick): deleted,
+     * both come off, the side there again between the two sharp edges and one face with its pieces under the blocks.
+     */
+    @Test
+    fun twoFilletsThatAreOneFaceComeOffTogether() {
+        listOf(listOf(0.0 to 10.0, 20.0 to 30.0), listOf(12.0 to 30.0), listOf(8.0 to 14.0)).forEach { blocks ->
+            val (sharp, rounded) = wall(blocks)
+            val round = rounded.faces.filter { it.name.value.startsWith("round") }
+            assertEquals(1, round.size, "one face for both fillets, blocks at $blocks: ${rounded.faces.map { it.name.value }}")
+            val left = Heals.deleteFaces(rounded, setOf(round.single().name)).orThrow()
+            assertNear(sharp.properties.volume, checkedProperties(left).volume, 1e-9, "the wall sharp again, blocks at $blocks:")
+            assertEquals(sharp.faces.size, left.faces.size, "blocks at $blocks: ${left.faces.map { it.name.value }}")
+        }
+    }
 }

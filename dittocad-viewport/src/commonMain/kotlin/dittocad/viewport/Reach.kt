@@ -9,7 +9,10 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import kotlin.math.PI
 
-/** Something picked that a least distance is measured to: a point, an edge within its ends, or a face within its bounds. */
+/**
+ * Something picked that a least distance is measured to: a point, an edge within its ends, a face within its bounds, or
+ * construction geometry without bounds, a line (or a ray from its origin) or a plane.
+ */
 sealed interface Reach {
     data class Point(val at: Vec3) : Reach
 
@@ -17,6 +20,12 @@ sealed interface Reach {
 
     /** A face, with its display [mesh] where the scene has one, to start the search from. */
     data class OfFace(val face: Face, val mesh: FaceMesh?) : Reach
+
+    /** The line through [origin] along the unit [direction]; a [ray] runs from [origin] along [direction] only. */
+    data class OfLine(val origin: Vec3, val direction: Vec3, val ray: Boolean = false) : Reach
+
+    /** The plane through [origin] square to the unit [normal]. */
+    data class OfPlane(val origin: Vec3, val normal: Vec3) : Reach
 }
 
 /**
@@ -26,6 +35,7 @@ sealed interface Reach {
  * of. Where none settles it is the coarse shapes' distance, within [meshTolerance] of the exact one.
  */
 fun nearestBetween(a: Reach, b: Reach, meshTolerance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Nearest {
+    if (a.unbounded && b.unbounded) return unboundedNearest(a, b)
     val forward = a.samples().map { p -> p to b.coarseFoot(p) }
     val backward = b.samples().map { q -> a.coarseFoot(q) to q }
     val (from, to) = (forward + backward).minBy { (p, q) -> p.distanceTo(q) }
@@ -36,9 +46,72 @@ fun nearestBetween(a: Reach, b: Reach, meshTolerance: Double, tolerance: Toleran
     return settled?.let { (p, q) -> Nearest(p.distanceTo(q), p, q, exact = true) } ?: Nearest(coarse, from, to, exact = false)
 }
 
+/** Whether it has no bounds to sample, a construction line or plane, and is reached only by its feet. */
+private val Reach.unbounded: Boolean get() = this is Reach.OfLine || this is Reach.OfPlane
+
+/** The point of a line or a plane nearest [p], exactly. */
+private fun Reach.footOf(p: Vec3): Vec3 = when (this) {
+    is Reach.OfLine -> origin + direction * ((p - origin) dot direction).let { if (ray) maxOf(it, 0.0) else it }
+    is Reach.OfPlane -> p - normal * ((p - origin) dot normal)
+    is Reach.Point -> at
+    is Reach.OfEdge, is Reach.OfFace -> error("an edge or a face has bounds")
+}
+
+/**
+ * The least distance between two lines or planes, exactly: lines that cross or run skew from their nearest points,
+ * parallel ones from one's origin; a line and a plane where it runs along it, else where it meets it; planes where they
+ * are parallel, else where they meet, at no distance.
+ */
+private fun unboundedNearest(a: Reach, b: Reach): Nearest {
+    val (from, to) = when {
+        a is Reach.OfPlane && b is Reach.OfPlane -> planesNearest(a, b)
+        a is Reach.OfLine && b is Reach.OfLine -> linesNearest(a, b)
+        a is Reach.OfLine && b is Reach.OfPlane -> lineAndPlane(a, b)
+        else -> lineAndPlane(b as Reach.OfLine, a as Reach.OfPlane).let { (p, q) -> q to p }
+    }
+    return Nearest(from.distanceTo(to), from, to, exact = true)
+}
+
+// The nearest points of two planes: one's origin and its foot on the other where they are parallel, else where they meet.
+private fun planesNearest(a: Reach.OfPlane, b: Reach.OfPlane): Pair<Vec3, Vec3> =
+    if (parallel(a.normal, b.normal)) a.origin to b.footOf(a.origin) else meeting(a, b)
+
+// A point on both of two planes that are not parallel, at no distance.
+private fun meeting(a: Reach.OfPlane, b: Reach.OfPlane): Pair<Vec3, Vec3> {
+    val along = a.normal cross b.normal
+    val point = ((b.normal * (a.normal dot a.origin) - a.normal * (b.normal dot b.origin)) cross along) / (along dot along)
+    return point to point
+}
+
+// The nearest points of [line] and [plane]: its origin and its foot where it runs along the plane; else where a line
+// meets it, or a ray that runs away from it, from its origin.
+private fun lineAndPlane(line: Reach.OfLine, plane: Reach.OfPlane): Pair<Vec3, Vec3> {
+    val across = line.direction dot plane.normal
+    if (kotlin.math.abs(across) <= PARALLEL) return line.origin to plane.footOf(line.origin)
+    val t = ((plane.origin - line.origin) dot plane.normal) / across
+    val at = line.origin + line.direction * (if (line.ray) maxOf(t, 0.0) else t)
+    return at to plane.footOf(at)
+}
+
+// The nearest points of two lines or rays: from the lines' own nearest points, a ray's kept to its side of its origin
+// and the other's foot found again from it.
+private fun linesNearest(a: Reach.OfLine, b: Reach.OfLine): Pair<Vec3, Vec3> {
+    val across = a.direction cross b.direction
+    val square = across dot across
+    if (square <= PARALLEL) return a.origin.let { p -> p to b.footOf(p) }.let { (p, q) -> a.footOf(q) to q }
+    val between = b.origin - a.origin
+    val s = (between cross b.direction) dot across / square
+    val p = a.footOf(a.origin + a.direction * s)
+    val q = b.footOf(p)
+    return a.footOf(q) to q
+}
+
+private fun parallel(a: Vec3, b: Vec3) = (a cross b).length <= PARALLEL
+
 /** Points of it to start from: the point; along the edge; the face's mesh, else along its edges. */
 private fun Reach.samples(): List<Vec3> = when (this) {
     is Reach.Point -> listOf(at)
+    is Reach.OfLine, is Reach.OfPlane -> emptyList()
     is Reach.OfEdge -> along(edge)
     is Reach.OfFace -> mesh?.positions ?: face.edges.flatMap(::along)
 }
@@ -46,6 +119,7 @@ private fun Reach.samples(): List<Vec3> = when (this) {
 /** The point of its coarse shape nearest [p]. */
 private fun Reach.coarseFoot(p: Vec3): Vec3 = when (this) {
     is Reach.Point -> at
+    is Reach.OfLine, is Reach.OfPlane -> footOf(p)
     is Reach.OfEdge -> along(edge).zipWithNext { s, e -> closestOnSegment(p, s, e) }.minBy { it.distanceTo(p) }
     is Reach.OfFace -> mesh?.let { m ->
         (m.triangles.indices step 3).map { t ->
@@ -59,12 +133,13 @@ private fun Reach.places(near: Vec3): List<(Vec3) -> Vec3> = when (this) {
     is Reach.Point -> listOf { _ -> at }
     is Reach.OfEdge -> listOf(footWithin(edge), { _ -> edge.startVertex.position }, { _ -> edge.endVertex.position })
     is Reach.OfFace -> placesOn(face, near)
+    is Reach.OfLine, is Reach.OfPlane -> listOf(::footOf)
 }
 
 /** Whether [p] lies on it: a face's point within its bounds; a point or an edge's foot always does. */
 private fun Reach.holds(p: Vec3, tolerance: Tolerance): Boolean = when (this) {
     is Reach.OfFace -> on(face, p, tolerance)
-    is Reach.Point, is Reach.OfEdge -> true
+    is Reach.Point, is Reach.OfEdge, is Reach.OfLine, is Reach.OfPlane -> true
 }
 
 /** The point of [edge] between its ends nearest a point: its curve's foot where that lies within them, else the nearer end. */
@@ -81,6 +156,9 @@ private fun footWithin(edge: Edge): (Vec3) -> Vec3 = { p ->
 }
 
 private fun along(edge: Edge): List<Vec3> = (0..EDGE_STEPS).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / EDGE_STEPS) }
+
+// Directions whose cross product is this short are parallel.
+private const val PARALLEL = 1e-12
 
 // An edge's coarse shape is a polyline of this many pieces.
 private const val EDGE_STEPS = 32

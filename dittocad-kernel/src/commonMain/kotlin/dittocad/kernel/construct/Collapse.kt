@@ -2,12 +2,15 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import kotlin.math.abs
 
 /**
  * [body] without the faces a move closes up, [closing], and with the faces round each brought together where it was:
@@ -48,6 +51,12 @@ internal class Collapse(private val body: Body, private val closing: Set<Face>, 
      */
     private val cuts = HashMap<Edge, List<Coedge>>()
 
+    /**
+     * The rails given up of each face that closes as two fillets in one ([closeDouble]): those on its side between
+     * the two, by the face that closes.
+     */
+    private val between = HashMap<Edge, Face>()
+
     fun result(): Body {
         if (closing.isEmpty()) return body
         closing.forEach(::close)
@@ -60,6 +69,8 @@ internal class Collapse(private val body: Body, private val closing: Set<Face>, 
                     val cut = cuts[coedge.edge].orEmpty().map { Coedge(standing(it.edge), it.forward) }
                     when {
                         coedge.edge in spared -> cut
+                        // Kept as it was until the side it lies on is put back ([SidesBetween]).
+                        coedge.edge in between -> cut + coedge
                         rail == null -> cut + Coedge(standing(coedge.edge), coedge.forward)
                         else -> cut + Coedge(standing(rail.first), coedge.forward == rail.second)
                     }
@@ -68,7 +79,7 @@ internal class Collapse(private val body: Body, private val closing: Set<Face>, 
             }.filter { it.coedges.isNotEmpty() }
             if (loops.isEmpty()) null else Face(face.surface, face.forward, loops, face.name, face.origins)
         }
-        return Body(faces)
+        return Body(if (between.isEmpty()) faces else SidesBetween(faces, between, shrunk, standing).result())
     }
 
     /** [coedges] as the loops they close into: each stretch that comes back to the corner it left is cut out as its own. */
@@ -119,6 +130,7 @@ internal class Collapse(private val body: Body, private val closing: Set<Face>, 
         // face that stays and fillets that close.
         val along = coedges.filter { coedge -> railOf?.invoke(face, coedge.edge) ?: isRail(face, coedge.edge) }
             .let { rails -> if (rails.size == 1) emptyList() else rails }
+        if (closeDouble(face, along)) return
         val sides = if (along.isEmpty()) null else sides(face, along) ?: refuse(face, along.size)
         val cut = sides?.cuts.orEmpty().values.flatten().toSet()
         coedges.filterNot { it in along || it in cut }.forEach { coedge ->
@@ -138,6 +150,36 @@ internal class Collapse(private val body: Body, private val closing: Set<Face>, 
             join(kept.startVertex, given.last().endVertex)
             join(kept.endVertex, given.first().startVertex)
         }
+    }
+
+    /**
+     * Closes [face] where it is two fillets in one, its rails [along] at three places of its section: either end and the
+     * middle, where the side the two fillets shared has no width. Each fillet closes to its rail at the end, which
+     * stays; the rails at the middle are given up, and the side's faces go on to the two that stay, the side there
+     * again between them ([SidesBetween]). An end of the face that crosses both fillets, a face that stays cutting
+     * them off, stays as the side's end against that face. False where the face is no such one.
+     */
+    private fun closeDouble(face: Face, along: List<Coedge>): Boolean {
+        val places = along.fold(emptyList<Vec3>()) { found, rail ->
+            face.normalAt(rail.edge.midpoint).let { at -> if (found.any { it.distanceTo(at) <= SIDE }) found else found + at }
+        }
+        val loop = face.loops.singleOrNull()?.coedges
+        if (places.size != DOUBLE || loop == null) return false
+        val middle = places.minBy { place -> places.maxOf { it.distanceTo(place) } }
+        val inMiddle = { rail: Coedge -> face.normalAt(rail.edge.midpoint).distanceTo(middle) <= SIDE }
+        loop.indices.filter { loop[it] !in along }.forEach { at ->
+            val before = (1 until loop.size).map { loop[(at - it + loop.size) % loop.size] }.first { it in along }
+            val after = (1 until loop.size).map { loop[(at + it) % loop.size] }.first { it in along }
+            val end = loop[at]
+            if (inMiddle(before) || inMiddle(after)) {
+                shrunk += end.edge
+                join(end.startVertex, end.endVertex)
+            } else if (facesOf.getValue(end.edge).any { it !== face && it in closing }) {
+                refuse(face, along.size)
+            }
+        }
+        along.filter(inMiddle).forEach { between[it.edge] = face }
+        return true
     }
 
     private fun refuse(face: Face, rails: Int): Nothing = fail(
@@ -186,5 +228,105 @@ internal class Collapse(private val body: Body, private val closing: Set<Face>, 
     private companion object {
         /** How far apart two unit normals may be along an edge for its faces to run smoothly into each other. */
         const val SMOOTH = 1e-4
+
+        /** How far apart the normals at two rails on one side of a face's section may be. */
+        const val SIDE = 1e-6
+
+        /** The places of its section a face that is two fillets in one has rails at. */
+        const val DOUBLE = 3
+    }
+}
+
+/**
+ * [faces] with the side between the two fillets of each face that closed as two in one put back: each face on that side
+ * had a rail of the closed face, kept in its loops as it was, one of [between]; it goes on from there round the closed
+ * face's own loop, along the rails and ends of it that stay, and by any further rail of the side on round the loop of
+ * the face that had that one. Faces of the side so joined are one face, under the first's name and answering to all
+ * of theirs. An edge of the closed face that is [shrunk] is no part of it; one that stays is [standing] between its
+ * corners now.
+ */
+private class SidesBetween(
+    private val faces: List<Face>,
+    private val between: Map<Edge, Face>,
+    private val shrunk: Set<Edge>,
+    private val standing: (Edge) -> Edge,
+) {
+    /** A place in a loop: of a face that stays, one of [loops], or of the face that closed, one of [closed]. */
+    private data class At(val loop: Int, val index: Int, val closed: Boolean)
+
+    private val loops: List<Pair<Face, List<Coedge>>> = faces.flatMap { face -> face.loops.map { face to it.coedges } }
+
+    private val closed: List<List<Coedge>> = between.values.distinct().map { it.loops.single().coedges }
+
+    /** Where each rail given up is held: in the loop of the side's face that had it, and in the closed face's. */
+    private val held: Map<Edge, Pair<At, At>> = loops.flatMapIndexed { loop, (_, uses) ->
+        uses.indices.filter { uses[it].edge in between }.map { index ->
+            val edge = uses[index].edge
+            val of = closed.indexOfFirst { uses -> uses.any { it.edge === edge } }
+            edge to (At(loop, index, false) to At(of, closed[of].indexOfFirst { it.edge === edge }, true))
+        }
+    }.toMap()
+
+    fun result(): List<Face> {
+        val joined = HashMap<Face, Face>()
+        fun first(face: Face): Face = generateSequence(face) { joined[it] }.last()
+        val seen = HashSet<At>()
+        val made = ArrayList<Pair<Face, Loop>>()
+        loops.forEachIndexed { loop, (face, uses) ->
+            uses.indices.map { At(loop, it, false) }.filter { uses[it.index].edge !in between }.forEach { start ->
+                if (!seen.add(start)) return@forEach
+                val round = generateSequence(start) { at -> next(at).takeIf { it != start } }.toList()
+                seen += round
+                round.filterNot { it.closed }.map { loops[it.loop].first }.distinct().forEach { other ->
+                    val (a, b) = first(face) to first(other)
+                    if (a !== b) joined[b] = a
+                }
+                made += face to Loop(round.map(::useAt))
+            }
+        }
+        val byFirst = made.groupBy({ first(it.first) }, { it.second })
+        return faces.filter { first(it) === it }.mapNotNull { face ->
+            val with = faces.filter { first(it) === face }
+            with.firstOrNull { !onOneSide(face, it) }?.let { other ->
+                fail(
+                    FailureKind.UNSUPPORTED_GEOMETRY,
+                    "two fillets that are one face close up between ${face.name.value} and ${other.name.value}, which lie on no one surface",
+                    faces = listOf(face.name, other.name),
+                )
+            }
+            byFirst[face]?.let { Face(face.surface, face.forward, it, face.name, with.flatMapTo(LinkedHashSet()) { one -> one.origins }) }
+        }
+    }
+
+    /** Whether [a] and [b] are pieces of one side: on one surface, facing the same way. */
+    private fun onOneSide(a: Face, b: Face): Boolean {
+        val (one, other) = a.surface to b.surface
+        val same = if (one is Plane && other is Plane) {
+            (one.frame.z cross other.frame.z).length <= SAME && abs((other.frame.origin - one.frame.origin) dot one.frame.z) <= SAME
+        } else {
+            one == other
+        }
+        return a === b || (same && (a.normalAt(a.edges.first().midpoint) dot b.normalAt(b.edges.first().midpoint)) > 0.0)
+    }
+
+    private fun usesOf(at: At): List<Coedge> = if (at.closed) closed[at.loop] else loops[at.loop].second
+
+    private fun useAt(at: At): Coedge = usesOf(at)[at.index].let { if (at.closed) Coedge(standing(it.edge), it.forward) else it }
+
+    private companion object {
+        /** How far apart, in direction and in millimetres, two planes may lie that are one side's. */
+        const val SAME = 1e-6
+    }
+
+    /** The place after [at] round the loop the side's face now has. */
+    private fun next(at: At): At {
+        val after = At(at.loop, (at.index + 1) % usesOf(at).size, at.closed)
+        val edge = usesOf(after)[after.index].edge
+        return when {
+            after.closed && edge in shrunk -> next(after)
+            // From the closed face on to the face of the side that had this rail, past it; and from that face round the closed one.
+            edge in between -> next(held.getValue(edge).let { if (after.closed) it.first else it.second })
+            else -> after
+        }
     }
 }

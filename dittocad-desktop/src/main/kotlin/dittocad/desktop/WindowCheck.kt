@@ -8,6 +8,7 @@ import androidx.compose.ui.window.application
 import dittocad.ui.APP_NAME
 import dittocad.ui.App
 import dittocad.ui.DesktopFiles
+import dittocad.ui.DittoColorScheme
 import dittocad.ui.EngineThread
 import dittocad.ui.FilePreferences
 import dittocad.ui.FileRequest
@@ -84,7 +85,7 @@ private val RESIZE_SIZES = listOf(
 fun windowCheck(files: List<String>): Nothing {
     require(files.isNotEmpty()) { "--window-check needs a file to open" }
     var awtWindow: java.awt.Window? = null
-    val surface = surfaceDrawing({ awtWindow }, java.awt.Color.BLACK)
+    val surface = surfaceDrawing({ awtWindow }, java.awt.Color(DittoColorScheme.background.toArgb()))
     val kept = Files.createTempDirectory("dittocad-window-check")
     val workspace =
         Workspace(null, FilePreferences(kept.resolve("preferences.properties")), DesktopFiles { null }, EngineThread(), null, surface)
@@ -113,6 +114,9 @@ fun windowCheck(files: List<String>): Nothing {
                     isAutoRequestFocus = false
                     focusableWindowState = false
                     setBounds(OFF_SCREEN, OFF_SCREEN, WINDOW_WIDTH, WINDOW_HEIGHT)
+                    // As the app's own window: its background, never Swing's white, wherever nothing is drawn yet (467).
+                    background = java.awt.Color(DittoColorScheme.background.toArgb())
+                    contentPane.background = background
                 }
             },
             dispose = ComposeWindow::dispose,
@@ -202,7 +206,11 @@ private class WindowRun(
         waitFor(what, SHOW_LIMIT_SECONDS) { presented().takeIf { it > before } }
     }
 
-    /** Clicks out from the window's middle until one picks a face: each click answered, a face picked within the rings. */
+    /**
+     * Clicks out from the window's middle until one picks a face: each click answered, a face picked within the rings. A
+     * document of more than one part opens looked at whole, where a click on a face picks its part whole (owner report
+     * 148), so a part picked so counts as the face picked.
+     */
     private fun clickFace(session: Session): Pair<Int, Int> {
         val (cx, cy) = WINDOW_WIDTH / 2 to WINDOW_HEIGHT / 2
         val tries = (0..CLICK_RINGS).flatMap { ring ->
@@ -217,9 +225,9 @@ private class WindowRun(
             mouse(MouseEvent.MOUSE_RELEASED, at, 0)
             mouse(MouseEvent.MOUSE_CLICKED, at, 0)
             answers("a click at $at on $name")
-            if (onWindowThread { session.view.selection } is Selection.Faces) return at
+            if (onWindowThread { session.view.selection }.let { it is Selection.Faces || it is Selection.Part }) return at
         }
-        stop("$name: no click near the viewport's middle picked a face (last: ${onWindowThread { session.view.selection }})")
+        stop("$name: no click near the viewport's middle picked a face or its part (last: ${onWindowThread { session.view.selection }})")
     }
 
     private fun hover(from: Pair<Int, Int>) = repeat(HOVERS) { step ->

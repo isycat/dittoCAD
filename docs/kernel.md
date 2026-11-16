@@ -237,7 +237,17 @@ gap with the faces round it, by the first of five ways that gives a whole solid.
 too. For a delete a fillet is also a face a file holds along a curved edge (`Swept`): a B-spline face whose ends are
 arcs of one radius square to it, running smoothly into a face along either side as nearly as the file fitted it (within
 a hundredth of a radian). It runs on across its ends into the cylinders and tori of its radius. `Rounds.of`, which
-moves read, does not count these yet. Where a fillet ran out on a face the two it rounded never met, the corners it
+moves read, does not count these yet. A cylinder with rails at three places of its section is two fillets in one,
+as a file writes the fillets round both rims of a wall no thicker than the two, the side between them of no width
+there: both chains come off together, each fillet closing to its outer rail, and the side's faces go on round the
+closed face's own loop to the two sharp edges, one face where they were two either side of the thin stretch
+(`Collapse`, `SidesBetween`). A file's fillet that stays beside one that comes off is widened first: its B-spline
+surface ends at its rails and past them runs on straight, a two-hundredth of its radius off the ball's arc a tenth of
+its radius out, so the faces the fillet beside it rounded would not meet it at one point; the same surface over its
+own span, with cubic pieces of the arc joined on past the rail at a full knot, goes in its place (`widened`,
+`Rounds.widenedBeside`). A seam two such fillets meet smoothly on keeps the file's own curve where it is drawn out to
+a new corner, and an edge made anew between two corners that all but meet runs straight between them
+(`Resurfacing.lyingStill`). Where a fillet ran out on a face the two it rounded never met, the corners it
 leaves change how the faces meet (a corner splits, an edge flips) and are met anew after that change as before it.
 Where the gap needs no new corner it is filled as it stands (`Fills`): a loop of its rim that is a
 hole in a face that stays goes, and where the rim cuts across an edge between two faces that stay, as a pocket open to
