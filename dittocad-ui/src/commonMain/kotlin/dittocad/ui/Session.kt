@@ -25,6 +25,7 @@ import dittocad.model.document.Parameter
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.SnapLink
+import dittocad.model.document.lockedChanged
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
@@ -511,6 +512,12 @@ class Session(
     private fun edit(proposed: Document) {
         // What changes nothing is no edit, and nothing to undo.
         if (proposed == document) return
+        // A locked element keeps all it holds and where it stands until it is unlocked (owner report 487).
+        proposed.parts.firstNotNullOfOrNull { next ->
+            document.parts.firstOrNull { it.id == next.id }?.lockedChanged(next)
+        }?.let { locked ->
+            return refuse(Problem("${locked.name} is locked: unlock it to change it"))
+        }
         // Every linked assembly holds what its source holds, so an edit of the source shows in each instance.
         val next = releasing(proposed.followingInstances())
         linkOffer = null
@@ -655,6 +662,8 @@ class Session(
      */
     private fun evaluate(next: Document, previous: Evaluated?, drawn: Set<DrawingId>, notation: Notation, dragging: Boolean): Evaluated {
         val start = TimeSource.Monotonic.markNow()
+        // Every part's files at once, on every processor, before the parts are evaluated one by one.
+        evaluator.readAhead(next)
         // A linked instance is its source's result, made and meshed once however many instances stand for it.
         val made = next.parts.withIndex().filter { it.value.link == null }.associate { (index, part) ->
             val kept = previous?.parts?.get(part.id)?.takeIf {

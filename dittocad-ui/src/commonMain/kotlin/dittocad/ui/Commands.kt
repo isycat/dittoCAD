@@ -138,6 +138,7 @@ object Commands {
     const val GROUP = "element.group"
     const val UNGROUP = "element.ungroup"
     const val SEPARATE = "feature.separate"
+    const val CLONE_FOR_EACH = "feature.clone-for-each"
     const val RENAME = "selection.rename"
     const val HIDE = "selection.hide"
     const val ISOLATE = "selection.isolate"
@@ -407,6 +408,11 @@ object Commands {
         Command(SEPARATE, "Separate by element", ELEMENT, Icons.Outlined.AccountTree, forSelection = true, available = {
             it.onPart { session -> session.separable() != null }
         }) { it.session.separateByElement() },
+        lockCommand(ELEMENT),
+        // An add, cut or intersection acting in several elements: a linked one in each, edited as one (report 451).
+        Command(CLONE_FOR_EACH, CLONE_FOR_EACH_TITLE, ELEMENT, Icons.Outlined.AccountTree, forSelection = true, available = {
+            it.onPart { session -> session.clonable() }
+        }) { it.session.cloneForEach() },
         Command(
             UNLINK,
             UNLINK_TITLE,

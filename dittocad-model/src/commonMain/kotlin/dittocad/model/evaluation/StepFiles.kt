@@ -31,17 +31,30 @@ internal class StepFiles(private val tolerance: Tolerance, private val tasks: Ta
      * feature, which says why.
      */
     fun readFor(part: Part) {
-        val wanted = part.features.filterNot {
-            it.suppressed
-        }.mapNotNull { (it.definition as? ImportedFeature)?.takeIf { it.fromFile }?.step }
-            .distinct().filter { it !in solids }
+        val wanted = unreadOf(part)
         if (wanted.isEmpty()) return
-        val found = tasks.all(wanted.map { step -> { readable(step) } })
-        wanted.zip(found).forEach { (step, readable) -> readable?.let { solids[step] = it } }
-        read += found.count { it != null }
+        wanted.zip(tasks.all(wanted.map { step -> { readable(step) } })).forEach { (step, found) -> keep(step, found) }
     }
 
-    private fun readable(step: String): List<ImportedSolid>? = try {
+    /** The files the features of [part] that are not suppressed hold and that are not kept yet. */
+    fun unreadOf(part: Part): List<String> = part.features.filterNot {
+        it.suppressed
+    }.mapNotNull { (it.definition as? ImportedFeature)?.takeIf { it.fromFile }?.step }
+        .distinct().filter { it !in solids }
+
+    /**
+     * Keeps the solids [found] in [step], read elsewhere; nothing where it could not be read, which its feature says.
+     * The reading is counted as this one's where it was [counted] for it.
+     */
+    fun keep(step: String, found: List<ImportedSolid>?, counted: Boolean = true) {
+        found?.let {
+            solids[step] = it
+            if (counted) read++
+        }
+    }
+
+    /** The solids [step] holds, or null where it cannot be read. */
+    fun readable(step: String): List<ImportedSolid>? = try {
         StepImport.read(step, tolerance, tasks)
     } catch (expected: StepException) {
         null

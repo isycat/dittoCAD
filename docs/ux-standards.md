@@ -86,8 +86,14 @@ Added since and not kinds, each now taken out again:
   rays, points), sketch curves and points, and elements can be in one selection together. An action takes what it
   needs from the selection; a selection that holds the inputs of an action offers it. A face and a plane picked
   together offer the line where they meet. Today construction geometry is picked together with faces, edges and
-  vertices (Shift and a click, in either order: ConstructionWithPicksTest); rows of the elements panel are picked
-  together on their own.
+  vertices (Shift and a click, in either order, or Ctrl and a click on its row in the elements panel, owner report
+  520: ConstructionWithPicksTest); rows of other elements are picked together on their own.
+- **A face's own length that ends on a round is set past it.** Where a fillet or other round runs between a face and
+  the flat face square to its length, setting the length moves that flat face, as pulling it does (owner report 513).
+- **A held press lists everything under it.** Pressing and holding still on the model lists every vertex and edge
+  seen within reach (the first is what a click picks), the construction geometry there, every face under the press,
+  nearest first, and the vertices and edges within reach hidden behind the model; then what the nearest is in: its volume, the element that made it and each composite element holding
+  that, or, looking at the document whole, its part (owner reports 286, 512, 514).
 - **Any axis input takes a round thing.** Wherever an action asks for an axis (a revolve, a circular pattern, a
   hinge, a line, a direction), a cylindrical, conical or toroidal face, a circle or arc edge, a hole, or a round sketch
   curve gives its own axis. The axis is linked to what gave it, as every link is (it follows edits and can be
@@ -501,7 +507,7 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | volume | Frame selection, Group into a new element, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Pattern, Mirror, Move, Rotate, Cut, Scale |
 | extrusion | Duplicate, Delete, Suppress, Frame selection, Edit, Rename, Group into a new element, Hide, Isolate, Convert to code, Fillet, Chamfer, Shell, Pattern, Mirror, Move up, Move down, Move, Rotate, Cut, Scale |
 | sketch | Duplicate, Delete, Suppress, Frame selection, Edit, Rename, Group into a new element, Extrude, Cut, Revolve, Move up, Move down |
-| element | Duplicate, Delete, Frame selection, Edit, Rename, Group into a new element, Ungroup, Hide, Isolate, Copy as instance, Move up, Move down, Move, Rotate, Cut, Scale |
+| element | Duplicate, Delete, Frame selection, Edit, Rename, Group into a new element, Ungroup, Lock, Hide, Isolate, Copy as instance, Move up, Move down, Move, Rotate, Cut, Scale |
 | fillet across elements | Duplicate, Delete, Suppress, Frame selection, Edit, Rename, Group into a new element, Hide, Isolate, Fillet, Chamfer, Shell, Cut, Pattern, Mirror, Move up, Move, Rotate, Scale, Separate by element |
 | part | Duplicate, Frame selection, Rename, Hide, Isolate, Copy as instance, Move, Rotate, Cut, Scale |
 | assembly | Frame selection, Rename, Hide, Isolate, Copy as instance |
@@ -539,7 +545,12 @@ what it acts on, never at the bottom of the part because it came last:
    one element is offered Separate by element on its menu: it becomes one of its kind in each element, each placed
    there as point 1 says, all reading one new parameter for the size they are made around, so a value typed into
    either, or a drag of either, changes all. The geometry does not change (SeparateByElementTest).
-7. **A row's place speaks for itself** (owner report 529). No row carries words about where it stands ("placed
+7. **Clone for each interaction** (owner report 451). An add, cut or intersection that acts on volumes in more than
+   one element is offered Clone for each interaction on its menu: it goes into the element nearest what it acts on
+   there, acting there alone, and a linked copy of it into each other such element, acting there alone, as point 1
+   places each. Every one stands where the feature stood, so the geometry does not change, and an edit of any is made
+   on all. Unlink on a copy makes it a feature of its own, where it stood (CloneForEachTest).
+8. **A row's place speaks for itself** (owner report 529). No row carries words about where it stands ("placed
    before ..."): its place in the list says that, and words give nothing to act on. A problem a row shows names
    something the user can see and says what to do about it; a drop that is refused says why at the drop.
 

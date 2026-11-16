@@ -19,21 +19,45 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import dittocad.model.document.BodyId
 import dittocad.viewport.HiddenLayer
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
  * What a press held still on the model reaches: everything under it that may be picked, listed at [at] on the screen,
- * and the one the list points at.
+ * then the [wholes] the nearest of them is in, and the one the list points at.
  */
-class Through(val at: Offset, val picks: List<Pick>) {
+class Through(val at: Offset, val picks: List<Pick>, val wholes: List<Selection> = emptyList()) {
     var pointed: Pick? by mutableStateOf(null)
 }
 
 /**
- * Everything under a press held still (owner report 286), listed where it was held: vertices and edges within reach,
- * construction geometry, then every face, nearest first, each named so no two rows read the same. Pointing at one lights
+ * What the nearest face, edge or vertex of [picks] is in, as the list under a held press offers it after them (owner
+ * reports 512 and 514): looking at the document whole, its part; in a part, its volume, the element that made it and
+ * each composite element that holds that one, innermost first.
+ */
+internal fun Session.wholesOf(picks: List<Pick>): List<Selection> {
+    val body = picks.firstNotNullOfOrNull { pick ->
+        when (pick) {
+            is Pick.OnFace -> pick.key.body
+            is Pick.OnEdge -> pick.key.body
+            is Pick.OnVertex -> pick.key.body
+            is Pick.OnDatum -> null
+        }
+    } ?: return emptyList()
+    if (!view.inPart) return listOf(Selection.Part(view.drawing.partOf(body)))
+    val id = BodyId(body)
+    val maker = part.featureOrNull(id.creator)
+    val holders = maker?.element?.let { listOf(it) + part.ancestors(it) }.orEmpty()
+    return listOf(Selection.Body(id)) + listOfNotNull(maker?.let { Selection.Feature(it.id) }) + holders.map(Selection::Element)
+}
+
+/**
+ * Everything under a press held still (owner reports 286, 512 and 514), listed where it was held: vertices and edges
+ * seen within reach, construction geometry, every face, nearest first, then the vertices and edges hidden behind the
+ * model, each named so no two rows read the same; then what the nearest is in ([wholesOf]): its volume and element, or
+ * its part. Pointing at one lights
  * it on the model, over whatever is in front of it; a click picks it, Shift adding it; Escape or a click elsewhere
  * closes the list.
  */
@@ -70,6 +94,27 @@ fun ThroughList(session: Session, through: Through) {
                                         session.view.pointing = null
                                     }
                                     PointerEventType.Press -> adding = event.keyboardModifiers.addsToSelection
+                                }
+                            }
+                        }
+                    },
+                )
+            }
+            val wholeNames = through.wholes.map { describe(session, it).orEmpty() }
+            through.wholes.forEachIndexed { index, whole ->
+                MenuRow(
+                    wholeNames[index],
+                    onClick = {
+                        session.view.select(whole)
+                        close()
+                    },
+                    modifier = Modifier.testTag("$THROUGH:${through.picks.size + index}").pointerInput(whole) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                when (event.type) {
+                                    PointerEventType.Enter -> session.view.pointing = whole
+                                    PointerEventType.Exit -> if (session.view.pointing == whole) session.view.pointing = null
                                 }
                             }
                         }

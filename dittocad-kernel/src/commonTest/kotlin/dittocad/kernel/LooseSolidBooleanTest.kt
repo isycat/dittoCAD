@@ -147,9 +147,9 @@ private fun roundedBlock(gap: Double, brow: (Vertex, Vertex) -> Brow = ::plainBr
  */
 class LooseSolidBooleanTest {
     /** A box over all of [body] up to [SHARE] of its way along [axis], a millimetre clear of it elsewhere. */
-    private fun halfOver(body: Body, axis: Vec3): Body {
+    private fun halfOver(body: Body, axis: Vec3, share: Double = SHARE): Body {
         val size = body.bounds.max - body.bounds.min
-        val reach = size + Vec3(CLEAR, CLEAR, CLEAR) * 2.0 - axis * ((size dot axis) * (1 - SHARE) + CLEAR)
+        val reach = size + Vec3(CLEAR, CLEAR, CLEAR) * 2.0 - axis * ((size dot axis) * (1 - share) + CLEAR)
         return box(reach.x, reach.y, reach.z, body.bounds.min - Vec3(CLEAR, CLEAR, CLEAR), "half")
     }
 
@@ -243,6 +243,28 @@ class LooseSolidBooleanTest {
         assertCutInTwo(it, Vec3.Z, 7, 6, "a cut along, from above")
     }
 
+    /**
+     * A cut that meets the fillet at a shallow angle passes the crossings on its loose arcs further off than the arcs
+     * lie off the fillet: here three times as far, more than the solid is worked at. The corner the cut makes there
+     * stood on the arc, the whole of that from the end of the cut's edge, and each part came out with a vertex off its
+     * curve (a public motor encoder cut along z, 0.14 microns off). It stands amid the ends of the edges that meet at
+     * it, half as far from each, and both parts are sound at the accuracy the solid was cut at.
+     */
+    @Test
+    fun aShallowCutOfALooseSolidSetsItsCornersAmidTheEdgesThatMeetThere() {
+        val body = roundedBlock(FILE_GAP)
+        val tool = halfOver(body, Vec3.Z, SHALLOW_SHARE)
+        val worked = Tolerance.DEFAULT.over(body, tool)
+        val (shared, rest) = Booleans.intersect(body, tool).orThrow() to Booleans.subtract(body, tool).orThrow()
+        assertNear(
+            body.properties.volume,
+            sound(shared, worked, "a shallow cut, inside") + sound(rest, worked, "a shallow cut, outside"),
+            1e-7,
+            "the parts of a shallow cut",
+        )
+        listOf(shared, rest).forEach { assertTrue(it.fit <= worked.linear, "a part's edges end ${it.fit} from its corners") }
+    }
+
     @Test
     fun theLoosestAFileMayBeIsCutToo() = roundedBlock(LOOSEST_FIT / 2).let { assertCutInTwo(it, Vec3.X, 7, 7, "a cut across the loosest") }
 
@@ -312,6 +334,9 @@ class LooseSolidBooleanTest {
         const val LOOSE_GAP = 5e-4
         const val FINE = 4e-4
         const val SHARE = 0.637
+
+        /** How far up the block a cut meets its fillet at a sixth of a right angle. */
+        const val SHALLOW_SHARE = 0.97
         const val CLEAR = 1.0
     }
 }

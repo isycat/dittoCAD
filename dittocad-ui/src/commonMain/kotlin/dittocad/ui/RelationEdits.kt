@@ -166,13 +166,29 @@ internal fun Session.setFaceSpan(face: FaceKey, size: DrivenSize, expression: St
     }
 }
 
-/** The face of [face]'s body that ends [span] squarely, at its far end or else its near one, and its move there. */
+/**
+ * The face of [face]'s body that ends [span] squarely, at its far end or else its near one, and its move there; where a
+ * round runs between [face] and the face square to the span past its end, as a fillet does, that face, so the span is
+ * set as pulling that face sets it (owner report 513).
+ */
 private fun Session.spanMoveOf(face: FaceKey, span: Annotation.Span): SpanMove? {
-    val others = view.shown.facesOf(face.body).filter { it != face && it.face.surface is Plane && toolOf(it.body) == null }
+    val faces = view.shown.facesOf(face.body)
+    val others = faces.filter { it != face && it.face.surface is Plane && toolOf(it.body) == null }
     fun at(from: Vec3, to: Vec3) = others.filter { abs((it.face.surface as Plane).signedDistance(to)) <= ON_PLANE }
         .sortedByDescending { other -> other.face.edges.any { it in face.face.edges } }
         .firstNotNullOfOrNull { spanMove(it, from, to) }
-    return at(span.from, span.to) ?: at(span.to, span.from)
+    // The faces one round away: those sharing an edge with a face, not flat, that shares one with [face].
+    val rounds = faces.filter { it != face && it.face.surface !is Plane && it.face.edges.any { edge -> edge in face.face.edges } }
+    fun pastRound(from: Vec3, to: Vec3): SpanMove? {
+        val along = (to - from).takeIf { it.length > ON_PLANE }?.normalized() ?: return null
+        return others.filter { other -> rounds.any { round -> round.face.edges.any { it in other.face.edges } } }
+            .mapNotNull { other ->
+                val plane = other.face.surface as Plane
+                val past = -plane.signedDistance(to) / (plane.frame.z dot along)
+                spanMove(other, from, to + along * past)?.takeIf { past > 0.0 }?.let { it to past }
+            }.minByOrNull { it.second }?.first
+    }
+    return at(span.from, span.to) ?: at(span.to, span.from) ?: pastRound(span.from, span.to) ?: pastRound(span.to, span.from)
 }
 
 /** [shown], the sizes to edit and what setting one does, with what relates two picked faces where typing a value sets it. */

@@ -74,6 +74,8 @@ value class ElementId(val value: String) : Comparable<ElementId> {
  * [origin], three lengths from the origin of what holds it: moving the origin moves all of it as it is. Where [joined],
  * its Combine children, the volumes it makes are one solid wherever they meet, as an add makes them; otherwise each stays a volume of its own, as an imported file's solids and an assembly's do. An element with a
  * [link] is an instance of another: it holds nothing of its own, and stands for all its source holds, placed again.
+ * Where [locked] (owner report 487), nothing in it, however deep, nor where it stands, can be changed until it is
+ * unlocked ([Part.lockedChanged]).
  */
 @Serializable
 data class Element(
@@ -84,6 +86,7 @@ data class Element(
     val origin: List<String> = AT_ORIGIN,
     val joined: Boolean = true,
     val link: ElementLink? = null,
+    val locked: Boolean = false,
 )
 
 /**
@@ -671,7 +674,8 @@ enum class BlendShape(val word: String) {
  * as an extrusion of separate regions or a cut through a volume, goes on as one derived volume per piece. [material]
  * is what the volumes it makes look like, and [faceMaterials] what faces do, by their names, chosen by the user over
  * what a file or the view gives them; none of them is kept where none was chosen. [placement] is where the volumes it
- * makes stand, moved, rotated and scaled from where its own numbers put them; none where they stand there.
+ * makes stand, moved, rotated and scaled from where its own numbers put them; none where they stand there. Where
+ * [link], it is a linked copy of another feature, made as that is in every value but the volumes it acts on.
  */
 @Serializable
 data class Feature(
@@ -686,7 +690,16 @@ data class Feature(
     val material: Material? = null,
     val faceMaterials: Map<String, Material> = emptyMap(),
     val placement: VolumePlacement? = null,
+    val link: FeatureLink? = null,
 )
+
+/**
+ * What makes a feature a linked copy of feature [source]: it is made as the source is, in every value but the volumes it acts on, which are its own, and stands where
+ * the source stands, wherever it is listed. An edit of either is made on both. Not a kind: a copy is a feature of its
+ * source's kind. Unlinked, it keeps the values it had.
+ */
+@Serializable
+data class FeatureLink(val source: FeatureId)
 
 /**
  * Where a size on the model was dragged to: its text this far from the middle of what it measures, in millimetres along
@@ -763,7 +776,8 @@ data class Part(
         return copy(elements = elements.filterNot { it.id in gone }, features = features.filterNot { it.element in gone })
     }
 
-    fun updating(id: FeatureId, change: (Feature) -> Feature): Part = copy(features = features.map { if (it.id == id) change(it) else it })
+    fun updating(id: FeatureId, change: (Feature) -> Feature): Part =
+        copy(features = features.map { if (it.id == id) change(it) else it }).keepingLinked(id, featureOrNull(id))
 
     /** The part with its own parameter [name] set to [expression], added when it has none of that name. */
     fun withParameter(name: String, expression: String): Part = copy(parameters = parameters.setting(name, expression))
@@ -912,7 +926,8 @@ data class Document(
         // and gaps. Version 86 assemblies
         // holding parts and assemblies, and parts and assemblies linked to their sources. Version 87 pattern copies unlinked
         // into features of their own. Version 89 text written in a sketch, its letters regions to sweep or a note only.
-        const val VERSION = 89
+        // Version 90 features linked to their sources (88 was held for them). Version 91 elements locked.
+        const val VERSION = 91
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

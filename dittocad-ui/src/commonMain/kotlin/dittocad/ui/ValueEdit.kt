@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,6 +21,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import kotlinx.coroutines.delay
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -38,6 +40,25 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
     // What was last taken from it, until its definition changes.
     private var taken by mutableStateOf<String?>(null)
 
+    // The definition as it stood before what is typed was shown live, which Escape puts back; null while nothing is.
+    private var before: String? = null
+
+    // Whether what is typed was taken live: the edit of the definition it made keeps the text as it is typed.
+    private var live = false
+
+    /**
+     * Takes what is typed live, once typing pauses, where it checks and differs (report 489: "when entering values for
+     * things we need a debounced update, but cancelling with escape should still completely reset the value").
+     */
+    fun preview() {
+        val now = (check(value.text) as? FieldCheck.Valid)?.takeIf { focused } ?: return
+        if (now.definition == definition || now.definition == taken) return
+        before = before ?: definition
+        live = true
+        taken = now.definition
+        onCommit(now.definition)
+    }
+
     val result: FieldCheck get() = check(value.text)
 
     /**
@@ -46,6 +67,10 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
      */
     fun commit(entered: Boolean) {
         val now = check(value.text) as? FieldCheck.Valid ?: return
+        // Taken for good: shown as the definition writes it, and Escape no longer puts anything back.
+        if (live && now.definition == definition) value = value.copy(text = shown, selection = TextRange(shown.length))
+        live = false
+        before = null
         // Taken once: leaving the field after Enter, before the new definition comes back, takes nothing again.
         val changed = now.definition != definition && now.definition != taken
         val again = entered && takesUnchanged && taken == null
@@ -55,7 +80,12 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
         }
     }
 
+    /** Puts back the definition as it stood before typing began, taken live or not. */
     fun putBack() {
+        val was = before
+        live = false
+        before = null
+        if (was != null && was != definition) onCommit(was)
         value = TextFieldValue(shown)
     }
 
@@ -66,6 +96,12 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
     fun goOnFrom(before: ValueEdit) {
         focused = before.focused
         if (!focused) return
+        if (before.live) {
+            value = before.value
+            this.before = before.before
+            live = true
+            return
+        }
         val length = value.text.length
         val (start, end) = before.value.selection.let { it.start.coerceAtMost(length) to it.end.coerceAtMost(length) }
         value = value.copy(selection = TextRange(start, end))
@@ -122,6 +158,13 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
             }
         }
     }.pointerHoverIcon(if (lit != null) PointerIcon.Hand else PointerIcon.Text, overrideDescendants = true)
+    // What is typed is taken live once typing pauses.
+    LaunchedEffect(edit, edit.value.text, edit.focused) {
+        if (edit.focused) {
+            delay(LIVE_MILLIS)
+            edit.preview()
+        }
+    }
     val keys = Modifier.valueKeys(
         home,
         take = { ctrl ->
@@ -159,3 +202,6 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
         onTextLayout = { layout = it },
     )
 }
+
+/** How long typing pauses before what is typed is taken live. */
+private const val LIVE_MILLIS = 400L

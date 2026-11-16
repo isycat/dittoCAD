@@ -113,15 +113,24 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
             ?: seenEdges(pixel, aim, reach, edgeReach).firstOrNull()?.let(Pick::OnEdge)
             ?: aim.picking.faceAt(aim.rayAt(pixel))?.takeIf(reach)?.let(Pick::OnFace)
 
-    /** The vertices seen within [vertexReach] pixels of [pixel], on a face [reach] lets the pointer reach, nearest first. */
-    fun verticesNear(pixel: Offset, aim: Aim, reach: (FaceKey) -> Boolean, vertexReach: Float): List<VertexKey> =
-        seenVertices(pixel, aim, reach, vertexReach).toList()
+    /**
+     * The vertices seen within [vertexReach] pixels of [pixel], on a face [reach] lets the pointer reach, nearest first;
+     * with [hidden], those behind the model too.
+     */
+    fun verticesNear(pixel: Offset, aim: Aim, reach: (FaceKey) -> Boolean, vertexReach: Float, hidden: Boolean = false): List<VertexKey> =
+        seenVertices(pixel, aim, reach, vertexReach, hidden).toList()
 
     /**
      * [verticesNear] as they are asked for: whether each is hidden, a ray cast through the scene, is found only once
      * those nearer the pointer have been, so a pick of the nearest asks it of as few as can be.
      */
-    private fun seenVertices(pixel: Offset, aim: Aim, reach: (FaceKey) -> Boolean, vertexReach: Float): Sequence<VertexKey> {
+    private fun seenVertices(
+        pixel: Offset,
+        aim: Aim,
+        reach: (FaceKey) -> Boolean,
+        vertexReach: Float,
+        hidden: Boolean = false,
+    ): Sequence<VertexKey> {
         val ray = aim.rayAt(pixel)
         val within = aim.widthAt(vertexReach)
         val near = byBody.flatMap { body ->
@@ -134,19 +143,28 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
             .mapNotNull { (key, _) -> aim.pixelsFrom(key.vertex.position, pixel)?.takeIf { it <= vertexReach }?.let { key to it } }
             .sortedBy { it.second }
             .asSequence()
-            .filter { aim.visible(it.first.vertex.position) }
+            .filter { hidden || aim.visible(it.first.vertex.position) }
             .map { it.first }
     }
 
-    /** The edges seen within [edgeReach] pixels of [pixel], bounding a face [reach] lets the pointer reach, nearest first. */
-    fun edgesNear(pixel: Offset, aim: Aim, reach: (FaceKey) -> Boolean, edgeReach: Float): List<EdgeKey> =
-        seenEdges(pixel, aim, reach, edgeReach).toList()
+    /**
+     * The edges seen within [edgeReach] pixels of [pixel], bounding a face [reach] lets the pointer reach, nearest first;
+     * with [hidden], those behind the model too.
+     */
+    fun edgesNear(pixel: Offset, aim: Aim, reach: (FaceKey) -> Boolean, edgeReach: Float, hidden: Boolean = false): List<EdgeKey> =
+        seenEdges(pixel, aim, reach, edgeReach, hidden).toList()
 
     /**
      * [edgesNear] as they are asked for, each where its nearest seen point is: the points within reach in order of how
      * near they are drawn, each asked whether it is hidden only once every nearer one has been.
      */
-    private fun seenEdges(pixel: Offset, aim: Aim, reach: (FaceKey) -> Boolean, edgeReach: Float): Sequence<EdgeKey> {
+    private fun seenEdges(
+        pixel: Offset,
+        aim: Aim,
+        reach: (FaceKey) -> Boolean,
+        edgeReach: Float,
+        hidden: Boolean = false,
+    ): Sequence<EdgeKey> {
         val ray = aim.rayAt(pixel)
         val within = aim.widthAt(edgeReach)
         val near = byBody.flatMap { body ->
@@ -160,7 +178,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
                 .mapNotNull { point -> aim.pixelsFrom(point, pixel)?.takeIf { it <= edgeReach }?.let { Triple(drawn.key, point, it) } }
         }.sortedBy { it.third }
             .asSequence()
-            .filter { aim.visible(it.second) }
+            .filter { hidden || aim.visible(it.second) }
             .map { it.first }
             .distinct()
     }

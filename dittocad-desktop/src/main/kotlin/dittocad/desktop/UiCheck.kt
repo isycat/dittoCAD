@@ -57,6 +57,9 @@ private const val OPEN_SECONDS = 120L
 /** The longest the GPU's first frame of the model may take to show. */
 private const val SHOW_SECONDS = 30L
 
+// How many edges, longest on the screen first, the edge-chain check tries a click on.
+private const val EDGE_TRIES = 12
+
 /** The share of the middle of the window the model must cover, in coloured pixels. */
 private const val COVERED = 0.01
 
@@ -249,12 +252,32 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
                 node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains(MODEL_VIEW)
             }?.boundsInRoot
         } ?: fail("$name: no model view")
-        val at = step("finding the edge nearest the viewer") {
+        // Where a click picks an edge: the middle of an edge, longest on the screen first, tried with a single click,
+        // since a short edge's middle is within reach of its corners and picks one of them (the check found the chamfer
+        // selected so: a double click on a corner climbs to what made it).
+        val candidates = step("finding the edges longest on the screen") {
             val camera = session.view.camera
-            session.scene.faces.flatMap { it.face.edges }.minByOrNull { it.midpoint.distanceTo(camera.eye) }
-                ?.let { camera.project(it.midpoint, bounds.width.toInt(), bounds.height.toInt())?.pixel }
-                ?.let { bounds.topLeft + Offset(it.x.toFloat(), it.y.toFloat()) }
-        } ?: fail("$name: no edge to double-click")
+            val (width, height) = bounds.width.toInt() to bounds.height.toInt()
+            session.scene.faces.flatMap { it.face.edges }.distinct().mapNotNull { edge ->
+                val ends = listOf(edge.startVertex.position, edge.endVertex.position, edge.midpoint)
+                    .map { camera.project(it, width, height)?.pixel ?: return@mapNotNull null }
+                val middle = Offset(ends[2].x.toFloat(), ends[2].y.toFloat())
+                middle.takeIf { it.x in 0f..bounds.width && it.y in 0f..bounds.height }?.let { it to ends[0].distanceTo(ends[1]) }
+            }.sortedByDescending { it.second }.take(EDGE_TRIES).map { bounds.topLeft + it.first }
+        }
+        val at = candidates.firstOrNull { place ->
+            step("selecting nothing before trying an edge") { session.view.select(Selection.Empty) }
+            step("a single click to try an edge") {
+                press(place)
+                release(place)
+            }
+            settles("an edge picked by a single click") { session.view.selection is Selection.Edges }.also {
+                // Long enough after it that the double click's first click is not a second click of this one.
+                time += TimeUnit.SECONDS.toNanos(1)
+                frame("a pause after trying an edge")
+            }
+        } ?: fail("$name: no edge to double-click: a click picked none of the $EDGE_TRIES edges longest on the screen")
+        step("selecting nothing before the double click") { session.view.select(Selection.Empty) }
         step("the double click's first click") {
             press(at)
             release(at)

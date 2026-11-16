@@ -170,6 +170,21 @@ private fun BSplineCurve.hullOver(from: Double, to: Double): List<Vec3> {
     return points.subList(first - degree, maxOf(first, last) + 1)
 }
 
+/**
+ * Whether a point lies out past an edge of this surface's own patch: its nearest point of the surface, at [uv], is on
+ * a side the patch ends at, and the point lies [off] it along the surface, out of the patch, by more than the tolerance.
+ * A line meets the surface run on past its end there, as a ruled patch runs on straight, and no face on the patch holds
+ * that point.
+ */
+private fun BSplineSurface.endsShortOf(derivatives: Pair<Vec3, Vec3>, uv: Vec2, off: Vec3, tolerance: Tolerance): Boolean {
+    val normal = (derivatives.first cross derivatives.second).takeIf { it.length > 0.0 }?.normalized() ?: return false
+    if ((off - normal * (off dot normal)).length <= tolerance.linear) return false
+    val leaves = { at: Double, span: ClosedFloatingPointRange<Double>, along: Vec3 ->
+        (at <= span.start && (off dot along) < 0.0) || (at >= span.endInclusive && (off dot along) > 0.0)
+    }
+    return (periodU == null && leaves(uv.x, spanU, derivatives.first)) || (periodV == null && leaves(uv.y, spanV, derivatives.second))
+}
+
 /** How many times the tolerance a point lies from a B-spline surface before it is no point of a face on it. */
 private const val OFF_SURFACE = 1000.0
 
@@ -229,9 +244,10 @@ internal fun Face.holds(p: Vec3, tolerance: Tolerance): Boolean {
     val uv = surface.parameters(p)
     // A set-back corner's face is its whole patch.
     (surface as? SetbackPatch)?.let { return it.inside(uv) }
-    if (surface.splineBase != null) {
+    surface.splineBase?.let { base ->
         // A curve traced along one smooth piece of it runs on past a crease, off the surface: no point of that is in the face.
-        val onSurface = surface.point(uv).distanceTo(p) <= tolerance.linear * OFF_SURFACE
+        val off = p - surface.point(uv)
+        val onSurface = off.length <= tolerance.linear * OFF_SURFACE && !base.endsShortOf(surface.derivatives(uv), uv, off, tolerance)
         // Counted the way the face's boundary lets a line leave it: down, from a dome whose pole is the top of its patch.
         return onSurface && rim.crossings(uv.x).count { if (rim.heldAbove) it < uv.y else it > uv.y } % 2 == 1
     }

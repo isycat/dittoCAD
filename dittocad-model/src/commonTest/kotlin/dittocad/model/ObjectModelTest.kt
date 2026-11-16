@@ -25,7 +25,7 @@ class ObjectModelTest {
     @Test
     fun anElementIsOneKindAndAnInstanceIsAnElementWithALink() {
         val fields = Element.serializer().descriptor.elementNames.toList()
-        assertEquals(listOf("id", "name", "parent", "priority", "origin", "joined", "link"), fields)
+        assertEquals(listOf("id", "name", "parent", "priority", "origin", "joined", "link", "locked"), fields)
     }
 
     private companion object {

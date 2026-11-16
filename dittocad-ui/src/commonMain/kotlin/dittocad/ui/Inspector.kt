@@ -1486,24 +1486,12 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
     // Read so that an edit of another feature, as each frame of a drag elsewhere, composes none of this again.
     val maker = watched(session, selection) { featureOf(selection)?.let { id -> session.part.featureOrNull(id) } } ?: return
     val face = selection.faces.singleOrNull() ?: return
-    // The feature that made the face, whole and to edit, as though it were selected itself (report 358).
-    FeatureInspector(session, maker, face) { FaceMaterialRow(session, face) }
-    // Then what the face measures, to read: a number of the feature that drives one of its sizes is edited above.
-    Heading("Face")
-    // What it shows, its sizes' names and values, read so that an evaluation made anew, as each frame of a drag
-    // elsewhere, composes this again only where they changed.
-    watched(session, face) {
-        var side = 0
-        session.faceSizeFields(face).filter { (_, driven) -> driven == null }.map { (own, _) ->
-            val label = when {
-                own is Annotation.Radius -> "Radius"
-                // A curved face's other size runs along it: a cylinder's height.
-                face.face.surface !is Plane -> "Height"
-                else -> FACE_SIDES.getOrElse(side++) { "Size" }
-            }
-            label to own.text
-        }
-    }.forEach { (label, text) -> ReadOnlyRow(label, text) }
+    // A face is not its element: the element's own actions, kind and profile are the element's, picked by the link
+    // in the title (report 531: "none of these should be showing for children"). Only the element's numbers that
+    // move this face stand here, under the element's name: an extrusion's far end its extent and distance (on no other
+    // face: "extend and distance are relevant for the \"opposite\" face of an extrude"), any face the sizes of it its
+    // element's numbers drive.
+    FaceSizeRows(session, maker, face)
     // A round face: where its centre is and which way its axis runs, against the model's axes.
     remember(face) { roundOf(face) }?.let { round ->
         ReadOnlyRow(CENTRE, pointText(round.centre, Units.shown))
@@ -1513,6 +1501,65 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
     ReadOnlyRow("Area", Units.shown.area(remember(face) { areaOf(listOf(face)) }))
     ReadOnlyRow("Perimeter", Units.shown.length(remember(face) { outlineOf(listOf(face)) }))
 }
+
+/** One size of a picked face: what it is called, its value as shown, and the element's number it is, where one drives it. */
+private class FaceSizeRow(val label: String, val text: String, val size: DrivenSize?) {
+    // Alike where what is shown is: a size worked out again, as at each turn of the view, composes nothing again.
+    override fun equals(other: Any?) =
+        other is FaceSizeRow && other.label == label && other.text == text && other.size?.expression == size?.expression
+
+    override fun hashCode() = label.hashCode() * HASH + text.hashCode()
+}
+
+private const val HASH = 31
+
+/**
+ * [face]'s sizes: those [maker]'s numbers drive, to edit, under its name, an extrusion's far end its extent and distance
+ * (on no other face: "extend and distance are relevant for the \"opposite\" face of an extrude"); then, under the
+ * face's own heading, its material and the sizes nothing drives, to read.
+ */
+@Composable
+private fun FaceSizeRows(session: Session, maker: Feature, face: FaceKey) {
+    val rows = watched(session, face) {
+        var side = 0
+        session.faceSizeFields(face).map { (own, size) ->
+            if (size != null && !size.measured) {
+                FaceSizeRow(size.label, size.expression, size)
+            } else {
+                val label = when {
+                    own is Annotation.Radius -> "Radius"
+                    // A curved face's other size runs along it: a cylinder's height.
+                    face.face.surface !is Plane -> "Height"
+                    else -> FACE_SIDES.getOrElse(side++) { "Size" }
+                }
+                FaceSizeRow(label, own.text, null)
+            }
+        }
+    }
+    // Held while a drag goes on: a step whose sizes did not yet match their numbers never adds or takes away a row
+    // (report: "Dragging a face adds 2 extra fields for 1 frame").
+    val held = remember(face) { arrayOf(rows) }
+    if (!session.gesturing || held[0].map { it.size == null } == rows.map { it.size == null } || held[0].size != rows.size) {
+        held[0] = rows
+    }
+    val (driven, own) = held[0].partition { it.size != null }
+    val numbers = driven.distinctBy { it.label }.filterNot { it.label == DISTANCE }
+    val extrusion = maker.definition as? ExtrudeFeature
+    val farEnd = extrusion != null && isFarEnd(face)
+    if (farEnd || numbers.isNotEmpty()) Heading(maker.name)
+    numbers.forEach { row ->
+        val size = checkNotNull(row.size)
+        NumberField(row.label, row.text, expressionCheck(session.evaluation.parameters.inScope, size.dimension), {
+            session.setDrivenSize(maker.id, size, it)
+        })
+    }
+    if (farEnd) ExtentRows(session, maker.id, checkNotNull(extrusion))
+    Heading("Face")
+    FaceMaterialRow(session, face)
+    own.forEach { ReadOnlyRow(it.label, it.text) }
+}
+
+private const val DISTANCE = "Distance"
 
 /**
  * What picked edges measure: one its length, where it is round its radius and, for an arc, its angle, then where it

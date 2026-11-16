@@ -89,7 +89,6 @@ private fun elementsChange(before: List<Element>, after: List<Element>): String 
     val renamed = after.mapNotNull { element -> olds[element.id]?.takeIf { it.name != element.name }?.let { it to element } }
     val moved = after.mapNotNull { element -> olds[element.id]?.takeIf { it.parent != element.parent }?.let { it to element } }
     val placed = after.filter { element -> olds[element.id]?.let { it.origin != element.origin } == true }
-    val switched = after.filter { element -> olds[element.id]?.let { it.joined != element.joined } == true }
     val turned = after.filter { element -> olds[element.id]?.let { it.link != element.link } == true }
     return when {
         added.size == 1 && removed.isEmpty() -> "Add ${added.single().name}"
@@ -98,7 +97,17 @@ private fun elementsChange(before: List<Element>, after: List<Element>): String 
         moved.size == 1 -> moved.single().let { (old, new) -> move(new.name, old.parent, new.parent, after) }
         placed.size == 1 -> "Move ${placed.single().name}"
         turned.size == 1 -> "Turn ${turned.single().name}"
+        else -> switchChange(olds, after)
+    }
+}
+
+/** An element's switch turned: its Combine children, or its lock (owner report 487). */
+private fun switchChange(olds: Map<ElementId, Element>, after: List<Element>): String {
+    val switched = after.filter { element -> olds[element.id]?.let { it.joined != element.joined } == true }
+    val locked = after.filter { element -> olds[element.id]?.let { it.locked != element.locked } == true }
+    return when {
         switched.size == 1 -> switched.single().let { "Turn Combine children ${if (it.joined) "on" else "off"} for ${it.name}" }
+        locked.size == 1 -> locked.single().let { "${if (it.locked) LOCK_TITLE else UNLOCK_TITLE} ${it.name}" }
         else -> "Change elements"
     }
 }

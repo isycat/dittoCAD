@@ -34,4 +34,19 @@ class SphereCommandTest {
         val volume = MassProperties.of(session.evaluation.bodies.getValue(BodyId.of(made.id))).volume
         assertTrue(kotlin.math.abs(volume - 4.0 / 3 * PI * 125) < 1e-4, "a ball of radius 5, not $volume")
     }
+
+    @Test
+    fun aClickOnTheBallsSurfaceShowsItsRadiusThereToDrag() {
+        // Checked in the exe: a click on the surface gave a face move ("Extend side 1 of sphere"), not its radius; the
+        // ball's surface is in pieces, each a piece of a face to move alone.
+        assertTrue(workspace.runCommand(Commands.ADD_SPHERE))
+        val made = session.part.features.single()
+        val face = session.scene.faces.first()
+        session.view.select(face)
+        val (maker, handles) = assertNotNull(handlesShown(session), "its face has a handle")
+        val radius = handles.single()
+        assertEquals(made.id, maker, "the ball's own radius, not a face move")
+        session.dragTo(made.id, checkNotNull(radius.drag(radius.length + 2.0)))
+        assertEquals(SolidShape.Sphere("12 mm"), (session.part.feature(made.id).definition as ImportedFeature).shape, "dragged out 2 mm")
+    }
 }

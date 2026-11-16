@@ -113,6 +113,23 @@ class LeadingValueTest {
     }
 
     @Test
+    fun oneEscapeInTheRadiusTheFilletOpensWithTakesTheFilletBackAndLeavesIt() = uiTest {
+        // Escape discards and exits (owner): not the field first and the fillet on a second press.
+        Panel.entries.forEach { workspace.panels[it] = workspace.panels[it].copy(collapsed = true) }
+        setContent { App(workspace) }
+        val before = session.document
+        val steps = session.historyLength
+        pickTopEdge()
+        workspace.runCommand(Commands.FILLET)
+        waitForIdle()
+        onModel("Radius").assertIsFocused().performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        assertEquals(before, session.document, "the fillet is taken back")
+        assertEquals(null, session.openTool(), "its tool is closed")
+        assertEquals(steps, session.historyLength, "nothing left to undo")
+    }
+
+    @Test
     fun whereTheModelDoesNotShowItTheInspectorOpensIt() = uiTest {
         setContent { App(workspace) }
         val before = session.document

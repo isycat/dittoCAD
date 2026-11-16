@@ -77,7 +77,7 @@ const val SIZE_EDITOR = "size-editor"
  * [avoid]'s points is moved clear of it, and one whose text would stand under what [covered] holds, the panels over the
  * viewport, moved clear of them where it can be. The [driven] sizes, those a definition drives, are edited on the model: a
  * click on one opens the one number field there, with its expression as written, which [check] checks as it is typed
- * and Enter gives to [onSet]; Escape leaves it. A size that [DrivenSize.stands] for an item, a sketch's dimension, is
+ * and Enter gives to [onSet]; Escape leaves it, and calls [escaped], as a tool open there is cancelled. A size that [DrivenSize.stands] for an item, a sketch's dimension, is
  * that item as [items] says: a click picks it as it opens, the right button picks it and opens the menu on it, and
  * Delete removes it, its field open or not. While [passive], as a constraint waits for its picks, the sizes are only drawn and
  * every click goes through them to the geometry beneath.
@@ -98,6 +98,7 @@ fun Dimensions(
     items: SizeItems = SizeItems.NONE,
     passive: Boolean = false,
     typing: () -> Unit = {},
+    escaped: () -> Unit = {},
 ) {
     SideEffect { PanelWork.seen("Dimensions") }
     val measurer = rememberTextMeasurer()
@@ -129,7 +130,9 @@ fun Dimensions(
         val centre by rememberUpdatedState(place.centre)
         Centred(place.centre) {
             if (editing == size.key) {
-                SizeEditor(size, check(size), onSet = { onSet(size, it) }, close = { edit(null) }, remove = { items.remove(size) }, typing)
+                SizeEditor(size, check(size), onSet = {
+                    onSet(size, it)
+                }, close = { edit(null) }, remove = { items.remove(size) }, typing, escaped)
             } else if (passive) {
                 Text(
                     size.annotation.text,
@@ -252,7 +255,7 @@ private fun labelOf(annotation: Annotation): Vec3? = when (annotation) {
 
 /**
  * The one number field, open on the model at a size: focused at once; Enter takes what checks, Escape or leaving closes
- * it; Delete takes out the item the size stands for, where [remove] does.
+ * it, and calls [escaped]; Delete takes out the item the size stands for, where [remove] does.
  */
 @Composable
 private fun SizeEditor(
@@ -262,6 +265,7 @@ private fun SizeEditor(
     close: () -> Unit,
     remove: () -> Boolean,
     typing: () -> Unit,
+    escaped: () -> Unit,
 ) {
     val home = LocalHome.current
     val focus = remember { FocusRequester() }
@@ -290,6 +294,7 @@ private fun SizeEditor(
                 .onPreviewKeyEvent { event ->
                     // A character typed is a value given by text: whatever waited for a click on the model stops (report 490).
                     if (event.type == KeyEventType.KeyDown && event.utf16CodePoint > 0 && event.key != Key.Escape) typing()
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) escaped()
                     val removed = event.type == KeyEventType.KeyDown && event.key == Key.Delete && size.stands != null && remove()
                     if (removed) {
                         close()

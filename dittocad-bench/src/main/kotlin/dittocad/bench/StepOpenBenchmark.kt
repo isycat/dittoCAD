@@ -127,10 +127,11 @@ private fun splitCurves(body: Body): Pair<Int, Int> {
     return same to meeting.size - same
 }
 
-/** One open of the file [text], named [name], as the app opens it: read and split, each part evaluated, each body meshed. */
+/** One open of the file [text], named [name], as the app opens it: read and split, its parts' files read, each part evaluated, each body meshed. */
 private fun opened(text: String, name: String, chord: Double) {
     val document = StepDocuments.read(text, name, tasks = Together).document
     val evaluator = Evaluator(tasks = Together)
+    evaluator.readAhead(document)
     val bodies = document.parts.flatMap { evaluator.evaluate(document, it.id).bodies.values }
     val sources = bodies.map { it.motion?.source ?: it }.distinct()
     Together.all(sources.map { body -> { Tessellator(chord, tasks = Together).mesh(body) } })

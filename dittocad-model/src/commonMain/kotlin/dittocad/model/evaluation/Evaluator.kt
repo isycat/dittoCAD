@@ -97,6 +97,8 @@ import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
 import dittocad.model.document.expressions
 import dittocad.model.document.instruction
+import dittocad.model.document.standsIn
+import dittocad.model.document.withLinksMade
 import dittocad.numbers.Message
 import kotlin.math.abs
 import kotlin.math.min
@@ -172,7 +174,27 @@ class Evaluator(
         links: Map<FeatureId, Set<FeatureId>> = emptyMap(),
         passing: Boolean = false,
         superseded: () -> Boolean,
-    ): Evaluation? = parts.getOrPut(part.id) { PartEvaluator(tolerance, scripts, tasks) }.evaluate(part, shared, links, passing, superseded)
+    ): Evaluation? = evaluatorOf(part.id).evaluate(part, shared, links, passing, superseded)
+
+    private fun evaluatorOf(part: PartId): PartEvaluator = parts.getOrPut(part) { PartEvaluator(tolerance, scripts, tasks) }
+
+    /**
+     * Reads every STEP file [document]'s parts import that their caches do not hold yet, all side by side through
+     * [tasks], each file once however many parts hold it: one file's solids share nothing with another's. A document of
+     * many imported parts, as a file opened as an assembly, is then read on every processor at once rather than part by
+     * part as each is evaluated, which finds its files read.
+     */
+    fun readAhead(document: Document) {
+        val wanted = document.parts.map { document.sourceOf(it.id) }.distinct().map(document::part).flatMap { part ->
+            val evaluator = evaluatorOf(part.id)
+            evaluator.stepFiles.unreadOf(part).map { step -> step to evaluator.stepFiles }
+        }.groupBy({ it.first }, { it.second })
+        val reader = wanted.values.firstOrNull()?.first() ?: return
+        val found = tasks.all(wanted.keys.map { step -> { reader.readable(step) } })
+        wanted.entries.zip(found).forEach { (holders, solids) ->
+            holders.value.forEachIndexed { index, files -> files.keep(holders.key, solids, counted = index == 0) }
+        }
+    }
 
     /** Evaluates [document]'s part [part] with the document's parameters in scope; [passing] as [evaluate] takes it for a part alone. */
     fun evaluate(document: Document, part: PartId, passing: Boolean = false): Evaluation =
@@ -232,7 +254,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
      */
     val fronts = Fronts()
 
-    private val stepFiles = StepFiles(tolerance, tasks)
+    val stepFiles = StepFiles(tolerance, tasks)
 
     val filesRead: Int get() = stepFiles.read
 
@@ -247,12 +269,14 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
     val instructionsBuilt: Int get() = instructions.builds
 
     fun evaluate(
-        part: Part,
+        given: Part,
         shared: List<Parameter>,
         links: Map<FeatureId, Set<FeatureId>>,
         passing: Boolean,
         superseded: () -> Boolean,
     ): Evaluation? {
+        // A linked copy is made as its source is, acting on its own volumes (report 451).
+        val part = given.withLinksMade()
         val scope = scopeOf(part, shared)
         val parameters = scope.inScope
         val placements = Placements.of(part, parameters)
@@ -657,7 +681,8 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
                 is Datum.OnFace, is Datum.OnAxis -> error("what lies on a face is placed among the features")
             }
             // Placed by its own numbers where its scope stands; a plane or line frozen where it was stays there.
-            (if (datum is Datum.Fixed || datum is Datum.FixedLine) geometry else geometry.movedBy(placements.of(feature.element))) to null
+            (if (datum is Datum.Fixed || datum is Datum.FixedLine) geometry else geometry.movedBy(placements.of(part.standsIn(feature)))) to
+                null
         }.getOrElse { null to problemOf(it) }
     }.toMap()
 
@@ -981,7 +1006,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             .map { "$it=${outside.identities[it]}" }
         val seen = if (outside.bodies.isEmpty()) bodies else outside.bodies + bodies
         val sketched = run.sketchPartsOf(feature, seen)
-        val placed = run.placements.of(feature.element)
+        val placed = run.placements.of(run.part.standsIn(feature))
         // The key is all that decides the result, written out, and is written out again only where some part of that is another.
         // The feature's id is part of it: what it makes is named after it, so another feature defined as it once was, as a
         // block moved to where another stood, makes volumes of its own, never the other's (CutterScenarioTest).
@@ -1043,7 +1068,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         private val parameters = run.parameters
 
         // Where this feature's scope stands: what it places by its own numbers is placed from there.
-        private val offset = run.placements.of(feature.element)
+        private val offset = run.placements.of(run.part.standsIn(feature))
 
         /**
          * What the feature makes. Whatever its computation throws is its own problem, said of it by name, and the model
@@ -2221,7 +2246,7 @@ private fun placed(
 
             override fun refuse(problem: Problem): Nothing = throw FeatureFailure(problem)
         }
-        val turning = Turning(part, datums, placements.of(maker.element), measures)
+        val turning = Turning(part, datums, placements.of(part.standsIn(maker)), measures)
         runCatching { turning.placed(checkNotNull(maker.placement), own, end.bodies) }
             .onSuccess { bodies.putAll(it) }
             .onFailure { failure ->

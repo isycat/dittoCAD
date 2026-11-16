@@ -323,6 +323,8 @@ private fun SizesAndHandles(
         // A constraint waiting for its picks takes the geometry, never a size drawn over it.
         passive = session.view.sketch.let { it.feature != null && it.arming != null },
         typing = { session.view.reaching = null },
+        // Escape discards and exits (owner): in the field a tool opened with, it cancels the tool too, not the field alone.
+        escaped = { if (session.toolOpen) session.cancelTool() },
     )
     session.view.reaching?.let { waiting ->
         // Ctrl taken or let go, or the view moved, with the pointer still: where a click would go is found again.
@@ -426,13 +428,20 @@ private class Picture(
     fun reachAt(handle: Handle, at: Offset, planes: Boolean): Reach? = aim.reachAt(handle, at, planes)
 
     /**
-     * Everything at [at] that may be picked, as the list under a held press shows it (owner report 286): the vertices and
-     * edges within reach, nearest first, the construction geometry there, hidden or not, then every face under it, nearest first.
+     * Everything at [at] that may be picked, as the list under a held press shows it (owner reports 286 and 512): the
+     * vertices and edges seen within reach, nearest first, so the first is what a click picks, the construction geometry
+     * there, hidden or not, every face under it, nearest first, then the vertices and edges within reach hidden behind
+     * the model.
      */
-    fun everythingAt(at: Offset): List<Pick> = pickables.verticesNear(at, aim, reach, reaches.first).map(Pick::OnVertex) +
-        pickables.edgesNear(at, aim, reach, reaches.second).map(Pick::OnEdge) +
-        listOfNotNull(datumAt(datums.first, datums.second, aim, at, reaches.second, hidden = true)?.let { Pick.OnDatum(it.feature) }) +
-        facesThrough(at).map(Pick::OnFace)
+    fun everythingAt(at: Offset): List<Pick> {
+        val vertices = pickables.verticesNear(at, aim, reach, reaches.first)
+        val edges = pickables.edgesNear(at, aim, reach, reaches.second)
+        val hiddenVertices = pickables.verticesNear(at, aim, reach, reaches.first, hidden = true) - vertices.toSet()
+        val hiddenEdges = pickables.edgesNear(at, aim, reach, reaches.second, hidden = true) - edges.toSet()
+        return vertices.map(Pick::OnVertex) + edges.map(Pick::OnEdge) +
+            listOfNotNull(datumAt(datums.first, datums.second, aim, at, reaches.second, hidden = true)?.let { Pick.OnDatum(it.feature) }) +
+            facesThrough(at).map(Pick::OnFace) + hiddenVertices.map(Pick::OnVertex) + hiddenEdges.map(Pick::OnEdge)
+    }
 
     /** Every face under [at] that may be picked, nearest first, those behind others too. */
     fun facesThrough(at: Offset): List<FaceKey> {
@@ -541,7 +550,7 @@ private class ViewportActions(
 
 /** A press held still at a place: the list of everything under it, to pick one through the others. */
 private fun Session.listThrough(picture: Picture, at: Offset) {
-    view.through = picture.everythingAt(at).takeIf { it.isNotEmpty() }?.let { Through(at, it) }
+    view.through = picture.everythingAt(at).takeIf { it.isNotEmpty() }?.let { Through(at, it, wholesOf(it)) }
 }
 
 /**
@@ -1135,7 +1144,9 @@ private fun faceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List
     // A face a later feature only trimmed, as the hole notches the plate's top, is still its maker's: dragging it
     // edits that size, never adding an element where one already defines the face (report 281).
     val alone = !(derived || split)
-    val sized = handlesMoving(face, of(maker), mesh).filter { it.drags }.takeIf { tool || alone }.orEmpty()
+    // A ball's surface, in however many pieces, is sized by its radius.
+    val sized = session.ballFaceHandles(face, maker, mesh)
+        ?: handlesMoving(face, of(maker), mesh).filter { it.drags }.takeIf { tool || alone }.orEmpty()
     if (sized.isNotEmpty() || tool) return maker to sized
     val on = BodyId(face.body).takeIf { derived }
     val moving = session.part.faceMoving(face.face.name, on)?.let(session.part::feature)

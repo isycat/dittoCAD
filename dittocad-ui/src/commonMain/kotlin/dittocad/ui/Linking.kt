@@ -25,7 +25,8 @@ fun Session.hasLinks(element: ElementId): Boolean = isInstance(element) || insid
 
 /** Whether [feature]'s links can be cut now: what one of them reads is there, to be kept where it is. */
 fun Session.canUnlink(feature: FeatureId): Boolean =
-    snapLinked(feature) || (isLinked(feature) && part.unlinked(feature, evaluation) != null) || unlinkableCopies(feature).isNotEmpty()
+    snapLinked(feature) || (isLinked(feature) && part.unlinked(feature, evaluation) != null) || unlinkableCopies(feature).isNotEmpty() ||
+        part.featureOrNull(feature)?.link != null
 
 /** Whether a link of [element]'s, or of an element inside it, can be cut now. */
 fun Session.canUnlink(element: ElementId): Boolean = canUnlinkInstance(element) || inside(element).any(::canUnlink)

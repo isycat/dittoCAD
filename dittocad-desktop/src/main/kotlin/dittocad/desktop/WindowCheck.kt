@@ -164,11 +164,12 @@ private class WindowRun(
         val session = waitFor("$name to open", OPEN_LIMIT_SECONDS) { workspace.front?.takeIf { it.title == file.nameWithoutExtension } }
         answers("opening $name")
         presents("$name's model on the window's surface (the viewport stays blank)")
-        screenshot()
         println("Window check: $name's model was presented ${(System.nanoTime() - asked) / NANOS_PER_MILLI} ms after it was asked to open")
         val at = clickFace(session)
         hover(at)
         orbit(session, at)
+        // Once frames of the model, not only of its opening, have been presented: an orbit presents several.
+        screenshot()
         startPageAndBack(session, at)
         resize(session, at)
         println(

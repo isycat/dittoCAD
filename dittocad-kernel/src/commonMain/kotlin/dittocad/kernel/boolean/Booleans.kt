@@ -137,11 +137,13 @@ private class BooleanOperation(
         if (kept.isEmpty()) return Body.EMPTY
         val manifold = separateAtSharedEdges(kept)
         requireManifold(manifold)
-        val body =
+        val (body, loosened) = settled(
             separatePinchedVertices(
                 separateShellVertices(Body(Simplifier(tolerance, apart, (target.faces + tool.faces).toHashSet()).run(manifold))),
-            )
-        val findings = BodyCheck.newFindings(body, listOf(target, tool), tolerance, loosened = arrangement.loosened)
+            ),
+            arrangement.loosened,
+        )
+        val findings = BodyCheck.newFindings(body, listOf(target, tool), tolerance, loosened = loosened)
         if (findings.isNotEmpty()) {
             fail(
                 FailureKind.INVALID_RESULT,

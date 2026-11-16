@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -141,6 +142,9 @@ const val ELEMENTS_LIST = "elements-list"
 /** Marks each part's row in the elements panel, each element's, and each volume's. */
 const val PART_ROW = "part-row"
 const val ASSEMBLY_ROW = "assembly-row"
+
+/** The tag of a locked element's lock on its row. */
+const val LOCK_MARK = "lock-mark"
 const val ELEMENT_ROW = "element-row"
 const val VOLUME_ROW = "volume-row"
 const val PIECE_ROW = "piece-row"
@@ -639,6 +643,13 @@ private fun ElementRow(session: Session, element: Element, depth: Int, open: Boo
                 RowIcon(Icons.Outlined.Link, MaterialTheme.colorScheme.onSurfaceVariant, instanceCaption(source))
             }
         }
+        // A locked element says so on its row, and the lock unlocks it (owner report 487).
+        if (state.locked) {
+            PanelButton(Icons.Outlined.Lock, UNLOCK_TITLE, modifier = Modifier.testTag(LOCK_MARK)) {
+                session.view.select(Selection.Element(element.id))
+                session.toggleLock()
+            }
+        }
         PanelButton(Icons.Outlined.Edit, "Edit") { session.view.enter(element.id) }
         RowEnd { Visibility(session, shown, hidden) }
     }
@@ -654,6 +665,7 @@ private data class ElementRowState(
     val empty: Boolean,
     val problem: String?,
     val source: String? = null,
+    val locked: Boolean = false,
 )
 
 private fun Session.elementRowState(id: ElementId): ElementRowState {
@@ -662,7 +674,7 @@ private fun Session.elementRowState(id: ElementId): ElementRowState {
     val holder = part.sourceOf(id)
     val empty = part.within(holder).let { inside -> part.features.none { it.element in inside } }
     val source = holder.takeIf { it != id }?.let { part.element(it).name }
-    return ElementRowState(shown, view.isHidden(shown), empty, rowProblem(id), source)
+    return ElementRowState(shown, view.isHidden(shown), empty, rowProblem(id), source, part.elementsById[id]?.locked == true)
 }
 
 /**
@@ -992,7 +1004,7 @@ private fun TreeRow(
                     }
                     toggling && pickable -> {
                         lastPress = null
-                        session.view.select(toggledRow(session.view.selection, stands))
+                        session.view.select(toggledRow(session.view.selection, stands) { it in session.evaluation.datums })
                     }
                     again && opens != null -> {
                         lastPress = null

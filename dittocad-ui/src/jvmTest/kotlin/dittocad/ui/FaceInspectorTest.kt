@@ -50,14 +50,34 @@ class FaceInspectorTest {
         session.view.select(Selection.Faces(listOf(round)))
         setContent { DittoTheme { InspectorContent(session) } }
         assertEquals(1, onAllNodes(hasTestTag("$NUMBER_FIELD:Radius")).fetchSemanticsNodes().size, "the fillet's radius, once")
-        listOf("Shape", "Face", "Area", "Perimeter", "Edit", SUPPRESS).forEach {
+        listOf("Face", "Area", "Perimeter").forEach {
             assertTrue(onAllNodes(hasText(it)).fetchSemanticsNodes().isNotEmpty(), "$it shown")
         }
-        assertTrue(onAllNodes(hasText("Pieces")).fetchSemanticsNodes().isEmpty(), "the fillet's pieces are its own, not its face's")
+        // Report 531: "we do not show these 3 controls of parent on the inspector of child face".
+        listOf("Shape", "Edit", SUPPRESS, "Delete", "Pieces").forEach {
+            assertTrue(onAllNodes(hasText(it)).fetchSemanticsNodes().isEmpty(), "the fillet's $it is its own, not its face's")
+        }
         assertEquals(1, onAllNodes(hasText(MATERIAL)).fetchSemanticsNodes().size, "one Material, the face's")
-        onNode(hasText("Edit")).performClick()
+        assertEquals(fillet.name, session.part.features.last().name)
+    }
+
+    @Test
+    fun aSideFaceOffersNoneOfItsExtrusionsKindOrProfileAndADragAddsNoRow() = uiTest {
+        val faces = session.evaluation.bodies.getValue(BodyId("F1")).faces
+        session.view.select(Selection.Faces(listOf(FaceKey("F1", faces.single { it.name == FaceName("F1.side0") }))))
+        setContent { DittoTheme { InspectorContent(session) } }
+        listOf("Type", "Profile", "Rectangle", "Extrusion").forEach {
+            assertTrue(onAllNodes(hasText(it)).fetchSemanticsNodes().isEmpty(), "a side face shows no $it")
+        }
+        val rows = onAllNodes(hasText("Width") or hasText("Height") or hasTestTag("$NUMBER_FIELD:Width")).fetchSemanticsNodes().size
+        session.beginGesture()
+        session.update(FeatureId("F1")) { it }
         waitForIdle()
-        assertEquals(fillet.id, session.view.operation, "Edit goes into the fillet's own context")
+        assertEquals(
+            rows,
+            onAllNodes(hasText("Width") or hasText("Height") or hasTestTag("$NUMBER_FIELD:Width")).fetchSemanticsNodes().size,
+        )
+        session.endGesture()
     }
 
     @Test

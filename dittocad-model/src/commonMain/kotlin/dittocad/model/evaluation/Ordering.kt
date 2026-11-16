@@ -84,10 +84,10 @@ internal val Feature.takesAPlace: Boolean
 internal val Feature.planeOn: FaceLink? get() = (definition as? ConstructionFeature)?.datum?.lyingOn
 
 /** The face a feature reads as the features made before it leave it: a linked extrusion's, a plane on a face's. */
-internal val Feature.faceRead: FaceLink? get() = link ?: planeOn
+internal val Feature.faceRead: FaceLink? get() = extrudedFace ?: planeOn
 
 /** The face an extrusion's profile is linked to, if it is. */
-internal val Feature.link: FaceLink? get() = ((definition as? ExtrudeFeature)?.profile as? ProfileDefinition.Face)?.link
+internal val Feature.extrudedFace: FaceLink? get() = ((definition as? ExtrudeFeature)?.profile as? ProfileDefinition.Face)?.link
 
 /**
  * Features this one reads: the creators of the bodies it lists, those that made and split a face it moves, those that
@@ -210,7 +210,7 @@ class ScopeOrder(
 internal val Feature.faceLinks: List<FaceLink>
     get() = listOfNotNull(
         planeOn,
-        link,
+        extrudedFace,
         ((definition as? ExtrudeFeature)?.extent as? Extent.UpToFace)?.link,
         (planeRead as? PlaneReference.Face)?.link,
     ) + definition.faceLinksRead

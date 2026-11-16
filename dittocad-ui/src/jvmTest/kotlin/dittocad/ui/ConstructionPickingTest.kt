@@ -1,8 +1,10 @@
 package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performMouseInput
@@ -89,5 +91,36 @@ class ConstructionPickingTest {
             name.takeIf { Pick.OnDatum(id) !in listed }?.let { "$it: listed $listed" }
         }
         assertEquals(emptyList(), missed)
+    }
+
+    @Test
+    fun aPointHiddenBehindTheModelIsDrawnFaintWhereItIs() {
+        // Report 547, checked in the exe: "nothing is drawn where it was, not even faint".
+        val (datum, at) = hidden.second
+        val (workspace, id) = session(datum)
+        val session = checkNotNull(workspace.front)
+        var changed = 0
+        uiTest {
+            setContent { App(workspace) }
+            waitForIdle()
+            val pixel = pixelOf(session, at)
+            val drawn = onNodeWithContentDescription("model view").captureToImage().toPixelMap()
+            session.view.setHidden(Showing(emptySet(), setOf(id)), hide = true)
+            waitForIdle()
+            val without = onNodeWithContentDescription("model view").captureToImage().toPixelMap()
+            val near = RING_REACH
+            changed = (-near..near).sumOf { dx ->
+                (-near..near).count { dy ->
+                    val (x, y) = pixel.x.toInt() + dx to pixel.y.toInt() + dy
+                    drawn[x, y] != without[x, y]
+                }
+            }
+        }
+        assertTrue(changed > 0, "the hidden point's faint ring is drawn")
+    }
+
+    private companion object {
+        // How far from a point, in pixels, its ring is looked for.
+        const val RING_REACH = 12
     }
 }

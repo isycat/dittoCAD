@@ -17,6 +17,7 @@ import dittocad.model.document.unlinkingSnap
 import dittocad.model.evaluation.linksOf
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.unlinking
+import dittocad.model.evaluation.unlinkingFeature
 
 /**
  * Unlink for what [choices] are the links of: with one, it cuts it at once; with several, it opens the list of them,
@@ -78,7 +79,11 @@ fun Session.linkChoices(feature: FeatureId): List<LinkChoice> {
     val snapped = document.snapLinksOf(active, HandleOwner.Feature(feature)).map { snap ->
         LinkChoice("$name: a handle snapped to the model") { changeDocument(document.unlinkingSnap(snap)) }
     }
-    return read + snapped + copyChoices(feature)
+    // A clone made for one element, edited as one with its source (report 451), unlinks into a feature of its own.
+    val clone = part.feature(feature).link?.let { link ->
+        LinkChoice("$name: clone of ${linkedName(link.source)}") { change(part.unlinkingFeature(feature)) }
+    }
+    return read + snapped + copyChoices(feature) + listOfNotNull(clone)
 }
 
 /** What [link] reads, in the words the user knows it by. */

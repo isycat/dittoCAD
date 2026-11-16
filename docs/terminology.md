@@ -21,6 +21,9 @@ the distinction matters, never the everyday word.
   a part: STEP and F3D open each product or component as a part, each sub-assembly as an assembly inside its
   assembly, and each further use of a product as an instance of its part. **Add assembly** (the elements panel's +)
   adds one in the assembly selected, else at the document's level. Never an element and never a composite element.
+- **lock**: an element locked keeps all it holds, however deep, and where it stands: an edit that would change any
+  of it is refused, saying the element is locked, until it is **Unlock**ed (owner report 487). Its row shows a lock,
+  which unlocks it. A rename changes nothing a lock keeps. Never "freeze", "fix", "pin".
 - **volume**: a closed piece of space an element makes, shown shaded; what is cut, added to, measured and exported.
   In scripts, `volume(...)` makes a `Volume`. Never "body", "solid" (see below), "shape", "mesh".
 - **solid**, **solid volume** (rare): a volume that is filled, as opposed to a tool volume, when the two must be told
@@ -87,7 +90,8 @@ the distinction matters, never the everyday word.
   it is made on the source. Never a kind of its own: an instance is an element, as its source is, marked as linked. An assembly's instance holds an instance of each part
   and assembly its source holds. **Copy as instance** makes one of what is selected; **Unlink** makes it hold a copy of
   its own. Never
-  "clone", "reference", "linked copy".
+  "reference", "linked copy". **Clone for each interaction** (report 451, the owner's words) makes a linked copy of an
+  add, cut or intersection for each element it acts in: a feature linked to its source, of its source's kind.
 - **move**: changing where something is placed, by the move handle or its placement. Never "transform", "translate".
   A move is no element: it changes the **placement**, where the volumes a feature makes stand, a value of that feature.
   A move is an operation: it is never an element, and adds no row (owner, 2026-11-16).

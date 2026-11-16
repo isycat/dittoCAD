@@ -3,6 +3,7 @@ package dittocad.kernel.boolean
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.pointAt
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
@@ -132,6 +133,35 @@ internal fun separatePinchedVertices(body: Body): Body {
         },
     )
 }
+
+/**
+ * [body] with each of the [loosened] vertices set amid the ends of the edges that meet at it, and how far each then
+ * lies from them. A cut's curve passes a crossing on a file's loose edge as far off as the edge lies off its faces, and
+ * further where the cut meets a face at a shallow angle: the vertex stood on the edge, the whole of that gap from the
+ * curve's end. Amid the ends it lies half as far from each, as a file's tolerant vertex does, and the solid a cut makes
+ * is no looser than it need be. A vertex that lies no nearer its edges' ends so is left where it is.
+ */
+internal fun settled(body: Body, loosened: Map<Vertex, Double>): Pair<Body, Map<Vertex, Double>> {
+    if (loosened.isEmpty()) return body to loosened
+    val ends = body.edges
+        .flatMap { listOf(it.startVertex to it.curve.point(it.start), it.endVertex to it.curve.point(it.end)) }
+        .filter { it.first in loosened }
+        .groupBy({ it.first }, { it.second })
+    val moved = ends.mapNotNull { (vertex, points) ->
+        val amid = amid(points)
+        val (was, now) = points.maxOf(vertex.position::distanceTo) to points.maxOf(amid::distanceTo)
+        (vertex to (Vertex(amid) to now)).takeIf { now < was }
+    }.toMap()
+    if (moved.isEmpty()) return body to loosened
+    return Body(rebuilt(body.faces, moved.mapValues { it.value.first })) to (loosened - moved.keys + moved.values)
+}
+
+/** The middle of the smallest ball that holds [points], as nearly as [BALL_STEPS] steps towards the farthest of them bring it. */
+private fun amid(points: List<Vec3>): Vec3 =
+    (1..BALL_STEPS).fold(points.first()) { centre, step -> centre + (points.maxBy(centre::distanceTo) - centre) / (step + 1.0) }
+
+/** Steps towards the farthest point: the middle found lies within a hundredth of the ball's radius of the true one. */
+private const val BALL_STEPS = 10_000
 
 /** An end of an edge: the edge, and whether it is the edge's start. */
 private data class EdgeEnd(val edge: Edge, val start: Boolean)
