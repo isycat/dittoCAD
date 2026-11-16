@@ -153,13 +153,16 @@ class PartView(internal val session: Session) {
     private var lastDrawing: Pair<List<Any?>, Drawing>? = null
 
     private fun drawingOf(toolShown: FeatureId?): Drawing {
-        val (tools, own) = session.sceneFor(editing.takeIf { inPart }, operation.takeIf { inPart }, toolShown).bodies.partition {
+        val (tools, ownBodies) = session.sceneFor(editing.takeIf { inPart }, operation.takeIf { inPart }, toolShown).bodies.partition {
             toolOf(it.id) != null
         }
+        // Outside a part's editing context its volumes take the part's own colour (owner report 511).
+        val own = if (inPart) ownBodies else ownBodies.map(session.painting::outsideContext)
         val theirs = session.document.parts.filter { it.id != session.active }.flatMap { part ->
             // Each where its joints place it, seen from the part being edited.
             val placed = session.seenFromActive(part.id)
-            session.resultOf(part.id).scene.bodies.map {
+            val result = session.resultOf(part.id)
+            result.scene.bodies.map(result.painting::outsideContext).map {
                 val body = if (placed == Transform.IDENTITY) it.body else it.body.transformed(placed)
                 val mesh = if (body === it.body) it.mesh else it.mesh.movedTo(body, it.body, placed)
                 SceneBody("${part.id.value}$PART_MARK${it.id}", body, mesh, it.color, it.faceColors, it.finish, it.faceFinishes) to part.id
@@ -300,11 +303,14 @@ class PartView(internal val session: Session) {
     /** The faces a selection lights as last worked out, with the scene, part and selection they were worked out for. */
     internal var highlightedLast: Pair<Triple<Scene, Part, Selection>, List<FaceKey>>? = null
 
+    /** The box about what a selection picks as last worked out, with what it was worked out for: see `pickedBounds`. */
+    internal var boundsLast: Pair<Triple<Scene, Part, Selection>, Aabb?>? = null
+
     /** A picked face's own sizes as last worked out, with what they were worked out for: see `ownSizes`. */
     internal var ownSizesLast: Pair<List<Any>, List<Annotation>>? = null
 
     /** How far the faces picked can be pressed or pulled, worked out once for the bodies as they are. */
-    internal val faceReach = FaceReach { work, done -> session.evaluations.runAside(work, done) }
+    internal val faceReach = FaceReach({ selection }) { work, done -> session.evaluations.runAside(work, done) }
 
     /** The handle the pointer is on, by its name, lit whole and taking a press before the model; null while none is. */
     var overHandle: String? by mutableStateOf(null)

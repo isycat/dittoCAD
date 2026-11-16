@@ -9,6 +9,7 @@ import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
@@ -104,6 +105,8 @@ internal class ShiftMove(
     }
 
     override fun surfaceOf(face: Face): Surface = surfaceWith(made, face)
+
+    override fun forwardOf(face: Face): Boolean = face.forward != (made[face.name]?.turned == true)
 
     /** Where [face] lies with the faces [done] made anew: never asking for one not among them, which may be being made. */
     private fun surfaceWith(done: Map<FaceName, RoundAnew.Made>, face: Face): Surface = when {
@@ -350,6 +353,7 @@ private class Remaking(
             is Cylinder -> surface.frame.z
             is Cone -> surface.derivatives(uv).second.normalized()
             is Torus -> surface.derivatives(uv).first.normalized()
+            is Pipe -> surface.spine.derivative(uv.x).normalized()
             // A file's round written as a B-spline runs the way it bends least; a patch that bends alike both ways runs every way.
             is BSplineSurface -> surface.bending(edge.midpoint).takeIf { it.runs }?.along ?: return true
             else -> return true

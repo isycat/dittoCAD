@@ -1,12 +1,15 @@
 package dittocad.ui
 
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
 import dittocad.model.document.SolidShape
 import dittocad.model.document.sphere
+import dittocad.viewport.Camera
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -48,5 +51,21 @@ class SphereCommandTest {
         assertEquals(made.id, maker, "the ball's own radius, not a face move")
         session.dragTo(made.id, checkNotNull(radius.drag(radius.length + 2.0)))
         assertEquals(SolidShape.Sphere("12 mm"), (session.part.feature(made.id).definition as ImportedFeature).shape, "dragged out 2 mm")
+    }
+
+    @Test
+    fun theRadiusHandleSitsOnTheOutlineClearOfTheMoveArrows() {
+        // Checked in the exe: it lay along the screen's right, under the move handle's arrow along X.
+        assertTrue(workspace.runCommand(Commands.ADD_SPHERE))
+        for (camera in listOf(Camera(Vec3.ZERO, 200.0, 0.0, 0.0), Camera(Vec3.ZERO, 200.0, -PI / 2, PI / 2), session.view.camera)) {
+            session.view.camera = camera
+            val radius = assertNotNull(handlesShown(session)).second.single { it.name == HandleName.RADIUS }
+            assertTrue(abs(radius.direction.dot(camera.facing)) < 1e-9, "on the outline, square to the view")
+            for (axis in listOf(Vec3.X, Vec3.Y, Vec3.Z)) {
+                val drawn = Vec3(axis.dot(camera.right), axis.dot(camera.up), 0.0)
+                val along = Vec3(radius.direction.dot(camera.right), radius.direction.dot(camera.up), 0.0)
+                if (drawn.length > 0.2) assertTrue(abs(along.normalized().dot(drawn.normalized())) < 0.9, "clear of $axis")
+            }
+        }
     }
 }

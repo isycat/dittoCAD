@@ -10,7 +10,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
@@ -22,8 +21,6 @@ import kotlin.test.assertFalse
 class SizeUndoTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)
 
-    private fun distance() = (sample.part.feature(FeatureId("F1")).definition as ExtrudeFeature).distance
-
     private fun ComposeUiTest.onModel(label: String) =
         onNode(hasTestTag("$NUMBER_FIELD:$label") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))
 
@@ -31,14 +28,14 @@ class SizeUndoTest {
     fun aSizeTypedOnTheModelAndEnteredIsUndoneByOneUndo() = uiTest {
         setContent { App(Workspace(sample)) }
         sample.view.select(Selection.Feature(FeatureId("F1")))
-        val before = distance()
+        val before = sample.part
         onNodeWithTag("$DRIVEN_SIZE:Distance").performClick()
         onModel("Distance").performTextReplacement("25")
         onModel("Distance").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        assertEquals("25 mm", distance())
+        assertEquals("25 mm", sample.part.parameters.single { it.name == "thickness" }.expression, "into the parameter it follows")
         sample.undo()
-        assertEquals(before, distance())
+        assertEquals(before, sample.part)
         assertFalse(sample.canUndo, "the size's edit was the only one")
     }
 

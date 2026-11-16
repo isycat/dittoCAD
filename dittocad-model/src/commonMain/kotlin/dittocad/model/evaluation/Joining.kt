@@ -289,7 +289,7 @@ object Joining {
         return when (joint.holds) {
             JointKind.MATE, JointKind.DISTANCE -> Reference.PlaneFace(part, at, if (second) -Vec3.Z else Vec3.Z)
             JointKind.SLIDE_STOPS -> if (second) Reference.Point(part, at) else Reference.PlaneFace(part, at, Vec3.Z)
-            JointKind.FIXED -> Reference.Point(part, at)
+            JointKind.FIXED, JointKind.BALL -> Reference.Point(part, at)
             JointKind.TANGENT -> refused(joint, "an origin has no round face to rest", "rest a round face on a flat one")
             else -> Reference.Axis(part, at, Vec3.Z)
         }
@@ -301,6 +301,11 @@ object Joining {
             if (a is Reference.PlaneFace && b is Reference.PlaneFace) Relation.Mate(a, b, value) else refused(joint, NOT_FLAT, FLAT)
         JointKind.CONCENTRIC ->
             if (a is Reference.Axis && b is Reference.Axis) Relation.Concentric(a, b) else refused(joint, NOT_ROUND, ROUND)
+        JointKind.BALL -> if (a is Reference.Point && b is Reference.Point) {
+            Relation.Coincident(a, b)
+        } else {
+            refused(joint, "it holds two balls at one centre, and a face of it is not a ball", "join ball faces, or origins")
+        }
         JointKind.SLIDE_STOPS, JointKind.TURN_STOPS, JointKind.TANGENT, JointKind.FIXED ->
             error("${joint.holds.word} is held apart, not here")
         JointKind.PERPENDICULAR -> {

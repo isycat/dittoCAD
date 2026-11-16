@@ -1,0 +1,119 @@
+package dittocad.model.document
+
+import kotlinx.serialization.Serializable
+
+/**
+ * What makes a part an import of part [part] of the document in [file], named [name] there. The part holds what the source was made of when it was last refreshed, so the
+ * document opens without the other file; only its parameters' values are its own, kept in [values] by name over the
+ * source's ("parameters must be supported through imports").
+ */
+@Serializable
+data class DocumentLink(val file: String, val part: PartId, val name: String, val values: Map<String, String> = emptyMap())
+
+/**
+ * The document with part [part] of [source], the document in [file], imported into [assembly] as a part of its own kept
+ * linked to it: made as the source part is made, with the source document's parameters it reads given to it as its own.
+ * Null where [source] has no such part.
+ */
+fun Document.importingPart(file: String, source: Document, part: PartId, assembly: AssemblyId? = null): Pair<Document, PartId>? {
+    val made = source.madeOf(part) ?: return null
+    val (added, id) = addingPart(source.part(part).name, assembly)
+    val link = DocumentLink(file, part, source.part(part).name)
+    return added.updatingPart(id) { it.takingFrom(made, link) } to id
+}
+
+/**
+ * The document with each part imported from [file] made again as [source], the document now in that file, makes it: its
+ * features, elements and parameters the source's, the values set here kept where the source still has the parameter.
+ * Each part whose source is no longer there is left as it was and named in the second of the pair.
+ */
+fun Document.refreshingImports(file: String, source: Document): Pair<Document, List<PartId>> {
+    val gone = mutableListOf<PartId>()
+    val refreshed = parts.fold(this) { document, part ->
+        val link = part.from?.takeIf { it.file == file } ?: return@fold document
+        val made = source.madeOf(link.part) ?: return@fold document.also { gone += part.id }
+        document.updatingPart(part.id) { it.takingFrom(made, link.copy(name = source.part(link.part).name)) }
+    }
+    return refreshed to gone
+}
+
+/**
+ * Why [next] may not replace this part, imported from another document: what it is made of is the other document's, so
+ * only its name, its place and its parameters' values may change. Null where the change may be made, or it is no import.
+ */
+fun Part.importChanged(next: Part): String? {
+    val link = from ?: return null
+    val made = { part: Part -> part.copy(name = "", origin = AT_ORIGIN, assembly = null, parameters = emptyList(), from = null) }
+    val sameParameters = parameters.map { it.name } == next.parameters.map { it.name }
+    val sameLink = next.from?.let { it.file == link.file && it.part == link.part } == true
+    if (made(this) == made(next) && sameParameters && sameLink) return null
+    return "$name is imported from ${link.name}: open that document to change it"
+}
+
+/** [next], a change of this imported part, with the values it gives its parameters kept as its own over the source's. */
+fun Part.keepingImportValues(next: Part): Part {
+    val link = next.from ?: return next
+    val changed = next.parameters.filter { parameter ->
+        parameters.firstOrNull { it.name == parameter.name }?.expression !=
+            parameter.expression
+    }
+    return if (changed.isEmpty()) {
+        next
+    } else {
+        next.copy(
+            from = link.copy(
+                values = link.values + changed.associate {
+                    it.name to it.expression
+                },
+            ),
+        )
+    }
+}
+
+/** What part [part] of this document is made of, followed through linked instances, with the parameters it reads; null where it has none. */
+private fun Document.madeOf(part: PartId): Part? {
+    val byId = parts.associateBy { it.id }
+    val made = generateSequence(byId[part] ?: return null) { at -> at.link?.source?.let(byId::get)?.takeIf { it != at } }
+        .take(parts.size + 1).last()
+    // The document's parameters become the part's own, those it gives itself over them.
+    val own = made.parameters.map { it.name }.toSet()
+    return made.copy(parameters = parameters.filter { it.name !in own } + made.parameters)
+}
+
+/** This part made as [made] is, linked by [link], keeping its own id, name, place and the values [link] sets. */
+private fun Part.takingFrom(made: Part, link: DocumentLink): Part = copy(
+    parameters = made.parameters.map { parameter -> link.values[parameter.name]?.let { parameter.copy(expression = it) } ?: parameter },
+    features = made.features,
+    nextFeature = made.nextFeature,
+    elements = made.elements,
+    nextElement = made.nextElement,
+    link = null,
+    from = link.copy(values = link.values.filterKeys { name -> made.parameters.any { it.name == name } }),
+)
+
+/**
+ * The document with every part of [source], the document in [file] named [name], imported into a new assembly named so,
+ * each kept linked to it and standing where the source places it; the assembly's id. One part alone is imported as a
+ * part, at the document's own level, and no assembly is made: the id is then null.
+ */
+fun Document.importingDocument(file: String, name: String, source: Document): Pair<Document, AssemblyId?> {
+    val (holder, assembly) = if (source.parts.size == 1) {
+        this to null
+    } else {
+        val id = AssemblyId("A$nextAssembly")
+        copy(assemblies = assemblies + Assembly(id, name), nextAssembly = nextAssembly + 1) to id
+    }
+    val ids = HashMap<PartId, PartId>()
+    val imported = source.parts.fold(holder) { document, part ->
+        val (added, id) = document.importingPart(file, source, part.id, assembly) ?: return@fold document
+        ids[part.id] = id
+        val place = source.places.firstOrNull { it.part == part.id }?.copy(part = id)
+        if (place == null) added else added.copy(places = added.places + place)
+    }
+    // The joints between them hold them here as there.
+    val joints = source.joints.mapNotNull { joint ->
+        val (a, b) = (ids[joint.a.part] ?: return@mapNotNull null) to (ids[joint.b.part] ?: return@mapNotNull null)
+        joint.copy(a = joint.a.copy(part = a), b = joint.b.copy(part = b))
+    }
+    return imported.copy(joints = imported.joints + joints) to assembly
+}

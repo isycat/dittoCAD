@@ -227,9 +227,10 @@ class DrivenSizesTest {
         waitForIdle()
         assertEquals(
             "25 mm",
-            (sample.part.feature(FeatureId("F1")).definition as ExtrudeFeature).distance,
-            "a bare number is a length in millimetres, kept with its unit written out",
+            sample.part.parameters.single { it.name == "thickness" }.expression,
+            "a bare number is a length in millimetres, kept with its unit written out, in the parameter it follows",
         )
+        assertEquals("thickness", (sample.part.feature(FeatureId("F1")).definition as ExtrudeFeature).distance, "the link kept")
         onNodeWithTag("$DRIVEN_SIZE:Width").performClick()
         onModel("Width").performTextReplacement("thickness * 4")
         onModel("Width").performKeyInput { pressKey(Key.Enter) }

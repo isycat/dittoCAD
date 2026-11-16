@@ -2,12 +2,21 @@ package dittocad.kernel
 
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.OffsetSurface
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.SurfaceIntersection
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.curvatureBound
+import dittocad.kernel.geometry.intersect
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.sqrt
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 private const val RADIUS = 2.0
@@ -17,6 +26,10 @@ private const val OFF = 0.2
 private const val EXACT = 1e-9
 private const val SLOPE_STEP = 1e-6
 private const val SLOPE_EXACT = 1e-5
+private const val MIDDLE = 0.5
+private const val BOUND_MARGIN = 1.6
+private const val LEAN = 0.3
+private const val REGION = 1.2
 
 /**
  * A quarter of a cylinder as a rational B-spline, moved along its normal: outwards it is a wider cylinder, and moved
@@ -77,5 +90,25 @@ class OffsetSurfaceTest {
                 assertTrue(dv.distanceTo(alongV) <= SLOPE_EXACT * scale, "offset $distance: dv at $uv is $dv, the points run $alongV")
             }
         }
+    }
+
+    @Test
+    fun itBendsRoundTheCentreItsDistanceMakes() {
+        listOf(1.0, -RADIUS - 1.0).forEach { distance ->
+            val offset = OffsetSurface(quarter, distance)
+            val bend = 1.0 / abs(RADIUS + distance)
+            val bound = offset.curvatureBound(offset.point(Vec2(MIDDLE, TALL / 2)), OFF)
+            val holds = bound >= bend - EXACT && bound <= bend * BOUND_MARGIN
+            assertTrue(holds, "offset $distance: its bend is bounded by $bound, and is $bend")
+        }
+    }
+
+    @Test
+    fun aPlaneCutsAnOffsetPastTheAxisInOneCurve() {
+        val offset = OffsetSurface(quarter, -RADIUS - 1.0)
+        val plane = Plane(Frame(offset.point(Vec2(MIDDLE, TALL / 2)), Vec3.X, Vec3(0.0, 1.0, -LEAN).normalized()))
+        val region = Aabb(Vec3(-REGION, -REGION, TALL / 2 - 1.0), Vec3(REGION - 1.0, REGION - 1.0, TALL / 2 + 1.0))
+        val cut = assertIs<SurfaceIntersection.Curves>(intersect(plane, offset, Tolerance.DEFAULT, region))
+        assertEquals(1, cut.curves.size, "the curves the plane cuts the offset in:")
     }
 }

@@ -63,6 +63,19 @@ internal class Painting(part: Part, private val evaluation: Evaluation, private 
     /** The palette's colour for [body]: its group's, or its own where it is in none. */
     fun paletteOf(body: BodyId): Rgb = palette[slots[body] ?: (start % palette.size)]
 
+    /** The part's own colour: what its volumes are drawn in outside its editing context (owner report 511). */
+    val partColour: Rgb get() = palette[start % palette.size]
+
+    /**
+     * [shown], one of the part's volumes, as it is drawn outside the part's editing context: in the part's own colour
+     * ([partColour]), but where the user or its file gave it a material of its own, and with its faces' own colours kept.
+     */
+    fun outsideContext(shown: SceneBody): SceneBody = if (materialOf(BodyId(shown.id)) != null || shown.color == partColour) {
+        shown
+    } else {
+        SceneBody(shown.id, shown.body, shown.mesh, partColour, shown.faceColors, shown.finish, shown.faceFinishes)
+    }
+
     /** [body], made with [id], as the view draws it with [mesh]. */
     fun sceneBody(id: BodyId, body: Body, mesh: BodyMesh): SceneBody {
         val chosen = chosenFor(id) ?: return SceneBody(id.value, body, mesh, paletteOf(id))

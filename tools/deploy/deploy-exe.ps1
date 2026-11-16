@@ -46,6 +46,8 @@ if (-not $Force -and -not (Test-Path $failed) -and (Test-Path $state) -and ((Get
 git -C $wt checkout -q --detach $new 2>&1 | Out-Null
 if ((git -C $wt rev-parse HEAD).Trim() -ne $new) { "CHECKOUT FAILED: the worktree is not on $new"; exit 1 }
 git -C $wt -c protocol.file.allow=always submodule update -q --init kotl compose-lib kool 2>&1 | Out-Null
+# jpackage refuses an image folder that is left over, as a build stopped halfway leaves it.
+Remove-Item -Recurse -Force "$wt\dittocad-desktop\build\app-image\dittoCAD" -ErrorAction SilentlyContinue
 $log = Join-Path $home_ 'build.log'
 cmd.exe /c "start /normal /b /wait cmd.exe /c `"$wt\gradlew.bat -p $wt --console=plain --no-daemon :dittocad-desktop:appImage -PruntimeJdk=$jdk > `"$log`" 2>&1`""
 if (-not (Select-String -Path $log -Pattern 'BUILD SUCCESSFUL' -Quiet)) {

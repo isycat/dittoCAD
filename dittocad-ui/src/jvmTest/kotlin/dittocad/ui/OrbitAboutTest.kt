@@ -56,6 +56,17 @@ class OrbitAboutTest {
         assertEquals(past.target, orbitPivot(sample, aimOf(past), OrbitAbout.SELECTION, Offset(100f, 100f)), "nothing selected")
     }
 
+    /** The middle of everything picked, worked out once however many frames turn about it, not once a frame. */
+    @Test
+    fun theSelectionTurnsAboutItsMiddleWorkedOutOnce() {
+        sample.view.select(Selection.Faces(sample.scene.faces))
+        val whole = sample.scene.bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) }
+        val pivot = orbitPivot(sample, aim, OrbitAbout.SELECTION)
+        assertTrue(pivot.distanceTo(whole.center) < 1e-6, "the middle of what is picked: $pivot")
+        val first = pickedBounds(sample, sample.view.selection)
+        assertTrue(first === pickedBounds(sample, sample.view.selection), "the next frame asks nothing again")
+    }
+
     @Test
     fun theCursorOverNothingTurnsAboutTheGroundUnderIt() {
         val at = Offset(4f, size.second - 4f)

@@ -61,6 +61,9 @@ internal interface SurfaceMove {
 
     fun distanceOf(face: Face): Double
 
+    /** Whether [face] on the surface the move gives it holds the body on that surface's own side: as it did, unless the surface is turned. */
+    fun forwardOf(face: Face): Boolean = face.forward
+
     /** Whether the move closes [face] up: takes a curved face's radius to nothing or past it. */
     fun closesUp(face: Face): Boolean = false
 
@@ -306,7 +309,10 @@ internal class Resurfacing(
      * out; short edges whose corners have passed each other while no face closed are given up, their faces parting and
      * the faces at their ends meeting between them. None where the faces meet as they did.
      */
-    private fun change(): Change? {
+    private fun change(): Change? = stepsPassed() ?: meetingChange()
+
+    /** [change] where no step has been passed: how the faces round the moved ones meet anew. */
+    private fun meetingChange(): Change? {
         val changing = move.closing && depth < LEVELS
         val settled = unmet.isEmpty() && lost.isEmpty()
         val closed = if (changing && settled) flatFacesClosed() else emptySet()
@@ -336,6 +342,22 @@ internal class Resurfacing(
                 flipped(flips)
             }
             else -> null
+        }
+    }
+
+    /** The change that takes in the steps a flat face has moved past ([StepsPassed]): their walls and floors go. */
+    private fun stepsPassed(): Change? {
+        val passed = if (move.flips &&
+            depth < LEVELS
+        ) {
+            StepsPassed.of(body, facesOf, surfaces::getValue, ::stays, tolerance)
+        } else {
+            emptyList()
+        }
+        return passed.takeIf { it.isNotEmpty() }?.let {
+            Change(CLOSES, passed.map { it.floor.bounds.center }, passed.flatMap { it.walls + it.floor }.map { it.name }) {
+                StepsPassed(body, passed).let { it.result() to it.made }
+            }
         }
     }
 
@@ -410,7 +432,7 @@ internal class Resurfacing(
                     val loops = face.loops.map { loop ->
                         Loop(loop.coedges.map { Coedge(edges.getValue(it.edge), it.forward != (it.edge in backwards)) })
                     }
-                    Face(surfaces.getValue(face), face.forward, loops, named.first, named.second)
+                    Face(surfaces.getValue(face), move.forwardOf(face), loops, named.first, named.second)
                 }
             },
         )
@@ -534,7 +556,7 @@ internal class Resurfacing(
         val faces = facesOf.getValue(edge)
         val third = facesAt.getValue(edge.startVertex).single { it !in faces }
         val at = settled(faces.map(surfaces::getValue), (edge.startVertex.position + edge.endVertex.position) / 2.0)
-        return surfaces.getValue(third).signedDistance(at) * (if (third.forward) 1.0 else -1.0) > tolerance.linear
+        return surfaces.getValue(third).signedDistance(at) * (if (move.forwardOf(third)) 1.0 else -1.0) > tolerance.linear
     }
 
     /** Whether the offsets of [edge]'s two faces no longer meet near it: steps towards both from its middle end on neither. */
@@ -687,7 +709,7 @@ internal class Resurfacing(
         val near = towards(corner, three)
         val found = touching.corner(corner, three) ?: outcomeOf { meeting(three, near) }.orNull()
             ?: onTouching(moved, near)?.takeIf(on) ?: return null
-        val outside = surfaces.getValue(fourth).signedDistance(found) * if (fourth.forward) 1.0 else -1.0
+        val outside = surfaces.getValue(fourth).signedDistance(found) * if (move.forwardOf(fourth)) 1.0 else -1.0
         return found to (outside <= tolerance.linear)
     }
 

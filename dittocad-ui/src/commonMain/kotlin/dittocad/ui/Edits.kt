@@ -292,7 +292,7 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
                 is Datum.Point -> datum.copy(origin = datum.origin.with(axis))
                 is Datum.ThroughPoints -> datum.copy(points = listOf(datum.origin.with(axis)) + datum.points.drop(1))
                 // Placed in its face's axes, a plane on a face has no world origin a handle moves.
-                is Datum.OnFace, is Datum.Fixed, is Datum.OnAxis, is Datum.FixedLine -> datum
+                is Datum.OnFace, is Datum.Fixed, is Datum.OnAxis, is Datum.FixedLine, is Datum.Between -> datum
             },
         )
         is CodeFeature -> copy(origin = origin.with(axis))

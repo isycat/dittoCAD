@@ -229,6 +229,12 @@ private fun Inspected(session: Session, selection: Selection) {
 private fun PartInspector(session: Session, part: PartId) {
     val shown = session.document.parts.firstOrNull { it.id == part } ?: return
     NameField(shown.name) { session.renamePart(part, it) }
+    // Imported from another document, which alone changes it: its title opens that document (report 516).
+    shown.from?.let { from ->
+        val openFile = LocalOpenFile.current
+        TextButton(onClick = { openFile(from.file) }, modifier = Modifier.testTag(IMPORTED_FROM)) { Text("Imported from ${from.name}") }
+        Caption("Not editable here, but its parameters: open its document to change it, then refresh imports")
+    }
     // An instance is made as its source is made, its origin and parameters the source's.
     val source = shown.link?.source?.let { linked -> session.document.parts.firstOrNull { it.id == linked } }
     if (source != null) {
@@ -778,6 +784,19 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, definition:
             Choice("Runs", Direction.entries, datum.runs, ::runsLabel) { set(datum.copy(runs = it)) }
         }
         is Datum.Point -> Heading("Construction point")
+        is Datum.Between -> {
+            Heading("Construction point")
+            val ends = datum.ends.map { Names.onLink(session.part, it.faces.first()) }
+            Caption(
+                if (ends.size ==
+                    1
+                ) {
+                    "At the middle of the edge of ${ends.single()}, following it"
+                } else {
+                    "Midway between corners of ${ends.joinToString(" and ")}, following them"
+                },
+            )
+        }
         is Datum.OnAxis -> {
             Heading(if (datum.runs == Direction.BOTH) "Construction line" else "Construction ray")
             Caption("Along the axis of ${Names.onLink(session.part, datum.link)}, following it")
@@ -816,7 +835,8 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, definition:
     }
     // A plane through three points is placed by its points, above; a line on an axis by the axis; the others by a point
     // they pass through.
-    if (datum !is Datum.ThroughPoints && datum !is Datum.OnAxis && datum !is Datum.FixedLine) {
+    val placedByPoint = datum is Datum.Plane || datum is Datum.Line || datum is Datum.Point || datum is Datum.OnFace || datum is Datum.Fixed
+    if (placedByPoint) {
         XyzField("Through", datum.origin, length) { index, written ->
             val origin = datum.origin.mapIndexed { at, old -> if (at == index) written else old }
             set(
@@ -826,7 +846,7 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, definition:
                     is Datum.Point -> datum.copy(origin = origin)
                     is Datum.OnFace -> datum.copy(origin = origin)
                     is Datum.Fixed -> datum.copy(origin = origin)
-                    is Datum.ThroughPoints, is Datum.OnAxis, is Datum.FixedLine -> datum
+                    is Datum.ThroughPoints, is Datum.OnAxis, is Datum.FixedLine, is Datum.Between -> datum
                 },
             )
         }

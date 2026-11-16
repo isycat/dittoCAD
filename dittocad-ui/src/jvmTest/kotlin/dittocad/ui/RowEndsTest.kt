@@ -11,6 +11,9 @@ import dittocad.kernel.geometry.Plane
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.FaceConstraintKind
+import dittocad.model.document.FaceDeleteFeature
+import dittocad.model.document.FaceReference
+import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchPlane
 import kotlin.math.abs
 import kotlin.test.Test
@@ -49,5 +52,21 @@ class RowEndsTest {
         onNode(hasContentDescription("Show what it holds") and hold, useUnmergedTree = true).performClick()
         val picked = bracket.view.selection as? Selection.Faces
         assertEquals(2, picked?.faces?.size, "its two faces picked: ${bracket.view.selection}")
+    }
+
+    @Test
+    fun anEditOfFacesOtherFeaturesMadeLeadsToThemAndShowsNoEye() = uiTest {
+        // Faces of two volumes taken out at once: an edit with a row of its own, and no volume of its own to hide.
+        val faces = listOf(FaceReference("F1.top"), FaceReference("F2.top"))
+        val bracket = Session(BracketModel.document(), BracketModel.TITLE).part
+        val session = Session(bracket.adding("gone", FaceDeleteFeature(faces)).first, "gone")
+        setContent { App(Workspace(session)) }
+        val edit = hasAnyAncestor(hasTestTag(VOLUME_ROW) and hasAnyDescendant(hasText("gone")))
+        onAllNodes(hasContentDescription("Hide") and edit, useUnmergedTree = true).fetchSemanticsNodes().let {
+            assertTrue(it.isEmpty(), "no eye that can never be used (report 473)")
+        }
+        onNode(hasTestTag(EDITED_LINK) and edit, useUnmergedTree = true).performClick()
+        val picked = (session.view.selection as? Selection.Rows)?.rows?.toSet()
+        assertEquals(setOf(Selection.Feature(FeatureId("F1")), Selection.Feature(FeatureId("F2"))), picked, "the volumes it edits")
     }
 }

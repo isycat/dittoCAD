@@ -332,10 +332,13 @@ sealed interface Datum {
     val origin: List<String>
 
     /** Whether this is a plane of any kind, not a line or a point. */
-    val isPlane: Boolean get() = this !is Line && this !is Point && this !is OnAxis && this !is FixedLine
+    val isPlane: Boolean get() = this !is Line && this !is Point && this !is OnAxis && this !is FixedLine && this !is Between
 
     /** The face it lies on or along, found by its link, so it is placed among the features once the face is there. */
     val lyingOn: FaceLink? get() = null
+
+    /** Every face it is found by: where it lies on one, that one. */
+    val linksRead: List<FaceLink> get() = listOfNotNull(lyingOn)
 
     /** The plane [plane] moved to pass through [origin], without bounds. */
     @Serializable
@@ -405,6 +408,19 @@ sealed interface Datum {
         val from: FaceLink? = null,
     ) : Datum {
         override val origin: List<String> get() = point.map { "$it mm" }
+    }
+
+    /**
+     * The point midway between [ends], places on the model named by the faces they lie on (owner report 532): two
+     * corners, or the middle of an edge. It follows them as edits move them, placed among the features after those that
+     * made and changed their faces, as [OnFace] is, and waits while one is not there.
+     */
+    @Serializable
+    @SerialName("between")
+    data class Between(val ends: List<Anchor>) : Datum {
+        override val origin: List<String> get() = listOf("0 mm", "0 mm", "0 mm")
+        override val lyingOn: FaceLink? get() = linksRead.firstOrNull()
+        override val linksRead: List<FaceLink> get() = ends.flatMap { it.faces }.distinct()
     }
 
     /** A plane fixed where a face it was linked to lay, moved to [origin] read in its axes as [OnFace]'s is. */
@@ -713,6 +729,7 @@ data class SizeAt(val x: Double, val y: Double, val z: Double)
  * own with the document's parameters in scope. The order features evaluate in is derived, never stored. It stands at
  * its [origin] among the document's parts: everything in it is placed from there. It is in [assembly], or at the
  * document's own level where that is null. Where [link], it is a linked instance of another part, made as that is made.
+ * Where [from], it was imported from another document and stays linked to it ([DocumentLink]).
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -728,6 +745,7 @@ data class Part(
     val origin: List<String> = AT_ORIGIN,
     val assembly: AssemblyId? = null,
     val link: PartLink? = null,
+    val from: DocumentLink? = null,
 ) {
     // Features by id, found once a part however many are looked up: a part of a thousand features is asked per volume
     // and per face.
@@ -928,7 +946,9 @@ data class Document(
         // into features of their own. Version 89 text written in a sketch, its letters regions to sweep or a note only.
         // Version 90 features linked to their sources (88 was held for them). Version 91 elements locked. Version 92 volumes
         // placed reflected in a plane, as a mirror unlinked stands. Version 93 a turn about a line fixed where it lay.
-        const val VERSION = 93
+        // Version 94 a construction point midway between corners, or at an edge's middle, following them. Version 95
+        // ball joints. Version 96 parts imported from another document, linked to it.
+        const val VERSION = 96
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

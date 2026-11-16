@@ -5,6 +5,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.CallMerge
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.AccountTree
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Rotate90DegreesCcw
 import androidx.compose.material.icons.outlined.RoundedCorner
 import androidx.compose.material.icons.outlined.Save
@@ -111,6 +113,9 @@ object Commands {
     const val ADD_PART = "part.add"
     const val CLOSE_TAB = "document.close"
     const val OPEN = "document.open"
+    const val IMPORT_DOCUMENT = "document.import-document"
+    const val REFRESH_IMPORTS = "document.refresh-imports"
+    const val OPEN_IMPORTED = "document.open-imported"
     const val SAVE = "document.save"
     const val SAVE_AS = "document.save-as"
     const val EXPORT = "document.export"
@@ -212,6 +217,27 @@ object Commands {
         Command(OPEN, "Open…", FILE, Icons.Outlined.FolderOpen, available = { it.files?.opening == false }) {
             checkNotNull(it.files).request(FileRequest.Open)
         },
+        // A part or assembly of another document, kept linked to it (report 516).
+        Command(IMPORT_DOCUMENT, "Import from document…", FILE, Icons.Outlined.FolderOpen, available = {
+            it.files != null && it.hasPart()
+        }) {
+            checkNotNull(it.files).request(FileRequest.ImportDocument(it.session))
+        },
+        Command(
+            REFRESH_IMPORTS,
+            "Refresh imports",
+            FILE,
+            Icons.Outlined.Refresh,
+            available = { it.files != null && it.front?.importedFiles()?.isNotEmpty() == true },
+        ) { checkNotNull(it.files).request(FileRequest.RefreshImports(it.session)) },
+        Command(
+            OPEN_IMPORTED,
+            "Open its document",
+            FILE,
+            Icons.AutoMirrored.Outlined.OpenInNew,
+            forSelection = true,
+            available = { it.files != null && it.front?.importedFrom() != null },
+        ) { checkNotNull(it.files).request(FileRequest.OpenAt(checkNotNull(it.session.importedFrom()))) },
         Command(SAVE, "Save", FILE, Icons.Outlined.Save, available = { it.canSave() }) { it.save(ask = false) },
         Command(SAVE_AS, "Save as…", FILE, Icons.Outlined.SaveAs, available = { it.canSave() }) { it.save(ask = true) },
         // Every other program's form is written through one dialog (report 296).

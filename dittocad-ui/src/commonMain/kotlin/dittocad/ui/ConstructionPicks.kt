@@ -22,7 +22,10 @@ import dittocad.model.document.PlaneReference
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.evaluation.DatumGeometry
+import dittocad.model.evaluation.cornerAt
+import dittocad.model.evaluation.edgePointAt
 import dittocad.model.evaluation.linkTo
+import dittocad.model.evaluation.point
 import dittocad.viewport.FaceKey
 import kotlin.math.abs
 
@@ -73,6 +76,31 @@ internal object ConstructionPicks {
         else -> session.constructionInputs().takeIf { it.only(points = 2) }?.points?.let { (a, b) -> (a + b) / 2.0 }
     }
 
+    /**
+     * The point midway between the two corners [session] has picked, or at the middle of the one straight edge, linked to
+     * them so it follows them as edits move them (owner report 532); a fixed point where what is picked has no lasting
+     * name, as construction points have not; null where [midpointOf] finds no midpoint.
+     */
+    fun linkedMidpointOf(session: Session): Datum? {
+        val middle = midpointOf(session) ?: return null
+        val bodies = session.evaluation.bodies
+        val part = session.active
+        val ends = when (val picked = session.view.selection) {
+            is Selection.Edges -> picked.edges.single().let { key ->
+                edgePointAt(part, BodyId(key.body), middle, LINKED, bodies)?.copy(along = HALF)?.let(::listOf)
+            }
+            is Selection.Vertices -> picked.vertices.takeIf { it.size == 2 }?.map { key ->
+                cornerAt(part, BodyId(key.body), key.vertex.position, bodies)
+            }?.takeIf { null !in it }?.filterNotNull()
+            else -> null
+        }
+        val linked = ends?.let { Datum.Between(it) }?.takeIf { between ->
+            between.ends.mapNotNull { it.point(bodies) }.takeIf { it.size == between.ends.size }
+                ?.let { points -> (points.fold(Vec3.ZERO, Vec3::plus) / points.size.toDouble() - middle).length <= LINKED } == true
+        }
+        return linked ?: pointAt(middle)
+    }
+
     /** The centre of the one round face or circle or arc edge [session] has picked; null otherwise. */
     fun centreOf(session: Session): Vec3? = when (val picked = session.view.selection) {
         is Selection.Faces -> picked.faces.singleOrNull()?.let(::roundOf)?.centre
@@ -110,6 +138,8 @@ internal object ConstructionPicks {
     // How far, in millimetres, a slanted face's second and third points lie from its corner; how near a line three
     // points lie on it, as a share of their spread.
     private const val STEP = 10.0
+    private const val HALF = 0.5
+    private const val LINKED = 1e-6
     private const val ON_ONE_LINE = 1e-9
     private const val THREE = 3
 }

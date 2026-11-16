@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -157,20 +158,22 @@ class PlacementTest {
     }
 
     @Test
-    fun theViewMenuShowsTheSelectionThroughObjectsOrNotAndKeepsTheChoice() = uiTest {
+    fun theSettingsShowTheSelectionThroughObjectsOrNotAndKeepTheChoice() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
+        workspace.openSettings()
         setContent { App(workspace) }
         assertTrue(session.view.selectionThrough, "the selection shows through at first")
-        onNodeWithTag(VIEW_MENU).performClick()
-        onNodeWithTag("$VIEW_MENU:SELECTION_THROUGH").performClick()
-        assertTrue(!session.view.selectionThrough, "the view menu turns it off")
+        onNodeWithTag("$VIEW_SETTING:SELECTION_THROUGH").performScrollTo().performClick()
+        assertTrue(!session.view.selectionThrough, "Settings turns it off (owner report 499: not the view menu)")
         assertTrue(!checkNotNull(workspace().front).view.selectionThrough, "and that is kept")
         workspace.newDocument()
         assertTrue(!checkNotNull(workspace.front).view.selectionThrough, "a new part takes the choice")
-        onNodeWithTag(VIEW_MENU).performClick()
-        onNodeWithTag("$VIEW_MENU:SELECTION_THROUGH").performClick()
-        assertTrue(checkNotNull(workspace.front).view.selectionThrough, "and on again")
+        val fresh = checkNotNull(workspace.front)
+        workspace.openSettings()
+        waitForIdle()
+        onNodeWithTag("$VIEW_SETTING:SELECTION_THROUGH").performScrollTo().performClick()
+        assertTrue(fresh.view.selectionThrough, "and on again")
     }
 }
 

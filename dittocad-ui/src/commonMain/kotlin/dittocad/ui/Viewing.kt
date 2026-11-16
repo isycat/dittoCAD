@@ -244,9 +244,8 @@ private fun angleOf(definition: String): Double? =
     (evaluateExpression(definition, emptyMap()) as? Checked.Accepted)?.value?.takeIf { it.dimension == Dimension.ANGLE }?.value
 
 /**
- * The eye at the end of the status line: a menu of how the views project the model, the one in use ticked; whether a
- * picked face shows only its significant sizes; what the view turns about, one pill of choices; and a reset of the
- * part's view.
+ * The eye at the end of the status line: a menu of how the views project the model, the one in use ticked; the grid;
+ * and a reset of the part's view. The lasting preferences are in Settings, View (owner report 499).
  */
 @Composable
 fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
@@ -276,37 +275,9 @@ fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
                     open = false
                 }
             }
+            // The preferences kept between runs (which sizes a face shows, what the view turns about, the handles, the
+            // smoothing, the selection through objects) are in Settings, View, not here (owner report 499).
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            val significant = workspace.viewing.faceSizes == FaceSizes.OVERALL
-            Choice("Show only significant sizes", significant, SIGNIFICANT) {
-                workspace.viewing.choose(if (significant) FaceSizes.EVERY_EDGE else FaceSizes.OVERALL, workspace.documents)
-                open = false
-            }
-            OrbitRow(workspace.viewing.orbitAbout) { about ->
-                workspace.viewing.choose(about, workspace.documents)
-                open = false
-            }
-            PillRow(HANDLES_TITLE, HANDLE_SHOWS, workspace.viewing.handleShow, { "$VIEW_MENU:HANDLES:${it.name}" }) { show ->
-                workspace.viewing.choose(show, workspace.documents)
-                open = false
-            }
-            // How the model's edges are smoothed (anti-aliasing), as Settings has it: tried from here on the model.
-            PillRow(
-                SMOOTHING_TITLE,
-                Smoothing.entries.map {
-                    it to it.title
-                },
-                workspace.viewing.smoothing,
-                { "$VIEW_MENU:SMOOTHING:${it.name}" },
-            ) {
-                workspace.viewing.smoothing = it
-                workspace.documents.forEach(workspace.viewing::applyTo)
-            }
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            Choice("Selection through objects", workspace.viewing.selectionThrough, THROUGH_CHOICE) {
-                workspace.viewing.showSelectionThrough(!workspace.viewing.selectionThrough, workspace.documents)
-                open = false
-            }
             Choice("Grid", workspace.viewing.grid, GRID_CHOICE) {
                 workspace.viewing.showGrid(!workspace.viewing.grid, workspace.documents)
                 open = false
@@ -327,18 +298,6 @@ private fun Choice(title: String, chosen: Boolean, name: String, onClick: () -> 
     modifier = Modifier.testTag("$VIEW_MENU:$name"),
     leading = { Box(Modifier.size(MENU_ICON)) { if (chosen) Icon(Icons.Outlined.Check, null, Modifier.size(MENU_ICON)) } },
 )
-
-/** The menu's row for one of several choices: its title, then one pill of the choices, the one in use filled. */
-@Composable
-internal fun <T> PillRow(title: String, options: List<Pair<T, String>>, chosen: T, tag: (T) -> String, choose: (T) -> Unit) {
-    Row(
-        Modifier.height(MENU_ITEM_HEIGHT).padding(start = MENU_ITEM_PADDING + MENU_ICON_SLOT + MENU_TEXT_GAP, end = MENU_ITEM_PADDING),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(title, style = MaterialTheme.typography.bodyMedium)
-        Pills(options, chosen, tag, Modifier.padding(start = MENU_TEXT_GAP), choose)
-    }
-}
 
 /** One pill of [options], the [chosen] one filled, each tagged by [tag]; a click on one [choose]s it. */
 @Composable
@@ -368,11 +327,6 @@ internal fun <T> Pills(options: List<Pair<T, String>>, chosen: T, tag: (T) -> St
     }
 }
 
-/** The orbit row: what the view turns about, as one pill. */
-@Composable
-private fun OrbitRow(chosen: OrbitAbout, choose: (OrbitAbout) -> Unit) =
-    PillRow(ORBIT_TITLE, ORBITS, chosen, { "$VIEW_MENU:${it.name}" }, choose)
-
 /** The view menu's test tag; each choice's is this, a colon and its name. */
 const val VIEW_MENU = "view-menu"
 
@@ -396,17 +350,12 @@ internal val ORBITS = listOf(
     OrbitAbout.SELECTION to "Selection",
     OrbitAbout.CURSOR to "Cursor",
 )
-private const val SIGNIFICANT = "SIGNIFICANT"
 private const val RESET = "RESET"
 private const val GRID_CHOICE = "GRID"
-private const val THROUGH_CHOICE = "SELECTION_THROUGH"
 private const val ORTHO_FACE_ON_CHOICE = "ORTHO_FACE_ON"
 
-// The orbit's pill: its height and each choice's room either side.
+// A pill's height and each choice's room either side.
 private val PILL_HEIGHT = 24.dp
-
-// The room a menu row keeps for its icon, at least, whatever the icon's size.
-private val MENU_ICON_SLOT = 24.dp
 private val PILL_PADDING = 10.dp
 
 private val VIEW_BUTTON = 34.dp

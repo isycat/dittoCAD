@@ -5,9 +5,12 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
@@ -24,7 +27,9 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 
 /**
  * A round beside a face moved that cannot be carried whole, the faces it runs between along its length no longer
@@ -54,6 +59,9 @@ internal interface RoundAnew {
 
         /** The cylinder, torus or other surface [surface] is, where it is written as a B-spline to face its way. */
         val standsFor: Surface get() = surface
+
+        /** Whether [surface] faces the other way from the round as it was: its face then holds the body on its other side. */
+        val turned: Boolean get() = false
 
         /** How far the point of the round nearest [p] goes with it. */
         fun gone(p: Vec3): Vec3
@@ -116,6 +124,8 @@ internal interface RoundAnew {
 private fun touchingAt(mine: Curve, other: Curve, near: Vec3, tolerance: Tolerance): Vec3? = when {
     mine is Circle && other is Line -> alongCircle(mine, other.direction, near, tolerance)
     mine is Line && other is Circle -> alongCircle(other, mine.direction, near, tolerance)?.let { mine.point(mine.parameter(it)) }
+    mine is Ellipse && other is Line -> alongEllipse(mine, other.direction, near, tolerance)
+    mine is Line && other is Ellipse -> alongEllipse(other, mine.direction, near, tolerance)?.let { mine.point(mine.parameter(it)) }
     mine is Circle && other is Circle -> (other.frame.origin - mine.frame.origin).let { apart ->
         val across = apart - mine.frame.z * (apart dot mine.frame.z)
         across.takeIf { it.length > tolerance.linear }?.let { way ->
@@ -123,6 +133,15 @@ private fun touchingAt(mine: Curve, other: Curve, near: Vec3, tolerance: Toleran
         }
     }
     else -> null
+}
+
+/** The point of [ellipse] nearest [near] whose way round it is [way]'s, or none where [way] runs out of its plane to [tolerance]. */
+private fun alongEllipse(ellipse: Ellipse, way: Vec3, near: Vec3, tolerance: Tolerance): Vec3? {
+    val (across, up) = (way dot ellipse.frame.x) to (way dot ellipse.frame.y)
+    if (across * across + up * up <= tolerance.angular * tolerance.angular) return null
+    // Its way at t, (−a sin t, b cos t), lies along (across, up) where tan t = −b·across / (a·up).
+    val t = atan2(-ellipse.minor * across, ellipse.major * up)
+    return listOf(t, t + PI).map(ellipse::point).minBy { it.distanceTo(near) }
 }
 
 /** The point of [circle] nearest [near] whose way round it is [way]'s, or none where [way] runs out of its plane to [tolerance]. */
@@ -148,6 +167,7 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
     private val radius: Double = when (val surface = round.surface) {
         is Torus -> surface.minor
         is Cylinder -> surface.radius
+        is Pipe -> surface.radius
         // A file's round written as a B-spline is rolled at the radius it bends at across its length.
         is BSplineSurface -> 1.0 / abs(surface.bending(middle).sharpest)
         else -> notBuilt(
@@ -203,16 +223,21 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
                 // A file's round is made anew as the cylinder or torus it stands for.
                 was is BSplineSurface && spine is Line -> Cylinder(Frame.fromZ(at, spine.direction), radius)
                 was is BSplineSurface && spine is Circle -> Torus(spine.frame, spine.radius, radius)
+                // Between a flat face and a cylinder it is not square to, the middle line is an ellipse: a ball rolled
+                // along it sweeps a pipe, as a rolling-ball fillet's does.
+                spine is Ellipse -> Pipe(spine, radius, placing.surfaceOf(sides.first.first()), -PI)
                 else -> notBuilt(
                     "a round whose middle line becomes a ${spine::class.simpleName} of another kind or axis is not made anew yet",
                 )
             }
         }
 
+        override val turned: Boolean = standsFor is Pipe && !outward(round.surface, standsFor)
+
         // A round that faces in toward its middle line, as a file's B-spline may, is written as a B-spline facing so.
         override val surface: Surface = standsFor.let { made ->
             when {
-                round.surface !is BSplineSurface || outward(round.surface, made) -> made
+                round.surface !is BSplineSurface || outward(round.surface, made) || turned -> made
                 made is Cylinder -> made.written(middle + gone(middle), -reach, reach, false)
                 made is Torus -> made.written(middle + gone(middle), false)
                 else -> notBuilt("a round that faces in toward its middle line is not made anew as a ${made::class.simpleName} yet")
@@ -229,7 +254,7 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
         private val reach: Double
             get() = round.edges.flatMap { listOf(it.start, it.end).map(it.curve::point) }.maxOf { it.distanceTo(centre) } * 2.0
 
-        override val distance: Double = -surface.signedDistance(middle) * if (round.forward) 1.0 else -1.0
+        override val distance: Double = -surface.signedDistance(middle) * if (round.forward != turned) 1.0 else -1.0
 
         override fun gone(p: Vec3): Vec3 = listOf(sides.first, sides.second).map { placing.gone(it.first(), p) }.maxBy { it.length }
 
@@ -279,15 +304,19 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
                 notBuilt("a round made anew beside ${beside.name}, which it ran smoothly into, is not built yet")
             }
             val ran = edge.curve.derivative((edge.start + edge.end) / 2)
-            val turned = { curve: Curve -> (curve.derivative(curve.parameter(edge.midpoint)) dot ran) < 0.0 }
+            val backward = { curve: Curve -> (curve.derivative(curve.parameter(edge.midpoint)) dot ran) < 0.0 }
             return when (spine) {
-                is Line -> Line(foot, spine.direction).let { if (turned(it)) Line(foot, spine.direction * -1.0) else it }
+                is Line -> Line(foot, spine.direction).let { if (backward(it)) Line(foot, spine.direction * -1.0) else it }
                 is Circle -> {
                     val centred = spine.frame.origin + spine.frame.z * ((foot - spine.frame.origin) dot spine.frame.z)
                     val frame = spine.frame.copy(origin = centred)
                     Circle(frame, foot.distanceTo(centred)).let {
-                        if (turned(it)) Circle(Frame(centred, frame.x, frame.y * -1.0), it.radius) else it
+                        if (backward(it)) Circle(Frame(centred, frame.x, frame.y * -1.0), it.radius) else it
                     }
+                }
+                is Ellipse -> ContactCurve(spine, on).let { forward ->
+                    val reversed = Ellipse(spine.frame.copy(y = spine.frame.y * -1.0), spine.major, spine.minor)
+                    if (backward(forward)) ContactCurve(reversed, on) else forward
                 }
                 else -> notBuilt("a round made anew along a ${spine::class.simpleName} is not built yet")
             }

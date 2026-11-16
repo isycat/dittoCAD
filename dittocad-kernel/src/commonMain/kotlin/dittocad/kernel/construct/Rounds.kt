@@ -273,7 +273,40 @@ object Rounds {
      * is refused, saying which.
      */
     fun remove(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
-        removed(body, chainsOf(withSwept(body, tolerance), faces).flatten(), tolerance)
+        val all = withSwept(body, tolerance)
+        val asked = chainsOf(all, faces).flatten()
+        // A fillet laid over another comes off before it, as it was put on after it: the one under it is then whole again.
+        val first = laterThan(all, asked).flatMapTo(HashSet()) { it.chain + it.face }
+        val over = asked.filter { it.face in first }
+        if (over.isEmpty() || over.size == asked.size) {
+            removed(body, asked, tolerance)
+        } else {
+            remove(removed(body, over, tolerance), asked.mapTo(HashSet()) { it.face } - first, tolerance).orFail()
+        }
+    }
+
+    /**
+     * The fillets named [faces], each with its chain, and with them every fillet made after one of them that lies over
+     * it, and so on up; empty where none lies over them, or one of [faces] is no fillet. A fillet under another cannot
+     * come off alone and leave the later one as it is: that one rounds an edge of it.
+     */
+    fun withLater(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Set<FaceName> {
+        val all = withSwept(body, tolerance)
+        val asked = all.filter { round -> faces.any { it == round.face || it in round.chain } }
+        if (faces.any { name -> asked.none { name == it.face || name in it.chain } }) return emptySet()
+        val chained = { a: Round, b: Round -> a.face == b.face || a.face in b.chain || b.face in a.chain }
+        val whole = { rounds: List<Round> -> all.filter { round -> rounds.any { chained(it, round) } } }
+        val grown = generateSequence(whole(asked)) { held -> whole(held + laterThan(all, held)).takeIf { it.size > held.size } }.last()
+        return if (grown.size > whole(asked).size) grown.flatMapTo(HashSet()) { it.chain + it.face } else emptySet()
+    }
+
+    /**
+     * Those of [all] laid over one of [under]: a fillet rounds an edge of one made before it, and so has it for a
+     * side, while the earlier one, made when that edge was not there, does not have the later one for a side of its own.
+     */
+    private fun laterThan(all: List<Round>, under: List<Round>): List<Round> {
+        val sidesOf = under.associate { it.face to it.sides.first + it.sides.second }
+        return all.filter { round -> (round.sides.first + round.sides.second).any { side -> sidesOf[side]?.contains(round.face) == false } }
     }
 
     /** Those of [rounds] named [faces], each as the rounds of its whole chain; a face that is no fillet is refused. */

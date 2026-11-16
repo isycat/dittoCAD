@@ -1,6 +1,8 @@
 package dittocad.ui
 
 import dittocad.code.ControlValue
+import dittocad.code.parseMaths
+import dittocad.code.readNames
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
@@ -190,11 +192,24 @@ internal fun sameRadius(a: Annotation, b: Annotation.Radius): Boolean {
     return abs(one - other) <= SAME * maxOf(1.0, other)
 }
 
-/** Sets the number [size] stands for, of extrusion [feature], or the literal of code volume [feature]'s script, to [expression]. */
+/**
+ * Sets the number [size] stands for, of extrusion [feature], or the literal of code volume [feature]'s script, to
+ * [expression]. Where the number is a parameter and a plain value is typed, the link is kept: the parameter is set,
+ * where [feature] alone reads it; else the number is set and the heads-up place says it no longer follows it.
+ */
 internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, expression: String) {
     size.drive?.let { drive ->
         drivenSetting(drive, expression)?.let { setControl(feature, drive.control.id, it) }
         return
+    }
+    val parameter = size.expression.trim().takeIf { name -> part.parameters.any { it.name == name } }
+    val plain = parseMaths(expression).valueOrNull()?.readNames()?.isEmpty() == true
+    if (parameter != null && plain) {
+        if (evaluation.owns(feature, parameter, part)) {
+            setParameter(parameter, expression)
+            return
+        }
+        view.announce("${size.label} no longer follows $parameter")
     }
     update(feature) {
         val target = HandleName.ORIGIN.indexOf(size.label).takeIf { it >= 0 }?.let(Target::Origin)

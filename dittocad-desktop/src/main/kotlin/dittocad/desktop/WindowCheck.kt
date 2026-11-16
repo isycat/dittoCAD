@@ -238,9 +238,13 @@ private class WindowRun(
     /**
      * Turns the view by a drag from near [at] and waits for it to be presented. The drag starts where no handle is: a
      * press on a handle, as a picked face shows one where it was picked, takes hold of the handle and turns nothing, so
-     * nothing new is presented and the check read it as a view that had stopped (report 398). The view must have turned.
+     * nothing new is presented and the check read it as a view that had stopped (report 398), as a press on a part picked
+     * whole drags the part. The view must have turned.
      */
     private fun orbit(session: Session, at: Pair<Int, Int>) {
+        // A part picked whole is dragged by a press on it, as joints let it move, not orbited round: a document of parts
+        // opens looked at whole and the click before picked one, so nothing is picked when the view is turned.
+        onWindowThread { session.view.select(Selection.Empty) }
         val from = (0..CLICK_RINGS).map { at.first + it * CLICK_GRID to at.second + it * CLICK_GRID }.firstOrNull { point ->
             mouse(MouseEvent.MOUSE_MOVED, point, 0)
             answers("pointing at $point on $name")

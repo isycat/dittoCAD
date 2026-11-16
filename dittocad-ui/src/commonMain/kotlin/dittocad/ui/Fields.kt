@@ -248,7 +248,7 @@ fun nameAt(text: String, at: Int): String? = NAME.findAll(text).firstOrNull { at
 internal val NAME = Regex("""[A-Za-z_][A-Za-z0-9_]*""")
 
 // Every field is this tall at least, with its text this far in from its sides.
-private val FIELD_HEIGHT = 30.dp
+internal val FIELD_HEIGHT = 30.dp
 internal val FIELD_INSET = 8.dp
 
 /** Whether what is typed in a field can be taken, and what it comes to. */
@@ -458,5 +458,7 @@ fun <T> Choice(
 
 /** The width of the labels before fields and choices, so they line up down a panel. */
 val LABEL_WIDTH = 84.dp
-internal val CHOICE_HEIGHT = 28.dp
+
+// As tall as a field, so a row of choices and a row with a field take the same room down a panel (owner report 472).
+internal val CHOICE_HEIGHT = FIELD_HEIGHT
 private val CHOICE_ICON = 18.dp

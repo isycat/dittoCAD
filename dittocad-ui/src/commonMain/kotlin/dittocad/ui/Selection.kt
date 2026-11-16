@@ -12,6 +12,7 @@ import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.AssemblyId
 import dittocad.model.document.BlendFeature
@@ -133,15 +134,42 @@ private fun highlightedFacesOf(session: Session, selection: Selection): List<Fac
     }
 }
 
-/** Points that span what [selection] picks as [session]'s view shows it: its faces' meshes, its edges' bounds, its vertices. */
-fun pickedPoints(session: Session, selection: Selection): List<Vec3> {
+/**
+ * The box about what [selection] picks as [session]'s view shows it: its faces' meshes, its edges, its vertices; null
+ * where it picks nothing drawn. Asked each frame the view turns about the selection: worked out once for the scene, the
+ * part and the selection as they are, each face's mesh found by its index and read in one pass, never every point
+ * boxed alone (a Wabeco body picked was a million of them each frame).
+ */
+fun pickedBounds(session: Session, selection: Selection): Aabb? {
+    val key = Triple(session.view.shown, session.part, selection)
+    session.view.boundsLast?.takeIf { it.first == key }?.let { return it.second }
+    return pickedBoundsOf(session, selection).also { session.view.boundsLast = key to it }
+}
+
+private fun pickedBoundsOf(session: Session, selection: Selection): Aabb? {
     val picks = selection.picks
-    return picks.edges.flatMap { listOf(it.edge.bounds.min, it.edge.bounds.max) } + picks.vertices.map { it.vertex.position } +
-        highlightedFaces(session, selection).flatMap { key ->
-            session.view.shown.bodies.firstOrNull {
-                it.id == key.body
-            }?.mesh?.faces?.firstOrNull { it.face == key.face }?.positions.orEmpty()
-        }
+    val scene = session.view.shown
+    val faces = highlightedFaces(session, selection).mapNotNull { key ->
+        val mesh = scene.body(key.body)?.mesh ?: return@mapNotNull null
+        mesh.faceIndex[key.face]?.let { mesh.faces[it].positions }?.takeIf { it.isNotEmpty() }?.let(::boundsOf)
+    }
+    val vertices = picks.vertices.map { Aabb(it.vertex.position, it.vertex.position) }
+    return (picks.edges.map { it.edge.bounds } + vertices + faces).reduceOrNull(Aabb::union)
+}
+
+/** The box about [points], in one pass over them. */
+private fun boundsOf(points: List<Vec3>): Aabb {
+    var (lowX, lowY, lowZ) = Triple(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY)
+    var (highX, highY, highZ) = Triple(Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY)
+    for (point in points) {
+        lowX = minOf(lowX, point.x)
+        lowY = minOf(lowY, point.y)
+        lowZ = minOf(lowZ, point.z)
+        highX = maxOf(highX, point.x)
+        highY = maxOf(highY, point.y)
+        highZ = maxOf(highZ, point.z)
+    }
+    return Aabb(Vec3(lowX, lowY, lowZ), Vec3(highX, highY, highZ))
 }
 
 /** The feature the inspector shows for [selection]: the one picked, the one that made a picked face, or a body's maker. */

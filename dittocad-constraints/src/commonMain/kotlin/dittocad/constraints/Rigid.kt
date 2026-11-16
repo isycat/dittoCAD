@@ -124,6 +124,7 @@ private fun Relation.onto(onto: (Reference) -> Reference): Relation {
         is Relation.Concentric -> copy(a = axis(a), b = axis(b))
         is Relation.Parallel -> copy(a = axis(a), b = axis(b))
         is Relation.Distance -> copy(a = point(a), b = point(b))
+        is Relation.Coincident -> copy(a = point(a), b = point(b))
         is Relation.Tangent -> copy(a = plane(a), b = axis(b))
         is Relation.Fixed -> copy(a = point(a), b = point(b))
         is Relation.Offset -> copy(a = plane(a), b = point(b))

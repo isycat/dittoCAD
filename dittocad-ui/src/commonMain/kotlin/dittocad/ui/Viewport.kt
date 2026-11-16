@@ -1096,7 +1096,7 @@ private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> =
         val values = session.evaluation.parameters.inScope
         handlesOf(it, values, session.evaluation.sketches, session.view.camera.right, session.sweptBy(feature), scope) { sketch ->
             sketchOf(session, sketch)
-        } + ballHandlesOf(it, values, session.view.camera.right, scope) +
+        } + ballHandlesOf(it, values, clearOfAxes(session.view.camera), scope) +
             madeHandlesOf(it, values, session.view.shown, session.evaluation.turnOf(feature), session.evaluation.pathLengthOf(feature))
     }.orEmpty() + session.scriptHandlesOf(feature) + session.codeFaceHandlesOf(feature)
 

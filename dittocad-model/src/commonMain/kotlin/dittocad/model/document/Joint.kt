@@ -56,6 +56,10 @@ enum class JointKind(val word: String, val sized: Boolean = false, val length: B
     @SerialName("concentric")
     CONCENTRIC("concentric"),
 
+    /** Two round balls' centres, or origins, at one place, free to turn every way about it: a ball joint. */
+    @SerialName("ball")
+    BALL("ball"),
+
     /** Two faces' planes or axes running the same way. */
     @SerialName("parallel")
     PARALLEL("parallel"),

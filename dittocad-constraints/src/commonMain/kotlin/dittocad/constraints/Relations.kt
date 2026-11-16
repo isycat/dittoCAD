@@ -81,6 +81,12 @@ sealed interface Relation {
         override val references get() = listOf(a, b)
     }
 
+    /** Two points held at one place, free to turn about it: a ball in its socket. */
+    data class Coincident(val a: Reference.Point, val b: Reference.Point) : Relation {
+        override val label get() = "coincident ${a.part} and ${b.part}"
+        override val references get() = listOf(a, b)
+    }
+
     data class Distance(val a: Reference.Point, val b: Reference.Point, val distance: Double) : Relation {
         override val label get() = "distance ${Notation.DEFAULT.length(distance)} between ${a.part} and ${b.part}"
         override val references get() = listOf(a, b)

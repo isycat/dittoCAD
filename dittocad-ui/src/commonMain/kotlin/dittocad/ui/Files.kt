@@ -147,6 +147,12 @@ sealed interface FileRequest {
     /** A DXF drawing the user picks, its curves added to [session]'s sketch [sketch]. */
     data class ImportSketch(val session: Session, val sketch: FeatureId) : FileRequest
 
+    /** A dittoCAD document the user picks, its parts imported into [session] kept linked to it (report 516). */
+    data class ImportDocument(val session: Session) : FileRequest
+
+    /** [session]'s parts imported from other documents made again as those documents now make them (report 516). */
+    data class RefreshImports(val session: Session) : FileRequest
+
     /** [session]'s sketch [sketch], as solved, saved as a DXF drawing where the user chooses. */
     data class ExportSketch(val session: Session, val sketch: FeatureId) : FileRequest
 
@@ -219,6 +225,8 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
                     workspace.close(Tab.Part(request.session))
                 }
                 is FileRequest.ImportSketch -> importSketch(request.session, request.sketch)
+                is FileRequest.ImportDocument -> importDocument(request.session)
+                is FileRequest.RefreshImports -> refreshImports(request.session)
                 is FileRequest.ExportSketch -> exportSketch(request.session, request.sketch)
                 is FileRequest.ExportDrawing -> exportDrawing(request)
             }
@@ -310,6 +318,31 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         val read = readDxf(picked.text, picked.name, current)
         session.editSketch(sketch) { read.sketch }
         read.notice?.let { workspace.notices.notify(workspace.shown, Notice("${picked.name}: $it", failed = false)) }
+    }
+
+    private suspend fun importDocument(session: Session) {
+        val picked = files.pick() ?: return
+        val why = when {
+            picked.place == null -> "has no place this dittoCAD can find again, to stay linked to"
+            picked.form != FileForm.PART -> "is no dittoCAD document: open it, or import it as a solid"
+            picked.place == session.place -> "is this document: a document cannot import itself"
+            else -> null
+        }
+        why?.let { throw FileFailure("${picked.name} $it") }
+        session.importDocument(checkNotNull(picked.place), picked.name, DocumentFormat.decode(picked.text))
+    }
+
+    private suspend fun refreshImports(session: Session) {
+        val placed = files as? PlacedFiles ?: return
+        val gone = session.importedFiles().flatMap { file ->
+            session.refreshImportsFrom(file, DocumentFormat.decode(placed.read(file).text))
+        }
+        if (gone.isNotEmpty()) {
+            workspace.notices.notify(
+                workspace.shown,
+                Notice("No longer in their documents, left as they were: ${gone.joinToString()}", failed = false),
+            )
+        }
     }
 
     private suspend fun exportSketch(session: Session, sketch: FeatureId) {

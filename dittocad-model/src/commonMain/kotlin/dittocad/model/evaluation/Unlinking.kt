@@ -72,6 +72,10 @@ private fun frozenDatum(definition: ConstructionFeature, feature: FeatureId, eva
             val point = listOf(line.origin.x, line.origin.y, line.origin.z)
             definition.copy(datum = Datum.FixedLine(point, listOf(direction.x, direction.y, direction.z), datum.runs, datum.link))
         }
+        // A point between places on the model stays where it last lay.
+        is Datum.Between -> (evaluation.datums[feature] as? DatumGeometry.Point)?.let { point ->
+            definition.copy(datum = Datum.Point(listOf(point.at.x, point.at.y, point.at.z).map { "$it mm" }))
+        }
         else -> null
     }
 

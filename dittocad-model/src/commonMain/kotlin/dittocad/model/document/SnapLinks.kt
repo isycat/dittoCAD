@@ -38,10 +38,13 @@ sealed interface HandleOwner {
 sealed interface Anchor {
     val part: PartId
 
+    /** The faces it is found by. */
+    val faces: List<FaceLink>
+
     /** The corner where [faces] meet; of several, the one nearest [near], where it was snapped to. */
     @Serializable
     @SerialName("corner")
-    data class Corner(override val part: PartId, val faces: List<FaceLink>, val near: List<Double>) : Anchor
+    data class Corner(override val part: PartId, override val faces: List<FaceLink>, val near: List<Double>) : Anchor
 
     /**
      * The point [along] the edge two faces [faces] share, as a share of its length from its start; of the pieces a cut
@@ -49,17 +52,21 @@ sealed interface Anchor {
      */
     @Serializable
     @SerialName("edge")
-    data class OnEdge(override val part: PartId, val faces: List<FaceLink>, val along: Double, val near: List<Double>) : Anchor
+    data class OnEdge(override val part: PartId, override val faces: List<FaceLink>, val along: Double, val near: List<Double>) : Anchor
 
     /** The point of [face] at [at], its surface's two parameters there. */
     @Serializable
     @SerialName("face")
-    data class OnFace(override val part: PartId, val face: FaceLink, val at: List<Double>) : Anchor
+    data class OnFace(override val part: PartId, val face: FaceLink, val at: List<Double>) : Anchor {
+        override val faces: List<FaceLink> get() = listOf(face)
+    }
 
     /** The point [at], in millimetres, on the principal plane [plane], which never moves. */
     @Serializable
     @SerialName("plane")
-    data class OnPlane(override val part: PartId, val plane: SketchPlane, val at: List<Double>) : Anchor
+    data class OnPlane(override val part: PartId, val plane: SketchPlane, val at: List<Double>) : Anchor {
+        override val faces: List<FaceLink> get() = emptyList()
+    }
 }
 
 /** The document with [link] made: one already made for any of the same numbers, an arrow of its handle, is replaced. */

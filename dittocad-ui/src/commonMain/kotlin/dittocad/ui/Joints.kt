@@ -3,6 +3,7 @@ package dittocad.ui
 import dittocad.constraints.Motion
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
@@ -40,7 +41,7 @@ internal fun Session.facesToJoin(): Pair<PartFace, PartFace>? {
 
 /**
  * Two parts picked whole are held as one at their origins, their axes running the same way. Else joins the two picked faces as their shapes suggest: two flat faces mated, against each other; two round faces on
- * one axis; a round face resting on a flat one; any other two running the same way. The parts are placed so it holds at once, the first part staying put;
+ * one axis; two balls at one centre; a round face resting on a flat one; any other two running the same way. The parts are placed so it holds at once, the first part staying put;
  * where it cannot hold, it is not kept and why is said.
  */
 internal fun Session.join() {
@@ -54,6 +55,7 @@ internal fun Session.join() {
     val holds = when {
         faces.all { it.face.surface is Plane } -> JointKind.MATE
         faces.all { it.face.surface is Cylinder } -> JointKind.CONCENTRIC
+        faces.all { it.face.surface is Sphere } -> JointKind.BALL
         faces.any { it.face.surface is Plane } && faces.any { it.face.surface is Cylinder } -> JointKind.TANGENT
         else -> JointKind.PARALLEL
     }

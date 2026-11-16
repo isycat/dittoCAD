@@ -4,6 +4,7 @@ import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Heals
+import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Plane
@@ -15,6 +16,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -244,5 +246,41 @@ class HealsTest {
             assertNear(sharp.properties.volume, checkedProperties(left).volume, 1e-9, "the wall sharp again, blocks at $blocks:")
             assertEquals(sharp.faces.size, left.faces.size, "blocks at $blocks: ${left.faces.map { it.name.value }}")
         }
+    }
+
+    /**
+     * A fillet with a later one laid over its end, as a block's rounded upright under the round of its top's rim: the
+     * later one rounds an edge of it, and the two are told apart by that, the earlier one rounding no edge of the later.
+     * Deleted together the later one comes off first, as it went on last, and the earlier one then (owner report 425,
+     * the door stop's radius 1 fillets under its radius 4 ones). The later one still comes off alone.
+     */
+    @Test
+    fun aFilletUnderALaterOneComesOffWithIt() {
+        val block = Solids.box(Vec3(40.0, 30.0, 20.0), "block").orThrow()
+        val uprights = block.edges.filter { edge -> abs(edge.curve.derivative(edge.start).normalized().z) > UPRIGHT }
+        val cornered = Blends.fillet(block, uprights, 6.0, "corner").orThrow()
+        val rimmed = Blends.fillet(cornered, cornered.faces.single { it.name == FaceName("block.top") }.edges, 2.0, "rim").orThrow()
+        val rim = rimmed.faces.filter { it.name.value.startsWith("rim") }.map { it.name }.toSet()
+        val corners = rimmed.faces.filter { it.name.value.startsWith("corner") }
+        assertEquals(uprights.size, corners.size, "the uprights' fillets: ${rimmed.faces.map { it.name.value }}")
+
+        assertEquals(emptySet(), Rounds.withLater(rimmed, setOf(rim.first())), "nothing lies over the rim's fillet")
+        val unrimmed = Heals.deleteFaces(rimmed, setOf(rim.first())).orThrow()
+        assertNear(cornered.properties.volume, checkedProperties(unrimmed).volume, 1e-9, "the later fillet off alone:")
+
+        corners.forEach { corner ->
+            val both = Rounds.withLater(rimmed, setOf(corner.name))
+            assertEquals(rim + corner.name, both, "${corner.name} with the rim's fillet over its end")
+            val left = Heals.deleteFaces(rimmed, both).orThrow()
+            val others = uprights.filter { edge -> edge.midpoint.distanceTo(corner.bounds.center) > NEAR }
+            val sharp = Blends.fillet(block, others, 6.0, "corner").orThrow()
+            assertNear(sharp.properties.volume, checkedProperties(left).volume, 1e-9, "without ${corner.name} and the rim's fillet:")
+            assertEquals(sharp.faces.map { it.name }.toSet(), left.faces.map { it.name }.toSet(), "the faces left")
+        }
+    }
+
+    private companion object {
+        const val UPRIGHT = 0.5
+        const val NEAR = 10.0
     }
 }

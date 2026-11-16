@@ -16,7 +16,10 @@ import kotlin.test.assertNull
 class SelectingFaceFreezesNothingTest {
     // What was asked to be worked out aside, run only when the test says.
     private val aside = ArrayDeque<() -> Unit>()
-    private val reach = FaceReach { work, done -> aside.addLast { done(work()) } }
+
+    // What is picked: the same until a test picks anew.
+    private var picked: Any = Any()
+    private val reach = FaceReach({ picked }) { work, done -> aside.addLast { done(work()) } }
 
     @Test
     fun aFacesReachIsWorkedOutAsideOnceAndReadWhenItComes() {
@@ -51,5 +54,36 @@ class SelectingFaceFreezesNothingTest {
         aside.removeFirst()()
         val atPress = reach.of(box, top, 0.0, held = false)
         assertEquals(atPress, reach.of(taller, top, 5.0, held = true), "the drag's own steps change nothing it stops at")
+    }
+
+    @Test
+    fun aNewPickDropsTheWorkForTheFacesOfTheOneBefore() {
+        val box = Solids.box(Vec3(40.0, 30.0, 20.0), "b", Frame.WORLD).orThrow()
+        val (top, bottom) = box.faces.maxBy { it.bounds.center.z }.name to box.faces.minBy { it.bounds.center.z }.name
+        reach.of(box, top, 0.0, held = false)
+        picked = Any()
+        reach.of(box, bottom, 0.0, held = false)
+        aside.removeFirst()()
+        assertEquals(1, aside.size, "the top's trials dropped as the bottom was picked, not worked out again")
+        aside.removeFirst()()
+        assertNotNull(reach.of(box, bottom, 0.0, held = false))
+        picked = Any()
+        assertNull(reach.of(box, top, 0.0, held = false), "the top asked for again as it is picked again")
+        aside.removeFirst()()
+        assertNotNull(reach.of(box, top, 0.0, held = false))
+    }
+
+    @Test
+    fun facesAskedForUnderOnePickAreAllWorkedOut() {
+        val box = Solids.box(Vec3(40.0, 30.0, 20.0), "b", Frame.WORLD).orThrow()
+        val (top, bottom) = box.faces.maxBy { it.bounds.center.z }.name to box.faces.minBy { it.bounds.center.z }.name
+        repeat(3) {
+            reach.of(box, top, 0.0, held = false)
+            reach.of(box, bottom, 0.0, held = false)
+        }
+        assertEquals(2, aside.size, "each asked for once, however the window asks between them")
+        repeat(2) { aside.removeFirst()() }
+        assertNotNull(reach.of(box, top, 0.0, held = false))
+        assertNotNull(reach.of(box, bottom, 0.0, held = false))
     }
 }

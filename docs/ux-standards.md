@@ -34,6 +34,10 @@ planes, lines and points. It is not a history of things done to that stuff.
 - **What must be a parameter.** Where a thing is placed, turned or sized (its placement, its axis, its distance), what
   it is made of, what it is linked to, and any change to those: these live on the element they belong to and are
   edited in its inspector. A move is the element's placement changing; a delete is the element going.
+- **A value typed keeps its link.** A plain value typed into a size a named parameter drives, in its arrow's field or
+  the inspector, sets that parameter where the element alone reads it, so the link stays. Where others read it too,
+  it stays as it is and the element's own number is set; the heads-up place then says the size no longer follows it.
+  Nothing drops a link silently.
 - **The set of element kinds is closed.** The kinds an element can be are pinned by `ElementKindsTest`
   (dittocad-model): exactly the kinds of 2026-11-15, which the owner confirmed were all fine. Adding a kind fails that
   test until the owner has agreed to it and it is listed here, under [Element kinds](#element-kinds), with the reason
@@ -166,7 +170,7 @@ menu when they are.
 | Rectangle (sketch) | Rectangle from 2 corners; Centre rectangle (a construction diagonal's middle held on the centre) |
 | Circle (sketch) | Circle by centre and radius; Circle from 2 points (across it); Circle from 3 points (on it) |
 | Arc (sketch) | Arc by centre; Arc from 3 points (its ends, then a point it passes through) |
-| Point | Point at vertex; Point at midpoint (of 2 points or a straight edge); Point at centre (of a round face, circle or arc); Point at centroid (of 3 or more points, or of faces); Point where line meets plane; Point where 3 planes meet; *Point along edge* |
+| Point | Point at vertex; Point at midpoint (of 2 points or a straight edge; between corners or on an edge it is linked to them and follows them, unlink fixes it where it lies); Point at centre (of a round face, circle or arc); Point at centroid (of 3 or more points, or of faces); Point where line meets plane; Point where 3 planes meet; *Point along edge* |
 
 Wherever a way reads a point, a vertex and a construction point are the same to it, in any mix; a straight edge and a
 construction line are the same line; a flat face and a construction plane are the same plane.
@@ -387,6 +391,14 @@ Already built, each held by its test:
   links: UnlinkChoiceTest (owner, 2026-11-16). Ungroup is Ctrl+Alt+G: GroupCommandsTest. A pattern's copies are its
   links: Unlink on a copy's volume makes it a feature of its own at once, standing where it stood, and on the pattern
   lists its copies: CopyUnlinkTest.
+- A row of the elements panel shows an eye only where it holds something of its own to hide; a hold between faces
+  leads to the faces it holds, and an edit of faces another feature made leads to the volumes it edits (report 473):
+  RowEndsTest. The inspector's rows step evenly, a row of choices as tall as a row with a field (report 472):
+  InspectorSpacingTest.
+- The view menu (the eye at the status line's end) holds only how the view looks now: the projection, ortho when
+  face-on, the grid and Reset view. A preference kept between runs (which sizes a face shows, what the view orbits
+  about, when handles show, edge smoothing, selection through objects) is in Settings, View, and not in the menu
+  (report 499): WindowContentTest, ViewSettingsTest.
 - F12 (Report a bug) takes a screenshot of the window's own pixels, before anything opens over it, then a dialog shows
   it to crop by a drag (a click keeps all of it) with the description field already taking the keys; Ctrl+Enter saves,
   Escape closes. The report goes in a numbered folder where Settings, Bug reports, says, and a notice names it:
@@ -513,6 +525,8 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | fillet across elements | Duplicate, Delete, Suppress, Frame selection, Edit, Rename, Group into a new element, Hide, Isolate, Fillet, Chamfer, Shell, Cut, Pattern, Mirror, Move up, Move, Rotate, Scale, Separate by element |
 | part | Duplicate, Frame selection, Rename, Hide, Isolate, Copy as instance, Move, Rotate, Cut, Scale |
 | assembly | Frame selection, Rename, Hide, Isolate, Copy as instance |
+
+A part imported from another document, or an assembly of them (report 516), offers what a part or an assembly does, and Open its document. Its row is marked with the open-in-new mark, which opens its document, and so does its inspector's title, "Imported from …". Only its name, its place and its parameters change here.
 
 Measures are not actions: the distance between two points, or along an edge, shows on the model as a size, typed into
 to set it (PickedSpans).

@@ -110,7 +110,7 @@ object HoldTools {
                 session.pickedPoints().singleOrNull()?.let(ConstructionPicks::pointAt)
             },
             Way(Commands.POINT_AT_MIDPOINT, "Point at &midpoint", POINT_BASE) {
-                ConstructionPicks.midpointOf(it)?.let(ConstructionPicks::pointAt)
+                ConstructionPicks.linkedMidpointOf(it)
             },
             Way(Commands.POINT_AT_CENTRE, "Point at &centre", POINT_BASE) {
                 ConstructionPicks.centreOf(it)?.let(ConstructionPicks::pointAt)

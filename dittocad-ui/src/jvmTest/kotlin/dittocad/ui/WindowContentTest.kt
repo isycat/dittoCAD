@@ -408,22 +408,14 @@ class WindowContentTest {
         assertEquals(Projection.ORTHOGRAPHIC, session.view.camera.projection, "framing keeps the choice")
         workspace.newDocument()
         assertEquals(Projection.ORTHOGRAPHIC, checkNotNull(workspace.front).view.camera.projection, "a new part takes the choice")
-        assertEquals(FaceSizes.OVERALL, session.view.faceSizes, "a face shows its overall sizes at first")
+        // The lasting preferences are in Settings, View, not in the eye's menu (owner report 499).
         onNodeWithTag(VIEW_MENU).performClick()
-        onNodeWithText("Show only significant sizes").assertExists()
-        onNodeWithTag("$VIEW_MENU:SIGNIFICANT").performClick()
-        assertEquals(FaceSizes.EVERY_EDGE, session.view.faceSizes, "one item toggles the sizes")
-        onNodeWithTag(VIEW_MENU).performClick()
-        onNodeWithText("Orbit around").assertExists()
-        listOf("View", "Selection", "Cursor").forEach { onNodeWithText(it).assertExists() }
-        onNodeWithTag("$VIEW_MENU:${OrbitAbout.CURSOR.name}").performClick()
-        assertEquals(OrbitAbout.CURSOR, session.view.orbitAbout, "one row chooses what the view turns about")
+        listOf("Show only significant sizes", "Orbit around", "Handles", "Smooth edges", "Selection through objects")
+            .forEach { onNodeWithText(it).assertDoesNotExist() }
+        onNodeWithTag("$VIEW_MENU:GRID").assertExists()
         val next = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
         assertEquals(Projection.ORTHOGRAPHIC, checkNotNull(next.front).view.camera.projection, "the choice is kept between runs")
-        assertEquals(FaceSizes.EVERY_EDGE, checkNotNull(next.front).view.faceSizes, "and so is which sizes a face shows")
-        assertEquals(OrbitAbout.CURSOR, checkNotNull(next.front).view.orbitAbout, "and what the view turns about")
         assertTrue(session.view.grid, "the grid shows at first")
-        onNodeWithTag(VIEW_MENU).performClick()
         onNodeWithTag("$VIEW_MENU:GRID").performClick()
         assertTrue(!session.view.grid, "the eye menu hides it")
         assertTrue(

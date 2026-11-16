@@ -109,10 +109,7 @@ internal fun Surface.curvatureBound(p: Vec3, reach: Double): Double = when (this
     is Ruled -> notCrossable()
     is SetbackPatch -> notCrossable()
     is BSplineSurface -> bends.bound(p, reach)
-    // Moved along its normal, each way it bends round a centre that much nearer or farther.
-    is OffsetSurface -> base.curvatureBound(p, reach + abs(distance)).let { bend ->
-        if (bend * abs(distance) < 1.0) bend / (1.0 - bend * abs(distance)) else Double.POSITIVE_INFINITY
-    }
+    is OffsetSurface -> bends.bound(p, reach)
 }
 
 /**

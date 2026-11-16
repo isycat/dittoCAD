@@ -8,6 +8,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * The points [distance] along the natural normal of [base] from each of its points, on the base's own parameters: a
@@ -109,15 +110,40 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
     /** -1 where the offset's derivatives cross against the base's normal, past a centre of curvature one way, else 1. */
     private fun side(uv: Vec2): Double = derivatives(uv).let { (du, dv) -> if (((du cross dv) dot base.normal(uv)) < 0.0) -1.0 else 1.0 }
 
-    /** Points of the offset at a spread of its parameters, as many to each piece of the base as its degree and one. */
+    /** Parameters spread through the pieces between [breaks], as many to each as its [degree] and one. */
+    private fun spread(breaks: List<Double>, degree: Int): List<Double> = maxOf(SEEDS_PER_PIECE, degree + 1).let { each ->
+        breaks.zipWithNext().flatMap { (from, to) -> (0 until each).map { from + (to - from) * it / each } } + breaks.last()
+    }
+
+    /** Points of the offset at a spread of its parameters. */
     private val seeds: List<Pair<Vec2, Vec3>> by lazy {
-        val spread = { breaks: List<Double>, degree: Int ->
-            val each = maxOf(SEEDS_PER_PIECE, degree + 1)
-            breaks.zipWithNext().flatMap { (from, to) -> (0 until each).map { from + (to - from) * it / each } } + breaks.last()
-        }
         spread(base.breaksU, base.degreeU).flatMap { u ->
             spread(base.breaksV, base.degreeV).map { v -> Vec2(u, v).let { it to point(it) } }
         }
+    }
+
+    /** How sharply the offset bends at each of a spread of its points, and near the points its base's net closes to ([SurfaceBends.read]). */
+    internal val bends: SurfaceBends by lazy {
+        SurfaceBends.read(spread(base.breaksU, base.degreeU), spread(base.breaksV, base.degreeV), ::bend) { bend(parameters(it)).bend }
+    }
+
+    private val crossFloor: Double by lazy { base.crossFloor() }
+
+    /**
+     * The larger of the offset's two principal curvatures at [uv], whichever way each bends: each way its base bends
+     * there, round a centre the distance nearer or farther, and without bound where the distance comes to that centre.
+     */
+    private fun bend(uv: Vec2): SurfaceBends.Bend {
+        val at = base.curved(uv)
+        val cross = at.du cross at.dv
+        if (cross.length <= crossFloor) return SurfaceBends.Bend(point(uv), Double.NaN, true)
+        val normal = cross.normalized()
+        val metric = Square(at.du dot at.du, at.du dot at.dv, at.du dot at.dv, at.dv dot at.dv)
+        val turn = metric.inverse() * Square(at.duu dot normal, at.duv dot normal, at.duv dot normal, at.dvv dot normal) * -1.0
+        val mean = (turn.a + turn.d) / 2.0
+        val apart = sqrt(maxOf(0.0, mean * mean - (turn.a * turn.d - turn.b * turn.c)))
+        val sharper = listOf(mean + apart, mean - apart).maxOf { abs(it / (1.0 + it * distance)) }
+        return SurfaceBends.Bend(at.point + normal * distance, sharper, false)
     }
 
     /** Gauss–Newton steps on the offset from [start] towards the foot of [p], held within the base's parameters. */

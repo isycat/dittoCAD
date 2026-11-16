@@ -133,9 +133,11 @@ private const val OWN_REACH = 1.0
 /**
  * What is wrong with [moved], [body] with [face] moved [by], as moving the face back by as much shows: null where that
  * gives [body] again, its faces named as they were, each corner where one of its own was and as many, and its volume
- * within [VOLUME] of it. A move back that fails is a failure of its own: it is said as [BACK_FAILED].
+ * within [VOLUME] of it. A move back that fails is a failure of its own: it is said as [BACK_FAILED]. A move that
+ * closed the face up leaves none to move back: it is said as [CLOSED].
  */
 private fun backAgain(body: Body, moved: Body, face: Face, by: Double, failed: (Failure) -> Unit): String? {
+    if (moved.faces.none { it.name == face.name }) return CLOSED
     val again = when (val back = guarded { Shells.moveFace(moved, face.name, -by) }) {
         is Outcome.Done -> back.value
         is Outcome.Failed -> return "$BACK_FAILED: ${back.failure.message}".also { failed(back.failure) }
@@ -170,6 +172,9 @@ private const val WRONG = "WRONG"
 /** How a move is said whose body moved back holds a volume more than [DRIFT] and no more than [VOLUME] from its own. */
 private const val DRIFTED = "DRIFTED"
 
+/** How a move is said that closed its face up: nothing is left of the face to move back, and nothing failed. */
+private const val CLOSED = "CLOSED"
+
 /** How a move is said whose move back failed. */
 private const val BACK_FAILED = "BACK FAILED"
 
@@ -183,6 +188,7 @@ private fun report(kind: AuditKind, tiers: List<Double>, solids: List<String>, t
     val backFailed = made.filter { it.back?.startsWith(BACK_FAILED) == true }
     val wrong = made.filter { it.back?.startsWith(WRONG) == true }
     val drifted = made.filter { it.back?.startsWith(DRIFTED) == true }
+    val closed = made.filter { it.back == CLOSED }
     val crashed = failed.count { CRASHED in it.refusals.last()!! } + backFailed.count { CRASHED in it.back!! }
     val own = (failed + backFailed).filter { it.own != null }
     appendLine("# Move audit: ${kind.name.lowercase()} faces, out and in by ${tiers.joinToString(", then ")} mm")
@@ -208,8 +214,9 @@ private fun report(kind: AuditKind, tiers: List<Double>, solids: List<String>, t
     }
     appendLine()
     appendLine(
-        "Made: ${made.size}; moved back to the body it was: ${made.size - wrong.size - backFailed.size}" +
-            " (its volume between a millionth and ten off in ${drifted.size}); not: ${wrong.size}; move back failed: ${backFailed.size}",
+        "Made: ${made.size}; moved back to the body it was: ${made.size - wrong.size - backFailed.size - closed.size}" +
+            " (its volume between a millionth and ten off in ${drifted.size}); not: ${wrong.size}; move back failed: ${backFailed.size};" +
+            " the face closed up, none left to move back: ${closed.size}",
     )
     if (wrong.isNotEmpty()) {
         appendLine()

@@ -15,7 +15,7 @@ fun PartView.frameAll() {
  * everything when no selection").
  */
 fun PartView.frame() {
-    if (selection == Selection.Empty || pickedPoints(session, selection).isEmpty()) frameAll() else frameSelection()
+    if (selection == Selection.Empty || pickedBounds(session, selection) == null) frameAll() else frameSelection()
 }
 
 /** This camera, projecting and coming face-on as [settings] does, as the user's view settings set it. */
@@ -24,8 +24,7 @@ internal fun Camera.keepingSettingsOf(settings: Camera) =
 
 /** Frames the selection's faces, edges or vertices, keeping the direction the view looks from; a point, at the same distance. */
 fun PartView.frameSelection() {
-    val points = pickedPoints(session, selection).ifEmpty { return }
-    val bounds = points.map { Aabb(it, it) }.reduce(Aabb::union)
+    val bounds = pickedBounds(session, selection) ?: return
     camera = if (bounds.size.length == 0.0) {
         camera.copy(target = bounds.center)
     } else {

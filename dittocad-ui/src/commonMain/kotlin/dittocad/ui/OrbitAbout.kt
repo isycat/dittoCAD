@@ -1,7 +1,6 @@
 package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
-import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 
@@ -26,8 +25,8 @@ fun orbitPivot(session: Session, aim: Aim, about: OrbitAbout, at: Offset? = null
     val camera = aim.camera
     val pointed = at?.takeIf { about == OrbitAbout.CURSOR }
     if (pointed == null) {
-        val picked = if (about == OrbitAbout.SELECTION) pickedPoints(session, session.view.selection) else emptyList()
-        return picked.takeIf { it.isNotEmpty() }?.map { Aabb(it, it) }?.reduce(Aabb::union)?.center ?: camera.target
+        val picked = if (about == OrbitAbout.SELECTION) pickedBounds(session, session.view.selection) else null
+        return picked?.center ?: camera.target
     }
     val (width, height) = aim.size
     val ray = camera.ray(pointed.x.toDouble(), pointed.y.toDouble(), width, height)

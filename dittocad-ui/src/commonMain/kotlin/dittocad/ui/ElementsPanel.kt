@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Architecture
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Edit
@@ -88,6 +89,7 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.DocumentLink
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.Drawing
 import dittocad.model.document.DrawingId
@@ -145,6 +147,10 @@ const val ASSEMBLY_ROW = "assembly-row"
 
 /** The tag of a locked element's lock on its row. */
 const val LOCK_MARK = "lock-mark"
+const val IMPORT_MARK = "import-mark"
+
+/** What an imported part's mark says: where it came from, and where it is changed. */
+fun importCaption(from: String) = "Imported from $from: open its document to change it"
 const val ELEMENT_ROW = "element-row"
 const val VOLUME_ROW = "volume-row"
 const val PIECE_ROW = "piece-row"
@@ -202,7 +208,7 @@ fun kindOf(feature: Feature): String = when (val definition = feature.definition
         is Datum.Plane -> "plane"
         is Datum.Line, is Datum.OnAxis, is Datum.FixedLine -> "line"
         is Datum.ThroughPoints, is Datum.OnFace, is Datum.Fixed -> "plane"
-        is Datum.Point -> "point"
+        is Datum.Point, is Datum.Between -> "point"
     }
     // An extrusion that cuts, adds or intersects is an extrusion all the same (owner report 215); its icon says which.
     is ExtrudeFeature -> "extrude"
@@ -379,7 +385,14 @@ private fun PartRow(session: Session, row: ListRow.OfPart) {
         RowName(session, Selection.Part(id), name, Modifier.weight(1f), dim = hidden) { session.renamePart(id, it) }
         // An instance is a part as its source is, marked only as linked to it.
         row.source?.let { source -> LinkMark(instanceCaption(source)) }
-        if (!editing) PanelButton(Icons.Outlined.Edit, "Edit") { session.view.enterPart(id) }
+        // Imported from another document, which alone changes it (report 516): marked so, its document a click away.
+        val openFile = LocalOpenFile.current
+        row.imported?.let { from ->
+            PanelButton(Icons.AutoMirrored.Outlined.OpenInNew, importCaption(from.name), modifier = Modifier.testTag(IMPORT_MARK)) {
+                openFile(from.file)
+            }
+        }
+        if (!editing && row.imported == null) PanelButton(Icons.Outlined.Edit, "Edit") { session.view.enterPart(id) }
         RowEnd { Visibility(session, shown, hidden) }
     }
 }
@@ -419,7 +432,14 @@ private sealed interface ListRow {
     val stands: Selection?
 
     /** A part's row, [depth] assemblies in; [source] names what it is a linked instance of. */
-    data class OfPart(val id: PartId, val name: String, val editing: Boolean, val depth: Int = 0, val source: String? = null) : ListRow {
+    data class OfPart(
+        val id: PartId,
+        val name: String,
+        val editing: Boolean,
+        val depth: Int = 0,
+        val source: String? = null,
+        val imported: DocumentLink? = null,
+    ) : ListRow {
         override val key get() = "part:${id.value}"
         override val stands get() = Selection.Part(id)
     }
@@ -531,7 +551,8 @@ private fun assemblyLevel(
     editedLevel: (Int) -> List<ListRow>,
 ): List<ListRow> = listing.parts.filter { it.assembly == at }.flatMap { part ->
     val editing = part.id == listing.editing
-    listOf(ListRow.OfPart(part.id, part.name, editing, depth, part.source)) + if (editing) editedLevel(depth + 1) else emptyList()
+    listOf(ListRow.OfPart(part.id, part.name, editing, depth, part.source, part.imported)) +
+        if (editing) editedLevel(depth + 1) else emptyList()
 } + listing.assemblies.filter { it.parent == at }.flatMap { assembly ->
     val open = folded["assembly:${assembly.id.value}"] != false
     listOf(ListRow.OfAssembly(assembly.id, assembly.name, depth, open, assembly.source)) +
@@ -539,7 +560,13 @@ private fun assemblyLevel(
 }
 
 /** A part as the elements panel lists it: in [assembly], and a linked instance of the part named [source]. */
-private data class ListedPart(val id: PartId, val name: String, val assembly: AssemblyId?, val source: String?)
+private data class ListedPart(
+    val id: PartId,
+    val name: String,
+    val assembly: AssemblyId?,
+    val source: String?,
+    val imported: DocumentLink? = null,
+)
 
 /** An assembly as the elements panel lists it: in [parent], and a linked instance of the assembly named [source]. */
 private data class ListedAssembly(val id: AssemblyId, val name: String, val parent: AssemblyId?, val source: String?)
@@ -560,7 +587,7 @@ private fun Session.listing(): Listing {
     val partNames = document.parts.associate { it.id to it.name }
     val assemblyNames = document.assemblies.associate { it.id to it.name }
     return Listing(
-        document.parts.map { ListedPart(it.id, it.name, it.assembly, it.link?.let { link -> partNames[link.source] }) },
+        document.parts.map { ListedPart(it.id, it.name, it.assembly, it.link?.let { link -> partNames[link.source] }, it.from) },
         document.assemblies.map { ListedAssembly(it.id, it.name, it.parent, it.link?.let { link -> assemblyNames[link.source] }) },
         active.takeIf { view.inPart },
         view.editing,
@@ -718,6 +745,9 @@ private fun VolumeRowOf(session: Session, id: FeatureId, depth: Int, relation: R
                 holds != null -> AttachedLink(session, listOf(holds.held, holds.moved))
                 // A sketch is no volume: it is drawn while it is edited, and has nothing to hide.
                 sketch -> Unit
+                // An edit of faces another feature made (moved, turned, drafted, deleted) has no volume of its own whose
+                // eye could ever be used: it leads to the volume it edits instead (owner report 473).
+                feature.definition.facesMoved.isNotEmpty() -> EditedLink(session, feature)
                 else -> Visibility(session, shown, hidden)
             }
         }
@@ -850,6 +880,22 @@ private fun AttachedLink(session: Session, faces: List<FaceReference>) {
         val names = faces.map { it.value }.toSet()
         val found = session.view.shown.faces.filter { key -> key.face.origins.any { it.value in names } }
         if (found.isNotEmpty()) session.view.select(Selection.Faces(found))
+    }
+}
+
+/**
+ * Selects what [feature] edits in place, the features that made the faces it moves, turns, drafts or deletes, as a click
+ * on their rows would: the link an edit's row shows where a volume's row shows its eye (owner report 473).
+ */
+@Composable
+private fun EditedLink(session: Session, feature: Feature) {
+    PanelButton(Icons.Outlined.Link, EDITED_LINK_TITLE, modifier = Modifier.testTag(EDITED_LINK)) {
+        val makers = feature.definition.facesMoved.map { makerOf(FaceName(it.value)) }.distinct().filter { it != feature.id }
+        when (makers.size) {
+            0 -> Unit
+            1 -> session.view.select(Selection.Feature(makers.single()))
+            else -> session.view.select(Selection.Rows(makers.map(Selection::Feature)))
+        }
     }
 }
 
@@ -1096,3 +1142,7 @@ private const val HOLDS_PICK = 0.4f
 
 /** Marks the room each row of the elements panel ends in. */
 const val ROW_END = "row-end"
+
+/** The link an edit's row ends in, to the volume it edits, and its tooltip. */
+const val EDITED_LINK = "edited-link"
+private const val EDITED_LINK_TITLE = "Show what it edits"

@@ -1,6 +1,11 @@
 package dittocad.model
 
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
+import dittocad.model.document.Document
+import dittocad.model.document.DocumentFormat
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.Part
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -29,6 +34,20 @@ class ElementKindsTest {
     @Test
     fun yesterdaysKindsAreAllStillThere() {
         assertEquals(emptySet(), BASELINE - kinds, "kinds of 2026-11-15 gone without the doc saying so")
+    }
+
+    /**
+     * Construction geometry is one kind, construction: a point midway between corners (report 532, format 94) is a
+     * construction point as any is, a thing a person points at, not a kind of its own.
+     */
+    @Test
+    fun aLinkedMidpointIsAConstructionPointNotANewKind() {
+        val point = ConstructionFeature(Datum.Between(emptyList()))
+        val document = Document(parts = listOf(Part().adding("point", point).first))
+        val written = DocumentFormat.encode(document)
+        assertTrue(written.contains("\"construction\""), "a linked midpoint is written as construction: $written")
+        assertEquals(document.parts.single().features, DocumentFormat.decode(written).parts.single().features, "and read back")
+        assertEquals(17, kinds.size, "the element kinds stay the 17 the owner confirmed")
     }
 
     private companion object {

@@ -132,7 +132,7 @@ class AssemblySolver(private val tolerance: Double = 1e-9) {
                 )
             }
             a is Reference.Point && b is Reference.Point ->
-                listOf(Relation.Distance(a, b, a.placed(at(a)).position.distanceTo(b.placed(at(b)).position)))
+                listOf(Relation.Coincident(a, b), Relation.Distance(a, b, a.placed(at(a)).position.distanceTo(b.placed(at(b)).position)))
             else -> emptyList()
         }
     }
@@ -233,6 +233,9 @@ class AssemblySolver(private val tolerance: Double = 1e-9) {
             }
             is Relation.Parallel -> components(
                 relation.a.placed(at(relation.a)).direction cross relation.b.placed(at(relation.b)).direction,
+            )
+            is Relation.Coincident -> components(
+                relation.b.placed(at(relation.b)).position - relation.a.placed(at(relation.a)).position,
             )
             is Relation.Distance -> listOf(
                 relation.a.placed(at(relation.a)).position.distanceTo(relation.b.placed(at(relation.b)).position) -

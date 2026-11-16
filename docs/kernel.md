@@ -230,8 +230,12 @@ of the volume, or of the face inside a rim narrower than the blend. The result i
 Faces are edited on any body, one read from a file as well as one made here. `Rounds` and `ChamferMoves` find the
 fillets and chamfers a body has, whatever made them, so that they can be taken off, resized, or carried with a face
 that moves. A face moved along its normal goes onto its surface's offset, and every vertex and edge round it is found
-again where the moved surfaces meet (`Resurfacing`). Where the move changes how the faces meet (a face closes up, an
-edge flips, a corner splits) it is taken through each change in turn (`FaceWalk`). Deleting faces (`Heals`) closes the
+again where the moved surfaces meet (`Resurfacing`). A round beside it that the move parts from a face it runs into is
+rolled anew between the two (`RoundAnew`): along a line as a cylinder, round a circle as a torus, and along an ellipse,
+as between a flat face and a bore slanted to it, as the pipe a ball sweeps (`SlantedRimRoundTest`). Where the move changes how the faces meet (a face closes up, an
+edge flips, a corner splits) it is taken through each change in turn (`FaceWalk`). A flat face moved past a step,
+the floor of a counterbore in it or the top of a boss on it, takes the step in: its walls and floor go, and the
+openings in the floor open in the face (`StepsPassed`). Deleting faces (`Heals`) closes the
 gap with the faces round it, by the first of five ways that gives a whole solid. A fillet gives back its sharp edge
 (`Rounds.remove`), with the whole chain it runs on into, whichever face of it is asked for, the ball where three meet
 too. For a delete a fillet is also a face a file holds along a curved edge (`Swept`): a B-spline face whose ends are
@@ -247,7 +251,11 @@ its radius out, so the faces the fillet beside it rounded would not meet it at o
 own span, with cubic pieces of the arc joined on past the rail at a full knot, goes in its place (`widened`,
 `Rounds.widenedBeside`). A seam two such fillets meet smoothly on keeps the file's own curve where it is drawn out to
 a new corner, and an edge made anew between two corners that all but meet runs straight between them
-(`Resurfacing.lyingStill`). Where a fillet ran out on a face the two it rounded never met, the corners it
+(`Resurfacing.lyingStill`). A fillet laid over another after it rounds an edge of it, and has it for a side, while the
+earlier one does not have the later one for a side of its own: by that the two are told apart (`Rounds.withLater`). The
+earlier one cannot come off and leave the later one as it is, so it goes with the later one's chain
+(`Heals.wholeOf`), and asked for together the later comes off first (`Rounds.remove`). Laying the later one back on
+the edges left is a gap. Where a fillet ran out on a face the two it rounded never met, the corners it
 leaves change how the faces meet (a corner splits, an edge flips) and are met anew after that change as before it.
 Where the gap needs no new corner it is filled as it stands (`Fills`): a loop of its rim that is a
 hole in a face that stays goes, and where the rim cuts across an edge between two faces that stay, as a pocket open to

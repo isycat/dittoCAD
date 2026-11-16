@@ -288,6 +288,7 @@ private fun ColumnScope.PartScreen(workspace: Workspace, session: Session) {
     }.value
     val rowMenu = { inWindow: Offset -> menuAt = inWindow - area.origin }
     CompositionLocalProvider(
+        LocalOpenFile provides { place: String -> workspace.files?.request(FileRequest.OpenAt(place)) },
         LocalGoToParameter provides goTo,
         LocalPanelArea provides area,
         LocalParameterNames provides names,

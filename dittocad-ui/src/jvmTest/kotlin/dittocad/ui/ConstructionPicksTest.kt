@@ -109,10 +109,33 @@ class ConstructionPicksTest {
         assertFalse(Commands.POINT_AT_CENTROID in offered(), "two corners have a midpoint, not a centroid")
         assertTrue(workspace.runCommand(Commands.POINT_AT_MIDPOINT))
         val (id, point) = added()
-        assertIs<Datum.Point>(point)
+        assertIs<Datum.Between>(point, "linked to the two corners (report 532)")
         assertEquals(0.0, (sample.evaluation.datums[id] as DatumGeometry.Point).at.distanceTo((a.position + b.position) / 2.0), 1e-4)
         sample.view.select(Selection.Vertices(listOf(VertexKey("F1", a, emptySet()))))
         assertFalse(Commands.POINT_AT_MIDPOINT in offered(), "one corner is the point itself")
+    }
+
+    /** Owner report 532: a point at a midpoint follows the corners, or the edge, it was placed between. */
+    @Test
+    fun aPointAtAMidpointFollowsItsCornersAndEdges() {
+        val (low, high) = plate.bounds.min to plate.bounds.max
+        val corners = plate.edges.flatMap { listOf(it.startVertex, it.endVertex) }
+        val ends = listOf(low, high).map { at -> corners.first { (it.position - at).length <= 1e-9 } }
+        sample.view.select(Selection.Vertices(ends.map { VertexKey("F1", it, emptySet()) }))
+        assertTrue(workspace.runCommand(Commands.POINT_AT_MIDPOINT))
+        val (between, _) = added()
+        val upright = plate.edges.first { edge ->
+            edge.curve is Line && (edge.endVertex.position - edge.startVertex.position).let { abs(it.x) + abs(it.y) == 0.0 }
+        }
+        sample.view.select(Selection.Edges(listOf(EdgeKey("F1", upright, emptySet()))))
+        assertTrue(workspace.runCommand(Commands.POINT_AT_MIDPOINT))
+        val (middle, datum) = added()
+        assertIs<Datum.Between>(datum, "linked to the edge")
+        val height = high.z - low.z
+        sample.update(FeatureId("F1")) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "${height * 2} mm")) }
+        val point = { id: FeatureId -> assertIs<DatumGeometry.Point>(sample.evaluation.datums[id], "${sample.evaluation.outcomes[id]}").at }
+        assertEquals(low.z + height, point(between).z, 1e-6, "the top corner rose, so the point rose half as far")
+        assertEquals(low.z + height, point(middle).z, 1e-6, "the middle of the longer edge")
     }
 
     @Test

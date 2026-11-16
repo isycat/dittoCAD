@@ -75,7 +75,8 @@ object Heals {
 
     /**
      * The fewest faces found that can be deleted with [faces], where those alone cannot be: one face with the strip it
-     * runs on into ([Strips]), as a chamfer with its turns round corners; else they, the faces round them a ring at a
+     * runs on into ([Strips]), as a chamfer with its turns round corners; fillets with the fillets laid over them after
+     * ([Rounds.withLater]); else they, the faces round them a ring at a
      * time, and what each ring cuts off from the rest ([Neighbours]), until the gap heals and nothing else goes with
      * them. One wall of a pocket goes with the whole pocket, and the cap of a boss with the boss. Null where nothing
      * short of a whole shell heals.
@@ -88,12 +89,15 @@ object Heals {
             beside.withCutOff(beside.grown(taken)).takeIf { it.size > taken.size }
         }
         val strip = picked.singleOrNull()?.let { Strips.chainOf(body, it) }
-        return (sequenceOf(strip).filterNotNull() + rings).filter { it.size > picked.size }
+        val later = Rounds.withLater(body, faces, tolerance).let { names -> body.faces.filterTo(HashSet()) { it.name in names } }
+        return (sequenceOf(strip, later.ifEmpty { null }).filterNotNull() + rings).filter { it.size > picked.size }
             .takeWhile { taken -> body.shells.none(taken::containsAll) }
             .map { taken -> taken.mapTo(HashSet()) { it.name } }
             .firstOrNull { taken ->
                 val left = (deleted(body, taken, tolerance, rounds) as? Outcome.Done)?.value
-                left?.faces?.size == body.faces.size - taken.size
+                // Two faces a delete joins into one are both still there, under the one's names.
+                left != null && left.faces.size <= body.faces.size - taken.size &&
+                    left.faces.flatMapTo(HashSet()) { it.origins }.containsAll(body.faces.mapTo(HashSet()) { it.name } - taken)
             }
     }
 

@@ -25,6 +25,8 @@ import dittocad.model.document.Parameter
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.SnapLink
+import dittocad.model.document.importChanged
+import dittocad.model.document.keepingImportValues
 import dittocad.model.document.lockedChanged
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
@@ -413,8 +415,11 @@ class Session(
             view.hiding = next
         }
 
-    /** Makes [next] the document, as one edit that can be undone. */
-    fun changeDocument(next: Document) = edit(next)
+    /**
+     * Makes [next] the document, as one edit that can be undone; where [refreshing], its parts imported from other documents made again as those make them,
+     * which no other change may do (report 516).
+     */
+    fun changeDocument(next: Document, refreshing: Boolean = false) = edit(next, refreshing)
 
     /** The drawings open in a tab as last made from their parts, and laid out on their sheets. */
     val drawingsMade: Map<DrawingId, MadeDrawing> get() = evaluated.drawings
@@ -509,7 +514,7 @@ class Session(
         this.place = place
     }
 
-    private fun edit(proposed: Document) {
+    private fun edit(proposed: Document, refreshing: Boolean = false) {
         // What changes nothing is no edit, and nothing to undo.
         if (proposed == document) return
         // A locked element keeps all it holds and where it stands until it is unlocked (owner report 487).
@@ -518,8 +523,28 @@ class Session(
         }?.let { locked ->
             return refuse(Problem("${locked.name} is locked: unlock it to change it"))
         }
+        // A part imported from another document is that document's to change, but for its parameters' values (report 516).
+        val imports = proposed.parts.map { next -> document.parts.firstOrNull { it.id == next.id }?.let { it to next } }
+        if (!refreshing) {
+            imports.firstNotNullOfOrNull { pair ->
+                pair?.let { (was, next) -> was.importChanged(next) }
+            }?.let { why -> return refuse(Problem(why)) }
+        }
+        val kept = if (refreshing) {
+            proposed
+        } else {
+            proposed.copy(
+                parts = proposed.parts.map { next ->
+                    document.parts.firstOrNull {
+                        it.id ==
+                            next.id
+                    }?.keepingImportValues(next)
+                        ?: next
+                },
+            )
+        }
         // Every linked assembly holds what its source holds, so an edit of the source shows in each instance.
-        val next = releasing(proposed.followingInstances())
+        val next = releasing(kept.followingInstances())
         linkOffer = null
         // The value typed into what was just made, before anything else changed, is part of making it.
         val valuing = made === document && view.opening?.let { valuesOnly(it.feature, next) } == true
