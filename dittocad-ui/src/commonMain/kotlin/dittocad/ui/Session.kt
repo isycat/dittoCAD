@@ -33,6 +33,8 @@ import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.TargetChange
 import dittocad.model.evaluation.TargetsBefore
 import dittocad.model.evaluation.elementMaking
+import dittocad.model.evaluation.followingInstances
+import dittocad.model.evaluation.sourceOf
 import dittocad.numbers.Message
 import dittocad.numbers.Notation
 import dittocad.viewport.Rgb
@@ -66,12 +68,19 @@ class Session(
     constructor(part: Part, title: String, place: String? = null, evaluations: Evaluations = EvaluateNow) :
         this(Document.of(part), title, place, evaluations)
 
-    /** The language the document's code features are written in. */
+    /**
+     * The language the document's code features are written in, as the window asks it, on the window's thread: whether
+     * a script converts, its inputs, a control written anew. It runs one script at a time, so the engine has its own,
+     * [engineScripts]: a script the window ran while the engine ran another failed both (reports 481, 486).
+     */
     val scripts = KotlinScripts()
+
+    /** The same language, as the engine runs it, on the engine's thread only. */
+    internal val engineScripts = KotlinScripts()
 
     /** Whether the selected feature converts, last asked: kept while what it reads stands. */
     internal val conversions = ConversionAnswers()
-    private val evaluator = Evaluator(scripts = scripts, tasks = SideBySide)
+    private val evaluator = Evaluator(scripts = engineScripts, tasks = SideBySide)
 
     // Drawings are made where parts are evaluated, after them, each view projected again only when its part changed.
     private val drawings = DrawingEvaluator()
@@ -110,8 +119,14 @@ class Session(
     private var saved: Document by mutableStateOf(opened)
 
     /** The part edits of a part change: the one being edited, or the one last edited while the document is looked at whole. */
-    var active: PartId by mutableStateOf(opened.parts.first().id)
-        internal set
+    private var editedPart: PartId by mutableStateOf(opened.parts.first().id)
+
+    /** The part being edited: a linked instance's source where an instance is opened, since an edit of either is made on it. */
+    var active: PartId
+        get() = editedPart
+        internal set(part) {
+            editedPart = document.sourceOf(part)
+        }
 
     /** The part being edited, or the one last edited while the document is looked at as a whole. */
     val part: Part get() = document.parts.firstOrNull { it.id == active } ?: document.parts.first()
@@ -288,7 +303,7 @@ class Session(
             if (asked != revision) return@run
             val result = ended.getOrElse { return@run stopped(it) }
             opening?.let { open ->
-                val volumes = result.parts.values.sumOf { it.meshes.byBody.size }
+                val volumes = result.parts.values.distinct().sumOf { it.meshes.byBody.size }
                 open.done(OpenTime(open.name, open.read, result.making, result.time - result.making, volumes, open.asked.elapsedNow()))
             }
             evaluated = result
@@ -296,7 +311,10 @@ class Session(
             evaluating = false
             loading = null
             // An assembly, parts held by joints, opens looked at whole, every part's faces to pick, as other systems open one.
-            if (opened.parts.size > 1 && opened.joints.isNotEmpty()) view.enterPart(null)
+            val held = opened.joints.isNotEmpty() || opened.assemblies.isNotEmpty() || opened.places.isNotEmpty()
+            if (opened.parts.size > 1 && held) {
+                view.enterPart(null)
+            }
             view.findGroups()
             view.framedOnce()
         }
@@ -493,7 +511,8 @@ class Session(
     private fun edit(proposed: Document) {
         // What changes nothing is no edit, and nothing to undo.
         if (proposed == document) return
-        val next = releasing(proposed)
+        // Every linked assembly holds what its source holds, so an edit of the source shows in each instance.
+        val next = releasing(proposed.followingInstances())
         linkOffer = null
         // The value typed into what was just made, before anything else changed, is part of making it.
         val valuing = made === document && view.opening?.let { valuesOnly(it.feature, next) } == true
@@ -636,13 +655,15 @@ class Session(
      */
     private fun evaluate(next: Document, previous: Evaluated?, drawn: Set<DrawingId>, notation: Notation, dragging: Boolean): Evaluated {
         val start = TimeSource.Monotonic.markNow()
-        val parts = next.parts.mapIndexed { index, part ->
+        // A linked instance is its source's result, made and meshed once however many instances stand for it.
+        val made = next.parts.withIndex().filter { it.value.link == null }.associate { (index, part) ->
             val kept = previous?.parts?.get(part.id)?.takeIf {
                 it.part == part && it.shared == next.parameters && it.colours == index && (dragging || it.atRest)
             }
             part.id to (kept ?: evaluatePart(next, part, index, dragging, previous?.parts?.get(part.id)))
-        }.toMap()
-        val made = next.drawings.filter { it.id in drawn }.associate { drawing ->
+        }
+        val parts = next.parts.mapNotNull { part -> made[next.sourceOf(part.id)]?.let { part.id to it } }.toMap()
+        val drawingsMade = next.drawings.filter { it.id in drawn }.associate { drawing ->
             val drawn = drawings.evaluate(drawing, parts[drawing.part]?.evaluation, notation)
             val partName = next.parts.firstOrNull { it.id == drawing.part }?.name ?: drawing.part.value
             drawing.id to MadeDrawing(drawn, SheetLayout.picture(drawn, partName))
@@ -650,8 +671,8 @@ class Session(
         // The parts placed here, with the evaluation, off the interface thread, and only where what the joints read changed.
         val evaluationOf = { id: PartId -> parts[id]?.evaluation ?: unevaluated.evaluation }
         val placing = JointPlacing.of(next, evaluationOf, previous?.placing)
-        val making = parts.values.fold(Duration.ZERO) { sum, part -> sum + part.making }
-        return Evaluated(parts, start.elapsedNow(), made, making, placing)
+        val making = made.values.fold(Duration.ZERO) { sum, part -> sum + part.making }
+        return Evaluated(parts, start.elapsedNow(), drawingsMade, making, placing)
     }
 
     /**

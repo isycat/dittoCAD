@@ -37,7 +37,6 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
-import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -71,6 +70,7 @@ import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.Backdrop
 import dittocad.viewport.Camera
+import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Framing
 import dittocad.viewport.Look
@@ -165,7 +165,6 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             remember(shown, picking, width, height, corner) { ByCamera { seen -> Aim(shown, picking, seen, width to height, corner) } }
         val aimNow = remember(aims) { { aims.of(session.view.camera) } }
         val seenNow = remember(aimNow) { { at: Vec3 -> aimNow().visible(at) } }
-        val planesHalf = remember(shown) { originPlanesHalf(shown) }
         val reaches = with(density) { VERTEX_REACH.toPx() to EDGE_REACH.toPx() }
         // Construction geometry is picked as the model is, but not while a sketch is open.
         val datums = if (sketching == null) shownDatums(session) else emptyMap()
@@ -233,7 +232,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         CurvesOverlay(session, cameraNow, width, height)
         RegionsOverlay(session, cameraNow, width, height)
         ConstraintMarks(session, cameraNow, width, height)
-        if (session.view.sketch.placing) PlacingOverlay(session.view.sketch.aimed, cameraNow, width, height, planesHalf)
+        if (session.view.sketch.placing) PlacingOverlay(session.view.sketch.aimed, cameraNow, width, height)
         SizesAndHandles(session, aimNow, cameraNow, width to height, menu, grips, gestures::clickOnHandle)
         session.view.through?.let { ThroughList(session, it) }
         FailureOverlay(session, cameraNow, width, height)
@@ -323,6 +322,7 @@ private fun SizesAndHandles(
         items = sketchSizeItems(session, menu),
         // A constraint waiting for its picks takes the geometry, never a size drawn over it.
         passive = session.view.sketch.let { it.feature != null && it.arming != null },
+        typing = { session.view.reaching = null },
     )
     session.view.reaching?.let { waiting ->
         // Ctrl taken or let go, or the view moved, with the pointer still: where a click would go is found again.
@@ -416,7 +416,7 @@ private class Picture(
         aim.picking.hitAt(aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second))?.second
             ?: Double.POSITIVE_INFINITY
 
-    fun placeAt(at: Offset): SketchPlace? = placeAt(aim, at, aim.planesHalf, Datums(datums.first, datums.second), reach)
+    fun placeAt(at: Offset): SketchPlace? = placeAt(aim, at, Datums(datums.first, datums.second), reach)
 
     fun faceAt(at: Offset): FaceKey? {
         val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
@@ -467,18 +467,20 @@ private fun sizesShown(
     // A selected face shows its own sizes; a selected feature all of them.
     val face = (session.view.selection as? Selection.Faces)?.faces?.singleOrNull()
     // An extrusion of a sketch selected shows its sketch's sizes and its distance, each set where it is defined.
-    feature?.takeIf { face == null }?.let { session.sweptSketchSizes(it, aim.camera) }?.let { sizes ->
+    feature?.takeIf { face == null }?.let { session.sweptSketchSizes(it, aim.camera, aim.size) }?.let { sizes ->
         return sizes.map { it.first } to { size, expression -> sizes.firstOrNull { it.first.key == size.key }?.second?.invoke(expression) }
     }
     val onFace = face?.let(::onFaceOf)
+    val drivenOf = { on: ((Vec3) -> Boolean)? ->
+        feature?.let { made ->
+            drivenSizes(
+                made, values, aim.camera, on, aim::visible, over, aim.scene, session::solvedSketch, session.evaluation.tools[made.id],
+                session.evaluation.offsetOf(made.element),
+            )
+        }.orEmpty()
+    }
     val drivenHere = feature?.let { made ->
-        val tool = session.evaluation.tools[made.id]
-        drivenSizes(
-            made, values, aim.camera, onFace, aim::visible, over, aim.scene, session::solvedSketch, tool,
-            session.evaluation.offsetOf(
-                made.element,
-            ),
-        ).ifEmpty {
+        drivenOf(onFace).ifEmpty {
             // A code volume's sizes its script's numbers drive, each on a face it made.
             if (face == null) session.codeSizes(made.id, { ownSizes(session, it, over) }, aim::visible) else emptyList()
         }
@@ -487,11 +489,17 @@ private fun sizesShown(
         face == null -> drivenHere + waitingOrigin(session, aim, labelPixels) + listOfNotNull(session.pickedSpanSize())
         // A blend's size drawn on the picked face it made: a fillet's radius, a chamfer's distance from its edge.
         feature?.definition is BlendFeature -> drivenHere
-        else -> faceDriven(session, face, drivenHere, over)
+        else -> withTyped(session, faceDriven(session, face, drivenHere, over)) { drivenOf(null) }
     }
     // Each where it was dragged to, and dragged on by its text.
     val placed = feature?.let { made -> shown.map { session.movable(made, it, aim) } } ?: shown
     return placed to { size, expression -> session.setShownSize(face, feature?.id, size, expression) }
+}
+
+/** [own] sizes of a picked face, with the size a handle clicked opened for typing, of [whole], though the face shows others (report 484). */
+private fun withTyped(session: Session, own: List<DrivenSize>, whole: () -> List<DrivenSize>): List<DrivenSize> {
+    val typing = session.view.editingSize?.takeIf { key -> own.none { it.key == key } } ?: return own
+    return own + whole().filter { it.key == typing }
 }
 
 /**
@@ -604,7 +612,7 @@ private class ViewportGestures(private val session: Session, private val picture
                 PointerEventType.Release -> held?.takeIf { event.button == null || it == event.button }?.let { button ->
                     // Where the pointer last was before letting go is where the drag ends up.
                     perFrame.flush(change.uptimeMillis)
-                    released(button, at, event.keyboardModifiers.isShiftPressed, change.uptimeMillis, viewConfiguration)
+                    released(button, at, event.keyboardModifiers.addsToSelection, change.uptimeMillis, viewConfiguration)
                 }
                 // A notch zooms as far on every platform: the browser reports pixels, the desktop notches.
                 PointerEventType.Scroll -> zoom(event.wheelNotches(), at, size.width, size.height)
@@ -888,6 +896,14 @@ private class ViewportGestures(private val session: Session, private val picture
         return true
     }
 
+    /** The volume of the face, edge or corner under [at]; null over a datum or nothing. */
+    private fun bodyUnder(at: Offset): BodyId? = when (val pick = picture().pickAt(at)) {
+        is Pick.OnFace -> pick.key.body
+        is Pick.OnEdge -> pick.key.body
+        is Pick.OnVertex -> pick.key.body
+        is Pick.OnDatum, null -> null
+    }?.let(::BodyId)
+
     /** Gives the move tool what it waits for clicked at [at]: its pivot, the line it rotates about, or a point. */
     private fun clickMoveWaiting(primary: Boolean, at: Offset) {
         val tool = session.view.tool ?: return
@@ -901,7 +917,7 @@ private class ViewportGestures(private val session: Session, private val picture
                 if (primary) session.turnAbout(picture().pickAt(at))
                 tool.waitingFor = null
             }
-            tool.pointing -> session.pointPicked(picture().aim.placeAt(at).takeIf { primary })
+            tool.pointing -> session.pointPicked(picture().aim.placeAt(at).takeIf { primary }, bodyUnder(at))
         }
     }
 
@@ -923,22 +939,37 @@ private class ViewportGestures(private val session: Session, private val picture
         val pick = picture().pickAt(at)
         val sketch = actions.sketch()
         when {
-            // A right click in a sketch stops the tool in use first; with none, it opens the menu.
-            button == PointerButton.Secondary && sketch != null && session.view.sketch.stopTool() -> Unit
+            // A right click in a sketch cancels the tool in use first, an offset being placed taken back; with none, it opens the menu.
+            button == PointerButton.Secondary && sketch != null && session.cancelOffsetAndStop() -> Unit
             button == PointerButton.Secondary -> menuOn(pick, sketching = sketch != null, at)
             button != PointerButton.Primary -> Unit
             // Drawing, every click places a point, however quickly it follows the one before.
             sketch != null && double && session.view.sketch.tool == SketchTool.SELECT && session.view.sketch.arming == null ->
                 sketch.pickConnected(at)
             sketch != null -> sketch.click(at, adding)
-            // On an edge or a vertex, the face under the pointer says what it belongs to; a datum is its own.
-            double -> actions.opens(pick.takeIf { it is Pick.OnDatum } ?: picture().faceAt(at)?.let(Pick::OnFace), selectedBefore)
+            // On an edge, its chain of linked edges; anything else climbs to what it belongs to.
+            double && pick is Pick.OnEdge -> selectChain(pick.key, adding)
+            double -> actions.opens(pick, selectedBefore)
             adding && toggleSelected(pick) -> Unit
             else -> {
                 selectedBefore = session.view.selection
                 session.view.select(pick, adding)
             }
         }
+    }
+
+    /**
+     * Selects the chain of linked edges [key] is in ([edgeChain]), its reference plane that of a face selected before
+     * the double click, if one bounds the edge; with [adding], added to what was selected before.
+     */
+    private fun selectChain(key: EdgeKey, adding: Boolean) {
+        val picture = picture()
+        val drawn = picture.pickables.edges
+        val start = drawn.firstOrNull { it.key == key } ?: return
+        val before = selectedBefore.picks
+        val chain = edgeChain(start, drawn, before.faces.singleOrNull(), picture.aim.camera.facing)
+        val edges = if (adding) (before.edges + chain).distinct() else chain
+        session.view.select(if (adding) picked(before.faces, edges, before.vertices, before.datums) else picked(edges = edges))
     }
 
     /**
@@ -1056,7 +1087,8 @@ private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> =
         val values = session.evaluation.parameters.inScope
         handlesOf(it, values, session.evaluation.sketches, session.view.camera.right, session.sweptBy(feature), scope) { sketch ->
             sketchOf(session, sketch)
-        } + madeHandlesOf(it, values, session.view.shown, session.evaluation.turnOf(feature), session.evaluation.pathLengthOf(feature))
+        } + ballHandlesOf(it, values, session.view.camera.right, scope) +
+            madeHandlesOf(it, values, session.view.shown, session.evaluation.turnOf(feature), session.evaluation.pathLengthOf(feature))
     }.orEmpty() + session.scriptHandlesOf(feature) + session.codeFaceHandlesOf(feature)
 
 /** The arrows that carry the volumes [feature] made where its placement puts them; none where it has none. */
@@ -1237,11 +1269,16 @@ private fun drawingSizes(session: Session): List<Annotation> {
 private fun faceDriven(session: Session, face: FaceKey, driven: List<DrivenSize>, over: (Vec3) -> Over): List<DrivenSize> {
     val own = ownSizes(session, face, over)
     val matched = own.mapNotNull { size ->
-        val span = size as? Annotation.Span
-        span?.let {
-            driven.firstOrNull { sameSize(it.annotation, span) }
-        }?.let { DrivenSize(it.label, it.expression, span.copy(text = it.annotation.text)) }
-            ?: session.codeDriven(face, size)
+        when (size) {
+            is Annotation.Span -> driven.firstOrNull { sameSize(it.annotation, size) }?.let {
+                DrivenSize(it.label, it.expression, size.copy(text = it.annotation.text))
+            }
+            // A round face's radius is the number that makes it, typed where it shows (owner report 485).
+            is Annotation.Radius -> driven.firstOrNull { sameRadius(it.annotation, size) }?.let {
+                DrivenSize(it.label, it.expression, size.copy(text = it.annotation.text))
+            }
+            else -> null
+        } ?: session.codeDriven(face, size)
     }
     // What no number drives is set by moving the face it ends on, as a face move (report 371).
     val moved = own.filterIsInstance<Annotation.Span>().filter { span -> matched.none { sameSize(it.annotation, span) } }

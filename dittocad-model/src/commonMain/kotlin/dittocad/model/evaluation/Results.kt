@@ -220,8 +220,6 @@ class Evaluation(
     val materials: Map<BodyId, BodyMaterials> = emptyMap(),
     /** The colours bodies were given before any material the user chose, as a file gives its solids theirs. */
     val givenColours: Map<BodyId, BodyColours> = emptyMap(),
-    /** The materials the user chose for bodies and their faces, without what a file gave them: what was repainted. */
-    val repainted: Map<BodyId, BodyMaterials> = emptyMap(),
     /**
      * What each feature comes after besides what it names: the makers of the faces and planes its sketches lie on and
      * use, and what it reads through links. With the part, what decides its order ([orderOf]).
@@ -250,7 +248,7 @@ class Evaluation(
     } else {
         Evaluation(
             order, bodies, parameters, outcomes, tools, problems + more, elementBodies, sketches, scripts, featureBodies, datums,
-            scriptHandles, derived, offsets, reads, materials, givenColours, repainted, faceMakers, placed, orders, inOrder,
+            scriptHandles, derived, offsets, reads, materials, givenColours, faceMakers, placed, orders, inOrder,
         )
     }
 

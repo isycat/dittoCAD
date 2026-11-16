@@ -18,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,7 +66,7 @@ fun SketchElementRows(session: Session, sketch: FeatureId, indent: Dp) {
                 .background(if (picked) colors.secondaryContainer else Color.Transparent, MaterialTheme.shapes.small)
                 .onPointerEvent(PointerEventType.Enter) { mode.hovered = line.item }
                 .onPointerEvent(PointerEventType.Exit) { if (mode.hovered == line.item) mode.hovered = null }
-                .onPointerEvent(PointerEventType.Press) { mode.pick(line.item, adding = it.keyboardModifiers.isShiftPressed) },
+                .onPointerEvent(PointerEventType.Press) { mode.pick(line.item, adding = it.keyboardModifiers.addsToSelection) },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Spacer(Modifier.width(indent + NESTED))

@@ -61,7 +61,7 @@ data class DatumReach(val middle: Vec3, val half: Double) {
 
         // A plane shows at least this share of the model's size each way, and at least so many millimetres, about a
         // middle snapped to this share of that.
-        private const val ACROSS = 0.75
+        private const val ACROSS = 0.5
         private const val LEAST = 20.0
         private const val SNAP = 0.25
     }

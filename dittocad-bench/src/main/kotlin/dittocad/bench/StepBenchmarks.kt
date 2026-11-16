@@ -160,6 +160,9 @@ private fun askedMost(asked: List<Asked>): String = (
         listOf("", "The first of them, whole:", "") + asked.sortedByDescending { it.perPiece }.take(SHOWN_WHOLE).map { it.whole }
     ).joinToString(System.lineSeparator(), postfix = System.lineSeparator())
 
+/** The solids [named] by their places in a file, between commas: none named is all of them. */
+private fun solidsNamed(named: String): Set<Int> = named.split(',').mapNotNull(String::toIntOrNull).toSet()
+
 /** The report the arguments ask for of one STEP file, read or meshed solid by solid or opened whole; null where they ask for none. */
 internal fun stepReportFor(args: Array<String>): String? = when (args.getOrNull(1)) {
     "step" -> stepReport(args[2], args.getOrNull(3)?.toLong() ?: DEFAULT_STEP_LIMIT)
@@ -172,7 +175,7 @@ internal fun stepReportFor(args: Array<String>): String? = when (args.getOrNull(
         }
     }
     "stepAudit" -> stepAuditReport(args[2], args[3].toLong(), args[CHORD].toDouble())
-    "stepOpen" -> stepOpenReport(args[2], args[3].toDouble())
+    "stepOpen" -> stepOpenReport(args[2].split(';'), args[3].toInt(), args[CHORD].toDouble())
     "stepDrawing" -> stepDrawingReport(args[2], args[3])
     "stepCut" -> stepCutReport(
         args[2],
@@ -202,6 +205,7 @@ internal fun stepReportFor(args: Array<String>): String? = when (args.getOrNull(
         args[3].toLong(),
         args.getOrNull(CUT_ONLY).orEmpty().split(',').mapNotNull(String::toIntOrNull).toSet(),
     )
+    "stepDrag" -> stepDragReport(args[2], args[3].toLong(), solidsNamed(args[CUT_ONLY]), args[CUT_ONLY + 1].toDouble())
     "stepMeet" -> stepMeetReport(
         args[2],
         args[3].toLong(),

@@ -6,6 +6,7 @@ import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import dittocad.render.SurfaceAsked
+import dittocad.render.SurfacePicture
 import dittocad.render.SurfaceView
 import dittocad.ui.ModelSurface
 import dittocad.viewport.ModelFrame
@@ -59,6 +60,10 @@ internal val ModelSurface.refusals: Int get() = (this as? WindowSurface)?.view?.
 
 /** What asking the window's surface for its frames' textures has come to: what the checks print of its waits. */
 internal val ModelSurface.asked: SurfaceAsked get() = (this as? WindowSurface)?.view?.asked ?: SurfaceAsked()
+
+/** The model as last drawn on the window's surface, read back from the GPU, for a screenshot; null where none is. */
+internal fun ModelSurface.picture(): SurfacePicture? = (this as? WindowSurface)?.view?.picture()
+
 internal val ModelSurface.lastRefusal: String? get() = (this as? WindowSurface)?.view?.lastRefusal
 
 private class WindowSurface(private val window: () -> Window?) : ModelSurface {

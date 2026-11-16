@@ -24,6 +24,7 @@ import dittocad.ui.Picked
 import dittocad.ui.Selection
 import dittocad.ui.SketchItem
 import dittocad.ui.Workspace
+import dittocad.ui.applyTool
 import dittocad.ui.chamferPickedEdge
 import dittocad.ui.dragPickedFace
 import dittocad.ui.editSketch
@@ -87,9 +88,10 @@ private const val DRAWN_PIXELS = 40
 private const val PICKED_TOLERANCE = 0.1f
 private const val NAME = "Name"
 private const val SUPPRESS = "Suppress"
+private const val MODEL_VIEW = "model view"
 
 /** Every this many pixels across and down of the window's middle half, one is looked at. */
-private const val LOOK_STEP = 4
+internal const val LOOK_STEP = 4
 private const val DRAG_STEPS = 12
 
 // The edits after the orbit: steps of each, how far a face is dragged each step and a chamfer's sizes, in millimetres,
@@ -167,12 +169,20 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
             frame("the frame after hover ${i + 1}")
         }
         val before = frame("the frame before the orbit")
-        step("the orbit's press") { press(at) }
+        // The orbit goes down beside the model, never on it: the face the click picked has a handle there, and a drag
+        // from it pulls the face, which on a large model the engine takes seconds over, instead of turning the view
+        // (the RC buggy's check failed so, now and then, as the edit came in late or not at all).
+        val from = backgroundPoint(before) ?: fail("$name: no pixel beside the model to orbit from")
+        val camera = step("the camera before the orbit") { workspace.front?.view?.camera }
+        step("the orbit's press") { press(from) }
         repeat(DRAG_STEPS) { i ->
-            step("orbit step ${i + 1} of $DRAG_STEPS") { move(at + Offset(DRAG_X * (i + 1), DRAG_Y * (i + 1)), pressed = true) }
+            step("orbit step ${i + 1} of $DRAG_STEPS") { move(from + Offset(DRAG_X * (i + 1), DRAG_Y * (i + 1)), pressed = true) }
             frame("the frame after orbit step ${i + 1}")
         }
-        step("the orbit's release") { release(at + Offset(DRAG_X * DRAG_STEPS, DRAG_Y * DRAG_STEPS)) }
+        step("the orbit's release") { release(from + Offset(DRAG_X * DRAG_STEPS, DRAG_Y * DRAG_STEPS)) }
+        if (step("the camera after the orbit") { workspace.front?.view?.camera } == camera) {
+            fail("$name: the orbit's drag from $from did not turn the view's camera")
+        }
         // The window shows the frame made last until the orbit's own is made, off its thread: on a large model that
         // is several window frames later.
         val after = shows("the model after the orbit", SHOW_SECONDS, differingFrom = before)
@@ -180,10 +190,11 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
         picture.parentFile?.mkdirs()
         picture.writeBytes(checkNotNull(after.encodeToData(EncodedImageFormat.PNG)) { "no PNG encoder" }.bytes)
         val edited = edits()
+        edgeChainCheck()
         sketchChecks()
         println(
             "UI check: $name opened, drew ${"%.1f".format(covered(after) * PERCENT)}% coloured, clicked, hovered, orbited$edited, " +
-                "checked a sketch's picks and drawing",
+                "double-clicked an edge, checked a sketch's picks and drawing",
         )
         step("closing") { scene.close() }
     }
@@ -221,6 +232,41 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
             said += ", chamfered an edge"
         }
         return said
+    }
+
+    /**
+     * A double click on an edge as a user gives it, on the edge nearest the viewer: its chain of linked edges is selected
+     * (owner, 2026-11-16), not what the edge belongs to.
+     */
+    private fun edgeChainCheck() {
+        val session = workspace.front ?: fail("$name: no part to double-click in")
+        // The chamfer just made waits in its own context, where a click on an edge is added to it or taken from it:
+        // applied first, as Enter does, so the double click is a plain one (the check found nothing selected without).
+        step("applying the chamfer waiting in its own context") { session.applyTool() }
+        session.view.operation?.let { fail("$name: the chamfer's own context is still open after Apply: $it") }
+        val bounds = step("finding the model view") {
+            scene.semanticsOwners.flatMap { nodesUnder(it.unmergedRootSemanticsNode) }.firstOrNull { node ->
+                node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains(MODEL_VIEW)
+            }?.boundsInRoot
+        } ?: fail("$name: no model view")
+        val at = step("finding the edge nearest the viewer") {
+            val camera = session.view.camera
+            session.scene.faces.flatMap { it.face.edges }.minByOrNull { it.midpoint.distanceTo(camera.eye) }
+                ?.let { camera.project(it.midpoint, bounds.width.toInt(), bounds.height.toInt())?.pixel }
+                ?.let { bounds.topLeft + Offset(it.x.toFloat(), it.y.toFloat()) }
+        } ?: fail("$name: no edge to double-click")
+        step("the double click's first click") {
+            press(at)
+            release(at)
+        }
+        frame("the frame between the clicks")
+        step("the double click's second click") {
+            press(at)
+            release(at)
+        }
+        if (!settles("the edge's chain selected") { session.view.selection is Selection.Edges }) {
+            fail("$name: a double click on an edge selected ${session.view.selection}, not its chain of edges")
+        }
     }
 
     /**
@@ -278,10 +324,9 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
     /** Every text the window shows, as its semantics read it, read within a step. */
     private fun textsShown(): Set<String> = step("reading the window's texts", action = ::texts)
 
-    private fun texts(): Set<String> =
-        scene.semanticsOwners.flatMap { nodesUnder(it.unmergedRootSemanticsNode) }
-            .flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
-            .toSet()
+    private fun texts(): Set<String> = scene.semanticsOwners.flatMap { nodesUnder(it.unmergedRootSemanticsNode) }
+        .flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
+        .toSet()
 
     private fun press(at: Offset) = scene.sendPointerEvent(
         PointerEventType.Press,
@@ -356,7 +401,7 @@ private fun <T> onWindowThread(action: () -> T): T {
 
 private fun pixelsOf(image: Image) = Bitmap.makeFromImage(image)
 
-private fun coloured(argb: Int): Boolean {
+internal fun coloured(argb: Int): Boolean {
     val r = argb shr 16 and 0xFF
     val g = argb shr 8 and 0xFF
     val b = argb and 0xFF
@@ -368,14 +413,23 @@ private fun middle() = (UI_HEIGHT / QUARTER until UI_HEIGHT - UI_HEIGHT / QUARTE
     (UI_WIDTH / QUARTER until UI_WIDTH - UI_WIDTH / QUARTER step LOOK_STEP).map { x -> x to y }
 }
 
-private const val QUARTER = 4
+internal const val QUARTER = 4
 
-private const val PERCENT = 100
+internal const val PERCENT = 100
 
 private fun covered(image: Image): Double {
     val pixels = pixelsOf(image)
     val looked = middle()
     return looked.count { (x, y) -> coloured(pixels.getColor(x, y)) }.toDouble() / looked.size
+}
+
+/** A pixel beside the model, of the background, nearest the window's middle. */
+private fun backgroundPoint(image: Image): Offset? {
+    val pixels = pixelsOf(image)
+    val centre = Offset(UI_WIDTH / 2f, UI_HEIGHT / 2f)
+    return middle().filterNot { (x, y) -> coloured(pixels.getColor(x, y)) }
+        .map { (x, y) -> Offset(x.toFloat(), y.toFloat()) }
+        .minByOrNull { (it - centre).getDistanceSquared() }
 }
 
 /** A pixel of the model nearest the window's middle. */

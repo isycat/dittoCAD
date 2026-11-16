@@ -7,6 +7,7 @@ import dittocad.kernel.topology.Face
 import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
 import dittocad.model.document.FaceReference
+import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
@@ -36,7 +37,7 @@ internal fun Session.lineFromCircle(): Datum? {
 }
 
 /**
- * A circular pattern or a revolve, [feature], repeated or turned round the axis of [face], picked for it, which it follows as edits move it; it
+ * A circular pattern, a revolve or a face turn, [feature], repeated or turned round the axis of [face], picked for it, which it follows as edits move it; it
  * says so as an inferred action. A face that is not round, or is a tool volume's, changes nothing.
  */
 internal fun Session.roundFacePicked(feature: FeatureId, face: FaceKey) {
@@ -47,10 +48,21 @@ internal fun Session.roundFacePicked(feature: FeatureId, face: FaceKey) {
             placement = (definition.placement as? Placement.Around ?: Placement.Around()).copy(about = about),
         )
         is RevolveFeature -> definition.copy(axis = RevolveAxis.About(about))
+        is FaceTurnFeature -> definition.copy(about = about)
         else -> return
     }
     update(feature) { it.copy(definition = changed) }
     view.announce(AXIS_FROM_ROUND)
+}
+
+/**
+ * The axis of the round face [edge], a circle or an arc, bounds that shares its axis, as a turn about it, linked to that
+ * face; null for a straight edge or one bounding no such face.
+ */
+internal fun Session.roundAxisOf(edge: EdgeKey): TurnAxis? {
+    val circle = edge.edge.curve as? Circle ?: return null
+    val round = roundFacesBy(edge).firstOrNull { onAxisOf(it.face, circle) && toolOf(it.body) == null } ?: return null
+    return TurnAxis.OfFace(FaceReference(round.face.name.value))
 }
 
 /** What a pattern's axis taken from a round face is announced as. */

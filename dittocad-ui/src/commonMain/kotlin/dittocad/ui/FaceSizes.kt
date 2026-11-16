@@ -80,17 +80,16 @@ private fun mainGroups(key: FaceKey, notation: Notation): List<MainSize> {
         .values.map { arcs ->
             val circle = arcs.first().curve as Circle
             val sweep = arcs.sumOf { if (it.isClosed) 2 * PI else it.end - it.start }
-            val size: Annotation = if (arcs.any { it.isClosed }) {
-                val across = circle.frame.x * circle.radius
-                Annotation.Span(
-                    circle.frame.origin - across,
-                    circle.frame.origin + across,
-                    null,
-                    "\u2300 ${notation.length(2 * circle.radius)}",
-                )
+            // Sized by its radius, whole circle or arc, as everything round is (owner report 485).
+            val rim = if (arcs.any {
+                    it.isClosed
+                }
+            ) {
+                circle.frame.origin + circle.frame.x * circle.radius
             } else {
-                Annotation.Radius(circle.frame.origin, arcs.maxBy { it.end - it.start }.midpoint, "R ${notation.length(circle.radius)}")
+                arcs.maxBy { it.end - it.start }.midpoint
             }
+            val size: Annotation = Annotation.Radius(circle.frame.origin, rim, "R ${notation.length(circle.radius)}")
             MainSize(circle.radius * sweep, listOf(null to size))
         }
     return (straight + round + listOfNotNull(heightOf(face, straight.isEmpty(), notation))).sortedByDescending { it.counts }.take(MOST)
@@ -182,6 +181,13 @@ internal fun sameSize(a: Annotation, b: Annotation.Span): Boolean {
     val span = a as? Annotation.Span ?: return false
     val (one, other) = (span.to - span.from) to (b.to - b.from)
     return abs(one.length - other.length) <= SAME * maxOf(1.0, other.length) && (one.normalized() cross other.normalized()).length <= SAME
+}
+
+/** Whether size [a] is a radius as long as [b]: the same round thing's, drawn wherever along its axis. */
+internal fun sameRadius(a: Annotation, b: Annotation.Radius): Boolean {
+    val radius = a as? Annotation.Radius ?: return false
+    val (one, other) = (radius.to - radius.centre).length to (b.to - b.centre).length
+    return abs(one - other) <= SAME * maxOf(1.0, other)
 }
 
 /** Sets the number [size] stands for, of extrusion [feature], or the literal of code volume [feature]'s script, to [expression]. */

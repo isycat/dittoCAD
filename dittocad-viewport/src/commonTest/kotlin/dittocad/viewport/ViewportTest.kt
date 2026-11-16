@@ -16,6 +16,7 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class ViewportTest {
@@ -60,24 +61,22 @@ class ViewportTest {
     }
 
     @Test
-    fun theHoleWallShowsItsDiameterOnceAcrossARimSquareToTheView() {
+    fun theHoleWallShowsItsRadiusOnceFromARimsCentreSquareToTheView() {
         val wall = plate.faces.single { it.name == FaceName("drill.side0") }
         val view = Vec3(1.0, 1.0, -1.0)
         val shown = annotate(FaceKey("plate", wall), view)
-        assertEquals(listOf("Ø 12 mm"), shown.map { it.text }, "the two rims are one size")
-        shown.filterIsInstance<Annotation.Span>().forEach { span ->
-            val across = span.to - span.from
-            assertEquals(null, span.away, "a diameter is drawn on its circle")
-            assertTrue(abs(across.length - 12.0) < 1e-9 && abs(across dot Vec3.Z) < 1e-9 && abs(across dot view) < 1e-9)
-        }
+        assertEquals(listOf("R 6 mm"), shown.map { it.text }, "the two rims are one size, sized by their radius as all round things are")
+        val radius = assertIs<Annotation.Radius>(shown.single())
+        val out = radius.to - radius.centre
+        assertTrue(abs(out.length - 6.0) < 1e-9 && abs(out dot Vec3.Z) < 1e-9 && abs(out dot view) < 1e-9)
     }
 
     @Test
-    fun theTopFaceShowsItsLengthAndWidthBesideItsEdgesTheHolesDiameterAndTheArea() {
+    fun theTopFaceShowsItsLengthAndWidthBesideItsEdgesTheHolesRadiusAndTheArea() {
         val top = plate.faces.single { it.name == FaceName("plate.top") }
         val shown = annotate(FaceKey("plate", top), Vec3(0.0, 0.0, -1.0))
         assertEquals(
-            listOf("2286.9027 mm²", "40 mm", "60 mm", "Ø 12 mm"),
+            listOf("2286.9027 mm²", "40 mm", "60 mm", "R 6 mm"),
             shown.map { it.text }.sorted(),
             "60 x 40 less the 12 mm hole",
         )
@@ -100,14 +99,14 @@ class ViewportTest {
         } + clearance(0.1 + 0.2, Vec3.ZERO, Vec3.X, 0.02).text
         assertTrue(texts.size > 30, "${texts.size} sizes")
         texts.forEach { assertEquals(emptyList(), floatingPointArtifacts(it), it) }
-        assertTrue("0.3 mm ± 0.02 mm" in texts && "Ø 0.7 mm" in texts && "30.3 mm" in texts, texts.toString())
+        assertTrue("0.3 mm ± 0.02 mm" in texts && "R 0.35 mm" in texts && "30.3 mm" in texts, texts.toString())
     }
 
     @Test
     fun sizesAreWrittenInTheUnitsAsked() {
         val top = plate.faces.single { it.name == FaceName("plate.top") }
         val shown = annotate(FaceKey("plate", top), Vec3(0.0, 0.0, -1.0), notation = inches).map { it.text }.sorted()
-        assertEquals(listOf("1.574803 in", "2.362205 in", "3.5447 in²", "Ø 0.472441 in"), shown)
+        assertEquals(listOf("1.574803 in", "2.362205 in", "3.5447 in²", "R 0.23622 in"), shown)
     }
 
     private val inches = Notation(lengthUnit = LengthUnit.INCH)

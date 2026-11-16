@@ -45,7 +45,7 @@ class SketchNames(private val sketch: SketchDefinition, private val solved: Solv
         is SketchConstraint.Collinear -> "${curve(constraint.a)} in line with ${lower(curve(constraint.b))}"
         is SketchConstraint.Symmetric ->
             "${point(constraint.a)} mirrored to ${lower(point(constraint.b))} across ${lower(curve(constraint.line))}"
-        is SketchConstraint.Perpendicular -> "${curve(constraint.a)} square to ${lower(curve(constraint.b))}"
+        is SketchConstraint.Perpendicular -> "${curve(constraint.a)} perpendicular to ${lower(curve(constraint.b))}"
         is SketchConstraint.Equal -> "${curve(constraint.a)} equal to ${lower(curve(constraint.b))}"
         is SketchConstraint.OnCurve -> "${point(constraint.point)} on ${lower(curve(constraint.curve))}"
         is SketchConstraint.Midpoint -> "${point(constraint.point)} halfway along ${lower(curve(constraint.line))}"

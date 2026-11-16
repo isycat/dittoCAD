@@ -1,5 +1,6 @@
 package dittocad.model
 
+import dittocad.exchange.step.AssemblyUse
 import dittocad.exchange.step.SolidUse
 import dittocad.exchange.step.StepSplit
 import dittocad.exchange.step.numbers
@@ -8,15 +9,13 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
-import dittocad.model.document.JointKind
 import dittocad.model.document.Part
+import dittocad.model.document.PartLink
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Joining
 import dittocad.model.exchange.StepDocuments
-import dittocad.model.exchange.anglesOf
 import dittocad.model.exchange.assemblyOf
 import kotlin.math.PI
 import kotlin.test.Test
@@ -53,22 +52,41 @@ class StepAssembliesTest {
     @Test
     fun eachProductIsAPartItsRepeatsLinkedInstancesOfItsFirst() {
         val document = assertNotNull(assemblyOf(uses, "Kit.step"))
-        assertEquals(listOf("Plate", "Peg"), document.parts.map { it.name })
-        val joint = document.joints.single()
-        assertEquals(JointKind.FIXED, joint.holds)
-        assertTrue(joint.a.isOrigin && joint.b.isOrigin, "held at their origins, where the file puts them")
-        val peg = document.parts[1]
-        val instance = peg.elements.single { it.link != null }
-        assertEquals("Peg 2", instance.name)
-        val evaluation = evaluator.evaluate(document, peg.id)
-        assertEquals(emptyList(), evaluation.problems)
+        assertEquals(listOf("Plate", "Peg", "Peg 2"), document.parts.map { it.name })
+        assertEquals(emptyList(), document.joints, "each part stands where the file puts it, held by nothing")
+        assertTrue(document.parts.flatMap { it.elements }.isEmpty(), "no composite element stands for a product")
+        val (peg, again) = document.parts[1] to document.parts[2]
+        assertEquals(PartLink(peg.id), again.link, "the peg used again is a linked instance of its first use")
+        assertEquals(emptyList(), evaluator.evaluate(document, again.id).problems)
         // As though the file's own placing were imported again, a copy of its own.
         val copied = peg.adding("Peg 2", ImportedFeature("Kit.step", solids[1].step, turned.numbers())).let { (part, id) ->
             evaluator.evaluate(document.updatingPart(peg.id) { part }, peg.id).bodies.getValue(BodyId.of(id))
         }
-        val placed = evaluation.bodies.entries.single { it.key.creator == FeatureId(instance.id.value) }.value
-        assertTrue(copied.bounds.min.distanceTo(placed.bounds.min) < 1e-6, "${copied.bounds} against ${placed.bounds}")
-        assertTrue(copied.bounds.max.distanceTo(placed.bounds.max) < 1e-6, "${copied.bounds} against ${placed.bounds}")
+        val placed = Joining.placementOf(document, again.id)
+        val bounds = evaluator.evaluate(document, again.id).bodies.values.single().bounds.corners.map(placed::point)
+        val min = Vec3(bounds.minOf { it.x }, bounds.minOf { it.y }, bounds.minOf { it.z })
+        val max = Vec3(bounds.maxOf { it.x }, bounds.maxOf { it.y }, bounds.maxOf { it.z })
+        assertTrue(copied.bounds.min.distanceTo(min) < 1e-6, "${copied.bounds} against $min")
+        assertTrue(copied.bounds.max.distanceTo(max) < 1e-6, "${copied.bounds} against $max")
+    }
+
+    /** Owner report 460: sub-assemblies open as assemblies, nested as the file nests them, never as composite elements. */
+    @Test
+    fun subAssembliesAreAssembliesNestedAsTheFileNestsThem() {
+        val leg = AssemblyUse("leg-1", "Leg")
+        val foot = AssemblyUse("leg-1/foot-1", "Foot")
+        val nested = listOf(
+            SolidUse("Plate", solids[0].step, Transform.IDENTITY, solid = 1, occurrence = "1"),
+            SolidUse("Peg", solids[1].step, Transform.IDENTITY, listOf(leg), solid = 2, occurrence = "leg-1/2"),
+            SolidUse("Peg 2", solids[1].step, turned, listOf(leg, foot), solid = 2, occurrence = "leg-1/foot-1/2"),
+        )
+        val document = assertNotNull(assemblyOf(nested, "Kit.step"))
+        val (legs, feet) = document.assemblies.partition { it.parent == null }
+        assertEquals(listOf("Leg"), legs.map { it.name })
+        assertEquals(listOf("Foot"), feet.map { it.name })
+        assertEquals(legs.single().id, feet.single().parent)
+        assertEquals(listOf(null, legs.single().id, feet.single().id), document.parts.map { it.assembly })
+        assertTrue(document.parts.flatMap { it.elements }.isEmpty())
     }
 
     /**
@@ -93,17 +111,5 @@ class StepAssembliesTest {
     @Test
     fun aFileOfOneProductOpensAsOnePart() {
         assertNull(assemblyOf(uses.take(1), "Kit.step"))
-    }
-
-    @Test
-    fun aTurnIsTakenAboutXThenYThenZ() {
-        listOf(Vec3(0.3, -1.2, 2.5), Vec3(0.0, PI / 2, 0.7), Vec3(-2.0, -PI / 2, 1.0), Vec3(PI, 0.0, 0.0)).forEach { (a, b, c) ->
-            val motion = Transform.rotation(Vec3.Z, c) after Transform.rotation(Vec3.Y, b) after Transform.rotation(Vec3.X, a)
-            val (x, y, z) = anglesOf(motion).map { it * PI / 180.0 }
-            val again = Transform.rotation(Vec3.Z, z) after Transform.rotation(Vec3.Y, y) after Transform.rotation(Vec3.X, x)
-            listOf(Vec3.X, Vec3.Y, Vec3.Z).forEach { axis ->
-                assertTrue(motion.direction(axis).distanceTo(again.direction(axis)) < 1e-9, "$a $b $c: $axis")
-            }
-        }
     }
 }

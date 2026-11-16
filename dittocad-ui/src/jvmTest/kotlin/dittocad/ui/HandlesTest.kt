@@ -8,11 +8,14 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performMultiModalInput
+import androidx.compose.ui.test.pressKey
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
@@ -290,6 +293,28 @@ class HandlesTest {
         assertEquals(SizeField.DISTANCE.label, sample.view.editingSize, "and opens its size for typing")
         assertTrue(workspace.runKeys("Escape"))
         assertEquals(null, sample.view.reaching, "Escape stops waiting")
+    }
+
+    /**
+     * A handle clicked on a picked face opens its size to type, as on a picked feature (report 484), and typing it ends
+     * the wait for a click on the model (report 490).
+     */
+    @Test
+    fun aHandleClickedOnAPickedFaceOpensItsSizeAndTypingEndsTheWait() = uiTest {
+        sample.view.select(sample.scene.faces.first { it.body == "F1" && it.face.name.value == "F1.top" })
+        setContent { App(Workspace(sample)) }
+        waitForIdle()
+        onNodeWithTag("$DRAG_HANDLE:${HandleName.DISTANCE}").performMouseInput {
+            moveTo(center)
+            press()
+            release()
+        }
+        waitForIdle()
+        assertNotNull(sample.view.reaching, "the click waits for the model")
+        onNodeWithTag(SIZE_EDITOR).assertExists("and opens the face's distance to type")
+        onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(SIZE_EDITOR))).performKeyInput { pressKey(Key.Three) }
+        waitForIdle()
+        assertNull(sample.view.reaching, "typed, it no longer waits for a click on the model")
     }
 
     @Test

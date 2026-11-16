@@ -22,15 +22,31 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** What draws in a sketch being edited: picking, or one of the curves. */
-enum class SketchTool(val title: String, val places: Boolean = false, val listed: Boolean = true) {
+/**
+ * What draws in a sketch being edited: picking, or one of the curves. A tool not [listed] has no button of its own: it is
+ * another way of one that has, on that one's hold menu ([way] its row there, with the letter that runs it marked by
+ * an `&`). One that [places] points takes a size typed for its second where it [types].
+ */
+enum class SketchTool(
+    val title: String,
+    val places: Boolean = false,
+    val listed: Boolean = true,
+    val way: String? = null,
+    val types: Boolean = places,
+) {
     SELECT("Select"),
     LINE("Line", places = true),
-    RECTANGLE("Rectangle", places = true),
-    CIRCLE("Circle", places = true),
-    ARC("Arc", places = true),
+    RECTANGLE("Rectangle", places = true, way = "Rectangle from 2 &corners"),
+    CENTRE_RECTANGLE("Centre rectangle", places = true, listed = false, way = "C&entre rectangle", types = false),
+    CIRCLE("Circle", places = true, way = "Circle by &centre and radius"),
+    CIRCLE_2_POINTS("Circle from 2 points", places = true, listed = false, way = "Circle from &2 points", types = false),
+    CIRCLE_3_POINTS("Circle from 3 points", places = true, listed = false, way = "Circle from &3 points", types = false),
+    ARC("Arc", places = true, way = "Arc by c&entre"),
+    ARC_3_POINTS("Arc from 3 points", places = true, listed = false, way = "Arc from &3 points", types = false),
+    TEXT("Text", places = true, types = false),
     TRIM("Trim"),
     FILLET("Fillet"),
+    CHAMFER("Chamfer"),
 
     /** Offsets the chain or loop of curves clicked; its button is the Offset command's, which offsets what is picked. */
     OFFSET("Offset", listed = false),
@@ -53,6 +69,9 @@ sealed interface SketchItem {
 
     /** A region the curves enclose, by its name. */
     data class Region(val name: String) : SketchItem
+
+    /** Text written in the sketch, by its id (report 509). */
+    data class Text(val id: String) : SketchItem
 }
 
 /** A drag of points across a sketch's plane: where it started, and where each point it moves was then. */
@@ -133,6 +152,9 @@ class SketchMode(private val changed: () -> Unit = {}) {
     /** The size being typed for the next point the tool places, while one is. */
     var typed: String? by mutableStateOf(null)
 
+    /** The offset being placed, while one is, following the pointer until it is placed. */
+    var offsetting: OffsetPlacing? by mutableStateOf(null)
+
     /** The radius typed for the arc being drawn, which holds it once it is drawn. */
     var arcRadius: String? by mutableStateOf(null)
     var hovered: SketchItem? by mutableStateOf(null)
@@ -190,6 +212,10 @@ class SketchMode(private val changed: () -> Unit = {}) {
 
     /** Draws with [next] from here on, from its first click, as [taking] says: until another tool is taken unless it says otherwise. */
     fun use(next: SketchTool, taking: Taking = Taking.KEPT) {
+        offsetting?.let {
+            offsetting = null
+            it.finish()
+        }
         tool = next
         this.taking = taking
         arming = null

@@ -1,7 +1,5 @@
 package dittocad.ui
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.FilterNone
 import dittocad.kernel.math.Aabb
 import dittocad.model.document.ElementId
 import dittocad.model.evaluation.instancing
@@ -48,21 +46,6 @@ fun Session.turnInstance(element: ElementId, angles: List<String>) = change(
 /** Adds together every volume [element] makes wherever they meet, its Combine children, or keeps each apart. */
 fun Session.setJoined(element: ElementId, joined: Boolean) =
     change(part.copy(elements = part.elements.map { if (it.id == element) it.copy(joined = joined) else it }))
-
-/** The command placing a linked instance of the element picked, beside it, listed under [category]. */
-internal fun instanceCommand(category: String) = Command(
-    INSTANCE,
-    "Instance",
-    category,
-    Icons.Outlined.FilterNone,
-    forSelection = true,
-    available = { workspace -> workspace.front?.let(Session::instanceable) == true },
-) { workspace -> workspace.front?.let { session -> session.pickedElement()?.let(session::instance) } }
-
-/** Whether the element picked, outside a sketch, can be instanced. */
-private fun Session.instanceable(): Boolean = view.sketch.feature == null && pickedElement()?.let(::canInstance) == true
-
-private fun Session.pickedElement(): ElementId? = (view.selection as? Selection.Element)?.id
 
 /** The id of the command placing an instance. */
 const val INSTANCE = "element.instance"

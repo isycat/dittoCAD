@@ -11,6 +11,7 @@ import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.wrapped
+import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
@@ -114,7 +115,7 @@ internal class Simplifier(
      * A chamfer's Boolean that leaves a few hundred such vertices joins them in a few passes, not one pass each (report
      * 404). Each join takes one use of an edge away, so it stops within as many.
      */
-    private fun joinEdges(faces: List<Face>): List<Face> {
+    internal fun joinEdges(faces: List<Face>): List<Face> {
         val uses = faces.sumOf { face -> face.loops.sumOf { it.coedges.size } }
         var current = faces
         repeat(uses + 1) {
@@ -153,7 +154,18 @@ internal class Simplifier(
         return !a.isClosed &&
             !b.isClosed &&
             a.curve.coincidesWith(b.curve, tolerance) &&
-            uses.getValue(a).map { it.first }.toSet() == uses.getValue(b).map { it.first }.toSet()
+            uses.getValue(a).map { it.first }.toSet() == uses.getValue(b).map { it.first }.toSet() &&
+            closesRound(a, b, vertex)
+    }
+
+    /**
+     * Whether [a] and [b], meeting at [vertex], join into one edge where they close their curve between them: only where
+     * the curve repeats, as a circle does. A B-spline that ends where it starts stays in its two edges, each up to one
+     * of its ends: an edge has no span across the point where the curve's parameters start over.
+     */
+    private fun closesRound(a: Edge, b: Edge, vertex: Vertex): Boolean {
+        val other = if (a.startVertex === vertex) a.endVertex else a.startVertex
+        return a.curve.period != null || (other !== b.startVertex && other !== b.endVertex)
     }
 
     /**
@@ -225,6 +237,14 @@ internal class Simplifier(
         return if (turn == 0.0) period else turn
     }
 }
+
+/**
+ * This solid with each vertex where two edges of one curve meet, and no other edge, between the same faces, taken out
+ * and the two edges joined into one: a file that writes a hole's rim as two arcs of one circle is read as the circle
+ * (report 500). The faces stay as they are, under their names; a solid with no such vertex is this very solid.
+ */
+fun Body.withSplitEdgesJoined(tolerance: Tolerance): Body =
+    Simplifier(tolerance).joinEdges(faces).let { joined -> if (joined === faces) this else Body(joined) }
 
 internal fun usesOf(faces: List<Face>): Map<Edge, List<Pair<Face, Coedge>>> =
     faces.flatMap { face -> face.loops.flatMap { loop -> loop.coedges.map { face to it } } }.groupBy { it.second.edge }

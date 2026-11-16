@@ -60,7 +60,8 @@ class DatumReachTest {
         assertEquals(small, DatumReach.around(Aabb(Vec3.ZERO, Vec3(31.0, 20.0, 9.0))), "a little larger, the same")
         val large = DatumReach.around(Aabb(Vec3.ZERO, Vec3(300.0, 200.0, 100.0)))
         assertNotEquals(small, large, "ten times larger, wider")
-        assertTrue(large.half >= Vec3(300.0, 200.0, 100.0).length * 0.75, "most of the way across the model each way")
+        assertTrue(large.half >= Vec3(300.0, 200.0, 100.0).length * 0.5, "half the way across the model each way")
+        assertTrue(large.half <= Vec3(300.0, 200.0, 100.0).length, "never more than across it each way (493)")
     }
 
     @Test

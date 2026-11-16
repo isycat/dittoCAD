@@ -76,6 +76,12 @@ internal interface RoundAnew {
          */
         fun section(edge: Edge, beside: Curve?): Curve
 
+        /**
+         * The line along the round through [p], a point of it as it lay, as far round its middle line as [p] lay round
+         * the old one: where the round is in pieces, the line two of them part along. None where its middle is no line.
+         */
+        fun ruling(p: Vec3): Line? = null
+
         /** [edge]'s curve, along which the round touched [beside], where it touches it now that [beside] lies on [on]. */
         fun touching(edge: Edge, beside: Face, on: Surface): Curve
     }
@@ -104,27 +110,24 @@ internal interface RoundAnew {
  * The point of [mine] where [other] touches it, running along it, nearest [near]: on a circle where a line runs along
  * it, the point of the circle whose way is the line's; on a line, the foot of the circle's point so found; and between
  * two circles in one plane, the point of the first on the line through both centres. None for two lines, which touch
- * all along or nowhere.
+ * all along or nowhere, nor for circles whose centres are one to [tolerance], as the middle lines of two pieces of one
+ * round: the way from one centre to the other is then a rounding error, and no point of the circle is where they touch.
  */
-private fun touchingAt(mine: Curve, other: Curve, near: Vec3): Vec3? = when {
-    mine is Circle && other is Line -> alongCircle(mine, other.direction, near)
-    mine is Line && other is Circle -> alongCircle(other, mine.direction, near)?.let { mine.point(mine.parameter(it)) }
+private fun touchingAt(mine: Curve, other: Curve, near: Vec3, tolerance: Tolerance): Vec3? = when {
+    mine is Circle && other is Line -> alongCircle(mine, other.direction, near, tolerance)
+    mine is Line && other is Circle -> alongCircle(other, mine.direction, near, tolerance)?.let { mine.point(mine.parameter(it)) }
     mine is Circle && other is Circle -> (other.frame.origin - mine.frame.origin).let { apart ->
         val across = apart - mine.frame.z * (apart dot mine.frame.z)
-        if (across.length ==
-            0.0
-        ) {
-            null
-        } else {
-            listOf(1.0, -1.0).map { mine.frame.origin + across.normalized() * (it * mine.radius) }.minBy { it.distanceTo(near) }
+        across.takeIf { it.length > tolerance.linear }?.let { way ->
+            listOf(1.0, -1.0).map { mine.frame.origin + way.normalized() * (it * mine.radius) }.minBy { it.distanceTo(near) }
         }
     }
     else -> null
 }
 
-/** The point of [circle] nearest [near] whose way round it is [way]'s, or none where [way] runs out of its plane. */
-private fun alongCircle(circle: Circle, way: Vec3, near: Vec3): Vec3? =
-    (circle.frame.z cross way).takeIf { it.length > 0.0 }?.normalized()?.let { out ->
+/** The point of [circle] nearest [near] whose way round it is [way]'s, or none where [way] runs out of its plane to [tolerance]. */
+private fun alongCircle(circle: Circle, way: Vec3, near: Vec3, tolerance: Tolerance): Vec3? =
+    (circle.frame.z cross way).takeIf { it.length > tolerance.angular }?.normalized()?.let { out ->
         listOf(1.0, -1.0).map { circle.frame.origin + out * (it * circle.radius) }.minBy { it.distanceTo(near) }
     }
 
@@ -231,7 +234,7 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
         override fun gone(p: Vec3): Vec3 = listOf(sides.first, sides.second).map { placing.gone(it.first(), p) }.maxBy { it.length }
 
         override fun footNear(p: Vec3, on: Surface, beside: Curve?): Vec3 = (p + gone(p)).let { near ->
-            val at = beside?.let { touchingAt(spine, it, near) } ?: spine.point(spine.parameter(near))
+            val at = beside?.let { touchingAt(spine, it, near, tolerance) } ?: spine.point(spine.parameter(near))
             at - on.gradient(at) * on.signedDistance(at)
         }
 
@@ -244,9 +247,22 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
         override fun section(edge: Edge, beside: Curve?): Curve = when (val curve = edge.curve) {
             is Circle -> curve.frame.origin.let { was ->
                 val near = was + gone(was)
-                squareAt(beside?.let { touchingAt(spine, it, near) } ?: spine.point(spine.parameter(near)), curve)
+                squareAt(beside?.let { touchingAt(spine, it, near, tolerance) } ?: spine.point(spine.parameter(near)), curve)
             }
+            is Line -> ruled(edge, curve)
             else -> notBuilt("a round made anew that ends beside another along a ${curve::class.simpleName} is not built yet")
+        }
+
+        /** [line], a ruling where the round ends beside another, running the way it ran. */
+        private fun ruled(edge: Edge, line: Line): Line = ruling(edge.midpoint)
+            ?.takeIf { (it.direction cross line.direction).length <= tolerance.angular }
+            ?.let { Line(it.origin, line.direction) }
+            ?: notBuilt("a round made anew that ends beside another along a Line across its middle line is not built yet")
+
+        override fun ruling(p: Vec3): Line? = (spine as? Line)?.let { line ->
+            val out = (p - centre).let { it - line.direction * (it dot line.direction) }
+            val at = line.point(line.parameter(p + gone(p)))
+            Line(at + out.normalized() * radius, line.direction).takeIf { out.length > tolerance.linear }
         }
 
         /** [circle] moved to [at], a point of the middle line, square to the line there and turning the way it turned. */

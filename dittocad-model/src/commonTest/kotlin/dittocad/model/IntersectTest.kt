@@ -27,7 +27,7 @@ import kotlin.test.assertTrue
 
 /**
  * An extrusion that intersects: each target keeps only the volume it shares with the swept volume. Targets are found as
- * a cut finds them; one listed or kept in that shares nothing is used up, as a cut uses up what it removes entirely.
+ * a cut finds them; one listed or kept in that shares nothing is left empty, as a cut empties what it removes entirely.
  */
 class IntersectTest {
     private val block = BodyId("F1")
@@ -85,7 +85,7 @@ class IntersectTest {
         val (document, intersect) = bodies.adding("round", cylinder("10 mm", Operation.Intersect(listed)))
         val evaluation = Evaluator().evaluate(document)
         assertValid(evaluation)
-        assertEquals(setOf(block, beside), evaluation.bodies.keys, "the listed body apart is used up; the one not listed stays")
+        assertEquals(setOf(block, beside), evaluation.bodies.keys, "the listed body apart is left empty; the one not listed stays")
         assertEquals(listOf(apart), assertIs<FeatureOutcome.Done>(evaluation.outcomes[intersect]).removed)
     }
 

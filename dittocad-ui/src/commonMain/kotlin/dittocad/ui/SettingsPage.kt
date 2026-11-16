@@ -169,6 +169,15 @@ private fun GeneralSettings(workspace: Workspace) = SettingsColumn {
             )
         }
     }
+    workspace.reporting?.let { reporting ->
+        Heading("Bug reports", Modifier.padding(top = 24.dp))
+        ReportsFolderRow(reporting)
+        val keys = workspace.keymap.keysFor(ReportCommands.REPORT_BUG)?.let { " ($it)" }.orEmpty()
+        Caption(
+            "$REPORT_TITLE$keys saves a screenshot of the window, what you write, the document and what the app logged here, " +
+                "a numbered folder for each",
+        )
+    }
     if (workspace.mcp.possible) {
         Heading("MCP", Modifier.padding(top = 24.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -579,3 +588,35 @@ const val OFFER_FILE_TYPES_SWITCH = "offer-file-types"
 
 /** Marks the switch that locks the view to ortho on coming face-on by orbiting. */
 const val ORTHO_LOCK = "ortho-lock"
+
+/** Where bug reports are saved, typed in place; Enter or leaving the field takes it, Escape puts it back, blank gives the default. */
+@Composable
+private fun ReportsFolderRow(reporting: BugReporting) {
+    var typed by remember(reporting.folder) { mutableStateOf(reporting.folder) }
+    val take = { if (typed != reporting.folder) reporting.choose(typed) }
+    val home = LocalHome.current
+    Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Folder", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(end = 16.dp))
+        Field(
+            typed,
+            { written -> typed = written.filter { it != '\n' && it != '\t' } },
+            Modifier.weight(1f).testTag(REPORTS_FOLDER).onFocusChanged { if (!it.isFocused) take() }.onPreviewKeyEvent { event ->
+                when {
+                    event.type != KeyEventType.KeyDown -> false
+                    event.key == Key.Enter -> true.also {
+                        take()
+                        home?.requestFocus()
+                    }
+                    event.key == Key.Escape -> true.also {
+                        typed = reporting.folder
+                        home?.requestFocus()
+                    }
+                    else -> false
+                }
+            },
+        )
+    }
+}
+
+/** Marks the field bug reports' folder is typed in. */
+const val REPORTS_FOLDER = "reports-folder"

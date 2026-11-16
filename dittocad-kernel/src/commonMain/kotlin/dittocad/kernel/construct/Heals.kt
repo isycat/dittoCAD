@@ -24,12 +24,17 @@ object Heals {
     fun deleteFaces(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
         deleted(body, faces, tolerance, roundsOf(body, tolerance))
 
-    /** The fillets of [body], found when first asked for: what one delete after another of the same body's faces reads. */
-    private fun roundsOf(body: Body, tolerance: Tolerance): Lazy<Set<FaceName>> =
-        lazy { Rounds.of(body, tolerance.over(body)).mapTo(HashSet()) { it.face } }
+    /**
+     * The faces of [body]'s fillets, each with a fillet it comes off with: itself, or for the ball where three meet one
+     * of those. Found when first asked for: what one delete after another of the same body's faces reads.
+     */
+    private fun roundsOf(body: Body, tolerance: Tolerance): Lazy<Map<FaceName, FaceName>> = lazy {
+        val rounds = Rounds.withSwept(body, tolerance.over(body))
+        rounds.flatMap { round -> round.chain.map { it to round.face } }.toMap() + rounds.associate { it.face to it.face }
+    }
 
     /** A fault of the kernel's own on the way is a delete refused and said as that ([FAULT]): whoever asks is told, and is not stopped. */
-    private fun deleted(body: Body, faces: Set<FaceName>, tolerance: Tolerance, rounds: Lazy<Set<FaceName>>) = outcomeOf {
+    private fun deleted(body: Body, faces: Set<FaceName>, tolerance: Tolerance, rounds: Lazy<Map<FaceName, FaceName>>) = outcomeOf {
         val missing = faces - body.faces.mapTo(HashSet()) { it.name }
         if (faces.isEmpty() || missing.isNotEmpty()) {
             val named = missing.joinToString { it.value }
@@ -37,9 +42,30 @@ object Heals {
         }
         val worked = tolerance.over(body)
         refusingFaults(faces.toList(), FAULT) {
-            when {
-                faces.all { it in rounds.value } -> Rounds.remove(body, faces, tolerance).orFail()
-                else -> filled(body, faces, worked) ?: closed(body, faces, tolerance, worked)
+            // Fillets come off as fillets where they can, each with its chain; one that cannot is a face like any other.
+            val unrounded = faces.takeIf { asked -> asked.all { it in rounds.value } }?.let { asked ->
+                Rounds.remove(body, asked.mapTo(HashSet(), rounds.value::getValue), tolerance)
+            }
+            val healed =
+                unrounded?.takeIf { it is Outcome.Done }
+                    ?: outcomeOf { filled(body, faces, worked) ?: closed(body, faces, tolerance, worked) }
+            healed.orNull() ?: capped(body, faces, tolerance, worked) ?: (unrounded ?: healed).orFail()
+        }
+    }
+
+    /**
+     * [body] without [faces], each a strip taken off with its ends closed flat ([Capping]), one after another; null
+     * where one of them is no strip or leaves no whole solid, or two of them share an edge.
+     */
+    private fun capped(body: Body, faces: Set<FaceName>, tolerance: Tolerance, worked: Tolerance): Body? {
+        // Two that share an end would each close it with a face of its own, back to back.
+        val edges = body.faces.filter { it.name in faces }.flatMap { it.edges }
+        if (edges.size != edges.distinct().size) return null
+        return faces.sorted().fold(body as Body?) { left, name ->
+            left?.let { from ->
+                val strip = from.faces.firstOrNull { it.name == name }?.let { Strip.of(it, worked) }
+                val made = strip?.let { outcomeOf { Capping(from, it, tolerance).result() }.orNull() }
+                made?.takeIf { BodyCheck.newFindings(it, listOf(body), worked).isEmpty() }
             }
         }
     }

@@ -85,7 +85,7 @@ private fun audit(name: String, step: String, faces: List<String>): List<Deleted
         val millis = (System.nanoTime() - start) / NANOS_IN_MILLI
         val failure = (made as? Outcome.Failed)?.failure
         val refusal = failure?.message
-        val wrong = (made as? Outcome.Done)?.let { wrongWith(body, it.value, was) }
+        val wrong = (made as? Outcome.Done)?.let { wrongWith(body, face, it.value, was) }
         val whole = refusal?.let { Heals.wholeOf(body, setOf(face.name)) }
         val goes = GoesWith(whole?.size, (System.nanoTime() - start) / NANOS_IN_MILLI - millis)
         Deleted(name, face, face.name in rounds, Went(refusal, failure?.trace, wrong, millis, cells), goes, beside(body, face))
@@ -93,17 +93,17 @@ private fun audit(name: String, step: String, faces: List<String>): List<Deleted
 }
 
 /**
- * What is wrong with [made], [body] less a face: findings of the check that [body] did not already have, as a file's
- * edges off its faces, a face too many, or a volume that is no number.
+ * What is wrong with [made], [body] less [face]: findings of the check that [body] did not already have, as a file's
+ * edges off its faces, the face still there, or a volume that is no number.
  */
-private fun wrongWith(body: Body, made: Body, was: Double): String? {
+private fun wrongWith(body: Body, face: Face, made: Body, was: Double): String? {
     val worked = Tolerance.DEFAULT.over(body)
     val held = BodyCheck.findings(body, worked).mapTo(HashSet()) { it.message }
     val findings = BodyCheck.findings(made, worked).map { it.message }.distinct().filterNot { it in held }
     val volume = MassProperties.of(made).volume
     return listOfNotNull(
         findings.takeIf { it.isNotEmpty() }?.joinToString("; ", "invalid: "),
-        "${made.faces.size} faces, not fewer than ${body.faces.size}".takeIf { made.faces.size >= body.faces.size },
+        "${face.name.value} is still there".takeIf { made.faces.any { it.name == face.name } },
         "volume $volume, from $was".takeIf { !volume.isFinite() || volume <= 0.0 },
     ).takeIf { it.isNotEmpty() }?.joinToString("; ")
 }

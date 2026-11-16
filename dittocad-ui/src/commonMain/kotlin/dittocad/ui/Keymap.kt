@@ -216,6 +216,7 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             Commands.SAVE to "Ctrl+S",
             Commands.SAVE_AS to "Ctrl+Shift+S",
             Commands.SETTINGS to "Ctrl+,",
+            ReportCommands.REPORT_BUG to "F12",
             Commands.UNDO to "Ctrl+Z",
             Commands.REDO to "Ctrl+Y",
             Commands.DELETE to "Delete",

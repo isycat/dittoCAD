@@ -336,7 +336,6 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             part.features.associate { it.id to referencedNames(it) },
             colouring.shown,
             colouring.given,
-            colouring.repainted,
             part.features.filterNot { it.suppressed }.associate { it.id to run.faceMakersOf(it) }.filterValues { it.isNotEmpty() },
             orders.placedOf(part, end),
             orders.taken(),
@@ -1732,7 +1731,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             targets.made[it] ?: kernel(Booleans.intersect(bodies.getValue(it), tool, tolerance))
         }
 
-        /** Every target replaced by what [result] makes of it; a target left empty is used up. */
+        /** Every target replaced by what [result] makes of it; a target left empty shows nothing there, and is still kept. */
         private fun eachTarget(tool: Body, targets: TargetResolution, result: (BodyId) -> Body): Computed {
             val results = targets.targets.associateWith(result)
             val changed = results.filterValues { !it.isEmpty }
@@ -2286,7 +2285,7 @@ private class Computed(
     val saysNothing: Boolean get() = outcome !is FeatureOutcome.Failed && problems.isEmpty()
 
     /**
-     * Whether it took from volumes there with a volume of its own and did no more: none made, none used up, no face
+     * Whether it took from volumes there with a volume of its own and did no more: none made, none emptied, no face
      * split in pieces, nothing wrong.
      */
     val onlyCuts: Boolean
@@ -2333,7 +2332,7 @@ private class Computed(
 
 /**
  * The same result with each body that came apart into pieces given way to its pieces, each a derived body: a body it
- * made, made as its pieces; one it changed, used up by them. A feature that failed made nothing to take apart.
+ * made, made as its pieces; one it changed, emptied by them. A feature that failed made nothing to take apart.
  */
 private fun Computed.apart(feature: FeatureId, tolerance: Tolerance): Computed {
     val done = outcome as? FeatureOutcome.Done ?: return this

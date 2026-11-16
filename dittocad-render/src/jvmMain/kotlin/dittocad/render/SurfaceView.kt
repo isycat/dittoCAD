@@ -2,14 +2,18 @@ package dittocad.render
 
 import de.fabmax.kool.KoolConfigJvm
 import de.fabmax.kool.createContext
+import de.fabmax.kool.pipeline.BufferedImageData2d
 import de.fabmax.kool.pipeline.backend.wgpu.RenderBackendWgpu4k
 import de.fabmax.kool.platform.swing.SwingWindowSubsystem
+import de.fabmax.kool.util.Uint8Buffer
 import dittocad.viewport.ModelFrame
 import dittocad.viewport.Scene
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import java.awt.Component
 import java.awt.Frame
 import java.awt.Rectangle
+import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -120,6 +124,41 @@ class SurfaceView(private val surface: Component) {
         warmed = true
     }
 
+    /** Where on the surface the model was drawn last, in its pixels. */
+    @Volatile
+    private var placed: Rectangle? = null
+
+    /**
+     * The model as it was last drawn, read back from the GPU, and where on the surface it is, in the surface's pixels:
+     * what a bug report's screenshot shows of the model. A picture of the window taken by the platform may miss the
+     * GPU's surface, as Windows' does of a window off the screen or behind others (2026-11-16: "0.0% of its middle
+     * coloured"); this never does. Null where nothing is drawn yet, or the GPU gave nothing back within a few frames.
+     */
+    fun picture(): SurfacePicture? = runCatching {
+        thread.submit(Callable { runBlocking { readBack() } }).get(PICTURE_SECONDS, TimeUnit.SECONDS)
+    }.getOrNull()
+
+    private suspend fun readBack(): SurfacePicture? {
+        val model = view ?: return null
+        val at = placed ?: return null
+        val read = model.readPicture()
+        repeat(PICTURE_FRAMES) {
+            if (!read.isCompleted) {
+                window.renderFrame()
+                if (!read.isCompleted) delay(PICTURE_WAIT_MILLIS)
+            }
+        }
+        val image = read.takeIf { it.isCompleted }?.getCompleted() as? BufferedImageData2d
+        val bytes = image?.data as? Uint8Buffer ?: return null
+        val pixels = IntArray(image.width * image.height) { i ->
+            val r = bytes[i * 4].toInt() and BYTE
+            val g = bytes[i * 4 + 1].toInt() and BYTE
+            val b = bytes[i * 4 + 2].toInt() and BYTE
+            (r shl 16) or (g shl 8) or b
+        }
+        return SurfacePicture(at, image.width, image.height, pixels)
+    }
+
     /** Presents the frame shown last again: the surface lost what it showed, or has only now come to be. */
     fun again() = driver.again()
 
@@ -158,6 +197,7 @@ class SurfaceView(private val surface: Component) {
             // Nothing of the view's place is on the surface yet: not presented, and tried again when shown again.
             if (within.isEmpty) return@runBlocking false
             model.place(ModelPlace(within.x, within.y, within.width, within.height))
+            placed = within
             // kool takes a new size with the frame after the one it first sees it in, as [Offscreen.render] allows for:
             // that frame is drawn and not kept.
             val size = surface.width to surface.height
@@ -249,6 +289,12 @@ class SurfaceView(private val surface: Component) {
         /** How many times a frame its surface gave no texture for is shown again by itself, and how long after each. */
         const val TRIES = 40
         const val AGAIN_MILLIS = 25L
+
+        /** How long a screenshot waits for the model's picture, and how many frames it draws for it at most. */
+        const val PICTURE_SECONDS = 3L
+        const val PICTURE_FRAMES = 10
+        const val PICTURE_WAIT_MILLIS = 10L
+        const val BYTE = 0xFF
 
         /** An ask for a texture that takes longer than this is told of: several frames went by while it waited. */
         const val SLOW_ASK_MILLIS = 100L
@@ -351,3 +397,9 @@ class FrameStats private constructor(private val name: String) {
         fun of(name: String): FrameStats? = if (System.getProperty("dittocad.frameStats") == "true") FrameStats(name) else null
     }
 }
+
+/**
+ * The model's picture read back from the GPU: [width] by [height] pixels as 0xRRGGBB, from the top left, to be shown in
+ * [at] on the surface, which a smoothed picture is larger than.
+ */
+class SurfacePicture(val at: Rectangle, val width: Int, val height: Int, val pixels: IntArray)

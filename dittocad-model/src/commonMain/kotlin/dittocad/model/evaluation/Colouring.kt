@@ -7,28 +7,23 @@ import dittocad.model.document.Material
 import dittocad.model.document.Part
 
 /**
- * What a part's evaluated bodies look like: the colours files [given] them, the materials the user [repainted] them
- * with, and those they are [shown] as, the user's over the file's. What a file gave stays underneath, so a choice taken
- * back shows the file's again.
+ * What a part's evaluated bodies look like: the colours files [given] them, and the materials they are [shown] as, the
+ * user's over the file's. What a file gave stays underneath, so a choice taken back shows the file's again.
  */
-internal class Colouring(
-    val shown: Map<BodyId, BodyMaterials>,
-    val given: Map<BodyId, BodyColours>,
-    val repainted: Map<BodyId, BodyMaterials>,
-) {
+internal class Colouring(val shown: Map<BodyId, BodyMaterials>, val given: Map<BodyId, BodyColours>) {
     companion object {
         /** What [bodies] of [part] look like, where files gave [colours] to them and to bodies since gone. */
         fun of(part: Part, bodies: Map<BodyId, Body>, colours: Map<BodyId, BodyColours>): Colouring {
             val given = colours.filterKeys { it in bodies }
             val repainted = repainted(part, bodies)
-            if (given.isEmpty() && repainted.isEmpty()) return Colouring(emptyMap(), given, repainted)
+            if (given.isEmpty() && repainted.isEmpty()) return Colouring(emptyMap(), given)
             val shown = bodies.keys.mapNotNull { id ->
                 val file = given[id]
                 val chosen = repainted[id]
                 val faces = file?.faces.orEmpty().mapValues { Material(it.value) } + chosen?.faces.orEmpty()
                 BodyMaterials(chosen?.body ?: file?.body?.let(::Material), faces).takeIf { it.isNotEmpty() }?.let { id to it }
             }.toMap()
-            return Colouring(shown, given, repainted)
+            return Colouring(shown, given)
         }
 
         /**

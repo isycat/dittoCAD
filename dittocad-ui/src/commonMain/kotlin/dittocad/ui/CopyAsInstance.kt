@@ -1,0 +1,78 @@
+package dittocad.ui
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FilterNone
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.AssemblyId
+import dittocad.model.document.PartId
+import dittocad.model.evaluation.Joining
+import dittocad.model.evaluation.instancingAssembly
+import dittocad.model.evaluation.instancingPart
+import dittocad.model.evaluation.partsWithin
+import kotlin.math.ceil
+
+/** Places a linked instance of [part] beside it, along X, and selects it with its name open to type. */
+fun Session.instancePart(part: PartId) {
+    val name = freeName("${document.part(part).name} instance", document.parts.map { it.name })
+    val (next, id) = document.instancingPart(part, name, besides(boundsOf(listOf(part))))
+    changeDocument(next)
+    view.select(Selection.Part(id))
+    view.renaming = Selection.Part(id)
+}
+
+/** Places a linked instance of [assembly], all it holds, beside it, along X, and selects it with its name open to type. */
+fun Session.instanceAssembly(assembly: AssemblyId) {
+    val source = document.assemblies.first { it.id == assembly }
+    val name = freeName("${source.name} instance", document.assemblies.map { it.name })
+    val (next, id) = document.instancingAssembly(assembly, name, besides(boundsOf(document.partsWithin(assembly).map { it.id })))
+    changeDocument(next)
+    view.select(Selection.Assembly(id))
+    view.renaming = Selection.Assembly(id)
+}
+
+/** The box round [parts] as they stand among the document's parts; null where they make nothing. */
+private fun Session.boundsOf(parts: List<PartId>): Aabb? = parts.flatMap { part ->
+    val placed = Joining.placementOf(document, part)
+    resultOf(part).evaluation.bodies.values.flatMap { body -> body.bounds.corners.map(placed::point) }
+}.takeIf { it.isNotEmpty() }?.let(Aabb::of)
+
+/** Along X, a whole number of millimetres, half as far again as [bounds] is wide, so a copy stands apart from it. */
+private fun besides(bounds: Aabb?): Transform {
+    val wide = bounds?.let { it.max.x - it.min.x } ?: 0.0
+    return Transform.translation(Vec3(ceil(wide * COPY_SPREAD).coerceAtLeast(1.0), 0.0, 0.0))
+}
+
+/**
+ * The command placing a linked instance of what is picked beside it, an element, a part or an assembly, listed under [category].
+ */
+internal fun copyAsInstanceCommand(category: String) = Command(
+    INSTANCE,
+    COPY_AS_INSTANCE,
+    category,
+    Icons.Outlined.FilterNone,
+    forSelection = true,
+    available = { workspace -> workspace.front?.let(Session::canCopyAsInstance) == true },
+) { workspace -> workspace.front?.copyAsInstance() }
+
+/** Whether what is picked, outside a sketch, can be copied as an instance. */
+private fun Session.canCopyAsInstance(): Boolean = view.sketch.feature == null && when (val picked = view.selection) {
+    is Selection.Element -> canInstance(picked.id)
+    is Selection.Part -> document.parts.any { it.id == picked.id }
+    is Selection.Assembly -> document.partsWithin(picked.id).isNotEmpty()
+    else -> false
+}
+
+private fun Session.copyAsInstance() = when (val picked = view.selection) {
+    is Selection.Element -> instance(picked.id)
+    is Selection.Part -> instancePart(picked.id)
+    is Selection.Assembly -> instanceAssembly(picked.id)
+    else -> Unit
+}
+
+/** The command's title, the same for an element, a part and an assembly. */
+const val COPY_AS_INSTANCE = "Copy as instance"
+
+/** How far apart a new instance stands from what it copies, for that one's width. */
+private const val COPY_SPREAD = 1.5

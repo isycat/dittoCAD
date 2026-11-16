@@ -197,7 +197,7 @@ private fun onPiece(place: Double, shape: Shape, piece: TrimPiece, pieces: List<
 
 /** The sketch without the points no curve uses any more, and the constraints on them. */
 private fun SketchDefinition.withoutUnused(): SketchDefinition {
-    val used = curves.flatMap(SketchCurve::points).toSet()
+    val used = curves.flatMap(SketchCurve::points).toSet() + texts.map { it.anchor }
     return without(points.filter { it.id !in used }.map { SketchItem.Point(it.id) })
 }
 

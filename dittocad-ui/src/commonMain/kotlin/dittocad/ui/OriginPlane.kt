@@ -20,6 +20,12 @@ enum class OriginPlane(val normal: Vec3, val across: Vec3, val up: Vec3, val col
 
     /** Whether [point], on the plane, lies within [half] of the origin along each of its axes. */
     fun holds(point: Vec3, half: Double): Boolean = abs(point dot across) <= half && abs(point dot up) <= half
+
+    /** Its square out from the origin [size] along each of its axes, their way, round in order: the three apart, a corner. */
+    fun square(size: Double): List<Vec3> = listOf(Vec3.ZERO, across * size, (across + up) * size, up * size)
+
+    /** Whether [point], on the plane, lies in its [square] of [size]. */
+    fun inSquare(point: Vec3, size: Double): Boolean = (point dot across) in 0.0..size && (point dot up) in 0.0..size
 }
 
 /** How far out from the origin the planes are drawn: past every body of [scene] by a margin, and never too small to see. */

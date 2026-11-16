@@ -38,7 +38,24 @@ class NistCornerBlendTest {
         assertTrue(taken > 0.0 && abs(taken - section * CHAIN) < section * CHAIN * SPREAD, "the fillet takes $taken mm³")
     }
 
+    /**
+     * The same edge filleted alone. Towards one round, which turns away from the bottom, the fillet runs out along it;
+     * towards the other, which turns outwards with the bottom going on under the edge's line, it ends with the edge. It
+     * was swept on along that line across the bottom, to the far side of the part, and took 6.7 mm³.
+     */
+    @Test
+    fun theBottomEdgeFilletedAloneEndsWhereItDoes() {
+        val body = StepImport.read(NIST_CTC_02_CORNER).single().body
+        val wall = body.edges.filter { it.curve is Line }.minBy { it.distanceTo(Vec3(-250.0, 26.0, 0.0)) }
+        val taken = MassProperties.of(body).volume - MassProperties.of(Blends.fillet(body, listOf(wall), RADIUS, "f").orThrow()).volume
+        val along = RADIUS * RADIUS * (1 - PI / 4) * wall.startVertex.position.distanceTo(wall.endVertex.position)
+        assertTrue(taken > along && taken < along * RUN_OUT, "the fillet takes $taken mm³, its section along the edge $along")
+    }
+
     private companion object {
+        /** How much more than its section along the edge the fillet alone may take, running out along the round. */
+        const val RUN_OUT = 2.0
+
         const val RADIUS = 0.5
 
         /** The chain's length: the wall's edge and both rounds' bottom edges out to the cut, in millimetres. */

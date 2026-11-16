@@ -82,7 +82,9 @@ class AssembliesTest {
         assertTrue(near(25.0 * 10.0 * 4.0, volume(wider, copy)), "an edit of the source shows in the instance")
         val unlinked = assertNotNull(wider.unlinkingPart(copy))
         assertNull(unlinked.part(copy).link)
-        val narrower = unlinked.updatingPart(pin) { part -> part.updating(part.features.single().id) { it.copy(definition = plate("5 mm")) } }
+        val narrower = unlinked.updatingPart(pin) { part ->
+            part.updating(part.features.single().id) { it.copy(definition = plate("5 mm")) }
+        }
         assertTrue(near(25.0 * 10.0 * 4.0, volume(narrower, copy)), "unlinked, it keeps what it was and no longer follows")
         assertEquals(Vec3(50.0, 0.0, 5.0), at(unlinked, copy), "and stays where it stood")
     }

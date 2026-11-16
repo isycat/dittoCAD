@@ -119,6 +119,17 @@ fun SketchOverlay(session: Session, camera: () -> Camera, width: Int, height: In
             val stroke = if (lit || item == mode.hovered || item in hoveredHeld) BOLD else STROKE
             polyline(curvePoints(curve, solved).mapNotNull(screen), colour, stroke.toPx(), dashed = curve.construction)
         }
+        sketch.texts.forEach { text ->
+            val item = SketchItem.Text(text.id)
+            val colour = when {
+                item in mode.picked -> palette.picked
+                text.anchor in solved.freedom.points -> palette.free
+                else -> palette.defined
+            }
+            val stroke = if (item == mode.hovered || item in mode.picked) BOLD else STROKE
+            // A note is only written on the sketch, so it is drawn dashed, as construction curves are.
+            textOutlines(text, solved).forEach { polyline((it + it.first()).mapNotNull(screen), colour, stroke.toPx(), dashed = text.note) }
+        }
         (listOf(SketchPointId.ORIGIN) + sketch.points.map { it.id }).forEach { id ->
             val at = solved.geometry.points[id]?.let(screen) ?: return@forEach
             val item = SketchItem.Point(id)
@@ -142,7 +153,7 @@ private fun DrawScope.preview(mode: SketchMode, screen: (Vec2) -> Offset?, colou
     val placed = mode.placed.map { it.at }
     val width = STROKE.toPx()
     when (mode.tool) {
-        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET, SketchTool.OFFSET -> Unit
+        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET, SketchTool.CHAMFER, SketchTool.OFFSET, SketchTool.TEXT -> Unit
         SketchTool.LINE -> placed.lastOrNull()?.let { drawLineOrNothing(screen(it), screen(pointer), colour, width, dashed = true) }
         SketchTool.RECTANGLE -> placed.firstOrNull()?.let { corner ->
             polyline(
@@ -156,6 +167,8 @@ private fun DrawScope.preview(mode: SketchMode, screen: (Vec2) -> Offset?, colou
             val radius = centre.distanceTo(pointer)
             polyline((0..CIRCLE_STEPS).map { centre + around(it) * radius }.mapNotNull(screen), colour, width, dashed = true)
         }
+        SketchTool.CENTRE_RECTANGLE, SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS, SketchTool.ARC_3_POINTS ->
+            otherWayPreview(mode, screen, colour, width)
         SketchTool.ARC -> when (placed.size) {
             1 -> drawLineOrNothing(screen(placed[0]), screen(pointer), colour, width, dashed = true)
             2 -> {
@@ -173,6 +186,38 @@ private fun DrawScope.preview(mode: SketchMode, screen: (Vec2) -> Offset?, colou
             }
             else -> Unit
         }
+    }
+}
+
+/** What a tool's other way (report 503) would draw next, from what [mode] placed so far to its pointer. */
+private fun DrawScope.otherWayPreview(mode: SketchMode, screen: (Vec2) -> Offset?, colour: Color, width: Float) {
+    val pointer = mode.pointer ?: return
+    val placed = mode.placed.map { it.at }
+    when (mode.tool) {
+        SketchTool.CENTRE_RECTANGLE -> placed.firstOrNull()?.let { centre ->
+            val far = centre * 2.0 - pointer
+            polyline(
+                listOf(far, Vec2(pointer.x, far.y), pointer, Vec2(far.x, pointer.y), far).mapNotNull(screen),
+                colour,
+                width,
+                dashed = true,
+            )
+        }
+        SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS, SketchTool.ARC_3_POINTS -> {
+            val through = placed + pointer
+            val centre = when (through.size) {
+                2 -> circleCentre(through[0], through[1]).takeIf { mode.tool == SketchTool.CIRCLE_2_POINTS }
+                3 -> circleCentre(through[0], through[1], through[2])
+                else -> null
+            }
+            if (centre == null) {
+                placed.lastOrNull()?.let { drawLineOrNothing(screen(it), screen(pointer), colour, width, dashed = true) }
+            } else {
+                val radius = centre.distanceTo(pointer)
+                polyline((0..CIRCLE_STEPS).map { centre + around(it) * radius }.mapNotNull(screen), colour, width, dashed = true)
+            }
+        }
+        else -> Unit
     }
 }
 
@@ -411,11 +456,24 @@ class SketchPointer(
             .minByOrNull { it.second }?.first
     }
 
-    /** The point, curve or region under [at]: a point first, as it is the smaller target, a region last. */
+    /** The point, curve, text or region under [at]: a point first, as it is the smaller target, a region last. */
     fun itemAt(at: Offset): SketchItem? {
         pointAt(at)?.let { return SketchItem.Point(it) }
         val solved = solved ?: return null
-        return curveAt(at)?.let { SketchItem.Curve(it) } ?: onPlane(at)?.let { regionAt(solved, it) }?.let { SketchItem.Region(it) }
+        return curveAt(at)?.let { SketchItem.Curve(it) }
+            ?: textAt(at)?.let { SketchItem.Text(it) }
+            ?: onPlane(at)?.let { regionAt(solved, it) }?.let { SketchItem.Region(it) }
+    }
+
+    /** The text whose letters' box, give or take reach, holds [at]. */
+    private fun textAt(at: Offset): String? {
+        val solved = solved ?: return null
+        return sketch?.texts?.firstOrNull { text ->
+            val corners = textOutlines(text, solved).flatten().mapNotNull(::screen)
+            corners.isNotEmpty() &&
+                at.x in corners.minOf { it.x } - reach..corners.maxOf { it.x } + reach &&
+                at.y in corners.minOf { it.y } - reach..corners.maxOf { it.y } + reach
+        }?.id
     }
 
     /** The curve drawn within reach of [at], the nearest, but those in [except]. */
@@ -464,6 +522,9 @@ class SketchPointer(
         mode.hovered = mode.arming?.let { armedAt(it, at) } ?: itemAt(at).takeIf { mode.arming == null }
         mode.trimming = if (mode.tool == SketchTool.TRIM) trimAt(at) else null
         mode.snap = if (mode.tool.places) placedAt(at) else null
+        mode.offsetting?.takeIf { mode.typed == null && it.follows(at, reach) }?.let {
+            onPlane(at)?.let { on -> session.offsetTo(feature, on) }
+        }
     }
 
     /** A click at [at]: it picks with the selection tool, and places the next point of the curve any other tool draws. */
@@ -489,7 +550,41 @@ class SketchPointer(
             } else {
                 draw { heldAtTypedRadius(it.withArc(before[0], before[1], placed), mode) }
             }
-            SketchTool.FILLET, SketchTool.TRIM -> reshape(at)
+            SketchTool.FILLET, SketchTool.CHAMFER, SketchTool.TRIM -> reshape(at)
+            SketchTool.TEXT -> write(placed)
+            SketchTool.CENTRE_RECTANGLE, SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS, SketchTool.ARC_3_POINTS ->
+                otherWay(before, placed)
+        }
+    }
+
+    /** A text written from [placed], picked so the inspector shows it to type what it says (report 509). */
+    private fun write(placed: Placed) {
+        var made: String? = null
+        session.editSketch(feature) { sketch ->
+            sketch.withText(placed, NEW_TEXT_HEIGHT).let { (written, id) ->
+                made = id
+                written
+            }
+        }
+        mode.placed = emptyList()
+        mode.drawn()
+        made?.let { mode.picked = listOf(SketchItem.Text(it)) }
+    }
+
+    /** The next point of a tool's other way (report 503), placed at [placed] after [before]: drawn once it has all it needs. */
+    private fun otherWay(before: List<Placed>, placed: Placed) {
+        val needs = if (mode.tool == SketchTool.CIRCLE_3_POINTS || mode.tool == SketchTool.ARC_3_POINTS) 3 else 2
+        val all = before + placed
+        if (all.size < needs) {
+            mode.placed = all
+            return
+        }
+        draw { sketch ->
+            when (mode.tool) {
+                SketchTool.CENTRE_RECTANGLE -> sketch.withCentreRectangle(all[0], all[1])
+                SketchTool.ARC_3_POINTS -> sketch.withArcThrough(all[0], all[1], all[2])
+                else -> sketch.withCircleThrough(all)
+            } ?: sketch
         }
     }
 
@@ -525,15 +620,21 @@ class SketchPointer(
 
     /**
      * A click at [at] with a tool that reshapes what is drawn: a fillet rounds the corner there where two lines meet, at
-     * a radius that always fits, a dimension to set; a trim takes away the piece of the curve there.
+     * a radius that always fits, a dimension to set; a chamfer cuts it off, as far back along each line, a dimension too; a trim takes away the piece of the curve there.
      */
     private fun reshape(at: Offset) {
         val solved = solved ?: return
         val sketch = sketch ?: return
+        val corner = pointAt(at)?.let { FilletCorner.at(sketch, solved, it) }
         if (mode.tool == SketchTool.FILLET) {
-            pointAt(at)?.let { FilletCorner.at(sketch, solved, it) }?.let { corner ->
-                val radius = startingRadius(solved, corner)
-                draw { it.filleted(solved, corner, radius, startingSize(radius)) ?: it }
+            corner?.let {
+                val radius = startingRadius(solved, it)
+                draw { drawn -> drawn.filleted(solved, it, radius, startingSize(radius)) ?: drawn }
+            }
+        } else if (mode.tool == SketchTool.CHAMFER) {
+            corner?.let {
+                val distance = startingChamfer(solved, it)
+                draw { drawn -> drawn.chamfered(solved, it, distance, startingSize(distance)) ?: drawn }
             }
         } else {
             trimAt(at)?.let { piece -> draw { it.trimmed(solved, piece) } }
@@ -578,20 +679,30 @@ class SketchPointer(
         if (mode.tool == SketchTool.OFFSET) offsetAt(at) else mode.pick(itemAt(at), adding)
     }
 
-    /** A click at [at] with the offset tool: the chain or loop of curves joined to the curve there drawn again alongside. */
+    /**
+     * A click at [at] with the offset tool: the chain or loop of curves joined to the curve there drawn again alongside,
+     * following the pointer till the next click places it; a click while one follows places it.
+     */
     private fun offsetAt(at: Offset) {
+        if (mode.offsetting != null) return session.placeOffset(feature)
         val solved = solved ?: return
         val sketch = sketch ?: return
         val curve = curveAt(at) ?: return
         val chain = connected(sketch, SketchItem.Curve(curve)).filterIsInstance<SketchItem.Curve>().map { it.id }.toSet()
-        draw { drawn -> drawn.offset(solved, drawn.curves.filter { it.id in chain }) ?: drawn }
+        mode.placed = emptyList()
+        session.startOffset(feature, curve, at) { drawn ->
+            marked(drawn, drawn.offset(solved, drawn.curves.filter { it.id in chain }) ?: drawn)
+        }
     }
 
-    /** A double click at [at] with the selection tool: everything joined to what is there, curves and their points. */
+    /**
+     * A double click at [at] with the selection tool: everything joined to what is there, curves and their points; on
+     * nothing of the sketch, it finishes the sketch.
+     */
     fun pickConnected(at: Offset) {
         if (mode.tool != SketchTool.SELECT || mode.arming != null) return
         val sketch = sketch ?: return
-        val start = itemAt(at) ?: return
+        val start = itemAt(at) ?: return mode.open(null)
         mode.picked = connected(sketch, start)
     }
 
@@ -651,6 +762,7 @@ class SketchPointer(
         val moved = when (item) {
             is SketchItem.Point -> listOf(item.id)
             is SketchItem.Curve -> sketch.curves.firstOrNull { it.id == item.id }?.points.orEmpty()
+            is SketchItem.Text -> listOfNotNull(sketch.textOf(item.id)?.anchor)
             else -> emptyList()
         }.filter { it != SketchPointId.ORIGIN }
         if (moved.none { it in solved.freedom.points }) return null
@@ -727,6 +839,7 @@ fun pickedPlaces(session: Session): List<dittocad.kernel.math.Vec3> {
         is SketchItem.Curve -> sketch.curves.firstOrNull { it.id == item.id }?.let { curvePoints(it, solved) }.orEmpty()
         is SketchItem.Constraint -> sketch.constraints.getOrNull(item.index)?.let(::itemsOf).orEmpty().flatMap(::places)
         is SketchItem.Region -> regionsOf(solved).firstOrNull { it.name == item.name }?.let { loopPoints(it.profile.outer) }.orEmpty()
+        is SketchItem.Text -> sketch.textOf(item.id)?.let { textOutlines(it, solved) }.orEmpty().flatten()
     }
     return mode.picked.flatMap(::places).map { lifted(solved.frame, it) }
 }

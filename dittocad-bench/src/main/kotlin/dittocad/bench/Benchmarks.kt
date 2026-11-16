@@ -292,7 +292,8 @@ fun main(args: Array<String>) {
         File(args[0]).apply { parentFile.mkdirs() }.writeText(report)
         exitProcess(0)
     }
-    val timings = when (args.getOrNull(1)) {
+    val (wabeco, wabecoNote) = wabecoFor(args.getOrNull(1))
+    val timings = wabeco + when (args.getOrNull(1)) {
         "scripts" -> listOf(coldScriptTiming()) + scriptTimings() + styleTimings() + compileTimings()
         "kernel" -> kernelTimings() + scaleTimings()
         "plates" -> {
@@ -315,6 +316,7 @@ fun main(args: Array<String>) {
             appendLine("| ${it.name} | ${it.runs} | ${"%.3f".format(it.medianMillis)} | ${"%.3f".format(it.bestMillis)} | $work | $most |")
         }
         appendLine()
+        append(wabecoNote.asNote())
         val processors = Runtime.getRuntime().availableProcessors()
         appendLine("JVM ${System.getProperty("java.version")}, $processors logical processors, single thread.")
     }
@@ -332,5 +334,15 @@ private const val STEP = 1e-3
 private const val GRID = 5.0
 private const val GRID_CASES = 100
 private const val CHORD = 0.02
+
+/** The runs that time the Wabeco assembly's work: the kernel's, and the whole bench's. */
+private val WITH_WABECO = setOf("kernel", null)
+
+/** The Wabeco assembly's timings, and what of them could not be timed, for the run [asked]; none for other runs. */
+private fun wabecoFor(asked: String?): Pair<List<Timing>, String?> =
+    if (asked in WITH_WABECO) wabecoTimings() else emptyList<Timing>() to null
+
+/** A paragraph of the report saying [this], or nothing where there is nothing to say. */
+private fun String?.asNote(): String = this?.let { "$it${System.lineSeparator()}${System.lineSeparator()}" }.orEmpty()
 private const val FRAME_WIDTH = 1440
 private const val FRAME_HEIGHT = 900

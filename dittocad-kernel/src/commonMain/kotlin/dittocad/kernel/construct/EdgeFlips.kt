@@ -36,6 +36,9 @@ internal class EdgeFlips(
     /** The coedges each new edge is used by, by the coedge each comes after in its loop. */
     private val after = HashMap<Coedge, Coedge>()
 
+    /** The edges made, each on no curve yet: a line between its corners until a [Resurfacing] finds where its faces meet. */
+    val made: Set<Edge> get() = after.values.mapTo(HashSet()) { it.edge }
+
     fun result(): Body {
         flips.forEach(::flip)
         val gone = flips.toSet()

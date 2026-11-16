@@ -10,6 +10,14 @@ fun PartView.frameAll() {
     camera = framing(shown).keepingSettingsOf(camera)
 }
 
+/**
+ * Frames what is picked, or everything shown where nothing is (report 497: "f shortcut should work on selection, only
+ * everything when no selection").
+ */
+fun PartView.frame() {
+    if (selection == Selection.Empty || pickedPoints(session, selection).isEmpty()) frameAll() else frameSelection()
+}
+
 /** This camera, projecting and coming face-on as [settings] does, as the user's view settings set it. */
 internal fun Camera.keepingSettingsOf(settings: Camera) =
     copy(projection = settings.projection, orthoWhenFaceOn = settings.orthoWhenFaceOn, faceOnWithin = settings.faceOnWithin)

@@ -332,7 +332,7 @@ private suspend fun AwaitPointerEventScope.holdAlong(
  */
 private fun AwaitPointerEventScope.clicked(moved: Boolean, down: PointerInputChange, letGo: Long, actions: HandleActions): Boolean =
     !moved && letGo - down.uptimeMillis <= viewConfiguration.longPressTimeoutMillis &&
-        !actions.model(down.position, letGo, currentEvent.keyboardModifiers.isShiftPressed)
+        !actions.model(down.position, letGo, currentEvent.keyboardModifiers.addsToSelection)
 
 /**
  * Holds the move handle's origin point [grab] pressed at [down]: past [deadZone], the origin goes where the pointer

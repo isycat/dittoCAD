@@ -249,6 +249,22 @@ class MoveToolTest {
         assertEquals(listOf(HandleName.TURN_ABOUT_LINE), handles().map { it.name }, "its ring stays about the hole")
     }
 
+    /** A circle edge, the hole's rim, turns the move about the hole's axis, as the hole's face does (report 521). */
+    @Test
+    fun aCircleEdgePickedForARingTurnsAboutItsRoundFacesAxis() {
+        sample.view.select(Selection.Body(plate))
+        sample.openMove(ToolHandle.ROTATE)
+        val rim = Pickables(sample.scene).edges.first { it.key.edge.curve is dittocad.kernel.geometry.Circle }.key
+        assertTrue(sample.turnAbout(Pick.OnEdge(rim)))
+        val about = assertIs<TurnAxis.OfFace>(move().about)
+        assertTrue(
+            sample.scene.faces.any {
+                it.face.name.value == about.face.value && it.face.surface is Cylinder
+            },
+            "about the hole's face",
+        )
+    }
+
     /** The vertices of the volume [body] as the model draws them, by the faces that meet at each. */
     private fun corners(maker: String) = Pickables(sample.scene).vertices.keys.filter { BodyId(it.body).creator == FeatureId(maker) }
 
@@ -285,5 +301,23 @@ class MoveToolTest {
         assertFalse(tool.pointing, "two places, and it is done")
         assertNear(Vec3(100.0, 0.0, 0.0), boundsOf(plate).min, "the first place landed on the second")
         assertEquals("90 deg", move().angle, "still turned")
+    }
+
+    /**
+     * Point to point offers a link to where the first point went only where that point is on what moves.
+     */
+    @Test
+    fun pointToPointOffersALinkOnlyFromAPointOnWhatMoves() {
+        val corner = corners("F2").maxBy { it.vertex.position.x + it.vertex.position.y + it.vertex.position.z }
+        val (target, other) = corner.vertex.position to BodyId(corner.body)
+        mapOf(plate to true, other to false).forEach { (on, offers) ->
+            val fresh = MoveToolTest()
+            fresh.sample.view.select(Selection.Body(plate))
+            fresh.sample.openMove(ToolHandle.MOVE)
+            checkNotNull(fresh.sample.view.tool).waitingFor = Waiting.POINTS
+            fresh.sample.pointPicked(fresh.boundsOf(on).min to Snapped.VERTEX, on)
+            fresh.sample.pointPicked(target to Snapped.VERTEX, other)
+            assertEquals(offers, fresh.sample.linkOffer != null, "from a point on $on, a link offered: $offers")
+        }
     }
 }

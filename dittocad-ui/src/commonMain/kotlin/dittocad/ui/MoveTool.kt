@@ -53,6 +53,9 @@ class MoveTool(bodies: List<BodyId>, placing: FeatureId?, handle: ToolHandle, va
     val pointing: Boolean get() = waitingFor == Waiting.POINTS
     var from: Vec3? by mutableStateOf(null)
 
+    /** Whether [from] is on a volume it moves: only then is where it goes offered as a link. */
+    var fromMoved: Boolean = false
+
     /** While a place is waited for, where a click would pick it, and what it is on. */
     var aimed: Pair<Vec3, Snapped>? by mutableStateOf(null)
 
@@ -74,7 +77,12 @@ enum class Waiting {
 
 /** The volumes [selection] stands for that a move can carry: its own volumes, none of a tool's, all of this part's. */
 internal fun Session.movableBodies(selection: Selection = view.selection): List<BodyId> =
-    view.bodiesOf(selection).filter { toolOf(it.value) == null && it in evaluation.bodies }.sorted()
+    // An assembly is moved by where its parts are placed, not by moving the bodies of the part being edited in it.
+    if (selection is Selection.Assembly) {
+        emptyList()
+    } else {
+        view.bodiesOf(selection).filter { toolOf(it.value) == null && it in evaluation.bodies }.sorted()
+    }
 
 /**
  * Opens the move tool on what is picked, showing [handle], its handle standing at the middle of the volumes; with it
@@ -97,7 +105,8 @@ private fun Session.openOnPicked(handle: ToolHandle) {
     toolEdit.open()
     val shows = if (points == null) handle else ToolHandle.MOVE
     view.tool = MoveTool(bodies, placementOf(bodies), shows)
-    points?.let { (from, to) -> pointToPoint(from.vertex.position, SnapTarget(to.vertex.position, Snapped.VERTEX)) }
+    // The first point is on the volume it moves, so the second is offered as a link.
+    points?.let { (from, to) -> pointToPoint(from.vertex.position, SnapTarget(to.vertex.position, Snapped.VERTEX), fromMoved = true) }
 }
 
 /**
@@ -178,8 +187,10 @@ private fun Session.boxOf(bodies: List<BodyId>): Aabb? =
 internal fun Session.turnAbout(pick: Pick?): Boolean {
     val open = view.tool ?: return false
     val about = when (pick) {
-        is Pick.OnEdge -> pick.key.takeIf { it.edge.curve is Line }?.faces?.map { FaceReference(it.value) }?.sortedBy { it.value }
-            ?.takeIf { it.size == 2 }?.let { (first, second) -> TurnAxis.Edge(EdgeReference(first, second)) }
+        // A circle or an arc turns it about the axis of the round face it bounds (report 521).
+        is Pick.OnEdge -> roundAxisOf(pick.key)?.also { view.announce(AXIS_FROM_ROUND) }
+            ?: pick.key.takeIf { it.edge.curve is Line }?.faces?.map { FaceReference(it.value) }?.sortedBy { it.value }
+                ?.takeIf { it.size == 2 }?.let { (first, second) -> TurnAxis.Edge(EdgeReference(first, second)) }
         is Pick.OnFace -> pick.key.face.takeIf { it.surface is Cylinder || it.surface is Cone }
             ?.let { TurnAxis.OfFace(FaceReference(it.name.value)) }?.also { view.announce(AXIS_FROM_ROUND) }
         is Pick.OnDatum -> pick.feature.takeIf { evaluation.datums[it] is DatumGeometry.Line }?.let(TurnAxis::Construction)

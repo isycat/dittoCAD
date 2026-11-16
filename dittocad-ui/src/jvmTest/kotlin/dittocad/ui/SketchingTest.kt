@@ -45,7 +45,7 @@ class SketchingTest {
         assertTrue(workspace.runCommand(SketchCommands.NEW_SKETCH))
         assertTrue(part.view.sketch.placing, "with nothing picked, the new sketch waits for its place")
         val aim = Aim(part.scene, Picking(part.scene), camera, size, 8f)
-        val place = placeAt(aim, pixel(5.0, 5.0), aim.planesHalf, Datums(emptyMap(), DatumReach.of(part))) { true }
+        val place = placeAt(aim, pixel(5.0, 5.0), Datums(emptyMap(), DatumReach.of(part))) { true }
         assertEquals(SketchPlace.OnPlane(OriginPlane.XY), place, "looking down, the pointer is over the XY plane")
         part.newSketchAt(checkNotNull(place))
         assertEquals(sketch, part.view.sketch.feature, "the new sketch opens")

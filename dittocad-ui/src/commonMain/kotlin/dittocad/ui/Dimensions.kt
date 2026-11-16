@@ -35,6 +35,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isSecondaryPressed
@@ -96,6 +97,7 @@ fun Dimensions(
     edit: (String?) -> Unit = {},
     items: SizeItems = SizeItems.NONE,
     passive: Boolean = false,
+    typing: () -> Unit = {},
 ) {
     SideEffect { PanelWork.seen("Dimensions") }
     val measurer = rememberTextMeasurer()
@@ -127,7 +129,7 @@ fun Dimensions(
         val centre by rememberUpdatedState(place.centre)
         Centred(place.centre) {
             if (editing == size.key) {
-                SizeEditor(size, check(size), onSet = { onSet(size, it) }, close = { edit(null) }, remove = { items.remove(size) })
+                SizeEditor(size, check(size), onSet = { onSet(size, it) }, close = { edit(null) }, remove = { items.remove(size) }, typing)
             } else if (passive) {
                 Text(
                     size.annotation.text,
@@ -253,7 +255,14 @@ private fun labelOf(annotation: Annotation): Vec3? = when (annotation) {
  * it; Delete takes out the item the size stands for, where [remove] does.
  */
 @Composable
-private fun SizeEditor(size: DrivenSize, check: (String) -> FieldCheck, onSet: (String) -> Unit, close: () -> Unit, remove: () -> Boolean) {
+private fun SizeEditor(
+    size: DrivenSize,
+    check: (String) -> FieldCheck,
+    onSet: (String) -> Unit,
+    close: () -> Unit,
+    remove: () -> Boolean,
+    typing: () -> Unit,
+) {
     val home = LocalHome.current
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
@@ -279,6 +288,8 @@ private fun SizeEditor(size: DrivenSize, check: (String) -> FieldCheck, onSet: (
                     focused = state.hasFocus
                 }
                 .onPreviewKeyEvent { event ->
+                    // A character typed is a value given by text: whatever waited for a click on the model stops (report 490).
+                    if (event.type == KeyEventType.KeyDown && event.utf16CodePoint > 0 && event.key != Key.Escape) typing()
                     val removed = event.type == KeyEventType.KeyDown && event.key == Key.Delete && size.stands != null && remove()
                     if (removed) {
                         close()

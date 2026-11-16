@@ -49,8 +49,10 @@ class SelectedSketchesTest {
         assertEquals(4, selectedSketchCurves(part).size)
         val corners = listOf(pixel(0.0, 0.0), pixel(30.0, 20.0)).map { it.x.toInt() to it.y.toInt() }
         assertTrue(drawnCorners().containsAll(corners), "drawn where its corners are on the model: ${drawnCorners()}")
+        assertEquals(1, selectedSketchProfiles(part).size, "and its profile filled (report 494)")
         part.view.select(Selection.Empty)
         assertTrue(selectedSketchCurves(part).isEmpty(), "deselected, gone")
+        assertTrue(selectedSketchProfiles(part).isEmpty(), "its profile too")
     }
 
     @Test

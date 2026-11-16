@@ -5,6 +5,7 @@ import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepImport
 import dittocad.exchange.step.StepPart
 import dittocad.exchange.step.StepSolid
+import dittocad.exchange.step.StepSplit
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -40,7 +41,7 @@ class ImportedColoursTest {
             ),
             "2026-11-11T00:00:00",
         )
-        val part = StepDocuments.read(text, "stand.step").document.parts.single()
+        val part = StepDocuments.partOf(StepSplit.of(text, "stand"), "stand.step", "stand")
         val evaluation = Evaluator().evaluate(part)
         val (baseUse, blockUse, secondUse) = part.features
         assertEquals(null, evaluation.materials[BodyId.of(baseUse.id)], "the base has no colour of its own")

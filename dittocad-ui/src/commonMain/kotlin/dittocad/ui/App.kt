@@ -114,6 +114,9 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
     var held by remember { mutableStateOf(false) }
     LaunchedEffect(held) { if (!held) home.requestFocus() }
     workspace.files?.let { files -> LaunchedEffect(files) { files.serve() } }
+    workspace.reporting?.let { reporting ->
+        LaunchedEffect(reporting) { reporting.serve { workspace.notices.notify(workspace.shown, it) } }
+    }
     // A tool's key still down at the long-press time is a hold (docs/ux-standards.md §2).
     val pressing = workspace.heldKeys.held
     val longPress = LocalViewConfiguration.current.longPressTimeoutMillis
@@ -167,6 +170,7 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
                     if (shown !is Tab.Part) NoticeBanner(workspace, shown, Modifier.align(Alignment.BottomCenter).padding(NOTICE_MARGIN))
                     if (workspace.paletteOpen) Palette(workspace)
                     workspace.exporting?.let { session -> ExportDialog(workspace, session) }
+                    workspace.reporting?.let { reporting -> reporting.draft?.let { BugReportDialog(reporting, it) } }
                     workspace.stepOpenings.asking?.let { StepOpeningDialog(it) }
                     workspace.closing?.let { tab -> ClosingDialog(workspace, tab) }
                     if (workspace.quitting) QuittingDialog(workspace, quit)

@@ -329,7 +329,14 @@ data class SketchDefinition(
     val faceLink: FaceLink? = null,
     val fixed: FixedPlane? = null,
     val measuredAt: List<MeasuredAt> = emptyList(),
+    val texts: List<SketchText> = emptyList(),
 ) {
+    /** Text [text] written from point [anchor], made with a new id; returns the sketch and the id. */
+    fun addingText(anchor: SketchPointId, text: String, height: String): Pair<SketchDefinition, String> {
+        val id = "T$nextId"
+        return copy(texts = texts + SketchText(id, anchor, text, height), nextId = nextId + 1) to id
+    }
+
     /** A new point at ([x], [y]); returns the sketch and the point's id. */
     fun addingPoint(x: Double, y: Double): Pair<SketchDefinition, SketchPointId> {
         val id = SketchPointId("P$nextId")

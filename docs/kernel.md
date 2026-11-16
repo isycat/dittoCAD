@@ -232,14 +232,28 @@ fillets and chamfers a body has, whatever made them, so that they can be taken o
 that moves. A face moved along its normal goes onto its surface's offset, and every vertex and edge round it is found
 again where the moved surfaces meet (`Resurfacing`). Where the move changes how the faces meet (a face closes up, an
 edge flips, a corner splits) it is taken through each change in turn (`FaceWalk`). Deleting faces (`Heals`) closes the
-gap with the faces round it, by the first of four ways that gives a whole solid. A fillet gives back its sharp edge
-(`Rounds.remove`). Where the gap needs no new corner it is filled as it stands (`Fills`): a loop of its rim that is a
+gap with the faces round it, by the first of five ways that gives a whole solid. A fillet gives back its sharp edge
+(`Rounds.remove`), with the whole chain it runs on into, whichever face of it is asked for, the ball where three meet
+too. For a delete a fillet is also a face a file holds along a curved edge (`Swept`): a B-spline face whose ends are
+arcs of one radius square to it, running smoothly into a face along either side as nearly as the file fitted it (within
+a hundredth of a radian). It runs on across its ends into the cylinders and tori of its radius. `Rounds.of`, which
+moves read, does not count these yet. Where a fillet ran out on a face the two it rounded never met, the corners it
+leaves change how the faces meet (a corner splits, an edge flips) and are met anew after that change as before it.
+Where the gap needs no new corner it is filled as it stands (`Fills`): a loop of its rim that is a
 hole in a face that stays goes, and where the rim cuts across an edge between two faces that stay, as a pocket open to
 the side does, the two pieces of that edge become one edge on the curve they share. Any other faces close to a point
 where the faces round them meet, or, a strip between two sides such as a chamfer, along the edge those sides meet on
 (`Strips`, `Resurfacing`). A closing face may have its rail on one side in pieces, a face beside it having cut into it
 across that rail alone, as a pocket in a wall that breaks into the fillet above it: the wall goes on past the rail, and
-what the pocket cut of the fillet joins the pocket's rim in the wall (`Collapse`). What comes of a delete is checked
+what the pocket cut of the fillet joins the pocket's rim in the wall (`Collapse`). Where none of these gives a whole
+solid, a face of four edges that runs between two faces, each end on a plane of its own (`Strip`: a fillet on a
+cylinder, a torus or a B-spline patch, as a file writes them), comes off alone: its sides go on to the edge they meet
+in (`Sharpening`), a flat face on each end's plane closes the end where the fillet beside it stays, and each new edge
+is laid where its two faces meet (`Capping`). A side whose face does not go on to meet the other, a second fillet
+having taken the rest of it, stands, and the plane touching it along a straight rail goes on in its place. It is
+refused where anything else of the solid stands between the strip and that edge, which the check of a body does not
+find: the check knows no two faces lying on each other, nor a face passing through another away from their edges.
+Faces asked together that share an edge do not go by this way yet. What comes of a delete is checked
 against the solid it was made from: it is a whole solid or a refusal, and what a file left loose in that solid is not
 held against it. A face that cannot go alone is offered with what it is part of (`Heals.wholeOf`): a face of a strip
 with the strip it runs on into, as a piece of a chamfer with its turns round rounded corners; otherwise the faces

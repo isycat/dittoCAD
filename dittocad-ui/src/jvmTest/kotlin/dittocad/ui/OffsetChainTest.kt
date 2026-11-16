@@ -154,4 +154,72 @@ class OffsetChainTest {
         assertTrue(definition().curves.count { it is SketchCurve.Line } == 8)
         assertEquals(emptyList(), part.evaluation.problems)
     }
+
+    /** The offset tool taken with nothing picked, and the rectangle's bottom side clicked: the copy now follows the pointer. */
+    private fun startPlacing() {
+        rectangle()
+        part.view.sketch.picked = emptyList()
+        assertTrue(workspace.runCommand(SketchCommands.OFFSET))
+        pointer().click(pixel(15.0, 0.0), adding = false)
+        assertEquals(4, offsets().size)
+        assertTrue(part.view.sketch.offsetting != null, "the copy follows the pointer until it is placed")
+    }
+
+    @Test
+    fun anOffsetBeingPlacedFollowsThePointerAndAClickPlacesItAsOneStep() {
+        startPlacing()
+        pointer().hover(pixel(15.0, -5.0))
+        assertNear(10.0, copiesSpan().first, "5 mm out, as far as the pointer below the side")
+        pointer().hover(pixel(15.0, -4.0))
+        assertNear(8.0, copiesSpan().first, "4 mm out as the pointer came nearer")
+        val corners = definition().curves.filter { c -> offsets().none { (_, o) -> (o as SketchConstraint.Offset).curve == c.id } }
+            .flatMap { it.points }.map { solved().geometry.points.getValue(it) }
+        // Within the rounding of the distance written for where the pointer is.
+        assertTrue(abs(30.0 - (corners.maxOf { it.x } - corners.minOf { it.x })) < 1e-3, "the rectangle it copies stays as it was")
+        assertTrue(abs(corners.minOf { it.y }) < 1e-3, "and where it was")
+        pointer().click(pixel(15.0, -4.0), adding = false)
+        assertEquals(null, part.view.sketch.offsetting, "placed")
+        assertEquals(SketchTool.OFFSET, part.view.sketch.tool, "the tool waits for the next")
+        assertEquals(emptySet(), solved().conflicting)
+        part.undo()
+        assertEquals(0, offsets().size, "one undo takes the whole offset back")
+    }
+
+    @Test
+    fun anOffsetBeingPlacedTurnsToTheSideThePointerIsOn() {
+        startPlacing()
+        pointer().hover(pixel(15.0, -3.0))
+        assertNear(6.0, copiesSpan().first, "3 mm outside")
+        pointer().hover(pixel(15.0, 2.0))
+        assertNear(-4.0, copiesSpan().first, "2 mm inside, with the pointer inside")
+        assertEquals(4, offsets().size, "the whole loop turned")
+        pointer().hover(pixel(15.0, -1.5))
+        assertNear(3.0, copiesSpan().first, "and back out")
+        assertEquals(emptySet(), solved().conflicting)
+    }
+
+    @Test
+    fun aDistanceTypedWhilePlacingPlacesTheOffsetAtIt() {
+        startPlacing()
+        pointer().hover(pixel(15.0, -5.0))
+        "2.5".forEach { assertTrue(part.typeSize(it), "a distance can be typed while the offset follows") }
+        assertTrue(part.placeTyped())
+        assertEquals(null, part.view.sketch.offsetting)
+        assertTrue(offsets().all { (_, c) -> (c as SketchConstraint.Offset).value == "2.5 mm" }, "held at what was typed")
+        assertNear(5.0, copiesSpan().first, "2.5 mm out on the side the pointer was")
+    }
+
+    @Test
+    fun escapeAndARightClickTakeBackAnOffsetBeingPlaced() {
+        startPlacing()
+        pointer().hover(pixel(15.0, -5.0))
+        workspace.runKeys("Escape")
+        assertEquals(0, offsets().size, "Escape took the offset back")
+        assertEquals(SketchTool.OFFSET, part.view.sketch.tool, "the tool stays for another go")
+        pointer().click(pixel(15.0, 0.0), adding = false)
+        pointer().hover(pixel(15.0, -5.0))
+        assertTrue(part.cancelOffsetAndStop(), "a right click cancels the tool")
+        assertEquals(0, offsets().size, "taking the offset back with it")
+        assertEquals(SketchTool.SELECT, part.view.sketch.tool)
+    }
 }

@@ -18,13 +18,15 @@ import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.SweepFeature
+import dittocad.model.document.sphere
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
 /**
- * What a revolve, a pattern, a shell or a sweep made drags the number that made it, one way for every kind (owner report 275):
- * each kind listed here with the handle it shows when selected, how far it is dragged, and what that writes.
+ * What a revolve, a pattern, a sphere, a shell or a sweep made drags the number that made it, one way for every kind (owner
+ * report 275): each kind listed here with the handle it shows when selected, how far it is dragged, and what that writes.
+ * Every size of a pattern, along, round or on a path, and a sphere's radius drag.
  */
 class MadeHandlesTest {
     // A block, F1, and a sketch of a 10 by 20 mm rectangle from the origin, F2, for a revolve to turn about its y axis;
@@ -96,6 +98,36 @@ class MadeHandlesTest {
             { ((it as PatternFeature).placement as Placement.Around).angle },
             "135 deg",
         ),
+        "a pattern's count round its axis" to Kind(
+            PatternFeature(FeatureId("F1"), Placement.Around(Axis.Z, listOf("-50 mm", "10 mm", "0 mm"), "90 deg"), "3"),
+            HandleName.COUNT,
+            // One step more: a quarter turn shared by two steps, at 60 mm from the axis.
+            60.0 * kotlin.math.PI / 4,
+            { (it as PatternFeature).count },
+            "4",
+        ),
+        "a pattern's distance along a path, on its last copy" to Kind(
+            PatternFeature(FeatureId("F1"), Placement.Path(FeatureId("F4"), listOf(rise().second), distance = "20 mm"), "3"),
+            HandleName.DISTANCE,
+            10.0,
+            { ((it as PatternFeature).placement as Placement.Path).distance.orEmpty() },
+            "30 mm",
+        ),
+        "a pattern's count along a path" to Kind(
+            PatternFeature(FeatureId("F1"), Placement.Path(FeatureId("F4"), listOf(rise().second), distance = "20 mm"), "3"),
+            HandleName.COUNT,
+            // A copy every 10 mm: one more.
+            10.0,
+            { (it as PatternFeature).count },
+            "4",
+        ),
+        "a sphere's radius, across the view" to Kind(
+            sphere("10 mm", listOf("-60 mm", "0 mm", "0 mm")),
+            HandleName.RADIUS,
+            5.0,
+            { it.sphere?.radius.orEmpty() },
+            "15 mm",
+        ),
         "a shell's thickness, on a wall" to Kind(
             ShellFeature("2 mm", listOf(FaceReference("F1.top"))),
             HandleName.THICKNESS,
@@ -135,10 +167,14 @@ class MadeHandlesTest {
 
     @Test
     fun theListNamesEveryKind() {
-        assertEquals(KINDS, kinds.size, "a revolve's angle, a pattern's spacing, count and angle, a shell's thickness, a sweep's portion")
+        assertEquals(
+            KINDS,
+            kinds.size,
+            "a revolve's angle, a pattern's spacing, count, angle and distance, a sphere's radius, a shell's thickness, a sweep's portion",
+        )
     }
 
     private companion object {
-        const val KINDS = 6
+        const val KINDS = 10
     }
 }

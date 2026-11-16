@@ -47,4 +47,9 @@ sealed interface SavedPick {
     @Serializable
     @SerialName("part")
     data class Whole(val id: PartId) : SavedPick
+
+    /** Assembly [id] whole, with all it holds. */
+    @Serializable
+    @SerialName("assembly")
+    data class WholeAssembly(val id: AssemblyId) : SavedPick
 }

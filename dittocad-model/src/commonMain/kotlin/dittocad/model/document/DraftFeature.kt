@@ -29,4 +29,6 @@ data class DraftFeature(
         is FeatureReference.Face -> copy(faces = faces - reference.face).takeIf { it.faces.isNotEmpty() }
         else -> this
     }
+
+    override val references: List<FeatureReference> get() = faces.map(FeatureReference::Face)
 }

@@ -11,7 +11,9 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
 import dittocad.model.document.ImportedFeature
+import dittocad.model.document.PartLink
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.Joining
 import dittocad.model.exchange.ExchangeAnswer
 import dittocad.model.exchange.ExchangeFailure
 import dittocad.model.exchange.ExchangeRequest
@@ -40,23 +42,39 @@ class F3dDocumentsTest {
                 listOf("1 surface body was not imported", F3dArchive.NOT_READ),
             )
         val opened = F3dDocuments.of(read, "Bracket.f3d")
-        val part = opened.document.parts.single()
-        assertEquals(listOf("Bracket 1", "Bracket 2"), part.features.map { it.name })
-        assertTrue(part.features.all { (it.definition as ImportedFeature).file == "Bracket.f3d" })
-        assertEquals(
-            listOf("Bracket", "Hardware"),
-            part.elements.map {
-                it.name
-            },
-            "held in an element named after the file, a sub-assembly in its own",
-        )
-        val evaluation = Evaluator().evaluate(opened.document, part.id)
-        assertEquals(emptyList(), evaluation.problems)
-        assertEquals(2, evaluation.bodies.size)
-        val second = evaluation.bodies.getValue(BodyId.of(part.features.single { it.name == "Bracket 2" }.id))
+        val parts = opened.document.parts
+        assertEquals(listOf("Bracket 1", "Bracket 2"), parts.map { it.name }, "each component's bodies a part")
+        assertTrue(parts.flatMap { it.features }.all { (it.definition as ImportedFeature).file == "Bracket.f3d" })
+        assertTrue(parts.all { it.elements.isEmpty() }, "no composite element stands for a component")
+        parts.forEach { assertEquals(emptyList(), Evaluator().evaluate(opened.document, it.id).problems) }
+        val second = Evaluator().evaluate(opened.document, parts[1].id).bodies.values.single()
         assertEquals(50.0, second.bounds.min.x, 1e-9, "placed where the design puts it")
         val notice = opened.notice.orEmpty()
         assertTrue("2 volumes" in notice && "surface body" in notice && "design data was not read" in notice, notice)
+    }
+
+    /**
+     * Owner report 460: a component holding components is an assembly, and a component placed twice is one part and a
+     * linked instance of it, as Fusion's own STEP export opens in SolidWorks and Onshape.
+     */
+    @Test
+    fun componentsOpenAsPartsAndAssembliesTheirRepeatsLinkedInstances() {
+        val hinge = "3" to "Hinge"
+        val read = F3dRead(
+            listOf(
+                solid("Base", Vec3.ZERO),
+                solid("Pin", Vec3.ZERO, listOf(hinge, "3/5" to "Pin")),
+                solid("Pin", Vec3(0.0, 40.0, 0.0), listOf(hinge, "3/6" to "Pin")),
+            ),
+            emptyList(),
+        )
+        val document = F3dDocuments.of(read, "Hinge.f3d").document
+        assertEquals(listOf("Hinge"), document.assemblies.map { it.name })
+        val (base, pin, again) = document.parts
+        assertEquals(null, base.assembly)
+        assertEquals(listOf(document.assemblies.single().id), listOf(pin.assembly, again.assembly).distinct())
+        assertEquals(PartLink(pin.id), again.link, "the pin placed again is an instance of the first")
+        assertEquals(40.0, Joining.placementOf(document, again.id).translation.y, 1e-9, "where the design places it")
     }
 
     @Test

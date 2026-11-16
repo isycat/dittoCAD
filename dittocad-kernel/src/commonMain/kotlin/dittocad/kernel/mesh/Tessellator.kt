@@ -65,14 +65,19 @@ import kotlin.math.sqrt
 import kotlin.math.tan
 
 /** Triangles of one face in model space; triangles wind counterclockwise about the outward normal. */
-class FaceMesh(
+class FaceMesh internal constructor(
     val face: Face,
     val positions: List<Vec3>,
     val normals: List<Vec3>,
     val triangles: IntArray,
     /** Whether this mesh was made from another's while a drag went on ([Tessellator.mesh]): it is no mesh at rest. */
-    val passing: Boolean = false,
+    val passing: Boolean,
+    /** How the mesh lies in the chart it was made in, where it keeps that: what a step of a drag patches it by. */
+    internal val laid: Laid?,
 ) {
+    constructor(face: Face, positions: List<Vec3>, normals: List<Vec3>, triangles: IntArray, passing: Boolean = false) :
+        this(face, positions, normals, triangles, passing, null)
+
     /** The middle of its area, each triangle weighed by its own: found once a mesh; null for a face of no area. */
     val centroid: Vec3? by lazy {
         val weighed = (0 until triangles.size / TRIANGLE_CORNERS).map { triangle ->
@@ -132,10 +137,10 @@ class Tessellator(
      * the same edges, divided at the same points, keeps its mesh from there: a press-pull, a fillet or any edit of one
      * face meshes that face and the faces round it, never the rest of the body again.
      *
-     * [passing] says the mesh is shown only until the next one comes, as each step of a drag's is. A flat face that
-     * differs from one of [previous] in a few of its loops is then that face's mesh with the triangles round those loops
-     * made again ([MeshPatch]), not the whole face's: it covers the face through the same points of its boundary, in
-     * other triangles than a mesh made from nothing has, and says so ([FaceMesh.passing]). A mesh that is not passing
+     * [passing] says the mesh is shown only until the next one comes, as each step of a drag's is. A face, flat or not,
+     * that differs from one of [previous] in a few of its loops is then that face's mesh with the triangles round those
+     * loops made again ([MeshPatch]), not the whole face's: it covers the face through the same points of its boundary,
+     * in other triangles than a mesh made from nothing has, and says so ([FaceMesh.passing]). A mesh that is not passing
      * keeps no such face's from [previous]: once the drag is over, the face is meshed as from nothing.
      */
     fun mesh(body: Body, previous: BodyMesh? = null, passing: Boolean = false): Outcome<BodyMesh> = outcomeOf {
@@ -156,7 +161,7 @@ class Tessellator(
 
     /**
      * The face meshes of [previous] by surface, each kept for a face of the same surface and edge points; where the mesh
-     * asked for is [passing], a flat face that differs from one of them in a few loops takes that one's, patched.
+     * asked for is [passing], a face that differs from one of them in a few loops takes that one's, patched.
      */
     private inner class Kept(previous: BodyMesh, private val passing: Boolean) {
         private val points = previous.edges.associate { it.edge to it.points }
@@ -167,12 +172,27 @@ class Tessellator(
             val alike = bySurface[face.surface]?.filter { it.face.forward == face.forward } ?: return null
             val rim = face.edges.map(rims::points).toSet()
             return alike.firstOrNull { old -> old.face.edges.map { points[it] }.toSet() == rim }
-                ?.let { FaceMesh(face, it.positions, it.normals, it.triangles, it.passing) }
-                ?: if (passing && face.surface is Plane) patched(face, loopPoints(face, rims::points), alike) else null
+                ?.let { FaceMesh(face, it.positions, it.normals, it.triangles, it.passing, it.laid?.on(face)) }
+                ?: if (passing) patched(face, loopPoints(face, rims::points), alike) else null
         }
 
         private fun patched(face: Face, loops: List<List<Vec3>>, alike: List<FaceMesh>): FaceMesh? =
-            alike.firstNotNullOfOrNull { old -> MeshPatch.of(face, loops, old, loopPoints(old.face, points::getValue)) }
+            alike.firstNotNullOfOrNull { old -> MeshPatch.of(face, loops, old, loopPoints(old.face, points::getValue), ::filled) }
+    }
+
+    /**
+     * What a patch triangulated, [triangulation], [given] the surface's points at its points, held to the surface as a
+     * face's whole mesh is: seeded and refined within [pieces], its boundary. Null where it does not come within the
+     * tolerance, for the face to be meshed whole.
+     */
+    private fun filled(triangulation: Triangulation, chart: Chart, given: Map<Vec2, Vec3>, pieces: List<Pair<Vec2, Vec2>>): Placed? {
+        val placed = Placed(triangulation, chart, given)
+        if (!chart.curved) return placed
+        return outcomeOf {
+            val refinement = refinement(chart, pieces.map { it.toList() })
+            refine(placed, refinement.limit, seeded(placed, pieces, refinement.bound * SEED_SIDE))
+            placed
+        }.orNull()
     }
 
     /**
@@ -285,8 +305,8 @@ class Tessellator(
         // The boundary's points are the first put in: what refinement adds comes after them.
         val boundary = triangulation.points.size
         triangulation.removeOutside()
-        val placed = Placed(triangulation, chart, unwrapped)
-        refinement?.let { refine(placed, it.limit, seeded(placed, polygons, it.bound * SEED_SIDE)) }
+        val placed = Placed(triangulation, chart, buildMap { unwrapped.forEach { putAll(it.points) } })
+        refinement?.let { refine(placed, it.limit, seeded(placed, pieces(polygons), it.bound * SEED_SIDE)) }
         MeshWork.put(triangulation.points.size)
         // A chart drawn with its axes swapped is the parameters seen in a mirror: its triangles wind the other way.
         val (indices, used) = numbered(triangulation.liveCorners(turned = face.forward == chart.swapped), triangulation.points.size)
@@ -298,8 +318,26 @@ class Tessellator(
         } else {
             positions.map(face::normalAt)
         }
-        return FaceMesh(face, positions, normals, indices)
+        return FaceMesh(face, positions, normals, indices, passing = false, laid(chart, unwrapped, triangulation, used))
     }
+
+    /**
+     * How a mesh of the points [used] of [triangulation] lies in [chart]: which of them each of its face's loops,
+     * [unwrapped], runs through, but one that goes round the surface or has a point that is not among them.
+     */
+    private fun laid(chart: Chart, unwrapped: List<Unwrapped>, triangulation: Triangulation, used: List<Int>): Laid {
+        val numbers = renumbered(used, triangulation.points.size)
+        val runs = unwrapped.map { loop ->
+            loop.loop.takeIf { loop.points.size == it.size && !chart.goesRound(it) }
+                ?.let { run -> IntArray(run.size) { at -> triangulation.indices[run[at]]?.let(numbers::get) ?: UNPLACED } }
+                ?.takeIf { run -> run.none { it < 0 } }
+        }
+        return Laid(chart, used.map(triangulation.points::get), runs)
+    }
+
+    /** The pieces of [polygons], each closed, one after another. */
+    private fun pieces(polygons: List<List<Vec2>>): List<Pair<Vec2, Vec2>> =
+        polygons.flatMap { polygon -> polygon.indices.map { polygon[it] to polygon[(it + 1) % polygon.size] } }
 
     /** [face]'s chart and its loops, [rims], laid in it: drawn again with v along x where the loops go round a torus's tube. */
     private fun charted(face: Face, rims: List<List<Vec3>>): Pair<Chart, List<Unwrapped>> {
@@ -346,12 +384,12 @@ class Tessellator(
      * some twice as many. No point is put within [SEED_CLEARANCE] of a side from the boundary, whose pieces are given,
      * or of a point already there.
      */
-    private fun seeded(placed: Placed, polygons: List<List<Vec2>>, side: Double): Int {
+    private fun seeded(placed: Placed, pieces: List<Pair<Vec2, Vec2>>, side: Double): Int {
         if (side.isInfinite() || side <= 0.0) return 0
         val triangulation = placed.triangulation
         var near = triangulation.live.firstOrNull() ?: return 0
         var added = 0
-        pattern(polygons, side).forEach { seed ->
+        pattern(pieces, side).forEach { seed ->
             val holder = triangulation.holding(seed, near).takeIf { it >= 0 } ?: return@forEach
             near = holder
             val wanted = clear(holder, seed, triangulation, side * SEED_CLEARANCE) && straying(holder, placed) > chordTolerance
@@ -364,14 +402,13 @@ class Tessellator(
     }
 
     /**
-     * The corners of even triangles of [side] that lie within [polygons], row by row, each row half a side along from
-     * the one before: a row's points lie between the boundary's pieces it crosses, taken in pairs.
+     * The corners of even triangles of [side] that lie within [pieces], a boundary's, row by row, each row half a side
+     * along from the one before: a row's points lie between the boundary's pieces it crosses, taken in pairs.
      */
-    private fun pattern(polygons: List<List<Vec2>>, side: Double): Sequence<Vec2> {
-        val points = polygons.flatten()
+    private fun pattern(pieces: List<Pair<Vec2, Vec2>>, side: Double): Sequence<Vec2> {
+        val points = pieces.map { it.first }
         val (left, low) = points.minOf { it.x } to points.minOf { it.y }
         val rise = side * EVEN_RISE
-        val pieces = polygons.flatMap { polygon -> polygon.indices.map { polygon[it] to polygon[(it + 1) % polygon.size] } }
         return (1..((points.maxOf { it.y } - low) / rise).toInt()).asSequence().flatMap { row ->
             val y = low + row * rise
             val shift = left + if (row % 2 == 0) 0.0 else side * HALF
@@ -557,16 +594,18 @@ class Tessellator(
 
         /** The most points one face's mesh may hold: some two million triangles, past what a display can use. */
         const val MAX_FACE_POINTS = 1 shl 20
+
+        /** In the place of a loop's point among a mesh's: the mesh has no such point. */
+        const val UNPLACED = -1
     }
 }
 
 /**
  * A face's triangulation in its [chart], with the surface's point at each of its points: found the first time a triangle
  * with that corner is measured and kept by the point's index, since a mesh point is a corner of several triangles. The
- * boundary's were found when its loops were laid in the chart, [unwrapped].
+ * boundary's were found when its loops were laid in the chart, and are [given].
  */
-private class Placed(val triangulation: Triangulation, val chart: Chart, unwrapped: List<Unwrapped>) {
-    private val given: Map<Vec2, Vec3> = buildMap { unwrapped.forEach { putAll(it.points) } }
+internal class Placed(val triangulation: Triangulation, val chart: Chart, private val given: Map<Vec2, Vec3>) {
     private val known = ArrayList<Vec3?>()
     private val normals = ArrayList<Vec3?>()
 
@@ -676,8 +715,6 @@ private class Welds(points: List<Vec3>, private val gap: Double) {
     }
 
     private companion object {
-        /** Edges nearer their surface than this are on it: the surface's own points serve. */
-        const val WELDED = 1e-9
         const val CELL_GAPS = 4.0
         const val REACH = 1.001
         val NEIGHBOURS = listOf(-1, 0, 1)
@@ -802,7 +839,7 @@ internal fun firstCrossing(polygons: List<List<Vec2>>): Vec2? {
  * [wraps] goes on past its last station as from its first, as a parameter that comes round does; any other goes on as
  * its end stretch runs.
  */
-private class Axis(parameters: List<Double>, places: List<Double>, private val wraps: Boolean = false) {
+internal class Axis(parameters: List<Double>, places: List<Double>, private val wraps: Boolean = false) {
     constructor(scale: Double) : this(listOf(0.0, 1.0), listOf(0.0, scale))
 
     private val parameters = parameters.toDoubleArray()
@@ -839,10 +876,30 @@ private class Axis(parameters: List<Double>, places: List<Double>, private val w
  * A [loop] laid in a chart, the surface's [points] at the places of those of its points that have one of their own, and
  * the furthest any of its points lies from the surface's point for it, [gap].
  */
-private class Unwrapped(val loop: List<Vec2>, val gap: Double, val points: Map<Vec2, Vec3>)
+internal class Unwrapped(val loop: List<Vec2>, val gap: Double, val points: Map<Vec2, Vec3>)
+
+/**
+ * How a face's mesh lies in the [chart] it was made in: the chart's point at each of the mesh's, its [places], and for
+ * each of the face's loops the mesh's points it runs through, in the loop's order, among [loops]; null for a loop the
+ * mesh does not run through point for point, as one that goes round the surface, passes a point it closes to, or was a
+ * sliver left out.
+ */
+internal class Laid(val chart: Chart, val places: List<Vec2>, val loops: List<IntArray?>) {
+    /** The middle of the mesh's run along the chart's x. */
+    val middle: Double by lazy { ((places.minOfOrNull { it.x } ?: 0.0) + (places.maxOfOrNull { it.x } ?: 0.0)) / 2 }
+
+    /** This, of the same mesh given to [face], one on the same surface facing the same way. */
+    fun on(face: Face) = Laid(chart.on(face), places, loops)
+}
+
+/** The point a mesh takes for a boundary point of its face: the surface's, [foot], or the [edge]'s own where that lies off the surface. */
+internal fun welded(edge: Vec3, foot: Vec3): Vec3 = if (edge.distanceTo(foot) > WELDED) edge else foot
+
+/** Edges nearer their surface than this are on it: the surface's own points serve. */
+private const val WELDED = 1e-9
 
 /** A face's parameter plane scaled to millimetres, where its loops become polygons to triangulate. */
-private class Chart(
+internal class Chart(
     val face: Face,
     private val alongU: Axis,
     val period: Double?,
@@ -867,6 +924,25 @@ private class Chart(
 
     val scaleU: Double get() = alongU.scale
     val scaleV: Double get() = alongV.scale
+
+    /** This chart for [face], one on the same surface facing the same way. */
+    fun on(face: Face): Chart = if (face === this.face) this else Chart(face, alongU, period, alongV, curved, reach, known, fromU)
+
+    /** Whether [loop], laid here, goes round the surface. */
+    fun goesRound(loop: List<Vec2>): Boolean = turns(loop) != 0
+
+    /**
+     * The loop through [points] laid here with the middle of its run along x within half a period of [middle]; null
+     * for one that goes round the surface or passes a point the surface closes to.
+     */
+    fun laidNear(points: List<Vec3>, middle: Double): Unwrapped? {
+        val closings = meshClosings(face.surface)
+        if (points.any { point -> closings.any { point.distanceTo(it.point) <= Tolerance.DEFAULT.linear } }) return null
+        val laid = unwrap(points).takeUnless { goesRound(it.loop) } ?: return null
+        val shift = period?.let { -round((middle(laid.loop) - middle) / it) * it } ?: 0.0
+        val moved = { p: Vec2 -> Vec2(p.x + shift, p.y) }
+        return if (shift == 0.0) laid else Unwrapped(laid.loop.map(moved), laid.gap, laid.points.mapKeys { moved(it.key) })
+    }
 
     /** The surface's point nearest [p], and its place in the chart. */
     private fun foot(p: Vec3): Pair<Vec2, Vec3> = (known[p] ?: face.surface.parameters(p)).let { uv ->

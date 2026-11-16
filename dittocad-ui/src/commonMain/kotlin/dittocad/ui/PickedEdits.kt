@@ -28,6 +28,6 @@ fun Session.chamferPickedEdge(size: String): FeatureId? {
     val edge = EdgeReference(FaceReference(face.face.name.value), FaceReference(beside.name.value))
     // By its own id, never by its place: one that fails as it is made is not kept (report 308), and the part's last
     // feature is then another (report 406).
-    val made = add("Chamfer", BlendFeature(listOf(edge), size, BlendShape.CHAMFER, chain = true))
+    val made = add("Chamfer", BlendFeature(listOf(edge), size, BlendShape.CHAMFER))
     return made.takeIf { part.featureOrNull(it)?.definition is BlendFeature }
 }

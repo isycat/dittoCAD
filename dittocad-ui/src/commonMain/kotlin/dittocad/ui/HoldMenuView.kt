@@ -38,7 +38,7 @@ const val HOLD_MARK = "hold-mark"
  * does not set the button apart (owner, 2026-11-16).
  */
 @Composable
-fun HoldToolButton(workspace: Workspace, tool: HoldTool, icon: ImageVector, description: String, enabled: Boolean) {
+fun HoldToolButton(workspace: Workspace, tool: HoldTool, icon: ImageVector, description: String, enabled: Boolean, lit: Boolean = false) {
     val menus = workspace.holdMenus
     val open = menus.open == tool
     DisposableEffect(menus, tool) {
@@ -47,7 +47,7 @@ fun HoldToolButton(workspace: Workspace, tool: HoldTool, icon: ImageVector, desc
     }
     Box(Modifier.pointerInput(tool, enabled) { if (enabled) holdOpens { menus.open(tool, workspace) } }) {
         // Lit while its menu is open, and while its key is held past the long-press time, so the hold is seen to be taken.
-        ToolButton(icon, description, open || workspace.heldKeys.holding(tool.tool), enabled) { workspace.runCommand(tool.tool) }
+        ToolButton(icon, description, lit || open || workspace.heldKeys.holding(tool.tool), enabled) { workspace.runCommand(tool.tool) }
         Box(
             Modifier.align(
                 Alignment.BottomEnd,

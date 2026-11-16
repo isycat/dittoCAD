@@ -153,6 +153,7 @@ private class Rename(private val from: String, private val to: String, private v
         origin = all(sketch.origin),
         curves = sketch.curves.map { curve -> curve.renamed(from, to) ?: curve.also { unreadable += "curve ${it.id}" } },
         constraints = sketch.constraints.map(::constraint),
+        texts = sketch.texts.map { it.copy(height = maths(it.height), angle = maths(it.angle)) },
     )
 
     private fun constraint(constraint: SketchConstraint): SketchConstraint = when (constraint) {

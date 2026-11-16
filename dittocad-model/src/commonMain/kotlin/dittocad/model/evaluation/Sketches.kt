@@ -42,6 +42,7 @@ class SketchGeometry(
     val radii: Map<SketchCurveId, Double>,
     val traces: Map<SketchCurveId, List<Vec2>> = emptyMap(),
     val splines: Map<SketchCurveId, BSplineCurve> = emptyMap(),
+    val texts: Map<String, TextPlace> = emptyMap(),
 )
 
 /** How far a solved sketch is from fully defined: the ways it can still move, and the points and curves that can. */
@@ -140,7 +141,15 @@ fun solveSketch(sketch: SketchDefinition, parameters: Map<String, Quantity>, use
         val anchor = anchors.getValue(id).let { Vec3(it.x, it.y, 0.0) }
         trace.spline.copy(points = trace.spline.points.map { anchor + it })
     }
-    val geometry = SketchGeometry(points, radii, traces, splines)
+    // Each text where its anchor solved, at its height and turn (report 509).
+    val texts = sketch.texts.associate { text ->
+        text.id to TextPlace(
+            points.getValue(text.anchor),
+            length(text.height, "text ${text.id}'s height", parameters),
+            angle(text.angle, "text ${text.id}'s angle", parameters),
+        )
+    }
+    val geometry = SketchGeometry(points, radii, traces, splines, texts)
     // Constraints met only by drawing a line down to nothing, as level and upright on one line, cannot all hold.
     val collapsing = (solution as? SketchSolution.Solved)?.let { collapsingConstraints(sketch, points) }.orEmpty()
     return when {
@@ -219,7 +228,7 @@ private fun holds(constraint: SketchConstraint, line: SketchCurve.Line): Boolean
 fun namesIn(sketch: SketchDefinition): Set<String> =
     ((if (sketch.face == null && sketch.on == null) sketch.origin else emptyList()) + sketch.constraints.mapNotNull(::valueOf))
         .flatMap(::namesIn)
-        .toSet() + sketch.curves.flatMap(SketchCurve::namesRead)
+        .toSet() + sketch.curves.flatMap(SketchCurve::namesRead) + sketch.texts.flatMap { it.expressions }.flatMap(::namesIn)
 
 private fun valueOf(constraint: SketchConstraint): String? = when (constraint) {
     is SketchConstraint.Distance -> constraint.value
@@ -597,8 +606,14 @@ private fun regionsOf(sketch: SketchDefinition, geometry: SketchGeometry, frame:
     val cut = Regions.cut(all, owned.map { it.first })
     val crossings = cut.crossings.map { (i, j) -> owned[i].second to owned[j].second }
     val naming = RegionNames(sketch, SketchGeometry(points, radii), corners, all.size, cut.corners, crossings)
+    // Each letter of a text that is not a note a region of its own, named by the text and its place in it (report 509).
+    val letters = sketch.texts.filterNot { it.note }.flatMap { text ->
+        geometry.texts[text.id]?.let { place -> textProfiles(text.text, place) }.orEmpty()
+            .mapIndexed { index, profile -> SketchRegion("${text.id}$ORDINAL${index + 1}", profile, filled = true) }
+    }
+    if (sketch.curves.none { !it.construction } && letters.isNotEmpty()) return Outcome.Done(letters)
     return when (val regions = Regions.of(cut.corners, cut.curves, frame)) {
-        is Outcome.Done -> Outcome.Done(naming.named(regions.value))
+        is Outcome.Done -> Outcome.Done(naming.named(regions.value) + letters)
         is Outcome.Failed -> regions
     }
 }

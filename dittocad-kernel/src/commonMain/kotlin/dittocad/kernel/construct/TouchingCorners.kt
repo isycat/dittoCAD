@@ -41,7 +41,7 @@ internal class TouchingCorners(
         if (seams) {
             val start = vertex.position + faces.first().normalAt(vertex.position) * move.distanceOf(faces.first())
             lines.indices.flatMap { i -> (i + 1 until lines.size).map { lines[i].second to lines[it].second } }
-                .firstNotNullOfOrNull { (one, other) -> crossingOf(one, other, start)?.takeIf(holds) }?.let { return it }
+                .firstNotNullOfOrNull { (one, other) -> crossingOf(one, other, start, tolerance)?.takeIf(holds) }?.let { return it }
         }
         return lines.firstNotNullOfOrNull { (edge, curve) ->
             val near = curve.point(if (vertex === edge.startVertex) edge.start else edge.end)
@@ -96,24 +96,11 @@ internal class TouchingCorners(
         }
     }
 
-    /**
-     * Where curves [one] and [other] cross nearest [start], by projecting from each onto the other in turn: null where
-     * they run along each other there, or pass apart.
-     */
-    private fun crossingOf(one: Curve, other: Curve, start: Vec3): Vec3? {
-        val (u, v) = one.derivative(one.parameter(start)).normalized() to other.derivative(other.parameter(start)).normalized()
-        if ((u cross v).length <= CROSSING) return null
-        val at = (0 until STEPS).fold(start) { q, _ -> one.point(one.parameter(other.point(other.parameter(q)))) }
-        return at.takeIf { it.isFinite && other.point(other.parameter(it)).distanceTo(it) <= tolerance.linear }
-    }
-
     /** Whether [surface] crosses [curve] at [at] at an angle, not touching it there: a sine of more than [CROSSING]. */
     private fun crosses(curve: Curve, surface: Surface, at: Vec3): Boolean =
         abs(surface.gradient(at).normalized() dot curve.derivative(curve.parameter(at)).normalized()) > CROSSING
 
     private companion object {
-        /** How far from touching, as a sine, a surface or a curve must cross a curve to place a corner on it. */
-        const val CROSSING = 0.1
 
         /** How many steps a crossing is sought in. */
         const val STEPS = 12
@@ -121,6 +108,23 @@ internal class TouchingCorners(
         /** The faces at a plain corner. */
         const val CORNER = 3
     }
+}
+
+/** How far from touching, as a sine, a surface or a curve must cross a curve to place a corner on it. */
+private const val CROSSING = 0.1
+
+/** How many times a point is carried from one curve to the other to find where they cross. */
+private const val CROSSING_STEPS = 12
+
+/**
+ * Where curves [one] and [other] cross nearest [start], by projecting from each onto the other in turn: null where
+ * they run along each other there, or pass apart.
+ */
+internal fun crossingOf(one: Curve, other: Curve, start: Vec3, tolerance: Tolerance): Vec3? {
+    val (u, v) = one.derivative(one.parameter(start)).normalized() to other.derivative(other.parameter(start)).normalized()
+    if ((u cross v).length <= CROSSING) return null
+    val at = (0 until CROSSING_STEPS).fold(start) { q, _ -> one.point(one.parameter(other.point(other.parameter(q)))) }
+    return at.takeIf { it.isFinite && other.point(other.parameter(it)).distanceTo(it) <= tolerance.linear }
 }
 
 /**

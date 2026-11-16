@@ -79,6 +79,12 @@ class ConvertCommandTest {
     }
 
     @Test
+    fun whetherAScriptConvertsIsAskedOnAnInterpreterOfItsOwnNeverTheEngines() {
+        // Report 481: asked on the window's thread on the engine's interpreter, it met the engine's own runs.
+        assertTrue(session.conversions.scripts !== session.scripts)
+    }
+
+    @Test
     fun aScriptWithNoVisualFormCannotBeConverted() {
         val pair = "volume(\"a\", box(1.mm, 1.mm, 1.mm))\nvolume(\"b\", box(1.mm, 1.mm, 1.mm).move(5.mm, 0.mm, 0.mm))"
         val scripted = Session(Part().adding("pair", CodeFeature(pair)).first, "pair")

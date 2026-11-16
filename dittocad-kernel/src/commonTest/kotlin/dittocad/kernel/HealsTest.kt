@@ -4,11 +4,14 @@ import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Heals
+import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
@@ -158,5 +161,54 @@ class HealsTest {
             val made = Heals.deleteFaces(leaning, setOf(face.name))
             assertTrue(made is Outcome.Failed, "${face.name.value} of a block: its sides meet nowhere a corner could be told to lie")
         }
+    }
+
+    /** A block of 20 with a facet cut across the upright below one corner of its top, leaving half a millimetre of the upright. */
+    private fun facetted(): Body {
+        val across = Vec3(1.0, -1.0, 0.0).normalized()
+        val out = Vec3(1.0, 1.0, -1.0).normalized()
+        val frame = Frame(Vec3(20.0, 20.0, 19.5) - (across + (out cross across)) * 30.0, across, out cross across)
+        return Booleans.subtract(
+            box(20.0, 20.0, 20.0, name = "block"),
+            Solids.box(Vec3(60.0, 60.0, 30.0), "facet", frame).orThrow(),
+        ).orThrow()
+    }
+
+    /** The edges of [body]'s top with the two sides the facet cuts, and with [uprightToo] the upright between those. */
+    private fun rimOf(body: Body, uprightToo: Boolean): List<Edge> {
+        val sides = listOf(FaceName("block.side1"), FaceName("block.side2"))
+        val upright = if (uprightToo) Blends.edgesBetween(body, sides.first(), sides.last()) else emptyList()
+        return upright + sides.flatMap { Blends.edgesBetween(body, it, FaceName("block.top")) }
+    }
+
+    /**
+     * Two fillets of 2 on a top's edges that meet above a facet half a millimetre down the upright: they run out on the
+     * facet, which the top never met. Either deleted, both come off, and where they closed the corner's four faces part
+     * again into the top's corner and the facet's: corners a fillet left to be met anew stay so through a change in how
+     * the faces meet (found on the owner's door stop, a fillet of 4 that touched a strip the faces it rounded never met).
+     */
+    @Test
+    fun filletsThatRanOntoAFaceTheirEdgesNeverMetComeOff() {
+        val sharp = facetted()
+        val rounded = Blends.fillet(sharp, rimOf(sharp, uprightToo = false), 2.0, "rim").orThrow()
+        val rims = rounded.faces.filter { it.name.value.startsWith("rim") }
+        assertEquals(2, rims.size)
+        assertEquals(5, rounded.faces.single { it.name == FaceName("facet.bottom") }.edges.size, "the fillets run out on the facet")
+        rims.forEach { rim ->
+            val left = Heals.deleteFaces(rounded, setOf(rim.name)).orThrow()
+            assertNear(sharp.properties.volume, checkedProperties(left).volume, 1e-9, "without ${rim.name}:")
+            assertEquals(sharp.faces.map { it.name }.toSet(), left.faces.map { it.name }.toSet())
+        }
+    }
+
+    /** The ball where three fillets meet is part of them: deleted, it takes them off as any one of them does. */
+    @Test
+    fun theBallWhereThreeFilletsMeetDeletedTakesThemOff() {
+        val sharp = facetted()
+        val rounded = Blends.fillet(sharp, rimOf(sharp, uprightToo = true), 1.0, "rim").orThrow()
+        val ball = rounded.faces.single { it.surface is Sphere }
+        val left = Heals.deleteFaces(rounded, setOf(ball.name)).orThrow()
+        assertNear(sharp.properties.volume, checkedProperties(left).volume, 1e-9, "the block sharp again:")
+        assertEquals(sharp.faces.map { it.name }.toSet(), left.faces.map { it.name }.toSet())
     }
 }

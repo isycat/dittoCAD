@@ -113,6 +113,7 @@ internal class Resurfacing(
     private val going: () -> Boolean = { true },
     private val unsplit: Set<Vertex> = emptySet(),
     began: Began? = null,
+    private val rejoinedBefore: Rejoined = Rejoined.NONE,
 ) {
     /** What the body the move began on held, however many changes in how its faces meet lie between. */
     private val given: Began by lazy { began ?: Began(whole) }
@@ -129,14 +130,14 @@ internal class Resurfacing(
      * The edges the faces closed up leave between the faces round them, and the corners at their ends: met anew where
      * those faces' surfaces now meet, though the faces stay, as the sharp edge a fillet taken off leaves.
      */
-    private val rejoined: Set<Edge> = if (shut.isEmpty()) {
+    private val rejoined: Set<Edge> = rejoinedBefore.edges + if (shut.isEmpty()) {
         emptySet()
     } else {
         (whole.edges - shut.flatMap { it.edges }.toSet()).toSet().let { known -> body.edges.filterNot { it in known }.toSet() }
     }
 
     private val rejoinedAt: Set<Vertex> =
-        (rejoined + shut.flatMap { it.edges }).flatMap { listOf(it.startVertex, it.endVertex) }.toSet()
+        rejoinedBefore.corners + (rejoined + shut.flatMap { it.edges }).flatMap { listOf(it.startVertex, it.endVertex) }
 
     /**
      * The curved faces of [whole] the move closes up: those whose radius it takes to nothing, and with each a cone
@@ -287,7 +288,7 @@ internal class Resurfacing(
 
     /** The move begun again on the body [change] makes. */
     private fun onward(change: Change): Resurfacing = change.made().let { (changed, made) ->
-        Resurfacing(changed, move, tolerance, rename, depth + 1, anew + made, going, keptWhole, given)
+        Resurfacing(changed, move, tolerance, rename, depth + 1, anew + made, going, keptWhole, given, Rejoined(rejoined, rejoinedAt))
     }
 
     /** The corners edges closed to on the way to the body [onward] begins on, which are not split again there. */
@@ -332,7 +333,7 @@ internal class Resurfacing(
                 },
                 flips.flatMap { facesOf.getValue(it) }.map { it.name }.distinct(),
             ) {
-                EdgeFlips(body, flips, ::meetingOf).result() to emptySet()
+                flipped(flips)
             }
             else -> null
         }
@@ -348,9 +349,12 @@ internal class Resurfacing(
             if (flips.isEmpty()) {
                 EdgeMerges(body, merges, tolerance).let { it.result() to it.made }
             } else {
-                EdgeFlips(body, flips, ::meetingOf).result() to emptySet()
+                flipped(flips)
             }
         }
+
+    /** The body with each of [flips] given up for the edge the faces at its ends meet on ([EdgeFlips]), and those edges. */
+    private fun flipped(flips: List<Edge>): Pair<Body, Set<Edge>> = EdgeFlips(body, flips, ::meetingOf).let { it.result() to it.made }
 
     /** The change that closes each of [collapses] to a point ([EdgeCollapses]), its corner then not split again. */
     private fun collapse(collapses: List<Edge>): Change =
@@ -593,7 +597,21 @@ internal class Resurfacing(
         // steps towards where all three meet stall beside that line, so the point is taken on it.
         val found = settled(on, near).takeIf(meets) ?: onTouching(on, near)?.takeIf(meets)
             ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "the faces round a corner do not meet at one point", listOf(near))
-        return within(found, near)
+        return within(whereTouchingLinesCross(on, found)?.takeIf(meets) ?: found, near)
+    }
+
+    /**
+     * Where the edges two pairs of [on] touch along cross, nearest [near]: three faces that all touch there, as two
+     * rounds running out on one flat face where their rims cross, lie within the resolution of each other a long way
+     * round that point, and only the lines they touch along say where it is. Null where fewer than two pairs touch
+     * along an edge of the body.
+     */
+    private fun whereTouchingLinesCross(on: List<Surface>, near: Vec3): Vec3? {
+        val gradients = on.map { it.gradient(near).normalized() }
+        val lines = on.indices.flatMap { i -> (i + 1 until on.size).map { i to it } }
+            .filter { (i, j) -> (gradients[i] cross gradients[j]).length <= NEAR_TOUCHING }
+            .mapNotNull { (i, j) -> edgeBetween(on[i], on[j], near) }
+        return lines.takeIf { it.size >= 2 }?.let { crossingOf(it[0], it[1], near, tolerance) }
     }
 
     /** Gauss–Newton steps from [start] towards where [moved] all meet. */
@@ -1047,6 +1065,16 @@ internal class Resurfacing(
 }
 
 /**
+ * What faces closed up on the way to a body left to be met anew, though the faces beside stay: the [edges] between those
+ * faces, and the [corners] at their ends. A change in how the faces meet made since does not settle them.
+ */
+internal class Rejoined(val edges: Set<Edge>, val corners: Set<Vertex>) {
+    companion object {
+        val NONE = Rejoined(emptySet(), emptySet())
+    }
+}
+
+/**
  * What [whole], the body a move began on, held as a file left it: its [edges], one of which at rest is kept as it is,
  * its vertices off its curve's ends or not; and how [loose] each corner one of its loose edges ends at is held, as a
  * cut's curve holds it ([Body.looseness]): within [LOOSEST_FIT], or [REACH] times as far as the edge lies off its faces
@@ -1087,7 +1115,7 @@ internal fun smoothAlong(edge: Edge, a: Face, b: Face, tolerance: Tolerance): Bo
  * The least-squares δ with each `rows[i] · δ = values[i]`, the smallest where they leave a choice: by the normal
  * equations, a whisker of the identity added so a direction no row fixes stays where it was.
  */
-private fun leastSquares(rows: List<Vec3>, values: List<Double>): Vec3 {
+internal fun leastSquares(rows: List<Vec3>, values: List<Double>): Vec3 {
     val normal = rows.fold(Matrix3(Vec3(WHISKER, 0.0, 0.0), Vec3(0.0, WHISKER, 0.0), Vec3(0.0, 0.0, WHISKER))) { sum, row ->
         sum + Matrix3.outer(row, row)
     }

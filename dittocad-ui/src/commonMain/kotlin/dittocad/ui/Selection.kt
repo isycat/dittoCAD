@@ -13,6 +13,7 @@ import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.AssemblyId
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
 import dittocad.model.document.CodeFeature
@@ -37,6 +38,7 @@ import dittocad.model.document.SketchFeature
 import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.makerOf
+import dittocad.model.evaluation.partsWithin
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import dittocad.viewport.VertexKey
@@ -76,6 +78,9 @@ sealed interface Selection {
 
     /** A part as a whole: on the model while the document is looked at whole, or in the elements panel. */
     data class Part(val id: PartId) : Selection
+
+    /** An assembly as a whole, with every part in it however deep: in the elements panel. */
+    data class Assembly(val id: AssemblyId) : Selection
 
     /**
      * Several rows of the elements panel picked together (owner report 323): elements and volumes, each as its own row
@@ -121,6 +126,9 @@ private fun highlightedFacesOf(session: Session, selection: Selection): List<Fac
             MadeFaces.of(session.view.shown).of(makers).map { it.key }
         }
         is Selection.Part -> faces.filter { session.view.drawing.partOf(it.body) == selection.id }
+        is Selection.Assembly -> session.document.partsWithin(selection.id).mapTo(HashSet()) { it.id }.let { held ->
+            faces.filter { session.view.drawing.partOf(it.body) in held }
+        }
         is Selection.Rows -> selection.rows.flatMap { highlightedFaces(session, it) }.distinct()
     }
 }
@@ -139,7 +147,7 @@ fun pickedPoints(session: Session, selection: Selection): List<Vec3> {
 /** The feature the inspector shows for [selection]: the one picked, the one that made a picked face, or a body's maker. */
 fun featureOf(selection: Selection): FeatureId? = when (selection) {
     Selection.Empty, is Selection.Element, is Selection.Edges, is Selection.Vertices, is Selection.Mixed, is Selection.Part,
-    is Selection.Rows,
+    is Selection.Assembly, is Selection.Rows,
     -> null
     is Selection.Faces -> selection.faces.map { makerOf(it.face.name) }.distinct().singleOrNull()
     is Selection.Body -> selection.id.creator
@@ -165,6 +173,7 @@ fun describe(session: Session, selection: Selection): String? = when (selection)
     is Selection.Feature -> session.part.featureOrNull(selection.id)?.let { "Element ${it.name}" }
     is Selection.Element -> session.part.elements.firstOrNull { it.id == selection.id }?.let { "Element ${it.name}" }
     is Selection.Part -> session.document.parts.firstOrNull { it.id == selection.id }?.name
+    is Selection.Assembly -> session.document.assemblies.firstOrNull { it.id == selection.id }?.let { "Assembly ${it.name}" }
     is Selection.Rows -> rowsInWords(selection)
 }
 

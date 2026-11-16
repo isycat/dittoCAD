@@ -34,4 +34,7 @@ data class BlendFeature(
     override val facesRead: List<FaceReference> get() = edges.flatMap { listOf(it.first, it.second) } + faces
 
     override val bodiesRead: List<BodyId> get() = bodies
+
+    override val references: List<FeatureReference>
+        get() = edges.map(FeatureReference::Edge) + faces.map(FeatureReference::Face) + bodies.map(FeatureReference::Body)
 }

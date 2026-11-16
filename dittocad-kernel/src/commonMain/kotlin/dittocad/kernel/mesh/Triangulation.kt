@@ -94,6 +94,9 @@ internal class Triangulation(initial: List<Vec2>) {
     /** The live triangle holding [p], sought by a walk from triangle [near], or -1 where none holds it. */
     fun holding(p: Vec2, near: Int = count - 1): Int = locate(p, near)
 
+    /** The index of each point put in. */
+    val indices: Map<Vec2, Int> get() = indexOf
+
     /**
      * The index of the point, or -1 where no triangle holds it; points are inserted once. The search for the triangle
      * holding [p] walks from triangle [near], so a triangle at or beside [p] makes it immediate.

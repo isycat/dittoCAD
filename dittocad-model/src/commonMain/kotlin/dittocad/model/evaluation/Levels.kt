@@ -3,9 +3,14 @@ package dittocad.model.evaluation
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceReference
+import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
+import dittocad.model.document.FeatureReference
 import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.TargetMode
 
@@ -20,19 +25,26 @@ import dittocad.model.document.TargetMode
  * is drawn on: an element is made on its own before
  * anything outside it applies, so a feature inside it could not follow one outside it, and it applies after all of them
  * (owner reports 374, 450). A feature that depends on nothing found, or that acts on whatever its volume meets when it
- * applies, is made where it was asked for.
+ * applies, is made where it was asked for. For a feature made already, [before], only what applies before it counts.
  */
-fun Part.levelFor(definition: FeatureDefinition, asked: ElementId?, evaluation: Evaluation): ElementId? {
+fun Part.levelFor(definition: FeatureDefinition, asked: ElementId?, evaluation: Evaluation, before: FeatureId? = null): ElementId? {
     val targets = definition.targets
     if (targets?.mode == TargetMode.INFERRED) return asked
     // A sketch builds on the face it is drawn on, as a feature on the faces it reads, and on its plane or sketch.
     val drawn = (definition as? SketchFeature)?.sketch
-    val onFaces = listOfNotNull(drawn?.face, drawn?.faceLink?.let { FaceReference(it.made) })
+    // An extrusion of a face builds on that face, as a sketch drawn on one does.
+    val extruded = ((definition as? ExtrudeFeature)?.profile as? ProfileDefinition.Face)?.link
+    val onFaces = listOfNotNull(drawn?.face, drawn?.faceLink?.let { FaceReference(it.made) }, extruded?.let { FaceReference(it.made) })
     val faces = (definition.facesRead + definition.facesMoved + onFaces).map { baseOf(FaceName(it.value)) }.toSet()
     val bodies: Set<BodyId> = definition.bodiesRead.toSet() + targets?.include.orEmpty() + listOfNotNull(definition.repeatedBody) +
         evaluation.bodies.filterValues { body -> body.faces.any { baseOf(it.name) in faces } }.keys
     val read = (definition.sketchesRead + listOfNotNull(definition.repeated, drawn?.on, drawn?.parent)).mapNotNull(::featureOrNull)
-    val levels = (features.filter { feature -> evaluation.featureBodies[feature.id]?.keys?.any(bodies::contains) == true } + read)
+    // For a feature made already, [before], only those applying before it.
+    val earlier = before?.let { evaluation.order.takeWhile { id -> id != it }.toSet() }
+    val acting = features.filter { feature ->
+        (earlier == null || feature.id in earlier) && evaluation.featureBodies[feature.id]?.keys?.any(bodies::contains) == true
+    }
+    val levels = (acting + read)
         .map { it.element }
     return if (levels.isEmpty()) asked else levels.map(::pathTo).reduce(::sharedStart).lastOrNull()
 }
@@ -46,3 +58,18 @@ private fun sharedStart(one: List<ElementId>, other: List<ElementId>): List<Elem
 /** Whether [level] is [around] or inside it; every level is inside the part's own, which is null. */
 fun Part.isWithin(level: ElementId?, around: ElementId?): Boolean =
     around == null || level == around || (level != null && around in ancestors(level))
+
+/**
+ * [feature] as one feature per level its references lie at, each restricted to the references there and made at that
+ * level as [levelFor] says (owner report 452: a fillet across two elements becomes one in each);
+ * one alone where they all lie at one level.
+ */
+fun Part.byLevel(feature: Feature, evaluation: Evaluation): List<Pair<ElementId?, FeatureDefinition>> {
+    val definition = feature.definition
+    val references = definition.references
+    val only = { kept: Collection<FeatureReference> ->
+        references.filterNot(kept::contains).fold<FeatureReference, FeatureDefinition?>(definition) { left, gone -> left?.without(gone) }
+    }
+    return references.groupBy { levelFor(only(listOf(it)) ?: definition, feature.element, evaluation, feature.id) }
+        .mapNotNull { (level, kept) -> only(kept)?.let { level to it } }
+}

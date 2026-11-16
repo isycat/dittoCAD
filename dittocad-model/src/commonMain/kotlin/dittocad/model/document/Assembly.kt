@@ -22,12 +22,7 @@ value class AssemblyId(val value: String) : Comparable<AssemblyId> {
  * as the source places them and moved by the link, and follows every edit of the source.
  */
 @Serializable
-data class Assembly(
-    val id: AssemblyId,
-    val name: String,
-    val parent: AssemblyId? = null,
-    val link: AssemblyLink? = null,
-)
+data class Assembly(val id: AssemblyId, val name: String, val parent: AssemblyId? = null, val link: AssemblyLink? = null)
 
 /**
  * What makes an assembly an instance of assembly [source]: everything in it stands where the source's own stands, moved

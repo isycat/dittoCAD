@@ -69,6 +69,19 @@ class ScopedFeaturesTest {
         }
     }
 
+    /** Report 450, found in the exe: Extrude on a face picked alone, no sketch, landed at the part's level. */
+    @Test
+    fun anExtrusionOfTheBlocksFaceGoesInWithItAndTheElementStaysClosed() {
+        val (session, workspace) = session(cut = false)
+        session.view.select(Selection.Faces(listOf(FaceKey("F2", session.body().faces.single { it.name == FaceName("F2.top") }))))
+        assertTrue(workspace.runCommand(SketchCommands.EXTRUDE))
+        val made = session.part.features.last()
+        assertEquals(session.part.elements.single().id, made.element, "in the element")
+        assertNull(session.view.editing, "nothing opened")
+        assertEquals(emptyList(), session.evaluation.problems)
+        assertEquals(listOf("plate", "block", made.name), session.order(), "after the block")
+    }
+
     @Test
     fun aFeatureOnTheBlockACutOutsideChangedGoesAfterTheCut() {
         val (session, workspace) = session(cut = true)

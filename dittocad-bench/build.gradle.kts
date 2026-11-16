@@ -58,6 +58,7 @@ val kernelBench by tasks.registering(JavaExec::class) {
     val output = layout.buildDirectory.file("bench/kernel.md").get().asFile
     args(output.path, "kernel")
     jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
+    providers.gradleProperty("wabeco").orNull?.let { systemProperty("dittocad.wabeco", it) }
     maxHeapSize = "1g"
     outputs.file(output)
     outputs.upToDateWhen { false }
@@ -100,19 +101,20 @@ val stepBench by tasks.registering(JavaExec::class) {
 }
 
 /**
- * Times opening one STEP file whole, as the app opens it, its pieces side by side and one after another:
- * `gradlew :dittocad-bench:stepOpenBench -Pstep=<file> [-PstepChord=<mm>]`.
- * The file is only read. Results go to build/bench/step-open.md.
+ * Times opening STEP files stage by stage, the median of several runs, and lists what each read refused, left out or
+ * found: `gradlew :dittocad-bench:stepOpenBench "-Pstep=<file>;<file>" [-PstepRuns=7] [-PstepChord=<mm>]`.
+ * The files are only read. Results go to build/bench/step-open.md.
  */
 val stepOpenBench by tasks.registering(JavaExec::class) {
     group = "verification"
-    description = "Times opening a STEP file whole, side by side and one after another, and writes build/bench/step-open.md."
+    description = "Times opening STEP files stage by stage and writes build/bench/step-open.md."
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set("dittocad.bench.BenchmarksKt")
     val output = layout.buildDirectory.file("bench/step-open.md").get().asFile
     val file = providers.gradleProperty("step")
+    val runs = providers.gradleProperty("stepRuns").orElse("7")
     val chord = providers.gradleProperty("stepChord").orElse("0.02")
-    argumentProviders.add(CommandLineArgumentProvider { listOf(output.path, "stepOpen", file.get(), chord.get()) })
+    argumentProviders.add(CommandLineArgumentProvider { listOf(output.path, "stepOpen", file.get(), runs.get(), chord.get()) })
     jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
     maxHeapSize = "4g"
     outputs.file(output)
@@ -283,6 +285,29 @@ val stepFaceBench by tasks.registering(JavaExec::class) {
     argumentProviders.add(
         CommandLineArgumentProvider { listOf(output.path, "stepFace", file.get(), limit.get(), only.get(), face.get(), pull.get()) },
     )
+    jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
+    maxHeapSize = "4g"
+    outputs.file(output)
+    outputs.upToDateWhen { false }
+}
+
+/**
+ * Drags a round pocket over the largest face of each kind of the solids of one STEP file, and times each step's cut and
+ * mesh, the changed faces meshed whole and patched:
+ * `gradlew :dittocad-bench:stepDragBench -Pstep=<file> [-PstepOnly=2,7] [-PstepLimit=<seconds>] [-PstepChord=<mm>]`.
+ * The file is only read. Results go to build/bench/step-drag.md.
+ */
+val stepDragBench by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Drags a pocket over the faces of a STEP file's solids and writes build/bench/step-drag.md."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dittocad.bench.BenchmarksKt")
+    val output = layout.buildDirectory.file("bench/step-drag.md").get().asFile
+    val file = providers.gradleProperty("step")
+    val limit = providers.gradleProperty("stepLimit").orElse("120")
+    val only = providers.gradleProperty("stepOnly").orElse("")
+    val chord = providers.gradleProperty("stepChord").orElse("0.02")
+    argumentProviders.add(CommandLineArgumentProvider { listOf(output.path, "stepDrag", file.get(), limit.get(), only.get(), chord.get()) })
     jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
     maxHeapSize = "4g"
     outputs.file(output)

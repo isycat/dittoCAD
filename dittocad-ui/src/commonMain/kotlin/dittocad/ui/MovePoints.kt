@@ -3,6 +3,7 @@ package dittocad.ui
 import dittocad.code.units.Dimension
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.BodyId
 import dittocad.model.document.TurnAxis
 
 /** The open move tool's placement's arrows, as they stand now, for aiming at a place on the model and bringing them there. */
@@ -40,23 +41,24 @@ internal fun Session.pivotTo(point: Vec3) {
 
 /**
  * Moves what the open move tool moves so that [from] lands on [to], a snap action: the handle first stands at [from],
- * nothing moved, then is brought to [to], and a link to it is offered as after any snap. Opened by the move handle of
- * something placed by its own origin, the tool places it.
+ * nothing moved, then is brought to [to]. A link to [to] is offered, as after any snap, only where [from] is on what
+ * moves ([fromMoved]): a point elsewhere moves nothing that could stay on [to] (owner, 2026-11-16). Opened by the move
+ * handle of something placed by its own origin, the tool places it.
  */
-internal fun Session.pointToPoint(from: Vec3, to: SnapTarget) {
+internal fun Session.pointToPoint(from: Vec3, to: SnapTarget, fromMoved: Boolean) {
     val open = view.tool ?: return
     val id = open.placing ?: placementOf(open.bodies)?.also { open.placing = it } ?: return
     pivotTo(from)
     val arrows = toolArrows()
     dragTo(id, arrows.flatMap { it.drag(it.lengthReaching(to.point)) { length -> Units.shown.length(length) }.orEmpty() })
-    offerLink(id, toolArrows(), to)
+    if (fromMoved) offerLink(id, toolArrows(), to)
 }
 
 /**
- * Takes the place clicked, [place], for the open move tool's point to point: the point to move, then where it goes;
- * nothing, point to point ended, where nothing on the model was clicked.
+ * Takes the place clicked, [place], for the open move tool's point to point: the point to move, on the volume [on]
+ * where it is on one, then where it goes; nothing, point to point ended, where nothing on the model was clicked.
  */
-internal fun Session.pointPicked(place: Pair<Vec3, Snapped>?) {
+internal fun Session.pointPicked(place: Pair<Vec3, Snapped>?, on: BodyId? = null) {
     val open = view.tool ?: return
     val from = open.from
     if (place == null || from != null) {
@@ -65,7 +67,10 @@ internal fun Session.pointPicked(place: Pair<Vec3, Snapped>?) {
     }
     when {
         place == null -> Unit
-        from == null -> open.from = place.first
-        else -> pointToPoint(from, SnapTarget(place.first, place.second))
+        from == null -> {
+            open.from = place.first
+            open.fromMoved = on in open.bodies
+        }
+        else -> pointToPoint(from, SnapTarget(place.first, place.second), open.fromMoved)
     }
 }

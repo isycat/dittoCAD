@@ -1,10 +1,12 @@
 package dittocad.ui
 
 import dittocad.model.document.PartId
+import dittocad.model.evaluation.removingPartKeepingInstances
 
 /** Adds an empty part to the document and opens it for editing, with what an empty part offers to start with. */
 fun Session.addPart() {
-    val (next, id) = document.addingPart(Session.firstPartName(document))
+    // Made in the assembly picked, as a new thing goes where what is picked is.
+    val (next, id) = document.addingPart(Session.firstPartName(document), (view.selection as? Selection.Assembly)?.id)
     changeDocument(next)
     view.enterPart(id)
 }
@@ -15,5 +17,5 @@ fun Session.renamePart(part: PartId, name: String) = changeDocument(document.upd
 fun Session.removePart(part: PartId) {
     if (document.parts.size < 2) return
     if (part == active) view.enterPart(null)
-    changeDocument(document.removingPart(part))
+    changeDocument(document.removingPartKeepingInstances(part))
 }

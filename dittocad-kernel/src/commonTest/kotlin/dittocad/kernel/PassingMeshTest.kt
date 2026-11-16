@@ -2,6 +2,7 @@ package dittocad.kernel
 
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -10,7 +11,10 @@ import dittocad.kernel.mesh.FaceMesh
 import dittocad.kernel.mesh.MeshWork
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -25,19 +29,56 @@ import kotlin.test.assertTrue
 class PassingMeshTest {
     private val tessellator = Tessellator(CHORD)
 
-    private fun hole(x: Double, y: Double, name: String): Body =
-        Solids.cylinder(RADIUS, 3 * THICK, name, Frame.WORLD.copy(origin = Vec3(x, y, -THICK))).orThrow()
+    private fun hole(x: Double, y: Double, name: String, frame: Frame = Frame.WORLD): Body =
+        Solids.cylinder(RADIUS, 3 * THICK, name, frame.copy(origin = frame.toWorld(Vec3(x, y, -THICK)))).orThrow()
 
-    /** A plate of [across] rows of as many round holes, a pitch apart: square, or [wider] by that much. */
-    private fun plate(across: Int, wider: Double = 0.0): Body {
+    /** A plate of [across] rows of as many round holes, a pitch apart, lying in [frame]: square, or [wider] by that much. */
+    private fun plate(across: Int, wider: Double = 0.0, frame: Frame = Frame.WORLD): Body {
         val side = PITCH * (across + 1)
-        return (0 until across * across).fold(Solids.box(Vec3(side + wider, side, THICK), "plate", Frame.WORLD).orThrow()) { body, k ->
-            Booleans.subtract(body, hole(PITCH * (1 + k % across), PITCH * (1 + k / across), "hole$k")).orThrow()
+        return (0 until across * across).fold(Solids.box(Vec3(side + wider, side, THICK), "plate", frame).orThrow()) { body, k ->
+            Booleans.subtract(body, hole(PITCH * (1 + k % across), PITCH * (1 + k / across), "hole$k", frame)).orThrow()
         }
     }
 
     /** [plate] with one more hole, [step] millimetres each way from the middle of its first four towards the fourth. */
-    private fun dragged(plate: Body, step: Int): Body = Booleans.subtract(plate, hole(BETWEEN + step, BETWEEN + step, "dragged")).orThrow()
+    private fun dragged(plate: Body, step: Int, frame: Frame = Frame.WORLD): Body =
+        Booleans.subtract(plate, hole(BETWEEN + step, BETWEEN + step, "dragged", frame)).orThrow()
+
+    /** A bore across a tube about z, [turn] round it and [height] up it, through both its sides. */
+    private fun bore(turn: Double, height: Double, name: String): Body {
+        val along = Vec3(cos(turn), sin(turn), 0.0)
+        val frame = Frame(Vec3(0.0, 0.0, height) - along * (2 * TUBE), Vec3(-sin(turn), cos(turn), 0.0), Vec3(0.0, 0.0, 1.0))
+        return Solids.cylinder(RADIUS, 4 * TUBE, name, frame).orThrow()
+    }
+
+    /** A round bar of [rows] rings of [ROUND] bores across it, a pitch apart. */
+    private fun bar(rows: Int): Body =
+        (0 until rows * ROUND).fold(Solids.cylinder(TUBE, PITCH * (rows + 1), "bar", Frame.WORLD).orThrow()) { body, k ->
+            Booleans.subtract(body, bore(PI * (k % ROUND) / ROUND, PITCH * (1 + k / ROUND), "bore$k")).orThrow()
+        }
+
+    /** [bar] with one more bore, between its first, [step] millimetres further up it and as far round it. */
+    private fun bored(bar: Body, step: Int): Body =
+        Booleans.subtract(bar, bore(PI / ROUND / 2 + step / TUBE, PITCH * 1.5 + step, "dragged")).orThrow()
+
+    /** Holds [passing] to cover the bar's side, which bends, as [fresh] does, within the tolerance of it. */
+    private fun assertCoversTheSide(fresh: BodyMesh, passing: BodyMesh) {
+        val (whole, patched) = listOf(fresh, passing).map { mesh -> mesh.faces.single { (it.face.surface as? Cylinder)?.radius == TUBE } }
+        assertTrue(patched.passing, "the bar's side is patched")
+        assertEquals(outline(whole), outline(patched), "the side is covered to the same outline")
+        assertTrue(abs(area(whole) - area(patched)) <= area(whole) * NEAR, "the side is covered once: ${area(whole)}, ${area(patched)}")
+        corners(patched).forEach { (a, b, c) ->
+            assertTrue(
+                ((b - a) cross (c - a)) dot patched.face.normalAt((a + b + c) / 3.0) > 0.0,
+                "each triangle winds about its outward normal",
+            )
+            val strays = listOf((a + b + c) / 3.0, (a + b) / 2.0, (b + c) / 2.0, (c + a) / 2.0).maxOf {
+                abs(patched.face.surface.signedDistance(it))
+            }
+            assertTrue(strays <= CHORD * ROOM, "a triangle strays $strays from the side")
+        }
+        assertEquals(patched.positions.size, patched.normals.size)
+    }
 
     /** What [work] gives, with the points it put into triangulations. */
     private fun <T> counted(work: () -> T): Pair<T, Long> = MeshWork.points.let { before -> work() to MeshWork.points - before }
@@ -75,6 +116,45 @@ class PassingMeshTest {
             passing
         }
         assertTrue(last.passing)
+    }
+
+    @Test
+    fun aPlateOffTheOriginAndAtATiltIsPatchedAsOneSquareToTheAxes() {
+        val frame = Frame(Vec3(13.7, -4.1, 2.9), Vec3(2.0, 1.0, 2.0) / 3.0, Vec3(-2.0, 2.0, 1.0) / 3.0)
+        val plate = plate(FEW, frame = frame)
+        (1..STEPS).fold(tessellator.mesh(dragged(plate, 0, frame)).orThrow()) { before, step ->
+            val body = dragged(plate, step, frame)
+            val passing = tessellator.mesh(body, before, passing = true).orThrow()
+            assertCoversAlike(tessellator.mesh(body).orThrow(), passing, body)
+            assertEquals(2, passing.faces.count { it.passing }, "the tilted plate's two flat faces are patched at step $step")
+            passing
+        }
+    }
+
+    @Test
+    fun eachStepOfADragOverASideThatBendsCoversItFromTheMeshBeforeIt() {
+        val bar = bar(FEW)
+        (1..STEPS).fold(tessellator.mesh(bored(bar, 0)).orThrow()) { before, step ->
+            val body = bored(bar, step)
+            val passing = tessellator.mesh(body, before, passing = true).orThrow()
+            assertCoversTheSide(tessellator.mesh(body).orThrow(), passing)
+            passing
+        }
+    }
+
+    @Test
+    fun aStepCostsABarOfManyBoresWhatItCostsABarOfFew() {
+        val (few, many) = listOf(FEW, MANY).map { rows ->
+            val bar = bar(rows)
+            val before = tessellator.mesh(bored(bar, 0)).orThrow()
+            val body = bored(bar, 1)
+            val (fresh, whole) = counted { tessellator.mesh(body).orThrow() }
+            val (passing, step) = counted { tessellator.mesh(body, before, passing = true).orThrow() }
+            assertCoversTheSide(fresh, passing)
+            step to whole
+        }
+        assertTrue(many.first <= few.first * LITTLE_MORE, "a step puts in ${few.first} points among few bores, ${many.first} among many")
+        assertTrue(many.first * FAR_LESS <= many.second, "a step puts in ${many.first} points where the whole mesh has ${many.second}")
     }
 
     @Test
@@ -136,5 +216,13 @@ class PassingMeshTest {
         const val CLOSE = 1e-12
         const val LITTLE_MORE = 2
         const val FAR_LESS = 4
+
+        /** The bar's radius, and how many bores go round it in a ring. */
+        const val TUBE = 40.0
+        const val ROUND = 4
+        const val NEAR = 1e-4
+
+        /** How far past the tolerance a triangle's middle or a side's may lie: the mesh is held to it where it measures. */
+        const val ROOM = 1.5
     }
 }

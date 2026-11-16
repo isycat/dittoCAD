@@ -86,8 +86,8 @@ sealed interface Annotation {
 
 /**
  * The sizes selecting [key] shows, seen along [view] and written in [notation]: each straight edge's length beside it,
- * each circle's diameter across it, square to the view, each arc's radius, a sphere's diameter, and a planar face's area
- * in its middle.
+ * each circle's and each arc's radius, a circle's square to the view, a sphere's radius, and a planar face's area in its
+ * middle.
  */
 fun annotate(key: FaceKey, view: Vec3, tolerance: Tolerance = Tolerance.DEFAULT, notation: Notation = Notation.DEFAULT): List<Annotation> {
     val face = key.face
@@ -100,7 +100,7 @@ fun annotate(key: FaceKey, view: Vec3, tolerance: Tolerance = Tolerance.DEFAULT,
             shape.frame.z,
         )
         is Sphere -> across(shape.frame.origin, shape.frame.z, shape.radius, view, notation)
-        // A cylinder bounded by circles shows its diameter on them; one bounded otherwise shows it at an edge.
+        // A cylinder bounded by circles shows its radius on them; one bounded otherwise shows it at an edge.
         is Cylinder -> shape.takeIf { face.edges.none { it.curve is Circle } }
             ?.let { across(face.edges.first().midpoint, it.frame.z, it.radius, view, notation) }
         else -> null
@@ -162,11 +162,13 @@ private fun edgeSize(face: Face, edge: Edge, view: Vec3, tolerance: Tolerance, n
     }
 }
 
-/** A diameter through [centre], square to [axis] and drawn square to the view where it can be. */
+/**
+ * A round thing's radius from [centre], square to [axis] and drawn square to the view where it can be: a circle, a
+ * cylinder and a sphere are sized by their radius, as an arc is and as their features are made, never by a diameter.
+ */
 private fun across(centre: Vec3, axis: Vec3, radius: Double, view: Vec3, notation: Notation): Annotation {
     val sideways = (axis cross view).takeIf { it.length > SIDEWAYS_MIN } ?: axis.anyPerpendicular()
-    val direction = sideways.normalized() * radius
-    return Annotation.Span(centre - direction, centre + direction, away = null, "Ø ${notation.length(2 * radius)}")
+    return Annotation.Radius(centre, centre + sideways.normalized() * radius, "R ${notation.length(radius)}")
 }
 
 /** The direction from [edge] away from [face]: across the face's plane, or off a curved face along its normal. */

@@ -17,6 +17,7 @@ fun Selection.savedPicks(): List<SavedPick> = when (this) {
     is Selection.Feature -> listOf(SavedPick.Feature(id))
     is Selection.Element -> listOf(SavedPick.Element(id))
     is Selection.Part -> listOf(SavedPick.Whole(id))
+    is Selection.Assembly -> listOf(SavedPick.WholeAssembly(id))
     is Selection.Rows -> rows.flatMap { it.savedPicks() }
 }
 
@@ -40,6 +41,7 @@ fun selectionOf(picks: List<SavedPick>, scene: Scene, pickables: () -> Pickables
             is SavedPick.Volume -> Selection.Body(pick.id)
             is SavedPick.Element -> Selection.Element(pick.id)
             is SavedPick.Whole -> Selection.Part(pick.id)
+            is SavedPick.WholeAssembly -> Selection.Assembly(pick.id)
             else -> null
         }
     }

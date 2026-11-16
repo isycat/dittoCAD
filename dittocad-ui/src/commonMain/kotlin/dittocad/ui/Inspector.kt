@@ -60,6 +60,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.model.document.Across
+import dittocad.model.document.AssemblyId
 import dittocad.model.document.Axis
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
@@ -120,8 +121,10 @@ import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.length
 import dittocad.model.evaluation.made
 import dittocad.model.evaluation.moving
+import dittocad.model.evaluation.partsWithin
 import dittocad.model.evaluation.sourceOf
 import dittocad.model.evaluation.whyNotUnlinkable
+import dittocad.model.evaluation.whyNotUnlinkableAssembly
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
@@ -135,6 +138,7 @@ import kotlinx.coroutines.launch
 fun inspectorTitle(session: Session, selection: Selection): String = when (selection) {
     Selection.Empty -> if (session.view.inPart) session.part.name else DOCUMENT
     is Selection.Part -> session.document.parts.firstOrNull { it.id == selection.id }?.name ?: PART
+    is Selection.Assembly -> session.document.assemblies.firstOrNull { it.id == selection.id }?.name ?: ASSEMBLY
     is Selection.Feature -> session.part.featureOrNull(selection.id)?.name ?: PART
     is Selection.Body -> bodyName(session, selection.id.value)
     is Selection.Bodies -> namesOf(session, selection)
@@ -197,6 +201,7 @@ private fun Inspected(session: Session, selection: Selection) {
         when (selection) {
             Selection.Empty -> if (session.view.inPart) PartInspector(session, session.active) else DocumentInspector(session)
             is Selection.Part -> PartInspector(session, selection.id)
+            is Selection.Assembly -> AssemblyInspector(session, selection.id)
             is Selection.Feature -> session.part.featureOrNull(selection.id)?.let { FeatureInspector(session, it) }
             is Selection.Body -> BodyInspector(session, selection.id)
             is Selection.Bodies -> selection.ids.forEach { body ->
@@ -219,12 +224,19 @@ private fun Inspected(session: Session, selection: Selection) {
 private fun PartInspector(session: Session, part: PartId) {
     val shown = session.document.parts.firstOrNull { it.id == part } ?: return
     NameField(shown.name) { session.renamePart(part, it) }
-    // Where it stands among the document's parts, by its own parameters.
-    XyzField("Origin", shown.origin, expressionCheck(session.resultOf(part).evaluation.parameters.inScope, Dimension.LENGTH)) {
-            index,
-            written,
-        ->
-        session.dragTo(null, listOf(Change(Target.PartOrigin(part, index), written)))
+    // An instance is made as its source is made, its origin and parameters the source's.
+    val source = shown.link?.source?.let { linked -> session.document.parts.firstOrNull { it.id == linked } }
+    if (source != null) {
+        Caption(instanceCaption(source.name))
+        session.document.whyNotUnlinkable(part)?.takeIf { shown.link != null }?.let { Caption("Cannot be unlinked: $it") }
+    } else {
+        // Where it stands among the document's parts, by its own parameters.
+        XyzField("Origin", shown.origin, expressionCheck(session.resultOf(part).evaluation.parameters.inScope, Dimension.LENGTH)) {
+                index,
+                written,
+            ->
+            session.dragTo(null, listOf(Change(Target.PartOrigin(part, index), written)))
+        }
     }
     SnapLinksSection(session, part, HandleOwner.Part)
     ParametersSection(session, ParameterScope.OfPart(part))
@@ -234,6 +246,19 @@ private fun PartInspector(session: Session, part: PartId) {
     session.clashesOf(part).forEach { ReadOnlyRow("Clashes", it) }
     // A problem names a feature of its own part, which is selected only where that part is being edited.
     Problems(session, session.resultOf(part), fixing = session.view.inPart && part == session.active)
+}
+
+/** An assembly: its name, what it holds, and what it is an instance of where it is one. */
+@Composable
+private fun AssemblyInspector(session: Session, assembly: AssemblyId) {
+    val shown = session.document.assemblies.firstOrNull { it.id == assembly } ?: return
+    NameField(shown.name) { session.renameAssembly(assembly, it) }
+    shown.link?.source?.let { linked -> session.document.assemblies.firstOrNull { it.id == linked } }?.let { source ->
+        Caption(instanceCaption(source.name))
+    }
+    session.document.whyNotUnlinkableAssembly(assembly)?.takeIf { shown.link != null }?.let { Caption("Cannot be unlinked: $it") }
+    val parts = session.document.partsWithin(assembly).size
+    ReadOnlyRow("Holds", if (parts == 1) "1 part" else "$parts parts")
 }
 
 /** The document as a whole: the parameters every part reads. */
@@ -830,7 +855,9 @@ internal fun keepLabel(keep: Keep): String = when (keep) {
 @Composable
 private fun ShellEditor(session: Session, feature: FeatureId, definition: ShellFeature) {
     NumberField("Thickness", definition.thickness, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH), { written ->
-        session.update(feature) { it.copy(definition = definition.copy(thickness = written)) }
+        session.writeSize(definition.thickness, written) { thickness ->
+            session.update(feature) { it.copy(definition = definition.copy(thickness = thickness)) }
+        }
     })
 }
 
@@ -858,7 +885,9 @@ private fun ImportedEditor(session: Session, feature: FeatureId, definition: Imp
 private fun DraftEditor(session: Session, feature: FeatureId, definition: DraftFeature) {
     val scope = session.evaluation.parameters.inScope
     val set = { changed: DraftFeature -> session.update(feature) { it.copy(definition = changed) } }
-    NumberField("Angle", definition.angle, expressionCheck(scope, Dimension.ANGLE), { set(definition.copy(angle = it)) })
+    NumberField("Angle", definition.angle, expressionCheck(scope, Dimension.ANGLE), { written ->
+        session.writeSize(definition.angle, written) { set(definition.copy(angle = it)) }
+    })
     Choice("Neutral plane", SketchPlane.entries, definition.plane, SketchPlane::name) { set(definition.copy(plane = it)) }
     XyzField("Through", definition.origin, expressionCheck(scope, Dimension.LENGTH)) { index, written ->
         set(definition.copy(origin = definition.origin.mapIndexed { at, old -> if (at == index) written else old }))
@@ -884,6 +913,11 @@ private fun FaceTurnEditor(session: Session, feature: FeatureId, definition: Fac
         .map { TurnAxis.Construction(it.id) }
     val axes = (listOf(definition.about) + principal + lines).distinct()
     Choice("About", axes, definition.about, { turnAxisName(session, it) }) { set(definition.copy(about = it)) }
+    // Any axis input takes a round face's axis (docs/ux-standards.md §1, report 521).
+    val picking = session.view.pickingFace == feature
+    TextButton(onClick = { session.view.pickingFace = if (picking) null else feature }) {
+        Text(if (picking) "Picking a round face" else "Pick a round face")
+    }
     (definition.about as? TurnAxis.Principal)?.let { through ->
         XyzField("Through", through.origin, expressionCheck(scope, Dimension.LENGTH)) { index, written ->
             set(definition.copy(about = through.copy(origin = through.origin.mapIndexed { at, old -> if (at == index) written else old })))
@@ -1245,10 +1279,16 @@ private fun BlendEditor(session: Session, feature: FeatureId, definition: BlendF
         session.update(feature) { it.copy(definition = definition.copy(shape = chosen)) }
     }
     NumberField(if (definition.shape == BlendShape.FILLET) "Radius" else "Distance", definition.size, length, { written ->
-        session.update(feature) { it.copy(definition = definition.copy(size = written)) }
+        session.writeSize(definition.size, written) { size ->
+            session.update(feature) { it.copy(definition = definition.copy(size = size)) }
+        }
     })
-    Choice("Tangent edges", listOf(true, false), definition.chain, { if (it) "Included" else "Left out" }) { chosen ->
-        session.update(feature) { it.copy(definition = definition.copy(chain = chosen)) }
+    // Edges are blended as picked; a double click on an edge picks its chain (owner report 501). One made with tangent
+    // edges included, before, can still leave them out.
+    if (definition.chain) {
+        Choice("Tangent edges", listOf(true, false), definition.chain, { if (it) "Included" else "Left out" }) { chosen ->
+            session.update(feature) { it.copy(definition = definition.copy(chain = chosen)) }
+        }
     }
 }
 
@@ -1457,7 +1497,6 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
         session.faceSizeFields(face).filter { (_, driven) -> driven == null }.map { (own, _) ->
             val label = when {
                 own is Annotation.Radius -> "Radius"
-                own is Annotation.Span && own.away == null -> "Diameter"
                 // A curved face's other size runs along it: a cylinder's height.
                 face.face.surface !is Plane -> "Height"
                 else -> FACE_SIDES.getOrElse(side++) { "Size" }

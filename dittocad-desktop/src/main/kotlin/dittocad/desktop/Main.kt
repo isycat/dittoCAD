@@ -30,6 +30,7 @@ import dittocad.ui.FilePreferences
 import dittocad.ui.FileRequest
 import dittocad.ui.ModelDrawing
 import dittocad.ui.ModelSurface
+import dittocad.ui.ReportFolders
 import dittocad.ui.Session
 import dittocad.ui.Workspace
 import dittocad.ui.handleKey
@@ -38,6 +39,7 @@ import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
 import java.nio.file.Path
+import java.util.jar.JarFile
 import javax.imageio.ImageIO
 
 /**
@@ -77,7 +79,7 @@ fun main(args: Array<String>) {
     val preferences = FilePreferences(kept.resolve("preferences.properties"))
     val engine = EngineThread()
     val drawing = if (launch.gpuReadback) gpuDrawing() else surfaceDrawing({ frame }, java.awt.Color(DittoColorScheme.background.toArgb()))
-    val workspace = desktopWorkspace(preferences, DesktopFiles { frame }, engine, drawing)
+    val workspace = desktopWorkspace(preferences, DesktopFiles { frame }, engine, drawing, reportsIn(kept, drawing) { frame })
     workspace.opened = OpenTimes(kept.resolve("open-times"))::record
     launch.files.forEach { workspace.files?.request(FileRequest.OpenAt(File(it).absolutePath)) }
     card?.step(OPENING_WINDOW)
@@ -189,7 +191,13 @@ internal object PictureWindow : TitleBarWindow {
 }
 
 /** The window's workspace with what this machine offers it, serving MCP clients where the user turned that on. */
-private fun desktopWorkspace(preferences: FilePreferences, files: DesktopFiles, engine: EngineThread, drawing: ModelDrawing) = Workspace(
+private fun desktopWorkspace(
+    preferences: FilePreferences,
+    files: DesktopFiles,
+    engine: EngineThread,
+    drawing: ModelDrawing,
+    reports: ReportFolders,
+) = Workspace(
     null,
     preferences,
     files,
@@ -198,7 +206,29 @@ private fun desktopWorkspace(preferences: FilePreferences, files: DesktopFiles, 
     drawing,
     HidMotion.started(),
     McpServer(),
+    reports,
 ).also { it.mcp.resume() }
+
+/** Bug reports kept in [kept], beside the error log, unless the user chose elsewhere, of what [window] shows. */
+private fun reportsIn(kept: Path, drawing: ModelDrawing, window: () -> java.awt.Window?) =
+    ReportFolders(kept.resolve(REPORTS).toString(), runningBuild(), kept.resolve(LOG)) {
+        pictureOf(window()) { (drawing as? ModelSurface)?.picture() }
+    }
+
+/** The folder, beside the error log, bug reports go in unless the user chose another. */
+private const val REPORTS = "reports"
+
+/** The manifest's entry for the commit the jar was built from. */
+private const val GIT_COMMIT = "Git-Commit"
+
+/**
+ * The commit the running jar was built from, as its manifest keeps it, or what is running where there is no jar, as
+ * when Gradle runs the app.
+ */
+private fun runningBuild(): String = runCatching {
+    val jar = Path.of(Workspace::class.java.protectionDomain.codeSource.location.toURI())
+    JarFile(jar.toFile()).use { it.manifest.mainAttributes.getValue(GIT_COMMIT) }
+}.getOrNull()?.let { "commit $it" } ?: "run from the source, not an installed build"
 
 /** The counts of [drawing]'s surface as they are when asked, where it draws on a surface of its own. */
 private fun surfaceCounts(drawing: Any?): () -> SurfaceCounts = {

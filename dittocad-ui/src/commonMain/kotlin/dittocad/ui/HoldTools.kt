@@ -15,6 +15,9 @@ import dittocad.model.document.Direction
  * selection of a part, null where the selection places none.
  */
 class Way(val id: String, val marked: String, internal val base: String, internal val datum: (Session) -> Datum?) {
+    /** Whether the way can run now, for a way that places nothing from the selection: a sketch tool's, which draws. */
+    internal var usable: ((Workspace) -> Boolean)? = null
+
     /** The way's name as it reads, the same on its menu row, in the palette, the undo list and the heads-up pulse. */
     val title: String = marked.replace("&", "")
 
@@ -187,7 +190,8 @@ private class LineIds(
 )
 
 /** Whether [way] places something from what is picked in the part in front, outside a sketch. */
-private fun Workspace.places(way: Way): Boolean = front?.let { it.view.sketch.feature == null && way.datum(it) != null } == true
+private fun Workspace.places(way: Way): Boolean =
+    way.usable?.invoke(this) ?: (front?.let { it.view.sketch.feature == null && way.datum(it) != null } == true)
 
 /**
  * A tap on [tool] (docs/ux-standards.md §3): with something picked, the one way that can use it runs at once and says

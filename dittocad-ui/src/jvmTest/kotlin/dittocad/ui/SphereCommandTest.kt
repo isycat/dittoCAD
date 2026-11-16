@@ -10,6 +10,7 @@ import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** Add sphere (owner report 432): a ball at the origin, its radius open to type, then edited by its radius. */
@@ -25,6 +26,10 @@ class SphereCommandTest {
         assertEquals(SolidShape.Sphere("10 mm"), assertIs<ImportedFeature>(made.definition).shape)
         assertEquals("sphere", kindOf(made))
         assertEquals(Opening(made.id, SizeField.RADIUS), session.view.opening, "its radius open to type")
+        // As it is made, its radius drags too.
+        val radius = assertNotNull(handlesShown(session)).second.single { it.name == HandleName.RADIUS }
+        session.dragTo(made.id, checkNotNull(radius.drag(radius.length + 2.0)))
+        assertEquals(SolidShape.Sphere("12 mm"), (session.part.feature(made.id).definition as ImportedFeature).shape, "dragged out 2 mm")
         session.update(made.id) { it.copy(definition = (it.definition as ImportedFeature).copy(shape = SolidShape.Sphere("5 mm"))) }
         val volume = MassProperties.of(session.evaluation.bodies.getValue(BodyId.of(made.id))).volume
         assertTrue(kotlin.math.abs(volume - 4.0 / 3 * PI * 125) < 1e-4, "a ball of radius 5, not $volume")

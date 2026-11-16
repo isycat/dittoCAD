@@ -161,7 +161,7 @@ class PartView(internal val session: Session) {
             val placed = session.seenFromActive(part.id)
             session.resultOf(part.id).scene.bodies.map {
                 val body = if (placed == Transform.IDENTITY) it.body else it.body.transformed(placed)
-                val mesh = if (body === it.body) it.mesh else it.mesh.movedTo(body)
+                val mesh = if (body === it.body) it.mesh else it.mesh.movedTo(body, it.body, placed)
                 SceneBody("${part.id.value}$PART_MARK${it.id}", body, mesh, it.color, it.faceColors, it.finish, it.faceFinishes) to part.id
             }
         }
@@ -583,6 +583,7 @@ class PartView(internal val session: Session) {
         is Selection.Feature -> if (session.part.features.any { it.id == picked.id }) picked else Selection.Empty
         is Selection.Element -> if (session.part.elements.any { it.id == picked.id }) picked else Selection.Empty
         is Selection.Part -> if (session.document.parts.any { it.id == picked.id }) picked else Selection.Empty
+        is Selection.Assembly -> if (session.document.assemblies.any { it.id == picked.id }) picked else Selection.Empty
         is Selection.Rows -> session.stillThere(picked)
         Selection.Empty -> picked
     }
@@ -620,6 +621,7 @@ private fun SketchItem.isIn(sketch: SketchDefinition, solved: SolvedSketch?): Bo
     is SketchItem.Curve -> sketch.curves.any { it.id == id }
     is SketchItem.Constraint -> index < sketch.constraints.size
     is SketchItem.Region -> solved?.let { regionsOf(it).any { region -> region.name == name } } == true
+    is SketchItem.Text -> sketch.texts.any { it.id == id }
 }
 
 /** How many places back the user can step: enough to undo a run of mistaken picks, few enough to hold no stale model. */

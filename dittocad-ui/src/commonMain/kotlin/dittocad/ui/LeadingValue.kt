@@ -107,7 +107,7 @@ internal fun Session.valuesOnly(feature: FeatureId, next: Document): Boolean {
 }
 
 /** The value a feature of [definition] is made around, as written; null for one made without. */
-private fun leadingValue(definition: FeatureDefinition): String? = when (definition) {
+internal fun leadingValue(definition: FeatureDefinition): String? = when (definition) {
     is ExtrudeFeature -> definition.distance
     is FaceMoveFeature -> definition.distance
     is PatternFeature -> definition.count
@@ -122,7 +122,7 @@ private fun leadingValue(definition: FeatureDefinition): String? = when (definit
 }.takeIf { leadingSize(definition) != null }
 
 /** [definition] with the value it is made around written [value]. */
-private fun withLeadingValue(definition: FeatureDefinition, value: String): FeatureDefinition = when (definition) {
+internal fun withLeadingValue(definition: FeatureDefinition, value: String): FeatureDefinition = when (definition) {
     is ExtrudeFeature -> definition.copy(distance = value)
     is FaceMoveFeature -> definition.copy(distance = value)
     is PatternFeature -> definition.copy(count = value)

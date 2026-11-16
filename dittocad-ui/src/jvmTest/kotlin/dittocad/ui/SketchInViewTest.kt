@@ -5,6 +5,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
@@ -92,5 +93,26 @@ class SketchInViewTest {
         assertEquals(SketchTool.OFFSET, mode.tool)
         clickAt(0.0, 10.0)
         assertTrue(definition().constraints.any { it is SketchConstraint.Offset }, "offset made: ${definition().constraints}")
+        // The copy follows the pointer out to 30 from the centre, and the next click places it there.
+        view().performMouseInput { moveTo(pixel(0.0, 30.0)) }
+        waitForIdle()
+        val copy = (definition().constraints.single { it is SketchConstraint.Offset } as SketchConstraint.Offset).curve
+        val radius = assertNotNull(part.evaluation.sketches[sketch]?.geometry?.radii?.get(copy))
+        assertTrue(kotlin.math.abs(radius - 30.0) < 0.5, "the copy followed the pointer: radius $radius")
+        clickAt(0.0, 30.0)
+        assertNull(mode.offsetting, "the click placed it")
+    }
+
+    @Test
+    fun aDoubleClickOnNothingFinishesTheSketch() = uiTest {
+        circles()
+        setContent { App(workspace) }
+        waitForIdle()
+        val at = pixel(-60.0, -60.0)
+        view().performMouseInput { moveTo(at) }
+        waitForIdle()
+        view().performMouseInput { doubleClick(at) }
+        waitForIdle()
+        assertNull(mode.feature, "the sketch is finished (report 495)")
     }
 }

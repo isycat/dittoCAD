@@ -3,11 +3,14 @@ package dittocad.ui
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.extrudingFace
+import dittocad.model.evaluation.isWithin
+import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.linkTo
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
@@ -17,13 +20,17 @@ internal fun Session.flatFacePicked(): FaceKey? =
     (view.selection as? Selection.Faces)?.faces?.singleOrNull()?.takeIf { it.face.surface is Plane && toolOf(it.body) == null }
 
 /**
- * Extrudes [face] [DEPTH] out along its outward normal as a new volume, in the element being edited, linked to the face
- * by how it was made, so it follows the face through edits and waits while an edit makes it vanish; selects it.
+ * Extrudes [face] [DEPTH] out along its outward normal as a new volume, in the innermost element holding the face
+ * ([levelFor], owner report 450), linked to the face by how it was made, so it follows the face through edits and waits
+ * while an edit makes it vanish; selects it.
  */
 fun Session.extrudeFrom(face: FaceKey) {
-    val (linked, id) = part.extrudingFace(linkTo(BodyId(face.body), face.face.name), DEPTH, element = view.editing)
+    val link = linkTo(BodyId(face.body), face.face.name)
+    val level = part.levelFor(ExtrudeFeature(ProfileDefinition.Face(link), DEPTH), view.editing, evaluation)
+    val (linked, id) = part.extrudingFace(link, DEPTH, element = level)
     val name = freeName(EXTRUSION, part.features.map { it.name })
     change(linked.updating(id) { it.copy(name = name) })
+    if (!part.isWithin(level, view.editing)) view.enter(level)
     made(id)
 }
 
@@ -40,7 +47,7 @@ fun Session.describe(link: FaceLink): String {
     // Named by its side where it has one, as a person says it: "the top face of plate".
     val face = sideOf(link)?.let { "the $it face" } ?: "a face"
     return when {
-        maker == null || body == null -> "a face that is gone"
+        maker == null || body == null -> "a face not there now"
         maker == body -> "$face of $body"
         else -> "$face $maker made on $body"
     }

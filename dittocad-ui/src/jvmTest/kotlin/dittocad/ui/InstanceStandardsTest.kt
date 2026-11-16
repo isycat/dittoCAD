@@ -22,7 +22,7 @@ class InstanceStandardsTest {
     fun instanceIsACommandWithKeysOfItsOwn() {
         val workspace = workspace()
         val command = workspace.commands.single { it.id == INSTANCE }
-        assertEquals("Instance", command.title)
+        assertEquals("Copy as instance", command.title)
         workspace.keymap.copy("Mine")
         workspace.keymap.bind(INSTANCE, "Ctrl+Alt+I")
         assertEquals("Ctrl+Alt+I", workspace.keymap.keysFor(INSTANCE), "rebindable in Settings (Keys)")

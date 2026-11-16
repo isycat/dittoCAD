@@ -15,6 +15,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.bending
+import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.roundThrough
 import dittocad.kernel.geometry.runsAlong
 import dittocad.kernel.math.Transform
@@ -75,10 +76,7 @@ internal class ShiftMove(
     }
 
     /** The cylinder or torus [face] is where a file writes it as a B-spline, read at its corners and the middles of its edges. */
-    private fun writtenRound(face: Face): Surface? = (face.surface as? BSplineSurface)?.roundThrough(
-        face.edges.flatMap { listOf(it.curve.point(it.start), it.midpoint) },
-        maxOf(tolerance.linear, LOOSEST_FIT),
-    )
+    private fun writtenRound(face: Face): Surface? = face.writtenRound(tolerance)
 
     /** Whether [face], which stays, runs on along the shift at [edge], so that a face carried along it still touches it. */
     private fun slidesAlong(face: Face, edge: Edge): Boolean = face.surface.runsAlong(by, tolerance, edge.midpoint)
@@ -122,9 +120,10 @@ internal class ShiftMove(
     /** [cornerCarried] with the faces [done] made anew so far; null where the one that says is not made yet. */
     private fun cornerWith(done: Map<FaceName, RoundAnew.Made>, faces: List<Face>, p: Vec3): Vec3? {
         // A patch where rounds meet places its own corners, where the lines the faces round it touch along cross.
-        faces.firstOrNull { rounds[it.name] is BlendPatchAnew }?.let { patch ->
-            done[patch.name]?.let { made -> return made.footNear(p, surfaceWith(done, patch)) }
-        }
+        val patch = faces.firstOrNull { rounds[it.name] is BlendPatchAnew }
+        val placed = patch?.let { done[it.name]?.footNear(p, surfaceWith(done, it)) }
+            ?: parting(done, faces, p)?.let { (line, other) -> crossing(line, surfaceWith(done, other), p) }
+        if (placed != null) return placed
         touching(faces)?.let { (round, beside) ->
             val other = faces.filter { it !== round && it !== beside && smoothAt(round, it, p) }
                 .firstNotNullOfOrNull { spineWith(done, it) }
@@ -132,6 +131,29 @@ internal class ShiftMove(
         }
         return if (faces.any(::carries)) p + by else faces.firstNotNullOfOrNull { done[it.name] }?.let { p + it.gone(p) }
     }
+
+    /**
+     * Where two pieces of one round made anew part at a corner of [faces] at [p], with one face more: the line they part
+     * along, and that face. None at any other corner.
+     */
+    private fun parting(done: Map<FaceName, RoundAnew.Made>, faces: List<Face>, p: Vec3): Pair<Line, Face>? {
+        val (pieces, others) = faces.partition { done[it.name]?.spine is Line }
+        val lines = pieces.map { done.getValue(it.name).spine as Line }
+        val one = lines.size == 2 && others.size == 1 && lines.zipWithNext().all { (a, b) ->
+            val apart = a.point(a.parameter(b.origin)).distanceTo(b.origin)
+            (a.direction cross b.direction).length <= tolerance.angular && apart <= tolerance.linear
+        }
+        return if (one) done.getValue(pieces.first().name).ruling(p)?.let { it to others.single() } else null
+    }
+
+    /** Where [on] crosses [line], from the point of it nearest [near]: none where the line runs along it. */
+    private fun crossing(line: Line, on: Surface, near: Vec3): Vec3? =
+        (0 until CROSSING_STEPS).fold<Int, Vec3?>(line.point(line.parameter(near))) { q, _ ->
+            q?.let { at ->
+                (on.gradient(at) dot line.direction).takeIf { abs(it) > tolerance.angular }
+                    ?.let { at - line.direction * (on.signedDistance(at) / it) }
+            }
+        }?.takeIf { abs(on.signedDistance(it)) <= tolerance.linear }
 
     override fun curveCarried(edge: Edge, a: Face, b: Face): Curve? = edge.curve.transformed(shift).takeIf { carries(a) && carries(b) }
 
@@ -211,6 +233,9 @@ internal class ShiftMove(
     private companion object {
         /** How far apart two unit normals may be at a point for their faces to run smoothly into each other there. */
         const val SMOOTH = 1e-4
+
+        // Newton steps along a line to where a surface crosses it.
+        const val CROSSING_STEPS = 8
     }
 }
 
@@ -240,8 +265,9 @@ internal fun carriedWith(body: Body, face: Face, by: Vec3, tolerance: Tolerance)
     val corners = pieces.flatMap { piece -> piece.edges.flatMap { listOf(it.startVertex, it.endVertex) } }.toSet()
     val around = body.faces.filter { other -> other.edges.any { it.startVertex in corners || it.endVertex in corners } }.toSet()
     // A flat face a round runs into is the round's side, not a round: it goes as a piece of the face moved, or stays.
+    val alike = { one: Face, other: Face -> coincident(one, other, tolerance) || oneRound(one, other, tolerance) }
     val joins = { carried: Face, edge: Edge, other: Face ->
-        (other.surface !is Plane || other in pieces) && (other in around || coincident(carried, other, tolerance)) &&
+        (other.surface !is Plane || other in pieces) && (other in around || alike(carried, other)) &&
             smoothAlong(edge, carried, other, tolerance) && parted(edge, other)
     }
     // The pieces that meet the face at a corner, with no boundary between them to see, are the face to whoever picks it,
@@ -277,7 +303,7 @@ private class Remaking(
 
     /** Each round with the faces it runs between and an edge it runs into each along, its own pieces left out. */
     private val sides: Map<Face, List<Pair<Edge, Face>>> = rounds.associateWith { round ->
-        val whole = rounds.filter { it === round || coincident(it, round, tolerance) }
+        val whole = rounds.filter { it === round || coincident(it, round, tolerance) || oneRound(it, round, tolerance) }
         whole.flatMap { piece ->
             beside(piece).filter { (edge, other) -> other !in whole && lengthwise(edge, piece, other) }
         }.distinctBy { it.second }
@@ -354,3 +380,16 @@ private class Remaking(
         const val LENGTHWISE = 0.7071067811865476
     }
 }
+
+/** The cylinder or torus [this] face stands for, where it is a round written as a B-spline. */
+internal fun Face.writtenRound(tolerance: Tolerance): Surface? =
+    (surface as? BSplineSurface)?.roundThrough(edges.flatMap { listOf(it.curve.point(it.start), it.midpoint) }, fit(tolerance))
+
+/** Whether [a] and [b] are pieces of one round written as B-splines: the cylinder or torus each stands for is the other's. */
+private fun oneRound(a: Face, b: Face, tolerance: Tolerance): Boolean = listOf(a, b).all { it.surface is BSplineSurface } &&
+    a.writtenRound(tolerance)?.let { written ->
+        b.edges.flatMap { listOf(it.curve.point(it.start), it.midpoint) }.all { abs(written.signedDistance(it)) <= fit(tolerance) }
+    } == true
+
+/** How near a file's round written as a B-spline lies to what it stands for. */
+private fun fit(tolerance: Tolerance): Double = maxOf(tolerance.linear, LOOSEST_FIT)

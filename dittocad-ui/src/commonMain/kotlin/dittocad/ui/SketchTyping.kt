@@ -20,7 +20,7 @@ import dittocad.model.evaluation.evaluateExpression
  */
 fun typesSize(session: Session): Boolean {
     val mode = session.view.sketch
-    return mode.feature != null && mode.tool.places && mode.placed.size == 1
+    return mode.feature != null && ((mode.tool.types && mode.placed.size == 1) || mode.offsetting != null)
 }
 
 /**
@@ -76,6 +76,8 @@ fun Session.placeTyped(): Boolean {
         evaluateExpression(written, values).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH && it.value > 0.0 }?.value
     }
     val known = lengths.filterNotNull().takeIf { it.isNotEmpty() && it.size == lengths.size }
+    // An offset being placed takes the one distance typed.
+    if (feature != null && mode.offsetting != null) return (known?.size == 1).also { if (it) placeOffset(feature, sizes.single()) }
     if (feature == null || from == null || known == null) return false
     mode.typed = null
     Typed(this, feature, from, sizes.zip(known)).place(mode.tool)
@@ -104,7 +106,9 @@ private class Typed(
             mode.placed = listOf(from, Placed.Free(at(first.second)))
             mode.arcRadius = first.first
         }
-        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET, SketchTool.OFFSET -> Unit
+        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET, SketchTool.CHAMFER, SketchTool.OFFSET, SketchTool.CENTRE_RECTANGLE,
+        SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS, SketchTool.ARC_3_POINTS, SketchTool.TEXT,
+        -> Unit
     }
 
     private fun line() {
@@ -147,7 +151,7 @@ private class Typed(
     }
 }
 
-/** [sketch] with the arc just drawn held at the radius typed for it, if one was; the radius typed is used up. */
+/** [sketch] with the arc just drawn held at the radius typed for it, if one was; the radius typed is left empty. */
 internal fun heldAtTypedRadius(sketch: SketchDefinition, mode: SketchMode): SketchDefinition {
     val radius = mode.arcRadius ?: return sketch
     mode.arcRadius = null

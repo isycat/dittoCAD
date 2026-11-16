@@ -47,6 +47,26 @@ class CombineChildrenTest {
     }
 
     @Test
+    fun childElementsThatMeetAreOneSolidWithFacesAsOneExtrusionHas() {
+        val (start, tray) = Part().addingElement("tray")
+        val (floored, floor) = start.addingElement("floor", tray)
+        val (walled, wall) = floored.addingElement("wall", tray)
+        val part = walled
+            .adding("floor", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "20 mm"), "2 mm"), element = floor).first
+            .adding(
+                "wall",
+                ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "2 mm"), "10 mm", origin = listOf("0 mm", "0 mm", "2 mm")),
+                element = wall,
+            ).first
+        val evaluation = Evaluator().evaluate(part)
+        assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")
+        val solid = evaluation.bodies.values.single()
+        assertEquals(1, solid.shells.size)
+        // An L extruded has its two ends, six sides: the floor's and the wall's flush faces are one face each.
+        assertEquals(8, solid.faces.size, "${solid.faces.map { it.name.value }}")
+    }
+
+    @Test
     fun offEachVolumeStaysItsOwn() {
         val evaluation = Evaluator().evaluate(tray(joined = false))
         assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")

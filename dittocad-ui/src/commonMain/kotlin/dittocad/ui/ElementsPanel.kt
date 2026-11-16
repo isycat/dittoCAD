@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,6 +27,7 @@ import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -67,6 +67,7 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
@@ -75,12 +76,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.isycat.compose.components.HoverTooltip
 import com.isycat.compose.components.ScrollHintDefaults
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.AssemblyId
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
 import dittocad.model.document.CodeFeature
@@ -139,6 +140,7 @@ const val ELEMENTS_LIST = "elements-list"
 
 /** Marks each part's row in the elements panel, each element's, and each volume's. */
 const val PART_ROW = "part-row"
+const val ASSEMBLY_ROW = "assembly-row"
 const val ELEMENT_ROW = "element-row"
 const val VOLUME_ROW = "volume-row"
 const val PIECE_ROW = "piece-row"
@@ -235,27 +237,37 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
         derivedStateOf { (session.view.renaming ?: session.view.selection.rows.lastOrNull())?.takeIf { it.hasRow } }
     }.value
     val faded = with(LocalDensity.current) { ScrollHintDefaults.FadeHeight.roundToPx() }
-    // What is to be renamed, or was picked or made last, is shown: every element round it opens (owner report 450).
+    // What is to be renamed, or was picked or made last, is shown: every element round it opens (owner report 450), and
+    // round each other row picked with it, as the pieces Separate by element makes in elements of their own.
     LaunchedEffect(wanted) {
         val part = session.part
-        val around = when (wanted) {
-            is Selection.Element -> part.elementsById[wanted.id]?.let { part.ancestors(wanted.id) }
-            is Selection.Feature -> part.featureOrNull(wanted.id)?.element?.let { listOf(it) + part.ancestors(it) }
-            else -> null
+        (listOfNotNull(wanted) + session.view.selection.rows).distinct().forEach { row ->
+            val around = when (row) {
+                is Selection.Element -> part.elementsById[row.id]?.let { part.ancestors(row.id) }
+                is Selection.Feature -> part.featureOrNull(row.id)?.element?.let { listOf(it) + part.ancestors(it) }
+                else -> null
+            }
+            around?.forEach { opened[it] = true }
         }
-        around?.forEach { opened[it] = true }
     }
     LaunchedEffect(wanted) {
         if (wanted != null) list.reveal(snapshotFlow { listed.value.indexOfFirst { it.stands == wanted } }.first { it >= 0 }, faded)
     }
     CompositionLocalProvider(LocalRowCarry provides carry) {
-        Box(Modifier.onGloballyPositioned { origin = it.positionInWindow() }) {
+        var tall by remember { mutableStateOf(0) }
+        Box(
+            Modifier.onGloballyPositioned {
+                origin = it.positionInWindow()
+                tall = it.size.height
+            },
+        ) {
             // Only the rows in view are composed, laid out and drawn, however many the part has.
             HintedLazyColumn(Modifier.padding(horizontal = 6.dp).testTag(ELEMENTS_LIST), list, after = PANEL_FOOT) {
                 items(rows, key = { it.key }, contentType = { ((it as? ListRow.Proxied)?.shown ?: it)::class }) { listed ->
                     when (val row = (listed as? ListRow.Proxied)?.shown ?: listed) {
                         is ListRow.Proxied -> Unit
-                        is ListRow.OfPart -> PartRow(session, row.id, row.name, row.editing)
+                        is ListRow.OfPart -> PartRow(session, row)
+                        is ListRow.OfAssembly -> AssemblyRow(session, row) { folded[row.fold] = row.open }
                         is ListRow.OfDrawing -> DrawingRow(row.drawing) { openDrawing(row.drawing.id) }
                         is ListRow.OfElement ->
                             ElementRow(session, row.element, row.depth, row.open, row.relation) { opened[row.element.id] = !row.open }
@@ -283,7 +295,15 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
                 val at = place - origin
                 Text(
                     held.orEmpty(),
-                    Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }
+                    // Under the line, or over it where under would run past the foot of the list and be cut off.
+                    Modifier.layout { measurable, constraints ->
+                        val text = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                        val under = at.y.roundToInt()
+                        val over = under - text.height - (PLACE_LINE * 2).roundToPx()
+                        layout(text.width, text.height) {
+                            text.place(at.x.roundToInt(), if (under + text.height > tall && over >= 0) over else under)
+                        }
+                    }
                         .background(MaterialTheme.colorScheme.errorContainer, MaterialTheme.shapes.small)
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                         .testTag(ROW_HELD),
@@ -297,7 +317,8 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
 
 /** Whether a row of the elements panel may stand for this: a part, an element, a volume, or pieces of a split. */
 private val Selection.hasRow: Boolean
-    get() = this is Selection.Part || this is Selection.Element || this is Selection.Feature || this is Selection.Body ||
+    get() = this is Selection.Part || this is Selection.Assembly || this is Selection.Element || this is Selection.Feature ||
+        this is Selection.Body ||
         this is Selection.Bodies
 
 /**
@@ -338,8 +359,9 @@ private fun DrawingRow(drawing: Drawing, open: () -> Unit) {
 }
 
 @Composable
-private fun PartRow(session: Session, id: PartId, name: String, editing: Boolean) {
+private fun PartRow(session: Session, row: ListRow.OfPart) {
     SideEffect { PanelWork.seen("PartRow") }
+    val (id, name, editing) = row
     // Read by value, so that the part made anew, as each step of a drag makes it, composes the row again only where what
     // it shows changed.
     val (shown, hidden) = remember(session, id) {
@@ -348,11 +370,40 @@ private fun PartRow(session: Session, id: PartId, name: String, editing: Boolean
     val colors = MaterialTheme.colorScheme
     val opens = { session.view.enterPart(id) }
     TreeRow(session, Selection.Part(id), PART_ROW, opens = opens, takes = Into(null).takeIf { editing }) {
+        if (row.depth > 0) RowLead(row.depth)
         RowIcon(Icons.Outlined.ViewInAr, if (editing) colors.primary else colors.onSurfaceVariant)
         RowName(session, Selection.Part(id), name, Modifier.weight(1f), dim = hidden) { session.renamePart(id, it) }
+        // An instance is a part as its source is, marked only as linked to it.
+        row.source?.let { source -> LinkMark(instanceCaption(source)) }
         if (!editing) PanelButton(Icons.Outlined.Edit, "Edit") { session.view.enterPart(id) }
         RowEnd { Visibility(session, shown, hidden) }
     }
+}
+
+/**
+ * An assembly's row: it folds what it holds, parts and assemblies, listed under it; it is picked as a whole, with every
+ * part in it, and an instance of another is marked as linked to it.
+ */
+@Composable
+private fun AssemblyRow(session: Session, row: ListRow.OfAssembly, toggle: () -> Unit) {
+    SideEffect { PanelWork.seen("AssemblyRow") }
+    val stands = Selection.Assembly(row.id)
+    val (shown, hidden) = remember(session, row.id) {
+        derivedStateOf(structuralEqualityPolicy()) { session.view.shownBy(stands).let { it to session.view.isHidden(it) } }
+    }.value
+    TreeRow(session, stands, ASSEMBLY_ROW) {
+        RowLead(row.depth + 1) { FoldButton(row.open, toggle) }
+        RowIcon(Icons.Outlined.Widgets, MaterialTheme.colorScheme.onSurfaceVariant)
+        RowName(session, stands, row.name, Modifier.weight(1f), dim = hidden) { session.renameAssembly(row.id, it) }
+        row.source?.let { source -> LinkMark(instanceCaption(source)) }
+        RowEnd { Visibility(session, shown, hidden) }
+    }
+}
+
+/** The mark of a row standing for a linked instance, saying what it is an instance of. */
+@Composable
+private fun LinkMark(caption: String) = HoverTooltip(tooltip = { Tip(caption) }) {
+    RowIcon(Icons.Outlined.Link, MaterialTheme.colorScheme.onSurfaceVariant, caption)
 }
 
 /** A row of the elements panel as it is listed, top to bottom, whether in view or not; compared by value. */
@@ -363,9 +414,17 @@ private sealed interface ListRow {
     /** What the row stands for, where the arrow keys step to it and a Shift-click's range takes it in. */
     val stands: Selection?
 
-    data class OfPart(val id: PartId, val name: String, val editing: Boolean) : ListRow {
+    /** A part's row, [depth] assemblies in; [source] names what it is a linked instance of. */
+    data class OfPart(val id: PartId, val name: String, val editing: Boolean, val depth: Int = 0, val source: String? = null) : ListRow {
         override val key get() = "part:${id.value}"
         override val stands get() = Selection.Part(id)
+    }
+
+    /** An assembly's row, [depth] assemblies in, [open] or folded as [fold] names it; [source] as a part's. */
+    data class OfAssembly(val id: AssemblyId, val name: String, val depth: Int, val open: Boolean, val source: String?) : ListRow {
+        override val key get() = "assembly:${id.value}"
+        override val stands get() = Selection.Assembly(id)
+        val fold: String get() = key
     }
 
     data class OfDrawing(val drawing: Drawing) : ListRow {
@@ -452,21 +511,58 @@ private fun Session.listRows(opened: Map<ElementId, Boolean>, folded: Map<String
                 listOf(ListRow.OfVolume(row.id, depth + row.inset, row.relation)) + piecesOf(row.id, depth + row.inset + 1, row.pieceEdits)
         }
     }
-    return listing.parts.flatMap { (id, name) ->
-        val editing = id == listing.editing
-        listOf(ListRow.OfPart(id, name, editing)) + if (editing) level(listing.scope, depth = 1) else emptyList()
-    } + listing.drawings.map(ListRow::OfDrawing)
+
+    return assemblyLevel(listing, folded, null, 0) { depth -> level(listing.scope, depth) } + listing.drawings.map(ListRow::OfDrawing)
 }
 
-/** The parts and drawings the elements panel lists, the part being edited and the level of it open; compared by value. */
-private data class Listing(val parts: List<Pair<PartId, String>>, val editing: PartId?, val scope: ElementId?, val drawings: List<Drawing>)
+/**
+ * The rows of level [at] of the document, [depth] deep: its parts, the one being edited open by [editedLevel], then its
+ * assemblies, each holding a level, those [folded] left closed.
+ */
+private fun assemblyLevel(
+    listing: Listing,
+    folded: Map<String, Boolean>,
+    at: AssemblyId?,
+    depth: Int,
+    editedLevel: (Int) -> List<ListRow>,
+): List<ListRow> = listing.parts.filter { it.assembly == at }.flatMap { part ->
+    val editing = part.id == listing.editing
+    listOf(ListRow.OfPart(part.id, part.name, editing, depth, part.source)) + if (editing) editedLevel(depth + 1) else emptyList()
+} + listing.assemblies.filter { it.parent == at }.flatMap { assembly ->
+    val open = folded["assembly:${assembly.id.value}"] != false
+    listOf(ListRow.OfAssembly(assembly.id, assembly.name, depth, open, assembly.source)) +
+        if (open) assemblyLevel(listing, folded, assembly.id, depth + 1, editedLevel) else emptyList()
+}
 
-private fun Session.listing(): Listing = Listing(
-    document.parts.map { it.id to it.name },
-    active.takeIf { view.inPart },
-    view.editing,
-    document.drawings,
+/** A part as the elements panel lists it: in [assembly], and a linked instance of the part named [source]. */
+private data class ListedPart(val id: PartId, val name: String, val assembly: AssemblyId?, val source: String?)
+
+/** An assembly as the elements panel lists it: in [parent], and a linked instance of the assembly named [source]. */
+private data class ListedAssembly(val id: AssemblyId, val name: String, val parent: AssemblyId?, val source: String?)
+
+/**
+ * The parts, assemblies and drawings the elements panel lists, the part being edited and the level of it open; compared
+ * by value.
+ */
+private data class Listing(
+    val parts: List<ListedPart>,
+    val assemblies: List<ListedAssembly>,
+    val editing: PartId?,
+    val scope: ElementId?,
+    val drawings: List<Drawing>,
 )
+
+private fun Session.listing(): Listing {
+    val partNames = document.parts.associate { it.id to it.name }
+    val assemblyNames = document.assemblies.associate { it.id to it.name }
+    return Listing(
+        document.parts.map { ListedPart(it.id, it.name, it.assembly, it.link?.let { link -> partNames[link.source] }) },
+        document.assemblies.map { ListedAssembly(it.id, it.name, it.parent, it.link?.let { link -> assemblyNames[link.source] }) },
+        active.takeIf { view.inPart },
+        view.editing,
+        document.drawings,
+    )
+}
 
 /** A row a level of the elements panel lists, compared by value. */
 private sealed interface ScopeRow {

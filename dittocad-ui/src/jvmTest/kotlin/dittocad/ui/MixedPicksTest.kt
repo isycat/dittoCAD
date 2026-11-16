@@ -143,6 +143,31 @@ class MixedPicksTest {
         onNodeWithText(Units.shown.length(20.0)).assertExists()
     }
 
+    @Test
+    fun ctrlAddsAPickOnTheModelAsShiftDoesAndTakesItOutAgain() = uiTest {
+        setContent { App(Workspace(sample)) }
+        val model = onNodeWithContentDescription("model view")
+        fun at(point: Vec3, width: Int, height: Int) =
+            sample.view.camera.project(point, width, height)!!.pixel.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+        fun ctrlClick(point: Vec3, nudge: Offset = Offset.Zero) {
+            model.performMultiModalInput {
+                key { keyDown(Key.CtrlLeft) }
+                mouse { click(at(point, width, height) + nudge) }
+                key { keyUp(Key.CtrlLeft) }
+            }
+            waitForIdle()
+        }
+        model.performMouseInput { click(at(Vec3(20.0, 20.0, 20.0), width, height)) }
+        waitForIdle()
+        ctrlClick(Vec3(0.0, 0.0, 0.0), Offset(2f, -1f))
+        val corner = vertex(Vec3(0.0, 0.0, 0.0))
+        assertEquals(Selection.Mixed(listOf(top), emptyList(), listOf(corner)), sample.view.selection, "Ctrl adds")
+        // Past the double-click window, so the second click is a click of its own.
+        mainClock.advanceTimeBy(1_000)
+        ctrlClick(Vec3(0.0, 0.0, 0.0), Offset(2f, -1f))
+        assertEquals(Selection.Faces(listOf(top)), sample.view.selection, "and Ctrl again takes it out")
+    }
+
     private companion object {
         const val PLATE = "F1"
     }

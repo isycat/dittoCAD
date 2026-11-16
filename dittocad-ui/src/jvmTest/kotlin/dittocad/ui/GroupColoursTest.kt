@@ -20,7 +20,8 @@ import kotlin.test.assertNotEquals
 
 /**
  * Volumes in a group are drawn in the group's colour, one for the whole group, however deep they stand in it; only a
- * volume or face the user repainted keeps its own. A volume of the part itself keeps one of its own (owner report 350).
+ * volume or face the user repainted, or a file painted, keeps its own. A volume of the part itself keeps one of its own
+ * (owner reports 350 and 482).
  */
 class GroupColoursTest {
     private fun box(at: String) = ExtrudeFeature(ProfileDefinition.Rectangle("4 mm", "4 mm"), "4 mm", origin = listOf(at, "0 mm", "0 mm"))
@@ -54,19 +55,22 @@ class GroupColoursTest {
         assertEquals(setOf(face), secondBody.faceColors.keys, "only the repainted face")
     }
 
-    /** An imported file's solids held in a group are ordinary volumes: the group's colour, over the file's. */
+    /**
+     * An imported file's solids held in a group keep the colours the file painted them, as a repaint keeps its own: the
+     * file's colours were lost in the group's (owner report 482). A solid the file left unpainted takes the group's.
+     */
     @Test
-    fun importedSolidsInAGroupTakeTheGroupsColour() {
+    fun importedSolidsInAGroupKeepTheFilesColours() {
         val red = Colour(200, 30, 40)
-        val solids = listOf(Vec3(0.0, 0.0, 0.0), Vec3(20.0, 0.0, 0.0)).mapIndexed { index, at ->
-            StepSolid("block $index", Solids.box(Vec3(4.0, 4.0, 4.0), "block", Frame(at, Vec3.X, Vec3.Y)).orThrow(), red)
+        val solids = listOf(Vec3(0.0, 0.0, 0.0), Vec3(20.0, 0.0, 0.0), Vec3(40.0, 0.0, 0.0)).mapIndexed { index, at ->
+            val block = Solids.box(Vec3(4.0, 4.0, 4.0), "block", Frame(at, Vec3.X, Vec3.Y)).orThrow()
+            StepSolid("block $index", block, red.takeIf { index < 2 })
         }
         val text = StepExport.write("blocks", solids, "2026-11-12T00:00:00")
         val part = StepDocuments.read(text, "blocks.step").document.parts.single()
         val session = Session(Document.of(part), "blocks")
-        val colours = session.scene.bodies.map { it.color }.toSet()
-        assertEquals(1, colours.size, "every solid of the group in one colour")
-        assertNotEquals(Rgb(red.red, red.green, red.blue), colours.single(), "the group's colour, not the file's")
-        assertEquals(red, session.evaluation.materials.values.first().body?.base, "the file's colour is kept underneath, as exported")
+        val colours = session.scene.bodies.map { it.color }
+        assertEquals(2, colours.count { it == Rgb(red.red, red.green, red.blue) }, "each painted solid in the file's colour: $colours")
+        assertEquals(1, colours.count { it != Rgb(red.red, red.green, red.blue) }, "the unpainted solid in the group's: $colours")
     }
 }

@@ -15,6 +15,7 @@ import de.fabmax.kool.pipeline.ClearColorFill
 import de.fabmax.kool.pipeline.ComputePass
 import de.fabmax.kool.pipeline.DrawPipeline
 import de.fabmax.kool.pipeline.FilterMethod
+import de.fabmax.kool.pipeline.ImageData
 import de.fabmax.kool.pipeline.MipMapping
 import de.fabmax.kool.pipeline.OffscreenPass2d
 import de.fabmax.kool.pipeline.SamplerSettings
@@ -45,6 +46,7 @@ import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 import dittocad.viewport.Sheet
 import dittocad.viewport.Smoothing
+import kotlinx.coroutines.CompletableDeferred
 import de.fabmax.kool.scene.Scene as KoolScene
 
 /** The painter's near plane, as a share of the camera's distance to its target (View.NEAR). */
@@ -217,6 +219,14 @@ class ModelView(cullLines: Boolean = true) {
         val pass = kool.mainRenderPass
         pass.isFillFrame = place == null
         if (place != null) pass.viewport = Viewport(place.x, place.y, place.width, place.height)
+    }
+
+    /**
+     * Asks the GPU for the model's picture as it was last drawn, before it is shown: what a bug report's screenshot
+     * shows of the model, whatever covers the window or wherever it is. Read back with a frame drawn after this.
+     */
+    fun readPicture(): CompletableDeferred<ImageData> = CompletableDeferred<ImageData>().also {
+        KoolSystem.requireContext().backend.downloadTextureData(picture.picture, it)
     }
 
     /** Sets the view up to draw [frame]: what changed since the last frame uploaded, the rest kept. */

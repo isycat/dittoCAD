@@ -28,7 +28,7 @@ internal fun Session.clashBodies(): List<SceneBody> {
         if (seen == Transform.IDENTITY) {
             shown
         } else {
-            shown.body.transformed(seen).let { body -> SceneBody(shown.id, body, shown.mesh.movedTo(body), CLASH_COLOUR) }
+            shown.body.transformed(seen).let { body -> SceneBody(shown.id, body, shown.mesh.movedTo(body, shown.body, seen), CLASH_COLOUR) }
         }
     }
 }

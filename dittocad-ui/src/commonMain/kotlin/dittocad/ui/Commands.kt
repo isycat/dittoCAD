@@ -66,6 +66,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.sphere
+import dittocad.model.evaluation.partsWithin
 
 /**
  * A user-visible action with a stable id, its menu ([category]) and its icon. The command palette, the menu, the
@@ -136,6 +137,7 @@ object Commands {
     const val NEW_ELEMENT = "element.new"
     const val GROUP = "element.group"
     const val UNGROUP = "element.ungroup"
+    const val SEPARATE = "feature.separate"
     const val RENAME = "selection.rename"
     const val HIDE = "selection.hide"
     const val ISOLATE = "selection.isolate"
@@ -201,114 +203,6 @@ object Commands {
     private const val ELEMENT = "Element"
     private const val PART = "Part"
 
-    /** Saves the document in front, where it was opened from unless [ask], else where the user chooses. */
-    private fun Workspace.canSave() = files != null && document != null
-
-    private fun Workspace.save(ask: Boolean) = checkNotNull(files).request(FileRequest.Save(checkNotNull(document), ask))
-
-    /** Whether a document is in front and [test] holds for it. */
-    private fun Workspace.hasPart(test: (Session) -> Boolean = { true }) = front?.let(test) == true
-
-    /** Whether the arrow keys have a row [by] rows from the last picked to step to, while nothing is typed. */
-    private fun Workspace.steps(by: Int) = !typing && hasPart { it.rowStep(by) != null }
-
-    /** Whether a document is in front with no sketch open in it, and [test] holds for it: its own selection actions. */
-    private fun Workspace.onPart(test: (Session) -> Boolean) = hasPart { session -> session.view.sketch.feature == null && test(session) }
-
-    /** The document in front, which a command for one is only available with. */
-    private val Workspace.session: Session get() = checkNotNull(front) { "no document is in front" }
-
-    private fun Session.selectedFeature() = (view.selection as? Selection.Feature)?.id
-
-    /** The feature whose volume is picked, as a body or as the feature itself, where it made or acted with one. */
-    private fun Session.pickedVolume(): Repeated? = when (val selection = view.selection) {
-        // A body picked is repeated whole, as every other feature leaves it.
-        is Selection.Body -> Repeated(selection.id.creator, selection.id)
-        is Selection.Feature -> Repeated(selection.id)
-        else -> null
-    }?.takeIf { volumesOf(it).isNotEmpty() }
-
-    /** The picked faces a feature can name: none of a tool volume's. */
-    private fun Session.pickedFaces() = view.selection.picks.faces.filter { toolOf(it.body) == null }
-
-    /** The bodies a picked volume or body is: what a shell closed all round hollows. */
-    private fun Session.pickedBodies(): List<BodyId> = when (val selection = view.selection) {
-        is Selection.Body -> listOf(selection.id)
-        is Selection.Feature -> evaluation.featureBodies[selection.id]?.keys?.toList().orEmpty()
-        else -> emptyList()
-    }
-
-    /**
-     * What a blend can take of what is picked: the edges that lie between two faces, faces, every edge round each, and
-     * volumes, every edge of each; none of a tool volume's.
-     */
-    private fun Session.blendable() = Blended(
-        view.selection.picks.edges.filter { it.faces.size == 2 && toolOf(it.body) == null },
-        pickedFaces(),
-        pickedBodies(),
-    )
-
-    private fun Session.selectedElement() = (view.selection as? Selection.Element)?.id
-
-    // What has a name to rename in place: a part, an element or a volume.
-    private fun Selection.renamable() = this is Selection.Element || this is Selection.Feature || this is Selection.Part
-
-    /** The part selected, where the document has another: a document keeps at least one. */
-    private fun Session.removablePart() = (view.selection as? Selection.Part)?.id?.takeIf { document.parts.size > 1 }
-
-    /**
-     * Whether what is selected holds a link that can be cut now: a feature that follows a sketch, a face or a plane that
-     * is there, or an element with one inside.
-     */
-    private fun Session.linkedSelection(): Boolean = when (val selection = view.selection) {
-        is Selection.Feature -> canUnlink(selection.id)
-        is Selection.Element -> canUnlink(selection.id)
-        is Selection.Body -> copyChoice(selection.id) != null
-        else -> false
-    }
-
-    /** Whether what is selected holds a cut link it can follow again: a feature, or an element with one inside. */
-    private fun Session.frozenSelection(): Boolean = when (val selection = view.selection) {
-        is Selection.Feature -> isFrozen(selection.id)
-        is Selection.Element -> canRelink(selection.id)
-        else -> false
-    }
-
-    // What Delete takes out of the open sketch: its picked points, curves and constraints. A region is what its curves
-    // close, with nothing of its own to take out.
-    private fun Session.sketchPicks() =
-        if (view.sketch.feature == null) emptyList() else view.sketch.picked.filterNot { it is SketchItem.Region }
-
-    /** One step back: a curve half drawn, what is picked in the sketch, its tool, the sketch, the selection, the element open, the part. */
-    private fun back(session: Session) {
-        val view = session.view
-        val sketch = view.sketch
-        val editing = view.editing
-        when {
-            view.reaching != null -> view.reaching = null
-            view.pickingFace != null -> view.pickingFace = null
-            view.pickingCurves != null -> view.pickingCurves = null
-            sketch.placing -> sketch.place(false)
-            sketch.feature != null && sketch.placed.isNotEmpty() -> sketch.placed = emptyList()
-            // A constraint waiting for its picks stops waiting, and lets go of those it had.
-            sketch.feature != null && sketch.arming != null -> {
-                sketch.arm(null)
-                sketch.pick(null, adding = false)
-            }
-            sketch.feature != null && sketch.picked.isNotEmpty() -> sketch.pick(null, adding = false)
-            sketch.feature != null && sketch.tool != SketchTool.SELECT -> sketch.use(SketchTool.SELECT)
-            sketch.feature != null -> sketch.open(null)
-            // What is open is selected as it opens: that selection alone, Escape goes out of it.
-            view.selection != Selection.Empty && view.selection != view.opened() -> view.select(Selection.Empty)
-            view.isolated -> view.stopIsolating()
-            view.operation != null -> session.cancelOperation()
-            editing != null -> view.enter(session.part.element(editing).parent)
-            view.inPart -> view.enterPart(null)
-        }
-    }
-
-    private fun Session.selectedShown() = view.shownBy(view.selection)
-
     val STANDARD: List<Command> = listOf(
         Command(NEW_TAB, "New tab", FILE, Icons.Outlined.Tab) { it.openStart() },
         Command(NEW_DOCUMENT, "New document", FILE, Icons.Outlined.Add) { it.newDocument() },
@@ -370,7 +264,7 @@ object Commands {
                                         session.view.selection is Selection.Rows || session.view.selection is Selection.Faces
                                     )
                             ) ||
-                        session.removablePart() != null
+                        session.removablePart() != null || session.removableAssembly() != null
                 }
             },
         ) { workspace ->
@@ -384,6 +278,7 @@ object Commands {
                     sketch.pick(null, adding = false)
                 }
                 session.removablePart() != null -> session.removePart(checkNotNull(session.removablePart()))
+                session.removableAssembly() != null -> session.removeAssembly(checkNotNull(session.removableAssembly()))
                 session.view.selection is Selection.Rows -> session.deleteMembers(membersOf(session.view.selection))
                 session.selectedElement() != null -> session.deleteElement(checkNotNull(session.selectedElement()))
                 session.selectedFeature() != null -> session.delete(checkNotNull(session.selectedFeature()))
@@ -402,7 +297,21 @@ object Commands {
                     ?.let { if (it.suppressed) Look(APPLY, Icons.Outlined.CheckCircle) else Look(SUPPRESS, Icons.Outlined.Block) }
             },
         ) { it.session.update(checkNotNull(it.session.selectedFeature())) { feature -> feature.copy(suppressed = !feature.suppressed) } },
-        Command(FRAME_ALL, "Frame all", VIEW, Icons.Outlined.FitScreen, available = { it.hasPart() }) { it.session.view.frameAll() },
+        Command(
+            FRAME_ALL,
+            "Frame all",
+            VIEW,
+            Icons.Outlined.FitScreen,
+            available = { it.hasPart() },
+            looks = { workspace ->
+                Look("Frame selection", Icons.Outlined.CropFree).takeIf {
+                    workspace.front?.view?.selection.let {
+                        it != null &&
+                            it != Selection.Empty
+                    }
+                }
+            },
+        ) { it.session.view.frame() },
         Command(
             FRAME_SELECTION,
             "Frame selection",
@@ -494,13 +403,17 @@ object Commands {
             forSelection = true,
             available = { it.onPart { session -> session.canUngroup() } },
         ) { it.session.ungroup() },
+        // A fillet, chamfer, shell or draft across elements: one in each, sharing the size they are made around (report 452).
+        Command(SEPARATE, "Separate by element", ELEMENT, Icons.Outlined.AccountTree, forSelection = true, available = {
+            it.onPart { session -> session.separable() != null }
+        }) { it.session.separateByElement() },
         Command(
             UNLINK,
             UNLINK_TITLE,
             ELEMENT,
             Icons.Outlined.LinkOff,
             forSelection = true,
-            available = { it.onPart { session -> session.linkedSelection() } },
+            available = { it.hasPart { session -> session.view.sketch.feature == null && session.linkedSelection() } },
         ) { it.session.unlinkSelected() },
         Command(
             RELINK,
@@ -731,7 +644,7 @@ object Commands {
         Command(id, title, CREATE, icon, forSelection = true, available = { it.onPart { session -> session.pickedVolume() != null } }) {
             repeat(it.session, checkNotNull(it.session.pickedVolume()))
         }
-    } + instanceCommand(CREATE) + Primitive.entries.map { primitive ->
+    } + copyAsInstanceCommand(CREATE) + Primitive.entries.map { primitive ->
         Command(primitive.id, primitive.title, CREATE, primitive.icon, available = { it.hasPart() }) {
             it.session.add(primitive.base, ExtrudeFeature(primitive.profile, SIZE, operation = primitive.operation))
         }
@@ -755,7 +668,7 @@ object Commands {
         Command(viewCommand(view), "${view.title} view", VIEW, Icons.Outlined._3dRotation, available = { it.hasPart() }) {
             it.session.view.turning = view.direction
         }
-    } + SelectionGroups.COMMANDS + SketchCommands.ALL + DrawingCommands.ALL + RowCommands.ALL + MoveCommands.ALL
+    } + SelectionGroups.COMMANDS + SketchCommands.ALL + DrawingCommands.ALL + RowCommands.ALL + MoveCommands.ALL + ReportCommands.ALL
 
     /** The menu's groups, in order, a divider between each. */
     val MENU: List<List<String>> = listOf(
@@ -765,9 +678,106 @@ object Commands {
         listOf(ADD_PART, DrawingCommands.NEW_DRAWING, NEW_ELEMENT, EDIT_ELEMENT, SketchCommands.NEW_SKETCH, SketchCommands.EXTRUDE, BACK),
         listOf(ADD_BOX, ADD_CYLINDER, ADD_SPHERE, ADD_PLANE, ADD_LINE, ADD_RAY, ADD_POINT),
         listOf(FRAME_ALL, SHOW_ALL, PALETTE),
-        listOf(SETTINGS),
+        listOf(SETTINGS, ReportCommands.REPORT_BUG),
     )
 }
+
+/** Saves the document in front, where it was opened from unless [ask], else where the user chooses. */
+private fun Workspace.canSave() = files != null && document != null
+
+private fun Workspace.save(ask: Boolean) = checkNotNull(files).request(FileRequest.Save(checkNotNull(document), ask))
+
+/** Whether a document is in front and [test] holds for it. */
+private fun Workspace.hasPart(test: (Session) -> Boolean = { true }) = front?.let(test) == true
+
+/** Whether the arrow keys have a row [by] rows from the last picked to step to, while nothing is typed. */
+private fun Workspace.steps(by: Int) = !typing && hasPart { it.rowStep(by) != null }
+
+/** Whether a document is in front with no sketch open in it, and [test] holds for it: its own selection actions. */
+private fun Workspace.onPart(test: (Session) -> Boolean) = hasPart { session -> session.view.sketch.feature == null && test(session) }
+
+/** The document in front, which a command for one is only available with. */
+private val Workspace.session: Session get() = checkNotNull(front) { "no document is in front" }
+
+private fun Session.selectedFeature() = (view.selection as? Selection.Feature)?.id
+
+/** The feature whose volume is picked, as a body or as the feature itself, where it made or acted with one. */
+private fun Session.pickedVolume(): Repeated? = when (val selection = view.selection) {
+    // A body picked is repeated whole, as every other feature leaves it.
+    is Selection.Body -> Repeated(selection.id.creator, selection.id)
+    is Selection.Feature -> Repeated(selection.id)
+    else -> null
+}?.takeIf { volumesOf(it).isNotEmpty() }
+
+/** The picked faces a feature can name: none of a tool volume's. */
+private fun Session.pickedFaces() = view.selection.picks.faces.filter { toolOf(it.body) == null }
+
+/** The bodies a picked volume or body is: what a shell closed all round hollows. */
+private fun Session.pickedBodies(): List<BodyId> = when (val selection = view.selection) {
+    is Selection.Body -> listOf(selection.id)
+    is Selection.Feature -> evaluation.featureBodies[selection.id]?.keys?.toList().orEmpty()
+    else -> emptyList()
+}
+
+/**
+ * What a blend can take of what is picked: the edges that lie between two faces, faces, every edge round each, and
+ * volumes, every edge of each; none of a tool volume's.
+ */
+private fun Session.blendable() = Blended(
+    view.selection.picks.edges.filter { it.faces.size == 2 && toolOf(it.body) == null },
+    pickedFaces(),
+    pickedBodies(),
+)
+
+private fun Session.selectedElement() = (view.selection as? Selection.Element)?.id
+
+// What has a name to rename in place: an assembly, a part, an element or a volume.
+private fun Selection.renamable() =
+    this is Selection.Element || this is Selection.Feature || this is Selection.Part || this is Selection.Assembly
+
+/** The part selected, where the document has another: a document keeps at least one. */
+private fun Session.removablePart() = (view.selection as? Selection.Part)?.id?.takeIf { document.parts.size > 1 }
+
+/** The assembly selected, where the document has a part outside it: a document keeps at least one. */
+private fun Session.removableAssembly() = (view.selection as? Selection.Assembly)?.id?.takeIf { assembly ->
+    document.partsWithin(assembly).size < document.parts.size
+}
+
+// What Delete takes out of the open sketch: its picked points, curves and constraints. A region is what its curves
+// close, with nothing of its own to take out.
+private fun Session.sketchPicks() =
+    if (view.sketch.feature == null) emptyList() else view.sketch.picked.filterNot { it is SketchItem.Region }
+
+/** One step back: a curve half drawn, what is picked in the sketch, its tool, the sketch, the selection, the element open, the part. */
+private fun back(session: Session) {
+    val view = session.view
+    val sketch = view.sketch
+    val editing = view.editing
+    when {
+        view.reaching != null -> view.reaching = null
+        view.pickingFace != null -> view.pickingFace = null
+        view.pickingCurves != null -> view.pickingCurves = null
+        sketch.placing -> sketch.place(false)
+        sketch.offsetting != null -> session.cancelOffset()
+        sketch.feature != null && sketch.placed.isNotEmpty() -> sketch.placed = emptyList()
+        // A constraint waiting for its picks stops waiting, and lets go of those it had.
+        sketch.feature != null && sketch.arming != null -> {
+            sketch.arm(null)
+            sketch.pick(null, adding = false)
+        }
+        sketch.feature != null && sketch.picked.isNotEmpty() -> sketch.pick(null, adding = false)
+        sketch.feature != null && sketch.tool != SketchTool.SELECT -> sketch.use(SketchTool.SELECT)
+        sketch.feature != null -> sketch.open(null)
+        // What is open is selected as it opens: that selection alone, Escape goes out of it.
+        view.selection != Selection.Empty && view.selection != view.opened() -> view.select(Selection.Empty)
+        view.isolated -> view.stopIsolating()
+        view.operation != null -> session.cancelOperation()
+        editing != null -> view.enter(session.part.element(editing).parent)
+        view.inPart -> view.enterPart(null)
+    }
+}
+
+private fun Session.selectedShown() = view.shownBy(view.selection)
 
 // What a primitive added from a command is drawn at; each size is an expression the user edits from there.
 private const val SIZE = "20 mm"

@@ -155,6 +155,9 @@ menu when they are.
 |---|---|
 | Plane | Plane on face; Plane from 3 points; Plane through line and point; Plane through 2 lines (in one plane, meeting or parallel); Plane normal to line at point; Plane parallel through point (parallel to a flat face or plane); Plane midway between 2 planes (parallel flat faces or planes); *Plane offset from plane or face; Plane tangent to round face; Plane at angle about line* |
 | Line, Ray | Line along edge (any straight edge, in any direction); Line through point (along Z); Line from 2 points (a ray from the first towards the second); Line where 2 planes meet (construction planes or flat faces, along any direction: slanted, fixed by numbers); Line from cylinder (its axis, linked; also from cone or hole); Line from circle (the axis of the round face a circle or arc edge bounds, linked); *Line normal to face at point* |
+| Rectangle (sketch) | Rectangle from 2 corners; Centre rectangle (a construction diagonal's middle held on the centre) |
+| Circle (sketch) | Circle by centre and radius; Circle from 2 points (across it); Circle from 3 points (on it) |
+| Arc (sketch) | Arc by centre; Arc from 3 points (its ends, then a point it passes through) |
 | Point | Point at vertex; Point at midpoint (of 2 points or a straight edge); Point at centre (of a round face, circle or arc); Point at centroid (of 3 or more points, or of faces); Point where line meets plane; Point where 3 planes meet; *Point along edge* |
 
 Wherever a way reads a point, a vertex and a construction point are the same to it, in any mix; a straight edge and a
@@ -256,6 +259,16 @@ Held by SelectionGroupTest.
   the pointer silently: once it stops, picks and drags work again (ConstraintBothOrdersTest). While a constraint
   waits for its picks, the sizes drawn on the sketch are only drawn: a click on one goes through to the curve or point beneath it
   (SketchInViewTest).
+- **A double click on nothing of the sketch** finishes the sketch, as Finish does (SketchInViewTest, report 495).
+- **A sketch offset is placed as a curve is drawn.** A click on a curve with the Offset tool (or the curves picked)
+  copies its whole chain or loop, and the copy follows the pointer: its distance how far the pointer is from the
+  curve, its side the pointer's side. A click, or a distance typed and Enter, places it; Escape takes it back and
+  leaves the tool waiting; a right click takes it back and stops the tool, as for every tool. The placing is one undo step, and
+  the distance is a dimension to edit and a side to flip afterwards (OffsetChainTest, SketchInViewTest).
+- **Text in a sketch stays text.** The Text tool writes "Text" where it is clicked and picks it, so the inspector
+  shows it to type over; its height, its angle and whether it is a thickness profile, whose letters bound regions to
+  sweep, or a note only written on the sketch, change there at any time. It is picked and dragged by its letters, which
+  move its anchor point, constrained as any other point (report 509; SketchTextToolTest, SketchTextTest).
 - **Leaving a field** for anywhere else confirms it, as Enter does (RenameTest).
 - **Ctrl+Z** and **Ctrl+Y** undo and redo, one step per user action, each step named in the undo list by the same
   words as the action ([§5](#5-inferred-actions-say-what-they-did)).
@@ -289,6 +302,16 @@ feature open in its own context (a fillet just made, a feature opened to edit). 
   change of what it moves.
 - **Picking nothing**, or only what it cannot use, changes nothing it does: it stays open, its panel and its handle
   shown, until Apply or Cancel. A tool is never left open without its panel.
+- **Point to point links only what moves.** Where the point moved from is on a volume the tool moves, the place it
+  lands on is offered as a link, as after any snap; from a point anywhere else nothing is asked (MoveToolTest).
+- **Round things are sized by their radius**. A circle, an arc, a
+  cylinder, a cone's rim and a sphere show their radius on the model and in the inspector, as their features are made;
+  where a number drives it, a picked round face's radius opens to type like any driven size (ViewportTest,
+  FaceRelationsTest, RoundSizesTest). Drawings keep their own choice of radius or diameter.
+- **Every size drags**. Each
+  size a feature is made with has a handle on the model, as it is made and whenever it is picked after: a sphere's
+  radius, the move tool's scale, a pattern's spacing, angle, count and distance along its path (MadeHandlesTest,
+  SphereCommandTest, MoveToolTest). Typing the number is the second way, never the only one.
 - **Cancel means gone**. Cancel, Escape and a right click on the model all do the same: everything
   the tool did is taken back, a feature it made with it, and the tool **closes**, its context left, back to plain
   picking. Nothing is left to undo or redo. Cancel never resets a tool and leaves it open. Apply (Enter) keeps what it
@@ -299,6 +322,11 @@ feature open in its own context (a fillet just made, a feature opened to edit). 
   with snapping; its numbers are a readout to type into, never the only way.
 
 ## 9. Starting a sketch on a face
+
+A new sketch with nothing picked waits for its place. The XY, XZ and YZ planes then show as small squares out from the
+origin, each its own way, so the three stand apart as a corner; each is about a fifth of the view tall at any zoom and
+with any model, never filling the view (owner report 493). A click takes the nearest under the pointer of these, a
+construction plane and a flat face.
 
 A sketch started on a flat face lies on it and is linked to it. As it opens, the heads-up place asks
 "Use the face's outline?" ([§4](#4-heads-up-questions-answer-by-key)): **U**se outline, **N**o (and Escape). Use
@@ -318,7 +346,12 @@ Already built, each held by its test:
 
 - a new thing opens with its value or name selected, so typing replaces it: LeadingValueTest, ElementOrderTest;
 - F2 renames what is selected, Enter opens it, Delete deletes it: StandardKeysTest;
-- a double click opens what has an edit context, one level at a time: ClimbingTest;
+- a double click on a face, a vertex or a construction item selects what it belongs to whole, and a second one opens
+  that, one edit context at a time: ClimbingTest (report 292);
+- a double click on an edge selects its chain of linked edges: on through each corner while the next edge leaves it
+  within 30° of the reference plane, that of a face next to the edge selected before, else of the edge's face the view
+  sees more squarely; a box's face comes as one chain, its upright edges left out: EdgeChainTest (owner, 2026-11-16). A
+  fillet or chamfer blends its edges as picked, never their tangent chain on its own: BlendCommandTest (report 501);
 - the right button's menu is the item's under the pointer, and on empty space the view's: ContextMenuTest;
 - a long press on the model opens the hold menu of everything pickable under the pointer, nearest first:
   WindowContentTest (report 286);
@@ -326,6 +359,10 @@ Already built, each held by its test:
   the model is drawn faint (a ring alone), is not clicked, the face in front is, and is listed by the hold menu:
   ConstructionPickingTest (owner, 2026-11-16);
 - Ctrl+C and Ctrl+V copy and paste: CopyPiecesTest;
+- On the model and in a sketch, Shift, Ctrl or Cmd held with a click adds what it picks to the selection, or takes it
+  out again: MixedPicksTest. In a list such
+  as the hierarchy, Shift picks the range from the last pick to this row, and Ctrl or Cmd adds or takes out this one
+  row alone (report 558): RowRangeTest;
 - Ctrl+A selects everything in the edit context: SelectAllTest;
 - Ctrl+D duplicates what is selected: DuplicateTest;
 - the arrow keys step through the elements panel's rows: RowStepsTest;
@@ -342,6 +379,10 @@ Already built, each held by its test:
   links: UnlinkChoiceTest (owner, 2026-11-16). Ungroup is Ctrl+Alt+G: GroupCommandsTest. A pattern's copies are its
   links: Unlink on a copy's volume makes it a feature of its own at once, standing where it stood, and on the pattern
   lists its copies: CopyUnlinkTest.
+- F12 (Report a bug) takes a screenshot of the window's own pixels, before anything opens over it, then a dialog shows
+  it to crop by a drag (a click keeps all of it) with the description field already taking the keys; Ctrl+Enter saves,
+  Escape closes. The report goes in a numbered folder where Settings, Bug reports, says, and a notice names it:
+  BugReportTest (owner, 2026-11-16).
 
 ## 11. Tools: open, set up, show, confirm
 
@@ -400,7 +441,7 @@ has a test:
 - **Controls before calculations**. In every
   inspector, everything that edits the selection (its name, fields, choices, switches, its material, its links) comes
   first, and what is read but not edited (sizes measured, areas, centres, axes, counts, what it acts on) comes under
-  all of it. A face picked shows its feature's controls and the face's Material, then the face's Diameter, Centre,
+  all of it. A face picked shows its feature's controls and the face's Material, then the face's Radius, Centre,
   Axis, Area and Perimeter. Each read-only value is a `ReadOnlyRow`, tagged as a reading; InspectorOrderTest picks
   every kind of thing in the sample model and fails where any control stands under a reading. Links that only pick
   something else (a face an edge lies on) are not controls.
@@ -460,8 +501,10 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | volume | Frame selection, Group into a new element, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Pattern, Mirror, Move, Rotate, Cut, Scale |
 | extrusion | Duplicate, Delete, Suppress, Frame selection, Edit, Rename, Group into a new element, Hide, Isolate, Convert to code, Fillet, Chamfer, Shell, Pattern, Mirror, Move up, Move down, Move, Rotate, Cut, Scale |
 | sketch | Duplicate, Delete, Suppress, Frame selection, Edit, Rename, Group into a new element, Extrude, Cut, Revolve, Move up, Move down |
-| element | Duplicate, Delete, Frame selection, Edit, Rename, Group into a new element, Ungroup, Hide, Isolate, Instance, Move up, Move down, Move, Rotate, Cut, Scale |
-| part | Duplicate, Frame selection, Rename, Hide, Isolate, Move, Rotate, Cut, Scale |
+| element | Duplicate, Delete, Frame selection, Edit, Rename, Group into a new element, Ungroup, Hide, Isolate, Copy as instance, Move up, Move down, Move, Rotate, Cut, Scale |
+| fillet across elements | Duplicate, Delete, Suppress, Frame selection, Edit, Rename, Group into a new element, Hide, Isolate, Fillet, Chamfer, Shell, Cut, Pattern, Mirror, Move up, Move, Rotate, Scale, Separate by element |
+| part | Duplicate, Frame selection, Rename, Hide, Isolate, Copy as instance, Move, Rotate, Cut, Scale |
+| assembly | Frame selection, Rename, Hide, Isolate, Copy as instance |
 
 Measures are not actions: the distance between two points, or along an edge, shows on the model as a size, typed into
 to set it (PickedSpans).
@@ -492,6 +535,13 @@ what it acts on, never at the bottom of the part because it came last:
    on another row's top or bottom third goes beside it, as a sibling; only a row's middle third takes it in, and only
    where it can lie there (an element takes anything, a sketch a sketch). A drop that would put a row before what it
    builds on, or after what builds on it, is refused, and the place says why (RowsByDependencyTest).
+6. **Separate by element** (owner report 452). A fillet, chamfer, shell or draft whose edges or faces lie in more than
+   one element is offered Separate by element on its menu: it becomes one of its kind in each element, each placed
+   there as point 1 says, all reading one new parameter for the size they are made around, so a value typed into
+   either, or a drag of either, changes all. The geometry does not change (SeparateByElementTest).
+7. **A row's place speaks for itself** (owner report 529). No row carries words about where it stands ("placed
+   before ..."): its place in the list says that, and words give nothing to act on. A problem a row shows names
+   something the user can see and says what to do about it; a drop that is refused says why at the drop.
 
 A feature that acts on whatever its volume meets when it applies, as a cut with no listed targets, is made where it
 was asked for. Model `ScopedPlacementTest` (one element's block, blocks of two elements, a block three elements deep,

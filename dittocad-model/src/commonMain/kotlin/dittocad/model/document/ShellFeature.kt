@@ -24,4 +24,6 @@ data class ShellFeature(val thickness: String, val open: List<FaceReference> = e
     override val facesRead: List<FaceReference> get() = open
 
     override val bodiesRead: List<BodyId> get() = bodies
+
+    override val references: List<FeatureReference> get() = open.map(FeatureReference::Face) + bodies.map(FeatureReference::Body)
 }

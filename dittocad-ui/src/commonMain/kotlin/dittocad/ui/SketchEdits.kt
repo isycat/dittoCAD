@@ -155,12 +155,16 @@ private fun SketchDefinition.withoutDrawn(items: List<SketchItem>): SketchDefini
         items.filterIsInstance<SketchItem.Curve>().map { it.id }.toSet() +
             curves.filter { curve -> curve.points.any { it in gonePoints } }.map { it.id }
     val keptCurves = curves.filterNot { it.id in goneCurves }
-    val used = keptCurves.flatMap(SketchCurve::points).toSet()
+    // A text goes with its anchor, and keeps its anchor while it stays (report 509).
+    val goneTexts = items.filterIsInstance<SketchItem.Text>().map { it.id }.toSet()
+    val keptTexts = texts.filterNot { it.id in goneTexts || it.anchor in gonePoints }
+    val used = keptCurves.flatMap(SketchCurve::points).toSet() + keptTexts.map { it.anchor }
     val keptPoints = points.filter { it.id in used }
     val known = keptPoints.map { it.id }.toSet() + SketchPointId.ORIGIN
     return copy(
         points = keptPoints,
         curves = keptCurves,
+        texts = keptTexts,
         measuredAt = measuredAt.filter { at -> keptCurves.any { it.id == at.curve } },
         constraints = constraints.filter { constraint -> refersOnlyTo(constraint, known, keptCurves.map { it.id }.toSet()) },
     )
@@ -171,7 +175,7 @@ private fun refersOnlyTo(constraint: SketchConstraint, points: Set<SketchPointId
         when (item) {
             is SketchItem.Point -> item.id in points
             is SketchItem.Curve -> item.id in curves
-            is SketchItem.Constraint, is SketchItem.Region -> true
+            is SketchItem.Constraint, is SketchItem.Region, is SketchItem.Text -> true
         }
     }
 
@@ -201,7 +205,7 @@ fun connected(sketch: SketchDefinition, start: SketchItem): List<SketchItem> {
     val seeds = when (start) {
         is SketchItem.Point -> same(start.id)
         is SketchItem.Curve -> sketch.curves.firstOrNull { it.id == start.id }?.points.orEmpty().flatMap(::same).toSet()
-        is SketchItem.Constraint, is SketchItem.Region -> return listOf(start)
+        is SketchItem.Constraint, is SketchItem.Region, is SketchItem.Text -> return listOf(start)
     }
     val points = generateSequence(seeds) { reached ->
         val next =

@@ -2,6 +2,8 @@ package dittocad.desktop
 
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.awt.SwingWindow
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.window.application
 import dittocad.ui.APP_NAME
 import dittocad.ui.App
@@ -44,6 +46,9 @@ private const val OPEN_LIMIT_SECONDS = 120L
 private const val SHOW_LIMIT_SECONDS = 30L
 private const val PAUSE_MILLIS = 50L
 
+/** The share of a screenshot's middle the model must cover, in coloured pixels, as the UI check asks of its pictures. */
+private const val SCREENSHOT_COVERED = 0.01
+
 /** Clicks are tried on a grid this many window units apart, out from the viewport's middle, until one picks a face. */
 private const val CLICK_GRID = 24
 private const val CLICK_RINGS = 6
@@ -69,7 +74,8 @@ private val RESIZE_SIZES = listOf(
  * `--window-check <file> [file ...]`: the app in a real window as the exe opens it, its model presented by the GPU on
  * the window's own surface, but placed far off every screen, never focusable and with its settings in a throwaway
  * folder; it is driven by mouse events posted inside the app, never by the system's pointer. For each file in turn: it
- * opens and the GPU presents its model; a click picks a face; hovering and an orbit drag are each answered by the
+ * opens and the GPU presents its model; the window's own pixels, as a bug report takes them, show the model; a click
+ * picks a face; hovering and an orbit drag are each answered by the
  * window's thread within [ANSWER_SECONDS] and the orbit presents new frames; the start page and back present the model
  * again; the window then changes size [RESIZES] times without waiting for a frame, as one dragged by its edge quickly
  * does, after which the model is presented again and the GPU has refused nothing. Ends 0 where every step passed, 1
@@ -158,6 +164,7 @@ private class WindowRun(
         val session = waitFor("$name to open", OPEN_LIMIT_SECONDS) { workspace.front?.takeIf { it.title == file.nameWithoutExtension } }
         answers("opening $name")
         presents("$name's model on the window's surface (the viewport stays blank)")
+        screenshot()
         println("Window check: $name's model was presented ${(System.nanoTime() - asked) / NANOS_PER_MILLI} ms after it was asked to open")
         val at = clickFace(session)
         hover(at)
@@ -167,6 +174,24 @@ private class WindowRun(
         println(
             "Window check: $name opened and was presented, a click picked a face, hover and orbit answered, after the start page and back an orbit presented it again",
         )
+    }
+
+    /**
+     * The window's own pixels, taken as a bug report takes them (F12), show the model the GPU presented under the
+     * interface, not only the interface: at least [SCREENSHOT_COVERED] of the picture's middle half is coloured.
+     */
+    private fun screenshot() {
+        val picture = pictureOf(window(), surface::picture).getOrElse {
+            stop("$name: a bug report could not take the window's pixels: ${it.message}")
+        }
+        val pixels = picture.toPixelMap()
+        val looked = (picture.height / QUARTER until picture.height - picture.height / QUARTER step LOOK_STEP).flatMap { y ->
+            (picture.width / QUARTER until picture.width - picture.width / QUARTER step LOOK_STEP).map { x -> x to y }
+        }
+        val share = looked.count { (x, y) -> coloured(pixels[x, y].toArgb()) }.toDouble() / looked.size
+        val shown = "%.1f%% of its middle coloured".format(share * PERCENT)
+        if (share < SCREENSHOT_COVERED) stop("$name: a bug report's screenshot of the window does not show the model ($shown)")
+        println("Window check: a bug report's screenshot of $name is ${picture.width} × ${picture.height} pixels, $shown")
     }
 
     /** The GPU presents a frame more than it had within [SHOW_LIMIT_SECONDS]. */

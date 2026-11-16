@@ -53,7 +53,7 @@ internal fun Session.cutSetUp(selection: Selection = view.selection): Pair<List<
         else -> {
             val rows = selection.rows
             val cutters = rows.mapNotNull(::rowCutter)
-            cutters to rows.filter { rowCutter(it) == null }.flatMap { view.bodiesOf(it) }
+            cutters to rows.filter { rowCutter(it) == null }.flatMap { movableBodies(it) }
         }
     }
     val targets = volumes.distinct().filter { it in evaluation.bodies && toolOf(it.value) == null }.sorted()

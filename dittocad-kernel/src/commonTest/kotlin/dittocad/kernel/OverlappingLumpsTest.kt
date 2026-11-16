@@ -38,6 +38,19 @@ class OverlappingLumpsTest {
         assertTrue(insideOut(body).isEmpty(), "${insideOut(body)}")
     }
 
+    /**
+     * A lump resting in a void, touching its walls, as a bearing's balls touch the races of the cavity the file writes
+     * between its rings: held by the solid and by the void, it faces outward. The point it was told by lay on the
+     * void's wall, and the void was not counted as holding it: the balls of the RC buggy file's bearings were found
+     * inside out.
+     */
+    @Test
+    fun aLumpRestingInAVoidFacesOutward() {
+        val lump = Solids.box(Vec3(6.0, 6.0, 3.0), "lump", Frame(Vec3(2.0, 2.0, 2.0), Vec3.X, Vec3.Y)).orThrow()
+        val body = Body(box(10.0, Vec3.ZERO, "a").faces + turned(box(6.0, Vec3(2.0, 2.0, 2.0), "void")) + lump.faces)
+        assertTrue(insideOut(body).isEmpty(), "${insideOut(body)}")
+    }
+
     @Test
     fun aShellFacingInThatNoneHoldsIsInsideOut() {
         val body = Body(box(10.0, Vec3.ZERO, "a").faces + turned(box(4.0, Vec3(8.0, 3.0, 3.0), "half out")))

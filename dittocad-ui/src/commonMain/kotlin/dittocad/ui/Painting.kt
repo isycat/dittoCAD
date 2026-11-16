@@ -17,10 +17,11 @@ import dittocad.viewport.SceneBody
 
 /**
  * What the view draws [part]'s volumes as, as [evaluation] made them. A volume in a group, an element of the part with
- * all that is within it, takes the group's colour, one for the whole group as for one solid; only what the user
- * repainted, the volume or its faces, keeps its own material. A volume of the part itself is drawn as the material the
- * user gave it or in the colours its file did, or else in a colour of its own. The colours go round [palette] from
- * [start], one for each group and each volume of the part itself, in the order the volumes come.
+ * all that is within it, takes the group's colour, one for the whole group as for one solid; only what was painted,
+ * by the user or by the file it was read from, keeps its own material (reports 350 and 482). A volume of the part
+ * itself is drawn as the material the user gave it or in the colours its file did, or else in a colour of its own.
+ * The colours go round [palette] from [start], one for each group and each volume of the part itself, in the order
+ * the volumes come.
  */
 internal class Painting(part: Part, private val evaluation: Evaluation, private val start: Int, private val palette: List<Rgb>) {
     // The group each feature in one stands in: the outermost element holding it.
@@ -31,7 +32,9 @@ internal class Painting(part: Part, private val evaluation: Evaluation, private 
         fun outermostOf(element: ElementId): ElementId = outermost.getOrPut(element) {
             generateSequence(element) { parentOf[it] }.take(parentOf.size + 1).last()
         }
-        part.features.mapNotNull { feature -> feature.element?.let { feature.id to outermostOf(it) } }.toMap()
+        part.features.mapNotNull { feature -> feature.element?.let { feature.id to outermostOf(it) } }.toMap() +
+            // An instance's volumes are named for it, as a feature's are for the feature.
+            part.elements.filter { it.link != null }.associate { FeatureId(it.id.value) to outermostOf(it.id) }
     }
 
     private val slots: Map<BodyId, Int> = run {
@@ -51,9 +54,8 @@ internal class Painting(part: Part, private val evaluation: Evaluation, private 
         return groupOf[source.creator]
     }
 
-    /** What the user or its file made [body] look like, where either did: the user's alone for a volume in a group. */
-    private fun chosenFor(body: BodyId): BodyMaterials? =
-        if (groupOf(body) != null) evaluation.repainted[body] else evaluation.materials[body]
+    /** What the user or its file made [body] look like, where either did: the user's over the file's. */
+    private fun chosenFor(body: BodyId): BodyMaterials? = evaluation.materials[body]
 
     /** The material [body] is drawn as, where the user or its file gave it one: its own, never its faces'. */
     fun materialOf(body: BodyId): Material? = chosenFor(body)?.body

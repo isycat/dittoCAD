@@ -1,4 +1,4 @@
-# Settings for deploy-exe.ps1. Copy outside the repo, fill in, and pass with -Config.
+﻿# Settings for deploy-exe.ps1. Copy outside the repo, fill in, and pass with -Config.
 @{
     # A worktree of this repo the script owns: it is checked out detached at each build.
     Worktree   = 'D:\workspace\dittoCAD-exe'
@@ -8,6 +8,9 @@
     RuntimeJdk = 'D:/workspace/zz-scratch/exe-jdk28/jdk-28'
     # State, logs, failed-<time> evidence and the built launcher.
     StateDir   = 'D:\workspace\zz-scratch\exe-deploy'
+    # Optional: where the portable exes go (dittoCAD.exe with Java bundled, dittoCAD-nojre.exe), a folder outside
+    # every checkout and build folder, so a taskbar pin of it keeps working.
+    PortableDir = 'D:\workspace\dittoCAD-dist'
     # Optional: the launcher's icon.
     Icon       = ''
     # Optional: STEP files the window and UI checks open after the sample, and the AOT cache is trained on. Only read.

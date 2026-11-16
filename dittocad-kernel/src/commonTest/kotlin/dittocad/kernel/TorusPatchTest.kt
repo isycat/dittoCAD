@@ -77,7 +77,7 @@ class TorusPatchTest {
             listOf(0.5, -0.5, 0.005).forEach { distance ->
                 val moved = Shells.moveFace(body, face, distance).orThrow()
                 // The block made afresh with that face where the move puts it, rounded the same.
-                val made = side?.let { rounded(moved(FOOT, it, distance), HEIGHT) } ?: rounded(FOOT, HEIGHT + distance)
+                val made = side?.let { rounded(footMoved(FOOT, it, distance), HEIGHT) } ?: rounded(FOOT, HEIGHT + distance)
                 assertNear(made.properties.volume, checkedProperties(moved).volume, 1e-9, "${face.value} moved $distance:")
             }
         }
@@ -90,29 +90,29 @@ class TorusPatchTest {
         val upright = Blends.fillet(block, block.edges.filter { it !in top.edges && it !in bottom.edges }, 3.0, "u").orThrow()
         return Blends.fillet(upright, upright.faces.single { it.name == top.name }.edges, 2.0, "f").orThrow()
     }
+}
 
-    /** [foot] with its side [side], from its corner of that index to the next, moved out by [distance]. */
-    private fun moved(foot: List<Vec2>, side: Int, distance: Double): List<Vec2> {
-        val line = { k: Int -> foot[k % foot.size] to foot[(k + 1) % foot.size] }
-        val (a, b) = line(side)
-        val out = (b - a).let { Vec2(it.y, -it.x) * (distance / it.length) }
-        val (start, end) = meeting(line(side + foot.size - 1), a + out to b + out) to meeting(a + out to b + out, line(side + 1))
-        return foot.indices.map { k ->
-            when (k) {
-                side -> start
-                (side + 1) % foot.size -> end
-                else -> foot[k]
-            }
+/** [foot] with its side [side], from its corner of that index to the next, moved out by [distance]. */
+internal fun footMoved(foot: List<Vec2>, side: Int, distance: Double): List<Vec2> {
+    val line = { k: Int -> foot[k % foot.size] to foot[(k + 1) % foot.size] }
+    val (a, b) = line(side)
+    val out = (b - a).let { Vec2(it.y, -it.x) * (distance / it.length) }
+    val (start, end) = meeting(line(side + foot.size - 1), a + out to b + out) to meeting(a + out to b + out, line(side + 1))
+    return foot.indices.map { k ->
+        when (k) {
+            side -> start
+            (side + 1) % foot.size -> end
+            else -> foot[k]
         }
     }
+}
 
-    /** Where the lines through [one]'s points and through [other]'s meet. */
-    private fun meeting(one: Pair<Vec2, Vec2>, other: Pair<Vec2, Vec2>): Vec2 {
-        val (p, r) = one.first to one.second - one.first
-        val (q, s) = other.first to other.second - other.first
-        val along = ((q - p).x * s.y - (q - p).y * s.x) / (r.x * s.y - r.y * s.x)
-        return p + r * along
-    }
+/** Where the lines through [one]'s points and through [other]'s meet. */
+private fun meeting(one: Pair<Vec2, Vec2>, other: Pair<Vec2, Vec2>): Vec2 {
+    val (p, r) = one.first to one.second - one.first
+    val (q, s) = other.first to other.second - other.first
+    val along = ((q - p).x * s.y - (q - p).y * s.x) / (r.x * s.y - r.y * s.x)
+    return p + r * along
 }
 
 /** The slanted block's foot, its corners in order round it. */

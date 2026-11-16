@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.SaveAs
 import androidx.compose.material.icons.outlined.SquareFoot
 import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.TripOrigin
 import androidx.compose.material.icons.outlined.Upload
@@ -300,7 +301,7 @@ object SketchCommands {
         Command(FINISH, "Finish the sketch", SKETCH, Icons.Outlined.Check, available = { it.openSketch() != null }) {
             checkNotNull(it.front).view.sketch.open(null)
         },
-    ) + SketchTool.entries.filter { it.listed }.map { tool ->
+    ) + SketchTool.entries.filter { it.listed || it.way != null }.map { tool ->
         Command(toolCommand(tool), tool.title, SKETCH, toolIcon(tool), available = { it.openSketch() != null }) {
             checkNotNull(it.front).view.sketch.use(tool, Taking.ONCE)
         }
@@ -315,11 +316,13 @@ object SketchCommands {
     fun toolIcon(tool: SketchTool): ImageVector = when (tool) {
         SketchTool.SELECT -> Icons.Outlined.NearMe
         SketchTool.LINE -> Icons.AutoMirrored.Outlined.ShowChart
-        SketchTool.RECTANGLE -> Icons.Outlined.CropSquare
-        SketchTool.CIRCLE -> Icons.Outlined.RadioButtonUnchecked
-        SketchTool.ARC -> Icons.Outlined.Looks
+        SketchTool.RECTANGLE, SketchTool.CENTRE_RECTANGLE -> Icons.Outlined.CropSquare
+        SketchTool.CIRCLE, SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS -> Icons.Outlined.RadioButtonUnchecked
+        SketchTool.ARC, SketchTool.ARC_3_POINTS -> Icons.Outlined.Looks
+        SketchTool.TEXT -> Icons.Outlined.TextFields
         SketchTool.TRIM -> Icons.AutoMirrored.Outlined.Backspace
         SketchTool.FILLET -> Icons.Outlined.RoundedCorner
+        SketchTool.CHAMFER -> Glyphs.Chamfer
         SketchTool.OFFSET -> Icons.Outlined.FilterNone
     }
 
@@ -392,7 +395,7 @@ enum class ConstraintKind(val title: String, val icon: ImageVector, val needs: L
             null
         }
     },
-    PERPENDICULAR("Square to each other", Icons.Outlined.SquareFoot, listOf(Need(lines = 2))) {
+    PERPENDICULAR("Perpendicular", Icons.Outlined.SquareFoot, listOf(Need(lines = 2))) {
         override fun of(picks: Picks, solved: SolvedSketch) = picks.twoLines()?.let { (a, b) -> SketchConstraint.Perpendicular(a.id, b.id) }
     },
     EQUAL("Equal", Icons.Outlined.DragHandle, listOf(Need(lines = 2), Need(rounds = 2))) {

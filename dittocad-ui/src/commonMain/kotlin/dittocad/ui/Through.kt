@@ -14,7 +14,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -70,7 +69,7 @@ fun ThroughList(session: Session, through: Through) {
                                         through.pointed = null
                                         session.view.pointing = null
                                     }
-                                    PointerEventType.Press -> adding = event.keyboardModifiers.isShiftPressed
+                                    PointerEventType.Press -> adding = event.keyboardModifiers.addsToSelection
                                 }
                             }
                         }

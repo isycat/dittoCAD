@@ -98,7 +98,7 @@ class FaceRelationsTest {
     fun aRoundFaceShowsItsMainSizesNotEveryEdge() {
         val rod = cylinder(5.0)
         val sizes = checkNotNull(mainSizes(rod.side, { Over.AIR }, Vec3.Z, notation)).map { it.text }
-        assertEquals(listOf("⌀ 10", "10"), sizes, "its diameter, once for both rims, and its height")
+        assertEquals(listOf("R 5", "10"), sizes, "its radius, once for both rims, and its height")
     }
 
     @Test

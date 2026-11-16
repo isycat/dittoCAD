@@ -206,7 +206,7 @@ private fun anchorIn(part: PartId, bodies: Map<BodyId, Body>, target: SnapTarget
 
 /** [link]'s place, in the part's own words. */
 fun Session.describe(link: SnapLink): String {
-    fun bodyOf(body: BodyId) = part.featureOrNull(body.creator)?.let { bodyName(this, body.value) } ?: "a volume that is gone"
+    fun bodyOf(body: BodyId) = part.featureOrNull(body.creator)?.let { bodyName(this, body.value) } ?: "a volume not there now"
     return when (val to = link.to) {
         // Named by the sides they lie between, as a person says them: "the edge between the top and front faces of block".
         is Anchor.Corner -> sidesOf(to.faces).takeIf {

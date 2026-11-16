@@ -109,10 +109,38 @@ if ($checks) {
 # 607 classes left out of the cache, against 2,307 when trained on the off-screen UI check).
 $aot = "$img\app\dittoCAD.aot"
 Remove-Item $aot -ErrorAction SilentlyContinue
+# The cache records its jar's and runtime's times; the portable exe unpacks every file with this one time, so the
+# image gets it before training (Portable.cs FixedTime).
+$fixedTime = New-Object DateTime 2020, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)
+Get-ChildItem $img -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc = $fixedTime }
 $t0 = Get-Date
 $training = Run-Java 'aot-training' 420 (@("-XX:AOTCacheOutput=`"$aot`"") + $cp + @('--window-check', "`"$model`"") + $quoted)
 if ($training -or -not (Test-Path $aot)) { Set-Content $failed $new; "AOT TRAINING FAILED ${new}: $training. The installed app stays as it was"; exit 1 }
 "AOT CACHE $([int]((Get-Item $aot).Length / 1MB)) MB in $([int]((Get-Date) - $t0).TotalSeconds) s, trained on the sample$(($stepFiles | ForEach-Object { ', ' + (Split-Path $_ -Leaf) }) -join '')"
+(Get-Item $aot).LastWriteTimeUtc = $fixedTime
+# The portable exes (pack-portable.ps1): one file carrying the app, its Java runtime and the AOT cache, and one that
+# finds Java 25 or newer on the machine. The bundled one is checked alone in an empty folder, unpacking into an empty
+# cache, with the AOT cache required.
+$portable = @()
+if ($cfg.PortableDir) {
+    $packed = Join-Path $home_ 'portable'
+    New-Item -ItemType Directory -Force $packed | Out-Null
+    Get-ChildItem $packed -File | Remove-Item -ErrorAction SilentlyContinue
+    & (Join-Path $PSScriptRoot 'pack-portable.ps1') -Image $img -Out "$packed\dittoCAD.exe" -Icon $cfg.Icon | Out-Null
+    & (Join-Path $PSScriptRoot 'pack-portable.ps1') -Image $img -Out "$packed\dittoCAD-nojre.exe" -Icon $cfg.Icon -NoJre | Out-Null
+    $trial = Join-Path $home_ 'portable-trial'
+    Remove-Item -Recurse -Force $trial -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force "$trial\run", "$trial\cache" | Out-Null
+    Copy-Item "$packed\dittoCAD.exe" "$trial\run\"
+    $env:DITTOCAD_CACHE = "$trial\cache"; $env:JAVA_TOOL_OPTIONS = '-XX:AOTMode=required'
+    $pp = Start-Process "$trial\run\dittoCAD.exe" -ArgumentList '--window-check', "`"$model`"" -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $home_ 'portable-check.log') -RedirectStandardError (Join-Path $home_ 'portable-check.log.err')
+    $env:DITTOCAD_CACHE = $null; $env:JAVA_TOOL_OPTIONS = $null
+    $null = $pp.Handle
+    if (-not $pp.WaitForExit(300000)) { $pp.Kill(); $portableCheck = 'TIMEOUT' } else { $portableCheck = $pp.ExitCode }
+    Remove-Item -Recurse -Force $trial -ErrorAction SilentlyContinue
+    if ($portableCheck -ne 0) { Set-Content $failed $new; "PORTABLE EXE FAILED its window check ($portableCheck): nothing installed"; exit 1 }
+    $portable = @('dittoCAD.exe', 'dittoCAD-nojre.exe')
+}
 # Installed in a folder of its own: a running dittoCAD keeps its files; dittoCAD.exe beside them starts the one
 # current.txt names.
 $name = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -139,9 +167,25 @@ if ($installed -ne $new) { "INSTALLED MISMATCH: the installed jar says $installe
 # Earlier images go once nothing runs from them: a folder in use cannot be renamed.
 Get-ChildItem "$dst\images" -Directory | Where-Object { $_.Name -ne $name -and $_.Name -notlike 'gone-*' } | ForEach-Object {
     $gone = Join-Path $_.Parent.FullName "gone-$($_.Name)"
-    try { Rename-Item $_.FullName $gone -ErrorAction Stop; Remove-Item -Recurse -Force $gone } catch { "KEPT images\$($_.Name) (in use)" }
+    $was = $_.Name
+    try { Rename-Item $_.FullName $gone -ErrorAction Stop; Remove-Item -Recurse -Force $gone } catch { "KEPT images\$was (in use)" }
+}
+# The portable exes at their stable path, so a taskbar pin keeps working: a running exe can be renamed but not
+# overwritten, so the old one is renamed aside and removed once free; the new build is unpacked now, so the first
+# start is quick.
+foreach ($exeName in $portable) {
+    New-Item -ItemType Directory -Force $cfg.PortableDir | Out-Null
+    $target = Join-Path $cfg.PortableDir $exeName
+    if (Test-Path $target) { Rename-Item $target "$exeName.old-$name" }
+    Copy-Item (Join-Path $home_ "portable\$exeName") $target
+    Get-ChildItem $cfg.PortableDir -Filter "$exeName.old-*" | ForEach-Object { try { Remove-Item $_.FullName -ErrorAction Stop } catch { } }
+}
+if ($portable) {
+    $u = Start-Process (Join-Path $cfg.PortableDir 'dittoCAD.exe') -ArgumentList '--dittocad-unpack' -PassThru -WindowStyle Hidden
+    $null = $u.Handle; $null = $u.WaitForExit(300000)
+    "PORTABLE $(Join-Path $cfg.PortableDir 'dittoCAD.exe') $([int]((Get-Item (Join-Path $cfg.PortableDir 'dittoCAD.exe')).Length / 1MB)) MB, and dittoCAD-nojre.exe $([int]((Get-Item (Join-Path $cfg.PortableDir 'dittoCAD-nojre.exe')).Length / 1MB)) MB"
 }
 Set-Content $state $new; Remove-Item $failed -ErrorAction SilentlyContinue
 "DEPLOYED: installed jar says $installed (images\$name)"
-"launcher $((Get-Item "$dst\dittoCAD.exe").LastWriteTime.ToString('HH:mm:ss')) image exe $((Get-Item "$imgHome\dittoCAD.exe").LastWriteTime.ToString('HH:mm:ss')) jar $($installedJar.Name) $($installedJar.LastWriteTime.ToString('HH:mm:ss'))"
+"built $((Get-Item $log).LastWriteTime.ToString('HH:mm:ss')), installed $((Get-Date).ToString('HH:mm:ss')), jar $($installedJar.Name)"
 if ($old) { git -C $wt log --format='%h %s' --no-merges "$old..$new" 2>$null | Select-Object -First 15 }

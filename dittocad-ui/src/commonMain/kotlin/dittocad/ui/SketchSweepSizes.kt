@@ -14,11 +14,11 @@ import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 
 /**
- * The sizes an extrusion of a sketch shows: every size its sketch shows, in the sketch's plane, each set in the sketch,
+ * The sizes an extrusion of a sketch shows: every size its sketch shows, in the sketch's plane, each set and dragged in the sketch as an image [image] pixels shows it,
  * and its distance, along the sweep from the corner of what it sweeps furthest to the screen's right as [camera] sees
  * it, set in the extrusion. Null for any other feature.
  */
-internal fun Session.sweptSketchSizes(feature: Feature, camera: Camera): List<Pair<DrivenSize, (String) -> Unit>>? {
+internal fun Session.sweptSketchSizes(feature: Feature, camera: Camera, image: Pair<Int, Int>): List<Pair<DrivenSize, (String) -> Unit>>? {
     val extrude = feature.definition as? ExtrudeFeature ?: return null
     val profile = extrude.profile as? ProfileDefinition.Sketched ?: return null
     val sketch = sketchOf(this, profile.sketch) ?: return emptyList()
@@ -27,7 +27,9 @@ internal fun Session.sweptSketchSizes(feature: Feature, camera: Camera): List<Pa
     val swept = regionsOf(solved).swept(profile.regions)
     // Only the sizes of what the volume's edges draw: the sketch itself is not drawn once it is closed.
     val own = drawnOn(sketchSizesShown(sketch, solved, values), swept.flatMap { it.profile.loops }).map { size ->
-        size.shown to { expression: String -> editSketch(profile.sketch) { size.set(it, expression) } }
+        // Each dragged as it is in the open sketch (report 506).
+        size.dragged(this, profile.sketch, camera, solved.frame, image) to
+            { expression: String -> editSketch(profile.sketch) { size.set(it, expression) } }
     }
     val distance = evaluateExpression(extrude.distance, values).valueOrNull()?.takeIf { extrude.extent == Extent.Distance }
     val frame = solved.frame

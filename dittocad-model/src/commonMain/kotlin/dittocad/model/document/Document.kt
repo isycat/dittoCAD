@@ -308,7 +308,7 @@ sealed interface Operation {
     }
 
     /**
-     * Keeps of each target only the volume it shares with the feature's volume: a target sharing none is used up. The
+     * Keeps of each target only the volume it shares with the feature's volume: a target sharing none is left empty. The
      * volume itself stays part of the feature.
      */
     @Serializable
@@ -502,6 +502,9 @@ sealed interface FeatureDefinition {
      * it away leaves the feature nothing to act on, so the feature itself goes (owner report 364).
      */
     fun without(reference: FeatureReference): FeatureDefinition? = this
+
+    /** The references it reads that a user can take away, each as [without] takes it (owner reports 364, 452). */
+    val references: List<FeatureReference> get() = emptyList()
 }
 
 /** A reference a feature reads that a user can take away, picked on the model (owner report 364). */
@@ -908,8 +911,8 @@ data class Document(
         // sketch constraints between any two curves: circles or arcs touching, a line touching at its end, concentric,
         // and gaps. Version 86 assemblies
         // holding parts and assemblies, and parts and assemblies linked to their sources. Version 87 pattern copies unlinked
-        // into features of their own.
-        const val VERSION = 87
+        // into features of their own. Version 89 text written in a sketch, its letters regions to sweep or a note only.
+        const val VERSION = 89
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

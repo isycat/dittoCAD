@@ -97,12 +97,13 @@ class FaceLinksTest {
 
     @Test
     fun anElementUnlinksWhatItHolds() {
-        // The plate in an element, extruded from inside it: an element's volumes act on its own bodies.
+        // The plate and the hole through it in an element: an extrusion of the plate's face goes into the element
+        // holding all that makes the face (report 450), there with nothing opened.
         sample.makeElementOf(plate)
         val element = checkNotNull(sample.part.feature(plate).element)
-        sample.view.enter(element)
+        sample.change(sample.part.updating(FeatureId("F3")) { it.copy(element = element) })
         val id = extruded()
-        assertEquals(element, sample.part.feature(id).element, "made in the element being edited")
+        assertEquals(element, sample.part.feature(id).element, "made in the element holding the face")
         sample.view.enter(null)
         sample.view.select(Selection.Element(element))
         assertTrue(sample.hasLinks(element))

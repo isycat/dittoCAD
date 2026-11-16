@@ -82,6 +82,7 @@ fun SketchPicksInspector(session: Session, feature: FeatureId, sketch: SketchDef
                         CurveSection(session, feature, sketch, solved, names, curve, length)
                     }
                 }
+                is SketchItem.Text -> sketch.textOf(item.id)?.let { TextSection(session, feature, it) }
                 is SketchItem.Constraint, is SketchItem.Region -> Unit
             }
         }
@@ -124,6 +125,7 @@ fun picksTitle(sketch: SketchDefinition, solved: SolvedSketch?, picked: List<Ske
             is SketchItem.Curve -> names.curve(item.id)
             is SketchItem.Constraint -> sketch.constraints.getOrNull(item.index)?.let(names::constraint) ?: CONSTRAINT
             is SketchItem.Region -> REGION
+            is SketchItem.Text -> TEXT
         }
     }
     val kinds = listOf(
@@ -131,6 +133,7 @@ fun picksTitle(sketch: SketchDefinition, solved: SolvedSketch?, picked: List<Ske
         CURVE to picked.count { it is SketchItem.Curve },
         CONSTRAINT to picked.count { it is SketchItem.Constraint },
         REGION to picked.count { it is SketchItem.Region },
+        TEXT to picked.count { it is SketchItem.Text },
     )
     return kinds.filter { it.second > 0 }.joinToString { (word, count) -> "$count ${word.lowercase()}${if (count > 1) "s" else ""}" }
 }
@@ -200,7 +203,6 @@ private fun CurveSection(
                     sizing != null -> NumberField(RADIUS, sizeOf(sketch.constraints[sizing]).orEmpty(), length, commit)
                     radius != null -> NumberField(RADIUS, startingSize(radius), length, commit)
                 }
-                radius?.let { ReadOnlyRow("Diameter", Units.shown.length(2 * it)) }
                 curve.centre?.let(points::get)?.let { ReadOnlyRow("Centre", "${Units.shown.length(it.x)}, ${Units.shown.length(it.y)}") }
                 if (curve is SketchCurve.Arc && radius != null) {
                     val centre = points[curve.centre]
@@ -311,3 +313,4 @@ private const val POINT = "Point"
 private const val CURVE = "Curve"
 private const val CONSTRAINT = "Constraint"
 private const val REGION = "Region"
+private const val TEXT = "Text"

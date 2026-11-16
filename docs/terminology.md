@@ -17,9 +17,10 @@ the distinction matters, never the everyday word.
   "feature" is the code's name for what defines an element.
 - **composite element**: an element that holds other elements, opened and edited as one. Dissolving it puts its
   children in its place. Never "group" or "folder".
-- **assembly**: parts held together by joints. A document is an assembly (owner, report 71), and another app's and STEP's
-  assemblies open as one, F3D's sub-assemblies each as a composite element. **Add assembly** (the elements panel's +)
-  adds one at the top of the part: a composite element holding what is put in it.
+- **assembly**: parts and other assemblies (sub-assemblies) held together and moved as one, as another app hold them (owner, 2026-11-16). A document is an assembly (owner, report 71). A part is never inside
+  a part: STEP and F3D open each product or component as a part, each sub-assembly as an assembly inside its
+  assembly, and each further use of a product as an instance of its part. **Add assembly** (the elements panel's +)
+  adds one in the assembly selected, else at the document's level. Never an element and never a composite element.
 - **volume**: a closed piece of space an element makes, shown shaded; what is cut, added to, measured and exported.
   In scripts, `volume(...)` makes a `Volume`. Never "body", "solid" (see below), "shape", "mesh".
 - **solid**, **solid volume** (rare): a volume that is filled, as opposed to a tool volume, when the two must be told
@@ -65,6 +66,9 @@ the distinction matters, never the everyday word.
 - **cut**: takes a tool volume's space out of the volumes it meets, whatever made the tool (an extrusion, a plane, a
   pushed face). A slice is a cut with a plane, not a different thing. Never "subtract", "difference", "remove material",
   "split" (for the act itself; the pieces it leaves are derived volumes).
+- **left empty**: what a cut or intersect leaves of a volume it takes all the space of. The volume, its element and
+  everything that depends on it are kept and come back as soon as the tool moves; nothing is ever "used up",
+  "consumed", "destroyed" or "gone" (report 544: "there's also no such thing as \"used up\).
 - **intersect**: keeps only the space a tool volume shares with the volumes it meets. Never "common".
 - **extrude**, **extrusion**: a profile carried straight along a distance. An extrusion that cuts, adds or intersects is
   still an extrusion, iconed by what it does to other volumes.
@@ -78,9 +82,11 @@ the distinction matters, never the everyday word.
 - **pattern**: copies placed along a line, round an axis or along a path; along a line in two **directions**, a grid.
   **Unlink** a copy to make it a feature of its own, placed where it stood.
   **mirror**: a copy reflected in a plane.
-- **instance**: an element linked to another, its source, and placed: it stands for everything the source holds, its
+- **instance**: an element, a part or an assembly linked to another of its kind, its source, and placed: it stands for everything the source holds, its
   elements and features however deep, every volume the same as the source's but for where it stands, and an edit made on
-  it is made on the source. Never a kind of its own: an instance is an element, as its source is, marked as linked. **Unlink** makes it hold a copy of its own. Never
+  it is made on the source. Never a kind of its own: an instance is an element, as its source is, marked as linked. An assembly's instance holds an instance of each part
+  and assembly its source holds. **Copy as instance** makes one of what is selected; **Unlink** makes it hold a copy of
+  its own. Never
   "clone", "reference", "linked copy".
 - **move**: changing where something is placed, by the move handle or its placement. Never "transform", "translate".
   A move is no element: it changes the **placement**, where the volumes a feature makes stand, a value of that feature.
@@ -121,6 +127,9 @@ the distinction matters, never the everyday word.
 - **heads-up question**: a question asked in the heads-up place, each answer with its underlined letter. Never
   "dialog", "popup", "prompt".
 - **selection group**: a selection kept under a number, 1 to 9, to pick again. Never "selection set", "control group".
+- **bug report**: what went wrong, written from inside the app (Report a bug, F12), with a **screenshot** of the
+  window, cropped to what matters. Never "ticket", "issue", "feedback", "snapshot" (a snapshot is the off-screen picture
+  the checks draw).
 
 ## Numbers
 

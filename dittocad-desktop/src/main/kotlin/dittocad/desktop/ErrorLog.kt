@@ -4,6 +4,7 @@ import com.sun.jna.platform.win32.Kernel32
 import com.sun.jna.platform.win32.WinBase
 import com.sun.jna.platform.win32.WinNT
 import com.sun.jna.platform.win32.Wincon
+import dittocad.ui.ReportFolders
 import java.io.FileOutputStream
 import java.io.OutputStream
 import java.io.PrintStream
@@ -13,7 +14,7 @@ import java.nio.file.StandardCopyOption
 import java.time.Instant
 
 /** The file what fails is written to, in the app's folder, and the one before it. */
-private const val LOG = "errors.log"
+internal const val LOG = "errors.log"
 private const val LOG_BEFORE = "errors.previous.log"
 
 /** A log grown past this many bytes becomes the one before it as the app starts, so the two never grow without bound. */
@@ -33,7 +34,7 @@ internal fun keepErrors(folder: Path): Path {
     val log = folder.resolve(LOG)
     if (Files.exists(log) && Files.size(log) > LOG_MOST) Files.move(log, folder.resolve(LOG_BEFORE), StandardCopyOption.REPLACE_EXISTING)
     val file = PrintStream(FileOutputStream(log.toFile(), true), true)
-    file.println("--- dittoCAD started ${Instant.now()}")
+    file.println("${ReportFolders.RUN_STARTED} ${Instant.now()}")
     System.setErr(PrintStream(Both(System.err, file), true))
     if (System.getProperty("os.name").startsWith("Windows")) keepNativeErrors(log)
     return log

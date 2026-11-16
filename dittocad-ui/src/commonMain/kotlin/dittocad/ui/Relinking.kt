@@ -14,3 +14,23 @@ fun Session.relink(element: ElementId) = change(inside(element).fold(part, ::rel
 
 private fun relinked(part: Part, feature: FeatureId): Part =
     part.frozenOf(feature).fold(part) { next, link -> next.relinking(feature, link) ?: next }
+
+/**
+ * Whether what is selected holds a link that can be cut now: a feature that follows a sketch, a face or a plane that
+ * is there, or an element with one inside.
+ */
+internal fun Session.linkedSelection(): Boolean = when (val selection = view.selection) {
+    is Selection.Feature -> canUnlink(selection.id)
+    is Selection.Element -> canUnlink(selection.id)
+    is Selection.Body -> copyChoice(selection.id) != null
+    is Selection.Part -> canUnlinkPart(selection.id)
+    is Selection.Assembly -> canUnlinkAssembly(selection.id)
+    else -> false
+}
+
+/** Whether what is selected holds a cut link it can follow again: a feature, or an element with one inside. */
+internal fun Session.frozenSelection(): Boolean = when (val selection = view.selection) {
+    is Selection.Feature -> isFrozen(selection.id)
+    is Selection.Element -> canRelink(selection.id)
+    else -> false
+}

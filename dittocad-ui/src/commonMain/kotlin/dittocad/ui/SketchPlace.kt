@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchPlane
@@ -17,6 +18,7 @@ import dittocad.model.evaluation.linkTo
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import kotlin.math.abs
+import kotlin.math.tan
 
 /** Where a new sketch can be drawn: on a plane through the origin, on a construction plane, or on a flat face of the part. */
 sealed interface SketchPlace {
@@ -36,30 +38,37 @@ val OriginPlane.sketchPlane: SketchPlane
     }
 
 /**
- * Where a click at [pixel] would put a new sketch: the face of the part the pointer is over, among those [reaches]
- * allows, where it is flat, or a construction plane of [datums] in front of it, as picking chooses between them; away
- * from both, the nearest plane through the origin the pointer is over, within [half] of the origin. The origin planes
- * are drawn see-through over the part, so the face one sees wins over one in front of it. Null over a curved face, and
- * over nothing.
+ * Where a click at [pixel] would put a new sketch: the nearest under the pointer of a plane through the origin where its
+ * small square is drawn ([placingSize]), a construction plane of [datums], and the face of the part, among those
+ * [reaches] allows, where it is flat. Null over a curved face in front, and over nothing.
  */
-fun placeAt(aim: Aim, pixel: Offset, half: Double, datums: Datums, reaches: (FaceKey) -> Boolean): SketchPlace? {
+fun placeAt(aim: Aim, pixel: Offset, datums: Datums, reaches: (FaceKey) -> Boolean): SketchPlace? {
     val (width, height) = aim.size
     val ray = aim.camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), width, height)
-    val face = aim.picking.hitAt(ray)?.takeIf { (key, _) -> reaches(key) }
-    val planes = datums.shown.filterValues { it is DatumGeometry.Plane }
-    val datum = datumAt(planes, datums.reach, aim, pixel, 0f)?.takeIf { hit -> face == null || hit.depth < face.second }
+    val size = placingSize(aim.camera)
     val plane = OriginPlane.entries.mapNotNull { plane ->
         val along = ray.direction dot plane.normal
         if (abs(along) < PARALLEL) return@mapNotNull null
         val distance = -(ray.origin dot plane.normal) / along
         val point = ray.origin + ray.direction * distance
-        (plane to distance).takeIf { distance >= ray.from && plane.holds(point, half) }
-    }.minByOrNull { it.second }
-    return when {
-        datum != null -> SketchPlace.OnDatum(datum.feature)
-        face != null -> face.first.takeIf { it.face.surface is Plane && toolOf(it.body) == null }?.let { SketchPlace.OnFace(it) }
-        else -> plane?.let { SketchPlace.OnPlane(it.first) }
+        (SketchPlace.OnPlane(plane) to distance).takeIf { distance >= ray.from && plane.inSquare(point, size) }
     }
+    val face = aim.picking.hitAt(ray)?.takeIf { (key, _) -> reaches(key) }?.let { (key, depth) ->
+        key.takeIf { it.face.surface is Plane && toolOf(it.body) == null }?.let { SketchPlace.OnFace(it) } to depth
+    }
+    val planes = datums.shown.filterValues { it is DatumGeometry.Plane }
+    val datum = datumAt(planes, datums.reach, aim, pixel, 0f)?.let { SketchPlace.OnDatum(it.feature) to it.depth }
+    return (plane + listOfNotNull(face, datum)).minByOrNull { it.second }?.first
+}
+
+/**
+ * How far along each of its axes a plane through the origin is drawn while a sketch is placed: as far as [PLACING_SHARE]
+ * of the view's height at the origin, so the three stay small, apart and in sight at any zoom and with any model, never
+ * filling the view (owner report 493).
+ */
+fun placingSize(camera: Camera): Double {
+    val depth = if (camera.orthographic) camera.distance else maxOf((Vec3.ZERO - camera.eye) dot -camera.facing, NEAREST)
+    return 2.0 * tan(camera.fieldOfView / 2) * depth * PLACING_SHARE
 }
 
 /** Starts a sketch at [place], open and facing the viewer. */
@@ -92,10 +101,11 @@ class Datums(val shown: Map<FeatureId, DatumGeometry>, val reach: DatumReach)
 
 /** The planes through the origin, while a sketch is being placed: each faint, the one aimed at strong. */
 @Composable
-fun PlacingOverlay(aimed: SketchPlace?, camera: () -> Camera, width: Int, height: Int, half: Double) {
+fun PlacingOverlay(aimed: SketchPlace?, camera: () -> Camera, width: Int, height: Int) {
     Canvas(Modifier.fillMaxSize()) {
+        val size = placingSize(camera())
         OriginPlane.entries.forEach { plane ->
-            val corners = plane.corners(half).map { camera().project(it, width, height)?.pixel ?: return@forEach }
+            val corners = plane.square(size).map { camera().project(it, width, height)?.pixel ?: return@forEach }
             val outline = Path().apply {
                 moveTo(corners[0].x.toFloat(), corners[0].y.toFloat())
                 corners.drop(1).forEach { lineTo(it.x.toFloat(), it.y.toFloat()) }
@@ -114,4 +124,9 @@ private const val PLANE_FILL = 0.08f
 private const val PLANE_LINE = 0.5f
 private const val AIMED_FILL = 0.28f
 private const val PARALLEL = 1e-12
+
+// The planes through the origin reach this share of the view's height while a sketch is placed; the origin is taken
+// as at least this far ahead of the eye.
+private const val PLACING_SHARE = 0.18
+private const val NEAREST = 1e-3
 private val OUTLINE = 1.5.dp

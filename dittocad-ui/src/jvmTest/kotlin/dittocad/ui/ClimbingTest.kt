@@ -11,7 +11,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * A double click climbs one level at a time (owner report 292), Edit opens what has an edit context (293), what is
+ * A double click on a face or a vertex climbs one level at a time (owner report 292; on an edge it selects the edge's
+ * chain, EdgeChainTest), Edit opens what has an edit context (293), what is
  * opened is selected (327), and Delete on a picked face takes away what made it, or only the cutting of that volume
  * (309).
  */
@@ -33,6 +34,20 @@ class ClimbingTest {
         climb(bracket, disc, before = Selection.Element(boss))
         assertEquals(boss, bracket.view.editing, "the boss selected whole, the next opens it")
         assertEquals(Selection.Element(boss), bracket.view.selection, "selected as it is opened")
+    }
+
+    @Test
+    fun aDoubleClickOnAVertexClimbsAsOnAFace() {
+        val bracket = Session(BracketModel.document(), BracketModel.TITLE)
+        val pickables = Pickables(bracket.view.shown)
+        val plate = bracket.part.features.first { it.name == "plate" }.id
+        val corner = Pick.OnVertex(pickables.vertices.keys.first { vertex -> vertex.faces.all { makerOf(it) == plate } })
+        bracket.view.select(corner)
+        climb(bracket, corner, before = Selection.Empty)
+        assertEquals(Selection.Feature(plate), bracket.view.selection, "a vertex of the plate selects the plate")
+        bracket.view.select(corner)
+        climb(bracket, corner, before = Selection.Feature(plate))
+        assertEquals(Selection.Feature(plate), bracket.view.selection, "the plate, with no context of its own, stays selected")
     }
 
     @Test

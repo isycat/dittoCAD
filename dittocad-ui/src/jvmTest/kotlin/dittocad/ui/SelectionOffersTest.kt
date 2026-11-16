@@ -6,6 +6,7 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
@@ -14,6 +15,8 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
+import dittocad.model.evaluation.addingAssembly
+import dittocad.model.evaluation.movingPart
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import dittocad.viewport.VertexKey
@@ -81,6 +84,26 @@ class SelectionOffersTest {
             made = part
             id
         }
+
+        private val secondBoss = made.addingElement("boss 2").let { (part, id) ->
+            made = part
+            id
+        }
+        private val secondDisc = made.adding(
+            "disc 2",
+            ExtrudeFeature(ProfileDefinition.Circle("5 mm"), "5 mm", origin = listOf("130 mm", "100 mm", "0 mm")),
+            element = secondBoss,
+        ).let { (part, id) ->
+            made = part
+            id
+        }
+
+        // A fillet of both discs whole, each in an element of its own.
+        val across = made.adding("rounds", BlendFeature(emptyList(), "1 mm", bodies = listOf(BodyId(disc.value), BodyId(secondDisc.value))))
+            .let { (part, id) ->
+                made = part
+                id
+            }
 
         val session = Session(made, SampleModel.TITLE)
         val workspace = Workspace(session)
@@ -234,7 +257,17 @@ class SelectionOffersTest {
             row("element") {
                 Selection.Element(element)
             },
+            row("fillet across elements") {
+                Selection.Feature(across)
+            },
             row("part") { Selection.Part(session.active) },
+            row("assembly") {
+                if (session.document.assemblies.isEmpty()) {
+                    val (added, id) = session.document.addingAssembly("Kit")
+                    session.changeDocument(added.movingPart(session.active, id))
+                }
+                Selection.Assembly(session.document.assemblies.single().id)
+            },
         )
     }
 }

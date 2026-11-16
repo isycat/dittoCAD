@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import dittocad.kernel.math.Vec3
@@ -44,6 +45,14 @@ fun selectedSketchCurves(session: Session): List<DrawnCurve> = selectedSketches(
     sketch.curves.map { curve -> DrawnCurve(curvePoints(curve, solved).map { lifted(solved.frame, it) }, curve.construction) }
 }
 
+/** The profiles of the [selectedSketches], each the loops round it, outside and holes, lifted onto its sketch's plane (report 494). */
+fun selectedSketchProfiles(session: Session): List<List<List<Vec3>>> = selectedSketches(session).flatMap { feature ->
+    val solved = session.evaluation.sketches[feature] ?: return@flatMap emptyList()
+    regionsOf(solved).map { region ->
+        (listOf(region.profile.outer) + region.profile.holes).map { loop -> loopPoints(loop).map { lifted(solved.frame, it) } }
+    }
+}
+
 /** Where [curve] runs on the screen, seen through [camera] in an image [width] by [height] pixels. */
 fun onScreen(curve: DrawnCurve, camera: Camera, width: Int, height: Int): List<Offset> =
     curve.points.mapNotNull { point -> camera.project(point, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) } }
@@ -53,9 +62,20 @@ fun onScreen(curve: DrawnCurve, camera: Camera, width: Int, height: Int): List<O
 fun SelectedSketchesOverlay(session: Session, camera: () -> Camera, width: Int, height: Int) {
     val curves = selectedSketchCurves(session)
     if (curves.isEmpty()) return
+    val profiles = selectedSketchProfiles(session)
     Canvas(Modifier.fillMaxSize()) {
         val dashed = PathEffect.dashPathEffect(floatArrayOf(DASH.toPx(), DASH.toPx()))
         val seen = camera()
+        // Its profiles filled faintly, so what it encloses shows as well as its curves.
+        profiles.forEach { loops ->
+            val fill = Path().apply { fillType = PathFillType.EvenOdd }
+            loops.map { loop -> loop.mapNotNull { seen.project(it, width, height)?.pixel } }.filter { it.size > 2 }.forEach { loop ->
+                fill.moveTo(loop.first().x.toFloat(), loop.first().y.toFloat())
+                loop.drop(1).forEach { fill.lineTo(it.x.toFloat(), it.y.toFloat()) }
+                fill.close()
+            }
+            drawPath(fill, Picked.copy(alpha = PROFILE_ALPHA))
+        }
         curves.forEach { curve ->
             val screen = onScreen(curve, seen, width, height)
             if (screen.size < 2) return@forEach
@@ -70,3 +90,4 @@ fun SelectedSketchesOverlay(session: Session, camera: () -> Camera, width: Int, 
 
 private val STROKE = 2.5.dp
 private val DASH = 5.dp
+private const val PROFILE_ALPHA = 0.18f

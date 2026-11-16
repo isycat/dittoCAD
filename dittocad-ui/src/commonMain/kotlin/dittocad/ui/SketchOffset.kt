@@ -205,7 +205,15 @@ fun shownOnce(sketch: SketchDefinition, index: Int): Boolean = offsetChain(sketc
  * it copies, as far off them and held by the same size; the copies' own constraints go with them. Null where the other
  * side leaves a circle or an arc no room.
  */
-fun SketchDefinition.flippedOffset(solved: SolvedSketch, index: Int): SketchDefinition? {
+fun SketchDefinition.flippedOffset(solved: SolvedSketch, index: Int): SketchDefinition? = offsetAgain(solved, index, flip = true)
+
+/**
+ * [this] sketch with the chain of offsets the offset at [index] belongs to drawn again, [flip] on the other side of the
+ * curves it copies or else the same side, [at] from them where it is given or else as far as now; the copies' own
+ * constraints go with them. Drawn where it stands, the curves it copies stay where they are as it solves. Null where
+ * the side leaves a circle or an arc no room.
+ */
+fun SketchDefinition.offsetAgain(solved: SolvedSketch, index: Int, flip: Boolean, at: OffsetDistance? = null): SketchDefinition? {
     val chain = offsetChain(this, index).map { constraints[it] as SketchConstraint.Offset }
     val byId = curves.associateBy { it.id }
     val froms = chain.mapNotNull { byId[it.from] }
@@ -219,13 +227,13 @@ fun SketchDefinition.flippedOffset(solved: SolvedSketch, index: Int): SketchDefi
     // How far off it stands, and on which side of the curves it copies, as solved now.
     val (distance, outward) = if (copy is SketchCurve.Line && from is SketchCurve.Line) {
         val (a, b) = points.getValue(from.start) to points.getValue(from.end)
-        val at = points.getValue(copy.start)
-        val across = (b - a).let { abs((it.x * (at.y - a.y) - it.y * (at.x - a.x)) / sqrt(it dot it)) }
-        across to Offsetting(solved, froms, places, 1.0, null).isOutward(from, at)
+        val standing = points.getValue(copy.start)
+        val across = (b - a).let { abs((it.x * (standing.y - a.y) - it.y * (standing.x - a.x)) / sqrt(it dot it)) }
+        across to Offsetting(solved, froms, places, 1.0, null).isOutward(from, standing)
     } else {
         val (r, s) = radii.getValue(copy.id) to radii.getValue(from.id)
         abs(r - s) to (r > s)
     }
     val removed = without(chain.map { SketchItem.Curve(it.curve) })
-    return removed.offset(solved, froms, inward = outward, at = OffsetDistance(distance, first.value))
+    return removed.offset(solved, froms, inward = outward == flip, at = at ?: OffsetDistance(distance, first.value))
 }

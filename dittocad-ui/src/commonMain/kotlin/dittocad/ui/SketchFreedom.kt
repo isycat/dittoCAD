@@ -16,7 +16,6 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
@@ -78,7 +77,7 @@ private fun FreeList(session: Session, solved: SolvedSketch, free: List<SketchIt
             val name = when (item) {
                 is SketchItem.Point -> names.point(item.id)
                 is SketchItem.Curve -> names.curve(item.id)
-                is SketchItem.Constraint, is SketchItem.Region -> return@forEach
+                is SketchItem.Constraint, is SketchItem.Region, is SketchItem.Text -> return@forEach
             }
             Text(
                 name,
@@ -86,7 +85,7 @@ private fun FreeList(session: Session, solved: SolvedSketch, free: List<SketchIt
                 modifier = Modifier.fillMaxWidth().testTag(FREE_ROW).padding(horizontal = 12.dp, vertical = 6.dp)
                     .onPointerEvent(PointerEventType.Enter) { mode.hovered = item }
                     .onPointerEvent(PointerEventType.Exit) { if (mode.hovered == item) mode.hovered = null }
-                    .onPointerEvent(PointerEventType.Press) { mode.pick(item, adding = it.keyboardModifiers.isShiftPressed) },
+                    .onPointerEvent(PointerEventType.Press) { mode.pick(item, adding = it.keyboardModifiers.addsToSelection) },
             )
         }
     }

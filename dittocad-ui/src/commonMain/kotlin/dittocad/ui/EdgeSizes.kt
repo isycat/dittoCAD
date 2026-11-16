@@ -57,8 +57,8 @@ fun relationOf(a: Edge, b: Edge): EdgesRelation? {
 
 /**
  * What picked edges show on the model, written in [notation]: one straight edge its length beside it, set off away
- * from the part between the faces it bounds; a circle its diameter across it, square to the view from [facing]; an arc
- * its radius; any other curve its length at its middle. Two straight edges their angle, drawn as an arc where they
+ * from the part between the faces it bounds; a circle its radius, square to the view from [facing], as an arc its
+ * radius (owner report 485); any other curve its length at its middle. Two straight edges their angle, drawn as an arc where they
  * meet or nearest, and the distance between them where they do not meet. [facesOf] gives the faces an edge bounds.
  */
 fun edgeSizes(edges: List<EdgeKey>, facesOf: (EdgeKey) -> List<FaceKey>, facing: Vec3, notation: Notation): List<Annotation> =
@@ -82,8 +82,11 @@ private fun edgeSize(key: EdgeKey, faces: List<FaceKey>, facing: Vec3, notation:
         }
         is Circle -> if (edge.isClosed) {
             val sideways = (curve.frame.z cross facing).takeIf { it.length > PARALLEL } ?: curve.frame.x
-            val across = sideways.normalized() * curve.radius
-            Annotation.Span(curve.frame.origin - across, curve.frame.origin + across, null, "⌀ ${notation.length(2 * curve.radius)}")
+            Annotation.Radius(
+                curve.frame.origin,
+                curve.frame.origin + sideways.normalized() * curve.radius,
+                "R ${notation.length(curve.radius)}",
+            )
         } else {
             Annotation.Radius(curve.frame.origin, edge.midpoint, "R ${notation.length(curve.radius)}")
         }

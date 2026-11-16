@@ -76,9 +76,12 @@ class DrawnSizesTest {
         )
         session.change(withExtrusion)
         session.view.sketch.open(null)
-        val sizes = checkNotNull(session.sweptSketchSizes(session.part.feature(extrusion), session.view.camera)).map { it.first }
+        val sizes = checkNotNull(session.sweptSketchSizes(session.part.feature(extrusion), session.view.camera, 800 to 600)).map {
+            it.first
+        }
         val sketched = sizes.filter { it.label != SizeField.DISTANCE.label }
         assertTrue(sketched.isNotEmpty(), "the extruded rectangle's sizes show")
+        assertTrue(sketched.filter { !it.measured }.all { it.move != null }, "its dimensions drag as in the sketch (report 506)")
         sketched.forEach { size ->
             measured(size.annotation).forEach { point ->
                 assertTrue(

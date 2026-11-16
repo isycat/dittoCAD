@@ -153,8 +153,31 @@ private class Making(private val feature: Feature, private val scene: Scene) {
         return when (val placement = definition.placement) {
             is Placement.Along -> along(placement, parameters, copies)
             is Placement.Around -> around(placement, parameters, copies)
-            is Placement.Path -> emptyList()
+            is Placement.Path -> path(definition, placement, parameters, copies)
         }
+    }
+
+    /**
+     * A pattern along a path: its count, and its distance where it has one, on its last copy, the way the copies run
+     * there, from the copy before it (the source's own volume where there are two).
+     */
+    private fun path(
+        definition: PatternFeature,
+        placement: Placement.Path,
+        parameters: Map<String, Quantity>,
+        copies: CopiesMade,
+    ): List<Handle> {
+        val before = points(if (copies.count > 2) "${feature.id.value}.${copies.count - 1}." else "${definition.source.value}.")
+        if (before.isEmpty()) return emptyList()
+        val (from, to) = middleOf(before) to middleOf(copies.last)
+        val step = (to - from).length.takeIf { it > Tolerance.DEFAULT.linear } ?: return emptyList()
+        val out = (to - from) / step
+        val distance = placement.distance?.let { written ->
+            numberTermOf(Target.Size(SizeField.DISTANCE), written, parameters, 1.0, Dimension.LENGTH)?.let { term ->
+                Handle(HandleName.DISTANCE, to, out, term.value, Moves.Numbers(listOf(term)), reach = step..Double.MAX_VALUE)
+            }
+        }
+        return listOfNotNull(distance, countHandle(copies, parameters, copies.last.maxBy { it dot out } to out, step))
     }
 
     private fun along(placement: Placement.Along, parameters: Map<String, Quantity>, copies: CopiesMade): List<Handle> {

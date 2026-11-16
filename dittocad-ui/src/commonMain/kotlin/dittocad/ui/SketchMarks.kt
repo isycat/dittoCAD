@@ -11,7 +11,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -110,7 +109,7 @@ fun ConstraintMarks(session: Session, camera: () -> Camera, width: Int, height: 
                 modifier = Modifier.offset { IntOffset(x, y) }.size(MARK).testTag("$CONSTRAINT_MARK:${mark.index}")
                     .onPointerEvent(PointerEventType.Enter) { mode.hovered = item }
                     .onPointerEvent(PointerEventType.Exit) { if (mode.hovered == item) mode.hovered = null }
-                    .onPointerEvent(PointerEventType.Press) { mode.pick(item, adding = it.keyboardModifiers.isShiftPressed) },
+                    .onPointerEvent(PointerEventType.Press) { mode.pick(item, adding = it.keyboardModifiers.addsToSelection) },
             ) {
                 Box(Modifier.padding(MARK_PADDING)) { Icon(mark.kind.icon, mark.kind.title, tint = tint) }
             }

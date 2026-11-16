@@ -66,6 +66,8 @@ class Workspace(
     val motion: MotionInput? = null,
     /** Where the platform serves dittoCAD to MCP clients, where it can. */
     mcpHost: McpHost? = null,
+    /** Where the platform takes the window's pixels and keeps bug reports, where it can. */
+    bugReports: BugReportPlace? = null,
 ) {
     var tabs: List<Tab> by mutableStateOf(listOfNotNull(Tab.Start, first?.let(Tab::Part)))
         private set
@@ -124,6 +126,9 @@ class Workspace(
 
     /** dittoCAD served to MCP clients, off unless turned on in Settings. */
     val mcp = Mcp(preferences, mcpHost) { this }
+
+    /** Bug reports filed from inside the app, where the platform keeps them. */
+    val reporting: BugReporting? = bugReports?.let { BugReporting(it, preferences) }
     private val documentFiles = documentFiles
     val commands: List<Command> = Commands.STANDARD
 

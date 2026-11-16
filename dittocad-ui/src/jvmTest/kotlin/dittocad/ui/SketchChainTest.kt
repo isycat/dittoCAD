@@ -141,14 +141,14 @@ class SketchChainTest {
                 assertOn(opened(), plane, frame)
                 close()
             }
-            // Placing: a click on the plane where it is drawn clear of the model.
+            // Placing: a click on the plane where it is drawn clear of the model and of the planes through the origin.
             session.view.select(Selection.Empty)
             assertTrue(workspace.runCommand(SketchCommands.NEW_SKETCH))
             val reach = DatumReach.of(session)
-            val middle = reach.centreOf(DatumGeometry.Plane(frame))
-            val camera = Camera(middle, VIEW_DISTANCE, 0.0, 0.0).facing(frame.z)
+            val clear = reach.centreOf(DatumGeometry.Plane(frame)) - (frame.x + frame.y) * (reach.half * CLEAR)
+            val camera = Camera(clear, VIEW_DISTANCE, 0.0, 0.0).facing(frame.z)
             val aim = Aim(session.scene, Picking(session.scene), camera, size, 8f)
-            val place = placeAt(aim, Offset(size.first / 2f, size.second / 2f), aim.planesHalf, Datums(shownDatums(session), reach)) {
+            val place = placeAt(aim, Offset(size.first / 2f, size.second / 2f), Datums(shownDatums(session), reach)) {
                 session.view.reaches(it)
             }
             assertEquals(SketchPlace.OnDatum(plane), place, "a click on $datum takes it")
@@ -249,11 +249,11 @@ class SketchChainTest {
     @Test
     fun aSketchExtrusionShowsItsSketchsSizesAndItsDistanceEachSetWhereItIsDefined() {
         val (sketch, extrusion) = sketchedBox(dimensioned = true)
-        val sizes = checkNotNull(session.sweptSketchSizes(session.part.feature(extrusion), session.view.camera))
+        val sizes = checkNotNull(session.sweptSketchSizes(session.part.feature(extrusion), session.view.camera, 800 to 600))
         val width = sizes.single { it.first.expression == "20 mm" && !it.first.measured }
         val distance = sizes.single { it.first.label == SizeField.DISTANCE.label }
         val (_, free) = sketchedBox(dimensioned = false)
-        val freeSizes = checkNotNull(session.sweptSketchSizes(session.part.feature(free), session.view.camera))
+        val freeSizes = checkNotNull(session.sweptSketchSizes(session.part.feature(free), session.view.camera, 800 to 600))
         assertTrue(freeSizes.any { it.first.measured }, "what a sketch measures, where nothing holds it, shows too")
         width.second("25 mm")
         assertEquals("25 mm", definitionOf(sketch).constraints.filterIsInstance<SketchConstraint.HorizontalDistance>().single().value)
@@ -314,7 +314,7 @@ class SketchChainTest {
         Aim(session.scene, Picking(session.scene), Camera(point, VIEW_DISTANCE, -PI / 2, PI / 2), size, 8f)
 
     private fun placeAt(aim: Aim, pixel: Offset) =
-        placeAt(aim, pixel, aim.planesHalf, Datums(shownDatums(session), DatumReach.of(session))) { session.view.reaches(it) }
+        placeAt(aim, pixel, Datums(shownDatums(session), DatumReach.of(session))) { session.view.reaches(it) }
 
     private fun handles(feature: FeatureId) = handlesOf(
         session.part.feature(feature),
@@ -383,6 +383,9 @@ class SketchChainTest {
 
     private companion object {
         const val VIEW_DISTANCE = 400.0
+
+        // How far out on its sheet, as a share of its half, a construction plane is clicked: clear of the model.
+        const val CLEAR = 0.8
 
         /**
          * Volumes of every kind, apart: an extrusion of a rectangle, a code volume, an extrusion of a sketch, a

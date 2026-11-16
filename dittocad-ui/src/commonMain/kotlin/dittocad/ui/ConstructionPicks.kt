@@ -12,6 +12,7 @@ import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.MirrorFeature
@@ -119,7 +120,13 @@ internal object ConstructionPicks {
  * changes nothing.
  */
 fun Session.facePicked(feature: FeatureId, face: FaceKey) {
-    part.featureOrNull(feature)?.definition.let { if (it is PatternFeature || it is RevolveFeature) return roundFacePicked(feature, face) }
+    part.featureOrNull(feature)?.definition.let {
+        if (it is PatternFeature || it is RevolveFeature ||
+            it is FaceTurnFeature
+        ) {
+            return roundFacePicked(feature, face)
+        }
+    }
     if (face.face.surface !is Plane || toolOf(face.body) != null) return
     val link = linkTo(BodyId(face.body), face.face.name)
     update(feature) { current ->

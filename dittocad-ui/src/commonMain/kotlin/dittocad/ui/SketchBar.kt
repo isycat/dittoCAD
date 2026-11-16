@@ -54,8 +54,21 @@ fun RowScope.SketchActions(workspace: Workspace, session: Session) {
     val mode = session.view.sketch
     val feature = mode.feature ?: return
     SketchTool.entries.filter { it.listed }.forEach { tool ->
-        ToolButton(SketchCommands.toolIcon(tool), tool.title + keysOf(workspace, SketchCommands.toolCommand(tool)), mode.tool == tool) {
-            mode.use(tool, Taking.ONCE)
+        val description = tool.title + keysOf(workspace, SketchCommands.toolCommand(tool))
+        val ways = SketchWays.of(tool)
+        if (ways == null) {
+            ToolButton(SketchCommands.toolIcon(tool), description, mode.tool == tool) { mode.use(tool, Taking.ONCE) }
+        } else {
+            // Its other ways on its hold menu: a circle from 2 or 3 points, a centre rectangle, an arc from 3 points (report 503).
+            HoldToolButton(
+                workspace,
+                ways,
+                SketchCommands.toolIcon(tool),
+                description,
+                enabled = true,
+                lit =
+                mode.tool in SketchWays.tools(ways),
+            )
         }
     }
     Divider()

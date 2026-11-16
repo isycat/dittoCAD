@@ -107,6 +107,8 @@ fun Session.unlinkSelected() {
         else -> when (val selection = view.selection) {
             is Selection.Feature -> unlink(selection.id)
             is Selection.Element -> unlink(selection.id)
+            is Selection.Part -> unlinkPart(selection.id)
+            is Selection.Assembly -> unlinkAssembly(selection.id)
             else -> Unit
         }
     }

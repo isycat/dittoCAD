@@ -455,14 +455,18 @@ object BodyCheck {
 
     /**
      * Whether [outer], one shell of a body, holds [inner], another, whole, as a void: within its box, no corner of [inner]
-     * outside it, where a cavity may touch the outside at a corner, and [at], a point of a face of [inner], within it. A shell is told outward by its own faces alone, and a void faces in: the faces of another lump
-     * it overlaps, as a bearing's shield pressed into its ring, are none of its own, and the shield is no void of the
-     * ring however far into it it is pressed (RC buggy file, report 405).
+     * outside it, where a cavity may touch the outside at a corner, and a point of [inner] off [outer]'s faces within
+     * it: [at], or where that lies on them, as a bearing's ball touches the races of the cavity round it, the first of
+     * its faces' points that does not. A shell is told outward by its own faces alone, and a void faces in: the faces
+     * of another lump it overlaps, as a bearing's shield pressed into its ring, are none of its own, and the shield is
+     * no void of the ring however far into it it is pressed (RC buggy file, report 405).
      */
     private fun encloses(outer: Body, inner: Body, at: Vec3, tolerance: Tolerance): Boolean =
         outer.bounds.contains(inner.bounds.min, tolerance.linear) && outer.bounds.contains(inner.bounds.max, tolerance.linear) &&
             inner.vertices.none { outer.locate(it.position, tolerance) == Containment.OUTSIDE } &&
-            outer.locate(at, tolerance) == Containment.INSIDE
+            (sequenceOf(at) + inner.faces.asSequence().flatMap { it.interiorPoints().take(SAMPLED_POINTS) })
+                .map { outer.locate(it, tolerance) }
+                .firstOrNull { it != Containment.BOUNDARY } == Containment.INSIDE
 
     /**
      * A point of [shell] and whether the shell faces outward there, from the faces soonest sampled first: those with

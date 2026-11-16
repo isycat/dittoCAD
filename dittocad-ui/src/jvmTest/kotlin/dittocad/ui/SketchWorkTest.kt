@@ -326,6 +326,42 @@ class SketchWorkTest {
     }
 
     @Test
+    fun aChamferCutsACornerAsFarBackAlongEachLineWithADistanceToSet() {
+        rectangle()
+        val corners = solved().geometry.points.values
+        val (right, high) = corners.maxOf { it.x } to corners.maxOf { it.y }
+        val lines = definition().curves.size
+        part.view.sketch.use(SketchTool.CHAMFER)
+        pointer().click(pixel(right, high), adding = false)
+        assertEquals(lines + 3, definition().curves.size, "the cut, and two construction legs to the corner")
+        assertEquals(emptySet(), solved().conflicting, "a chamfered rectangle over-constrains nothing")
+        assertEquals("Encloses one region", regionsText(solved().regions))
+        val distance = definition().constraints.filterIsInstance<SketchConstraint.Distance>().last()
+        part.editSketch(sketch) {
+            it.copy(
+                constraints = it.constraints.map { c ->
+                    if (c ==
+                        distance
+                    ) {
+                        distance.copy(value = "2 mm")
+                    } else {
+                        c
+                    }
+                },
+            )
+        }
+        // The cut is drawn first, then its two legs.
+        val cut = definition().curves[lines]
+        assertTrue(definition().curves.drop(lines + 1).all { it.construction }, "the legs are construction")
+        val corner = solved().geometry.points.getValue(distance.a)
+        // The rectangle has no sizes, so it may settle elsewhere: the cut is measured from the corner it stands for.
+        cut.points.map { solved().geometry.points.getValue(it) }.forEach { end ->
+            assertTrue(abs(end.distanceTo(corner) - 2.0) < 1e-6, "2 back from the corner: $end, $corner")
+            assertTrue(abs(end.x - corner.x) < 1e-6 || abs(end.y - corner.y) < 1e-6, "along a side: $end, $corner")
+        }
+    }
+
+    @Test
     fun aMirroredCopyStaysAMirrorAsTheOriginalMoves() {
         part.newSketch()
         line(Vec2(0.0, -20.0), Vec2(0.0, 20.0))

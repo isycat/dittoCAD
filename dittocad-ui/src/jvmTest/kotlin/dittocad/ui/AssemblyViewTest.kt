@@ -14,8 +14,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A STEP assembly opens as a part for each product and is drawn whole at once, each part's bodies as made: Wabeco, 29
- * products each used twice, made and meshed but was never drawn while every redraw moved every other part's bodies.
+ * A STEP assembly opens as a part for each product, each further use a linked instance of it, and is drawn whole at
+ * once, each part's bodies as made: Wabeco, 29 products each used twice, made and meshed but was never drawn while every
+ * redraw moved every other part's bodies.
  */
 class AssemblyViewTest {
     private val block = Solids.box(Vec3(10.0, 4.0, 2.0), "block", Frame.WORLD).orThrow()
@@ -34,17 +35,23 @@ class AssemblyViewTest {
     @Test
     fun anAssemblyIsDrawnWholeEachPartsBodiesAsMade() {
         val document = checkNotNull(assemblyOf(StepSplit.of(text, "stand"), "stand.step"))
-        assertEquals(listOf("Base", "Block"), document.parts.map { it.name })
+        assertEquals(listOf("Base", "Block", "Block 2"), document.parts.map { it.name })
         val session = Session(document, "stand")
         assertTrue(!session.view.inPart, "an assembly opens looked at whole, every part's faces to pick")
-        document.parts.forEach { assertEquals(Transform.IDENTITY, session.seenFromActive(it.id), "${it.name} stands where it is made") }
+        val (made, instances) = document.parts.partition { it.link == null }
+        made.forEach { assertEquals(Transform.IDENTITY, session.seenFromActive(it.id), "${it.name} stands where it is made") }
         val drawn = session.view.drawing.scene.bodies.filterNot { clashing(it.id) }.map { it.body }
         assertEquals(3, drawn.size, "the base, the block and its instance")
-        val made = document.parts.flatMap { part -> session.resultOf(part.id).scene.bodies.map { it.body } }
-        assertTrue(made.all { body -> drawn.any { it === body } }, "each drawn as made, none moved")
+        val bodies = made.flatMap { part -> session.resultOf(part.id).scene.bodies.map { it.body } }
+        assertTrue(bodies.all { body -> drawn.any { it === body } }, "each part drawn as made, none moved")
+        val instance = instances.single()
+        assertTrue(
+            session.resultOf(instance.id) === session.resultOf(checkNotNull(instance.link).source),
+            "an instance is its source, made once",
+        )
     }
 
-    /** The joints are solved once as the assembly opens, with its evaluation, however often it is drawn, and once an edit. */
+    /** The parts are placed once as the assembly opens, with its evaluation, however often it is drawn, and once an edit that moves one. */
     @Test
     fun theJointsAreSolvedOnceAChangeNotOnceADrawing() {
         val session = Session(checkNotNull(assemblyOf(StepSplit.of(text, "stand"), "stand.step")), "stand")
@@ -56,6 +63,9 @@ class AssemblyViewTest {
         }
         assertEquals(1, session.placing?.solves, "drawing solves nothing again")
         session.change(session.part.copy(name = "Base plate"))
-        assertEquals(2, session.placing?.solves, "once for the edit")
+        assertEquals(1, session.placing?.solves, "a rename moves nothing")
+        val places = session.document.places.map { it.copy(origin = listOf(60.0, 0.0, 0.0)) }
+        session.changeDocument(session.document.copy(places = places))
+        assertEquals(2, session.placing?.solves, "once for an edit that moves a part")
     }
 }

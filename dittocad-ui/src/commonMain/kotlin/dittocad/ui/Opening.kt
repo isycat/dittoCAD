@@ -1,6 +1,8 @@
 package dittocad.ui
 
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.makerOf
 
@@ -27,14 +29,32 @@ fun opening(session: Session, selection: Selection): (() -> Unit)? {
 
 /**
  * What [pick] belongs to, whole, one level up from it: while the document is looked at whole, its part; in a part, the
- * element of the edit context it was made in, else the feature that made it.
+ * element of the edit context it was made in, else the feature that made it. A face is made by its maker; an edge or a
+ * vertex by the last, in the order the model is made, of the makers of the faces that meet there, as a hole's rim is the
+ * hole's.
  */
 fun wholeOf(session: Session, pick: Pick): Selection? {
     val view = session.view
-    val face = (pick as? Pick.OnFace)?.key
-    if (!view.inPart) return face?.let { Selection.Part(view.drawing.partOf(it.body)) }
-    val feature = face?.let { makerOf(it.face.name) } ?: (pick as? Pick.OnDatum)?.feature ?: return null
+    val body = when (pick) {
+        is Pick.OnFace -> pick.key.body
+        is Pick.OnEdge -> pick.key.body
+        is Pick.OnVertex -> pick.key.body
+        is Pick.OnDatum -> null
+    }
+    if (!view.inPart) return body?.let { Selection.Part(view.drawing.partOf(it)) }
+    val feature = when (pick) {
+        is Pick.OnFace -> makerOf(pick.key.face.name)
+        is Pick.OnEdge -> lastMaker(session, pick.key.faces)
+        is Pick.OnVertex -> lastMaker(session, pick.key.faces)
+        is Pick.OnDatum -> pick.feature
+    } ?: return null
     return session.part.childOf(view.editing, feature)?.let(Selection::Element) ?: Selection.Feature(feature)
+}
+
+// The maker of [faces] made last, as the model is made.
+private fun lastMaker(session: Session, faces: Set<FaceName>): FeatureId? {
+    val order = session.evaluation.order
+    return faces.map { makerOf(it) }.distinct().maxByOrNull { order.indexOf(it) }
 }
 
 /**
